@@ -337,6 +337,35 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             ));
         };
         match op {
+            MirSermoOp::ReleaseStorage => {
+                // The lexical cleanup intrinsic consumes the receiver value
+                // once. `eval_statement` clears the destination slot after
+                // this call, so aliases held in another slot remain alive.
+                Ok(Value::Unit)
+            }
+            MirSermoOp::ResourceId => {
+                let [_, expected] = args else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "sermo resource id runtime arity",
+                    ));
+                };
+                let Value::Str(expected) = self.eval_operand(expected, span)? else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "sermo resource id kind is not text",
+                    ));
+                };
+                match self.sermo_resource_id(&sermo, &expected, span) {
+                    Ok(id) => Ok(Value::Int(id)),
+                    Err(error) => {
+                        Self::sermo_set_resource_error(&sermo, error.message);
+                        Ok(Value::Int(-1))
+                    }
+                }
+            }
+            MirSermoOp::ResourceIdFailed => Ok(Value::Bool(Self::sermo_resource_failed(&sermo))),
+            MirSermoOp::ResourceIdError => Ok(Value::Str(Self::sermo_take_resource_error(&sermo))),
             MirSermoOp::ViewMeus => Ok(Value::Sermo(Rc::new(RefCell::new(
                 sermo.borrow().with_view(SermoView::Meus),
             )))),

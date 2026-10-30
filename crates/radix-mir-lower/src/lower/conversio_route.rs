@@ -143,11 +143,14 @@ impl FunctionBuilder<'_> {
         self.locals
             .push(MirLocalDecl { id: handler_local, name: None, ty: error_ty, mutable: false, span });
 
+        let resource_depth = self.resource_scope_depth();
         self.capture_depth += 1;
         self.handlers.push(HandlerContext {
             error_place: MirPlace::local(handler_local),
             error_ty,
             error_block: handler_id,
+            resource_locals: Vec::new(),
+            resource_temps: Vec::new(),
             depth: self.capture_depth,
         });
         let value = self.lower_expr_value(call);
@@ -161,6 +164,7 @@ impl FunctionBuilder<'_> {
         }
 
         self.switch_to(handler_id);
+        self.release_inner_resource_scopes(resource_depth, span);
         let fallback = self.lower_expr_value(recovery)?;
         self.assign(result.clone(), fallback, result_ty, span);
         reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);

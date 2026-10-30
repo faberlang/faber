@@ -4570,6 +4570,15 @@ impl FunctionLower<'_, '_> {
                 let copied = self.call_runtime(&abi::LIST_SLICE, &[cursor, start, end])?;
                 self.define_result(destination, copied, Rep::List)
             }
+            // CLIF retains conversations in its process-global runtime table;
+            // this MIR operation is only the lexical storage marker. Do not
+            // invent a release ABI or claim database-resource support here.
+            MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage) => {
+                if destination.is_some() || call.args.len() != 1 {
+                    return Err(Decline::new("release storage marker shape"));
+                }
+                Ok(())
+            }
             // A conversation opens on a route: the route literal lowers to raw
             // bytes — a bare data symbol, deliberately not the headered text
             // handle — and the leaf answers a handle the destination carries.

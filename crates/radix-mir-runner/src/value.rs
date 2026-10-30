@@ -1365,6 +1365,19 @@ impl LedgerValue {
             .filter_map(Option::as_ref)
             .map(|(_, value)| value)
     }
+
+    /// Take every live value out of the ledger for deterministic resource
+    /// teardown. The normal ledger drop order is an implementation detail;
+    /// storage cleanup needs the same direct-resource-first ordering as other
+    /// aggregates.
+    fn take_values(&mut self) -> Vec<Value> {
+        self.index.clear();
+        self.live = 0;
+        self.entries
+            .drain(..)
+            .filter_map(|entry| entry.map(|(_, value)| value))
+            .collect()
+    }
 }
 
 impl PartialEq for LedgerValue {
@@ -1374,6 +1387,188 @@ impl PartialEq for LedgerValue {
 }
 
 impl Value {
+    /// Whether `candidate` shares any aggregate cell or conversation with
+    /// this value. `Frame::values` stores implicit copies that are not lexical
+    /// roots, so a storage release removes cache entries which retain the
+    /// same nested resource graph.
+    pub(crate) fn shares_storage(&self, candidate: &Value) -> bool {
+        fn same_cell(left: &Value, right: &Value) -> bool {
+            match (left, right) {
+                (Value::Sermo(left), Value::Sermo(right)) => {
+                    Rc::ptr_eq(&left.borrow().conversation, &right.borrow().conversation)
+                }
+                (Value::Array(left), Value::Array(right)) => Rc::ptr_eq(left, right),
+                (Value::Vector(left), Value::Vector(right)) => Rc::ptr_eq(left, right),
+                (Value::Map(left), Value::Map(right)) => Rc::ptr_eq(left, right),
+                (Value::Ledger(left), Value::Ledger(right)) => Rc::ptr_eq(left, right),
+                (Value::SharedCell(left), Value::SharedCell(right)) => Rc::ptr_eq(left, right),
+                (Value::Record(left, _), Value::Record(right, _))
+                | (Value::Struct(_, left), Value::Struct(_, right))
+                | (Value::EnumVariant(_, left), Value::EnumVariant(_, right))
+                | (Value::ClosureEnvironment(_, left), Value::ClosureEnvironment(_, right)) => {
+                    Rc::ptr_eq(left, right)
+                }
+                _ => false,
+            }
+        }
+
+        fn walk(value: &Value, candidate: &Value, seen: &mut FxHashSet<*const ()>) -> bool {
+            if same_cell(value, candidate) {
+                return true;
+            }
+            let identity = match value {
+                Value::Array(cell) => Some(Rc::as_ptr(cell).cast::<()>()),
+                Value::Vector(cell) => Some(Rc::as_ptr(cell).cast::<()>()),
+                Value::Map(cell) => Some(Rc::as_ptr(cell).cast::<()>()),
+                Value::Ledger(cell) => Some(Rc::as_ptr(cell).cast::<()>()),
+                Value::SharedCell(cell) => Some(Rc::as_ptr(cell).cast::<()>()),
+                Value::Record(cell, _)
+                | Value::Struct(_, cell)
+                | Value::EnumVariant(_, cell)
+                | Value::ClosureEnvironment(_, cell) => Some(Rc::as_ptr(cell).cast::<()>()),
+                _ => None,
+            };
+            if let Some(identity) = identity
+                && !seen.insert(identity)
+            {
+                return false;
+            }
+            match value {
+                Value::Struct(_, fields)
+                | Value::EnumVariant(_, fields)
+                | Value::Record(fields, _)
+                | Value::ClosureEnvironment(_, fields) => fields
+                    .borrow()
+                    .values()
+                    .any(|value| walk(value, candidate, seen)),
+                Value::Array(values) | Value::Vector(values) => values
+                    .borrow()
+                    .iter()
+                    .any(|value| walk(value, candidate, seen)),
+                Value::Tuple(values) => values.iter().any(|value| walk(value, candidate, seen)),
+                Value::Map(values) => values
+                    .borrow()
+                    .values()
+                    .any(|value| walk(value, candidate, seen)),
+                Value::Ledger(values) => values
+                    .borrow()
+                    .values()
+                    .any(|value| walk(value, candidate, seen)),
+                Value::SharedCell(value) => walk(&value.borrow(), candidate, seen),
+                Value::Closure(_, _, environment) => walk(environment, candidate, seen),
+                _ => false,
+            }
+        }
+
+        walk(self, candidate, &mut FxHashSet::default())
+    }
+
+    /// Release resource-bearing values in an aggregate without relying on
+    /// `HashMap` field-drop order. A prepared writer owns a direct lease and
+    /// also retains its parent transaction; direct sermo fields must therefore
+    /// drop before nested aggregate fields so the writer closes before the
+    /// transaction rolls back.
+    pub(crate) fn release_storage(self) {
+        fn release_values(values: impl IntoIterator<Item = Value>) {
+            let mut nested = Vec::new();
+            for value in values {
+                if matches!(value, Value::Sermo(_)) {
+                    drop(value);
+                } else {
+                    nested.push(value);
+                }
+            }
+            for value in nested {
+                value.release_storage();
+            }
+        }
+
+        match self {
+            Value::Sermo(_) => {}
+            Value::Struct(_def, fields) | Value::EnumVariant(_def, fields) => {
+                if Rc::strong_count(&fields) == 1 {
+                    let fields = std::mem::take(&mut *fields.borrow_mut());
+                    release_values(fields.into_values());
+                } else {
+                    let direct = fields
+                        .borrow()
+                        .values()
+                        .filter(|value| matches!(value, Value::Sermo(_)))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    release_values(direct);
+                }
+            }
+            Value::Record(fields, _) | Value::ClosureEnvironment(_, fields) => {
+                if Rc::strong_count(&fields) == 1 {
+                    let fields = std::mem::take(&mut *fields.borrow_mut());
+                    release_values(fields.into_values());
+                } else {
+                    let direct = fields
+                        .borrow()
+                        .values()
+                        .filter(|value| matches!(value, Value::Sermo(_)))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    release_values(direct);
+                }
+            }
+            Value::Array(values) | Value::Vector(values) => {
+                if Rc::strong_count(&values) == 1 {
+                    let values = std::mem::take(&mut *values.borrow_mut());
+                    release_values(values);
+                } else {
+                    let direct = values
+                        .borrow()
+                        .iter()
+                        .filter(|value| matches!(value, Value::Sermo(_)))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    release_values(direct);
+                }
+            }
+            Value::Map(values) => {
+                if Rc::strong_count(&values) == 1 {
+                    let values = std::mem::take(&mut *values.borrow_mut());
+                    release_values(values.into_values());
+                } else {
+                    let direct = values
+                        .borrow()
+                        .values()
+                        .filter(|value| matches!(value, Value::Sermo(_)))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    release_values(direct);
+                }
+            }
+            Value::Ledger(values) => {
+                if Rc::strong_count(&values) == 1 {
+                    let values = values.borrow_mut().take_values();
+                    release_values(values);
+                } else {
+                    let direct = values
+                        .borrow()
+                        .values()
+                        .filter(|value| matches!(value, Value::Sermo(_)))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    release_values(direct);
+                }
+            }
+            Value::Tuple(values) => release_values(values),
+            Value::Closure(_, _, environment) => environment.release_storage(),
+            Value::SharedCell(value) => {
+                if Rc::strong_count(&value) == 1 {
+                    let value = std::mem::replace(&mut *value.borrow_mut(), Value::Unit);
+                    value.release_storage();
+                } else if matches!(&*value.borrow(), Value::Sermo(_)) {
+                    value.borrow().clone().release_storage();
+                }
+            }
+            other => drop(other),
+        }
+    }
+
     /// A store of a register-class value owns its storage (operator ruling
     /// 7b25889f R1): vectors and matrices are silent values, so `b ← a`
     /// copies and a later lane write through one binding never reaches

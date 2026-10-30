@@ -124,6 +124,22 @@ fn frame_member_only_in_incipit_exitus_is_a_use() {
 }
 
 #[test]
+fn frame_type_annotation_registers_builtins_without_a_frame_member_call() {
+    let source = "genus ResourceBox {\n    sit sermo lease\n}\n";
+    let mut parsed = radix_parser::parse(radix_lexer::lex(source));
+    assert!(
+        parsed.errors.is_empty(),
+        "parse errors: {:?}",
+        parsed.errors
+    );
+    let program = parsed.program.take().expect("program");
+    assert!(
+        program_needs_frame_types(&program, &parsed.interner, None),
+        "a frame type annotation must register compiler-owned frame definitions"
+    );
+}
+
+#[test]
 fn builtin_frame_symbols_are_defined_without_debug_assertions() {
     let mut types = crate::TypeTable::new();
     let mut resolver = crate::Resolver::new();

@@ -54,10 +54,10 @@ use radix_mir::{
     MirLocal as MirLocalDecl, MirLocalId, MirMonomorphization, MirNamedOperand, MirOperand, MirOptionChainLink,
     MirOptionOp, MirOptionUnwrapMode, MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection,
     MirProvider, MirProviderKind, MirReduceOp, MirRuntimeCall, MirScanGroupAxis, MirScanGroupOp, MirScanOp,
-    MirScanTotal, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation, MirStatement, MirStatementKind,
-    MirStructFieldDefaults, MirSwitchCase, MirSyntheticFunctionIdentity, MirTemp, MirTempId, MirTerminator,
-    MirTerminatorKind, MirType, MirTypeCheckOp, MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind,
-    MirVectorOp, ValidatedMir, dump_program, instantiate_existing_generic_type, terminator_successors,
+    MirScanTotal, MirSermoOp, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation, MirStatement,
+    MirStatementKind, MirStructFieldDefaults, MirSwitchCase, MirSyntheticFunctionIdentity, MirTemp, MirTempId,
+    MirTerminator, MirTerminatorKind, MirType, MirTypeCheckOp, MirUnOp, MirValidationContext, MirValue, MirValueId,
+    MirValueKind, MirVectorOp, ValidatedMir, dump_program, instantiate_existing_generic_type, terminator_successors,
     type_contains_param,
 };
 use radix_semantic::analyzed_application::AnalyzedModuleApplicationView;
@@ -2530,6 +2530,11 @@ struct HandlerContext {
     error_place: MirPlace,
     error_ty: MirType,
     error_block: MirBlockId,
+    /// Resource-bearing storage introduced while this handler is active.
+    /// Error edges use this snapshot even when a nested block has already
+    /// balanced its lexical scope stack.
+    resource_locals: Vec<MirLocalId>,
+    resource_temps: Vec<MirTempId>,
     /// DFS push order of this capture boundary (shared counter with
     /// `TrapContext`), so mixed `fac { capta { … } }` nesting routes each
     /// alternate exit to the innermost boundary.
@@ -2551,6 +2556,9 @@ struct TrapContext {
     error_paths: bool,
     /// DFS push order (shared counter with `HandlerContext`).
     depth: usize,
+    /// Resource scopes outside the trap body; errors release body locals
+    /// before the fallback/join consumes the trap payload.
+    resource_depth: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -2804,6 +2812,12 @@ pub(crate) struct ElementWriteback {
     element: MirPlace,
 }
 
+#[derive(Default)]
+struct ResourceScope {
+    locals: Vec<MirLocalId>,
+    temps: Vec<MirTempId>,
+}
+
 pub struct FunctionBuilder<'a> {
     types: &'a TypeTable,
     error_ty: Option<MirType>,
@@ -2890,6 +2904,10 @@ pub struct FunctionBuilder<'a> {
     size_param_sources: FxHashMap<DefId, IndexId>,
     /// The pre-scanned top-level `thread lane` region of a device kernel body.
     lane_region: Option<lane_form::LaneRegion>,
+    /// Resource-bearing locals introduced by each lexical HIR block. Cleanup
+    /// is emitted on ordinary block fall-through and explicit loop exits; a
+    /// function return still drops its frame in the runner.
+    resource_scopes: Vec<ResourceScope>,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -2949,6 +2967,7 @@ impl<'a> FunctionBuilder<'a> {
             formal_parameter_offset: 0,
             size_param_sources: FxHashMap::default(),
             lane_region: None,
+            resource_scopes: Vec::new(),
         }
     }
 
@@ -2956,6 +2975,223 @@ impl<'a> FunctionBuilder<'a> {
     /// device function and the route does not ask for host kernel lowering.
     fn is_device_lowering(&self) -> bool {
         self.device_role.is_some() && self.context.kernel_lowering == KernelLowering::Device
+    }
+
+    fn resource_type(&self, ty: TypeId) -> bool {
+        self.resource_type_seen(ty, &mut FxHashSet::default())
+    }
+
+    fn resource_type_seen(&self, ty: TypeId, seen: &mut FxHashSet<DefId>) -> bool {
+        let mut ty = ty;
+        for _ in 0..8 {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Struct(def) => {
+                    if [self.context.sermo_def, self.context.meus_def, self.context.tuus_def]
+                        .into_iter()
+                        .flatten()
+                        .any(|resource| resource == *def)
+                    {
+                        return true;
+                    }
+                    if !seen.insert(*def) {
+                        return false;
+                    }
+                    let found = self
+                        .context
+                        .struct_field_types
+                        .get(def)
+                        .is_some_and(|fields| {
+                            fields
+                                .values()
+                                .any(|field| self.resource_type_seen(field.semantic_id(), seen))
+                        });
+                    seen.remove(def);
+                    return found;
+                }
+                Type::Enum(def) => {
+                    if !seen.insert(*def) {
+                        return false;
+                    }
+                    let found = self
+                        .context
+                        .enum_variants
+                        .get(def)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|variant| self.context.variant_field_tys.get(variant))
+                        .flat_map(|fields| fields.values())
+                        .any(|field| self.resource_type_seen(field.semantic_id(), seen));
+                    seen.remove(def);
+                    return found;
+                }
+                Type::Applied(base, args) => {
+                    // Imported generic structs may retain `Type::Param` in
+                    // their field table after instantiation. The applied
+                    // argument is still authoritative evidence that the
+                    // instantiated value can carry a resource, so classify
+                    // it conservatively before walking the generic shell.
+                    if args.iter().any(|arg| match arg {
+                        radix_types::AppliedArg::Type(argument) => self.resource_type_seen(*argument, seen),
+                        radix_types::AppliedArg::Size(_) => false,
+                    }) {
+                        return true;
+                    }
+                    match self.types.get(*base) {
+                        Type::Struct(def) => {
+                            if [self.context.sermo_def, self.context.meus_def, self.context.tuus_def]
+                                .into_iter()
+                                .flatten()
+                                .any(|resource| resource == *def)
+                            {
+                                return true;
+                            }
+                            if !seen.insert(*def) {
+                                return false;
+                            }
+                            let found = self
+                                .context
+                                .struct_field_types
+                                .get(def)
+                                .is_some_and(|fields| {
+                                    fields
+                                        .values()
+                                        .any(|field| self.resource_type_seen(field.semantic_id(), seen))
+                                });
+                            seen.remove(def);
+                            return found;
+                        }
+                        Type::Enum(def) => {
+                            if !seen.insert(*def) {
+                                return false;
+                            }
+                            let found = self
+                                .context
+                                .enum_variants
+                                .get(def)
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|variant| self.context.variant_field_tys.get(variant))
+                                .flat_map(|fields| fields.values())
+                                .any(|field| self.resource_type_seen(field.semantic_id(), seen));
+                            seen.remove(def);
+                            return found;
+                        }
+                        Type::Alias(_, inner) => ty = *inner,
+                        _ => return false,
+                    }
+                }
+                Type::Array(inner)
+                | Type::BoundedArray { element: inner, .. }
+                | Type::RangedArray { element: inner, .. }
+                | Type::Queue(inner)
+                | Type::BoundedQueue { element: inner, .. }
+                | Type::Stack(inner)
+                | Type::BoundedStack { element: inner, .. }
+                | Type::Set(inner)
+                | Type::Option(inner)
+                | Type::Ref(_, inner)
+                | Type::Cursor(inner)
+                | Type::AsyncCursor(inner, _) => return self.resource_type_seen(*inner, seen),
+                Type::Map(key, value) | Type::Ledger(key, value) => {
+                    return self.resource_type_seen(*key, seen) || self.resource_type_seen(*value, seen);
+                }
+                Type::Tuple(items) | Type::Union(items) | Type::Intersection(items) => {
+                    return items
+                        .iter()
+                        .any(|item| self.resource_type_seen(*item, seen));
+                }
+                Type::Record(fields) => {
+                    return fields
+                        .values()
+                        .any(|field| self.resource_type_seen(*field, seen));
+                }
+                // Function values may carry a closure environment containing
+                // resource-bearing captures; the semantic type omits that
+                // payload, so classify them conservatively for lexical slot
+                // cleanup. The runner releases the environment's values.
+                Type::Func(_) => return true,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    pub(crate) fn begin_resource_scope(&mut self) {
+        self.resource_scopes.push(ResourceScope::default());
+    }
+
+    pub(crate) fn record_resource_local(&mut self, def_id: DefId) {
+        let Some(binding) = self.bindings.get(&def_id).copied() else {
+            return;
+        };
+        let is_resource = self.resource_type(binding.ty.semantic_id());
+        let Some(scope) = self.resource_scopes.last_mut() else {
+            return;
+        };
+        if is_resource && !scope.locals.contains(&binding.local) {
+            scope.locals.push(binding.local);
+        }
+        if is_resource {
+            for handler in &mut self.handlers {
+                if !handler.resource_locals.contains(&binding.local) {
+                    handler.resource_locals.push(binding.local);
+                }
+            }
+        }
+    }
+
+    fn release_handler_resources(&mut self, handler: &HandlerContext, span: Span) {
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        for temp in handler.resource_temps.iter().rev().copied() {
+            self.runtime_call_value(
+                MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage),
+                vec![MirOperand::Temp(temp)],
+                vacuum,
+                span,
+            );
+        }
+        for local in handler.resource_locals.iter().rev().copied() {
+            self.runtime_call_value(
+                MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage),
+                vec![MirOperand::Place(MirPlace::local(local))],
+                vacuum,
+                span,
+            );
+        }
+    }
+
+    pub(crate) fn release_resource_scope(&mut self, span: Span) {
+        let Some(scope) = self.resource_scopes.pop() else {
+            return;
+        };
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        for temp in scope.temps.into_iter().rev() {
+            self.runtime_call_value(
+                MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage),
+                vec![MirOperand::Temp(temp)],
+                vacuum,
+                span,
+            );
+        }
+        for local in scope.locals.into_iter().rev() {
+            self.runtime_call_value(
+                MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage),
+                vec![MirOperand::Place(MirPlace::local(local))],
+                vacuum,
+                span,
+            );
+        }
+    }
+
+    pub(crate) fn resource_scope_depth(&self) -> usize {
+        self.resource_scopes.len()
+    }
+
+    pub(crate) fn release_inner_resource_scopes(&mut self, keep: usize, span: Span) {
+        while self.resource_scopes.len() > keep {
+            self.release_resource_scope(span);
+        }
     }
 
     /// Whether the route lowers kernels as ordinary host functions. Unlike
@@ -5387,6 +5623,19 @@ impl<'a> FunctionBuilder<'a> {
         )]
         let id = MirTempId(self.temps.len() as u32);
         self.temps.push(MirTemp { id, ty, span });
+        if self.resource_type(ty.semantic_id())
+            && let Some(scope) = self.resource_scopes.last_mut()
+            && !scope.temps.contains(&id)
+        {
+            scope.temps.push(id);
+        }
+        if self.resource_type(ty.semantic_id()) {
+            for handler in &mut self.handlers {
+                if !handler.resource_temps.contains(&id) {
+                    handler.resource_temps.push(id);
+                }
+            }
+        }
         id
     }
 

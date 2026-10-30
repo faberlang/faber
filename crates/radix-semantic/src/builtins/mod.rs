@@ -111,7 +111,13 @@ pub fn inject_hir_items(
     }
     erratum::inject_hir_item(items, resolver, types, interner);
     trapped::inject_hir_item(items, resolver, types, interner);
-    if frame_types::program_needs_frame_types(program, interner, locale_pack) {
+    // Imported interfaces may carry compiler-owned frame fields even when the
+    // consumer source never spells `channel`/`sermo`. Resolver installation
+    // registers those identities lazily; inject the matching HIR shells so
+    // MIR lowering receives the same DefIds for resource classification.
+    if frame_types::program_needs_frame_types(program, interner, locale_pack)
+        || resolver.builtin_sermo_def_id().is_some()
+    {
         frame_types::inject_hir_items(items, resolver, types, interner);
     }
 }

@@ -363,7 +363,7 @@ pub fn program_needs_frame_types(
     interner: &Interner,
     locale_pack: Option<&crate::locale::LocalePack>,
 ) -> bool {
-    use radix_syntax::{DepthExceeded, ExprKind, Program, Visitor, walk_stmt};
+    use radix_syntax::{DepthExceeded, ExprKind, Program, Visitor, walk_stmt, walk_type_expr};
 
     struct FrameUsageVisitor<'a> {
         interner: &'a Interner,
@@ -423,6 +423,36 @@ pub fn program_needs_frame_types(
                 }
             }
             radix_syntax::walk_expr(self, expr);
+        }
+
+        fn visit_type_expr(&mut self, ty: &radix_syntax::TypeExpr) {
+            if self.found {
+                return;
+            }
+            let spelling = match &ty.kind {
+                radix_syntax::TypeExprKind::Named(name, _) => {
+                    Some(self.interner.resolve(name.name))
+                }
+                radix_syntax::TypeExprKind::Qualified(path, _) => {
+                    path.last().map(|name| self.interner.resolve(name.name))
+                }
+                _ => None,
+            };
+            let pack_frame = spelling.and_then(|name| {
+                self.locale_pack
+                    .and_then(|pack| pack.type_binding_kind(name))
+            });
+            if spelling.is_some_and(|name| {
+                matches!(
+                    name,
+                    "sermo" | "scrinium" | "meus" | "tuus" | "channel" | "frame" | "send" | "recv"
+                )
+            }) || matches!(pack_frame, Some(crate::locale::TypeBindingKind::Frame(_)))
+            {
+                self.found = true;
+                return;
+            }
+            walk_type_expr(self, ty);
         }
     }
 

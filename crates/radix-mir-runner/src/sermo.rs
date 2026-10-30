@@ -127,6 +127,30 @@ pub struct SermoValue {
     pub conversation: Rc<RefCell<Conversation>>,
 }
 
+struct ResourceLease {
+    kind: &'static str,
+    id: i64,
+    cleanup: Option<Box<dyn FnOnce() -> Result<(), String> + 'static>>,
+}
+
+impl std::fmt::Debug for ResourceLease {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ResourceLease")
+            .field("kind", &self.kind)
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for ResourceLease {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.id == other.id
+            && self.cleanup.is_some() == other.cleanup.is_some()
+    }
+}
+
 impl SermoValue {
     /// A handle viewing the same conversation from `view`.
     #[must_use]
@@ -167,6 +191,7 @@ pub struct Conversation {
     pub closed: bool,
     /// Error the last `close()` reported, until lowering takes it.
     close_error: Option<String>,
+    resource_lease: Option<ResourceLease>,
 }
 
 impl Conversation {
@@ -196,6 +221,10 @@ impl Conversation {
             self.release();
         }
     }
+
+    fn take_resource_lease(&mut self) -> Option<ResourceLease> {
+        self.resource_lease.take()
+    }
 }
 
 impl Drop for Conversation {
@@ -203,6 +232,86 @@ impl Drop for Conversation {
     /// its final handle goes away. Any error it carried is lost.
     fn drop(&mut self) {
         self.release();
+        if let Some(lease) = self.take_resource_lease() {
+            if let Some(cleanup) = lease.cleanup {
+                let _ = cleanup();
+            }
+        }
+    }
+}
+
+fn db_resource_cleanup(
+    route: &str,
+    opener: &Value,
+    identity: Option<i64>,
+) -> Option<ResourceLease> {
+    let identity = identity?;
+    if route == "db:open" {
+        return Some(ResourceLease {
+            kind: "Connection",
+            id: identity,
+            cleanup: Some(Box::new(move || {
+                run_db_cleanup("db:close", &[faber_leaf::Arg::Int(identity)], identity)
+            })),
+        });
+    }
+    let Value::Array(arguments) = opener else {
+        return None;
+    };
+    let arguments = arguments.borrow();
+    let int_at = |index: usize| match arguments.get(index) {
+        Some(Value::Int(value)) => Some(*value),
+        _ => None,
+    };
+    let (kind, cleanup_route, cleanup_args, connection) = match route {
+        "db:begin" => (
+            "Transaction",
+            "db:tx_cleanup",
+            vec![
+                faber_leaf::Arg::Int(int_at(0)?),
+                faber_leaf::Arg::Int(identity),
+            ],
+            int_at(0)?,
+        ),
+        "db:prepare" => (
+            "PreparedWrite",
+            "db:prepared_close",
+            vec![
+                faber_leaf::Arg::Int(int_at(0)?),
+                faber_leaf::Arg::Int(int_at(1)?),
+                faber_leaf::Arg::Int(identity),
+            ],
+            int_at(0)?,
+        ),
+        _ => return None,
+    };
+    Some(ResourceLease {
+        kind,
+        id: identity,
+        cleanup: Some(Box::new(move || {
+            run_db_cleanup(cleanup_route, &cleanup_args, connection)
+        })),
+    })
+}
+
+fn run_db_cleanup(route: &str, args: &[faber_leaf::Arg], connection: i64) -> Result<(), String> {
+    match faber_leaf::db::serve(route, args) {
+        Some(Ok(_)) => Ok(()),
+        Some(Err(error))
+            if error
+                .database_fault()
+                .is_some_and(|fault| fault.kind == "Closed") =>
+        {
+            Ok(())
+        }
+        Some(Err(error)) => {
+            let _ = faber_leaf::db::cancel(connection);
+            Err(error.to_string())
+        }
+        None => {
+            let _ = faber_leaf::db::cancel(connection);
+            Err(format!("unsupported database cleanup route {route}"))
+        }
     }
 }
 
@@ -211,6 +320,9 @@ impl Drop for Conversation {
 /// A leaf-failure record renders as its kind and path; every other data shape
 /// renders exactly as before.
 fn error_text(data: &Value) -> String {
+    if let Some(facts) = database_error_facts(data) {
+        return database_fault_message(&facts);
+    }
     if let Some((kind, path)) = leaf_error_facts(data) {
         return fault_message(&kind, &path);
     }
@@ -249,6 +361,70 @@ fn leaf_error_facts(data: &Value) -> Option<(String, String)> {
         _ => return None,
     };
     Some((kind, path))
+}
+
+/// Complete scalar facts of a DB1 fault record. Values are strings in
+/// `RunnerError::args`; known numeric keys are parsed when shaping a dynamic
+/// alternate-exit value.
+pub(crate) fn database_error_facts(data: &Value) -> Option<Vec<(String, String)>> {
+    let Value::Map(entries) = data else {
+        return None;
+    };
+    let entries = entries.borrow();
+    if !matches!(
+        entries.get(&MapKey::Str("operation".to_owned())),
+        Some(Value::Str(_))
+    ) || !entries.contains_key(&MapKey::Str("primary_code".to_owned()))
+    {
+        return None;
+    }
+    const KEYS: &[&str] = &[
+        "kind",
+        "operation",
+        "source",
+        "row",
+        "column",
+        "expected",
+        "observed",
+        "primary_code",
+        "extended_code",
+        "message",
+    ];
+    let mut facts = Vec::with_capacity(KEYS.len());
+    for key in KEYS {
+        let Some(value) = entries.get(&MapKey::Str((*key).to_owned())) else {
+            continue;
+        };
+        let value = match value {
+            Value::Nil => continue,
+            Value::Str(value) => value.clone(),
+            Value::Int(value) => value.to_string(),
+            Value::UInt(value) => value.to_string(),
+            _ => return None,
+        };
+        facts.push(((*key).to_owned(), value));
+    }
+    Some(facts)
+}
+
+fn database_fault_message(facts: &[(String, String)]) -> String {
+    let kind = facts
+        .iter()
+        .find(|(key, _)| key == "kind")
+        .map_or("database", |(_, value)| value.as_str());
+    let operation = facts
+        .iter()
+        .find(|(key, _)| key == "operation")
+        .map_or("operation", |(_, value)| value.as_str());
+    let message = facts
+        .iter()
+        .find(|(key, _)| key == "message")
+        .map(|(_, value)| value.as_str())
+        .filter(|value| !value.is_empty());
+    match message {
+        Some(message) => format!("{kind} during {operation}: {message}"),
+        None => format!("{kind} during {operation}"),
+    }
 }
 
 impl<H: Host + ?Sized> Runner<'_, H> {
@@ -350,6 +526,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 released: false,
                 closed: false,
                 close_error: None,
+                resource_lease: None,
             })),
         }));
         // WHY: a tier-1 handler is a task that starts when the conversation
@@ -400,6 +577,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 conversation.handler,
             )
         };
+        let cleanup_opener = opener.clone();
         // The `ad` effect boundary is a delivery point for deferred device work.
         self.flush_dispatcher()?;
         let (tier, items, terminal, task) = if let Some(handler) = handler {
@@ -414,7 +592,23 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             )
         } else if let Some(reply) = self.host.sermo_route(&route, &opener, span) {
             match reply {
-                Ok(items) => (SermoTier::Host, items, Some(SermoTerminal::Done), None),
+                Ok(items) => {
+                    let cleanup = db_resource_cleanup(
+                        &route,
+                        &cleanup_opener,
+                        items.first().and_then(|value| match value {
+                            Value::Int(identity) => Some(*identity),
+                            _ => None,
+                        }),
+                    );
+                    let mut conversation = conversation.borrow_mut();
+                    conversation.tier = Some(SermoTier::Host);
+                    conversation.queue.extend(items);
+                    conversation.producer_terminal = Some(SermoTerminal::Done);
+                    conversation.resource_lease = cleanup;
+                    conversation.release_if_complete();
+                    return Ok(());
+                }
                 Err(data) => (
                     SermoTier::Host,
                     Vec::new(),
@@ -437,6 +631,14 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         conversation.queue.extend(items);
         conversation.producer_terminal = terminal;
         conversation.task = task;
+        conversation.resource_lease = db_resource_cleanup(
+            &route,
+            &cleanup_opener,
+            conversation.queue.front().and_then(|value| match value {
+                Value::Int(identity) => Some(*identity),
+                _ => None,
+            }),
+        );
         conversation.release_if_complete();
         Ok(())
     }
@@ -632,6 +834,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     }
                     None => error.message = error_text(data),
                 }
+                if let Some(facts) = database_error_facts(data) {
+                    for (key, value) in facts {
+                        error.args.push((format!("db_{key}"), value));
+                    }
+                }
                 Err(error)
             }
             (Some(SermoTerminal::Cancel), _) => Err(RunnerError::conversion(
@@ -734,6 +941,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             state.close_error = Some(error_text(data));
         }
         state.release();
+        let cleanup = state.take_resource_lease();
+        drop(state);
+        let cleanup_error =
+            cleanup.and_then(|lease| lease.cleanup.and_then(|cleanup| cleanup().err()));
+        if let Some(error) = cleanup_error {
+            conversation.borrow_mut().close_error = Some(error);
+        }
         true
     }
 
@@ -751,5 +965,55 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             .close_error
             .take()
             .unwrap_or_default()
+    }
+
+    pub(crate) fn sermo_set_resource_error(sermo: &Rc<RefCell<SermoValue>>, message: String) {
+        sermo.borrow().conversation.borrow_mut().close_error = Some(message);
+    }
+
+    pub(crate) fn sermo_resource_failed(sermo: &Rc<RefCell<SermoValue>>) -> bool {
+        sermo.borrow().conversation.borrow().close_error.is_some()
+    }
+
+    pub(crate) fn sermo_take_resource_error(sermo: &Rc<RefCell<SermoValue>>) -> String {
+        sermo
+            .borrow()
+            .conversation
+            .borrow_mut()
+            .close_error
+            .take()
+            .unwrap_or_default()
+    }
+
+    /// Recover a typed resource identifier from a retained database channel.
+    /// Cleanup consumes only the one-shot callback; the authenticated kind and
+    /// id remain available until the conversation's final reference drops.
+    pub(crate) fn sermo_resource_id(
+        &self,
+        sermo: &Rc<RefCell<SermoValue>>,
+        expected_kind: &str,
+        span: Span,
+    ) -> Result<i64, RunnerError> {
+        let conversation = Rc::clone(&sermo.borrow().conversation);
+        let state = conversation.borrow();
+        let Some(lease) = state.resource_lease.as_ref() else {
+            return Err(RunnerError::internal(
+                span,
+                "conversation has no resource lease",
+            ));
+        };
+        if lease.kind != expected_kind {
+            return Err(RunnerError::internal(
+                span,
+                "conversation resource kind mismatch",
+            ));
+        }
+        if lease.cleanup.is_none() {
+            return Err(RunnerError::internal(
+                span,
+                "Closed: conversation resource lease is already closed",
+            ));
+        }
+        Ok(lease.id)
     }
 }

@@ -5664,3 +5664,7 @@ help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scrip
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "Experimentum EVM recusat {shape} ({reason})"
 help = "Utere tantum parte scalari evm_entry; hoc experimentum nec fasciculos nec exsecutionem sustinet."
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "native resource leases are not implemented for this target"
+help = "execute resource scopes with the runner or generated Rust"
