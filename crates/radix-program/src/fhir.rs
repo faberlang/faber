@@ -152,7 +152,7 @@ pub fn build_package_fhir(
             error.to_string(),
         )]
     })?;
-    crate::nucleum::attach_canonical_mir(&mut nucleum, &mut package.nodes)?;
+    crate::nucleum::attach_canonical_mir(&mut nucleum, &mut package.nodes, config.device_mode)?;
     let nucleum_path = crate::nucleum::write_nucleum_sidecar(&artifact_root, &nucleum)?;
     Ok(PackageFhir {
         root: artifact_root,

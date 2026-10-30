@@ -583,6 +583,7 @@ fn imported_mutator_interface() -> crate::file_interface::FileInterface {
             err: None,
             is_async: false,
             is_generator: false,
+            eligibility: None,
             device: None,
         },
         visibility: radix_syntax::MemberVisibility::Publica,

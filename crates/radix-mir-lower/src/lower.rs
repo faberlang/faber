@@ -82,6 +82,7 @@ mod conversio_route;
 pub mod expr;
 mod fractus_potentia;
 mod item;
+mod kernel_eligibility;
 pub mod lane_form;
 pub mod monomorphize;
 pub mod package_instantiate;
@@ -627,6 +628,8 @@ pub struct ImportedCallableParam {
 pub struct MirLoweringOptions {
     /// How `@ kernel` functions lower; see [`KernelLowering`].
     pub kernel_lowering: KernelLowering,
+    /// SPIKE: infer separate device variants for proven local scalar helpers.
+    pub infer_kernel_helpers: bool,
     /// Parsed runtime CLI record fields keyed by the `argumenta` record
     /// `TypeId` (entry record and each `@ imperium` command record), so
     /// surfaces sharing a binding name do not collide.
@@ -752,6 +755,7 @@ pub fn lower_analyzed_unit(
         ranged_remove_below_minimum: interner.intern("list length range: removal below the minimum"),
     };
     let kernel_lowering = options.kernel_lowering;
+    let infer_kernel_helpers = options.infer_kernel_helpers;
     let mut lowerer = MirLowerer {
         unit,
         types: &types,
@@ -796,6 +800,9 @@ pub fn lower_analyzed_unit(
         // kernel; host lowering keeps the storage-preserving copy and skips
         // the fragment machinery.
         if kernel_lowering == KernelLowering::Device {
+            if infer_kernel_helpers {
+                kernel_eligibility::materialize(unit, &types, &mut program, &mut device_function_metadata)?;
+            }
             apply_device_form_lowering(
                 unit,
                 &types,
@@ -805,6 +812,8 @@ pub fn lower_analyzed_unit(
                 &device_function_metadata,
                 &generic_templates,
             )?;
+        } else if infer_kernel_helpers {
+            kernel_eligibility::register_reference_candidates(unit, &types, &program, &mut device_function_metadata);
         }
         attach_backend_refusals(unit, &program, &mut device_function_metadata);
         // The display tokens the file holding the unit prints through: its
@@ -1756,6 +1765,9 @@ impl<'a> MirLowerer<'a> {
         if let Some(entry) = &self.unit.hir.entry {
             self.lower_entry(entry, &body_ctx);
         }
+        if self.options.infer_kernel_helpers && self.options.kernel_lowering == KernelLowering::Device {
+            self.lower_inferred_tensor_variants(&body_ctx);
+        }
         self.resolve_pending_tensor_limes();
     }
 
@@ -2515,6 +2527,14 @@ struct FilumCapture {
     ty: MirType,
 }
 
+/// An authored permission scope and its enclosing control boundaries.
+#[derive(Debug, Clone, Copy)]
+struct EligibilityScopeContext {
+    breakables_len: usize,
+    /// Monotonic lexical capture order when this permission scope opened.
+    capture_depth: usize,
+}
+
 /// An open handled block that carries device fault-delivery markers (U9-5).
 #[derive(Debug, Clone, Copy)]
 struct DeviceBlockContext {
@@ -2833,6 +2853,8 @@ pub struct FunctionBuilder<'a> {
     /// Handled blocks open now that carry device markers; empty unless the
     /// unit declares a `⇥` kernel.
     device_blocks: Vec<DeviceBlockContext>,
+    /// Authored active-execution permission, independent of fault ownership.
+    eligibility_scopes: Vec<EligibilityScopeContext>,
     /// Active `capta` trap boundaries (UT); see [`TrapContext`].
     traps: Vec<TrapContext>,
     /// Monotonic DFS order shared by handler and trap pushes, so
@@ -2922,6 +2944,7 @@ impl<'a> FunctionBuilder<'a> {
             filum_capture: None,
             handlers: Vec::new(),
             device_blocks: Vec::new(),
+            eligibility_scopes: Vec::new(),
             traps: Vec::new(),
             capture_depth: 0,
             materializing_consts: FxHashSet::default(),
@@ -5448,7 +5471,8 @@ impl<'a> FunctionBuilder<'a> {
             return false;
         }
 
-        block.terminator = Some(MirTerminator { kind, span });
+        let kind = self.with_eligibility_error_cleanup(kind, span);
+        self.block_mut(current).terminator = Some(MirTerminator { kind, span });
         self.current = None;
         self.last_terminated = Some(current);
         true

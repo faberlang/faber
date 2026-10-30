@@ -1462,11 +1462,11 @@ fn check_air_json_machine_rows_are_versioned_and_complete() {
     );
 }
 
-/// ALA-3 pin: `--json` without `--air` is rejected at parse time.
+/// Machine rows require a selected advisory report.
 #[test]
-fn cli_rejects_check_json_without_air() {
-    let error =
-        Cli::try_parse_from(["faber", "check", "--json"]).expect_err("--json requires --air");
+fn cli_rejects_check_json_without_a_report() {
+    let error = Cli::try_parse_from(["faber", "check", "--json"])
+        .expect_err("--json requires an advisory report");
     let rendered = error.to_string();
     assert!(
         rendered.contains("--air"),
@@ -1561,4 +1561,72 @@ fn format_help_documents_width() {
     assert!(words.contains("--width <N>"), "{help}");
     assert!(words.contains("[format] width"), "{help}");
     assert!(words.contains("with neither set nothing wraps"), "{help}");
+}
+
+#[test]
+fn device_mode_cli_defaults_and_accepts_both_compilation_modes() {
+    for command in ["check", "build", "run"] {
+        for (flag, expected) in [
+            (None, crate::cli::DeviceMode::Explicit),
+            (
+                Some("--device-mode=explicit"),
+                crate::cli::DeviceMode::Explicit,
+            ),
+            (
+                Some("--device-mode=eligible"),
+                crate::cli::DeviceMode::Eligible,
+            ),
+        ] {
+            let mut argv = vec!["faber", command, "main.fab"];
+            argv.extend(flag);
+            let cli = Cli::try_parse_from(argv).expect("compilation mode parses");
+            let actual = match cli.command.expect("command") {
+                crate::cli::Command::Check(args) => args.device_mode,
+                crate::cli::Command::Build(args) => args.device_mode,
+                crate::cli::Command::Run(args) => args.device_mode,
+                other => panic!("unexpected command: {other:?}"),
+            };
+            assert_eq!(actual, expected, "{command} {flag:?}");
+            assert_eq!(
+                actual.to_compiler() == radix::module::driver::DeviceMode::Eligible,
+                expected == crate::cli::DeviceMode::Eligible
+            );
+        }
+        let error = Cli::try_parse_from(["faber", command, "main.fab", "--device-mode=auto"])
+            .expect_err("backend selection is not compilation policy");
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+    }
+}
+
+#[test]
+fn device_eligibility_json_cli_accepts_device_and_preserves_air_exclusion() {
+    let cli = Cli::try_parse_from(["faber", "check", "main.fab", "--device=cpu", "--json"])
+        .expect("device report JSON parses");
+    let Some(crate::cli::Command::Check(args)) = cli.command else {
+        panic!("check");
+    };
+    assert!(args.json);
+    assert!(args.device.is_some());
+    let error = Cli::try_parse_from([
+        "faber",
+        "check",
+        "main.fab",
+        "--device=cpu",
+        "--air",
+        "--json",
+    ])
+    .expect_err("one advisory report per invocation");
+    assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+}
+
+#[test]
+fn device_eligibility_compiled_image_runner_rejects_compilation_mode_override() {
+    let error = Cli::try_parse_from([
+        "faber",
+        "__fmir-run",
+        "program.fmir",
+        "--device-mode=eligible",
+    ])
+    .expect_err("a compiled image keeps its embedded admission policy");
+    assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
 }

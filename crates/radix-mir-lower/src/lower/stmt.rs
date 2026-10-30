@@ -75,6 +75,7 @@ impl HirVisitor for FunctionBuilder<'_> {
                         .and_then(|context| context.perge_target)
                     {
                         Some(exit_target) => {
+                            self.emit_eligibility_exits_to(self.breakables.len(), stmt.span);
                             self.terminate_current(MirTerminatorKind::Goto(exit_target), stmt.span);
                         }
                         None => self
@@ -89,6 +90,7 @@ impl HirVisitor for FunctionBuilder<'_> {
                     };
                     self.fold_reduction_value(value, stmt.span);
                     if let Some(target) = self.breakables.last().and_then(|c| c.perge_target) {
+                        self.emit_eligibility_exits_to(self.breakables.len(), stmt.span);
                         self.terminate_open_current(MirTerminatorKind::Goto(target), stmt.span);
                     }
                     return;

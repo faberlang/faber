@@ -119,6 +119,7 @@ pub(super) fn collect_runtime_call_requirement(
         | MirIntrinsic::Sermo(_)
         | MirIntrinsic::Cede
         | MirIntrinsic::DeviceBlock(_)
+        | MirIntrinsic::EligibilityScope(_)
         | MirIntrinsic::GpuBuiltin(_)
         | MirIntrinsic::Gradient(_)
         | MirIntrinsic::TypeCheck(_)

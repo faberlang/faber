@@ -495,6 +495,13 @@ impl<'a> InstantiationChecker<'a> {
     }
 
     fn role_of_function(&self, function: &MirFunction) -> RoleKind {
+        if self
+            .metadata
+            .get(&function.id)
+            .is_some_and(|row| row.origin == MirFunctionOrigin::InferredKernelEntry)
+        {
+            return RoleKind::Entry;
+        }
         if let Some(source) = function.source {
             match self.roles.get(&source) {
                 Some(MirDeviceRole::Kernel) => return RoleKind::Entry,
@@ -512,6 +519,21 @@ impl<'a> InstantiationChecker<'a> {
             .is_some_and(|metadata| metadata.origin == MirFunctionOrigin::SyntheticKernelClosure)
         {
             return RoleKind::SyntheticKernel;
+        }
+        if self
+            .metadata
+            .get(&function.id)
+            .is_some_and(|metadata| metadata.origin == MirFunctionOrigin::InferredKernelHelper)
+        {
+            return if self
+                .metadata
+                .get(&function.id)
+                .is_some_and(|row| row.role == MirDeviceRole::Kernel)
+            {
+                RoleKind::Entry
+            } else {
+                RoleKind::Fragment
+            };
         }
         match function.shader_stage {
             Some(MirKernelShaderStage::Fragment | MirKernelShaderStage::Vertex) => RoleKind::Graphics,

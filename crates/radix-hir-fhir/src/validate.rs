@@ -3001,6 +3001,7 @@ fn validate_interner(rows: &[String]) -> Result<(), HirArtifactError> {
 }
 
 struct IntegrityChecks<'a> {
+    types: &'a [radix_types::Type],
     def_registry: &'a FxHashSet<radix_types::DefId>,
     hir_registry: &'a FxHashSet<radix_hir::HirId>,
     type_count: usize,
@@ -4546,8 +4547,76 @@ pub(crate) fn validate_referential_integrity(
         iface: &crate::artifact::FileInterfaceSnapshot,
         checks: &IntegrityChecks<'_>,
     ) -> Result<(), HirArtifactError> {
-        use crate::artifact::FileExportSnapshot;
+        use crate::artifact::{DeviceBodyChannelWire, FileExportSnapshot};
 
+        let mut device_members = std::collections::BTreeSet::new();
+        let mut eligibility_members = std::collections::BTreeSet::new();
+        for (member, contract) in &iface.eligibility_contracts {
+            checks.check_symbol(*member)?;
+            let signature = iface.exports.iter().find_map(|(name, export)| {
+                if name != member {
+                    return None;
+                }
+                match export {
+                    FileExportSnapshot::Function(sig) => Some(sig),
+                    _ => None,
+                }
+            });
+            let scalar = |ty: radix_types::TypeId| {
+                matches!(
+                    checks.types.get(ty.0 as usize),
+                    Some(radix_types::Type::SizedNumeric(
+                        radix_types::Primitive::Fractus,
+                        radix_types::NumericWidth::F32
+                    ))
+                )
+            };
+            let signature_valid = signature.is_some_and(|sig| {
+                sig.type_params.is_empty()
+                    && !sig.is_async
+                    && !sig.is_generator
+                    && sig.err.is_none()
+                    && scalar(sig.ret)
+                    && sig.params.iter().all(|param| {
+                        scalar(param.ty)
+                            && param.mode == radix_types::SemanticParamMode::Owned
+                            && !param.optional
+                            && !param.sponte
+                    })
+            });
+            let proof_valid = match contract.proof {
+                crate::artifact::EligibilityProofWire::ScalarF32V1 => {
+                    matches!(contract.body, DeviceBodyChannelWire::Source) && signature_valid
+                }
+            };
+            if !eligibility_members.insert(member.0) || !proof_valid {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "EligibilityContract",
+                    detail: "eligibility proof must name one concrete scalar-f32 source callable"
+                        .to_owned(),
+                });
+            }
+        }
+        for (member, contract) in &iface.device_contracts {
+            checks.check_symbol(*member)?;
+            if !device_members.insert(member.0)
+                || !iface.exports.iter().any(|(name, export)| {
+                    name == member && matches!(export, FileExportSnapshot::Function(_))
+                })
+            {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "DeviceContract",
+                    detail: "device contract must name one exported function".to_owned(),
+                });
+            }
+            if matches!(&contract.body, DeviceBodyChannelWire::Canonical { template, .. } if template.is_empty())
+            {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "DeviceContract",
+                    detail: "canonical device body must have template bytes".to_owned(),
+                });
+            }
+        }
         for (sym, export) in &iface.exports {
             checks.check_symbol(*sym)?;
             match export {
@@ -4639,6 +4708,7 @@ pub(crate) fn validate_referential_integrity(
                 collect_def_registry_for_parts(&provider.hir, &libraries, &provider.resolver);
             let hir_registry = collect_hir_registry_for_hir(&provider.hir);
             let checks = IntegrityChecks {
+                types: provider.types.types(),
                 def_registry: &def_registry,
                 hir_registry: &hir_registry,
                 type_count: provider.types.type_count(),
@@ -4794,6 +4864,7 @@ pub(crate) fn validate_referential_integrity(
     let hir_registry = collect_hir_registry(artifact);
 
     let checks = IntegrityChecks {
+        types: artifact.types.types(),
         def_registry: &def_registry,
         hir_registry: &hir_registry,
         type_count,
@@ -4853,6 +4924,8 @@ pub(crate) fn validate_referential_integrity(
             checks.check_type(ty)?;
         }
     }
+
+    validate_kernel_eligibility(artifact, &checks)?;
 
     // 4. resolved_uses: DefId keys (Local) and enclosing DefIds.
     for use_wire in &artifact.resolved_uses {
@@ -5319,3 +5392,121 @@ fn validate_presentation_structural_ends(
 #[cfg(test)]
 #[path = "validate_test.rs"]
 mod tests;
+
+/// Facts are mandatory for each local callable. Missing targets remain explicit
+/// nonproof edges; a portable artifact cannot turn absence into eligibility.
+fn validate_kernel_eligibility(
+    artifact: &HirArtifact,
+    checks: &IntegrityChecks<'_>,
+) -> Result<(), HirArtifactError> {
+    use crate::artifact::{EligibilityReasonWire as R, EligibilityStatusWire as S};
+    let malformed = |detail: String| HirArtifactError::MalformedSnapshot {
+        kind: "kernel eligibility",
+        detail,
+    };
+    let mut rows = FxHashMap::default();
+    for (id, row) in &artifact.kernel_eligibility.functions {
+        checks.check_def(*id)?;
+        if rows.insert(*id, row).is_some() {
+            return Err(malformed(format!("duplicate callable DefId({})", id.0)));
+        }
+    }
+    let mut required = Vec::new();
+    for item in &artifact.hir.items {
+        match &item.kind {
+            radix_hir::HirItemKind::Function(_) => required.push(item.def_id),
+            radix_hir::HirItemKind::Struct(strukt) => {
+                required.extend(strukt.methods.iter().map(|method| method.def_id))
+            }
+            radix_hir::HirItemKind::Interface(interface) => {
+                required.extend(interface.methods.iter().map(|method| method.def_id))
+            }
+            _ => {}
+        }
+    }
+    for id in required {
+        if !rows.contains_key(&id) {
+            return Err(malformed(format!("missing callable DefId({})", id.0)));
+        }
+    }
+    for (id, row) in &artifact.kernel_eligibility.functions {
+        if row.status == S::Proven && !row.reasons.is_empty() {
+            return Err(malformed(format!(
+                "proven callable DefId({}) has missing proofs",
+                id.0
+            )));
+        }
+        if row.status == S::Conditional
+            && (row.reasons.is_empty()
+                || !row
+                    .reasons
+                    .iter()
+                    .all(|reason| matches!(reason, R::Generic)))
+        {
+            return Err(malformed(format!(
+                "conditional callable DefId({}) has no generic condition",
+                id.0
+            )));
+        }
+        if row.status != S::Proven && row.reasons.is_empty() {
+            return Err(malformed(format!(
+                "nonproven callable DefId({}) has no reason",
+                id.0
+            )));
+        }
+        for dependency in &row.dependencies {
+            if !rows.contains_key(dependency) && !row.reasons.iter().any(|reason| matches!(reason, R::UnresolvedDependency(target) if target == dependency)) {
+                return Err(malformed(format!("call edge DefId({}) has no proof or unresolved reason", dependency.0)));
+            }
+            if matches!(row.status, S::Proven | S::Conditional)
+                && !rows
+                    .get(dependency)
+                    .is_some_and(|callee| callee.status == S::Proven)
+            {
+                return Err(malformed(format!(
+                    "proven callable DefId({}) has unproven dependency",
+                    id.0
+                )));
+            }
+        }
+        for reason in &row.reasons {
+            match reason {
+                R::Dependency(target) => {
+                    checks.check_def(*target)?;
+                }
+                R::UnresolvedDependency(target) if !row.dependencies.contains(target) => {
+                    return Err(malformed(format!(
+                        "unresolved DefId({}) is not a call edge",
+                        target.0
+                    )));
+                }
+                R::Legality(error) if error.code.is_empty() => {
+                    return Err(malformed(
+                        "legality reason has no diagnostic code".to_owned(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    let nodes = rows.keys().copied().collect();
+    let edges: FxHashMap<_, _> = rows
+        .iter()
+        .map(|(id, row)| (*id, row.dependencies.clone()))
+        .collect();
+    let components = radix_types::type_graph::strongly_connected_components(&nodes, &edges);
+    let mut sizes = FxHashMap::<usize, usize>::default();
+    for component in components.values() {
+        *sizes.entry(*component).or_default() += 1;
+    }
+    for (id, row) in rows {
+        let recursive = sizes[&components[&id]] > 1 || row.dependencies.contains(&id);
+        if matches!(row.status, S::Proven | S::Conditional) && recursive {
+            return Err(malformed(format!(
+                "proven callable DefId({}) has recursive dependency",
+                id.0
+            )));
+        }
+    }
+    Ok(())
+}

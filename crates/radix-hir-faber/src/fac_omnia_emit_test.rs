@@ -52,6 +52,9 @@ impl KeywordSurface for EnSurface {
             "fac" => "do",
             "omnia" => "all",
             "machina" => "device",
+            "idonea" => "eligible",
+            "dum" => "while",
+            "verum" => "true",
             key => key,
         }
     }
@@ -78,6 +81,9 @@ impl KeywordPack for EnPack {
             "do" => Some("fac"),
             "all" => Some("omnia"),
             "device" => Some("machina"),
+            "eligible" => Some("idonea"),
+            "while" => Some("dum"),
+            "true" => Some("verum"),
             "catch" => Some("cape"),
             _ => None,
         }
@@ -314,4 +320,93 @@ fn english_do_device_round_trips() {
         "en surface renders `do device`, got:\n{code}"
     );
     assert_fac_modifier(&code, true, true, radix_syntax::FacModifier::Machina);
+}
+
+#[test]
+fn eligible_block_and_handler_round_trip_in_both_locales() {
+    for english in [false, true] {
+        for with_catch in [false, true] {
+            let mut ctx = Ctx::new();
+            let block = expr(HirExpressionKind::Block(fac_block(
+                HirBreakableKind::FacIdonea,
+                1,
+            )));
+            let expression = if with_catch {
+                let catch = ctx.cape("err", 2);
+                expr(HirExpressionKind::Handled {
+                    body: HirBlock::simple(Vec::new(), Some(Box::new(block)), Span::default()),
+                    catch: Box::new(catch),
+                })
+            } else {
+                block
+            };
+            let code = if english {
+                ctx.render(&expression, &EnSurface)
+            } else {
+                ctx.render(&expression, &LatinSurface)
+            };
+            assert!(
+                code.starts_with(if english {
+                    "do eligible {"
+                } else {
+                    "fac idonea {"
+                }),
+                "{code}"
+            );
+            assert_fac_modifier(
+                &code,
+                english,
+                with_catch,
+                radix_syntax::FacModifier::Idonea,
+            );
+        }
+    }
+}
+
+#[test]
+fn eligible_loop_round_trips_body_marker_and_condition_in_both_locales() {
+    for english in [false, true] {
+        let ctx = Ctx::new();
+        let condition = expr(HirExpressionKind::Literal(HirLiteral::Bool(true)));
+        let stop = expr(HirExpressionKind::Si {
+            cond: Box::new(expr(HirExpressionKind::Unary(
+                radix_hir::HirUnOp::Not,
+                Box::new(condition),
+            ))),
+            then_block: HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(3),
+                    kind: HirStatementKind::Rumpe,
+                    span: Span::default(),
+                }],
+                None,
+                Span::default(),
+            ),
+            then_catch: None,
+            else_block: None,
+        });
+        let mut body = fac_block(HirBreakableKind::FacIdoneaLoop, 1);
+        body.statements.push(HirStatement {
+            id: HirId(4),
+            kind: HirStatementKind::Expr(stop),
+            span: Span::default(),
+        });
+        let expression = expr(HirExpressionKind::Loop(body));
+        let code = if english {
+            ctx.render(&expression, &EnSurface)
+        } else {
+            ctx.render(&expression, &LatinSurface)
+        };
+        assert_fac_modifier(&code, english, false, radix_syntax::FacModifier::Idonea);
+        let parsed = radix_parser::parse(if english {
+            radix_lexer::lex_with_locale_pack(&code, &EnPack)
+        } else {
+            radix_lexer::lex(&code)
+        });
+        let program = parsed.program.expect("program");
+        let StmtKind::Fac(fac) = &program.statements[0].kind else {
+            panic!("fac loop")
+        };
+        assert!(fac.while_.is_some(), "{code}");
+    }
 }

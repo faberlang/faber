@@ -8,6 +8,8 @@ use std::fmt;
 /// layer) to render its own diagnostic with the established issue codes.
 #[derive(Debug)]
 pub enum FmirImageError {
+    /// Compiled function provenance is absent, dangling, or inconsistent.
+    FunctionMetadataInvalid { detail: String },
     /// The payload is not valid TOML (text image) or postcard (binary image)
     /// for the image schema.
     Parse(String),
@@ -296,6 +298,9 @@ pub enum FmirImageError {
 impl fmt::Display for FmirImageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::FunctionMetadataInvalid { detail } => {
+                write!(f, "invalid device-function metadata: {detail}")
+            }
             Self::Parse(detail) => write!(f, "{detail}"),
             Self::VersionMismatch { actual, expected } => {
                 fmt_version_mismatch(f, *actual, *expected)

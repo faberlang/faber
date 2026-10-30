@@ -300,7 +300,9 @@ impl KernelWalk<'_, '_> {
             );
             return;
         }
-        if self.env.facts.kernels.contains_key(def_id) {
+        if self.env.facts.kernels.contains_key(def_id)
+            || self.env.facts.eligible_helpers.contains(def_id)
+        {
             self.callees.push(*def_id);
         } else if self.env.facts.host_functions.contains(def_id) {
             self.not_a_kernel(expr.span, *def_id);
@@ -383,7 +385,9 @@ impl KernelWalk<'_, '_> {
         else {
             return;
         };
-        if self.env.facts.kernels.contains_key(&target) {
+        if self.env.facts.kernels.contains_key(&target)
+            || self.env.facts.eligible_helpers.contains(&target)
+        {
             self.callees.push(target);
         } else {
             self.not_a_kernel(expr.span, target);

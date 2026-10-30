@@ -721,6 +721,7 @@ pub(super) fn lower_package_units<'a>(
     cli_plan: &CliPackagePlan,
     no_fuse: bool,
     kernel_lowering: KernelLowering,
+    infer_kernel_helpers: bool,
 ) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
     struct PendingUnit<'a> {
         lowered: LoweredMirUnit<'a>,
@@ -961,6 +962,7 @@ pub(super) fn lower_package_units<'a>(
             &cli_plan.entry_records,
             no_fuse,
             kernel_lowering,
+            infer_kernel_helpers,
             &imported_function_params,
         )?;
         // Remap from the post-lowering table: lowering appends runtime and
@@ -1235,6 +1237,7 @@ pub(super) fn lower_package_units<'a>(
                     analysis.application_view(),
                     radix_mir_lower::lower::MirLoweringOptions {
                         kernel_lowering,
+                        infer_kernel_helpers,
                         imported_function_params: std::sync::Arc::new(
                             imported_function_params
                                 .iter()
@@ -1485,6 +1488,7 @@ pub(super) fn lower_package_units<'a>(
         &cli_plan.entry_records,
         no_fuse,
         kernel_lowering,
+        infer_kernel_helpers,
         &entry_imported_function_params,
     )?;
     if !entry_method_rewrites.is_empty() {
@@ -3706,6 +3710,7 @@ pub(super) fn lower_unit<'a>(
     cli_entry_records: &CliEntryRecords,
     no_fuse: bool,
     kernel_lowering: KernelLowering,
+    infer_kernel_helpers: bool,
     imported_function_params: &std::sync::Arc<
         HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>,
     >,
@@ -3723,6 +3728,7 @@ pub(super) fn lower_unit<'a>(
             radix_mir_lower::lower::MirLoweringOptions {
                 cli_parsed_record_fields_by_type: std::sync::Arc::new(fields.into_iter().collect()),
                 kernel_lowering,
+                infer_kernel_helpers,
                 imported_function_params: std::sync::Arc::new(
                     imported_function_params
                         .iter()
@@ -3737,6 +3743,7 @@ pub(super) fn lower_unit<'a>(
             unit.analysis.application_view(),
             radix_mir_lower::lower::MirLoweringOptions {
                 kernel_lowering,
+                infer_kernel_helpers,
                 imported_function_params: std::sync::Arc::new(
                     imported_function_params
                         .iter()

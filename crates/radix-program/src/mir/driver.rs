@@ -253,6 +253,7 @@ fn link_package_lowered_functions<R>(
         &cli_plan,
         config.no_fuse,
         config.kernel_lowering,
+        config.device_mode == radix_module::driver::DeviceMode::Eligible,
     )?;
     lowered = canonicalize_direct_definition_callees(lowered, &anchor_path)?;
     validate_program(lowered.validated.program(), lowered.validated.validation()).map_err(
@@ -456,6 +457,7 @@ fn prepare_package_mir<R>(
         &cli_plan,
         config.no_fuse,
         config.kernel_lowering,
+        config.device_mode == radix_module::driver::DeviceMode::Eligible,
     )?;
     // The radix-air lowering emits every call as a `Definition` edge; the
     // boundary-ABI lane only admits direct-call shapes, so unambiguous
@@ -473,6 +475,7 @@ fn prepare_package_mir<R>(
     let runtime_requirements = collect_package_runtime_requirements(&lowered, &cli_plan);
     let device_config = device_config()?;
     let prepared = PreparedPackageMir {
+        device_mode: config.device_mode,
         entry_path: entry_path.clone(),
         source_paths,
         runtime_requirements,

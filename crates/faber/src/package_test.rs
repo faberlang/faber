@@ -376,6 +376,7 @@ fn manifest_target_command_probe() {
     match operation.to_str().expect("probe operation") {
         "check" => super::cmd_check_package(
             radix::services::CheckCommand {
+                device_mode: radix::module::driver::DeviceMode::Explicit,
                 input: vec![input],
                 package: true,
                 permissive: false,
@@ -393,6 +394,7 @@ fn manifest_target_command_probe() {
         ),
         "build" | "build-explicit" => super::cmd_build(
             radix::services::BuildCommand {
+                device_mode: radix::module::driver::DeviceMode::Explicit,
                 input,
                 out_dir: PathBuf::new(),
                 package: true,

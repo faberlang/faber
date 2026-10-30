@@ -25,6 +25,7 @@ use crate::semantic::format_faber_type;
 use crate::semantic::passes::fragment_definition::{DeviceEffectKind, FragmentEffectTable};
 use handroll::FxHashMap;
 use radix_hir_fhir::{FhirPackageModule, SCHEMA_VERSION};
+use radix_types::DeviceMode;
 use serde::{Deserialize, Serialize};
 
 pub use radix_hir_fhir::{
@@ -244,6 +245,13 @@ pub fn load_package(bytes: &[u8]) -> Result<LoadedHirPackage, FhirPackageError> 
 /// Structured failure for nucleum package metadata / import checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NucleumPackageError {
+    /// A compiled body belongs to a different compilation policy.
+    IncompatibleBodyMode {
+        name: String,
+        module: String,
+        expected: DeviceMode,
+        found: DeviceMode,
+    },
     /// An importable device function has no body at all (signature-only).
     SignatureOnlyImport { name: String, module: String },
     /// Concrete device call graph contains a cycle after import resolution.
@@ -269,6 +277,14 @@ pub enum NucleumPackageError {
 impl NucleumPackageError {
     fn into_fhir(self) -> FhirPackageError {
         match self {
+            Self::IncompatibleBodyMode { name, module, expected, found } => FhirPackageError::MalformedUnit {
+                module,
+                detail: format!(
+                    "device body `{name}` was compiled in {} mode; requested {}",
+                    found.as_str(),
+                    expected.as_str()
+                ),
+            },
             Self::SignatureOnlyImport { name, module } => FhirPackageError::MalformedUnit {
                 module,
                 detail: format!("signature-only nucleum device function `{name}` cannot be imported"),
@@ -302,7 +318,8 @@ impl NucleumPackageError {
     #[must_use]
     pub fn issue(&self) -> &'static str {
         match self {
-            Self::SignatureOnlyImport { .. }
+            Self::IncompatibleBodyMode { .. }
+            | Self::SignatureOnlyImport { .. }
             | Self::MirBodyMissing { .. }
             | Self::BodyHashMismatch { .. }
             | Self::IncompatibleBodyVersion { .. } => "nucleum_fragment_effect",
@@ -315,6 +332,7 @@ impl NucleumPackageError {
     pub fn reason(&self) -> &'static str {
         match self {
             Self::SignatureOnlyImport { .. } | Self::MirBodyMissing { .. } => "missing_body",
+            Self::IncompatibleBodyMode { .. } => "incompatible_body_mode",
             Self::BodyHashMismatch { .. } => "body_hash_mismatch",
             Self::IncompatibleBodyVersion { .. } => "stale_body_version",
             Self::CyclicCallGraph { .. } => "cycle",
@@ -325,6 +343,12 @@ impl NucleumPackageError {
 impl std::fmt::Display for NucleumPackageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::IncompatibleBodyMode { name, module, expected, found } => write!(
+                f,
+                "device body `{name}` in `{module}` was compiled in {} mode; requested {}",
+                found.as_str(),
+                expected.as_str()
+            ),
             Self::SignatureOnlyImport { name, module } => {
                 write!(
                     f,
@@ -416,6 +440,8 @@ pub struct DeviceEffectRecord {
 /// subject, and [`NucleumItemMetadata::canonical_template`] rejects it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceBodyArtifact {
+    /// Compilation authority under which the canonical MIR was produced.
+    pub device_mode: DeviceMode,
     /// Postcard-encoded [`crate::mir::MirFunction`] for the specialized body.
     pub mir: Vec<u8>,
     pub type_constraints: Vec<DeviceBodyConstraint>,
@@ -517,9 +543,11 @@ impl NucleumItemMetadata {
             NucleumVisibility::Public => InterfaceDeviceVisibility::Public,
             NucleumVisibility::Private => InterfaceDeviceVisibility::Private,
         };
-        let body = match self.canonical_template() {
-            Ok(template) => InterfaceBodyChannel::Canonical(InterfaceCanonicalBody::new(template)),
-            Err(_) => InterfaceBodyChannel::Missing,
+        let body = match (self.canonical_template(), self.body.as_ref()) {
+            (Ok(template), Some(body)) => {
+                InterfaceBodyChannel::Canonical(InterfaceCanonicalBody::new(template, body.device_mode))
+            }
+            _ => InterfaceBodyChannel::Missing,
         };
         InterfaceDeviceContract { role, visibility, body }
     }
@@ -608,17 +636,32 @@ impl NucleumProgramMetadata {
         Ok(())
     }
 
-    /// Fail closed when an importable fragment has no canonical MIR bytes.
-    ///
-    /// Fragment-scoped subset (the production attach flow lowers
-    /// fragment-bearing units); the full v2 import gate over every
-    /// importable device body is
-    /// [`Self::verify_importable_device_bodies`].
+    /// Reject compiled device bodies produced under a different policy.
+    /// Source HIR without attached MIR remains independent of policy.
     ///
     /// # Errors
+    /// Returns an incompatible-mode error for a nonempty compiled body.
+    pub fn require_compilation_mode(&self, expected: DeviceMode) -> Result<(), NucleumPackageError> {
+        for item in &self.items {
+            let Some(body) = item.body.as_ref().filter(|body| !body.mir.is_empty()) else {
+                continue;
+            };
+            if body.device_mode != expected {
+                return Err(NucleumPackageError::IncompatibleBodyMode {
+                    name: item.name.clone(),
+                    module: item.relative_path.clone(),
+                    expected,
+                    found: body.device_mode,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Require attached canonical MIR for every fragment.
     ///
-    /// Returns [`NucleumPackageError::MirBodyMissing`] when a fragment
-    /// artifact is missing postcard MIR.
+    /// # Errors
+    /// Returns a missing-body error when a fragment has no MIR bytes.
     pub fn require_canonical_mir(&self) -> Result<(), NucleumPackageError> {
         for item in &self.items {
             if item.role != NucleumRole::Fragment {
@@ -677,7 +720,12 @@ impl NucleumProgramMetadata {
     /// remaining reference) keep their pre-attach empty artifact and fail
     /// the import gate rather than serializing a hollow body.
     #[cfg(feature = "mir-core")]
-    pub fn attach_canonical_mir(&mut self, program: &crate::mir::MirProgram, relative_path: &str) {
+    pub fn attach_canonical_mir(
+        &mut self,
+        program: &crate::mir::MirProgram,
+        relative_path: &str,
+        device_mode: DeviceMode,
+    ) {
         for item in &mut self.items {
             if item.relative_path != relative_path {
                 continue;
@@ -694,6 +742,7 @@ impl NucleumProgramMetadata {
             };
             let body_hash = content_hash(&mir);
             if let Some(body) = &mut item.body {
+                body.device_mode = device_mode;
                 body.mir = mir;
                 body.body_hash = body_hash;
             }
@@ -730,6 +779,7 @@ pub fn device_body_cache_key(
     let mut shapes = shape_bindings.to_vec();
     shapes.sort_unstable();
     let mut canonical = Vec::new();
+    push_field(&mut canonical, "device_mode", artifact.device_mode.as_str().as_bytes());
     push_field(&mut canonical, "compiler", artifact.compiler_version.as_bytes());
     push_field(&mut canonical, "abi", &artifact.abi_version.to_le_bytes());
     push_field(&mut canonical, "body", artifact.body_hash.as_bytes());
@@ -739,13 +789,17 @@ pub fn device_body_cache_key(
     content_hash(&canonical)
 }
 
+const NUCLEUM_METADATA_HEADER: &[u8] = b"FNMD\x01";
+
 /// Postcard-encode nucleum program metadata (sidecar next to `.fhirpkg`).
 ///
 /// # Errors
 ///
 /// Returns the postcard codec error when the metadata cannot be encoded.
 pub fn encode_nucleum_metadata(metadata: &NucleumProgramMetadata) -> Result<Vec<u8>, postcard::Error> {
-    postcard::to_allocvec(metadata)
+    let mut bytes = NUCLEUM_METADATA_HEADER.to_vec();
+    bytes.extend(postcard::to_allocvec(metadata)?);
+    Ok(bytes)
 }
 
 /// Decode nucleum program metadata from postcard bytes.
@@ -754,7 +808,10 @@ pub fn encode_nucleum_metadata(metadata: &NucleumProgramMetadata) -> Result<Vec<
 ///
 /// Returns the postcard codec error when the payload is not valid metadata.
 pub fn decode_nucleum_metadata(bytes: &[u8]) -> Result<NucleumProgramMetadata, postcard::Error> {
-    postcard::from_bytes(bytes)
+    let payload = bytes
+        .strip_prefix(NUCLEUM_METADATA_HEADER)
+        .ok_or(postcard::Error::DeserializeBadEncoding)?;
+    postcard::from_bytes(payload)
 }
 
 /// Collect nucleum metadata from analyzed package-unit inputs.
@@ -959,6 +1016,7 @@ fn device_body_from_hir(
         .map(|effect| DeviceEffectRecord { kind: effect_kind_name(effect.kind).to_owned() })
         .collect::<Vec<_>>();
     DeviceBodyArtifact {
+        device_mode: DeviceMode::Explicit,
         // Pre-attach build state: the canonical MIR bytes and their hash are
         // supplied by `attach_canonical_mir`; the import gate rejects the
         // empty artifact instead of trusting a definition fingerprint.

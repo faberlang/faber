@@ -288,6 +288,7 @@ impl DeviceSelection {
 }
 
 pub struct PreparedPackageMir<'a> {
+    pub device_mode: radix_types::DeviceMode,
     pub entry_path: PathBuf,
     pub source_paths: Vec<PathBuf>,
     pub runtime_requirements: Vec<String>,
@@ -315,6 +316,8 @@ pub struct DeviceManifestConfig {
 }
 
 pub struct FmirPackageImage {
+    pub device_function_metadata: radix_mir::device::MirDeviceFunctionMetadataMap,
+    pub device_mode: radix_types::DeviceMode,
     pub diagnostic_path: PathBuf,
     pub format: FmirPackageImageFormat,
     pub entry_function: String,

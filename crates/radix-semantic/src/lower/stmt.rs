@@ -1723,6 +1723,7 @@ impl Lowerer<'_> {
         block.breakable = Some(match stmt.modifier {
             radix_syntax::FacModifier::Omnia => radix_hir::HirBreakableKind::FacOmnia,
             radix_syntax::FacModifier::Machina => radix_hir::HirBreakableKind::FacMachina,
+            radix_syntax::FacModifier::Idonea => radix_hir::HirBreakableKind::FacIdonea,
             radix_syntax::FacModifier::None => radix_hir::HirBreakableKind::Fac,
         });
         let expr = if let Some(cond) = &stmt.while_ {
@@ -1777,6 +1778,9 @@ impl Lowerer<'_> {
                 }
                 radix_syntax::FacModifier::Machina => {
                     loop_block.breakable = Some(radix_hir::HirBreakableKind::FacMachinaLoop);
+                }
+                radix_syntax::FacModifier::Idonea => {
+                    loop_block.breakable = Some(radix_hir::HirBreakableKind::FacIdoneaLoop);
                 }
                 radix_syntax::FacModifier::None => {}
             }

@@ -451,6 +451,9 @@ pub struct InterfaceCallable {
     pub err: Option<Box<InterfaceTypeSnapshot>>,
     pub is_async: bool,
     pub is_generator: bool,
+    /// Closed typed-body proof, independent of authored device roles.
+    /// Function-type and syntax-only snapshots never assert this fact.
+    pub eligibility: Option<InterfaceEligibilityContract>,
     /// v2 device contract (`@ nucleum`) riding the callable export (DFV2-3).
     ///
     /// `None` for ordinary callables and for function-type snapshots; the
@@ -460,6 +463,38 @@ pub struct InterfaceCallable {
 }
 
 impl InterfaceCallable {
+    /// A transported proof must retain its exact concrete signature and a
+    /// source body. This checks the contract shape, not the producer's body.
+    #[must_use]
+    pub fn eligibility_contract_valid(&self) -> bool {
+        let Some(contract) = &self.eligibility else {
+            return true;
+        };
+        let scalar = |ty: &InterfaceTypeSnapshot| {
+            matches!(
+                ty,
+                InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+            )
+        };
+        match contract.proof {
+            InterfaceEligibilityProof::ScalarF32V1 => {
+                contract.body == InterfaceBodyChannel::Source
+                    && self.type_params.is_empty()
+                    && self.tensor_edge_policy_requirements.is_empty()
+                    && !self.is_async
+                    && !self.is_generator
+                    && self.err.is_none()
+                    && scalar(&self.ret)
+                    && self.params.iter().all(|param| {
+                        scalar(&param.ty)
+                            && param.mode == SemanticParamMode::Owned
+                            && !param.optional
+                            && !param.sponte
+                            && !param.axis
+                    })
+            }
+        }
+    }
     /// Record which parameters carry the `axis` marker, in declaration order.
     ///
     /// A [`FuncSig`] collapses `axis` into [`SemanticParamMode::Owned`], so a
@@ -471,6 +506,19 @@ impl InterfaceCallable {
             param.axis = *axis;
         }
     }
+}
+
+/// Versioned ordinary-callable proof. Runtime permission and launchability
+/// are deliberately absent: consumers must obtain those at their callsite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterfaceEligibilityContract {
+    pub proof: InterfaceEligibilityProof,
+    pub body: InterfaceBodyChannel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InterfaceEligibilityProof {
+    ScalarF32V1,
 }
 
 /// Portable `limes<P>()` obligation on one exported generic type parameter.
@@ -558,6 +606,8 @@ pub enum InterfaceBodyChannel {
 /// production and the full artifact identity; DFV2-4 consumes the payload).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceCanonicalBody {
+    /// Compilation profile that produced this compiled body.
+    pub device_mode: radix_types::DeviceMode,
     /// Canonical serialized body template bytes.
     pub template: Vec<u8>,
     /// FNV-1a/64 digest over [`Self::template`], hex-encoded. Deterministic
@@ -568,13 +618,14 @@ pub struct InterfaceCanonicalBody {
 impl InterfaceCanonicalBody {
     /// Wrap canonical template bytes, hashing them.
     #[must_use]
-    pub fn new(template: Vec<u8>) -> Self {
+    pub fn new(template: Vec<u8>, device_mode: radix_types::DeviceMode) -> Self {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for byte in &template {
             hash ^= u64::from(*byte);
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
         Self {
+            device_mode,
             template,
             body_hash: format!("{hash:016x}"),
         }
@@ -682,6 +733,7 @@ pub enum FileInterfaceError {
     FieldDefaultUnsupported,
     IndexInferenceUnsupported,
     TensorEdgePolicyRequirementUnsupported,
+    EligibilityContractInvalid,
     InvalidIndexArithmetic(radix_types::IndexArithmeticError),
 }
 
@@ -1545,6 +1597,9 @@ fn import_interface_callable_inner(
     interner: &mut Interner,
     resolver: Option<&Resolver>,
 ) -> FileInterfaceResult<FuncSig> {
+    if !callable.eligibility_contract_valid() {
+        return Err(FileInterfaceError::EligibilityContractInvalid);
+    }
     let ret = import_interface_type_inner(&callable.ret, types, interner, resolver)?;
     let err = callable
         .err
@@ -1728,6 +1783,7 @@ fn snapshot_interface_callable_inner(
         // A semantic `FuncSig` carries no device fact; the v2 contract is
         // attached by the export-surface builders that know the declaration's
         // annotations and body availability (DFV2-3).
+        eligibility: None,
         device: None,
     })
 }

@@ -73,6 +73,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             &input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
             &args.args,
             diagnostic_mode,
         ),
@@ -81,6 +82,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             &input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
             &args.args,
             diagnostic_mode,
         ),
@@ -94,6 +96,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             &input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
             args.safe,
             &args.args,
             diagnostic_mode,
@@ -110,6 +113,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             &input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
             &args.args,
             diagnostic_mode,
         ),
@@ -177,6 +181,7 @@ pub(super) fn cmd_run(args: RunArgs) {
         &args.args,
         args.locale.as_deref(),
         args.diagnostics_locale.as_deref(),
+        args.device_mode.to_compiler(),
         args.safe,
         selection,
         cpu_device_shape(&args, workers),
@@ -283,6 +288,7 @@ fn interpret_path(
     program_args: &[String],
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
     safe: bool,
     selection: DeviceSelection,
     cpu: package::mir::CpuDeviceShape,
@@ -308,6 +314,7 @@ fn interpret_path(
             archive.package_input(),
             locale,
             diagnostics_locale,
+            device_mode,
             safe,
         ) {
             Ok(config) => config,
@@ -431,7 +438,7 @@ fn interpret_path(
 
     if is_package_interpret_input(path) {
         let (config, diagnostics_locale_pack) =
-            match script_package_config(path, locale, diagnostics_locale, safe) {
+            match script_package_config(path, locale, diagnostics_locale, device_mode, safe) {
                 Ok(config) => config,
                 Err(diagnostic) => {
                     eprint_run_diagnostics(
@@ -568,7 +575,7 @@ fn interpret_path(
     };
 
     let (config, diagnostics_locale_pack) =
-        match script_package_config(path, locale, diagnostics_locale, safe) {
+        match script_package_config(path, locale, diagnostics_locale, device_mode, safe) {
             Ok(config) => config,
             Err(diagnostic) => {
                 eprint_run_diagnostics(
@@ -663,6 +670,7 @@ fn script_package_config(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
     safe: bool,
 ) -> Result<
     (
@@ -678,7 +686,7 @@ fn script_package_config(
         diagnostics_locale,
     )
     .map(|(config, diagnostics_locale_pack)| {
-        let config = config.with_dev_locale_root();
+        let config = config.with_dev_locale_root().with_device_mode(device_mode);
         let config = if package::resolve_safe_kernels(safe, input) {
             config.with_safe_kernels()
         } else {
