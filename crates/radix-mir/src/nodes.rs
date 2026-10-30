@@ -49,6 +49,8 @@ pub struct MirSyntheticFunctionIdentity {
 pub enum MirFunctionOrigin {
     Source,
     SyntheticKernelClosure,
+    /// A separately proven scalar helper variant; never a launch entry.
+    InferredKernelHelper,
 }
 
 /// Visibility fact for a lowered device function.

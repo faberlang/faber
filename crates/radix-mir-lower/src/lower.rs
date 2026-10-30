@@ -82,6 +82,7 @@ mod conversio_route;
 pub mod expr;
 mod fractus_potentia;
 mod item;
+mod kernel_eligibility;
 pub mod lane_form;
 pub mod monomorphize;
 pub mod package_instantiate;
@@ -627,6 +628,8 @@ pub struct ImportedCallableParam {
 pub struct MirLoweringOptions {
     /// How `@ kernel` functions lower; see [`KernelLowering`].
     pub kernel_lowering: KernelLowering,
+    /// SPIKE: infer separate device variants for proven local scalar helpers.
+    pub infer_kernel_helpers: bool,
     /// Parsed runtime CLI record fields keyed by the `argumenta` record
     /// `TypeId` (entry record and each `@ imperium` command record), so
     /// surfaces sharing a binding name do not collide.
@@ -752,6 +755,7 @@ pub fn lower_analyzed_unit(
         ranged_remove_below_minimum: interner.intern("list length range: removal below the minimum"),
     };
     let kernel_lowering = options.kernel_lowering;
+    let infer_kernel_helpers = options.infer_kernel_helpers;
     let mut lowerer = MirLowerer {
         unit,
         types: &types,
@@ -796,6 +800,9 @@ pub fn lower_analyzed_unit(
         // kernel; host lowering keeps the storage-preserving copy and skips
         // the fragment machinery.
         if kernel_lowering == KernelLowering::Device {
+            if infer_kernel_helpers {
+                kernel_eligibility::materialize(unit, &types, &mut program, &mut device_function_metadata)?;
+            }
             apply_device_form_lowering(
                 unit,
                 &types,

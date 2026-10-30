@@ -94,6 +94,7 @@ pub(super) struct KernelFact {
 pub(super) struct ModuleFacts {
     pub kernels: FxHashMap<DefId, KernelFact>,
     pub host_functions: FxHashSet<DefId>,
+    pub eligible_helpers: FxHashSet<DefId>,
     pub names: FxHashMap<DefId, Symbol>,
     pub method_index: FxHashMap<(DefId, Symbol), DefId>,
     pub struct_fields: FxHashMap<DefId, Vec<TypeId>>,
@@ -166,7 +167,29 @@ pub fn check(
     interner: &Interner,
     tensor_edge_policies: &TensorEdgePolicyTable,
 ) -> KernelLegalityReport {
-    let facts = collect_facts(hir, interner);
+    check_with_eligible_helpers(
+        hir,
+        resolver,
+        types,
+        interner,
+        tensor_edge_policies,
+        &FxHashSet::default(),
+    )
+}
+
+/// Check authored kernels while admitting independently proved ordinary helpers.
+/// Host calls keep their authored visibility and role.
+#[must_use]
+pub fn check_with_eligible_helpers(
+    hir: &HirModule,
+    resolver: &Resolver,
+    types: &TypeTable,
+    interner: &Interner,
+    tensor_edge_policies: &TensorEdgePolicyTable,
+    eligible_helpers: &FxHashSet<DefId>,
+) -> KernelLegalityReport {
+    let mut facts = collect_facts(hir, interner);
+    facts.eligible_helpers.clone_from(eligible_helpers);
     let env = Env {
         facts: &facts,
         resolver,
@@ -250,6 +273,16 @@ pub fn check(
         );
         edges.insert(callback, callees);
     }
+    for helper in eligible_helpers {
+        if let Some((function, span)) = callables.get(helper).copied()
+            && function.nucleum_role().is_none()
+        {
+            edges.insert(
+                *helper,
+                check_policy_callback(&env, &mut sink, function, span),
+            );
+        }
+    }
     if let Some(entry) = &hir.entry {
         check_host_block(&env, &mut sink, entry);
     }
@@ -284,7 +317,7 @@ fn check_function(
     }
 }
 
-fn collect_facts(hir: &HirModule, interner: &Interner) -> ModuleFacts {
+pub(super) fn collect_facts(hir: &HirModule, interner: &Interner) -> ModuleFacts {
     let mut facts = ModuleFacts::default();
     for item in &hir.items {
         match &item.kind {
@@ -357,7 +390,7 @@ fn record_callable(
 }
 
 /// Kernels that can reach themselves through kernel-to-kernel calls.
-fn kernels_on_cycles(edges: &FxHashMap<DefId, Vec<DefId>>) -> FxHashSet<DefId> {
+pub(super) fn kernels_on_cycles(edges: &FxHashMap<DefId, Vec<DefId>>) -> FxHashSet<DefId> {
     edges
         .keys()
         .copied()

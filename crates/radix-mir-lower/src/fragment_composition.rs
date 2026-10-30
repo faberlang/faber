@@ -1303,6 +1303,12 @@ fn role_of(
     {
         return RoleKind::SyntheticKernel;
     }
+    if metadata
+        .get(&function.id)
+        .is_some_and(|metadata| metadata.origin == MirFunctionOrigin::InferredKernelHelper)
+    {
+        return RoleKind::Fragment;
+    }
     RoleKind::Other
 }
 

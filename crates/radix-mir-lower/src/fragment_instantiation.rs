@@ -517,6 +517,13 @@ impl<'a> InstantiationChecker<'a> {
         {
             return RoleKind::SyntheticKernel;
         }
+        if self
+            .metadata
+            .get(&function.id)
+            .is_some_and(|metadata| metadata.origin == MirFunctionOrigin::InferredKernelHelper)
+        {
+            return RoleKind::Fragment;
+        }
         match function.shader_stage {
             Some(MirKernelShaderStage::Fragment | MirKernelShaderStage::Vertex) => RoleKind::Graphics,
             Some(MirKernelShaderStage::Compute) | None => RoleKind::Ordinary,

@@ -115,6 +115,10 @@ pub struct Config {
     /// Emit and build routes never read it.
     pub kernel_lowering: KernelLowering,
 
+    /// Bounded spike policy: admit proven local scalar helpers to explicit
+    /// kernels. No public CLI surface is assigned by this experiment.
+    pub infer_kernel_helpers: bool,
+
     /// When true, `llvm-text` emit for modules with device roles writes the
     /// NVVM device module (kernel bodies, `; @nucleum device-entry`) instead
     /// of the host-partition CPU stub. Set by `radix emit --cuda-descriptor`.
@@ -185,6 +189,7 @@ impl Default for Config {
             module_name: None,
             no_fuse: false,
             kernel_lowering: KernelLowering::Device,
+            infer_kernel_helpers: false,
             emit_nvvm_device_module: false,
             import_path_templates: None,
             complexity_budget: None,
@@ -356,6 +361,13 @@ impl Config {
     #[must_use]
     pub fn with_host_kernels(mut self) -> Self {
         self.kernel_lowering = KernelLowering::Host;
+        self
+    }
+
+    /// Enable the bounded local scalar-helper eligibility experiment.
+    #[must_use]
+    pub fn with_inferred_kernel_helpers(mut self) -> Self {
+        self.infer_kernel_helpers = true;
         self
     }
 
