@@ -558,6 +558,8 @@ pub enum InterfaceBodyChannel {
 /// production and the full artifact identity; DFV2-4 consumes the payload).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceCanonicalBody {
+    /// Compilation profile that produced this compiled body.
+    pub device_mode: radix_types::DeviceMode,
     /// Canonical serialized body template bytes.
     pub template: Vec<u8>,
     /// FNV-1a/64 digest over [`Self::template`], hex-encoded. Deterministic
@@ -568,13 +570,14 @@ pub struct InterfaceCanonicalBody {
 impl InterfaceCanonicalBody {
     /// Wrap canonical template bytes, hashing them.
     #[must_use]
-    pub fn new(template: Vec<u8>) -> Self {
+    pub fn new(template: Vec<u8>, device_mode: radix_types::DeviceMode) -> Self {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for byte in &template {
             hash ^= u64::from(*byte);
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
         Self {
+            device_mode,
             template,
             body_hash: format!("{hash:016x}"),
         }

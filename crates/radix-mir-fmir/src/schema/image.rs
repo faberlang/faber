@@ -70,6 +70,8 @@ pub struct FmirTextRuntimeSection {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirTextToolchainSection {
+    /// Compilation policy that determined the available device variants.
+    pub device_mode: radix_types::DeviceMode,
     pub faber_cli_version: String,
 }
 

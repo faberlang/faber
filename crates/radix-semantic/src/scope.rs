@@ -31,10 +31,11 @@
 
 use super::types::{FuncSig, Type, TypeId, TypeTable};
 use crate::file_interface::{
-    FileExportKind, FileInterface, FileInterfaceError, InterfaceConstValue,
-    InterfaceDeviceContract, InterfaceGenericParam, InterfaceLibraryIdentity, InterfaceMemberKind,
-    InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind, InterfaceStructExport,
-    InterfaceUnavailable, import_interface_callable_with_resolver,
+    FileExportKind, FileInterface, FileInterfaceError, InterfaceBodyChannel,
+    InterfaceCanonicalBody, InterfaceConstValue, InterfaceDeviceContract, InterfaceDeviceRole,
+    InterfaceDeviceVisibility, InterfaceGenericParam, InterfaceLibraryIdentity,
+    InterfaceMemberKind, InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind,
+    InterfaceStructExport, InterfaceUnavailable, import_interface_callable_with_resolver,
     import_interface_type_with_resolver,
 };
 use crate::locale::LocalePack;
@@ -130,6 +131,60 @@ fn interface_member_kind_name(kind: InterfaceMemberKind) -> &'static str {
         InterfaceMemberKind::Method => "method",
         InterfaceMemberKind::Field => "field",
         InterfaceMemberKind::Variant => "variant",
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn interface_device_to_wire(
+    contract: &InterfaceDeviceContract,
+) -> radix_hir_fhir::DeviceContractWire {
+    use radix_hir_fhir::{
+        DeviceBodyChannelWire, DeviceContractWire, DeviceRoleWire, DeviceVisibilityWire,
+    };
+    DeviceContractWire {
+        role: match contract.role {
+            InterfaceDeviceRole::Kernel => DeviceRoleWire::Kernel,
+            InterfaceDeviceRole::Fragment => DeviceRoleWire::Fragment,
+        },
+        visibility: match contract.visibility {
+            InterfaceDeviceVisibility::Public => DeviceVisibilityWire::Public,
+            InterfaceDeviceVisibility::Private => DeviceVisibilityWire::Private,
+        },
+        body: match &contract.body {
+            InterfaceBodyChannel::Source => DeviceBodyChannelWire::Source,
+            InterfaceBodyChannel::Missing => DeviceBodyChannelWire::Missing,
+            InterfaceBodyChannel::Canonical(body) => DeviceBodyChannelWire::Canonical {
+                template: body.template.clone(),
+                device_mode: body.device_mode,
+            },
+        },
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn interface_device_from_wire(
+    contract: radix_hir_fhir::DeviceContractWire,
+) -> InterfaceDeviceContract {
+    use radix_hir_fhir::{DeviceBodyChannelWire, DeviceRoleWire, DeviceVisibilityWire};
+    InterfaceDeviceContract {
+        role: match contract.role {
+            DeviceRoleWire::Kernel => InterfaceDeviceRole::Kernel,
+            DeviceRoleWire::Fragment => InterfaceDeviceRole::Fragment,
+        },
+        visibility: match contract.visibility {
+            DeviceVisibilityWire::Public => InterfaceDeviceVisibility::Public,
+            DeviceVisibilityWire::Private => InterfaceDeviceVisibility::Private,
+        },
+        body: match contract.body {
+            DeviceBodyChannelWire::Source => InterfaceBodyChannel::Source,
+            DeviceBodyChannelWire::Missing => InterfaceBodyChannel::Missing,
+            DeviceBodyChannelWire::Canonical {
+                template,
+                device_mode,
+            } => {
+                InterfaceBodyChannel::Canonical(InterfaceCanonicalBody::new(template, device_mode))
+            }
+        },
     }
 }
 
@@ -349,8 +404,7 @@ pub struct ImportedFileInterface {
     /// consumer-visible member spelling).
     unavailable: FxHashMap<LexSymbol, Vec<InterfaceUnavailable>>,
     /// Device (`@ nucleum`) contracts of exported functions, keyed like
-    /// `exports`. Semantic-only: the FHIR wire does not carry it, and a
-    /// resolver rebuilt from a snapshot has none.
+    /// `exports`. Persisted by resolver snapshots with compiled-body policy.
     device_contracts: FxHashMap<LexSymbol, InterfaceDeviceContract>,
 }
 
@@ -2318,6 +2372,27 @@ impl Resolver {
         interface.device_contracts.get(&key)
     }
 
+    /// Imported compiled bodies whose producer mode differs from the consumer.
+    /// Source bodies are portable and impose no compilation-profile restriction.
+    #[must_use]
+    pub fn incompatible_device_body_modes(
+        &self,
+        expected: radix_types::DeviceMode,
+    ) -> Vec<(LexSymbol, LexSymbol, radix_types::DeviceMode)> {
+        let mut mismatches = Vec::new();
+        for (&namespace, interface) in &self.file_interfaces {
+            for (&member, contract) in &interface.device_contracts {
+                if let InterfaceBodyChannel::Canonical(body) = &contract.body {
+                    if body.device_mode != expected {
+                        mismatches.push((namespace, member, body.device_mode));
+                    }
+                }
+            }
+        }
+        mismatches.sort_by_key(|(namespace, member, _)| (namespace.0, member.0));
+        mismatches
+    }
+
     /// `@ nondum` gates of the imported function a post-HIR canonical member
     /// name resolves to; `None` when the member is unmarked or not a function.
     #[must_use]
@@ -4239,6 +4314,7 @@ impl Resolver {
             .file_interfaces
             .into_iter()
             .map(|(ns, iface)| {
+                let device_contracts = iface.device_contracts;
                 let unavailable = iface.unavailable;
                 let const_values = iface.const_values;
                 let exports: FxHashMap<LexSymbol, ImportedFileExport> = iface
@@ -4344,7 +4420,12 @@ impl Resolver {
                                 )
                             })
                             .collect(),
-                        device_contracts: FxHashMap::default(),
+                        device_contracts: device_contracts
+                            .into_iter()
+                            .map(|(member, contract)| {
+                                (member, interface_device_from_wire(contract))
+                            })
+                            .collect(),
                     },
                 )
             })
@@ -4494,9 +4575,16 @@ impl Resolver {
                     .map(|(&member, value)| (member, interface_const_value_to_wire(value)))
                     .collect();
                 const_values.sort_by_key(|(member, _)| member.0);
+                let mut device_contracts: Vec<_> = imported
+                    .device_contracts
+                    .iter()
+                    .map(|(&member, contract)| (member, interface_device_to_wire(contract)))
+                    .collect();
+                device_contracts.sort_by_key(|(member, _)| member.0);
                 (
                     ns,
                     FileInterfaceSnapshot {
+                        device_contracts,
                         exports,
                         unavailable,
                         const_values,

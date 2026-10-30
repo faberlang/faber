@@ -351,9 +351,9 @@ fn unresolved_imported_device_bindings_fail_closed_with_named_reason() {
 fn canonical_body_fixture_reaches_composition_input_unchanged() {
     let (mut types, interner, mut program, templates, generic_params) = imported_device_fixture();
     let template_bytes = b"canonical-body-template-probe::scala".to_vec();
-    let canonical = InterfaceCanonicalBody::new(template_bytes.clone());
+    let canonical = InterfaceCanonicalBody::new(template_bytes.clone(), radix_types::DeviceMode::Explicit);
     let index = imported_device_index(imported_device_route(InterfaceBodyChannel::Canonical(
-        InterfaceCanonicalBody::new(template_bytes.clone()),
+        InterfaceCanonicalBody::new(template_bytes.clone(), radix_types::DeviceMode::Explicit),
     )));
 
     let (_monomorphizations, registrations) = instantiate_merged_generic_calls_with_devices(
@@ -378,6 +378,7 @@ fn canonical_body_fixture_reaches_composition_input_unchanged() {
     };
     assert_eq!(received.template, canonical.template, "template bytes unchanged");
     assert_eq!(received.body_hash, canonical.body_hash, "body hash unchanged");
+    assert_eq!(received.device_mode, canonical.device_mode);
 }
 
 /// DFV2-3: the transport is additive — the legacy entry point keeps its

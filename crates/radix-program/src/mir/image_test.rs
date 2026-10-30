@@ -43,6 +43,7 @@ fn header(target: &str, version: u32) -> FmirImageHeader {
         entry_function: "run_entry".to_owned(),
         toolchain: FmirTextToolchainSection {
             faber_cli_version: TOOLCHAIN.to_owned(),
+            device_mode: radix_types::DeviceMode::Explicit,
         },
         runtime: FmirTextRuntimeSection {
             requirement: vec!["io".to_owned()],

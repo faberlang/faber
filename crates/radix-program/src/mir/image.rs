@@ -273,6 +273,7 @@ pub(super) fn fmir_package_image_from_lowered(
     };
     let (types, interner) = snapshot_context(lowered);
     Ok(FmirPackageImage {
+        device_mode: prepared.device_mode,
         diagnostic_path,
         format,
         entry_function: "run_entry".to_owned(),
@@ -471,6 +472,7 @@ pub(super) fn fmir_image_header(
         entry: relative_or_display(package_root, &prepared.entry_path),
         entry_function: "run_entry".to_owned(),
         toolchain: FmirTextToolchainSection {
+            device_mode: prepared.device_mode,
             faber_cli_version: seams.toolchain_version.to_owned(),
         },
         runtime: FmirTextRuntimeSection {
@@ -603,6 +605,7 @@ pub(super) fn package_fmir_binary_image(
 /// Decoded FMIR image payload fields shared by the text and binary loaders;
 /// only the program representation differs (JSON string vs decoded MIR).
 pub(super) struct FmirImagePayload {
+    device_mode: radix_types::DeviceMode,
     entry_function: String,
     runtime_requirement: Vec<String>,
     interner: Vec<String>,
@@ -622,6 +625,7 @@ pub(super) enum FmirImageProgram {
 impl From<FmirTextImageFile> for FmirImagePayload {
     fn from(image: FmirTextImageFile) -> Self {
         Self {
+            device_mode: image.toolchain.device_mode,
             entry_function: image.entry_function,
             runtime_requirement: image.runtime.requirement,
             interner: image.interner,
@@ -645,6 +649,7 @@ impl From<FmirTextImageFile> for FmirImagePayload {
 impl From<FmirBinaryImageFile> for FmirImagePayload {
     fn from(image: FmirBinaryImageFile) -> Self {
         Self {
+            device_mode: image.toolchain.device_mode,
             entry_function: image.entry_function,
             runtime_requirement: image.runtime.requirement,
             interner: image.interner,
@@ -679,6 +684,7 @@ where
 {
     let payload = decode().map_err(|error| fmir_image_decode_error(error, path, &style))?;
     let FmirImagePayload {
+        device_mode,
         entry_function,
         runtime_requirement,
         interner,
@@ -702,6 +708,7 @@ where
         FmirImageProgram::Binary(program) => program,
     };
     Ok(FmirPackageImage {
+        device_mode,
         diagnostic_path: path.to_path_buf(),
         format,
         entry_function,

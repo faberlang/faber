@@ -159,6 +159,7 @@ fn collected(unit: &ImportUnit) -> Recorded {
         types: &unit.types,
         shape_obligations: &ShapeObligationTable::default(),
         kernel_requirements: &KernelRequirementsReport::default(),
+        kernel_eligibility: &radix_semantic::passes::kernel_eligibility::KernelEligibilityReport::default(),
         tensor_edge_policies: &TensorEdgePolicyTable::default(),
         resolver: &unit.resolver,
         annotation_contracts: &AnnotationContractMetadata::default(),

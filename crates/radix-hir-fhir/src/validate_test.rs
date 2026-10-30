@@ -1579,6 +1579,7 @@ fn function_export_dangling_generic_param_name_fails_closed() {
         file_interfaces: vec![(
             Symbol(0),
             FileInterfaceSnapshot {
+                device_contracts: Vec::new(),
                 exports: vec![(
                     Symbol(1),
                     FileExportSnapshot::Function(FuncSig {
@@ -1634,6 +1635,7 @@ fn function_export_valid_generic_param_name_loads() {
         file_interfaces: vec![(
             Symbol(0),
             FileInterfaceSnapshot {
+                device_contracts: Vec::new(),
                 exports: vec![(
                     Symbol(1),
                     FileExportSnapshot::Function(FuncSig {
@@ -2237,4 +2239,86 @@ fn unrelated_named_type_with_extra_arguments_fails_closed() {
         ),
         "extra arguments on an unrelated named type must fail with named_argument_arity: {err:?}"
     );
+}
+
+fn artifact_with_compiled_device_contract(
+    mode: radix_types::DeviceMode,
+) -> crate::artifact::HirArtifact {
+    use crate::artifact::{
+        DeviceBodyChannelWire, DeviceContractWire, DeviceRoleWire, DeviceVisibilityWire,
+        FileExportSnapshot, FileInterfaceSnapshot,
+    };
+    let mut artifact = stub_artifact();
+    let types = TypeTable::new();
+    let ret = types.primitive(Primitive::Numerus);
+    artifact.types = types.snapshot();
+    artifact.resolver.file_interfaces.push((
+        Symbol(0),
+        FileInterfaceSnapshot {
+            exports: vec![(
+                Symbol(1),
+                FileExportSnapshot::Function(radix_types::FuncSig {
+                    type_params: Vec::new(),
+                    params: Vec::new(),
+                    ret,
+                    err: None,
+                    is_async: false,
+                    is_generator: false,
+                }),
+            )],
+            unavailable: Vec::new(),
+            const_values: Vec::new(),
+            device_contracts: vec![(
+                Symbol(1),
+                DeviceContractWire {
+                    role: DeviceRoleWire::Kernel,
+                    visibility: DeviceVisibilityWire::Public,
+                    body: DeviceBodyChannelWire::Canonical {
+                        template: vec![7, 8],
+                        device_mode: mode,
+                    },
+                },
+            )],
+        },
+    ));
+    artifact
+}
+
+#[test]
+fn imported_compiled_device_contract_modes_survive_fhir_round_trip() {
+    for mode in [
+        radix_types::DeviceMode::Explicit,
+        radix_types::DeviceMode::Eligible,
+    ] {
+        let artifact = artifact_with_compiled_device_contract(mode);
+        let decoded =
+            decode(&encode(&artifact).expect("encode contract")).expect("decode contract");
+        assert_eq!(
+            decoded.resolver.file_interfaces,
+            artifact.resolver.file_interfaces
+        );
+    }
+}
+
+#[test]
+fn imported_device_contract_integrity_rejects_duplicates_dangling_and_empty_bodies() {
+    for corruption in 0..3 {
+        let mut artifact =
+            artifact_with_compiled_device_contract(radix_types::DeviceMode::Eligible);
+        let interface = &mut artifact.resolver.file_interfaces[0].1;
+        match corruption {
+            0 => interface
+                .device_contracts
+                .push(interface.device_contracts[0].clone()),
+            1 => interface.device_contracts[0].0 = Symbol(99_999),
+            _ => {
+                interface.device_contracts[0].1.body =
+                    crate::artifact::DeviceBodyChannelWire::Canonical {
+                        template: Vec::new(),
+                        device_mode: radix_types::DeviceMode::Eligible,
+                    }
+            }
+        }
+        assert!(decode(&encode(&artifact).expect("encode malformed contract")).is_err());
+    }
 }

@@ -262,6 +262,7 @@ fn session_image_round_trips_through_the_binary_codec() {
         entry: "main.fab".to_owned(),
         entry_function: "run_entry".to_owned(),
         toolchain: FmirTextToolchainSection {
+            device_mode: radix_types::DeviceMode::Explicit,
             faber_cli_version: "0.79.0".to_owned(),
         },
         runtime: FmirTextRuntimeSection {

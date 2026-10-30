@@ -761,7 +761,10 @@ fn device_body_channel_distinguishes_source_canonical_and_missing() {
     let canonical = InterfaceDeviceContract {
         role: InterfaceDeviceRole::Kernel,
         visibility: InterfaceDeviceVisibility::Public,
-        body: InterfaceBodyChannel::Canonical(InterfaceCanonicalBody::new(b"template".to_vec())),
+        body: InterfaceBodyChannel::Canonical(InterfaceCanonicalBody::new(
+            b"template".to_vec(),
+            radix_types::DeviceMode::Explicit,
+        )),
     };
     let missing = InterfaceDeviceContract {
         role: InterfaceDeviceRole::Kernel,
@@ -781,13 +784,16 @@ fn device_body_channel_distinguishes_source_canonical_and_missing() {
 /// and distinguishes different bodies — the cache-identity input for DFV2-5.
 #[test]
 fn canonical_body_hash_is_deterministic_and_discriminating() {
-    let first = InterfaceCanonicalBody::new(b"body-a".to_vec());
-    let same = InterfaceCanonicalBody::new(b"body-a".to_vec());
-    let other = InterfaceCanonicalBody::new(b"body-b".to_vec());
+    let first = InterfaceCanonicalBody::new(b"body-a".to_vec(), radix_types::DeviceMode::Explicit);
+    let same = InterfaceCanonicalBody::new(b"body-a".to_vec(), radix_types::DeviceMode::Explicit);
+    let other = InterfaceCanonicalBody::new(b"body-b".to_vec(), radix_types::DeviceMode::Explicit);
 
     assert_eq!(first.body_hash, same.body_hash);
     assert_ne!(first.body_hash, other.body_hash);
     assert_eq!(first.template, b"body-a".to_vec());
+    let eligible = InterfaceCanonicalBody::new(b"body-a".to_vec(), radix_types::DeviceMode::Eligible);
+    assert_eq!(first.body_hash, eligible.body_hash, "byte checksum is policy independent");
+    assert_ne!(first, eligible, "compiled-body profile remains part of contract identity");
 }
 
 /// DFV2-3 (a): role and visibility are independent facts on the contract —

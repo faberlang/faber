@@ -400,6 +400,7 @@ fn text_image_with_device(device: Option<FmirDeviceSection>) -> FmirTextImageFil
         entry: "main.fab".to_owned(),
         entry_function: "run_entry".to_owned(),
         toolchain: FmirTextToolchainSection {
+            device_mode: radix_types::DeviceMode::Explicit,
             faber_cli_version: TOOLCHAIN.to_owned(),
         },
         runtime: FmirTextRuntimeSection {
@@ -437,6 +438,7 @@ fn binary_image_with_device(device: Option<FmirDeviceSection>) -> FmirBinaryImag
         entry: "main.fab".to_owned(),
         entry_function: "run_entry".to_owned(),
         toolchain: FmirTextToolchainSection {
+            device_mode: radix_types::DeviceMode::Explicit,
             faber_cli_version: TOOLCHAIN.to_owned(),
         },
         runtime: FmirTextRuntimeSection {

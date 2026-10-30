@@ -198,7 +198,7 @@ fn gt19_rope_backward_companion_compiles() {
     let mut analysis = analyze_source(&session, "gt19_rope_backward.fab", GT19_ROPE_SOURCE, AnalyzeRequest::default())
         .expect("rope backward should analyze cleanly");
     let lowered = expect_codegen_ok(
-        lower_mir_with_context_for_target(&mut analysis, false),
+        lower_mir_with_context_for_target(&mut analysis, false, crate::driver::DeviceMode::Explicit),
         "rope backward should lower after bundle application",
     );
     let names = mir_function_names(lowered.validated.program(), &lowered.interner);

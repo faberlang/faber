@@ -47,9 +47,17 @@ pub fn decode_text_image(
     text: &str,
     expected_toolchain: &str,
 ) -> Result<FmirTextImageFile, FmirImageError> {
+    // Admit the version before requiring fields introduced by this generation.
+    // An actual v9 image lacks device_mode and must report the version break.
+    #[derive(serde::Deserialize)]
+    struct VersionHeader {
+        version: u32,
+    }
+    let header: VersionHeader =
+        toml::from_str(text).map_err(|error| FmirImageError::Parse(error.to_string()))?;
+    check_version(header.version)?;
     let image: FmirTextImageFile =
         toml::from_str(text).map_err(|error| FmirImageError::Parse(error.to_string()))?;
-    check_version(image.version)?;
     check_target(&image.target, FMIR_TEXT_TARGET_NAME)?;
     check_toolchain(&image.toolchain.faber_cli_version, expected_toolchain)?;
     if let Some(device) = &image.device {

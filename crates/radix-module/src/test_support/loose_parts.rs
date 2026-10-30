@@ -61,6 +61,13 @@ pub fn generate_from_loose_parts(
         crate::semantic::RadixLaneMetadata::default(),
         Vec::new(),
         radix_hir::TensorEdgePolicyTable::default(),
+        crate::semantic::passes::kernel_eligibility::infer(
+            hir,
+            &crate::semantic::Resolver::default(),
+            types,
+            interner,
+            &radix_hir::TensorEdgePolicyTable::default(),
+        ),
         #[cfg(feature = "mir-core")]
         crate::driver::GraphicsSourceFacts::default(),
         Vec::new(),

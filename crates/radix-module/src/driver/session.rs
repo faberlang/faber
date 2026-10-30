@@ -63,15 +63,7 @@ impl WarnPolicy {
     }
 }
 
-/// Compilation policy for admission of proved device variants.
-#[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
-pub enum DeviceMode {
-    /// Only explicitly annotated device functions may compose into kernels.
-    #[default]
-    Explicit,
-    /// Proven ordinary functions may compose into device variants.
-    Eligible,
-}
+pub use radix_types::DeviceMode;
 
 /// User-facing compilation policy consumed by the driver.
 ///

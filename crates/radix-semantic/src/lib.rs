@@ -281,6 +281,7 @@ pub struct SemanticResult {
     /// Per-kernel, per-device inferred width and range requirements. Reports
     /// travel with typed HIR into the compiled module boundary.
     pub kernel_requirements: passes::kernel_requirements::KernelRequirementsReport,
+    pub kernel_eligibility: passes::kernel_eligibility::KernelEligibilityReport,
     pub diagnostics: Vec<SemanticError>,
 }
 
@@ -704,19 +705,13 @@ pub fn analyze_with_cli(
     // The spike proves original typed bodies; it never retypes host functions
     // under kernel posture. The proof view below serves existing contextual
     // checkers only, while emitted HIR retains every authored role.
-    let eligible_helpers = if !diagnostics.iter().any(SemanticError::is_error) {
-        let report = passes::kernel_eligibility::infer(
-            &hir,
-            &resolver,
-            &types,
-            interner,
-            &tensor_edge_policies,
-        );
-        if config.infer_kernel_helpers {
-            report.eligible_helpers()
-        } else {
-            handroll::FxHashSet::default()
-        }
+    let mut kernel_eligibility = if !diagnostics.iter().any(SemanticError::is_error) {
+        passes::kernel_eligibility::infer(&hir, &resolver, &types, interner, &tensor_edge_policies)
+    } else {
+        passes::kernel_eligibility::KernelEligibilityReport::default()
+    };
+    let eligible_helpers = if config.infer_kernel_helpers {
+        kernel_eligibility.eligible_helpers()
     } else {
         handroll::FxHashSet::default()
     };
@@ -958,7 +953,9 @@ pub fn analyze_with_cli(
         ));
     }
 
+    kernel_eligibility.cover_synthesized(&hir);
     SemanticResult {
+        kernel_eligibility,
         hir: Some(hir),
         access_facts: Some(access_facts),
         region_facts,
@@ -1018,6 +1015,7 @@ pub(crate) fn early_semantic_result(
         shape_obligations: ShapeObligationTable::default(),
         tensor_edge_policies: TensorEdgePolicyTable::default(),
         kernel_requirements: passes::kernel_requirements::KernelRequirementsReport::default(),
+        kernel_eligibility: passes::kernel_eligibility::KernelEligibilityReport::default(),
         gpu_builtins: crate::builtins::gpu::builtin_calls(&resolver),
         resolver,
         diagnostics,

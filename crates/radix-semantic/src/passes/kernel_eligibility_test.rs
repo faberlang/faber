@@ -255,3 +255,161 @@ functio plain(f32 x) → f32 { redde x }
     assert!(!proof.eligible_helpers().contains(&method.def_id));
     assert!(row(&fixture, &proof, "plain").is_eligible());
 }
+
+#[test]
+fn kernel_eligibility_retained_facts_are_mode_independent() {
+    let source = "functio leaf(f32 x) → f32 { redde x * x }
+functio generic<T>(f32 x) → f32 { redde x }";
+    let explicit =
+        crate::test_support::analyze_source_with_config(source, crate::PassConfig::base());
+    let mut config = crate::PassConfig::base();
+    config.infer_kernel_helpers = true;
+    let eligible = crate::test_support::analyze_source_with_config(source, config);
+    assert!(explicit.success());
+    assert!(eligible.success());
+    assert_eq!(explicit.kernel_eligibility, eligible.kernel_eligibility);
+    assert_eq!(
+        row(&explicit, &explicit.kernel_eligibility, "leaf").status,
+        EligibilityStatus::Proven
+    );
+    assert_eq!(
+        row(&explicit, &explicit.kernel_eligibility, "generic").status,
+        EligibilityStatus::Conditional
+    );
+    assert!(!row(&explicit, &explicit.kernel_eligibility, "generic").is_eligible());
+}
+
+#[test]
+fn kernel_eligibility_unknown_direct_edge_is_retained() {
+    let mut fixture = analyze_ok("functio leaf(f32 x) → f32 { redde x }");
+    let HirItemKind::Function(function) =
+        &mut fixture.result.hir.as_mut().expect("hir").items[0].kind
+    else {
+        panic!("function")
+    };
+    let body = function.body.as_mut().expect("body");
+    let HirStatementKind::Redde(Some(expr)) = &mut body.statements[0].kind else {
+        panic!("return")
+    };
+    let arg = expr.clone();
+    let missing = radix_hir::DefId(999_999);
+    expr.kind = HirExpressionKind::Call(
+        Box::new(radix_hir::HirExpression {
+            kind: HirExpressionKind::Path(missing),
+            ..arg.clone()
+        }),
+        Vec::new(),
+        vec![radix_hir::HirCallArg {
+            name: None,
+            expr: arg,
+            spread: false,
+            marker: None,
+            span: expr.span,
+        }],
+        None,
+    );
+    let proof = report(&fixture);
+    let leaf = row(&fixture, &proof, "leaf");
+    assert!(leaf.dependencies.contains(&missing));
+    assert!(leaf.reasons.iter().any(
+        |reason| matches!(reason, EligibilityReason::UnresolvedDependency(id) if *id == missing)
+    ));
+    assert!(!leaf.is_eligible());
+}
+
+#[test]
+fn kernel_eligibility_graph_includes_handlers_traps_and_defaults() {
+    use radix_hir::{HirBlock, HirCape, HirExpression};
+    use radix_lexer::Span;
+    let source = "functio leaf(f32 x) → f32 { redde x }
+functio caller(f32 x) → f32 { redde leaf(x) }";
+    for location in [
+        "handler",
+        "trap",
+        "call_default",
+        "parameter_default",
+        "callee_expression",
+    ] {
+        let mut fixture = analyze_ok(source);
+        let hir = fixture.result.hir.as_mut().expect("hir");
+        let leaf = hir.items[0].def_id;
+        let HirItemKind::Function(function) = &mut hir.items[1].kind else {
+            panic!("caller")
+        };
+        let original_body = function.body.clone().expect("body");
+        let HirStatementKind::Redde(Some(call)) = &original_body.statements[0].kind else {
+            panic!("call")
+        };
+        let call = call.clone();
+        let empty = HirBlock::simple(Vec::new(), None, Span::default());
+        let mut replacement = call.clone();
+        match location {
+            "handler" => {
+                replacement.kind = HirExpressionKind::Handled {
+                    body: empty.clone(),
+                    catch: Box::new(HirCape {
+                        binding_def_id: radix_hir::DefId(900_000),
+                        binding_name: function.params[0].name,
+                        binding_ty: None,
+                        body: original_body,
+                        span: Span::default(),
+                    }),
+                }
+            }
+            "trap" => replacement.kind = HirExpressionKind::Trap(Box::new(original_body)),
+            "call_default" => {
+                replacement.kind = HirExpressionKind::CallDefault {
+                    body: Box::new(empty.clone()),
+                    default: Box::new(call.clone()),
+                    err_ty: None,
+                }
+            }
+            "parameter_default" => {
+                function.params[0].default = Some(call.clone());
+                function.body = Some(empty);
+                let proof = report(&fixture);
+                assert!(
+                    row(&fixture, &proof, "caller").dependencies.contains(&leaf),
+                    "{location}"
+                );
+                continue;
+            }
+            "callee_expression" => {
+                replacement.kind = HirExpressionKind::Call(
+                    Box::new(HirExpression {
+                        kind: HirExpressionKind::Block(original_body),
+                        ..call.clone()
+                    }),
+                    Vec::new(),
+                    Vec::new(),
+                    None,
+                )
+            }
+            _ => unreachable!(),
+        }
+        function.body = Some(HirBlock::simple(
+            Vec::new(),
+            Some(Box::new(replacement)),
+            Span::default(),
+        ));
+        let proof = report(&fixture);
+        let caller = row(&fixture, &proof, "caller");
+        assert!(caller.dependencies.contains(&leaf), "{location}");
+        assert!(!caller.is_eligible(), "{location}");
+    }
+}
+
+#[test]
+fn kernel_eligibility_synthetic_definition_has_no_inherited_proof() {
+    let mut fixture = analyze_ok("functio leaf(f32 x) → f32 { redde x }");
+    let mut facts = fixture.kernel_eligibility.clone();
+    let hir = fixture.result.hir.as_mut().expect("hir");
+    let mut synthetic = hir.items[0].clone();
+    synthetic.def_id = radix_hir::DefId(900_000);
+    hir.items.push(synthetic);
+    assert_eq!(facts.missing_function(hir), Some(radix_hir::DefId(900_000)));
+    facts.cover_synthesized(hir);
+    let synthetic = facts.get(radix_hir::DefId(900_000)).expect("synthetic row");
+    assert_eq!(synthetic.status, EligibilityStatus::Unproven);
+    assert_eq!(synthetic.reasons, vec![EligibilityReason::MissingAnalysis]);
+}

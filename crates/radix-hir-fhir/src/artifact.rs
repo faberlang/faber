@@ -82,6 +82,8 @@ pub struct RadixBackwardWire {
 /// the runtime `ImportedFileInterface` from this snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileInterfaceSnapshot {
+    /// Imported device contracts, retaining compiled-body policy (schema v64).
+    pub device_contracts: Vec<(Symbol, DeviceContractWire)>,
     pub exports: Vec<(Symbol, FileExportSnapshot)>,
     /// `@ nondum` gates of exported free functions, keyed by the
     /// consumer-visible member spelling. Members absent here are available.
@@ -90,6 +92,36 @@ pub struct FileInterfaceSnapshot {
     /// consumer-visible member spelling (schema v52). A constant absent here
     /// did not fold and stays non-constant for a consumer.
     pub const_values: Vec<(Symbol, ConstValueWire)>,
+}
+
+/// Portable imported-device contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceContractWire {
+    pub role: DeviceRoleWire,
+    pub visibility: DeviceVisibilityWire,
+    pub body: DeviceBodyChannelWire,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceRoleWire {
+    Kernel,
+    Fragment,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceVisibilityWire {
+    Public,
+    Private,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceBodyChannelWire {
+    Source,
+    Canonical {
+        template: Vec<u8>,
+        device_mode: radix_types::DeviceMode,
+    },
+    Missing,
 }
 
 /// Serializable folded constant value of a file-interface export.
@@ -415,6 +447,48 @@ pub struct FunctionFactWire {
 pub struct FunctionFactTableWire {
     pub entries: Vec<(DefId, FunctionFactWire)>,
     pub entry: Option<FunctionFactWire>,
+}
+
+/// Named proof states, independent of authored function role or placement mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EligibilityStatusWire {
+    Proven,
+    Conditional,
+    Rejected,
+    Unproven,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EligibilityDiagnosticWire {
+    pub code: String,
+    pub issue: Option<String>,
+    pub span: radix_lexer::Span,
+    pub args: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EligibilityReasonWire {
+    Legality(EligibilityDiagnosticWire),
+    MissingBody,
+    MissingAnalysis,
+    UnresolvedDependency(DefId),
+    Generic,
+    OutsideScalarSubset(radix_lexer::Span),
+    UnknownCall(radix_lexer::Span),
+    Recursion,
+    Dependency(DefId),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FunctionEligibilityWire {
+    pub status: EligibilityStatusWire,
+    pub reasons: Vec<EligibilityReasonWire>,
+    pub dependencies: Vec<DefId>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KernelEligibilityWire {
+    pub functions: Vec<(DefId, FunctionEligibilityWire)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -746,7 +820,11 @@ pub struct FunctionProvenanceTableWire {
 /// closed because the serialized head enum gained a variant.
 /// Version 62 adds the `FacIdonea` and `FacIdoneaLoop` HIR scope markers.
 /// The derived wire-shape hash admits both new variants and rejects old layouts.
-pub const SCHEMA_VERSION: u32 = 62;
+/// Version 63 carries mandatory mode-independent eligibility proof facts,
+/// structured reasons, and complete direct call edges; schema-v62 fails closed.
+/// Version 64 preserves imported device contracts and mandatory compilation
+/// mode on canonical bodies in resolver snapshots; schema-v63 fails closed.
+pub const SCHEMA_VERSION: u32 = 64;
 
 /// Portable boundary where a retained runtime shape equality is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1240,6 +1318,8 @@ pub struct HirArtifact {
 
     /// Per-target inferred device requirements (schema v32).
     pub kernel_requirements: KernelRequirementsWire,
+    /// Mode-independent original typed-HIR proof facts (schema v63).
+    pub kernel_eligibility: KernelEligibilityWire,
 
     /// Resolved edge-policy dispatch and generic provider facts (schema v33).
     pub tensor_edge_policies: TensorEdgePolicyTableWire,

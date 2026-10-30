@@ -181,6 +181,7 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
         file_interfaces: vec![(
             Symbol(0),
             FileInterfaceSnapshot {
+                device_contracts: Vec::new(),
                 exports: vec![(
                     Symbol(1),
                     FileExportSnapshot::Struct {
@@ -235,6 +236,7 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
         file_interfaces: vec![(
             Symbol(0),
             FileInterfaceSnapshot {
+                device_contracts: Vec::new(),
                 exports: vec![(
                     Symbol(1),
                     FileExportSnapshot::Struct {

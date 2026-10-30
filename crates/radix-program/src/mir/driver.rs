@@ -461,6 +461,7 @@ fn prepare_package_mir<R>(
     let runtime_requirements = collect_package_runtime_requirements(&lowered, &cli_plan);
     let device_config = device_config()?;
     let prepared = PreparedPackageMir {
+        device_mode: config.device_mode,
         entry_path: entry_path.clone(),
         source_paths,
         runtime_requirements,

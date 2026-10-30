@@ -367,6 +367,7 @@ pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: A
         session.config.output_mode,
         session.config.module_name.as_deref(),
         session.config.no_fuse,
+        session.config.device_mode,
         session.config.emit_nvvm_device_module,
         &session.config.target_bindings,
         #[cfg(feature = "mir-clif")]
@@ -403,7 +404,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
         #[cfg(feature = "mir-clif")]
         Target::MirClif => {
             let mut analysis = analysis;
-            match generate_clif_output(&mut analysis, no_fuse, &config.clif_engine) {
+            match generate_clif_output(&mut analysis, no_fuse, config.device_mode, &config.clif_engine) {
                 Ok(output) => CompileResult { output: Some(output), diagnostics: analysis.diagnostics },
                 Err(err) => compile_codegen_error(analysis, name, source, err),
             }
@@ -411,7 +412,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
         #[cfg(feature = "mir-wasm")]
         Target::MirWasm => {
             let mut analysis = analysis;
-            match generate_wasm_text_output(&mut analysis, no_fuse) {
+            match generate_wasm_text_output(&mut analysis, no_fuse, config.device_mode) {
                 Ok(output) => CompileResult { output: Some(output), diagnostics: analysis.diagnostics },
                 Err(err) => compile_codegen_error(analysis, name, source, err),
             }
@@ -741,6 +742,7 @@ fn generate_output(
     output_mode: codegen::OutputMode,
     module_name: Option<&str>,
     no_fuse: bool,
+    device_mode: DeviceMode,
     emit_nvvm_device_module: bool,
     target_bindings: &TargetBindings,
     #[cfg(feature = "mir-clif")] clif_engine: &crate::ClifEngine,
@@ -774,7 +776,7 @@ fn generate_output(
             // sized-numeric carrier policy (see radix-mir-wasm operand.rs
             // `scalar_ty`); the shared MIR layout classifies ModularWord with
             // `int_layout`. All other unsupported targets keep the gate.
-            generate_wasm_text_output(analysis, no_fuse)
+            generate_wasm_text_output(analysis, no_fuse, device_mode)
         }
         #[cfg(not(feature = "mir-wasm"))]
         Target::MirWasm => Err(unavailable_target_spanned(Target::MirWasm)),
@@ -784,12 +786,12 @@ fn generate_output(
             // the modular-word family (modulus<u8|u16|u32|u64>) as unsigned
             // integral scalars. All other unsupported targets keep the gate.
             // `llvm-host` is the product routing name for the SAME emitter.
-            generate_llvm_text_output(analysis, no_fuse, emit_nvvm_device_module)
+            generate_llvm_text_output(analysis, no_fuse, device_mode, emit_nvvm_device_module)
         }
         #[cfg(not(feature = "mir-llvm"))]
         Target::MirLlvm | Target::MirLlvmHost => Err(unavailable_target_spanned(Target::MirLlvm)),
         #[cfg(feature = "mir-clif")]
-        Target::MirClif => generate_clif_output(analysis, no_fuse, clif_engine),
+        Target::MirClif => generate_clif_output(analysis, no_fuse, device_mode, clif_engine),
         #[cfg(not(feature = "mir-clif"))]
         Target::MirClif => Err(unavailable_target_spanned(Target::MirClif)),
         Target::MirAmd => {
@@ -821,7 +823,7 @@ fn generate_output(
         Target::MirMetal => {
             reject_kernel_target_requirements(analysis, "Metal text", Target::MirMetal)?;
             reject_saturating_word_target(analysis, "Metal text")?;
-            generate_metal_text_output(analysis, no_fuse)
+            generate_metal_text_output(analysis, no_fuse, device_mode)
         }
         #[cfg(not(feature = "mir-metal"))]
         Target::MirMetal => Err(unavailable_target_spanned(Target::MirMetal)),
@@ -829,7 +831,7 @@ fn generate_output(
         Target::MirWgsl => {
             reject_kernel_target_requirements(analysis, "WGSL text", Target::MirWgsl)?;
             reject_saturating_word_target(analysis, "WGSL text")?;
-            generate_wgsl_text_output(analysis, no_fuse, target_bindings)
+            generate_wgsl_text_output(analysis, no_fuse, device_mode, target_bindings)
         }
         #[cfg(not(feature = "mir-wgsl"))]
         Target::MirWgsl => Err(unavailable_target_spanned(Target::MirWgsl)),
@@ -837,12 +839,12 @@ fn generate_output(
         Target::MirSexp => {
             // D11.6 ss5: Racket integers are exact; word results reduce or
             // clamp at the operation and the store, so the word gates are lifted.
-            generate_sexp_output(analysis, no_fuse)
+            generate_sexp_output(analysis, no_fuse, device_mode)
         }
         #[cfg(not(feature = "mir-sexp"))]
         Target::MirSexp => Err(unavailable_target_spanned(Target::MirSexp)),
         #[cfg(feature = "mir-basic")]
-        Target::MirBasic => generate_basic_output(analysis, no_fuse),
+        Target::MirBasic => generate_basic_output(analysis, no_fuse, device_mode),
         #[cfg(not(feature = "mir-basic"))]
         Target::MirBasic => Err(unavailable_target_spanned(Target::MirBasic)),
         Target::MirScena => Err(codegen::CodegenError {
@@ -976,9 +978,10 @@ fn reject_saturating_word_target(analysis: &AnalyzedModule, target_name: &str) -
 fn generate_wasm_text_output(
     analysis: &mut AnalyzedModule,
     no_fuse: bool,
+    device_mode: DeviceMode,
 ) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse)?;
+    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
     let code = crate::mir::emit_wasm_text_probe(&mir.validated, &mir.interner).map_err(wasm_text_codegen_error)?;
     Ok(crate::Output::WasmText(crate::WasmTextOutput { code }))
 }
@@ -1042,11 +1045,12 @@ fn imported_entry_error_spanned(error: radix_mir::device::MirImportedEntryError)
 fn generate_llvm_text_output(
     analysis: &mut AnalyzedModule,
     no_fuse: bool,
+    device_mode: DeviceMode,
     emit_nvvm_device_module: bool,
 ) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
     let local_device_roles = crate::mir::device_entry_roles_from_hir(&analysis.hir, &analysis.interner);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse)?;
+    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
     // KPC-EMIT target-role handoff: the merged map (local entries plus
     // concrete imported registrations) is what the text paths consume, so
     // an import-only device package no longer reports the zero-entry red.
@@ -1105,10 +1109,11 @@ fn generate_llvm_text_output(
 fn generate_clif_output(
     analysis: &mut AnalyzedModule,
     no_fuse: bool,
+    device_mode: DeviceMode,
     engine: &crate::ClifEngine,
 ) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse)?;
+    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
     let codegen_error = |error: radix_mir_clif::ClifError| codegen::CodegenError {
         message: error.message,
         args: vec![
@@ -1164,7 +1169,8 @@ pub fn cuda_kernel_descriptor_json(session: &Session, name: &str, source: &str) 
     // the descriptor is built from the same MIR snapshot as the emitted code.
     prepare_mir_lowering_interner(&mut analysis);
     let local_device_roles = crate::mir::device_entry_roles_from_hir(&analysis.hir, &analysis.interner);
-    let mir = match lower_mir_with_context_for_target(&mut analysis, session.config.no_fuse) {
+    let mir = match lower_mir_with_context_for_target(&mut analysis, session.config.no_fuse, session.config.device_mode)
+    {
         Ok(mir) => mir,
         Err(err) => return Err(compile_codegen_error(analysis, name, source, err).diagnostics),
     };
@@ -1200,7 +1206,8 @@ pub fn cuda_kernel_descriptor_json(session: &Session, name: &str, source: &str) 
 pub fn partition_record_json(session: &Session, name: &str, source: &str) -> Result<String, Vec<Diagnostic>> {
     let mut analysis = analyze_source(session, name, source, AnalyzeRequest::default())?;
     prepare_mir_lowering_interner(&mut analysis);
-    let mir = match lower_mir_with_context_for_target(&mut analysis, session.config.no_fuse) {
+    let mir = match lower_mir_with_context_for_target(&mut analysis, session.config.no_fuse, session.config.device_mode)
+    {
         Ok(mir) => mir,
         Err(err) => return Err(compile_codegen_error(analysis, name, source, err).diagnostics),
     };
@@ -1226,10 +1233,11 @@ pub fn partition_record_json(session: &Session, name: &str, source: &str) -> Res
 fn generate_metal_text_output(
     analysis: &mut AnalyzedModule,
     no_fuse: bool,
+    device_mode: DeviceMode,
 ) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
     let local_device_roles = crate::mir::device_entry_roles_from_hir(&analysis.hir, &analysis.interner);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse)?;
+    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
     // KPC-EMIT target-role handoff: concrete imported registrations join
     // the local entry map before the probe — the spike-3 zero-entry red
     // is the omission this merge removes.
@@ -1257,6 +1265,7 @@ fn generate_metal_text_output(
 fn generate_wgsl_text_output(
     analysis: &mut AnalyzedModule,
     no_fuse: bool,
+    device_mode: DeviceMode,
     target_bindings: &TargetBindings,
 ) -> Result<crate::Output, SpannedCodegenError> {
     // SPIKE (shader-annotation-stages): stages declared through
@@ -1270,19 +1279,26 @@ fn generate_wgsl_text_output(
                 span: None,
             })?;
     if !stage_bindings.stages.is_empty() {
-        return emit_wgsl_annotated_stage_output(analysis, &stage_bindings);
+        return emit_wgsl_annotated_stage_output(analysis, &stage_bindings, device_mode);
     }
     let graphics_source = analysis.graphics_source.clone();
     let has_vertex = !graphics_source.vertex_entries.is_empty();
     let has_fragment = !graphics_source.fragment_entries.is_empty();
 
     if has_vertex || has_fragment {
-        return emit_wgsl_graphics_output(analysis, graphics_source, has_vertex, has_fragment, target_bindings);
+        return emit_wgsl_graphics_output(
+            analysis,
+            graphics_source,
+            has_vertex,
+            has_fragment,
+            target_bindings,
+            device_mode,
+        );
     }
 
     prepare_mir_lowering_interner(analysis);
     let local_device_roles = crate::mir::device_entry_roles_from_hir(&analysis.hir, &analysis.interner);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse)?;
+    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
     // KPC-EMIT target-role handoff: same merged entry map as Metal/LLVM.
     let device_roles = merged_target_entry_roles(local_device_roles, &mir).map_err(imported_entry_error_spanned)?;
     let output = radix_mir_wgsl::emit_wgsl_text_probe_with_reflection_and_function_metadata(
@@ -1311,9 +1327,11 @@ fn generate_wgsl_text_output(
 fn emit_wgsl_annotated_stage_output(
     analysis: &mut AnalyzedModule,
     bindings: &target_bindings::WgslStageBindings,
+    device_mode: DeviceMode,
 ) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
     let options = crate::mir::MirLoweringOptions {
+        infer_kernel_helpers: device_mode == DeviceMode::Eligible,
         stage_bindings: std::sync::Arc::new(
             bindings
                 .stages
@@ -1361,6 +1379,7 @@ fn emit_wgsl_graphics_output(
     has_vertex: bool,
     has_fragment: bool,
     target_bindings: &TargetBindings,
+    device_mode: DeviceMode,
 ) -> Result<crate::Output, SpannedCodegenError> {
     // Run MIR lowering for the graphics path so lowered MirFunctions
     // are available for body emission. If the source has a non-empty
@@ -1378,7 +1397,7 @@ fn emit_wgsl_graphics_output(
         .any(|e| e.body_shape == GraphicsVertexBodyShape::Unsupported);
     let bound_types =
         target_bindings::wgsl_bound_type_table(target_bindings, &analysis.hir, &analysis.resolver, &analysis.interner);
-    let mir_result = lower_graphics_mir_with_context_for_target(analysis);
+    let mir_result = lower_graphics_mir_with_context_for_target(analysis, device_mode);
     let bound_calls = mir_result.as_ref().map_or_else(
         |_| crate::mir::WgslBoundCallTable::new(),
         |mir| target_bindings::wgsl_bound_call_table(target_bindings, mir.validated.program(), &mir.interner),
@@ -1825,9 +1844,13 @@ fn validate_wgsl_fragment_source_entry(
 }
 
 #[cfg(feature = "mir-sexp")]
-fn generate_sexp_output(analysis: &mut AnalyzedModule, no_fuse: bool) -> Result<crate::Output, SpannedCodegenError> {
+fn generate_sexp_output(
+    analysis: &mut AnalyzedModule,
+    no_fuse: bool,
+    device_mode: DeviceMode,
+) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse)?;
+    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
     let code = crate::mir::emit_sexp_text(&mir.validated, &mir.interner).map_err(|error| codegen::CodegenError {
         message: error.message,
         args: vec![
@@ -1839,9 +1862,13 @@ fn generate_sexp_output(analysis: &mut AnalyzedModule, no_fuse: bool) -> Result<
 }
 
 #[cfg(feature = "mir-basic")]
-fn generate_basic_output(analysis: &mut AnalyzedModule, no_fuse: bool) -> Result<crate::Output, SpannedCodegenError> {
+fn generate_basic_output(
+    analysis: &mut AnalyzedModule,
+    no_fuse: bool,
+    device_mode: DeviceMode,
+) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse)?;
+    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
     let code = crate::mir::emit_basic_text(&mir.validated, &mir.interner).map_err(|error| codegen::CodegenError {
         message: error.message,
         args: vec![
@@ -2824,6 +2851,7 @@ fn reject_shape_size_survivors(
 #[cfg(feature = "mir-core")]
 fn lower_graphics_mir_with_context_for_target(
     analysis: &mut AnalyzedModule,
+    device_mode: DeviceMode,
 ) -> Result<crate::mir::LoweredMirUnit<'_>, SpannedCodegenError> {
     // Do NOT filter the HIR to shader-only entries — the graphics path only
     // extracts vertex/fragment MIR functions from the lowered result, and an
@@ -2831,8 +2859,14 @@ fn lower_graphics_mir_with_context_for_target(
     // that continues to compute lowering (F-107). The full HIR lowers safely
     // to target-neutral MIR; graphics-specific filtering is a selection on
     // the output, not a precondition on the input.
-    crate::mir::lower_analyzed_unit(analysis.application_view(), crate::mir::MirLoweringOptions::default())
-        .map_err(mir_errors_to_spanned)
+    crate::mir::lower_analyzed_unit(
+        analysis.application_view(),
+        crate::mir::MirLoweringOptions {
+            infer_kernel_helpers: device_mode == DeviceMode::Eligible,
+            ..crate::mir::MirLoweringOptions::default()
+        },
+    )
+    .map_err(mir_errors_to_spanned)
 }
 
 #[cfg_attr(not(feature = "device"), allow(unused_variables))]
@@ -2840,13 +2874,19 @@ fn lower_graphics_mir_with_context_for_target(
 fn lower_mir_with_context_for_target(
     analysis: &mut AnalyzedModule,
     no_fuse: bool,
+    device_mode: DeviceMode,
 ) -> Result<crate::mir::LoweredMirUnit<'_>, SpannedCodegenError> {
     #[cfg(feature = "device")]
     let bundle = prepare_air_backward_bundle(analysis)?;
     #[cfg_attr(not(feature = "device"), allow(unused_mut))]
-    let mut lowered =
-        crate::mir::lower_analyzed_unit(analysis.application_view(), crate::mir::MirLoweringOptions::default())
-            .map_err(mir_errors_to_spanned)?;
+    let mut lowered = crate::mir::lower_analyzed_unit(
+        analysis.application_view(),
+        crate::mir::MirLoweringOptions {
+            infer_kernel_helpers: device_mode == DeviceMode::Eligible,
+            ..crate::mir::MirLoweringOptions::default()
+        },
+    )
+    .map_err(mir_errors_to_spanned)?;
     #[cfg(feature = "device")]
     if let Some(bundle) = bundle {
         lowered = apply_air_backward_bundle(lowered, bundle, analysis, no_fuse)?;
@@ -3293,6 +3333,7 @@ pub struct AnalyzedModule {
     /// Per-target kernel width and range requirements inferred from this
     /// module's semantic HIR snapshot.
     pub kernel_requirements: semantic::passes::kernel_requirements::KernelRequirementsReport,
+    pub kernel_eligibility: semantic::passes::kernel_eligibility::KernelEligibilityReport,
 
     /// Shifted-view dispatch and generic provider facts from the same typed-HIR run.
     pub tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
@@ -3394,6 +3435,7 @@ impl AnalyzedModule {
         radix_lanes: RadixLaneMetadata,
         gpu_builtins: Vec<(crate::hir::DefId, radix_types::MirKernelBuiltin)>,
         tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
+        kernel_eligibility: semantic::passes::kernel_eligibility::KernelEligibilityReport,
         #[cfg(feature = "mir-core")] graphics_source: GraphicsSourceFacts,
         diagnostics: Vec<Diagnostic>,
     ) -> Self {
@@ -3414,6 +3456,7 @@ impl AnalyzedModule {
             radix_lanes,
             gpu_builtins,
             tensor_edge_policies,
+            kernel_eligibility,
             #[cfg(feature = "mir-core")]
             graphics_source,
             diagnostics,
@@ -3443,6 +3486,7 @@ impl AnalyzedModule {
         radix_lanes: RadixLaneMetadata,
         gpu_builtins: Vec<(crate::hir::DefId, radix_types::MirKernelBuiltin)>,
         tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
+        kernel_eligibility: semantic::passes::kernel_eligibility::KernelEligibilityReport,
         #[cfg(feature = "mir-core")] graphics_source: GraphicsSourceFacts,
         diagnostics: Vec<Diagnostic>,
     ) -> Self {
@@ -3453,6 +3497,7 @@ impl AnalyzedModule {
             shape_obligations: semantic::ShapeObligationTable::default(),
             kernel_requirements: semantic::passes::kernel_requirements::KernelRequirementsReport::default(),
             tensor_edge_policies,
+            kernel_eligibility,
             resolver,
             hir,
             presentation,
@@ -3484,6 +3529,7 @@ impl AnalyzedModule {
             types: &self.types,
             shape_obligations: &self.shape_obligations,
             kernel_requirements: &self.kernel_requirements,
+            kernel_eligibility: &self.kernel_eligibility,
             tensor_edge_policies: &self.tensor_edge_policies,
             resolver: &self.resolver,
             annotation_contracts: &self.annotation_contracts,
@@ -4797,6 +4843,7 @@ fn analyzed_unit_from_semantic(
         gpu_builtins: semantic_result.gpu_builtins,
         tensor_edge_policies: semantic_result.tensor_edge_policies,
         kernel_requirements: semantic_result.kernel_requirements,
+        kernel_eligibility: semantic_result.kernel_eligibility,
         access_facts,
         region_facts: semantic_result.region_facts,
         semantic_diagnostics: semantic_result.diagnostics,
@@ -4824,6 +4871,7 @@ fn analyzed_unit_from_semantic(
         types: fields.types,
         shape_obligations,
         kernel_requirements: fields.kernel_requirements,
+        kernel_eligibility: fields.kernel_eligibility,
         tensor_edge_policies: fields.tensor_edge_policies,
         resolver: fields.resolver,
         cli_program,

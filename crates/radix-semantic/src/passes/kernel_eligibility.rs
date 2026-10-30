@@ -2,7 +2,7 @@
 //!
 //! Authored roles and ordinary typed cells remain untouched. Unsupported
 //! constructs carry missing-proof reasons rather than inheriting kernel posture.
-use super::kernel_legality::{Env, KernelFact, Sink, collect_facts, kernels_on_cycles};
+use super::kernel_legality::{Env, KernelFact, Sink, collect_facts};
 use super::kernel_legality_body::check_policy_callback;
 use crate::{
     NumericWidth, Primitive, Resolver, SemanticError, TensorEdgePolicyTable, Type, TypeId,
@@ -19,14 +19,55 @@ use radix_lexer::{Interner, Span};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EligibilityStatus {
     Proven,
+    /// Generic parameters are the only remaining local uncertainty.
+    Conditional,
     Rejected,
     Unproven,
 }
 
-#[derive(Debug, Clone)]
+impl EligibilityStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Proven => "proven",
+            Self::Conditional => "conditional",
+            Self::Rejected => "rejected",
+            Self::Unproven => "unproven",
+        }
+    }
+}
+
+/// Portable diagnostic identity. No rendered prose or static argument names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EligibilityDiagnostic {
+    pub code: String,
+    pub issue: Option<String>,
+    pub span: Span,
+    pub args: Vec<(String, String)>,
+}
+impl From<SemanticError> for EligibilityDiagnostic {
+    fn from(error: SemanticError) -> Self {
+        Self {
+            code: crate::semantic_spec(error.kind).code.to_owned(),
+            issue: error.issue().map(str::to_owned),
+            span: error.span,
+            args: error
+                .args
+                .into_iter()
+                .map(|arg| (arg.name.to_owned(), arg.value))
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EligibilityReason {
-    Legality(SemanticError),
+    Legality(EligibilityDiagnostic),
     MissingBody,
+    /// Definition synthesized after the original typed-HIR proof.
+    MissingAnalysis,
+    /// A direct edge whose target has no local proof.
+    UnresolvedDependency(DefId),
     Generic,
     OutsideScalarSubset(Span),
     UnknownCall(Span),
@@ -34,7 +75,25 @@ pub enum EligibilityReason {
     Dependency(DefId),
 }
 
-#[derive(Debug, Clone)]
+impl EligibilityReason {
+    /// Stable reason identity for structured report consumers.
+    #[must_use]
+    pub const fn issue(&self) -> &'static str {
+        match self {
+            Self::Legality(_) => "legality",
+            Self::MissingBody => "missing_body",
+            Self::MissingAnalysis => "missing_analysis",
+            Self::UnresolvedDependency(_) => "unresolved_dependency",
+            Self::Generic => "generic",
+            Self::OutsideScalarSubset(_) => "outside_scalar_subset",
+            Self::UnknownCall(_) => "unknown_call",
+            Self::Recursion => "recursion",
+            Self::Dependency(_) => "dependency",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionEligibility {
     pub status: EligibilityStatus,
     pub reasons: Vec<EligibilityReason>,
@@ -47,11 +106,37 @@ impl FunctionEligibility {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KernelEligibilityReport {
     pub functions: FxHashMap<DefId, FunctionEligibility>,
 }
 impl KernelEligibilityReport {
+    #[must_use]
+    pub fn get(&self, function: DefId) -> Option<&FunctionEligibility> {
+        self.functions.get(&function)
+    }
+
+    /// Preserve proof identity across later AIR rewrites. New definitions have
+    /// no original-body proof and must never inherit a positive fact.
+    pub fn cover_synthesized(&mut self, hir: &HirModule) {
+        for id in callable_ids(hir) {
+            self.functions
+                .entry(id)
+                .or_insert_with(|| FunctionEligibility {
+                    status: EligibilityStatus::Unproven,
+                    reasons: vec![EligibilityReason::MissingAnalysis],
+                    dependencies: Vec::new(),
+                });
+        }
+    }
+
+    #[must_use]
+    pub fn missing_function(&self, hir: &HirModule) -> Option<DefId> {
+        callable_ids(hir)
+            .into_iter()
+            .find(|id| !self.functions.contains_key(id))
+    }
+
     #[must_use]
     pub fn eligible_helpers(&self) -> FxHashSet<DefId> {
         self.functions
@@ -165,19 +250,42 @@ pub fn infer(
         if let Some(body) = &function.body {
             scan.visit_block(body);
         }
+        // A separate unconditional traversal includes callee expressions and
+        // every handler, trap, and default even when scalar checking declines.
+        let mut graph = CallGraphScan {
+            calls: Vec::new(),
+            env: &env,
+        };
+        graph.visit_function(function);
+        scan.calls.extend(graph.calls);
+        for callee in &scan.calls {
+            if !known.contains(callee) {
+                scan.reasons
+                    .push(EligibilityReason::UnresolvedDependency(*callee));
+            }
+        }
         scan.calls.sort_unstable_by_key(|id| id.0);
         scan.calls.dedup();
         let status = if sink.errors.is_empty() {
             if scan.reasons.is_empty() {
                 EligibilityStatus::Proven
+            } else if scan
+                .reasons
+                .iter()
+                .all(|reason| matches!(reason, EligibilityReason::Generic))
+            {
+                EligibilityStatus::Conditional
             } else {
                 EligibilityStatus::Unproven
             }
         } else {
             EligibilityStatus::Rejected
         };
-        scan.reasons
-            .extend(sink.errors.into_iter().map(EligibilityReason::Legality));
+        scan.reasons.extend(
+            sink.errors
+                .into_iter()
+                .map(|error| EligibilityReason::Legality(error.into())),
+        );
         edges.insert(id, scan.calls.clone());
         report.functions.insert(
             id,
@@ -188,44 +296,108 @@ pub fn infer(
             },
         );
     }
-    for id in kernels_on_cycles(&edges) {
-        if let Some(row) = report.functions.get_mut(&id) {
-            if row.status == EligibilityStatus::Proven {
+    let components = radix_types::type_graph::strongly_connected_components(&known, &edges);
+    let mut sizes = FxHashMap::<usize, usize>::default();
+    for component in components.values() {
+        *sizes.entry(*component).or_default() += 1;
+    }
+    for (id, component) in &components {
+        let recursive =
+            sizes[component] > 1 || edges.get(id).is_some_and(|callees| callees.contains(id));
+        if recursive && let Some(row) = report.functions.get_mut(id) {
+            if matches!(
+                row.status,
+                EligibilityStatus::Proven | EligibilityStatus::Conditional
+            ) {
                 row.status = EligibilityStatus::Unproven;
             }
             row.reasons.push(EligibilityReason::Recursion);
         }
     }
-    // Unconditional fixedpoint: cycles and missing callees cannot acquire proof
-    // merely because all local checks happened to produce no diagnostics.
-    loop {
-        let failures: Vec<_> = report
-            .functions
-            .iter()
-            .filter(|(_, row)| row.is_eligible())
-            .filter_map(|(id, row)| {
-                row.dependencies
-                    .iter()
-                    .find(|callee| {
-                        !report
-                            .functions
-                            .get(callee)
-                            .is_some_and(FunctionEligibility::is_eligible)
-                    })
-                    .map(|callee| (*id, *callee))
-            })
-            .collect();
-        if failures.is_empty() {
-            break;
+    // Reverse edges visit only callers affected by a failed proof.
+    let mut reverse = FxHashMap::<DefId, Vec<DefId>>::default();
+    for (caller, callees) in &edges {
+        for callee in callees {
+            reverse.entry(*callee).or_default().push(*caller);
         }
-        for (id, callee) in failures {
-            if let Some(row) = report.functions.get_mut(&id) {
+    }
+    let mut failures: Vec<_> = reverse
+        .keys()
+        .copied()
+        .filter(|id| {
+            !report
+                .functions
+                .get(id)
+                .is_some_and(FunctionEligibility::is_eligible)
+        })
+        .collect();
+    failures.sort_unstable_by_key(|id| id.0);
+    let mut queue: std::collections::VecDeque<_> = failures.into();
+    while let Some(callee) = queue.pop_front() {
+        let Some(callers) = reverse.get(&callee) else {
+            continue;
+        };
+        for caller in callers {
+            if let Some(row) = report.functions.get_mut(caller)
+                && matches!(
+                    row.status,
+                    EligibilityStatus::Proven | EligibilityStatus::Conditional
+                )
+            {
                 row.status = EligibilityStatus::Unproven;
                 row.reasons.push(EligibilityReason::Dependency(callee));
+                queue.push_back(*caller);
             }
         }
     }
     report
+}
+
+fn callable_ids(hir: &HirModule) -> Vec<DefId> {
+    let mut ids = Vec::new();
+    for item in &hir.items {
+        match &item.kind {
+            HirItemKind::Function(_) => ids.push(item.def_id),
+            HirItemKind::Struct(strukt) => {
+                ids.extend(strukt.methods.iter().map(|method| method.def_id))
+            }
+            HirItemKind::Interface(interface) => {
+                ids.extend(interface.methods.iter().map(|method| method.def_id))
+            }
+            _ => {}
+        }
+    }
+    ids
+}
+
+struct CallGraphScan<'a, 'b> {
+    calls: Vec<DefId>,
+    env: &'a Env<'b>,
+}
+impl HirVisitor for CallGraphScan<'_, '_> {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let Some(crate::ResolvedTensorEdgePolicy::Custom {
+            remap, transform, ..
+        }) = self.env.tensor_edge_policies.calls.get(&expr.id)
+        {
+            self.calls.push(*remap);
+            self.calls.extend(transform.iter().copied());
+        }
+        if let HirExpressionKind::Call(callee, ..) = &expr.kind
+            && let HirExpressionKind::Path(id) = &callee.kind
+        {
+            self.calls.push(*id);
+        }
+        if let HirExpressionKind::MethodCall(receiver, method, ..) = &expr.kind
+            && let Some(target) = receiver
+                .ty
+                .and_then(|ty| super::fragment_definition::struct_def_from_type(ty, self.env.types))
+                .and_then(|id| self.env.facts.method_index.get(&(id, *method)).copied())
+        {
+            self.calls.push(target);
+        }
+        walk_expr(self, expr);
+    }
 }
 
 fn scalar(types: &TypeTable, ty: TypeId) -> bool {

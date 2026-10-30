@@ -14,14 +14,7 @@ pub(super) fn register_reference_candidates(
     program: &MirProgram,
     metadata: &mut MirDeviceFunctionMetadataMap,
 ) {
-    let proven = radix_semantic::passes::kernel_eligibility::infer(
-        unit.hir,
-        unit.resolver,
-        types,
-        unit.interner,
-        unit.tensor_edge_policies,
-    )
-    .eligible_helpers();
+    let proven = unit.kernel_eligibility.eligible_helpers();
     let requested = host_roots::requested(unit);
     let guarded = guarded_candidates(types, program, metadata, &proven);
     for function in &program.functions {
@@ -54,14 +47,7 @@ pub(super) fn materialize(
     program: &mut MirProgram,
     metadata: &mut MirDeviceFunctionMetadataMap,
 ) -> Result<(), Vec<MirError>> {
-    let report = radix_semantic::passes::kernel_eligibility::infer(
-        unit.hir,
-        unit.resolver,
-        types,
-        unit.interner,
-        unit.tensor_edge_policies,
-    );
-    let proven = report.eligible_helpers();
+    let proven = unit.kernel_eligibility.eligible_helpers();
     materialize_proven_with_roots(types, program, metadata, &proven, &host_roots::requested(unit))
 }
 
