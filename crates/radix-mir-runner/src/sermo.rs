@@ -211,6 +211,9 @@ impl Drop for Conversation {
 /// A leaf-failure record renders as its kind and path; every other data shape
 /// renders exactly as before.
 fn error_text(data: &Value) -> String {
+    if let Some(facts) = database_error_facts(data) {
+        return database_fault_message(&facts);
+    }
     if let Some((kind, path)) = leaf_error_facts(data) {
         return fault_message(&kind, &path);
     }
@@ -249,6 +252,70 @@ fn leaf_error_facts(data: &Value) -> Option<(String, String)> {
         _ => return None,
     };
     Some((kind, path))
+}
+
+/// Complete scalar facts of a DB1 fault record. Values are strings in
+/// `RunnerError::args`; known numeric keys are parsed when shaping a dynamic
+/// alternate-exit value.
+pub(crate) fn database_error_facts(data: &Value) -> Option<Vec<(String, String)>> {
+    let Value::Map(entries) = data else {
+        return None;
+    };
+    let entries = entries.borrow();
+    if !matches!(
+        entries.get(&MapKey::Str("operation".to_owned())),
+        Some(Value::Str(_))
+    ) || !entries.contains_key(&MapKey::Str("primary_code".to_owned()))
+    {
+        return None;
+    }
+    const KEYS: &[&str] = &[
+        "kind",
+        "operation",
+        "source",
+        "row",
+        "column",
+        "expected",
+        "observed",
+        "primary_code",
+        "extended_code",
+        "message",
+    ];
+    let mut facts = Vec::with_capacity(KEYS.len());
+    for key in KEYS {
+        let Some(value) = entries.get(&MapKey::Str((*key).to_owned())) else {
+            continue;
+        };
+        let value = match value {
+            Value::Nil => continue,
+            Value::Str(value) => value.clone(),
+            Value::Int(value) => value.to_string(),
+            Value::UInt(value) => value.to_string(),
+            _ => return None,
+        };
+        facts.push(((*key).to_owned(), value));
+    }
+    Some(facts)
+}
+
+fn database_fault_message(facts: &[(String, String)]) -> String {
+    let kind = facts
+        .iter()
+        .find(|(key, _)| key == "kind")
+        .map_or("database", |(_, value)| value.as_str());
+    let operation = facts
+        .iter()
+        .find(|(key, _)| key == "operation")
+        .map_or("operation", |(_, value)| value.as_str());
+    let message = facts
+        .iter()
+        .find(|(key, _)| key == "message")
+        .map(|(_, value)| value.as_str())
+        .filter(|value| !value.is_empty());
+    match message {
+        Some(message) => format!("{kind} during {operation}: {message}"),
+        None => format!("{kind} during {operation}"),
+    }
 }
 
 impl<H: Host + ?Sized> Runner<'_, H> {
@@ -631,6 +698,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         error.args.push(("fault_path".to_owned(), path));
                     }
                     None => error.message = error_text(data),
+                }
+                if let Some(facts) = database_error_facts(data) {
+                    for (key, value) in facts {
+                        error.args.push((format!("db_{key}"), value));
+                    }
                 }
                 Err(error)
             }

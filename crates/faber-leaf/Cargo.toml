@@ -9,6 +9,7 @@ publish = false
 # No hosts, no async runtime (campaign A2 / Q4 / Q5). rustls is TLS;
 # httparse + tungstenite are the HTTP/1.1 and WebSocket stacks.
 [dependencies]
+rusqlite = { version = "0.32", features = ["bundled", "column_decltype"] }
 httparse = "1.10.1"
 rustls = { version = "0.23.45", default-features = false, features = ["std", "ring", "tls12"] }
 rustls-pemfile = "2.2.0"

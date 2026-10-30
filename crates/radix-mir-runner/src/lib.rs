@@ -2604,7 +2604,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         // Every other failure keeps the text payload and its textus/ignotum
         // alternate exit.
         let fault = fault_record_args(&error);
-        let accepts_payload = if fault.is_some() {
+        let database_fault = database_fault_args(&error);
+        let accepts_payload = if fault.is_some() || database_fault.is_some() {
             matches!(
                 self.types.get(error_ty.semantic_id()),
                 Type::Primitive(Primitive::Textus | Primitive::Ignotum | Primitive::Valor)
@@ -2631,7 +2632,12 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         };
 
         self.return_value = None;
-        self.return_error = Some(failure_channel_value(&primitive, fault, error.message));
+        self.return_error = Some(failure_channel_value(
+            &primitive,
+            fault,
+            database_fault,
+            error.message,
+        ));
         self.pop_frame();
         Ok(StatementOutcome::FrameReturned)
     }
@@ -4396,6 +4402,30 @@ fn fault_record_args(error: &RunnerError) -> Option<(String, String)> {
     ))
 }
 
+fn database_fault_args(error: &RunnerError) -> Option<Vec<(String, String)>> {
+    let kind = error.arg("db_kind")?;
+    let operation = error.arg("db_operation")?;
+    let mut facts = vec![
+        ("kind".to_owned(), kind.to_owned()),
+        ("operation".to_owned(), operation.to_owned()),
+    ];
+    for key in [
+        "source",
+        "row",
+        "column",
+        "expected",
+        "observed",
+        "primary_code",
+        "extended_code",
+        "message",
+    ] {
+        if let Some(value) = error.arg(&format!("db_{key}")) {
+            facts.push((key.to_owned(), value.to_owned()));
+        }
+    }
+    Some(facts)
+}
+
 /// Shape the alternate-exit payload for a runtime failure.
 ///
 /// Only an ignotum or valor channel receives the two-entry fault record;
@@ -4404,14 +4434,46 @@ fn fault_record_args(error: &RunnerError) -> Option<(String, String)> {
 fn failure_channel_value(
     channel: &Primitive,
     fault: Option<(String, String)>,
+    database_fault: Option<Vec<(String, String)>>,
     message: String,
 ) -> Value {
-    match (fault, channel) {
-        (Some((kind, path)), Primitive::Ignotum | Primitive::Valor) => {
+    match (database_fault, fault, channel) {
+        (Some(facts), _, Primitive::Ignotum | Primitive::Valor) => database_fault_value(&facts),
+        (Some(_), _, _) => Value::Str(message),
+        (_, Some((kind, path)), Primitive::Ignotum | Primitive::Valor) => {
             routes::fault_record_value(&kind, &path)
         }
-        _ => Value::Str(message),
+        (_, _, _) => Value::Str(message),
     }
+}
+
+fn database_fault_value(facts: &[(String, String)]) -> Value {
+    let mut fields = FxHashMap::default();
+    for key in [
+        "kind",
+        "operation",
+        "source",
+        "row",
+        "column",
+        "expected",
+        "observed",
+        "primary_code",
+        "extended_code",
+        "message",
+    ] {
+        fields.insert(MapKey::Str(key.to_owned()), Value::Nil);
+    }
+    for (key, value) in facts {
+        let item = match key.as_str() {
+            "row" | "primary_code" | "extended_code" => value
+                .parse::<i64>()
+                .map(Value::Int)
+                .unwrap_or_else(|_| Value::Str(value.clone())),
+            _ => Value::Str(value.clone()),
+        };
+        fields.insert(MapKey::Str(key.clone()), item);
+    }
+    Value::Map(Rc::new(RefCell::new(fields)))
 }
 
 /// Decode a lexer `ascii` literal payload through the one escape table.
