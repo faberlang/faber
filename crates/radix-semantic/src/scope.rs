@@ -31,10 +31,10 @@
 
 use super::types::{FuncSig, Type, TypeId, TypeTable};
 use crate::file_interface::{
-    FileExportKind, FileInterface, FileInterfaceError, InterfaceConstValue,
-    InterfaceDeviceContract, InterfaceGenericParam, InterfaceLibraryIdentity, InterfaceMemberKind,
-    InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind, InterfaceStructExport,
-    InterfaceUnavailable, import_interface_callable_with_resolver,
+    FileExportKind, FileInterface, FileInterfaceError, InterfaceBuiltinNominal,
+    InterfaceConstValue, InterfaceDeviceContract, InterfaceGenericParam, InterfaceLibraryIdentity,
+    InterfaceMemberKind, InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind,
+    InterfaceStructExport, InterfaceUnavailable, import_interface_callable_with_resolver,
     import_interface_type_with_resolver,
 };
 use crate::locale::LocalePack;
@@ -1123,6 +1123,13 @@ impl Resolver {
         types: &mut TypeTable,
         locale_pack: Option<&LocalePack>,
     ) -> Result<Vec<FileInterfaceSkippedExport>, FileInterfaceError> {
+        // Imported interfaces can carry compiler-owned frame nominals even
+        // when the consumer source never spells `channel`/`sermo` itself
+        // (for example, `db.Connection` exposes a private channel lease).
+        // Register the receiving resolver's builtin identities before any
+        // field/signature remap so BuiltinNominal snapshots resolve through
+        // the consumer DefIds rather than being skipped as unsupported.
+        crate::builtins::frame_types::register(self, types, interner);
         let mut imported_interfaces = FxHashMap::default();
         let mut skipped = Vec::new();
 
@@ -3550,6 +3557,43 @@ impl Resolver {
     #[must_use]
     pub fn builtin_tuus_def_id(&self) -> Option<DefId> {
         self.builtin_tuus_def_id
+    }
+
+    /// Return the compiler-owned definition identity for an interface
+    /// builtin.  Builtin declarations are injected into each resolver rather
+    /// than exported from a source module, so file-interface import must map
+    /// their explicit snapshot identity through this registry.
+    #[must_use]
+    pub(crate) fn builtin_nominal_def_id(&self, builtin: InterfaceBuiltinNominal) -> Option<DefId> {
+        match builtin {
+            InterfaceBuiltinNominal::Sermo => self.builtin_sermo_def_id,
+            InterfaceBuiltinNominal::Scrinium => self.builtin_scrinium_def_id,
+            InterfaceBuiltinNominal::Meus => self.builtin_meus_def_id,
+            InterfaceBuiltinNominal::Tuus => self.builtin_tuus_def_id,
+            InterfaceBuiltinNominal::Status => self.builtin_status_def_id,
+        }
+    }
+
+    /// Identify a compiler-owned nominal by its resolver declaration origin.
+    /// The kind check keeps an enum/struct mismatch fail-closed instead of
+    /// allowing a malformed snapshot to select a sibling builtin.
+    #[must_use]
+    pub(crate) fn builtin_nominal_for_def_id(
+        &self,
+        kind: InterfaceNominalKind,
+        def_id: DefId,
+    ) -> Option<InterfaceBuiltinNominal> {
+        [
+            InterfaceBuiltinNominal::Sermo,
+            InterfaceBuiltinNominal::Scrinium,
+            InterfaceBuiltinNominal::Meus,
+            InterfaceBuiltinNominal::Tuus,
+            InterfaceBuiltinNominal::Status,
+        ]
+        .into_iter()
+        .find(|builtin| {
+            builtin.kind() == kind && self.builtin_nominal_def_id(*builtin) == Some(def_id)
+        })
     }
 
     pub(crate) fn register_builtin_scrinium(

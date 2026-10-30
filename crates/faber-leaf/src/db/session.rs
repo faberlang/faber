@@ -1,22 +1,23 @@
-//! Persistent SQLite owner and lexical query state.
+//! Persistent SQLite owner and DB1 query decoding.
+
+mod ledger;
+mod prepared;
+mod user_sql;
 
 use super::fault::{DbFault, fault_error};
 use super::registry::SessionCommand;
-use super::{ROUTE_CLOSE, ROUTE_EXECUTE, ROUTE_NEXT, ROUTE_QUERY, Reply, ReplyCallback};
+use super::{
+    ROUTE_BEGIN, ROUTE_CLOSE, ROUTE_EXECUTE, ROUTE_NEXT, ROUTE_PREPARE, ROUTE_PREPARED_EXECUTE,
+    ROUTE_PREPARED_RETURNING_ID, ROUTE_QUERY, Reply, ReplyCallback,
+};
 use crate::error::LeafError;
 use crate::value::Arg;
 use rusqlite::types::{Value, ValueRef};
-use rusqlite::{Connection, Statement, params_from_iter};
+use rusqlite::{Connection, Rows, Statement, params_from_iter};
 use std::collections::BTreeSet;
 use std::sync::mpsc::Receiver;
 
-enum IdleAction {
-    Continue,
-    Exhausted,
-    Exit(Option<ReplyCallback>),
-}
-
-enum QueryAction {
+pub(super) enum QueryAction {
     Idle,
     Exhausted,
     Exit(Option<ReplyCallback>),
@@ -29,86 +30,78 @@ pub(crate) fn run_session(
     commands: Receiver<SessionCommand>,
 ) {
     let mut connection = connection;
-    let mut exhausted = false;
+    user_sql::install(&connection);
+    let mut ledger = prepared::TokenLedger::default();
     loop {
-        let Ok(command) = commands.recv() else {
+        let Some(action) = prepared::idle_loop(&mut connection, &path, &commands, &mut ledger)
+        else {
             break;
         };
-        match command {
-            SessionCommand::Shutdown => break,
-            SessionCommand::Request { route, args, reply } => {
-                let action = handle_idle_request(
+        match action {
+            prepared::IdleAction::Continue => {}
+            prepared::IdleAction::EnterTransaction { token, mode, reply } => {
+                if !prepared::transaction_loop(
                     &mut connection,
                     &path,
                     &commands,
-                    &route,
-                    &args,
+                    token,
+                    mode,
                     reply,
-                    &mut exhausted,
-                );
-                match action {
-                    IdleAction::Continue => {}
-                    IdleAction::Exhausted => exhausted = true,
-                    IdleAction::Exit(callback) => {
-                        drop(connection);
-                        if let Some(callback) = callback {
-                            callback(Ok(Reply::Unit));
-                        }
-                        break;
-                    }
+                    &mut ledger,
+                ) {
+                    break;
                 }
             }
+            prepared::IdleAction::Exit(callback) => {
+                drop(connection);
+                if let Some(callback) = callback {
+                    callback(Ok(Reply::Unit));
+                }
+                break;
+            }
         }
     }
 }
 
-fn handle_idle_request(
-    connection: &mut Connection,
+#[cfg(test)]
+pub(crate) use prepared::churn_active_count as token_ledger_churn_active_count;
+#[cfg(test)]
+pub(crate) use prepared::{
+    prepare_call_count, reprepare_call_count, reset_prepare_calls, reset_reprepare_calls,
+};
+
+pub(super) fn execute(
+    connection: &Connection,
     path: &str,
-    commands: &Receiver<SessionCommand>,
-    route: &str,
     args: &[Arg],
-    reply: ReplyCallback,
-    exhausted: &mut bool,
-) -> IdleAction {
-    match route {
-        ROUTE_EXECUTE => {
-            *exhausted = false;
-            let result = execute(connection, path, args);
-            reply(result);
-            IdleAction::Continue
-        }
-        ROUTE_QUERY => {
-            *exhausted = false;
-            match open_query(connection, path, args, reply, commands) {
-                QueryAction::Idle => IdleAction::Continue,
-                QueryAction::Exhausted => IdleAction::Exhausted,
-                QueryAction::Exit(callback) => IdleAction::Exit(callback),
-            }
-        }
-        ROUTE_NEXT => {
-            if *exhausted {
-                reply(Ok(next_reply(true, Reply::Nil)));
-            } else {
-                reply(Err(fault_error(DbFault::closed(
-                    ROUTE_NEXT,
-                    "no active query",
-                ))));
-            }
-            IdleAction::Continue
-        }
-        ROUTE_CLOSE => IdleAction::Exit(Some(reply)),
-        _ => {
-            reply(Err(fault_error(DbFault::bind(
-                route,
-                "unsupported session route",
-            ))));
-            IdleAction::Continue
-        }
+) -> Result<Reply, LeafError> {
+    let (sql, params) = query_arguments(ROUTE_EXECUTE, args)?;
+    let values = bind_values(ROUTE_EXECUTE, params)?;
+    let mut statement = user_sql::prepare(connection, &sql).map_err(|error| {
+        fault_error(DbFault::sqlite(
+            ROUTE_EXECUTE,
+            Some(path.to_owned()),
+            &error,
+        ))
+    })?;
+    if statement.column_count() != 0 {
+        return Err(fault_error(DbFault::bind(
+            ROUTE_EXECUTE,
+            "execute does not accept returned columns",
+        )));
     }
+    let changed = user_sql::with_user_scope(|| statement.execute(params_from_iter(values.iter())))
+        .map_err(|error| {
+            fault_error(DbFault::sqlite(
+                ROUTE_EXECUTE,
+                Some(path.to_owned()),
+                &error,
+            ))
+        })?;
+    Ok(prepared::rows_changed(changed))
 }
 
-fn open_query(
+pub(super) fn open_query(
     connection: &mut Connection,
     path: &str,
     args: &[Arg],
@@ -129,7 +122,7 @@ fn open_query(
             return QueryAction::Idle;
         }
     };
-    let statement = match connection.prepare(&sql) {
+    let statement = match user_sql::prepare(connection, &sql) {
         Ok(statement) => statement,
         Err(error) => {
             reply(Err(fault_error(DbFault::prepare(
@@ -166,17 +159,18 @@ fn run_query(
     reply: ReplyCallback,
     commands: &Receiver<SessionCommand>,
 ) -> QueryAction {
-    let mut rows = match statement.query(params_from_iter(values.iter())) {
-        Ok(rows) => rows,
-        Err(error) => {
-            reply(Err(fault_error(DbFault::sqlite(
-                ROUTE_QUERY,
-                Some(path.to_owned()),
-                &error,
-            ))));
-            return QueryAction::Idle;
-        }
-    };
+    let mut rows =
+        match user_sql::with_user_scope(|| statement.query(params_from_iter(values.iter()))) {
+            Ok(rows) => rows,
+            Err(error) => {
+                reply(Err(fault_error(DbFault::sqlite(
+                    ROUTE_QUERY,
+                    Some(path.to_owned()),
+                    &error,
+                ))));
+                return QueryAction::Idle;
+            }
+        };
     reply(Ok(query_metadata_reply(columns)));
     let mut ordinal = 0_i64;
     loop {
@@ -197,46 +191,31 @@ fn run_query(
                         reply(Err(error));
                         continue;
                     }
-                    match rows.next() {
-                        Ok(Some(row)) => match row_reply(row, ordinal, path) {
-                            Ok(reply_value) => {
-                                ordinal += 1;
-                                reply(Ok(next_reply(false, reply_value)));
-                            }
-                            Err(error) => {
-                                let result = Err(error);
-                                drop(rows);
-                                drop(statement);
-                                reply(result);
-                                return QueryAction::Idle;
-                            }
-                        },
+                    match next_query_row(&mut rows, &mut ordinal, path) {
+                        Ok(Some(row)) => reply(Ok(next_reply(false, row))),
                         Ok(None) => {
-                            let result = Ok(next_reply(true, Reply::Nil));
                             drop(rows);
                             drop(statement);
-                            reply(result);
+                            reply(Ok(next_reply(true, Reply::Nil)));
                             return QueryAction::Exhausted;
                         }
                         Err(error) => {
-                            let result = Err(fault_error(DbFault::sqlite(
-                                ROUTE_NEXT,
-                                Some(path.to_owned()),
-                                &error,
-                            )));
                             drop(rows);
                             drop(statement);
-                            reply(result);
+                            reply(Err(error));
                             return QueryAction::Idle;
                         }
                     }
                 }
-                ROUTE_EXECUTE | ROUTE_QUERY => {
-                    reply(Err(fault_error(DbFault::busy(
-                        route.as_str(),
-                        "a query is active on this connection",
-                    ))));
-                }
+                ROUTE_EXECUTE
+                | ROUTE_QUERY
+                | ROUTE_BEGIN
+                | ROUTE_PREPARE
+                | ROUTE_PREPARED_EXECUTE
+                | ROUTE_PREPARED_RETURNING_ID => reply(Err(fault_error(DbFault::busy(
+                    route.as_str(),
+                    "a query is active on this connection",
+                )))),
                 ROUTE_CLOSE => {
                     drop(rows);
                     drop(statement);
@@ -251,32 +230,28 @@ fn run_query(
     }
 }
 
-fn execute(connection: &Connection, path: &str, args: &[Arg]) -> Result<Reply, LeafError> {
-    let (sql, params) = query_arguments(ROUTE_EXECUTE, args)?;
-    let values = bind_values(ROUTE_EXECUTE, params)?;
-    let changed = connection
-        .execute(&sql, params_from_iter(values.iter()))
-        .map_err(|error| {
-            fault_error(DbFault::sqlite(
-                ROUTE_EXECUTE,
-                Some(path.to_owned()),
-                &error,
-            ))
-        })?;
-    let rows_changed = i64::try_from(changed).map_err(|_| {
-        fault_error(DbFault::new(
-            "Execute",
-            ROUTE_EXECUTE,
-            Some("affected row count exceeded i64".to_owned()),
-        ))
-    })?;
-    Ok(Reply::Map(vec![(
-        "rows_changed".to_owned(),
-        Reply::Int(rows_changed),
-    )]))
+fn next_query_row(
+    rows: &mut Rows<'_>,
+    ordinal: &mut i64,
+    path: &str,
+) -> Result<Option<Reply>, LeafError> {
+    let Some(row) = user_sql::next(rows)
+        .map_err(|error| fault_error(DbFault::sqlite(ROUTE_NEXT, Some(path.to_owned()), &error)))?
+    else {
+        return Ok(None);
+    };
+    let reply = row_reply(row, *ordinal, path)?;
+    *ordinal += 1;
+    Ok(Some(reply))
 }
 
 fn query_arguments(route: &str, args: &[Arg]) -> Result<(String, Vec<Arg>), LeafError> {
+    if args.len() != 3 {
+        return Err(fault_error(DbFault::bind(
+            route,
+            "expected connection, SQL and parameters",
+        )));
+    }
     let Some(Arg::Str(sql)) = args.get(1) else {
         return Err(fault_error(DbFault::bind(route, "SQL must be a string")));
     };
@@ -286,16 +261,10 @@ fn query_arguments(route: &str, args: &[Arg]) -> Result<(String, Vec<Arg>), Leaf
             "parameters must be a list",
         )));
     };
-    if args.len() != 3 {
-        return Err(fault_error(DbFault::bind(
-            route,
-            "expected handle, SQL and parameters",
-        )));
-    }
     Ok((sql.clone(), params.clone()))
 }
 
-fn bind_values(route: &str, params: Vec<Arg>) -> Result<Vec<Value>, LeafError> {
+pub(super) fn bind_values(route: &str, params: Vec<Arg>) -> Result<Vec<Value>, LeafError> {
     params
         .into_iter()
         .map(|value| match value {
@@ -359,14 +328,12 @@ fn query_metadata_reply(columns: Vec<String>) -> Reply {
         ),
     )])
 }
-
-fn next_reply(done: bool, row: Reply) -> Reply {
+pub(super) fn next_reply(done: bool, row: Reply) -> Reply {
     Reply::Map(vec![
         ("done".to_owned(), Reply::Bool(done)),
         ("row".to_owned(), row),
     ])
 }
-
 fn row_reply(row: &rusqlite::Row<'_>, ordinal: i64, path: &str) -> Result<Reply, LeafError> {
     let mut cells = Vec::with_capacity(row.as_ref().column_count());
     for index in 0..row.as_ref().column_count() {
@@ -378,7 +345,6 @@ fn row_reply(row: &rusqlite::Row<'_>, ordinal: i64, path: &str) -> Result<Reply,
     }
     Ok(Reply::List(cells))
 }
-
 fn cell_reply(
     value: ValueRef<'_>,
     ordinal: i64,

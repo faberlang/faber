@@ -1,4 +1,4 @@
-//! Persistent SQLite leaf for DB1.
+//! Persistent SQLite resource owner shared by language runtimes.
 //!
 //! The leaf is split into three seams: [`fault`] owns the structured provider
 //! wire, [`registry`] owns handles and session threads, and [`session`] owns
@@ -8,6 +8,10 @@
 #[cfg(test)]
 #[path = "db_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "db2_test.rs"]
+mod db2_tests;
 
 mod fault;
 mod registry;
@@ -32,6 +36,14 @@ pub(crate) const ROUTE_EXECUTE: &str = "db:execute";
 pub(crate) const ROUTE_QUERY: &str = "db:query";
 pub(crate) const ROUTE_NEXT: &str = "db:next";
 pub(crate) const ROUTE_CLOSE: &str = "db:close";
+pub(crate) const ROUTE_BEGIN: &str = "db:begin";
+pub(crate) const ROUTE_PREPARE: &str = "db:prepare";
+pub(crate) const ROUTE_PREPARED_EXECUTE: &str = "db:prepared_execute";
+pub(crate) const ROUTE_PREPARED_RETURNING_ID: &str = "db:prepared_returning_id";
+pub(crate) const ROUTE_PREPARED_CLOSE: &str = "db:prepared_close";
+pub(crate) const ROUTE_COMMIT: &str = "db:commit";
+pub(crate) const ROUTE_ROLLBACK: &str = "db:rollback";
+pub(crate) const ROUTE_TX_CLEANUP: &str = "db:tx_cleanup";
 const BUSY_TIMEOUT: Duration = Duration::from_millis(250);
 const CACHE_SIZE_KIB: i64 = -8_192;
 
@@ -50,14 +62,21 @@ pub fn defer(reply: ReplyCallback, result: Result<Reply, LeafError>) -> Result<(
     defer_reply(reply, result)
 }
 
-/// Route names owned by this leaf. Transactions and typed schema admission are
-/// later DB units.
+/// Route names owned by this leaf. Typed schema admission belongs above this wire.
 pub const ROUTES: &[&str] = &[
     ROUTE_OPEN,
     ROUTE_EXECUTE,
     ROUTE_QUERY,
     ROUTE_NEXT,
     ROUTE_CLOSE,
+    ROUTE_BEGIN,
+    ROUTE_PREPARE,
+    ROUTE_PREPARED_EXECUTE,
+    ROUTE_PREPARED_RETURNING_ID,
+    ROUTE_PREPARED_CLOSE,
+    ROUTE_COMMIT,
+    ROUTE_ROLLBACK,
+    ROUTE_TX_CLEANUP,
 ];
 
 /// Whether `route` belongs to the database leaf.
@@ -245,7 +264,9 @@ fn request_sync(handle: i64, route: &str, args: Vec<Arg>) -> Result<Reply, LeafE
 
 pub(crate) fn handle_argument(route: &str, args: &[Arg]) -> Result<i64, LeafError> {
     let expected = match route {
-        ROUTE_EXECUTE | ROUTE_QUERY => 3,
+        ROUTE_EXECUTE | ROUTE_QUERY | ROUTE_PREPARE | ROUTE_PREPARED_CLOSE => 3,
+        ROUTE_PREPARED_EXECUTE | ROUTE_PREPARED_RETURNING_ID => 4,
+        ROUTE_BEGIN | ROUTE_COMMIT | ROUTE_ROLLBACK | ROUTE_TX_CLEANUP => 2,
         _ => 1,
     };
     if args.len() != expected {

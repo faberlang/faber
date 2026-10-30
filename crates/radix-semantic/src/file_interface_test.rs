@@ -1,10 +1,12 @@
 //! S0-R1: interface snapshots serialize kinded applied size arguments.
 
 use crate::file_interface::{
-    FileInterfaceError, InterfaceAppliedArg, InterfaceCallable, InterfaceCallableParam,
-    InterfaceIndexSnapshot, InterfaceNominalKind, InterfaceNominalType,
+    FileExport, FileExportKind, FileInterface, FileInterfaceError, InterfaceAppliedArg,
+    InterfaceBuiltinNominal, InterfaceCallable, InterfaceCallableParam, InterfaceIndexSnapshot,
+    InterfaceNominalKind, InterfaceNominalType, InterfaceStructExport, InterfaceStructField,
     InterfaceTypeParamConstraint, InterfaceTypeSnapshot, import_interface_callable_with_resolver,
     import_interface_type, snapshot_interface_callable_with_resolver, snapshot_interface_type,
+    snapshot_interface_type_with_resolver,
 };
 use crate::{
     FuncSig, GenericParamDescriptor, GenericParamSort, IndexExpr, InferVar, NumericWidth,
@@ -747,6 +749,92 @@ fn callable_import_resolves_nominal_type_param_constraint() {
         imported.type_params[0].constraint,
         crate::TypeParamConstraint::OneOf(vec![foo])
     );
+}
+
+#[test]
+fn file_interface_extracts_and_reimports_class_with_channel_field() {
+    use std::collections::BTreeMap;
+
+    let mut producer_types = TypeTable::new();
+    let mut producer_interner = Interner::new();
+    let mut producer_resolver = Resolver::new();
+    crate::builtins::frame_types::register(
+        &mut producer_resolver,
+        &mut producer_types,
+        &mut producer_interner,
+    );
+    let producer_sermo = producer_resolver
+        .builtin_sermo_def_id()
+        .expect("producer frame registration provides sermo");
+    let producer_channel = producer_types.intern(Type::Struct(producer_sermo));
+    let channel_snapshot = snapshot_interface_type_with_resolver(
+        producer_channel,
+        &producer_types,
+        &producer_interner,
+        &producer_resolver,
+    )
+    .expect("channel field is portable");
+    assert_eq!(
+        channel_snapshot,
+        InterfaceTypeSnapshot::BuiltinNominal(InterfaceBuiltinNominal::Sermo)
+    );
+
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "ClassWithChannel".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            name: "ClassWithChannel".to_owned(),
+            params: Vec::new(),
+            fields: vec![InterfaceStructField {
+                name: "channel".to_owned(),
+                ty: channel_snapshot,
+                optional: false,
+                required: true,
+                default: None,
+                modifier: None,
+                visibility: radix_syntax::MemberVisibility::Privata,
+            }],
+            methods: Vec::new(),
+            annotation_contract: None,
+        }),
+    });
+
+    let mut consumer_types = TypeTable::new();
+    let mut consumer_interner = Interner::new();
+    let mut consumer_resolver = Resolver::new();
+    let skipped = consumer_resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("provider".to_owned(), interface)]),
+            &mut consumer_interner,
+            &mut consumer_types,
+        )
+        .expect("class interface imports");
+    assert!(
+        skipped.is_empty(),
+        "channel field must not be skipped: {skipped:?}"
+    );
+    let consumer_sermo = consumer_resolver
+        .builtin_sermo_def_id()
+        .expect("import remap registers consumer sermo");
+
+    let namespace = consumer_interner.intern("provider");
+    let (_, fields, _, _) = consumer_resolver
+        .imported_file_structs_for_namespace(namespace)
+        .into_iter()
+        .next()
+        .expect("imported ClassWithChannel");
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].name, consumer_interner.intern("channel"));
+    assert_eq!(
+        fields[0].visibility,
+        radix_syntax::MemberVisibility::Privata
+    );
+    assert!(matches!(
+        consumer_types.get(fields[0].ty),
+        Type::Struct(def_id) if *def_id == consumer_sermo
+    ));
 }
 
 #[test]

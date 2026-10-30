@@ -5640,3 +5640,7 @@ help = "Causam inspice et forma nuclei utere quam machina electa sustinet."
 [diagnostics.INFO001.issues.avoidable_sync]
 message = "kernel `{kernel}`: its {kind} across the {partitions} partitions is avoidable: {avoidable} ({reason})"
 help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scripturas per partitiones divisas intra singulas vias contine, et dispositionibus bufferorum congruentibus utere ubi fieri potest."
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "native resource leases are not implemented for this target"
+help = "execute resource scopes with the runner or generated Rust"

@@ -930,6 +930,15 @@ impl TypeChecker<'_> {
         ) {
             return result;
         }
+        if let Some(result) = self.check_sermo_resource_id(
+            receiver_ty,
+            &method_name,
+            explicit_type_args,
+            args,
+            receiver.span,
+        ) {
+            return result;
+        }
         if let Some(result) = self.check_sermo_close(
             receiver_ty,
             &method_name,
