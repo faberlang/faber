@@ -443,7 +443,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         let func_id = self.resolve_definition(stream.callee, span)?;
         self.refuse_kernel_execution(func_id, span)?;
-        let dispatched = self.dispatches_kernel(func_id, span)?;
         let param_locals = self
             .function_by_id(func_id, span)?
             .params
@@ -454,6 +453,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .iter()
             .map(|arg| self.eval_operand(arg, span))
             .collect::<Result<Vec<_>, _>>()?;
+        let dispatched = self.dispatches_kernel(func_id, &arg_values, span)?;
         if param_locals.len() != arg_values.len() {
             return Err(RunnerError::internal(
                 span,
@@ -467,6 +467,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
         let mut frame = self.new_frame(func_id, MirBlockId(0));
         frame.is_generator = true;
+        frame.eligibility = crate::eligibility::EligibilityPermission::default();
         for (local, arg) in param_locals.into_iter().zip(arg_values) {
             write_slot(&mut frame.locals, local.0 as usize, arg, span, "local")?;
         }

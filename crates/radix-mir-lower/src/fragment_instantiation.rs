@@ -499,6 +499,13 @@ impl<'a> InstantiationChecker<'a> {
     }
 
     fn role_of_function(&self, function: &MirFunction) -> RoleKind {
+        if self
+            .metadata
+            .get(&function.id)
+            .is_some_and(|row| row.origin == MirFunctionOrigin::InferredKernelEntry)
+        {
+            return RoleKind::Entry;
+        }
         if let Some(source) = function.source {
             match self.roles.get(&source) {
                 Some(MirDeviceRole::Kernel) => return RoleKind::Entry,

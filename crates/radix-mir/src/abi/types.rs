@@ -79,6 +79,7 @@ pub enum MirRuntimeAbiFamily {
     RuntimeReadLine,
     RuntimeCede,
     RuntimeDeviceBlock,
+    RuntimeEligibilityScope,
     RuntimeGpuBuiltin,
     RuntimeCursorStream,
     RuntimeGradient,
@@ -163,6 +164,11 @@ impl MirRuntimeAbi {
             MirIntrinsic::Cede => (
                 MirRuntimeAbiFamily::RuntimeCede,
                 MirRuntimeAbiKind::HostIntegration,
+                false,
+            ),
+            MirIntrinsic::EligibilityScope(_) => (
+                MirRuntimeAbiFamily::RuntimeEligibilityScope,
+                MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),
             MirIntrinsic::DeviceBlock(_) => (

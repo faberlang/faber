@@ -1716,4 +1716,4 @@ proba_modifier := 'erratur' | 'omitte' STRING | 'futurum' STRING | 'solum' | 'ta
 praepara_block := ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? block_stmt
 
 fac_stmt := 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
-fac_modifier := 'omnia' | 'machina'
+fac_modifier := 'omnia' | 'machina' | 'idonea'

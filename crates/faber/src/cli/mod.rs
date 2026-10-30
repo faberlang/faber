@@ -7,6 +7,23 @@ pub use emit::{EmitArgs, FaberCliTarget};
 use faber_cli::package::DeviceChoice;
 use std::path::PathBuf;
 
+/// Compile-time device admission, independent of runtime backend selection.
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, ValueEnum)]
+pub enum DeviceMode {
+    #[default]
+    Explicit,
+    Eligible,
+}
+
+impl DeviceMode {
+    pub fn to_compiler(self) -> radix::module::driver::DeviceMode {
+        match self {
+            Self::Explicit => radix::module::driver::DeviceMode::Explicit,
+            Self::Eligible => radix::module::driver::DeviceMode::Eligible,
+        }
+    }
+}
+
 const FABER_AFTER_HELP: &str = include_str!("../../help/faber-after-help.md");
 
 const CHECK_LONG_ABOUT: &str = "\
@@ -402,6 +419,10 @@ pub struct FieldModifierCodemodArgs {
 /// Arguments for `faber build`.
 #[derive(clap::Args, Debug)]
 pub struct BuildArgs {
+    /// Device admission policy applied while compiling source.
+    #[arg(long, value_enum, default_value = "explicit")]
+    pub device_mode: DeviceMode,
+
     /// Use compact diagnostics instead of the default message and help
     #[arg(long)]
     pub no_diagnostics: bool,
@@ -563,6 +584,10 @@ pub struct CostArgs {
 /// Arguments for `faber check`.
 #[derive(clap::Args, Debug)]
 pub struct CheckArgs {
+    /// Device admission policy applied while compiling source.
+    #[arg(long, value_enum, default_value = "explicit")]
+    pub device_mode: DeviceMode,
+
     /// Use compact diagnostics instead of the default message and help
     #[arg(long)]
     pub no_diagnostics: bool,
@@ -755,6 +780,10 @@ pub enum RunTarget {
 /// execution route.
 #[derive(clap::Args, Debug)]
 pub struct RunArgs {
+    /// Device admission policy applied while compiling source.
+    #[arg(long, value_enum, default_value = "explicit")]
+    pub device_mode: DeviceMode,
+
     /// Use compact diagnostics instead of the default message and help
     #[arg(long)]
     pub no_diagnostics: bool,

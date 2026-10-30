@@ -56,18 +56,20 @@ pub trait KernelDispatcher {
         span: Span,
     ) -> Result<Option<Value>, RunnerError>;
 
-    /// Whether this dispatcher already carries a device kernel for `function`
-    /// and therefore owns its calls.
-    ///
-    /// The shader stage alone never decides: a package-local function with no
-    /// stage annotation is still a device unit when the device image was built
-    /// with it (the generic device-update invocation seam). The dispatcher owns
-    /// that fact, so the runner asks rather than inferring from the stage.
-    /// The default `false` keeps every existing implementor and the CPU routes
-    /// unchanged: only a dispatcher that built the function as a kernel claims
-    /// it.
+    /// Whether a precompiled device candidate exists for an ordinary function.
+    /// The runner consults this only within active eligibility permission.
+    /// Explicit compute-stage calls use their existing dispatch route.
+    /// Override [`Self::claims_dispatch_for_call`] when selection needs guards
+    /// on evaluated arguments; this default hook carries no argument guards.
     fn claims_dispatch(&mut self, _function: MirFunctionId) -> bool {
         false
+    }
+
+    /// Select a precompiled candidate after evaluating the receiver and arguments.
+    /// The runner probes ordinary calls only while eligibility permission is active.
+    /// A claim must establish all guards before dispatch performs any work.
+    fn claims_dispatch_for_call(&mut self, function: MirFunctionId, _args: &[Value]) -> bool {
+        self.claims_dispatch(function)
     }
 
     /// How many physical launch stages the last [`Self::dispatch`] ran, when

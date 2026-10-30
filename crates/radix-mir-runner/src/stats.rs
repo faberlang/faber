@@ -402,6 +402,7 @@ pub(crate) fn intrinsic_name(intrinsic: &MirIntrinsic) -> String {
         MirIntrinsic::ReadLine => "read_line".to_owned(),
         MirIntrinsic::ReadAll => "read_all".to_owned(),
         MirIntrinsic::Cede => "cede".to_owned(),
+        MirIntrinsic::EligibilityScope(_) => "eligibility_scope".to_owned(),
         MirIntrinsic::DeviceBlock(_) => "device_block".to_owned(),
         MirIntrinsic::GpuBuiltin(_) => "gpu_builtin".to_owned(),
         MirIntrinsic::CursorStream(_) => "cursor_stream".to_owned(),

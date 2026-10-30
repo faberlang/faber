@@ -127,6 +127,8 @@ main {
 
 - `scan via` is the ordered prefix scan: `scan via sum total exclusive from xs at [i] order desc thread lane let value { return value }`. Mirror `scan_expr` in `grammar/EBNF.md`; it lowers to the runner, Metal and CUDA.
 - `do all { … } catch e { … }` defers kernel fault delivery to the block exit; `do device { … } catch e { … }` also checks the body as a device-resident region (host effects, allocations and control flow reading device values are refused by name) and runs exactly as `do all` in 1.17 (`corpus/kernel/region.fab`).
+- `do eligible { … }` (la `fac idonea`) is the contextual eligibility modifier. Its syntax and HIR markers are implemented; runtime integration is in progress. The contract grants permission during execution of the body and synchronous callees, restores surrounding permission on exit, and captures no permission when creating a closure. It keeps regular `do` fault timing. A trailing `while` condition uses surrounding permission; only each loop body enters the authored permission. Each `do` accepts at most one modifier (`all`, `device`, or `eligible`); compose through nested blocks, never combined or repeated words. `corpus/fac/eligible.fab` teaches the language/control surface and does not prove GPU placement.
+
 - Reduction and search: `reduce via first from xs let x { return x ≻ 2.0 }` picks the first matching tensor or matrix element in row-major order (always optional; the predicate runs for every element; the old `primus_quem` / `ubi` form is gone). A list has `xs.find(pred)` (stops at the first match; `none` or the element, never nested) and `xs.extend(ys)` (appends in place; the receiver must be an unbounded `mut list<T>`).
 
 ```fab

@@ -6,6 +6,48 @@
 use super::*;
 use radix_mir::device::{KernelTier, MirRefusedBackends};
 
+mod host_roots;
+
+pub(super) fn register_reference_candidates(
+    unit: AnalyzedModuleApplicationView<'_>,
+    types: &TypeTable,
+    program: &MirProgram,
+    metadata: &mut MirDeviceFunctionMetadataMap,
+) {
+    let proven = radix_semantic::passes::kernel_eligibility::infer(
+        unit.hir,
+        unit.resolver,
+        types,
+        unit.interner,
+        unit.tensor_edge_policies,
+    )
+    .eligible_helpers();
+    let requested = host_roots::requested(unit);
+    let guarded = guarded_candidates(types, program, metadata, &proven);
+    for function in &program.functions {
+        if !guarded.contains(&function.id)
+            || !function
+                .source
+                .is_some_and(|source| requested.contains(&source))
+        {
+            continue;
+        }
+        metadata.insert(
+            function.id,
+            MirDeviceFunctionMetadata {
+                identity: MirSyntheticFunctionIdentity { parent: function.id, ordinal: 0 },
+                role: MirDeviceRole::Kernel,
+                shader_stage: MirKernelShaderStage::Compute,
+                visibility: MirFunctionVisibility::Private,
+                origin: MirFunctionOrigin::InferredKernelEntry,
+                lane_domain_local: None,
+                refused_backends: MirRefusedBackends::default(),
+                tier: KernelTier::Default,
+            },
+        );
+    }
+}
+
 pub(super) fn materialize(
     unit: AnalyzedModuleApplicationView<'_>,
     types: &TypeTable,
@@ -20,53 +62,32 @@ pub(super) fn materialize(
         unit.tensor_edge_policies,
     );
     let proven = report.eligible_helpers();
-    materialize_proven(types, program, metadata, &proven)
+    materialize_proven_with_roots(types, program, metadata, &proven, &host_roots::requested(unit))
 }
 
+#[cfg(test)]
 fn materialize_proven(
     types: &TypeTable,
     program: &mut MirProgram,
     metadata: &mut MirDeviceFunctionMetadataMap,
     proven: &FxHashSet<DefId>,
 ) -> Result<(), Vec<MirError>> {
+    materialize_proven_with_roots(types, program, metadata, proven, &FxHashSet::default())
+}
+
+fn materialize_proven_with_roots(
+    types: &TypeTable,
+    program: &mut MirProgram,
+    metadata: &mut MirDeviceFunctionMetadataMap,
+    proven: &FxHashSet<DefId>,
+    host_roots: &FxHashSet<DefId>,
+) -> Result<(), Vec<MirError>> {
     let sources: FxHashMap<_, _> = program
         .functions
         .iter()
         .filter_map(|f| Some((f.source?, f.id)))
         .collect();
-    // Only original named non-device functions with the exact scalar body
-    // shape qualify. Generic instances are source-less and cannot enter here.
-    let mut candidates: FxHashSet<_> = program
-        .functions
-        .iter()
-        .filter_map(|f| {
-            (f.source.is_some_and(|source| proven.contains(&source))
-                && !metadata.contains_key(&f.id)
-                && scalar_body(types, f))
-            .then_some(f.id)
-        })
-        .collect();
-    // Every MIR call must resolve to another guarded candidate. Remove a
-    // whole dependent chain if any body's representation lost its proof.
-    loop {
-        let rejected: Vec<_> = program
-            .functions
-            .iter()
-            .filter(|f| candidates.contains(&f.id))
-            .filter_map(|f| {
-                direct_callees(f)
-                    .iter()
-                    .any(|callee| resolve(callee, &sources).is_none_or(|id| !candidates.contains(&id)))
-                    .then_some(f.id)
-            })
-            .collect();
-        if rejected.is_empty() {
-            break;
-        }
-        for id in rejected {
-            candidates.remove(&id);
-        }
-    }
+    let candidates = guarded_candidates(types, program, metadata, proven);
     let roots: FxHashSet<_> = metadata.keys().copied().collect();
     let mut pending: Vec<_> = program
         .functions
@@ -75,6 +96,12 @@ fn materialize_proven(
         .flat_map(direct_callees)
         .filter_map(|callee| resolve(&callee, &sources))
         .collect();
+    let host_entries: FxHashSet<_> = host_roots
+        .iter()
+        .filter_map(|source| sources.get(source).copied())
+        .filter(|id| candidates.contains(id))
+        .collect();
+    pending.extend(host_entries.iter().copied());
     let mut demanded = FxHashSet::default();
     while let Some(id) = pending.pop() {
         if !candidates.contains(&id) || !demanded.insert(id) {
@@ -113,10 +140,18 @@ fn materialize_proven(
             id,
             MirDeviceFunctionMetadata {
                 identity: MirSyntheticFunctionIdentity { parent, ordinal: 0 },
-                role: MirDeviceRole::Fragment,
+                role: if host_entries.contains(&parent) {
+                    MirDeviceRole::Kernel
+                } else {
+                    MirDeviceRole::Fragment
+                },
                 shader_stage: MirKernelShaderStage::Compute,
                 visibility: MirFunctionVisibility::Private,
-                origin: MirFunctionOrigin::InferredKernelHelper,
+                origin: if host_entries.contains(&parent) {
+                    MirFunctionOrigin::InferredKernelEntry
+                } else {
+                    MirFunctionOrigin::InferredKernelHelper
+                },
                 lane_domain_local: None,
                 refused_backends: MirRefusedBackends::default(),
                 tier: KernelTier::Default,
@@ -131,6 +166,53 @@ fn materialize_proven(
         }
     }
     Ok(())
+}
+
+fn guarded_candidates(
+    types: &TypeTable,
+    program: &MirProgram,
+    metadata: &MirDeviceFunctionMetadataMap,
+    proven: &FxHashSet<DefId>,
+) -> FxHashSet<MirFunctionId> {
+    let sources: FxHashMap<_, _> = program
+        .functions
+        .iter()
+        .filter_map(|f| Some((f.source?, f.id)))
+        .collect();
+    // Only original named non-device functions with the exact scalar body
+    // shape qualify. Generic instances are source-less and cannot enter here.
+    let mut candidates: FxHashSet<_> = program
+        .functions
+        .iter()
+        .filter_map(|f| {
+            (f.source.is_some_and(|source| proven.contains(&source))
+                && !metadata.contains_key(&f.id)
+                && scalar_body(types, f))
+            .then_some(f.id)
+        })
+        .collect();
+    // Every MIR call must resolve to another guarded candidate. Remove a
+    // whole dependent chain if any body's representation lost its proof.
+    loop {
+        let rejected: Vec<_> = program
+            .functions
+            .iter()
+            .filter(|f| candidates.contains(&f.id))
+            .filter_map(|f| {
+                direct_callees(f)
+                    .iter()
+                    .any(|callee| resolve(callee, &sources).is_none_or(|id| !candidates.contains(&id)))
+                    .then_some(f.id)
+            })
+            .collect();
+        if rejected.is_empty() {
+            break;
+        }
+        for id in rejected {
+            candidates.remove(&id);
+        }
+    }
+    candidates
 }
 
 fn resolve(callee: &MirCallee, sources: &FxHashMap<DefId, MirFunctionId>) -> Option<MirFunctionId> {

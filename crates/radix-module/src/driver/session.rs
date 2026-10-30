@@ -63,6 +63,16 @@ impl WarnPolicy {
     }
 }
 
+/// Compilation policy for admission of proved device variants.
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
+pub enum DeviceMode {
+    /// Only explicitly annotated device functions may compose into kernels.
+    #[default]
+    Explicit,
+    /// Proven ordinary functions may compose into device variants.
+    Eligible,
+}
+
 /// User-facing compilation policy consumed by the driver.
 ///
 /// The builder methods keep call sites readable while preserving a single
@@ -115,9 +125,8 @@ pub struct Config {
     /// Emit and build routes never read it.
     pub kernel_lowering: KernelLowering,
 
-    /// Bounded spike policy: admit proven local scalar helpers to explicit
-    /// kernels. No public CLI surface is assigned by this experiment.
-    pub infer_kernel_helpers: bool,
+    /// Admission policy used consistently by analysis and device lowering.
+    pub device_mode: DeviceMode,
 
     /// When true, `llvm-text` emit for modules with device roles writes the
     /// NVVM device module (kernel bodies, `; @nucleum device-entry`) instead
@@ -189,7 +198,7 @@ impl Default for Config {
             module_name: None,
             no_fuse: false,
             kernel_lowering: KernelLowering::Device,
-            infer_kernel_helpers: false,
+            device_mode: DeviceMode::Explicit,
             emit_nvvm_device_module: false,
             import_path_templates: None,
             complexity_budget: None,
@@ -364,10 +373,10 @@ impl Config {
         self
     }
 
-    /// Enable the bounded local scalar-helper eligibility experiment.
+    /// Select the device admission policy for this compilation.
     #[must_use]
-    pub fn with_inferred_kernel_helpers(mut self) -> Self {
-        self.infer_kernel_helpers = true;
+    pub fn with_device_mode(mut self, mode: DeviceMode) -> Self {
+        self.device_mode = mode;
         self
     }
 

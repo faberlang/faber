@@ -34,6 +34,7 @@ pub fn cmd_run_clif_jit(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> ! {
@@ -53,6 +54,7 @@ pub fn cmd_run_clif_jit(
                 diagnostic_mode,
             ),
         };
+    let config = config.with_device_mode(device_mode);
     let config = config.with_clif_engine(ClifEngine::Jit(ClifRuntimeTable::new(
         faber_rt_clif::runtime_symbols(),
     )));

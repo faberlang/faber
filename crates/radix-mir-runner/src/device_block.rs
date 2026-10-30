@@ -54,6 +54,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     omnia,
                     handler,
                     error_place: error_place.clone(),
+                    eligibility_depth: self.current_frame_mut(span)?.eligibility.depth(),
                 };
                 self.current_frame_mut(span)?.blocks.push(block);
                 Ok(StatementOutcome::Continue)
@@ -152,6 +153,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let frame = self.current_frame_mut(span)?;
         if let Some(index) = frame.blocks.iter().position(|block| block.id == owner) {
             frame.blocks.truncate(index + 1);
+            frame
+                .eligibility
+                .restore(frame.blocks[index].eligibility_depth);
             let (handler, error_place) = {
                 let block = &frame.blocks[index];
                 (block.handler, block.error_place.clone())
@@ -224,7 +228,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             .deliver_faults()
     }
 
-    fn current_frame_mut(&mut self, span: Span) -> Result<&mut crate::Frame, RunnerError> {
+    pub(super) fn current_frame_mut(
+        &mut self,
+        span: Span,
+    ) -> Result<&mut crate::Frame, RunnerError> {
         self.frames
             .last_mut()
             .ok_or_else(|| RunnerError::internal(span, "no active frame"))

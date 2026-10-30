@@ -3856,6 +3856,7 @@ impl FunctionBuilder<'_> {
             rumpe_target: after_id,
             rumpe_used: false,
         });
+        let eligibility = self.open_eligibility_scope(block, expr.span);
         for stmt in body {
             if !self.current_is_open() {
                 break;
@@ -3870,11 +3871,12 @@ impl FunctionBuilder<'_> {
             .breakables
             .last()
             .is_some_and(|context| context.rumpe_used);
+        self.close_eligibility_scope(eligibility, test.span);
         self.terminate_open_current(MirTerminatorKind::Goto(test_id), test.span);
         self.switch_to(test_id);
         if block
             .breakable
-            .is_some_and(radix_hir::HirBreakableKind::is_loop_marker)
+            .is_some_and(radix_hir::HirBreakableKind::defers_faults)
             && self.context.fault_delivery
         {
             // `fac omnia … dum` delivers per iteration at the back edge.
@@ -5963,6 +5965,118 @@ impl FunctionBuilder<'_> {
         self.assign_temp(MirValueKind::Binary { op, lhs, rhs }, ty, span)
     }
 
+    /// Eligibility is separate from handled-block fault delivery: ordinary
+    /// non-failable host code must carry it too.
+    fn open_eligibility_scope(&mut self, block: &HirBlock, span: Span) -> bool {
+        if self.is_device_lowering()
+            || !block
+                .breakable
+                .is_some_and(radix_hir::HirBreakableKind::is_eligibility_region)
+        {
+            return false;
+        }
+        self.emit_eligibility_marker(radix_mir::MirEligibilityScopeOp::Enter, span);
+        self.eligibility_scopes
+            .push(EligibilityScopeContext { breakables_len: self.breakables.len(), capture_depth: self.capture_depth });
+        true
+    }
+
+    fn close_eligibility_scope(&mut self, opened: bool, span: Span) {
+        if opened {
+            self.eligibility_scopes.pop();
+            if self.current_is_open() {
+                self.emit_eligibility_marker(radix_mir::MirEligibilityScopeOp::Exit, span);
+            }
+        }
+    }
+
+    fn emit_eligibility_marker(&mut self, op: radix_mir::MirEligibilityScopeOp, span: Span) {
+        let unit = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        self.runtime_call_to_place(None, MirIntrinsic::EligibilityScope(op), Vec::new(), unit, span);
+    }
+
+    fn emit_eligibility_exits(&mut self, count: usize, span: Span) {
+        for _ in 0..count {
+            self.emit_eligibility_marker(radix_mir::MirEligibilityScopeOp::Exit, span);
+        }
+    }
+
+    pub(super) fn emit_eligibility_exits_to(&mut self, breakables_len: usize, span: Span) {
+        let count = self
+            .eligibility_scopes
+            .iter()
+            .rev()
+            .take_while(|scope| scope.breakables_len >= breakables_len)
+            .count();
+        self.emit_eligibility_exits(count, span);
+    }
+
+    /// Only the edge that crosses a capture boundary restores permission.
+    /// Lexical contexts remain intact while sibling CFG arms are lowered.
+    fn eligibility_capture_exits(&self, target: MirBlockId) -> usize {
+        let depth = self
+            .handlers
+            .iter()
+            .find(|handler| handler.error_block == target)
+            .map(|handler| handler.depth)
+            .or_else(|| {
+                self.traps
+                    .iter()
+                    .find(|trap| trap.join_block == target)
+                    .map(|trap| trap.depth)
+            });
+        depth.map_or(0, |depth| {
+            self.eligibility_scopes
+                .iter()
+                .rev()
+                .take_while(|scope| scope.capture_depth >= depth)
+                .count()
+        })
+    }
+
+    /// Central alternate-exit hook covers host failable calls, checked
+    /// conversions and explicit throws without depending on device markers.
+    pub(super) fn with_eligibility_error_cleanup(
+        &mut self,
+        mut kind: MirTerminatorKind,
+        span: Span,
+    ) -> MirTerminatorKind {
+        match &mut kind {
+            MirTerminatorKind::Return(_) | MirTerminatorKind::ReturnError(_) => {
+                self.emit_eligibility_exits(self.eligibility_scopes.len(), span);
+            }
+            MirTerminatorKind::Goto(target) => {
+                self.emit_eligibility_exits(self.eligibility_capture_exits(*target), span);
+            }
+            MirTerminatorKind::TryCall { error_block, .. } => {
+                let count = self.eligibility_capture_exits(*error_block);
+                if count > 0 {
+                    let target = *error_block;
+                    let cleanup = self.fresh_block(span);
+                    let unit = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+                    let block = self.block_mut(cleanup);
+                    block.statements.extend((0..count).map(|_| MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::EligibilityScope(radix_mir::MirEligibilityScopeOp::Exit),
+                                args: Vec::new(),
+                                return_ty: unit,
+                            },
+                        },
+                        span,
+                    }));
+                    // A raw terminator prevents recursively cleaning this
+                    // already restored edge a second time.
+                    block.terminator = Some(MirTerminator { kind: MirTerminatorKind::Goto(target), span });
+                    *error_block = cleanup;
+                }
+            }
+            _ => {}
+        }
+        kind
+    }
+
     /// Emit one device fault-delivery marker (a value-less runtime call).
     pub(super) fn emit_device_marker(&mut self, op: radix_mir::MirDeviceBlockOp, args: Vec<MirOperand>, span: Span) {
         let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
@@ -6031,6 +6145,7 @@ impl FunctionBuilder<'_> {
         let target = context.rumpe_target;
         let target_len = self.breakables.len();
         self.emit_device_exits_to(target_len, span);
+        self.emit_eligibility_exits_to(target_len, span);
         self.terminate_current(MirTerminatorKind::Goto(target), span);
     }
 
@@ -6053,6 +6168,7 @@ impl FunctionBuilder<'_> {
             loop_index -= 1;
         }
         self.emit_device_exits_to(loop_index + 1, span);
+        self.emit_eligibility_exits_to(loop_index + 1, span);
         self.terminate_current(MirTerminatorKind::Goto(perge_target), span);
     }
 
@@ -6076,7 +6192,9 @@ impl FunctionBuilder<'_> {
         let perge_target = self.breakables.last().and_then(|outer| outer.perge_target);
         let context = BreakableContext { perge_target, rumpe_target: exit_id, rumpe_used: false };
         self.breakables.push(context);
+        let eligibility = self.open_eligibility_scope(block, span);
         self.visit_block_statements(block);
+        self.close_eligibility_scope(eligibility, span);
         // WHY: read back the context so `rumpe_used` reflects any `rumpe` that
         // fired while lowering the body. The body may have pushed and popped
         // nested breakable scopes, so a copy taken upfront would go stale.

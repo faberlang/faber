@@ -219,6 +219,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         let locale_pack = config.locale_pack.clone();
         (config, locale_pack)
     };
+    let config = config.with_device_mode(command.device_mode);
     let config = if safe {
         config.with_safe_kernels()
     } else {
@@ -891,7 +892,7 @@ pub fn cmd_check_package(
                 Some(budget) => config.with_kernel_complexity_budget(budget),
                 None => config,
             };
-            (config, pack)
+            (config.with_device_mode(command.device_mode), pack)
         }
         Err(diag) => {
             let diag = super::attach_path_diagnostic_context(diag);

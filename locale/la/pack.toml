@@ -95,6 +95,7 @@ lege = "lege"
 lineam = "lineam"
 omnia = "omnia"
 machina = "machina"
+idonea = "idonea"
 praefixum = "praefixum"
 insere = "insere"
 scriptum = "scriptum"
@@ -910,8 +911,8 @@ message = "'{cape}' must come before '{dum}' in a '{fac}' loop"
 help = "write the handler before the condition: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "blocus '{fac}' unum modificatorem capit, non '{omnia}' et '{machina}' simul"
-help = "'{machina}' omnes errores semel in exitu blocui iam tradit; '{omnia}' omitte"
+message = "blocus '{fac}' unum modificatorem ad summum capit"
+help = "unum modificatorem retine; facultates et errores per blocos inclusos compone"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "comma iam non separat subiecta '{discerne}'"

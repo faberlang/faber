@@ -553,7 +553,7 @@ praepara_block ::= ('chuẩn_bị' | 'sẽ_chuẩn_bị' | 'sau_chuẩn_bị' | 
 # [271] fac_stmt
 fac_stmt ::= 'làm' fac_modifier? block_stmt cape_clause? ('trong_khi' expression)?
 # [272] fac_modifier
-fac_modifier ::= 'tất_cả' | 'thiết_bị'
+fac_modifier ::= 'tất_cả' | 'thiết_bị' | 'đủ_điều_kiện'
 # [273] IDENTIFIER
 IDENTIFIER ::=
 # [274] NUMBER
@@ -991,6 +991,7 @@ productions. It is not a second keyword authority.
 | Declarations | `kiểu` | class |
 | Error | `ném` | throw |
 | Error | `ném_lỗi` | throws marker |
+| Grammar | `đủ_điều_kiện` | keyword literal derived from the production |
 | Params | `bất_biến` | immutable modifier |
 | Declarations | `giao_ước` | interface contract |
 | Genus | `thực_thi` | implements |
@@ -3276,7 +3277,8 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `làm { ... }` is the explicit `do` block and executes its body once.
 - `làm { ... } trong_khi condition` is the post-test loop form; postfix `trong_khi` attaches only to `làm`, not arbitrary preceding blocks.
 - `bắt` is an attachment shared by several structured forms, not a semantic mode owned by `làm`. A plain `làm` is often used when an otherwise unattached block needs a local handler: `làm { ... } bắt err { ... }`.
-- The modifier slot directly after `làm` holds `tất_cả` (en `do all`) or `thiết_bị` (en `do device`), never both: a second modifier word is `PARSE020 fac_modifier_redundant` (`device` already delivers every fault once at the block's exit). Both words are contextual and claimed only in this slot, so `let int device ← 1` stays legal.
+- The modifier slot directly after `làm` holds at most one of `tất_cả` (en `do all`), `thiết_bị` (en `do device`), or `đủ_điều_kiện` (en `do eligible`). Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `let int eligible ← 1` stays legal.
+- `làm đủ_điều_kiện` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `làm` fault timing and restores surrounding permission on exit. In a trailing-`trong_khi` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `làm đủ_điều_kiện` activates permission when executed.
 - `làm tất_cả { ... }` runs its launches under deferred fault delivery: a kernel error reaches the block's `bắt` once, at the block's exit (or, with a `trong_khi` tail, at each back edge).
 - `làm thiết_bị { ... }` (en `do device`) is a checked device-resident region. It is defined as the surface of a private kernel-of-kernels function called once under `làm tất_cả` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies). Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `trong_khi` / `lặp khoảng` loops are unchanged. Captures are classified by writes (a captured `vào` scalar or genus is device state). The block's own `bắt` stays outside it and receives faults and `⇥` errors once, at the block's exit; a `trong_khi` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `làm thiết_bị` (`fac_machina_nested`), a `trả` / `dừng` / `tiếp` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `sợi` loop or `rút_gọn` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device (`nucleum_region_device_read_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `làm tất_cả`, so every device route is unchanged.
 

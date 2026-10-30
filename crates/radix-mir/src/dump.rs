@@ -434,6 +434,10 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         MirIntrinsic::ReadLine => "read_line".to_owned(),
         MirIntrinsic::ReadAll => "read_all".to_owned(),
         MirIntrinsic::Cede => "cede".to_owned(),
+        MirIntrinsic::EligibilityScope(op) => match op {
+            crate::MirEligibilityScopeOp::Enter => "eligibility_scope enter".to_owned(),
+            crate::MirEligibilityScopeOp::Exit => "eligibility_scope exit".to_owned(),
+        },
         MirIntrinsic::DeviceBlock(op) => device_block_spelling(*op),
         MirIntrinsic::GpuBuiltin(builtin) => format!("gpu_builtin {}", builtin.spelling()),
         MirIntrinsic::CursorStream(cursor) if cursor.stepped => {

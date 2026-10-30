@@ -107,6 +107,7 @@ lege = "read"
 lineam = "line"
 omnia = "all"
 machina = "device"
+idonea = "eligible"
 scriptum = "format"
 sparge = "spread"
 ut = "as"
@@ -1144,8 +1145,8 @@ message = "'{cape}' must come before '{dum}' in a '{fac}' loop"
 help = "write the handler before the condition: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "a '{fac}' block takes one modifier word, not '{omnia}' and '{machina}' together"
-help = "keep only one modifier: `{omnia}` or `{machina}`"
+message = "a '{fac}' block accepts at most one modifier"
+help = "keep one modifier; compose permissions and fault delivery through nested blocks"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "a comma no longer separates '{discerne}' subjects"

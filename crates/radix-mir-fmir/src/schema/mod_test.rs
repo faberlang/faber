@@ -1,8 +1,18 @@
 use super::*;
 
 #[test]
-fn artifact_version_is_8_for_the_scan_mir_payload() {
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 8);
+fn artifact_version_is_9_for_the_eligibility_permission_payload() {
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 9);
+    for operation in [
+        radix_mir::MirEligibilityScopeOp::Enter,
+        radix_mir::MirEligibilityScopeOp::Exit,
+    ] {
+        let intrinsic = radix_mir::MirIntrinsic::EligibilityScope(operation);
+        let bytes = postcard::to_allocvec(&intrinsic).expect("encode permission marker");
+        let restored: radix_mir::MirIntrinsic =
+            postcard::from_bytes(&bytes).expect("decode permission marker");
+        assert_eq!(restored, intrinsic);
+    }
 }
 
 #[test]
@@ -42,7 +52,7 @@ fn distributed_section_versions_leave_the_accepted_wire_untouched() {
     // frozen version constants changes with the distributed section.
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
     assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 14);
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 8);
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 9);
 }
 
 #[test]

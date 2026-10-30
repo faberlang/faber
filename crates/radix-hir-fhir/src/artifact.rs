@@ -744,7 +744,9 @@ pub struct FunctionProvenanceTableWire {
 /// the degenerate semantic form over the body failed the validator for every
 /// collection-shaped alias (a sized list among them); schema-v60 artifacts fail
 /// closed because the serialized head enum gained a variant.
-pub const SCHEMA_VERSION: u32 = 61;
+/// Version 62 adds the `FacIdonea` and `FacIdoneaLoop` HIR scope markers.
+/// The derived wire-shape hash admits both new variants and rejects old layouts.
+pub const SCHEMA_VERSION: u32 = 62;
 
 /// Portable boundary where a retained runtime shape equality is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

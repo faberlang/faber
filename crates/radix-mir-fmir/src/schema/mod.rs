@@ -110,7 +110,9 @@ mod host_execution_project_test;
 /// serialized MIR program; old version-7 decoders cannot interpret that enum
 /// variant. Old images fail closed with
 /// [`UnsupportedVersion`](crate::error::FmirImageError::VersionMismatch).
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 8;
+// EligibilityScope changes the serialized intrinsic vocabulary. Old readers
+// must reject the image before interpreting the MIR payload.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 9;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet
 /// (DDCP3-U0 (c) / CTO9-6 c): the **exact-match** admission set for an

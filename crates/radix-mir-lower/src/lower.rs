@@ -812,6 +812,8 @@ pub fn lower_analyzed_unit(
                 &device_function_metadata,
                 &generic_templates,
             )?;
+        } else if infer_kernel_helpers {
+            kernel_eligibility::register_reference_candidates(unit, &types, &program, &mut device_function_metadata);
         }
         attach_backend_refusals(unit, &program, &mut device_function_metadata);
         // The display tokens the file holding the unit prints through: its
@@ -2522,6 +2524,14 @@ struct FilumCapture {
     ty: MirType,
 }
 
+/// An authored permission scope and its enclosing control boundaries.
+#[derive(Debug, Clone, Copy)]
+struct EligibilityScopeContext {
+    breakables_len: usize,
+    /// Monotonic lexical capture order when this permission scope opened.
+    capture_depth: usize,
+}
+
 /// An open handled block that carries device fault-delivery markers (U9-5).
 #[derive(Debug, Clone, Copy)]
 struct DeviceBlockContext {
@@ -2840,6 +2850,8 @@ pub struct FunctionBuilder<'a> {
     /// Handled blocks open now that carry device markers; empty unless the
     /// unit declares a `⇥` kernel.
     device_blocks: Vec<DeviceBlockContext>,
+    /// Authored active-execution permission, independent of fault ownership.
+    eligibility_scopes: Vec<EligibilityScopeContext>,
     /// Active `capta` trap boundaries (UT); see [`TrapContext`].
     traps: Vec<TrapContext>,
     /// Monotonic DFS order shared by handler and trap pushes, so
@@ -2929,6 +2941,7 @@ impl<'a> FunctionBuilder<'a> {
             filum_capture: None,
             handlers: Vec::new(),
             device_blocks: Vec::new(),
+            eligibility_scopes: Vec::new(),
             traps: Vec::new(),
             capture_depth: 0,
             materializing_consts: FxHashSet::default(),
@@ -5460,7 +5473,8 @@ impl<'a> FunctionBuilder<'a> {
             return false;
         }
 
-        block.terminator = Some(MirTerminator { kind, span });
+        let kind = self.with_eligibility_error_cleanup(kind, span);
+        self.block_mut(current).terminator = Some(MirTerminator { kind, span });
         self.current = None;
         self.last_terminated = Some(current);
         true

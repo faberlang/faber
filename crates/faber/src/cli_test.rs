@@ -1561,3 +1561,38 @@ fn format_help_documents_width() {
     assert!(words.contains("[format] width"), "{help}");
     assert!(words.contains("with neither set nothing wraps"), "{help}");
 }
+
+#[test]
+fn device_mode_cli_defaults_and_accepts_both_compilation_modes() {
+    for command in ["check", "build", "run"] {
+        for (flag, expected) in [
+            (None, crate::cli::DeviceMode::Explicit),
+            (
+                Some("--device-mode=explicit"),
+                crate::cli::DeviceMode::Explicit,
+            ),
+            (
+                Some("--device-mode=eligible"),
+                crate::cli::DeviceMode::Eligible,
+            ),
+        ] {
+            let mut argv = vec!["faber", command, "main.fab"];
+            argv.extend(flag);
+            let cli = Cli::try_parse_from(argv).expect("compilation mode parses");
+            let actual = match cli.command.expect("command") {
+                crate::cli::Command::Check(args) => args.device_mode,
+                crate::cli::Command::Build(args) => args.device_mode,
+                crate::cli::Command::Run(args) => args.device_mode,
+                other => panic!("unexpected command: {other:?}"),
+            };
+            assert_eq!(actual, expected, "{command} {flag:?}");
+            assert_eq!(
+                actual.to_compiler() == radix::module::driver::DeviceMode::Eligible,
+                expected == crate::cli::DeviceMode::Eligible
+            );
+        }
+        let error = Cli::try_parse_from(["faber", command, "main.fab", "--device-mode=auto"])
+            .expect_err("backend selection is not compilation policy");
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+    }
+}

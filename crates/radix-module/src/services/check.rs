@@ -40,11 +40,37 @@ pub fn check_diagnostics_for_source_with_locale_pack(
     code_pack: Option<&crate::locale::LocalePack>,
     templates: Option<&std::collections::BTreeMap<String, String>>,
 ) -> CheckDiagnosticsResult {
+    let config = crate::driver::Config {
+        locale_pack: code_pack.cloned(),
+        import_path_templates: templates.cloned(),
+        ..crate::driver::Config::default()
+    };
+    check_diagnostics_for_source_with_config(name, source, permissive, &config)
+}
+
+/// Check source using the session's device policy, reader pack and import templates.
+#[must_use]
+pub fn check_diagnostics_for_source_with_config(
+    name: &str,
+    source: &str,
+    permissive: bool,
+    config: &crate::driver::Config,
+) -> CheckDiagnosticsResult {
+    let code_pack = config.locale_pack.as_ref();
+    let templates = config.import_path_templates.as_ref();
+    let device_mode = config.device_mode;
     // Reader-locale suggestions wait until the check result is known: an
     // edit-distance guess is shown only where an error sits at its span.
     let mut locale_candidates = Vec::new();
-    let mut result =
-        check_source_deferring_locale(name, source, permissive, code_pack, templates, &mut locale_candidates);
+    let mut result = check_source_deferring_locale(
+        name,
+        source,
+        permissive,
+        code_pack,
+        templates,
+        device_mode,
+        &mut locale_candidates,
+    );
     let kept = crate::diagnostics::Diagnostic::filter_locale_suggestions(locale_candidates, &result.diagnostics);
     result.diagnostics.extend(kept);
     // WHY: a failed check of a source with no declared locale is the case where
@@ -108,6 +134,7 @@ fn check_source_deferring_locale(
     permissive: bool,
     code_pack: Option<&crate::locale::LocalePack>,
     templates: Option<&std::collections::BTreeMap<String, String>>,
+    device_mode: crate::driver::DeviceMode,
     locale_candidates: &mut Vec<crate::diagnostics::Diagnostic>,
 ) -> CheckDiagnosticsResult {
     let mut diagnostics = Vec::new();
@@ -185,6 +212,7 @@ fn check_source_deferring_locale(
         .and_then(|word| crate::codegen::Target::from_import_word(interner.resolve(word.name)))
         .unwrap_or(crate::codegen::Target::HirRust);
     let mut pass_config = crate::semantic::PassConfig::for_target(check_target);
+    pass_config.infer_kernel_helpers = device_mode == crate::driver::DeviceMode::Eligible;
     // WHY: same pack seam as `cmd_check` — the resolved reader pack must reach
     // the semantic passes so localized intrinsic surfaces resolve to their
     // canonical registry names instead of falling through the unknown-method

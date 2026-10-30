@@ -946,12 +946,14 @@ pub enum FacModifier {
     Omnia,
     /// `fac machina` (en `do device`): a checked device-resident region.
     Machina,
+    /// `fac idonea` (en `do eligible`): active device-eligibility permission.
+    Idonea,
 }
 
 #[derive(Debug)]
 pub struct FacStmt {
     /// The word directly after `fac`: `omnia` (en `do all`) or `machina`
-    /// (en `do device`). Neither changes the construct's host control flow.
+    /// (en `do device`) or `idonea` (en `do eligible`).
     pub modifier: FacModifier,
     pub body: BlockStmt,
     pub catch: Option<CapeClause>,

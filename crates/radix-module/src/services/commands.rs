@@ -16,6 +16,9 @@ pub enum DiagnosticMode {
 /// Process-independent check command contract used by command dispatch.
 #[derive(Debug)]
 pub struct CheckCommand {
+    /// Compile-time admission policy for device functions.
+    pub device_mode: crate::driver::DeviceMode,
+
     /// Input file path, `-`, or empty for stdin.
     pub input: Vec<String>,
 
@@ -98,6 +101,9 @@ pub struct VerifyCommand {
 /// Process-independent build command contract used by command dispatch.
 #[derive(Debug)]
 pub struct BuildCommand {
+    /// Compile-time admission policy for device functions.
+    pub device_mode: crate::driver::DeviceMode,
+
     /// Input file or package path.
     pub input: String,
 

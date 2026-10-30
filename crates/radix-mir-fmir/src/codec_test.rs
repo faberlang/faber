@@ -105,16 +105,18 @@ fn binary_image_round_trips_through_codec() {
 fn decode_rejects_unsupported_version() {
     // A pre-break version-5 image fails closed under the clean-break
     // ratchet (the image schema now carries the DeviceArtifact packet).
-    let mut image = text_image();
-    image.version = 5;
-    let text = encode_text_image(&image).expect("encode text image");
-    assert!(matches!(
-        decode_text_image(&text, "0.79.0"),
-        Err(FmirImageError::VersionMismatch {
-            actual: 5,
-            expected: PACKAGE_MIR_ARTIFACT_VERSION
-        })
-    ));
+    for version in [5, 8] {
+        let mut image = text_image();
+        image.version = version;
+        let text = encode_text_image(&image).expect("encode text image");
+        assert!(matches!(
+            decode_text_image(&text, "0.79.0"),
+            Err(FmirImageError::VersionMismatch {
+                actual,
+                expected: PACKAGE_MIR_ARTIFACT_VERSION
+            }) if actual == version
+        ));
+    }
 }
 
 #[test]

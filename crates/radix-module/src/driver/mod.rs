@@ -50,7 +50,7 @@ pub use frontmatter::{FrontmatterError, SplitFrontmatter, split_frontmatter};
 pub use praefixum::{evaluate_deferred, run_linked_function};
 pub use qualify::{evaluate_praefixum_for_importers, keeps_authored_form, qualify_for_target};
 pub use radix_types::KernelLowering;
-pub use session::{Config, Session, SessionMemos, WarnPolicy};
+pub use session::{Config, DeviceMode, Session, SessionMemos, WarnPolicy};
 pub use source::{PeeledSource, SourceFile, SourceLoadError, peel_raw_source, source_load_diagnostic};
 pub use target_bindings::TargetBindings;
 
@@ -4499,7 +4499,7 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     pass_config.complexity_budget = session.config.complexity_budget;
     pass_config.kernel_complexity_budget = session.config.kernel_complexity_budget;
     pass_config.deny_kernel_tiers = session.config.deny_kernel_tiers;
-    pass_config.infer_kernel_helpers = session.config.infer_kernel_helpers;
+    pass_config.infer_kernel_helpers = session.config.device_mode == DeviceMode::Eligible;
     pass_config.fold_literal_floats = !session.config.keep_authored_constants;
     pass_config.insere_files = insere_files;
     pass_config.source_text = Some(std::sync::Arc::from(body));
