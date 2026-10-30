@@ -316,6 +316,7 @@ pub struct DeviceManifestConfig {
 }
 
 pub struct FmirPackageImage {
+    pub device_function_metadata: radix_mir::device::MirDeviceFunctionMetadataMap,
     pub device_mode: radix_types::DeviceMode,
     pub diagnostic_path: PathBuf,
     pub format: FmirPackageImageFormat,

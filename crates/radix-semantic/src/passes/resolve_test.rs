@@ -757,6 +757,7 @@ fn imports_function_export_before_struct_alphabetically() {
             is_async: false,
             is_generator: false,
             tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
             device: None,
         }),
     });
@@ -811,6 +812,7 @@ fn projects_localized_library_members_by_identity_and_rejects_unmapped_canonical
         is_async: false,
         is_generator: false,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device: None,
     };
     let mut interface = FileInterface::new().with_identity(identity.clone());
@@ -974,6 +976,7 @@ fn skipped_locale_members_keep_structured_provenance_and_sibling_exports() {
         is_async: false,
         is_generator: false,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device: None,
     };
     let mut interface = FileInterface::new().with_identity(identity);
@@ -1142,6 +1145,7 @@ fn identity_row_library_members_resolve_under_strict_pack() {
         is_async: false,
         is_generator: false,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device: None,
     };
     let mut interface = FileInterface::new().with_identity(identity.clone());

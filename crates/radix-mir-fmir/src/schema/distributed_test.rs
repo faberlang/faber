@@ -356,6 +356,7 @@ fn distributed_image_round_trips_through_the_binary_codec() {
             table: TypeTable::new().snapshot(),
         },
         interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
         program: MirProgram::new(),
         device: Some(device_section_with_distributed(Some(honest_section()))),
     };

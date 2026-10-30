@@ -63,6 +63,25 @@ pub fn decode_text_image(
     if let Some(device) = &image.device {
         admit_device_section(device)?;
     }
+    if !image.device_function_metadata.is_empty() {
+        let program: radix_mir::MirProgram =
+            serde_json::from_str(&image.program.json).map_err(|error| {
+                FmirImageError::FunctionMetadataInvalid {
+                    detail: error.to_string(),
+                }
+            })?;
+        admit_function_metadata(
+            &program,
+            &image.device_function_metadata,
+            image.toolchain.device_mode,
+        )?;
+    } else if let Ok(program) = serde_json::from_str::<radix_mir::MirProgram>(&image.program.json) {
+        admit_function_metadata(
+            &program,
+            &image.device_function_metadata,
+            image.toolchain.device_mode,
+        )?;
+    }
     Ok(image)
 }
 
@@ -133,7 +152,86 @@ pub fn decode_binary_image(
     if let Some(device) = &image.device {
         admit_device_section(device)?;
     }
+    admit_function_metadata(
+        &image.program,
+        &image.device_function_metadata,
+        image.toolchain.device_mode,
+    )?;
     Ok(image)
+}
+
+fn admit_function_metadata(
+    program: &radix_mir::MirProgram,
+    rows: &[crate::schema::FmirDeviceFunctionMetadata],
+    mode: radix_types::DeviceMode,
+) -> Result<(), FmirImageError> {
+    use radix_mir::device::MirDeviceRole;
+    use radix_mir::{MirFunctionOrigin, MirFunctionVisibility};
+    let invalid = |detail: String| FmirImageError::FunctionMetadataInvalid { detail };
+    let functions: std::collections::BTreeMap<_, _> = program
+        .functions
+        .iter()
+        .map(|function| (function.id, function))
+        .collect();
+    if functions.len() != program.functions.len() {
+        return Err(invalid("duplicate program function ids".to_owned()));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for row in rows {
+        if !seen.insert(row.function) {
+            return Err(invalid(format!("duplicate function {}", row.function.0)));
+        }
+        let function = functions
+            .get(&row.function)
+            .ok_or_else(|| invalid(format!("missing function {}", row.function.0)))?;
+        let metadata = &row.metadata;
+        let parent = functions
+            .get(&metadata.identity.parent)
+            .ok_or_else(|| invalid(format!("missing parent {}", metadata.identity.parent.0)))?;
+        let inferred = matches!(
+            metadata.origin,
+            MirFunctionOrigin::InferredKernelEntry | MirFunctionOrigin::InferredKernelHelper
+        );
+        if inferred && mode != radix_types::DeviceMode::Eligible {
+            return Err(invalid(
+                "explicit mode carries inferred device provenance".to_owned(),
+            ));
+        }
+        let reference = metadata.origin == MirFunctionOrigin::InferredKernelEntry
+            && parent.id == function.id
+            && function.source.is_some()
+            && function.shader_stage.is_none();
+        let consistent = match metadata.origin {
+            MirFunctionOrigin::Source => parent.id == function.id && function.source.is_some(),
+            MirFunctionOrigin::SyntheticKernelClosure => {
+                parent.id != function.id && function.source.is_none()
+            }
+            MirFunctionOrigin::InferredKernelEntry | MirFunctionOrigin::InferredKernelHelper => {
+                metadata.visibility == MirFunctionVisibility::Private
+                    && (metadata.origin == MirFunctionOrigin::InferredKernelHelper
+                        || metadata.role == MirDeviceRole::Kernel)
+                    && (reference
+                        || (parent.id != function.id
+                            && function.source.is_none()
+                            && parent.shader_stage.is_none()))
+            }
+        };
+        if !consistent || (!reference && function.shader_stage != Some(metadata.shader_stage)) {
+            return Err(invalid(format!(
+                "inconsistent provenance for function {}",
+                row.function.0
+            )));
+        }
+    }
+    for function in &program.functions {
+        if function.shader_stage.is_some() && !seen.contains(&function.id) {
+            return Err(invalid(format!(
+                "missing provenance for device function {}",
+                function.id.0
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -583,6 +583,7 @@ pub struct CostArgs {
 
 /// Arguments for `faber check`.
 #[derive(clap::Args, Debug)]
+#[command(group(clap::ArgGroup::new("check_report").args(["air", "device"]).multiple(false)))]
 pub struct CheckArgs {
     /// Device admission policy applied while compiling source.
     #[arg(long, value_enum, default_value = "explicit")]
@@ -637,8 +638,8 @@ pub struct CheckArgs {
     #[arg(long)]
     pub air: bool,
 
-    /// Emit the advisory AIR report as versioned machine rows (requires --air)
-    #[arg(long, requires = "air")]
+    /// Emit the selected AIR or device report as versioned JSON Lines.
+    #[arg(long, requires = "check_report")]
     pub json: bool,
 
     /// Also compile the program to Faber's reference form without running
@@ -647,7 +648,8 @@ pub struct CheckArgs {
     #[arg(long, conflicts_with_all = ["air", "permissive"])]
     pub lower: bool,
 
-    /// Advise where the package's kernels run serialized on this device
+    /// Report stored eligibility for every callable and advise where the
+    /// package's kernels run serialized on this device
     /// (`cpu`, `metal` or `cuda`): a single-lane kernel, a kernel the device
     /// runs as one sequential call, a kernel it cannot place, and with
     /// `--partitions` a kernel that will not split across the partitions.

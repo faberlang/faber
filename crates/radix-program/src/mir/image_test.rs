@@ -36,6 +36,7 @@ fn one(error: FmirImageError, label: &'static str) -> Diagnostic {
 
 fn header(target: &str, version: u32) -> FmirImageHeader {
     FmirImageHeader {
+        device_function_metadata: Vec::new(),
         version,
         target: target.to_owned(),
         package_root: ".".to_owned(),
@@ -526,4 +527,196 @@ fn validation_metadata_survives_apply_then_snapshot() {
     assert_eq!(back.variant_fields, metadata.variant_fields);
     assert_eq!(back.closure_environments, vec![environment]);
     assert_eq!(back.ad_routes, metadata.ad_routes);
+}
+
+#[test]
+fn source_fmir_profiles_preserve_scope_markers_and_variant_provenance() {
+    use radix_mir::{MirEligibilityScopeOp, MirFunctionOrigin, MirIntrinsic, MirStatementKind};
+    use radix_types::DeviceMode;
+    let directory = crate::test_support::test_temp_dir("fmir-compilation-profile");
+    let entry = directory.join("main.fab");
+    std::fs::write(
+        &entry,
+        r#"+++
+locale = "en"
++++
+fn calc(f32 value) → f32 { return value * 2.0 }
+main {
+    do eligible { print calc(3.0) }
+}
+"#,
+    )
+    .expect("write source");
+    let seams = crate::test_support::test_mir_seams();
+    for mode in [DeviceMode::Explicit, DeviceMode::Eligible] {
+        let config = radix_module::driver::Config::default().with_device_mode(mode);
+        crate::mir::driver::with_prepared_package_mir(
+            &config,
+            &entry,
+            &[],
+            &seams,
+            |prepared, lowered| {
+                let binary =
+                    package_fmir_binary_image(prepared, lowered, directory.path(), &seams)?;
+                let text = package_fmir_text_image(prepared, lowered, directory.path(), &seams)?;
+                let loaded = [
+                    load_fmir_image(&binary, &entry, seams.toolchain_version)?,
+                    load_fmir_text_image(&text, &entry, seams.toolchain_version)?,
+                ];
+                for image in loaded {
+                    assert_eq!(image.device_mode, mode);
+                    assert_eq!(
+                        image.device_function_metadata,
+                        retained_device_function_metadata(lowered)
+                    );
+                    assert_eq!(image.program, *lowered.validated.program());
+                    let markers: Vec<_> = image
+                        .program
+                        .functions
+                        .iter()
+                        .flat_map(|function| &function.blocks)
+                        .flat_map(|block| &block.statements)
+                        .filter_map(|statement| match &statement.kind {
+                            MirStatementKind::RuntimeCall { call, .. } => match call.intrinsic {
+                                MirIntrinsic::EligibilityScope(op) => Some(op),
+                                _ => None,
+                            },
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(
+                        markers,
+                        vec![MirEligibilityScopeOp::Enter, MirEligibilityScopeOp::Exit]
+                    );
+                    let inferred: Vec<_> = image
+                        .device_function_metadata
+                        .iter()
+                        .filter(|(_, row)| {
+                            matches!(
+                                row.origin,
+                                MirFunctionOrigin::InferredKernelEntry
+                                    | MirFunctionOrigin::InferredKernelHelper
+                            )
+                        })
+                        .collect();
+                    match mode {
+                        DeviceMode::Explicit => assert!(inferred.is_empty()),
+                        DeviceMode::Eligible => {
+                            assert!(!inferred.is_empty());
+                            for (id, row) in inferred {
+                                let variant = image
+                                    .program
+                                    .functions
+                                    .iter()
+                                    .find(|function| function.id == *id)
+                                    .expect("variant");
+                                let parent = image
+                                    .program
+                                    .functions
+                                    .iter()
+                                    .find(|function| function.id == row.identity.parent)
+                                    .expect("parent");
+                                assert_ne!(variant.id, parent.id);
+                                assert!(variant.source.is_none());
+                                assert!(parent.source.is_some());
+                            }
+                        }
+                    }
+                }
+                // Producer policy cannot be rewritten to admit or hide absent variants.
+                if mode == DeviceMode::Eligible {
+                    let mut image = decode_binary_image(&binary, seams.toolchain_version)
+                        .expect("decode producer");
+                    image.toolchain.device_mode = DeviceMode::Explicit;
+                    let bytes = encode_binary_image(&image).expect("encode wrong profile");
+                    assert!(matches!(
+                        decode_binary_image(&bytes, seams.toolchain_version),
+                        Err(FmirImageError::FunctionMetadataInvalid { .. })
+                    ));
+                    for corruption in 0..3 {
+                        let mut image = decode_binary_image(&binary, seams.toolchain_version)
+                            .expect("decode producer");
+                        let row = image
+                            .device_function_metadata
+                            .iter_mut()
+                            .find(|row| {
+                                matches!(
+                                    row.metadata.origin,
+                                    MirFunctionOrigin::InferredKernelEntry
+                                        | MirFunctionOrigin::InferredKernelHelper
+                                )
+                            })
+                            .expect("inferred row");
+                        match corruption {
+                            0 => row.function = MirFunctionId(u32::MAX),
+                            1 => row.metadata.identity.parent = MirFunctionId(u32::MAX),
+                            _ => row.metadata.origin = MirFunctionOrigin::Source,
+                        }
+                        let bytes = encode_binary_image(&image).expect("encode corrupt metadata");
+                        assert!(matches!(
+                            decode_binary_image(&bytes, seams.toolchain_version),
+                            Err(FmirImageError::FunctionMetadataInvalid { .. })
+                        ));
+                    }
+                }
+                Ok(())
+            },
+        )
+        .unwrap_or_else(|errors| panic!("{mode:?}: {errors:?}"));
+    }
+}
+
+#[test]
+fn source_fmir_prunes_composed_write_capable_helper_provenance() {
+    use radix_mir::MirFunctionOrigin;
+    use radix_mir::device::MirDeviceRole;
+    let directory = crate::test_support::test_temp_dir("fmir-tensor-helper-provenance");
+    let entry = directory.join("main.fab");
+    std::fs::write(
+        &entry,
+        r#"+++
+locale = "en"
++++
+fn tensor_copy(tf32[4] a, mut tf32[4] out) → void {
+    for from a at [i] thread lane let cell { out[i] ← cell * 2.0 }
+}
+@ kernel
+@ public
+fn device(tf32[4] a, mut tf32[4] out) → void { tensor_copy(a, mut out) }
+main {}
+"#,
+    )
+    .expect("write source");
+    let seams = crate::test_support::test_mir_seams();
+    let config =
+        radix_module::driver::Config::default().with_device_mode(radix_types::DeviceMode::Eligible);
+    crate::mir::driver::with_prepared_package_mir(
+        &config,
+        &entry,
+        &[],
+        &seams,
+        |prepared, lowered| {
+            assert!(
+                lowered
+                    .device_function_metadata
+                    .values()
+                    .any(|row| row.origin == MirFunctionOrigin::InferredKernelHelper
+                        && row.role == MirDeviceRole::Kernel)
+            );
+            let binary = package_fmir_binary_image(prepared, lowered, directory.path(), &seams)?;
+            let text = package_fmir_text_image(prepared, lowered, directory.path(), &seams)?;
+            for image in [
+                load_fmir_image(&binary, &entry, seams.toolchain_version)?,
+                load_fmir_text_image(&text, &entry, seams.toolchain_version)?,
+            ] {
+                assert_eq!(
+                    image.device_function_metadata,
+                    retained_device_function_metadata(lowered)
+                );
+                assert_eq!(image.program, *lowered.validated.program());
+            }
+            Ok(())
+        },
+    )
+    .unwrap_or_else(|errors| panic!("{errors:?}"));
 }

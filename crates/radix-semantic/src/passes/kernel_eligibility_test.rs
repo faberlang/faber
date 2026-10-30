@@ -1,6 +1,7 @@
 //! Bounded proof cases, including unknown graph edges and immutable input HIR.
 use super::kernel_eligibility::{
     EligibilityReason, EligibilityStatus, FunctionEligibility, KernelEligibilityReport, infer,
+    scalar_f32_helpers,
 };
 use crate::test_support::{AnalyzedFixture, analyze_ok, analyze_source};
 use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
@@ -55,6 +56,10 @@ functio unused(f32 x) → f32 { redde -x }
         );
     }
     assert_eq!(row(&fixture, &proof, "outer").dependencies.len(), 1);
+    assert_eq!(
+        scalar_f32_helpers(fixture.hir.as_ref().expect("hir"), &fixture.types, &proof).len(),
+        4
+    );
 }
 
 #[test]
@@ -250,7 +255,7 @@ functio plain(f32 x) → f32 { redde x }
         method_row
             .reasons
             .iter()
-            .any(|reason| matches!(reason, EligibilityReason::OutsideScalarSubset(_)))
+            .any(|reason| matches!(reason, EligibilityReason::OutsideSupportedSubset(_)))
     );
     assert!(!proof.eligible_helpers().contains(&method.def_id));
     assert!(row(&fixture, &proof, "plain").is_eligible());
@@ -412,4 +417,78 @@ fn kernel_eligibility_synthetic_definition_has_no_inherited_proof() {
     let synthetic = facts.get(radix_hir::DefId(900_000)).expect("synthetic row");
     assert_eq!(synthetic.status, EligibilityStatus::Unproven);
     assert_eq!(synthetic.reasons, vec![EligibilityReason::MissingAnalysis]);
+}
+
+#[test]
+fn kernel_eligibility_fixed_tensor_thread_copy_preserves_typed_host_hir() {
+    let fixture = analyze_tensor(
+        r#"
+fn scale(tf32[4] a, mut tf32[4] out) → void {
+    for from a at [i] thread lane let cell {
+        out[i] ← cell * 2.0
+    }
+}
+fn read(tf32[4] a) → f32 { return a[0] }
+"#,
+    );
+    let before = fixture.hir.clone();
+    let proof = report(&fixture);
+    for name in ["scale", "read"] {
+        assert!(
+            row(&fixture, &proof, name).is_eligible(),
+            "{name}: {:?}",
+            row(&fixture, &proof, name)
+        );
+    }
+    assert_eq!(before, fixture.hir);
+    assert!(
+        scalar_f32_helpers(fixture.hir.as_ref().expect("hir"), &fixture.types, &proof).is_empty()
+    );
+}
+
+#[test]
+fn kernel_eligibility_tensor_rebind_and_nonpositive_shape_stay_host() {
+    let fixture = analyze_tensor(
+        r#"
+fn rebind(tf32[4] a, mut tf32[4] out) → void { out ← a }
+fn empty(tf32[0] a) → void { return }
+fn wrong(tf64[4] a) → f64 { return a[0] }
+fn generic<size N>(tensor<f32, [N]> a) → void { return }
+"#,
+    );
+    let proof = report(&fixture);
+    for name in ["rebind", "empty", "wrong", "generic"] {
+        assert!(
+            !row(&fixture, &proof, name).is_eligible(),
+            "{name} must retain its host meaning"
+        );
+    }
+}
+
+#[test]
+fn kernel_eligibility_tensor_post_grid_work_is_unproven() {
+    let fixture = analyze_tensor(
+        r#"
+fn postlude(tf32[4] a, mut tf32[4] out) → void {
+    for from a at [i] thread lane let cell { out[i] ← cell }
+    let f32 later ← 1.0
+}
+"#,
+    );
+    let proof = report(&fixture);
+    assert_eq!(
+        row(&fixture, &proof, "postlude").status,
+        EligibilityStatus::Unproven
+    );
+}
+
+fn analyze_tensor(source: &str) -> AnalyzedFixture {
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale"),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    fixture
 }

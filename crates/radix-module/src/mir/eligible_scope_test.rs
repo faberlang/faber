@@ -204,3 +204,98 @@ main {
 "#);
     assert_eq!(selected, [50, 52, 53]);
 }
+
+#[test]
+fn eligible_tensor_helper_has_separate_typed_device_body_and_keeps_host_calls() {
+    use crate::driver::DeviceMode;
+    use radix_mir::{MirCallee, MirFunctionOrigin, MirIntrinsic, MirStatementKind};
+    let source = r#"+++
+locale = "en"
++++
+fn tensor_copy(tf32[4] a, mut tf32[4] out) → void {
+    for from a at [i] thread lane let cell { out[i] ← cell * 2.0 }
+}
+@ kernel
+@ public
+fn device(tf32[4] a, mut tf32[4] out) → void { tensor_copy(a, mut out) }
+main {
+    let tf32[4] a ← tf32[4] {}.fill(1.5)
+    mut tf32[4] out ← tf32[4] {}
+    tensor_copy(a, mut out)
+    device(a, mut out)
+    do eligible { tensor_copy(a, mut out) }
+    tensor_copy(a, mut out)
+}
+"#;
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirTypeScript)
+            .with_device_mode(DeviceMode::Eligible),
+    );
+    let unit = analyze_prepared_program_name(&session, "eligible-tensor-helper.fab", source)
+        .unwrap_or_else(|errors| panic!("tensor helper must analyze: {errors:?}"));
+    let original_hir = unit.hir.clone();
+    let lowered = lower_analyzed_unit(
+        unit.application_view(),
+        MirLoweringOptions { infer_kernel_helpers: true, ..Default::default() },
+    )
+    .unwrap_or_else(|errors| panic!("tensor helper must lower: {errors:?}"));
+    assert_eq!(original_hir, unit.hir);
+    let functions = &lowered.validated.program().functions;
+    let original = functions
+        .iter()
+        .find(|function| {
+            function.source.is_some()
+                && function
+                    .name
+                    .is_some_and(|name| lowered.interner.resolve(name) == "tensor_copy")
+        })
+        .expect("host original");
+    assert!(original.shader_stage.is_none());
+    assert!(original.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
+        matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Collection(_)))
+    }), "host tensor reads/writes remain runtime operations");
+    let entry = lowered
+        .device_function_metadata
+        .iter()
+        .find(|(_, row)| row.origin == MirFunctionOrigin::InferredKernelEntry && row.identity.parent == original.id)
+        .expect("private tensor device variant")
+        .0;
+    let variant = functions
+        .iter()
+        .find(|function| function.id == *entry)
+        .expect("device variant retained");
+    assert!(variant.source.is_none());
+    assert!(
+        variant
+            .params
+            .iter()
+            .any(|param| param.mode == radix_mir::MirParamMode::Lane)
+    );
+    assert!(!variant.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
+        matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Collection(_)))
+    }), "device variant uses lane/index lowering");
+    let main = functions
+        .iter()
+        .find(|function| {
+            function.source.is_none()
+                && function.id != *entry
+                && function
+                    .name
+                    .is_some_and(|name| lowered.interner.resolve(name) == "incipit")
+        })
+        .or_else(|| {
+            let context = lowered.validated.validation();
+            let names = radix_mir::names::MirNames::new(
+                lowered.validated.program(),
+                context.types.as_table(),
+                &lowered.interner,
+            );
+            names.explicit_entry_function()
+        })
+        .expect("main");
+    let calls = main.blocks.iter().flat_map(|block| &block.statements).filter(|statement| {
+        matches!(&statement.kind, MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } if Some(*source) == original.source)
+    }).count();
+    assert_eq!(calls, 3, "host call identities are not rewritten inside or outside the scope");
+}

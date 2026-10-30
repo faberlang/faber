@@ -62,6 +62,7 @@ fn binary_image(device: FmirDeviceSection) -> FmirBinaryImageFile {
             table: TypeTable::new().snapshot(),
         },
         interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
         program: MirProgram::new(),
         device: Some(device),
     }

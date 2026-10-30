@@ -1765,6 +1765,9 @@ impl<'a> MirLowerer<'a> {
         if let Some(entry) = &self.unit.hir.entry {
             self.lower_entry(entry, &body_ctx);
         }
+        if self.options.infer_kernel_helpers && self.options.kernel_lowering == KernelLowering::Device {
+            self.lower_inferred_tensor_variants(&body_ctx);
+        }
         self.resolve_pending_tensor_limes();
     }
 

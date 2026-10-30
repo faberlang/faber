@@ -808,7 +808,7 @@ pub(crate) fn kernel_eligibility_wire(
                     R::MissingAnalysis => W::MissingAnalysis,
                     R::UnresolvedDependency(id) => W::UnresolvedDependency(*id),
                     R::Generic => W::Generic,
-                    R::OutsideScalarSubset(span) => W::OutsideScalarSubset(*span),
+                    R::OutsideSupportedSubset(span) => W::OutsideSupportedSubset(*span),
                     R::UnknownCall(span) => W::UnknownCall(*span),
                     R::Recursion => W::Recursion,
                     R::Dependency(id) => W::Dependency(*id),

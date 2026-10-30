@@ -496,6 +496,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             args.kernel_complexity_budget,
             args.lower,
             args.device.map(|device| package::DeviceAdviceRequest {
+                json: args.json,
                 device,
                 partitions: args.partitions,
             }),

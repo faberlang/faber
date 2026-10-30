@@ -77,6 +77,7 @@ fn image_returning(constants: &[MirConstant]) -> (FmirBinaryImageFile, radix_typ
             table: types.snapshot(),
         },
         interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
         program,
         device: None,
     };

@@ -796,7 +796,7 @@ fn map_kernel_eligibility(
                         W::MissingAnalysis => R::MissingAnalysis,
                         W::UnresolvedDependency(id) => R::UnresolvedDependency(id),
                         W::Generic => R::Generic,
-                        W::OutsideScalarSubset(span) => R::OutsideScalarSubset(span),
+                        W::OutsideSupportedSubset(span) => R::OutsideSupportedSubset(span),
                         W::UnknownCall(span) => R::UnknownCall(span),
                         W::Recursion => R::Recursion,
                         W::Dependency(id) => R::Dependency(id),

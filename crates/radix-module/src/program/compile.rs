@@ -1917,6 +1917,7 @@ fn func_export_from_stmt(
             is_async,
             is_generator,
             tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
             device,
         }),
     })
@@ -2001,6 +2002,7 @@ fn class_export_from_stmt(
                     is_async,
                     is_generator,
                     tensor_edge_policy_requirements: Vec::new(),
+                    eligibility: None,
                     device: None,
                 },
                 visibility: match member_visibility(&member.annotations, interner) {
@@ -2501,6 +2503,7 @@ fn interface_type_from_type_expr(
                 is_async: false,
                 is_generator: false,
                 tensor_edge_policy_requirements: Vec::new(),
+                eligibility: None,
                 device: None,
             }))
         }
@@ -2783,6 +2786,7 @@ fn interface_method_from_ast(
             is_generator: method.posture.is_stream()
                 || annotations_include_callable_family(&method.annotations, interner, "cursor"),
             tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
             device: None,
         },
         visibility: crate::syntax::MemberVisibility::Publica,

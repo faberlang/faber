@@ -38,6 +38,7 @@ fn text_image() -> FmirTextImageFile {
             table: TypeTable::new().snapshot(),
         },
         interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
         program: FmirTextProgramSection {
             json: "{}".to_owned(),
         },
@@ -76,6 +77,7 @@ fn binary_image() -> FmirBinaryImageFile {
             table: TypeTable::new().snapshot(),
         },
         interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
         program: MirProgram::new(),
         device: None,
     }
@@ -107,7 +109,7 @@ fn binary_image_round_trips_through_codec() {
 fn decode_rejects_unsupported_version() {
     // A pre-break version-5 image fails closed under the clean-break
     // ratchet (the image schema now carries the DeviceArtifact packet).
-    for version in [5, 8, 9] {
+    for version in [5, 8, 9, 10] {
         let mut image = text_image();
         image.version = version;
         let text = encode_text_image(&image).expect("encode text image");
@@ -204,13 +206,16 @@ fn text_image_requires_known_compilation_mode() {
 fn legacy_text_layout_is_rejected_before_new_policy_field_decode() {
     let text = encode_text_image(&text_image())
         .expect("encode image")
-        .replace("version = 10", "version = 9")
+        .replace(
+            &format!("version = {PACKAGE_MIR_ARTIFACT_VERSION}"),
+            "version = 9",
+        )
         .replace("device_mode = \"explicit\"\n", "");
     assert!(matches!(
         decode_text_image(&text, "0.79.0"),
         Err(FmirImageError::VersionMismatch {
             actual: 9,
-            expected: 10
+            expected: PACKAGE_MIR_ARTIFACT_VERSION
         })
     ));
 }
@@ -221,7 +226,7 @@ fn legacy_binary_layout_is_rejected_before_policy_field_decode() {
         decode_binary_image(&[9], "0.79.0"),
         Err(FmirImageError::VersionMismatch {
             actual: 9,
-            expected: 10
+            expected: PACKAGE_MIR_ARTIFACT_VERSION
         })
     ));
 }

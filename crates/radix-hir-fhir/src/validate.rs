@@ -3004,6 +3004,7 @@ fn validate_interner(rows: &[String]) -> Result<(), HirArtifactError> {
 }
 
 struct IntegrityChecks<'a> {
+    types: &'a [radix_types::Type],
     def_registry: &'a FxHashSet<radix_types::DefId>,
     hir_registry: &'a FxHashSet<radix_hir::HirId>,
     type_count: usize,
@@ -4552,6 +4553,53 @@ pub(crate) fn validate_referential_integrity(
         use crate::artifact::{DeviceBodyChannelWire, FileExportSnapshot};
 
         let mut device_members = std::collections::BTreeSet::new();
+        let mut eligibility_members = std::collections::BTreeSet::new();
+        for (member, contract) in &iface.eligibility_contracts {
+            checks.check_symbol(*member)?;
+            let signature = iface.exports.iter().find_map(|(name, export)| {
+                if name != member {
+                    return None;
+                }
+                match export {
+                    FileExportSnapshot::Function(sig) => Some(sig),
+                    _ => None,
+                }
+            });
+            let scalar = |ty: radix_types::TypeId| {
+                matches!(
+                    checks.types.get(ty.0 as usize),
+                    Some(radix_types::Type::SizedNumeric(
+                        radix_types::Primitive::Fractus,
+                        radix_types::NumericWidth::F32
+                    ))
+                )
+            };
+            let signature_valid = signature.is_some_and(|sig| {
+                sig.type_params.is_empty()
+                    && !sig.is_async
+                    && !sig.is_generator
+                    && sig.err.is_none()
+                    && scalar(sig.ret)
+                    && sig.params.iter().all(|param| {
+                        scalar(param.ty)
+                            && param.mode == radix_types::SemanticParamMode::Owned
+                            && !param.optional
+                            && !param.sponte
+                    })
+            });
+            let proof_valid = match contract.proof {
+                crate::artifact::EligibilityProofWire::ScalarF32V1 => {
+                    matches!(contract.body, DeviceBodyChannelWire::Source) && signature_valid
+                }
+            };
+            if !eligibility_members.insert(member.0) || !proof_valid {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "EligibilityContract",
+                    detail: "eligibility proof must name one concrete scalar-f32 source callable"
+                        .to_owned(),
+                });
+            }
+        }
         for (member, contract) in &iface.device_contracts {
             checks.check_symbol(*member)?;
             if !device_members.insert(member.0)
@@ -4663,6 +4711,7 @@ pub(crate) fn validate_referential_integrity(
                 collect_def_registry_for_parts(&provider.hir, &libraries, &provider.resolver);
             let hir_registry = collect_hir_registry_for_hir(&provider.hir);
             let checks = IntegrityChecks {
+                types: provider.types.types(),
                 def_registry: &def_registry,
                 hir_registry: &hir_registry,
                 type_count: provider.types.type_count(),
@@ -4818,6 +4867,7 @@ pub(crate) fn validate_referential_integrity(
     let hir_registry = collect_hir_registry(artifact);
 
     let checks = IntegrityChecks {
+        types: artifact.types.types(),
         def_registry: &def_registry,
         hir_registry: &hir_registry,
         type_count,

@@ -1317,7 +1317,14 @@ fn role_of(
         .get(&function.id)
         .is_some_and(|metadata| metadata.origin == MirFunctionOrigin::InferredKernelHelper)
     {
-        return RoleKind::Fragment;
+        return if metadata
+            .get(&function.id)
+            .is_some_and(|row| row.role == MirDeviceRole::Kernel)
+        {
+            RoleKind::Entry
+        } else {
+            RoleKind::Fragment
+        };
     }
     RoleKind::Other
 }

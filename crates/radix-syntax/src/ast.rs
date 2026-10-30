@@ -2117,7 +2117,19 @@ pub struct RadixLaneAnnotation {
 /// flags. The identities are the Latin keyword keys (`laxus`, `intutus`);
 /// every reader locale spells them through its pack (en `relaxed` /
 /// `unsafe`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum KernelTier {
     /// IEEE-correct float math with FMA contraction, reduction reordering and
     /// published-bound transcendentals; unproven index checks stay.

@@ -211,6 +211,7 @@ fn callable_snapshot_can_be_constructed_without_source_type_table() {
         is_async: false,
         is_generator: true,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device: None,
     };
     let snapshot = InterfaceTypeSnapshot::Func(callable);
@@ -236,6 +237,7 @@ fn async_callable_import_wraps_declared_return_in_promissum() {
         is_async: true,
         is_generator: false,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device: None,
     };
     let snapshot = InterfaceTypeSnapshot::Func(callable);
@@ -263,6 +265,7 @@ fn async_generator_callable_import_wraps_declared_return_in_async_cursor() {
         is_async: true,
         is_generator: true,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device: None,
     };
     let snapshot = InterfaceTypeSnapshot::Func(callable);
@@ -518,6 +521,7 @@ fn reexported_same_module_nominal_callable_remaps_through_parent_interface() {
             is_async: false,
             is_generator: false,
             tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
             device: None,
         }),
     });

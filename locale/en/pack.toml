@@ -6198,6 +6198,10 @@ help = "check that clang works and that the runtime archive matches this compile
 [diagnostics.INFO001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 
+[diagnostics.INFO001.issues.device_eligibility]
+message = "function `{function}` (definition {function_id}): device eligibility {status}; reasons [{reasons}]; dependencies [{dependencies}]"
+help = "Eligibility describes the stored proof, independently of the compilation mode. A proven function runs on a device only when the selected mode and active scope permit it."
+
 [diagnostics.INFO001.issues.single_lane]
 message = "kernel `{kernel}` runs on one lane"
 help = "Use an `@ {nucleum}` function with an `{itera}` loop and `{filum}` clause when each lane should handle an item."

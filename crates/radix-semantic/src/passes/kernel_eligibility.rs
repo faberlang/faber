@@ -1,4 +1,4 @@
-//! Read-only device proof for the bounded scalar-f32 helper spike.
+//! Read-only device proof for bounded scalar and fixed-shape tensor f32 helpers.
 //!
 //! Authored roles and ordinary typed cells remain untouched. Unsupported
 //! constructs carry missing-proof reasons rather than inheriting kernel posture.
@@ -11,8 +11,9 @@ use crate::{
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
-    DefId, HirBinOp, HirExpression, HirExpressionKind, HirItemKind, HirLocal, HirModule,
-    HirParamMode, HirStatement, HirStatementKind, HirUnOp, NucleumRole,
+    DefId, HirArgMarker, HirArrayElement, HirBinOp, HirExpression, HirExpressionKind, HirFunction,
+    HirItemKind, HirIteraMode, HirLiteral, HirLocal, HirModule, HirParamMode, HirStatement,
+    HirStatementKind, HirUnOp, NucleumRole,
 };
 use radix_lexer::{Interner, Span};
 
@@ -69,7 +70,7 @@ pub enum EligibilityReason {
     /// A direct edge whose target has no local proof.
     UnresolvedDependency(DefId),
     Generic,
-    OutsideScalarSubset(Span),
+    OutsideSupportedSubset(Span),
     UnknownCall(Span),
     Recursion,
     Dependency(DefId),
@@ -85,7 +86,7 @@ impl EligibilityReason {
             Self::MissingAnalysis => "missing_analysis",
             Self::UnresolvedDependency(_) => "unresolved_dependency",
             Self::Generic => "generic",
-            Self::OutsideScalarSubset(_) => "outside_scalar_subset",
+            Self::OutsideSupportedSubset(_) => "outside_supported_subset",
             Self::UnknownCall(_) => "unknown_call",
             Self::Recursion => "recursion",
             Self::Dependency(_) => "dependency",
@@ -147,7 +148,7 @@ impl KernelEligibilityReport {
 }
 
 /// Infer a row for every local named definition, including bodyless methods.
-/// A proof covers only concrete synchronous f32 arithmetic and direct local calls.
+/// A proof covers synchronous f32 arithmetic and bounded fixed-shape tensor bodies.
 #[must_use]
 pub fn infer(
     hir: &HirModule,
@@ -212,13 +213,11 @@ pub fn infer(
     for (id, function, span) in callables {
         let mut sink = Sink::default();
         let shared_calls = check_policy_callback(&env, &mut sink, function, span);
-        let mut scan = ScalarScan {
-            types,
-            known: &known,
-            locals: function.params.iter().map(|param| param.def_id).collect(),
-            reasons: Vec::new(),
-            calls: shared_calls,
-        };
+        let tensor_mode = function
+            .params
+            .iter()
+            .any(|param| tensor_type(types, param.ty));
+        let mut scan = ScalarScan::for_function(types, &known, function, shared_calls);
         // The spike has no receiver ABI proof, even when a method never reads it.
         if methods.contains(&id) {
             scan.unsupported(span);
@@ -229,18 +228,22 @@ pub fn infer(
         if !function.type_params.is_empty() {
             scan.reasons.push(EligibilityReason::Generic);
         }
-        if !function.ret_ty.is_some_and(|ty| scalar(types, ty))
+        if !function
+            .ret_ty
+            .is_some_and(|ty| scalar(types, ty) || (tensor_mode && vacuum(types, ty)))
             || function.err_ty.is_some()
             || function.cli_args.is_some()
         {
             scan.unsupported(span);
         }
         for param in &function.params {
-            if !scalar(types, param.ty)
-                || param.optional
-                || param.default.is_some()
-                || !matches!(param.mode, HirParamMode::Owned)
-            {
+            let allowed = if tensor_mode {
+                scalar_parameter(types, param.ty, param.mode)
+                    || tensor_parameter(types, param.ty, param.mode)
+            } else {
+                scalar(types, param.ty) && matches!(param.mode, HirParamMode::Owned)
+            };
+            if !allowed || param.optional || param.default.is_some() {
                 scan.unsupported(param.span);
             }
             if let Some(default) = &param.default {
@@ -248,6 +251,9 @@ pub fn infer(
             }
         }
         if let Some(body) = &function.body {
+            if tensor_mode && !tensor_body_shape(body) {
+                scan.unsupported(span);
+            }
             scan.visit_block(body);
         }
         // A separate unconditional traversal includes callee expressions and
@@ -353,6 +359,78 @@ pub fn infer(
     report
 }
 
+/// Exact local scalar-f32 proof domain for the portable ScalarF32V1
+/// contract. A general positive eligibility row can also prove tensor code;
+/// this narrower projection reuses the body scan and closes its dependencies.
+#[must_use]
+pub fn scalar_f32_helpers(
+    hir: &HirModule,
+    types: &TypeTable,
+    report: &KernelEligibilityReport,
+) -> FxHashSet<DefId> {
+    let functions: FxHashMap<_, _> = hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            HirItemKind::Function(function) => Some((item.def_id, function.as_ref())),
+            _ => None,
+        })
+        .collect();
+    let known = functions.keys().copied().collect();
+    let mut selected: FxHashSet<_> = functions
+        .iter()
+        .filter_map(|(id, function)| {
+            let signature = function.nucleum_role().is_none()
+                && !function.is_vertex
+                && !function.is_fragment
+                && !function.is_async
+                && !function.is_generator
+                && !function.posture.is_async()
+                && !function.posture.is_stream()
+                && function.type_params.is_empty()
+                && function.cli_args.is_none()
+                && function.err_ty.is_none()
+                && function.ret_ty.is_some_and(|ty| scalar(types, ty))
+                && function.params.iter().all(|param| {
+                    !param.optional
+                        && param.default.is_none()
+                        && scalar_parameter(types, param.ty, param.mode)
+                });
+            if !signature
+                || !report
+                    .get(*id)
+                    .is_some_and(FunctionEligibility::is_eligible)
+            {
+                return None;
+            }
+            let body = function.body.as_ref()?;
+            let mut scan = ScalarScan::for_function(types, &known, function, Vec::new());
+            scan.visit_block(body);
+            scan.reasons.is_empty().then_some(*id)
+        })
+        .collect();
+    loop {
+        let rejected: Vec<_> = selected
+            .iter()
+            .filter(|id| {
+                report.get(**id).is_none_or(|row| {
+                    row.dependencies
+                        .iter()
+                        .any(|dependency| !selected.contains(dependency))
+                })
+            })
+            .copied()
+            .collect();
+        if rejected.is_empty() {
+            break;
+        }
+        for id in rejected {
+            selected.remove(&id);
+        }
+    }
+    selected
+}
+
 fn callable_ids(hir: &HirModule) -> Vec<DefId> {
     let mut ids = Vec::new();
     for item in &hir.items {
@@ -407,21 +485,252 @@ fn scalar(types: &TypeTable, ty: TypeId) -> bool {
     )
 }
 
+fn tensor_type(types: &TypeTable, ty: TypeId) -> bool {
+    match types.get(ty) {
+        Type::Alias(_, inner) | Type::Ref(_, inner) => tensor_type(types, *inner),
+        Type::Tensor(_, _) => true,
+        _ => false,
+    }
+}
+
+fn vacuum(types: &TypeTable, ty: TypeId) -> bool {
+    matches!(types.get(ty), Type::Primitive(Primitive::Vacuum))
+}
+
+fn fixed_tensor(types: &TypeTable, ty: TypeId) -> bool {
+    match types.get(ty) {
+        Type::Alias(_, inner) => fixed_tensor(types, *inner),
+        Type::Ref(
+            crate::SemanticMutability::Immutable | crate::SemanticMutability::Mutable,
+            inner,
+        ) => fixed_tensor(types, *inner),
+        Type::Tensor(element, shape) if scalar(types, *element) => {
+            positive_shape(types, *shape).is_some()
+        }
+        _ => false,
+    }
+}
+
+fn positive_shape(types: &TypeTable, shape: crate::IndexId) -> Option<u32> {
+    match types.get_index(shape) {
+        crate::IndexExpr::Literal(value) => u32::try_from(*value).ok().filter(|value| *value > 0),
+        crate::IndexExpr::Tuple(axes) if !axes.is_empty() => {
+            axes.iter().try_fold(1_u32, |size, axis| {
+                size.checked_mul(positive_shape(types, *axis)?)
+            })
+        }
+        _ => None,
+    }
+}
+
+fn scalar_parameter(types: &TypeTable, ty: TypeId, mode: HirParamMode) -> bool {
+    scalar(types, ty) && matches!(mode, HirParamMode::Owned)
+}
+
+fn tensor_parameter(types: &TypeTable, ty: TypeId, mode: HirParamMode) -> bool {
+    fixed_tensor(types, ty)
+        && matches!(
+            mode,
+            HirParamMode::Owned | HirParamMode::De | HirParamMode::In
+        )
+}
+
+/// The bounded tensor ABI alone is not a body or dependency proof.
+#[must_use]
+pub fn fixed_tensor_signature(function: &HirFunction, types: &TypeTable) -> bool {
+    function.type_params.is_empty()
+        && function.err_ty.is_none()
+        && function
+            .params
+            .iter()
+            .any(|param| tensor_type(types, param.ty))
+        && function.params.iter().all(|param| {
+            !param.optional
+                && param.default.is_none()
+                && (scalar_parameter(types, param.ty, param.mode)
+                    || tensor_parameter(types, param.ty, param.mode))
+        })
+        && function
+            .ret_ty
+            .is_some_and(|ty| scalar(types, ty) || vacuum(types, ty))
+}
+
+// Lane lowering has one launch region and no whole-grid postlude. Refuse
+// unsupported representation before optional candidate registration.
+fn tensor_body_shape(body: &radix_hir::HirBlock) -> bool {
+    let mut lane_seen = false;
+    for statement in &body.statements {
+        let lane = matches!(&statement.kind, HirStatementKind::Expr(expr) if matches!(expr.kind, HirExpressionKind::Itera { filum: Some(_), .. }));
+        if lane {
+            if lane_seen {
+                return false;
+            }
+            lane_seen = true;
+        } else if lane_seen
+            && !matches!(
+                statement.kind,
+                HirStatementKind::Redde(None) | HirStatementKind::Tacet
+            )
+        {
+            return false;
+        }
+    }
+    !lane_seen || body.expr.is_none()
+}
+
 struct ScalarScan<'a> {
+    tensor_mode: bool,
+    tensor_params: FxHashSet<DefId>,
+    indexes: FxHashSet<DefId>,
+    lane_depth: usize,
     types: &'a TypeTable,
     known: &'a FxHashSet<DefId>,
     locals: FxHashSet<DefId>,
     reasons: Vec<EligibilityReason>,
     calls: Vec<DefId>,
 }
+impl<'a> ScalarScan<'a> {
+    fn for_function(
+        types: &'a TypeTable,
+        known: &'a FxHashSet<DefId>,
+        function: &HirFunction,
+        calls: Vec<DefId>,
+    ) -> Self {
+        Self {
+            tensor_mode: function
+                .params
+                .iter()
+                .any(|param| tensor_type(types, param.ty)),
+            tensor_params: function
+                .params
+                .iter()
+                .filter(|param| tensor_type(types, param.ty))
+                .map(|param| param.def_id)
+                .collect(),
+            indexes: FxHashSet::default(),
+            lane_depth: 0,
+            types,
+            known,
+            locals: function.params.iter().map(|param| param.def_id).collect(),
+            reasons: Vec::new(),
+            calls,
+        }
+    }
+}
+
 impl ScalarScan<'_> {
+    fn visit_tensor_expr(&mut self, expr: &HirExpression) {
+        let value_type = expr.ty.is_some_and(|ty| {
+            scalar(self.types, ty) || fixed_tensor(self.types, ty) || vacuum(self.types, ty)
+        });
+        if !value_type {
+            self.unsupported(expr.span);
+        }
+        match &expr.kind {
+            HirExpressionKind::Path(id) if self.locals.contains(id) => {}
+            HirExpressionKind::Literal(_) if expr.ty.is_some_and(|ty| scalar(self.types, ty)) => {}
+            HirExpressionKind::Binary(
+                HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div,
+                lhs,
+                rhs,
+            ) => {
+                if !expr.ty.is_some_and(|ty| scalar(self.types, ty)) {
+                    self.unsupported(expr.span);
+                }
+                self.visit_expr(lhs);
+                self.visit_expr(rhs);
+            }
+            HirExpressionKind::Unary(HirUnOp::Neg, value) => self.visit_expr(value),
+            HirExpressionKind::Index(receiver, index) => {
+                if !receiver.ty.is_some_and(|ty| fixed_tensor(self.types, ty)) {
+                    self.unsupported(receiver.span);
+                }
+                self.visit_expr(receiver);
+                self.visit_tensor_index(index);
+            }
+            HirExpressionKind::Assign(target, value) => {
+                if !matches!(target.kind, HirExpressionKind::Index(..)) {
+                    self.unsupported(target.span);
+                }
+                if matches!(target.kind, HirExpressionKind::Path(id) if self.tensor_params.contains(&id))
+                {
+                    self.unsupported(target.span);
+                }
+                self.visit_expr(target);
+                self.visit_expr(value);
+            }
+            HirExpressionKind::Itera {
+                mode: HirIteraMode::Ex,
+                coordinates,
+                filum: Some(_),
+                binding,
+                iter,
+                body,
+                mutable: false,
+                ..
+            } => {
+                if self.lane_depth != 0 || !iter.ty.is_some_and(|ty| fixed_tensor(self.types, ty)) {
+                    self.unsupported(expr.span);
+                }
+                self.visit_expr(iter);
+                let before = self.indexes.clone();
+                self.indexes.extend(coordinates.iter().map(|(id, _)| *id));
+                self.locals.insert(*binding);
+                self.lane_depth += 1;
+                self.visit_block(body);
+                self.lane_depth -= 1;
+                self.indexes = before;
+            }
+            HirExpressionKind::Block(body) => self.visit_block(body),
+            HirExpressionKind::Call(callee, bindings, args, conversion) => {
+                match callee.kind {
+                    HirExpressionKind::Path(id) if self.known.contains(&id) => self.calls.push(id),
+                    _ => self.reasons.push(EligibilityReason::UnknownCall(expr.span)),
+                }
+                if !bindings.is_empty() || conversion.is_some() {
+                    self.unsupported(expr.span);
+                }
+                for arg in args {
+                    let marker_ok = arg.marker.is_none()
+                        || (arg.expr.ty.is_some_and(|ty| fixed_tensor(self.types, ty))
+                            && matches!(arg.marker, Some(HirArgMarker::Ref | HirArgMarker::Mut)));
+                    if arg.spread || !marker_ok {
+                        self.unsupported(arg.span);
+                    }
+                    self.visit_expr(&arg.expr);
+                }
+            }
+            _ => self.unsupported(expr.span),
+        }
+    }
+
+    fn visit_tensor_index(&mut self, index: &HirExpression) {
+        match &index.kind {
+            HirExpressionKind::Path(id) if self.indexes.contains(id) => {}
+            HirExpressionKind::Literal(HirLiteral::Int(_)) => {}
+            HirExpressionKind::Array(elements) => {
+                for element in elements {
+                    if let HirArrayElement::Expr(value) = element {
+                        self.visit_tensor_index(value);
+                    } else {
+                        self.unsupported(index.span);
+                    }
+                }
+            }
+            _ => self.unsupported(index.span),
+        }
+    }
+
     fn unsupported(&mut self, span: Span) {
         self.reasons
-            .push(EligibilityReason::OutsideScalarSubset(span));
+            .push(EligibilityReason::OutsideSupportedSubset(span));
     }
 }
 impl HirVisitor for ScalarScan<'_> {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if self.tensor_mode && matches!(stmt.kind, HirStatementKind::Redde(None)) {
+            return;
+        }
         if !matches!(
             stmt.kind,
             HirStatementKind::Local(_)
@@ -440,6 +749,10 @@ impl HirVisitor for ScalarScan<'_> {
         self.locals.insert(local.def_id);
     }
     fn visit_expr(&mut self, expr: &HirExpression) {
+        if self.tensor_mode {
+            self.visit_tensor_expr(expr);
+            return;
+        }
         if !expr.ty.is_some_and(|ty| scalar(self.types, ty)) {
             self.unsupported(expr.span);
         }

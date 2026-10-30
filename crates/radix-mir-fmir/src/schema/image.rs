@@ -28,6 +28,8 @@ pub struct FmirTextImageFile {
     pub exit_code: Option<i32>,
     pub types: FmirTextTypesSection,
     pub interner: Vec<String>,
+    /// Complete compiled device facts, sorted by function id.
+    pub device_function_metadata: Vec<FmirDeviceFunctionMetadata>,
     pub program: FmirTextProgramSection,
     /// Optional device payload (N1.7). Absent (`None`) for pure CPU/FMIR
     /// packages; present for packages compiled with a GPU backend.
@@ -55,6 +57,8 @@ pub struct FmirBinaryImageFile {
     pub exit_code: Option<i32>,
     pub types: FmirTextTypesSection,
     pub interner: Vec<String>,
+    /// Complete compiled device facts, sorted by function id.
+    pub device_function_metadata: Vec<FmirDeviceFunctionMetadata>,
     pub program: MirProgram,
     /// Optional device payload (N1.7). Absent (`None`) for pure CPU/FMIR
     /// packages; present for packages compiled with a GPU backend.
@@ -129,4 +133,12 @@ pub enum FmirTextCliValueType {
     Bivalens,
     /// Final rest `textus` / `lista<textus>` operand. Consumes remaining argv.
     ListaTextus,
+}
+
+/// One complete device-function provenance row in a portable image.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FmirDeviceFunctionMetadata {
+    pub function: radix_mir::MirFunctionId,
+    pub metadata: radix_mir::device::MirDeviceFunctionMetadata,
 }

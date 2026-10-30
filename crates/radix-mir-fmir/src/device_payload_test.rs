@@ -423,6 +423,7 @@ fn text_image_with_device(device: Option<FmirDeviceSection>) -> FmirTextImageFil
             table: TypeTable::new().snapshot(),
         },
         interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
         program: FmirTextProgramSection {
             json: "{}".to_owned(),
         },
@@ -461,6 +462,7 @@ fn binary_image_with_device(device: Option<FmirDeviceSection>) -> FmirBinaryImag
             table: TypeTable::new().snapshot(),
         },
         interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
         program: MirProgram::new(),
         device,
     }

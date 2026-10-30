@@ -5602,6 +5602,10 @@ help = "vide ut clang operetur et archivum runtime cum hoc compilatore congruat;
 [diagnostics.INFO001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 
+[diagnostics.INFO001.issues.device_eligibility]
+message = "functio `{function}` (definitio {function_id}): idoneitas machinae {status}; rationes [{reasons}]; dependentiae [{dependencies}]"
+help = "Idoneitas probationem servatam describit, modo compilationis non mutatam. Functio probata in machina currit tantum cum modus electus et ambitus activus id permittunt."
+
 [diagnostics.INFO001.issues.single_lane]
 message = "kernel `{kernel}` runs on one lane"
 help = "Utere functione `@ {nucleum}` cum circuitu `{itera}` et clausula `{filum}`, cum unaquaeque via rem tractare debeat."

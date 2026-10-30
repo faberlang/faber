@@ -113,7 +113,8 @@ mod host_execution_project_test;
 // EligibilityScope changes the serialized intrinsic vocabulary. Old readers
 // must reject the image before interpreting the MIR payload.
 // Version 10 records mandatory compilation-mode identity in the toolchain.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 10;
+// Version 11 preserves complete compiled device-function provenance.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 11;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet
 /// (DDCP3-U0 (c) / CTO9-6 c): the **exact-match** admission set for an

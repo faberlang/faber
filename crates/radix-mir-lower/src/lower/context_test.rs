@@ -48,6 +48,7 @@ fn verb_callable(failable: bool) -> InterfaceCallable {
         err: failable.then(|| Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus))),
         is_async: false,
         is_generator: false,
+        eligibility: None,
         device: None,
     }
 }

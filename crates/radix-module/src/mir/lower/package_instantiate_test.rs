@@ -416,6 +416,7 @@ fn artifact_restored_signature_only_device_route_fails_closed() {
             is_async: false,
             is_generator: false,
             tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
             device: Some(InterfaceDeviceContract {
                 role: InterfaceDeviceRole::Kernel,
                 visibility: InterfaceDeviceVisibility::Public,

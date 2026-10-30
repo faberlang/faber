@@ -44,6 +44,7 @@ mod cmd;
 pub(crate) mod composite_plan;
 #[cfg(feature = "device-runtime")]
 mod device;
+mod device_eligibility_report;
 mod dispatch;
 mod embedded_locale;
 pub(crate) mod embedded_runtime;

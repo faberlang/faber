@@ -82,6 +82,8 @@ pub struct RadixBackwardWire {
 /// the runtime `ImportedFileInterface` from this snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileInterfaceSnapshot {
+    /// Closed ordinary-callable proof contracts (schema v65).
+    pub eligibility_contracts: Vec<(Symbol, EligibilityContractWire)>,
     /// Imported device contracts, retaining compiled-body policy (schema v64).
     pub device_contracts: Vec<(Symbol, DeviceContractWire)>,
     pub exports: Vec<(Symbol, FileExportSnapshot)>,
@@ -100,6 +102,18 @@ pub struct DeviceContractWire {
     pub role: DeviceRoleWire,
     pub visibility: DeviceVisibilityWire,
     pub body: DeviceBodyChannelWire,
+}
+
+/// Independent of authored device role and visibility.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EligibilityContractWire {
+    pub proof: EligibilityProofWire,
+    pub body: DeviceBodyChannelWire,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EligibilityProofWire {
+    ScalarF32V1,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -473,7 +487,7 @@ pub enum EligibilityReasonWire {
     MissingAnalysis,
     UnresolvedDependency(DefId),
     Generic,
-    OutsideScalarSubset(radix_lexer::Span),
+    OutsideSupportedSubset(radix_lexer::Span),
     UnknownCall(radix_lexer::Span),
     Recursion,
     Dependency(DefId),
@@ -824,7 +838,9 @@ pub struct FunctionProvenanceTableWire {
 /// structured reasons, and complete direct call edges; schema-v62 fails closed.
 /// Version 64 preserves imported device contracts and mandatory compilation
 /// mode on canonical bodies in resolver snapshots; schema-v63 fails closed.
-pub const SCHEMA_VERSION: u32 = 64;
+/// Version 65 carries closed scalar-f32 source proofs on imported ordinary
+/// callables independently of authored device contracts; v64 fails closed.
+pub const SCHEMA_VERSION: u32 = 65;
 
 /// Portable boundary where a retained runtime shape equality is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
