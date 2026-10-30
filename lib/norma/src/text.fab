@@ -29,12 +29,10 @@ locale = "en"
 fn reverse(string s) → string {
     mut int i ← s.length()
     mut string out ← ""
-
     while i ≻ 0 {
         i ← i - 1
         out ← out + (s.slice(i, i + 1) ⊥ "")
     }
-
     return out
 }
 
@@ -48,16 +46,13 @@ fn reverse(string s) → string {
 fn join(list<string> segments, string separator) → string {
     mut string out ← ""
     mut int index ← 0
-
     for from segments let pars {
         if index ≻ 0 {
             out ← out + separator
         }
-
         index ← index + 1
         out ← out + pars
     }
-
     return out
 }
 
@@ -71,7 +66,6 @@ fn count(string s, string pattern) → int {
     mut int pos ← 0
     mut int count ← 0
     let int pattern_length ← pattern.length()
-
     if pattern_length ≡ 0 then return 0
 
     # Advance by the query length on a match so overlapping occurrences are
@@ -85,7 +79,6 @@ fn count(string s, string pattern) → int {
             pos ← pos + 1
         }
     }
-
     return count
 }
 
@@ -112,12 +105,10 @@ fn is_palindrome(string s) → bool {
 fn chars(string s) → list<string> {
     mut list<string> out ← []
     mut int i ← 0
-
     while i ≺ s.length() {
         out.append(s.slice(i, i + 1) ⊥ "")
         i ← i + 1
     }
-
     return out
 }
 
@@ -130,16 +121,13 @@ fn chars(string s) → list<string> {
 fn keep_if(string s, (string) → bool pred) → string {
     mut list<string> kept ← []
     mut int i ← 0
-
     while i ≺ s.length() {
         let string c ← s.slice(i, i + 1) ⊥ ""
         if pred(c) {
             kept.append(c)
         }
-
         i ← i + 1
     }
-
     return join(kept, "")
 }
 
@@ -159,7 +147,6 @@ fn keep_between(string s, string lower optional, string upper optional) → stri
     while i ≺ s.length() {
         let string c ← s.slice(i, i + 1) ⊥ ""
         mut bool keep ← true
-
         if lower not is none and c ≺ lower {
             keep ← false
         }
@@ -169,10 +156,8 @@ fn keep_between(string s, string lower optional, string upper optional) → stri
         if keep {
             kept.append(c)
         }
-
         i ← i + 1
     }
-
     return join(kept, "")
 }
 
@@ -185,16 +170,13 @@ fn keep_between(string s, string lower optional, string upper optional) → stri
 fn drop_if(string s, (string) → bool pred) → string {
     mut list<string> kept ← []
     mut int i ← 0
-
     while i ≺ s.length() {
         let string c ← s.slice(i, i + 1) ⊥ ""
         if pred(c) ≡ false {
             kept.append(c)
         }
-
         i ← i + 1
     }
-
     return join(kept, "")
 }
 
@@ -214,7 +196,6 @@ fn drop_between(string s, string lower optional, string upper optional) → stri
     while i ≺ s.length() {
         let string c ← s.slice(i, i + 1) ⊥ ""
         mut bool drop ← true
-
         if lower not is none and c ≺ lower {
             drop ← false
         }
@@ -224,10 +205,8 @@ fn drop_between(string s, string lower optional, string upper optional) → stri
         if drop ≡ false {
             kept.append(c)
         }
-
         i ← i + 1
     }
-
     return join(kept, "")
 }
 
@@ -263,24 +242,19 @@ fn delimiter_end(string document, string delimiter, int search_from) → int {
     let int delim_len ← delimiter.length()
     let string nl ← newline()
     mut int pos ← search_from
-
     while pos ≺ document.length() {
         if (document.slice(pos, pos + 1) ⊥ "") ≡ nl {
             let int line_start ← pos + 1
-
             if line_start + delim_len ≤ document.length() {
                 if (document.slice(line_start, line_start + delim_len) ⊥ "") ≡ delimiter {
                     let int line_end ← line_start + delim_len
-
                     if line_end ≡ document.length() then return pos
                     if (document.slice(line_end, line_end + 1) ⊥ "") ≡ nl then return pos
                 }
             }
         }
-
         pos ← pos + 1
     }
-
     return -1
 }
 
@@ -294,11 +268,9 @@ fn delimiter_end(string document, string delimiter, int search_from) → int {
 fn trim_trailing_newlines(string s) → string {
     mut int len ← s.length()
     let string nl ← newline()
-
     while len ≻ 0 and (s.slice(len - 1, len) ⊥ "") ≡ nl {
         len ← len - 1
     }
-
     return s.slice(0, len) ⊥ ""
 }
 
@@ -316,28 +288,29 @@ fn split_frontmatter(string document, string delimiter) → list<string> ⇥ str
 
     # Opening-fence validation is one cohesive guard paragraph. After this
     # block, delimiter slicing is safe and semantically meaningful.
-    if delim_len ≡ 0 then throw "empty delimiter"
-    if document.length() ≺ delim_len then throw "missing opening delimiter"
-    if (document.slice(0, delim_len) ⊥ "") ≢ delimiter then throw "missing opening delimiter"
-
+    if delim_len ≡ 0 {
+        throw "empty delimiter"
+    }
+    if document.length() ≺ delim_len {
+        throw "missing opening delimiter"
+    }
+    if (document.slice(0, delim_len) ⊥ "") ≢ delimiter {
+        throw "missing opening delimiter"
+    }
     mut int meta_start ← delim_len
     let string nl ← newline()
-
     if meta_start ≺ document.length() and (document.slice(meta_start, meta_start + 1) ⊥ "") ≡ nl {
         meta_start ← meta_start + 1
     }
-
     let int close_line ← delimiter_end(document, delimiter, delim_len)
-
-    if close_line ≺ 0 then throw "missing closing delimiter"
-
+    if close_line ≺ 0 {
+        throw "missing closing delimiter"
+    }
     let string metadata ← trim_trailing_newlines(document.slice(meta_start, close_line) ⊥ "")
-    mut int corpus_start ← (close_line + 1) + delim_len
-
+    mut int corpus_start ← close_line + 1 + delim_len
     if corpus_start ≺ document.length() and (document.slice(corpus_start, corpus_start + 1) ⊥ "") ≡ nl {
         corpus_start ← corpus_start + 1
     }
-
     let string body ← suffix(document, corpus_start)
     return [metadata, body]
 }

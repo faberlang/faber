@@ -64,7 +64,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | dimensional-types-when-fixed | non-preferred | fixed-size data uses dimensional types (`vf32[3]`, `tf32[4]`) or the bounded `list<T, size N>` family |
 | numeric-type-sugar-by-context | non-preferred | bare widths everywhere (wrapped forms are rejected); collection sugar only in numeric modules per the sugar guide |
 | endian-conversion-not-manual-packing | non-preferred | `list<b8>` + `↦ u32 via Be|Le` instead of hand-rolled shift packing |
-| range-loop-over-open-while | non-preferred | `for range a‥b` over open-ended index `while` — ranges are unrollable |
+| range-loop-over-open-while | non-preferred | `for range a ‥ b` over open-ended index `while` — ranges are unrollable |
 | generics-when-shape-allows | non-preferred | parameterize with `fn<T>` / `class<A, B>` / `union<T>` instead of duplicating per type |
 | locale-pin-at-manifest | non-preferred | locale pinned once in `faber.toml [locale]`; frontmatter only to deviate |
 | leaf-module-imports | non-preferred | import one-concern leaf modules; broad maps are facades, not the import surface |
@@ -659,7 +659,7 @@ main {
 
 **Byte payloads are `list<b8>` (la `lista<b8>`) with typed endian conversion (`↦ u32 via Be|Le`), never hand-rolled shift-and-append packing. The reverse direction is native too: `x ↦ list<b8, size N> via Le|Be` for one number, `list<f32> ↦ list<b8> via Le|Be` or `tensor<E, shape> ↦ list<b8> via Le|Be` for a whole list or tensor (`corpus/bits/bits-tensor-bytes.fab`), and `out.extend(part)` (la `extende`) joins byte lists (`corpus/lista/methodi-extende-octeti.fab`). The hint is a `via` clause; the type-argument spelling (`↦ ascii<4, Hex>`) is rejected.**
 
-non-preferred · Evidence: `corpus/conversio/octeti-endian.fab` (`|de ad be ef|[0‥4] ↦ u32 via Be`; endian-omitted conversion is rejected, `SEM016 octeti_to_numerus_unspecified`); `grammar/EBNF.md` (The `via` clause: hints are `Hex` `Bin` `Oct` `Be` `Le` `Bits` `Code`; `PARSE030 conversio_hint_type_argument` for the retired form); the manual form (eight `(n ⇒ k) ↦ u8` appends assembling a little-endian u64 by hand) also needs a `⊥` handler outside `main`
+non-preferred · Evidence: `corpus/conversio/octeti-endian.fab` (`|de ad be ef|[0 ‥ 4] ↦ u32 via Be`; endian-omitted conversion is rejected, `SEM016 octeti_to_numerus_unspecified`); `grammar/EBNF.md` (The `via` clause: hints are `Hex` `Bin` `Oct` `Be` `Le` `Bits` `Code`; `PARSE030 conversio_hint_type_argument` for the retired form); the manual form (eight `(n ⇒ k) ↦ u8` appends assembling a little-endian u64 by hand) also needs a `⊥` handler outside `main`
 
 ```text
 # ✗ manual little-endian assembly
@@ -674,7 +674,7 @@ fn header8(int n) → list<u8> {
 let text ← 255 ↦ ascii<4, Hex>
 
 # ✓ typed endian conversion over a byte window; hint is a `via` clause
-let u32 word ← window[0‥4] ↦ u32 via Le
+let u32 word ← window[0 ‥ 4] ↦ u32 via Le
 let ascii<size 4> hex ← 255 ↦ ascii<size 4> via Hex
 
 # ✓ a whole buffer or weight file at once: `via Le|Be` for elements wider than
@@ -687,7 +687,7 @@ let tf32[2, 3] weights ← raw ↦ tf32[2, 3] via Le
 ```fab
 main {
     let list<b8> window ← |de ad be ef|
-    let u32 word ← window[0‥4] ↦ u32 via Le
+    let u32 word ← window[0 ‥ 4] ↦ u32 via Le
     let ascii<size 4> hex ← 255 ↦ ascii<size 4> via Hex
     let tensor<f32, [2]> floats ← [1.0, -2.0] ↦ tensor<f32, [2]>
     let list<b8> raw ← floats ↦ list<b8> via Le
@@ -700,9 +700,9 @@ main {
 
 ## range-loop-over-open-while
 
-**Index loops over a known span are `for range a‥b let i` (la `itera ab`), not open-ended `while` with a manual counter — the range states the bounds and stride directly (compile-time-known bounds may enable unrolling; ordinary bounds and steps may be run-time values). A constant stride is spelled `per` (en `step`): `for range a‥b step n let i`.**
+**Index loops over a known span are `for range a ‥ b let i` (la `itera ab`), not open-ended `while` with a manual counter — the range states the bounds and stride directly (compile-time-known bounds may enable unrolling; ordinary bounds and steps may be run-time values). A constant stride is spelled `per` (en `step`): `for range a ‥ b step n let i`.**
 
-non-preferred · Evidence: the range states bounds and stride directly; a run-time step is checked at loop entry and must be positive (`corpus/itera/range-runtime-step.fab`); `grammar/EBNF.md` `range_tail` / `itera_stmt`. Probed and run: `for range 0‥values.length() step 3 let i` checks, and `faber run` over seven elements sums indices 0, 3, 6.
+non-preferred · Evidence: the range states bounds and stride directly; a run-time step is checked at loop entry and must be positive (`corpus/itera/range-runtime-step.fab`); `grammar/EBNF.md` `range_tail` / `itera_stmt`. Probed and run: `for range 0 ‥ values.length() step 3 let i` checks, and `faber run` over seven elements sums indices 0, 3, 6.
 
 ```text
 # ✗ open-ended counter walk over a fixed span
@@ -713,12 +713,12 @@ while i ≺ values.length() {
 }
 
 # ✓ range loop; the span is declared, not maintained
-for range 0‥values.length() let i {
+for range 0 ‥ values.length() let i {
     out ← out + values[i]
 }
 
 # ✓ constant stride is part of the range, not a hand-advanced counter
-for range 0‥values.length() step 3 let i {
+for range 0 ‥ values.length() step 3 let i {
     out ← out + values[i]
 }
 ```
@@ -726,7 +726,7 @@ for range 0‥values.length() step 3 let i {
 ```fab
 fn sum_step(list<int> values) → int {
     mut int out ← 0
-    for range 0‥values.length() step 3 let i {
+    for range 0 ‥ values.length() step 3 let i {
         out ← out + values[i]
     }
     return out

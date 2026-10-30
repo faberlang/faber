@@ -29,7 +29,7 @@ The en forms writers most often need (all probed against the built binary):
 
 | en spelling | Canonical (la) | Use |
 | --- | --- | --- |
-| `for from x` / `for ref m` / `for range a‥b step k` | `itera ex x` / `itera de m` / `itera ab a‥b per k` | iterate values / map keys / integer range |
+| `for from x` / `for ref m` / `for range a ‥ b step k` | `itera ex x` / `itera de m` / `itera ab a ‥ b per k` | iterate values / map keys / integer range |
 | `for from … at [i, j]` | `itera … apud [i, j]` | coordinate-binding walk of a tensor/matrix/list/map (binds indices; tensor rank must match) |
 | `reduce via sum from x at [i]? thread f let s { … }` | `reducta via summa ex x apud? filum f sit s { … }` | device sum reduction (see below) |
 | `while` | `dum` | pre-test loop (`do … while` = post-test; la `fac … dum`) |
@@ -412,7 +412,7 @@ Banned:
 - `if` / `elif` / `else` (la `si` / `sin` / `secus`) — conditionals; `elif` takes its condition directly (`elif if b` and `else if b` are parse errors)
 - `then` (la `ergo`) — one-statement bodies of `if`/`while`/`for`/`case`/`default` arms, including `then return`; `∴` is **not** accepted there (`PARSE026`): `∴` is the compact-closure joint only (`(int a) ∴ a * 2`)
 - `while` — loops
-- `for from` / `for ref` / `for range` — iteration (values / keys / range, `range 0‥10 step 2` or `0 until 10`); the binder is `let`/`mut` (`ref` is refused, `PARSE010 ref_binder_refused`; the old `const` binder is `binder_fixum_retired`) plus a name or an array/object pattern, and an optional `at [i, j]` clause (only on `for from`, over an indexed iterable) binds coordinates
+- `for from` / `for ref` / `for range` — iteration (values / keys / range, `range 0 ‥ 10 step 2` or `0 until 10`); the binder is `let`/`mut` (`ref` is refused, `PARSE010 ref_binder_refused`; the old `const` binder is `binder_fixum_retired`) plus a name or an array/object pattern, and an optional `at [i, j]` clause (only on `for from`, over an indexed iterable) binds coordinates
 - `switch` / `case` / `default` — switch-like dispatch
 - `match` / `case` — pattern-match dispatch, a statement not an expression; `match all` (la `discerne omnia`) is the exhaustive form and forbids `default` (`SEM044 catchall_arm`, `SEM040 missing_variants`); patterns are flat (no nesting, no guards, no range patterns)
   - closed set only: a union's members or an enum/`union`'s variants. A type pattern outside the scrutinee's closed set is `SEM010 discerne_pattern_not_in_closed_set`; width (`case u32`) and length-shape (`case list<int, size 4>`) patterns are retired — ask width with `is`, length with `if x.length() …`; open scrutinees use `switch`
@@ -432,7 +432,7 @@ Banned:
 - `main args args { ... }` — CLI entry with bound args; `async_main` (la `incipiet`) is the async entry; `exit expr` (la `exitus`) supplies the exit code
 
 Membership is the glyph pair `∈` (member) / `∉` (not member), in the comparison tier, with no ASCII spelling. One operator covers
-collections (`x ∈ list`, `x ∈ set`, map keys) and ranges (`x ∈ 0…10`, `x ∈ a‥b`); `∉` is a first-class negation. There is no
+collections (`x ∈ list`, `x ∈ set`, map keys) and ranges (`x ∈ 0 … 10`, `x ∈ a ‥ b`); `∉` is a first-class negation. There is no
 membership over text (`SEM010 membership_over_text`): use `haystack.contains(needle)` (la `continet`). The old words `within` /
 `between` (la `intra` / `inter`) are retired as operators (`PARSE001 membership_keyword_retired`, which names `∈`) but remain
 ordinary identifiers.
@@ -550,16 +550,16 @@ expr`); at a call site it follows the call. `⊥` replaced the retired `⇥ valu
 
 Grounded in `EBNF.md` and probes against the built binary.
 
-- Ranges: `a‥b` (exclusive), `a…b` and `a until b` (inclusive), `a before b` (exclusive), optional `step k` (la `usque`, `ante`, `per`).
-  `x ∈ list` is collection membership and `x ∈ lo‥hi` is range containment; `x ∉ …` negates either. Membership over a
+- Ranges: `a ‥ b` (exclusive), `a … b` and `a until b` (inclusive), `a before b` (exclusive), optional `step k` (la `usque`, `ante`, `per`).
+  `x ∈ list` is collection membership and `x ∈ lo ‥ hi` is range containment; `x ∉ …` negates either. Membership over a
   range checks and emits on Rust, Go, Swift, and TS, but `faber run` fails with `unsupported MIR lowering: binary operator
   without a MIR primitive` (no MIR lowering for range containment yet) — do not rely on running it.
   A char-range form such as `x ∈ '0'…'9'` is not supported (a known gap).
 - `a ⤒ b` / `a ⤓ b` — max / min (additive tier, left-associative). `↑` / `↓` — postfix increment / decrement
   statements (checked store of the slot's policy).
 - `x ∷ T` — static ascription (compile-time fact; a numeric narrowing through `∷` is `SEM016
-  numeric_ascription_requires_conversion`); `x ↦ T` is the checked runtime conversion. `x ↦ lo‥hi` /
-  `x ↦ lo…hi` clamps a number into an interval (`15 ↦ 0‥10` is 9, `15 ↦ 0…10` is 10) and takes no `via`/`⊥`.
+  numeric_ascription_requires_conversion`); `x ↦ T` is the checked runtime conversion. `x ↦ lo ‥ hi` /
+  `x ↦ lo … hi` clamps a number into an interval (`15 ↦ 0 ‥ 10` is 9, `15 ↦ 0 … 10` is 10) and takes no `via`/`⊥`.
 - `?.` `?[` `?(` — optional chaining; `!.` `![` `!(` — non-null assertion (`p?.n`, `p!.n` on `P ∪ none`). An optional call on an absent receiver skips its argument evaluation; the receiver is captured before the arguments, `mut` arguments work, and an optional result is flattened.
 - Tensor glyph products `· × ⊗ ⊙ ⊘`, postfix `ᵀ` and `∇` are covered in `references/idioms.md`.
 - `trap { … }` (la `capta`) — expression block that reifies the error channel: the trailing expression is the

@@ -1381,7 +1381,7 @@ help = "write `{bare}`, not `{form}`; a width marker is its own type"
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "a range needs both ends"
-help = "write both ends, such as 0‥8 or 0…7, with ∞ or -∞ for no bound on a side"
+help = "write both ends, such as 0 ‥ 8 or 0 … 7, with ∞ or -∞ for no bound on a side"
 
 [diagnostics.PARSE040.issues.iuncta_arity_exceeded]
 message = "iuncta arity {count} exceeds maximum of 16; use a class instead"
@@ -2845,7 +2845,7 @@ help = "Use the same numeric type for the value and both range bounds; convert t
 
 [diagnostics.SEM010.issues.intra_requires_intervallum_range]
 message = "intra requires a range"
-help = "Use `∈` or `∉` with a range on the right, such as `value ∈ 0‥10`"
+help = "Use `∈` or `∉` with a range on the right, such as `value ∈ 0 ‥ 10`"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes are incompatible"
@@ -2857,7 +2857,7 @@ help = "Use `↦` for a runtime conversion; `∷` only asserts a type the expres
 
 [diagnostics.SEM010.issues.itera_ab_source_requires_range]
 message = "{itera} ab source must be a range expression"
-help = "Use {itera} {ab} start‥end for a range; use {itera} {ex} source to iterate a collection"
+help = "Use {itera} {ab} start ‥ end for a range; use {itera} {ex} source to iterate a collection"
 
 [diagnostics.SEM010.issues.itera_apud_arity_mismatch]
 message = "{apud} coordinate count must equal the iterable rank"
@@ -3233,7 +3233,7 @@ help = "Use a numeric step, such as `step 2`."
 
 [diagnostics.SEM011.issues.range_step_not_positive]
 message = "range step must be positive"
-help = "write a positive step; the range bounds pick the direction (10‥0 step 2 counts down)"
+help = "write a positive step; the range bounds pick the direction (10 ‥ 0 step 2 counts down)"
 
 [diagnostics.SEM011.issues.intervallum_bound_required]
 message = "range bound type must be int or instant"
@@ -3732,8 +3732,8 @@ message = "{lista}<b8> index must be int or range"
 help = "index a {lista}<b8> with int or an integer range"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "a window [lo‥hi] needs a list"
-help = "take a window [lo‥hi] only of a {lista}, {textus}, {ascii}, or {lista}<b8> value"
+message = "a window [lo ‥ hi] needs a list"
+help = "take a window [lo ‥ hi] only of a {lista}, {textus}, {ascii}, or {lista}<b8> value"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "array index must be int"
@@ -3989,7 +3989,7 @@ help = "remove the recovery arm from this range clamp"
 
 [diagnostics.SEM016.issues.intervallum_target_not_range]
 message = "range conversio target must be a range value"
-help = "Use a range expression as the target, such as `x ↦ 0‥10`"
+help = "Use a range expression as the target, such as `x ↦ 0 ‥ 10`"
 
 [diagnostics.SEM016.issues.intervallum_clamp_bound_mismatch]
 message = "range clamp requires matching bound types"
@@ -4061,7 +4061,7 @@ help = "Write the byte order with the conversion, such as `{lista}<b8> ↦ {list
 
 [diagnostics.SEM016.issues.octeti_to_numerus_unspecified]
 message = "conversion from {lista}<b8> to int is unspecified (byte width and endianness); use `chorda` or explicit byte verbs instead"
-help = "Select a fixed-width target and an exact byte window, for example `bytes[0‥4] ↦ u32 {via} Le`"
+help = "Select a fixed-width target and an exact byte window, for example `bytes[0 ‥ 4] ↦ u32 {via} Le`"
 
 [diagnostics.SEM016.issues.octeti_endian_width_mismatch]
 message = "{lista}<b8> endian conversion requires a window whose length matches the target width (2, 4, or 8 bytes)"
@@ -4081,7 +4081,7 @@ help = "ensure the value is nonnegative, then choose an unsigned width that fits
 
 [diagnostics.SEM016.issues.octeti_to_fractus_unspecified]
 message = "conversion from {lista}<b8> to float is unspecified (IEEE width and endianness); use `chorda` or explicit byte verbs instead"
-help = "read an exact-width byte window with an explicit order, e.g. `raw[0‥4] ↦ f32 via Le`"
+help = "read an exact-width byte window with an explicit order, e.g. `raw[0 ‥ 4] ↦ f32 via Le`"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_unspecified]
 message = "conversion from {lista}<b8> to a tensor needs the byte order of each element; write `via Le` or `via Be`"
@@ -5581,11 +5581,11 @@ help = "bind the iteration coordinate with `{apud}` on a `{filum}` loop: `{itera
 
 [diagnostics.WARN033]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"
+help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"
+help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
 [diagnostics.WARN034]
 message = "this string escapes `\\\"`; write it with «…», which needs no escapes"
