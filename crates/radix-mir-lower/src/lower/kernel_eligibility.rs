@@ -327,7 +327,7 @@ impl MirLowerer<'_> {
             variant.nucleum_fragment = false;
             let parts = self.lower_callable_body(
                 body_ctx,
-                CallableLoweringConfig {
+                &CallableLoweringConfig {
                     error_ty: None,
                     parent_function_id: id,
                     device_role: Some(MirDeviceRole::Kernel),

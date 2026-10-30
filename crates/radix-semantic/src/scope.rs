@@ -2404,7 +2404,7 @@ impl Resolver {
             return None;
         }
         let interface = self.file_interfaces.get(&namespace)?;
-        let key = self.file_interface_export_key_for_canonical(interface, canonical)?;
+        let key = Self::file_interface_export_key_for_canonical(interface, canonical)?;
         interface.eligibility_contracts.get(&key)
     }
 

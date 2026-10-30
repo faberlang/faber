@@ -135,6 +135,7 @@ pub(super) fn cmd_run(args: RunArgs) {
                     &input_path,
                     args.locale.as_deref(),
                     args.diagnostics_locale.as_deref(),
+                    args.device_mode.to_compiler(),
                     &args.args,
                     args.debug,
                 ) {
@@ -245,6 +246,7 @@ fn default_engine_takes_clif_jit(args: &RunArgs, input_path: &Path) -> bool {
             input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
             args.safe,
         ) else {
             return false;

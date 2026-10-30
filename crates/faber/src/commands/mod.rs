@@ -293,6 +293,7 @@ fn dispatch(command: Command) {
             validate_deny_codes(&args.deny);
             package::cmd_build(
                 BuildCommand {
+                    device_mode: args.device_mode.to_compiler(),
                     input: args.input,
                     out_dir: args.out_dir,
                     package: args.package,
@@ -477,6 +478,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         }
         cmd_check_file(
             CheckCommand {
+                device_mode: args.device_mode.to_compiler(),
                 input: args.input,
                 package: args.package,
                 permissive: args.permissive,
@@ -493,6 +495,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
     } else if package_shaped {
         package::cmd_check_package(
             CheckCommand {
+                device_mode: args.device_mode.to_compiler(),
                 input: args.input,
                 package: args.package,
                 permissive: args.permissive,
@@ -507,6 +510,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             args.kernel_complexity_budget,
             args.lower,
             args.device.map(|device| package::DeviceAdviceRequest {
+                json: args.json,
                 device,
                 partitions: args.partitions,
             }),
@@ -514,6 +518,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
     } else {
         cmd_check_file(
             CheckCommand {
+                device_mode: args.device_mode.to_compiler(),
                 input: args.input,
                 package: args.package,
                 permissive: args.permissive,
@@ -691,7 +696,8 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
         exit_status::exit_usage();
     }
     let (name, source) = read_source(&command.input);
-    let locale_config = single_file_locale_config(&command.input);
+    let locale_config =
+        single_file_locale_config(&command.input).with_device_mode(command.device_mode);
     let mut result = radix::services::check_diagnostics_for_source_with_config(
         &name,
         &source,
@@ -706,7 +712,7 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
     };
     radix::module::driver::apply_warn_policy(&mut result.diagnostics, &warn_policy);
     faber_cli::postprocess::print_diagnostics(&result.diagnostics, command.diagnostic_mode, None);
-    if air && let Some(rows) = check_air::advisory_rows(&name, &source) {
+    if air && let Some(rows) = check_air::advisory_rows(&name, &source, command.device_mode) {
         let mut out = std::io::stdout().lock();
         if json {
             if let Err(err) = air_json::render_json_rows(&mut out, &rows) {
