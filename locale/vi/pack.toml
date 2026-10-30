@@ -922,7 +922,7 @@ help = "viết `{bare}` thay vì `{form}`; dấu hiệu độ rộng tự nó l�
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "phạm vi cần cả hai đầu mút"
-help = "viết cả hai đầu mút, ví dụ 0‥8 hoặc 0…7; dùng ∞ hoặc -∞ khi một phía không giới hạn"
+help = "viết cả hai đầu mút, ví dụ 0 ‥ 8 hoặc 0 … 7; dùng ∞ hoặc -∞ khi một phía không giới hạn"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "kiểu '{type}' không được khai báo trên bề mặt ngôn ngữ đọc này"
@@ -1226,7 +1226,7 @@ help = "viết từ chính sách trước, ví dụ saturating<u32, 0 ‥ 8>, tr
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "đầu mút của phạm vi phải là số nguyên literal hoặc ∞"
-help = "viết cả hai đầu mút là số nguyên literal, ví dụ 0‥8; đầu mút có tên hoặc theo size chưa được hỗ trợ"
+help = "viết cả hai đầu mút là số nguyên literal, ví dụ 0 ‥ 8; đầu mút có tên hoặc theo size chưa được hỗ trợ"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "chính sách lưu có phạm vi nhận chiều rộng rồi đến một phạm vi"
@@ -1234,7 +1234,7 @@ help = "viết policy<W, lo ‥ hi>, ví dụ saturating<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "phạm vi không chứa giá trị nào"
-help = "đầu thấp phải nhỏ hơn đầu cao với lo‥hi, hoặc không lớn hơn với lo…hi"
+help = "đầu thấp phải nhỏ hơn đầu cao với lo ‥ hi, hoặc không lớn hơn với lo … hi"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "một đầu mút của phạm vi nằm ngoài chiều rộng"
@@ -1262,7 +1262,7 @@ help = "viết cả hai đầu mút là số nguyên literal, ví dụ {lista}<i
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "phạm vi độ dài danh sách không chứa độ dài nào"
-help = "đầu thấp phải nhỏ hơn đầu cao với lo‥hi, hoặc không lớn hơn với lo…hi"
+help = "đầu thấp phải nhỏ hơn đầu cao với lo ‥ hi, hoặc không lớn hơn với lo … hi"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "đầu mút của phạm vi độ dài danh sách không thể âm"
@@ -2605,8 +2605,8 @@ message = "chỉ mục textus phải là numerus hoặc range"
 help = "lập chỉ mục textus bằng numerus hoặc range số nguyên"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "cửa sổ [lo‥hi] cần một danh sách"
-help = "chỉ lấy cửa sổ [lo‥hi] từ giá trị lista, textus hoặc {lista}<b8>"
+message = "cửa sổ [lo ‥ hi] cần một danh sách"
+help = "chỉ lấy cửa sổ [lo ‥ hi] từ giá trị lista, textus hoặc {lista}<b8>"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "chỉ mục mảng phải là numerus"

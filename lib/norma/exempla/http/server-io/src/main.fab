@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # Exemplum server: stream N SSE frames over one connection with O(1)
 # in-language memory (each write is the current event only). Mode `stall`
 # writes large frames so a stalled reader blocks the write loop.
@@ -17,18 +16,20 @@ locale = "en"
 #   n    = frame count (default 8)
 
 import from "norma:http/server" server
+
 import from "norma:http/sse" sse
+
 import from "norma:http/headers" headers
+
 import from "norma:http/request" httpreq
+
 import from "norma:process" process
 
 fn arg_at(int index, string fallback) → string {
     let list<string> args ← process.argv()
     if args.length() ≻ index {
         let string ∪ none item ← args.get(index)
-        if item not is none {
-            return item ↦ string
-        }
+        if item not is none then return item ↦ string
     }
     return fallback
 }
@@ -48,21 +49,17 @@ main {
     let string mode ← arg_at(0, "sse")
     let int port ↤ arg_at(1, "18766")
     let int n ↤ arg_at(2, "8")
-
     let server.Listener listener ← server.bind(port)
     print "listening"
     print port
-
     let server.Incoming incoming ← server.accept_incoming(listener.handle)
     print "accepted"
     print incoming.id
     let httpreq.Request req ← incoming.req
     print req.path
-
     let headers.Headers head ← req.headers
     let bool persist ← server.keep_alive(head)
     let server.Stream stream ← server.open_sse(incoming)
-
     if mode ≡ "stall" {
         let list<b8> frame ← stall_frame()
         print "frame-bytes"
@@ -82,19 +79,13 @@ main {
         while i ≺ n {
             print "write-start"
             print i
-            let sse.Event ev ← sse.Event {
-                name = "",
-                data = i ↦ string,
-                id = "",
-                retry = ""
-            }
+            let sse.Event ev ← sse.Event { name = "", data = i ↦ string, id = "", retry = "" }
             server.send_event(stream, ev)
             print "write-done"
             print i
             i ← i + 1
         }
     }
-
     server.finish_stream(stream, persist)
     server.stop(listener.handle)
     print "done"

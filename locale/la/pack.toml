@@ -1147,7 +1147,7 @@ help = "write `{bare}`, not `{form}`; a width marker is its own type"
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "ambitus utrumque finem requirit"
-help = "scribe utrumque finem, ut 0‥8 aut 0…7, cum ∞ aut -∞ pro nullo fine in latere"
+help = "scribe utrumque finem, ut 0 ‥ 8 aut 0 … 7, cum ∞ aut -∞ pro nullo fine in latere"
 
 [diagnostics.PARSE040.issues.iuncta_arity_exceeded]
 message = "iuncta arity {count} exceeds maximum of 16; use a genus instead"
@@ -1551,7 +1551,7 @@ help = "scribe verbum modi primum, ut saturatus<u32, 0 ‥ 8>, exactus<i32, -2 �
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "finis ambitus numerus integer litteralis aut ∞ esse debet"
-help = "scribe utrumque finem ut numerum integrum litteralem, ut 0‥8; finis nominatus aut magnitudinis nondum paratur"
+help = "scribe utrumque finem ut numerum integrum litteralem, ut 0 ‥ 8; finis nominatus aut magnitudinis nondum paratur"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "modus condendi cum ambitu latitudinem et deinde unum ambitum accipit"
@@ -1559,7 +1559,7 @@ help = "scribe modus<W, lo ‥ hi>, ut saturatus<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "ambitus nullum valorem tenet"
-help = "finis infimus infra summum in lo‥hi esse debet, aut non supra eum in lo…hi"
+help = "finis infimus infra summum in lo ‥ hi esse debet, aut non supra eum in lo … hi"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "finis ambitus extra latitudinem iacet"
@@ -1587,7 +1587,7 @@ help = "scribe utrumque finem ut numerum integrum litteralem, ut {lista}<int, {m
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "ambitus longitudinis listae nullam longitudinem tenet"
-help = "finis infimus infra summum in lo‥hi esse debet, aut non supra eum in lo…hi"
+help = "finis infimus infra summum in lo ‥ hi esse debet, aut non supra eum in lo … hi"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "finis ambitus longitudinis listae negativus esse non potest"
@@ -2895,7 +2895,7 @@ help = "use a numeric range step"
 
 [diagnostics.SEM011.issues.range_step_not_positive]
 message = "gradus intervalli positivus esse debet"
-help = "gradum positivum scribe; fines intervalli directionem monstrant (10‥0 per 2 descendit)"
+help = "gradum positivum scribe; fines intervalli directionem monstrant (10 ‥ 0 per 2 descendit)"
 
 [diagnostics.SEM011.issues.intervallum_bound_required]
 message = "intervallum bound type must be numerus or instans"
@@ -3394,8 +3394,8 @@ message = "{lista}<b8> index requirit numerus vel intervallum"
 help = "indica {lista}<b8> per numerus vel intervallum integrum"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "a window [lo‥hi] needs a list"
-help = "take a window [lo‥hi] only of a {lista}, {textus} or {lista}<b8> value"
+message = "a window [lo ‥ hi] needs a list"
+help = "take a window [lo ‥ hi] only of a {lista}, {textus} or {lista}<b8> value"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "array index must be numerus"
@@ -5123,11 +5123,11 @@ help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {e
 
 [diagnostics.WARN033]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"
+help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"
+help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
 [diagnostics.WARN034]
 message = "this string escapes `\\\"`; write it with «…», which needs no escapes"

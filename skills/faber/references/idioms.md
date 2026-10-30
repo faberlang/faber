@@ -371,7 +371,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   `lockstep-n3.fab`, `lockstep-at-index.fab`; declines in
   `lockstep-decline.fab`. Never keep aligned lists together with a hand-written
   counter — the lockstep series exists exactly for that index-free shape.
-- Cartesian walk of N declared ranges → `for range a‥b, c‥d let i, j`
+- Cartesian walk of N declared ranges → `for range a ‥ b, c ‥ d let i, j`
   (en). N ranges yield the full output-space product in leftmost-outermost
   row-major order: the first binder is the outer loop, the last the inner.
   Use it when the product itself is the declared output space (grids,
@@ -405,7 +405,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   fn _max_index(list<f32> xs) → int {
       mut int best ← 0
       mut f32 best_val ← xs.get(0) coalesce 0.0 ∷ f32
-      for range 1‥xs.length() let i {
+      for range 1 ‥ xs.length() let i {
           let f32 v ← xs.get(i) coalesce 0.0 ∷ f32
           if v ≻ best_val {
               best_val ← v
@@ -532,7 +532,7 @@ exercised by `lib/norma/exempla/error-conversio/` (`faber check` on the director
 
 ## Container walks preserve the bound
 
-`for range 0‥rows` is the wrong construct when `rows` was re-derived from the
+`for range 0 ‥ rows` is the wrong construct when `rows` was re-derived from the
 extent of the bounded or shaped container that the body then indexes. This is
 a **LOST STATIC FACT**, not a style preference: the range form severs the loop
 from the thing it iterates. The stride math is no longer mechanically
@@ -548,8 +548,8 @@ fn sum_bad(list<f32> data, list<int> shape) → f32 {
     let int rows ← shape.get(0) coalesce 1
     let int cols ← shape.get(1) coalesce 1
     mut f32 total ← 0.0
-    for range 0‥rows let i {
-        for range 0‥cols let j {
+    for range 0 ‥ rows let i {
+        for range 0 ‥ cols let j {
             total ← total + (data.get(i * cols + j) coalesce 0.0 ∷ f32)
         }
     }

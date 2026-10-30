@@ -966,7 +966,7 @@ help = "写 `{bare}`，不要写 `{form}`；宽度标记本身就是类型"
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "范围需要两个端点"
-help = "写出两个端点，例如 0‥8 或 0…7；某一侧无界时用 ∞ 或 -∞"
+help = "写出两个端点，例如 0 ‥ 8 或 0 … 7；某一侧无界时用 ∞ 或 -∞"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "类型 '{type}' 未在此读者语言界面上声明"
@@ -1270,7 +1270,7 @@ help = "先写策略词，例如 saturating<u32, 0 ‥ 8>、trapping<i32, -2 ‥
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "范围端点必须是整数字面量或 ∞"
-help = "两个端点都写成整数字面量，例如 0‥8；命名端点或 size 端点尚未支持"
+help = "两个端点都写成整数字面量，例如 0 ‥ 8；命名端点或 size 端点尚未支持"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "带范围的存储策略接受一个宽度，然后是一个范围"
@@ -1278,7 +1278,7 @@ help = "写成 policy<W, lo ‥ hi>，例如 saturating<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "该范围不包含任何值"
-help = "lo‥hi 的低端必须小于高端；lo…hi 的低端不能大于高端"
+help = "lo ‥ hi 的低端必须小于高端；lo … hi 的低端不能大于高端"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "范围端点超出了宽度"
@@ -1306,7 +1306,7 @@ help = "两个端点都写成整数字面量，例如 {lista}<int, {magnitudo} 1
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "该列表长度范围不包含任何长度"
-help = "lo‥hi 的低端必须小于高端；lo…hi 的低端不能大于高端"
+help = "lo ‥ hi 的低端必须小于高端；lo … hi 的低端不能大于高端"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "列表长度范围的端点不能为负"
@@ -2649,8 +2649,8 @@ message = "textus index 必须是 numerus 或 range"
 help = "用 numerus 或整数 range 索引 textus"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "窗口 [lo‥hi] 需要列表"
-help = "只能对 lista、textus 或 {lista}<b8> 取窗口 [lo‥hi]"
+message = "窗口 [lo ‥ hi] 需要列表"
+help = "只能对 lista、textus 或 {lista}<b8> 取窗口 [lo ‥ hi]"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "array index 必须是 numerus"

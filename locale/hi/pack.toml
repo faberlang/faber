@@ -922,7 +922,7 @@ help = "`{form}` की जगह `{bare}` लिखें; width marker स्�
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "रेंज के दोनों सिरे चाहिए"
-help = "दोनों सिरे लिखें, जैसे 0‥8 या 0…7; किसी ओर सीमा न हो तो ∞ या -∞ लिखें"
+help = "दोनों सिरे लिखें, जैसे 0 ‥ 8 या 0 … 7; किसी ओर सीमा न हो तो ∞ या -∞ लिखें"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "type '{type}' इस reader surface पर घोषित नहीं है"
@@ -1238,7 +1238,7 @@ help = "पहले नीति शब्द लिखें, जैसे sat
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "रेंज का सिरा पूर्णांक लिटरल या ∞ होना चाहिए"
-help = "दोनों सिरे पूर्णांक लिटरल के रूप में लिखें, जैसे 0‥8; नामित या size सिरा अभी उपलब्ध नहीं है"
+help = "दोनों सिरे पूर्णांक लिटरल के रूप में लिखें, जैसे 0 ‥ 8; नामित या size सिरा अभी उपलब्ध नहीं है"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "रेंज वाली स्टोर नीति चौड़ाई और फिर एक रेंज लेती है"
@@ -1246,7 +1246,7 @@ help = "policy<W, lo ‥ hi> लिखें, जैसे saturating<u32, 0 ‥
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "रेंज में कोई मान नहीं है"
-help = "lo‥hi में निचला सिरा ऊपरी सिरे से छोटा होना चाहिए, और lo…hi में उससे बड़ा नहीं"
+help = "lo ‥ hi में निचला सिरा ऊपरी सिरे से छोटा होना चाहिए, और lo … hi में उससे बड़ा नहीं"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "रेंज का एक सिरा चौड़ाई से बाहर है"
@@ -1274,7 +1274,7 @@ help = "दोनों सिरे पूर्णांक लिटरल �
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "सूची की लंबाई की रेंज में कोई लंबाई नहीं है"
-help = "lo‥hi में निचला सिरा ऊपरी सिरे से छोटा होना चाहिए, और lo…hi में उससे बड़ा नहीं"
+help = "lo ‥ hi में निचला सिरा ऊपरी सिरे से छोटा होना चाहिए, और lo … hi में उससे बड़ा नहीं"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "सूची की लंबाई की रेंज का सिरा ऋणात्मक नहीं हो सकता"
@@ -2617,8 +2617,8 @@ message = "textus index numerus या range होना चाहिए"
 help = "textus को numerus या integer range से index करें"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "window [lo‥hi] के लिए list आवश्यक है"
-help = "window [lo‥hi] केवल lista, textus या {lista}<b8> value से लें"
+message = "window [lo ‥ hi] के लिए list आवश्यक है"
+help = "window [lo ‥ hi] केवल lista, textus या {lista}<b8> value से लें"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "array index numerus होना चाहिए"

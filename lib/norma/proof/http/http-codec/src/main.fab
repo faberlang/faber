@@ -1,18 +1,23 @@
 +++
 locale = "en"
 +++
-
 # http-codec: the pure HTTP surface with no socket. Chunked and SSE codecs,
 # request and response value types, header lookups and URL helpers on the
 # client leaf. Output must match
 # under `faber run` and a `faber build` Rust binary.
 
 import from "norma:http/chunked" chunked
+
 import from "norma:http/client" client
+
 import from "norma:http/headers" headers
+
 import from "norma:http/request" httpreq
+
 import from "norma:http/response" response
+
 import from "norma:http/sse" sse
+
 import from "norma:text" text
 
 main {
