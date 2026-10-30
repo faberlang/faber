@@ -714,6 +714,7 @@ tree_sitter_missing = ["·", "×", "∇", "≺", "≻", "⊗", "⊙", "⊥"]
 # | Control | `fac` | do block / post-test loop |
 # | Control | `itera` | for |
 # | Control | `machina` | device region modifier after `fac` (en `device`); contextual |
+# | Control | `idonea` | device-eligibility modifier after `fac` (en `eligible`); contextual |
 # | Control | `perge` | continue |
 # | Control | `redde` | return |
 # | Control | `rumpe` | break |

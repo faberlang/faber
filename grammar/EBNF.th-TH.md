@@ -991,7 +991,7 @@ productions. It is not a second keyword authority.
 | Declarations | `ชนิด` | class |
 | Error | `โยน` | throw |
 | Error | `โยนผล` | throws marker |
-| Grammar | `เข้าเกณฑ์` | keyword literal derived from the production |
+| Control | `เข้าเกณฑ์` | device-eligibility modifier after `ทำ` (en `eligible`); contextual |
 | Params | `ไม่เปลี่ยนแปลง` | immutable modifier |
 | Declarations | `สัญญา` | interface contract |
 | Genus | `เติมเต็ม` | implements |

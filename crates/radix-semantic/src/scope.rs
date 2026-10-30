@@ -2404,7 +2404,7 @@ impl Resolver {
             return None;
         }
         let interface = self.file_interfaces.get(&namespace)?;
-        let key = self.file_interface_export_key_for_canonical(interface, canonical)?;
+        let key = Self::file_interface_export_key_for_canonical(interface, canonical)?;
         interface.eligibility_contracts.get(&key)
     }
 
@@ -2418,10 +2418,10 @@ impl Resolver {
         let mut mismatches = Vec::new();
         for (&namespace, interface) in &self.file_interfaces {
             for (&member, contract) in &interface.device_contracts {
-                if let InterfaceBodyChannel::Canonical(body) = &contract.body {
-                    if body.device_mode != expected {
-                        mismatches.push((namespace, member, body.device_mode));
-                    }
+                if let InterfaceBodyChannel::Canonical(body) = &contract.body
+                    && body.device_mode != expected
+                {
+                    mismatches.push((namespace, member, body.device_mode));
                 }
             }
         }

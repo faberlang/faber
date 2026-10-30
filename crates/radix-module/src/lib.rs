@@ -104,7 +104,7 @@ use std::path::Path;
 
 pub use codegen::Target;
 pub use diagnostics::{Diagnostic, DiagnosticConvert, is_known_diagnostic_code};
-pub use driver::{Config, ModuleCompileRequest, Session, WarnPolicy, apply_warn_policy};
+pub use driver::{Config, DeviceMode, ModuleCompileRequest, Session, WarnPolicy, apply_warn_policy};
 
 /// Output and diagnostics from one compiler invocation.
 ///

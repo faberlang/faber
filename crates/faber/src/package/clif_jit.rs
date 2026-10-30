@@ -55,7 +55,12 @@ enum JitCompile {
 /// Compile `input` through the clif-jit lane. Neither prints nor exits: the
 /// explicit target and the default engine disagree about what a decline
 /// means, so the decision and the reporting stay with the caller.
-fn compile_jit(input: &Path, locale: Option<&str>, diagnostics_locale: Option<&str>) -> JitCompile {
+fn compile_jit(
+    input: &Path,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
+) -> JitCompile {
     let target = Target::MirClif;
     let is_package = use_package_compiler(target, input, false);
     let input_path: PathBuf = if is_package {
@@ -68,9 +73,11 @@ fn compile_jit(input: &Path, locale: Option<&str>, diagnostics_locale: Option<&s
             Ok(pair) => pair,
             Err(diagnostic) => return JitCompile::ConfigFailed(diagnostic),
         };
-    let config = config.with_clif_engine(ClifEngine::Jit(ClifRuntimeTable::new(
-        faber_rt_clif::runtime_symbols(),
-    )));
+    let config = config
+        .with_device_mode(device_mode)
+        .with_clif_engine(ClifEngine::Jit(ClifRuntimeTable::new(
+            faber_rt_clif::runtime_symbols(),
+        )));
     let result: CompileResult = if is_package {
         package_compile_result(&config, &input_path, target)
     } else {
@@ -99,10 +106,11 @@ pub fn cmd_run_clif_jit(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> ! {
-    match compile_jit(input, locale, diagnostics_locale) {
+    match compile_jit(input, locale, diagnostics_locale, device_mode) {
         JitCompile::ConfigFailed(diagnostic) => crate::package::build_recipe::report_and_exit_mode(
             std::slice::from_ref(&*diagnostic),
             None,
@@ -152,10 +160,13 @@ pub fn run_default_engine_or_decline(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
     program_args: &[String],
     note: bool,
 ) -> Option<Infallible> {
-    let JitCompile::Accepted { image, .. } = compile_jit(input, locale, diagnostics_locale) else {
+    let JitCompile::Accepted { image, .. } =
+        compile_jit(input, locale, diagnostics_locale, device_mode)
+    else {
         return None;
     };
     if note {

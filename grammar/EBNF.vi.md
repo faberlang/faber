@@ -991,7 +991,7 @@ productions. It is not a second keyword authority.
 | Declarations | `kiểu` | class |
 | Error | `ném` | throw |
 | Error | `ném_lỗi` | throws marker |
-| Grammar | `đủ_điều_kiện` | keyword literal derived from the production |
+| Control | `đủ_điều_kiện` | device-eligibility modifier after `làm` (en `eligible`); contextual |
 | Params | `bất_biến` | immutable modifier |
 | Declarations | `giao_ước` | interface contract |
 | Genus | `thực_thi` | implements |

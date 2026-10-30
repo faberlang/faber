@@ -991,7 +991,7 @@ productions. It is not a second keyword authority.
 | Declarations | `صنف` | class |
 | Error | `ارم` | throw |
 | Error | `يرمي` | throws marker |
-| Grammar | `مؤهل` | keyword literal derived from the production |
+| Control | `مؤهل` | device-eligibility modifier after `افعل` (en `eligible`); contextual |
 | Params | `ثابتة` | immutable modifier |
 | Declarations | `عقد` | interface contract |
 | Genus | `حقق` | implements |

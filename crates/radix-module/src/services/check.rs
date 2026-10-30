@@ -277,6 +277,10 @@ fn check_source_deferring_locale(
         pass_config.file_interfaces = contract.file_interfaces;
     }
     pass_config.locale_pack.clone_from(&resolved_pack);
+    // The compilation policy reaches the typed passes: eligible mode admits
+    // proved local helpers through the same seam the AIR advisory report and
+    // the analysis driver use (PassConfig::infer_kernel_helpers).
+    pass_config.infer_kernel_helpers = locale_config.device_mode == crate::driver::DeviceMode::Eligible;
     let semantic_result =
         crate::semantic::analyze_with_cli(&program, &pass_config, &mut interner, cli_analysis.program.as_ref());
 
