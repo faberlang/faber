@@ -4627,6 +4627,10 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     pass_config.kernel_complexity_budget = session.config.kernel_complexity_budget;
     pass_config.deny_kernel_tiers = session.config.deny_kernel_tiers;
     pass_config.fold_literal_floats = !session.config.keep_authored_constants;
+    // The compilation policy reaches every analysis the driver owns: in
+    // eligible mode the typed passes admit proved local helpers through the
+    // same seam the check service and the AIR advisory report use.
+    pass_config.infer_kernel_helpers = session.config.device_mode == DeviceMode::Eligible;
     pass_config.insere_files = insere_files;
     pass_config.source_text = Some(std::sync::Arc::from(body));
     let semantic_result = semantic::analyze_with_cli(program, &pass_config, interner, cli_program);

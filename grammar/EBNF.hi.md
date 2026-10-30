@@ -991,7 +991,7 @@ productions. It is not a second keyword authority.
 | Declarations | `वर्ग` | class |
 | Error | `इधरफेंको` | throw |
 | Error | `फेंकता` | throws marker |
-| Grammar | `योग्य` | keyword literal derived from the production |
+| Control | `योग्य` | device-eligibility modifier after `करो` (en `eligible`); contextual |
 | Params | `अपरिवर्तित` | immutable modifier |
 | Declarations | `अनुबन्ध` | interface contract |
 | Genus | `लागूकरता` | implements |

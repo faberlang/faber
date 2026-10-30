@@ -991,7 +991,7 @@ productions. It is not a second keyword authority.
 | Declarations | `genus` | class |
 | Error | `iace` | throw |
 | Error | `iacit` | throws marker |
-| Grammar | `idonea` | keyword literal derived from the production |
+| Control | `idonea` | device-eligibility modifier after `fac` (en `eligible`); contextual |
 | Params | `immutata` | immutable modifier |
 | Declarations | `implendum` | interface contract |
 | Genus | `implet` | implements |

@@ -583,7 +583,7 @@ pub struct CostArgs {
 
 /// Arguments for `faber check`.
 #[derive(clap::Args, Debug)]
-#[command(group(clap::ArgGroup::new("check_report").args(["air", "device"]).multiple(false)))]
+#[command(group(clap::ArgGroup::new("check_report").args(["air", "check_device"]).multiple(false)))]
 pub struct CheckArgs {
     /// Device admission policy applied while compiling source.
     #[arg(long, value_enum, default_value = "explicit")]
@@ -660,6 +660,7 @@ pub struct CheckArgs {
     /// and nothing runs. Needs a file or package path
     #[arg(
         long = "device",
+        id = "check_device",
         value_enum,
         value_name = "DEVICE",
         conflicts_with_all = ["air", "permissive"]
@@ -672,7 +673,7 @@ pub struct CheckArgs {
     #[arg(
         long = "partitions",
         value_name = "N",
-        requires = "device",
+        requires = "check_device",
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub partitions: Option<u32>,

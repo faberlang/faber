@@ -991,7 +991,7 @@ productions. It is not a second keyword authority.
 | Declarations | `类` | class |
 | Error | `抛错` | throw |
 | Error | `可抛` | throws marker |
-| Grammar | `合格` | keyword literal derived from the production |
+| Control | `合格` | device-eligibility modifier after `执行` (en `eligible`); contextual |
 | Params | `不变` | immutable modifier |
 | Declarations | `契约` | interface contract |
 | Genus | `实现` | implements |
