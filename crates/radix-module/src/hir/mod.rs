@@ -57,7 +57,3 @@ pub use nodes::{
 };
 
 pub use radix_semantic::LoweredProgram;
-
-#[cfg(test)]
-#[path = "zz_probe_test.rs"]
-mod zz_probe_test;

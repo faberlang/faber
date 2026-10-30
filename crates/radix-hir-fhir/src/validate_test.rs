@@ -2326,6 +2326,59 @@ fn imported_device_contract_integrity_rejects_duplicates_dangling_and_empty_bodi
     }
 }
 
+/// A required interface signature is a definition site on the wire: the
+/// eligibility report carries one row per interface method keyed by that
+/// method's def_id. The def registry must know the id, or the report row is
+/// falsely rejected as a dangling reference (the live pipeline hit this as a
+/// `LOAD ERROR: dangling DefId` on any module declaring an implendum).
+#[test]
+fn interface_method_eligibility_row_loads() {
+    use radix_hir::{HirInterface, HirInterfaceMethod};
+    use radix_syntax::CallablePosture;
+    use radix_types::HIR_SYNTHETIC_DEF_ID_BASE;
+
+    let mut artifact = stub_artifact();
+    let method_def = DefId(HIR_SYNTHETIC_DEF_ID_BASE);
+    artifact.hir.items.push(radix_hir::HirItem {
+        annotations: Vec::new(),
+        id: HirId(9),
+        def_id: DefId(USER_DEF_ID_BASE + 9),
+        kind: HirItemKind::Interface(HirInterface {
+            name: Symbol(1),
+            type_params: Vec::new(),
+            methods: vec![HirInterfaceMethod {
+                def_id: method_def,
+                availability: Vec::new(),
+                name: Symbol(1),
+                params: Vec::new(),
+                ret_ty: None,
+                err_ty: None,
+                posture: CallablePosture::SyncFinite,
+                span: Span::default(),
+            }],
+        }),
+        span: Span::default(),
+    });
+    artifact.kernel_eligibility.functions.push((
+        method_def,
+        crate::FunctionEligibilityWire {
+            status: crate::EligibilityStatusWire::Unproven,
+            reasons: vec![crate::EligibilityReasonWire::MissingBody],
+            dependencies: Vec::new(),
+        },
+    ));
+
+    let decoded =
+        decode(&encode(&artifact).expect("encode artifact")).expect("interface method row loads");
+    assert!(
+        decoded
+            .kernel_eligibility
+            .functions
+            .iter()
+            .any(|(id, _)| *id == method_def)
+    );
+}
+
 fn artifact_with_ordinary_eligibility_contract() -> crate::artifact::HirArtifact {
     let mut artifact = artifact_with_compiled_device_contract(radix_types::DeviceMode::Eligible);
     let mut types = TypeTable::new();
