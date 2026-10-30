@@ -713,8 +713,8 @@ impl super::FaberCodegen<'_> {
             Type::Error => Ok("<error>".to_owned()),
             // A list length range keeps its authored spelling:
             // the glyph, the bounds as written and the `size` marker. The
-            // resolved witness may be any list shape (`size 0…8` is a bounded
-            // list, `size 0…∞` the plain one), so the authored range wins.
+            // resolved witness may be any list shape (`size 0 … 8` is a bounded
+            // list, `size 0 … ∞` the plain one), so the authored range wins.
             Type::Array(_)
             | Type::BoundedArray { .. }
             | Type::BoundedOcteti { .. }
@@ -1325,10 +1325,12 @@ impl super::FaberCodegen<'_> {
             }
         };
         let glyph = if range.inclusive { "…" } else { "‥" };
+        // Need (operator ruling 2026-10-30): range glyphs are always
+        // space-padded, extending the 2026-10-17 expression law to type
+        // positions. Tight input still parses; only the output changes.
         format!(
-            "{}{}{}",
+            "{} {glyph} {}",
             bound_to_string(&range.lo),
-            glyph,
             bound_to_string(&range.hi)
         )
     }
@@ -1369,20 +1371,20 @@ impl super::FaberCodegen<'_> {
             }
         };
         let range = if hi < i128::from(u64::MAX) {
-            format!("{lo}‥{}", hi + 1)
+            format!("{lo} ‥ {}", hi + 1)
         } else {
-            format!("{lo}…{hi}")
+            format!("{lo} … {hi}")
         };
         format!("{word}<{}, {range}>", width.faber_marker())
     }
 
     /// A list length range spelled after the `size` marker, inclusive:
-    /// `size 1…8`, or `size 1…∞` for no upper end.
+    /// `size 1 … 8`, or `size 1 … ∞` for no upper end.
     fn list_range_to_faber(min: u64, max: Option<u64>, surface: &impl KeywordSurface) -> String {
         let size = surface.keyword(TokenKind::Magnitudo);
         match max {
-            None => format!("{size} {min}…∞"),
-            Some(max) => format!("{size} {min}…{max}"),
+            None => format!("{size} {min} … ∞"),
+            Some(max) => format!("{size} {min} … {max}"),
         }
     }
 
