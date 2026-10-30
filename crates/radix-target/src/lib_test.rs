@@ -243,6 +243,26 @@ fn lowers_cli_entry_is_exactly_rust_ts_py_go_wasm_clif() {
 }
 
 #[test]
+fn resource_identity_is_supported_only_on_owned_resource_execution_paths() {
+    let capable: Vec<Target> = Target::ALL
+        .iter()
+        .copied()
+        .filter(|target| target.supports_resource_identity())
+        .collect();
+    assert_eq!(
+        capable,
+        [
+            Target::MirStepper,
+            Target::HirRust,
+            Target::HirFaber,
+            Target::HirFhir,
+            Target::MirFmir,
+            Target::MirFmirBinary,
+        ]
+    );
+}
+
+#[test]
 fn import_words_name_source_languages_only() {
     assert_eq!(Target::from_import_word("python"), Some(Target::HirPython));
     assert_eq!(Target::from_import_word("ts"), Some(Target::HirTypeScript));

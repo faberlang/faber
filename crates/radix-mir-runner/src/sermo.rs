@@ -232,10 +232,12 @@ impl Drop for Conversation {
     /// its final handle goes away. Any error it carried is lost.
     fn drop(&mut self) {
         self.release();
-        if let Some(lease) = self.take_resource_lease() {
-            if let Some(cleanup) = lease.cleanup {
-                let _ = cleanup();
-            }
+        if let Some(ResourceLease {
+            cleanup: Some(cleanup),
+            ..
+        }) = self.take_resource_lease()
+        {
+            drop(cleanup());
         }
     }
 }
@@ -305,11 +307,11 @@ fn run_db_cleanup(route: &str, args: &[faber_leaf::Arg], connection: i64) -> Res
             Ok(())
         }
         Some(Err(error)) => {
-            let _ = faber_leaf::db::cancel(connection);
+            drop(faber_leaf::db::cancel(connection));
             Err(error.to_string())
         }
         None => {
-            let _ = faber_leaf::db::cancel(connection);
+            drop(faber_leaf::db::cancel(connection));
             Err(format!("unsupported database cleanup route {route}"))
         }
     }

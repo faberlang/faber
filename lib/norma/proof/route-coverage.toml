@@ -7,3 +7,15 @@
 # for it, delete the record.
 
 [not-applicable]
+"norma:db.Connection.begin" = "Covered by acceptance/db-hardening/db2-scopes, whose private SQLite harness exercises the DB2 API on the runner and generated Rust; it is deliberately outside the generated Norma proof corpus."
+"norma:db.Connection.close" = "Covered by acceptance/db-hardening/db2-scopes, whose private SQLite harness exercises the DB2 API on the runner and generated Rust; it is deliberately outside the generated Norma proof corpus."
+"norma:db.Connection.execute" = "Covered by acceptance/db-hardening/db2-scopes, whose private SQLite harness exercises the DB2 API on the runner and generated Rust; it is deliberately outside the generated Norma proof corpus."
+"norma:db.Connection.prepare" = "Covered by acceptance/db-hardening/db2-scopes, whose private SQLite harness exercises the DB2 API on the runner and generated Rust; it is deliberately outside the generated Norma proof corpus."
+"norma:db.PreparedWrite.close" = "Covered by acceptance/db-hardening/db2-scopes, whose private SQLite harness exercises the DB2 API on the runner and generated Rust; it is deliberately outside the generated Norma proof corpus."
+"norma:db.PreparedWrite.execute" = "Covered by acceptance/db-hardening/db2-scopes, whose private SQLite harness exercises the DB2 API on the runner and generated Rust; it is deliberately outside the generated Norma proof corpus."
+"norma:db.PreparedWrite.execute_returning_id" = "Covered by acceptance/db-hardening/db2-scopes, whose private SQLite harness exercises the DB2 API on the runner and generated Rust; it is deliberately outside the generated Norma proof corpus."
+"norma:db.Transaction.close" = "The resource close behavior is covered by the DB2 rollback-on-scope-exit acceptance in acceptance/db-hardening/db2-scopes; the explicit close method has no generated Norma proof case."
+"norma:db.Transaction.commit" = "Covered by acceptance/db-hardening/db2-scopes, whose private SQLite harness exercises the DB2 API on the runner and generated Rust; it is deliberately outside the generated Norma proof corpus."
+"norma:db.Transaction.prepare" = "Covered by acceptance/db-hardening/db2-scopes, whose private SQLite harness exercises the DB2 API on the runner and generated Rust; it is deliberately outside the generated Norma proof corpus."
+"norma:db.Transaction.rollback" = "Covered by acceptance/db-hardening/db2-scopes, whose private SQLite harness exercises the DB2 API on the runner and generated Rust; it is deliberately outside the generated Norma proof corpus."
+"norma:db.open" = "Covered by acceptance/db-hardening/db2-scopes, whose private SQLite harness exercises the DB2 API on the runner and generated Rust; it is deliberately outside the generated Norma proof corpus."
