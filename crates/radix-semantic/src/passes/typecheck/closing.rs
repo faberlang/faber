@@ -123,15 +123,7 @@ impl TypeChecker<'_> {
             self.invalid_operand_types(super::call::ISSUE_DIRECTIONAL_VIEW_METHOD_TYPE_ARGS, span);
             return Some(self.error_type);
         }
-        if !matches!(
-            self.target,
-            radix_target::Target::MirStepper
-                | radix_target::Target::HirRust
-                | radix_target::Target::HirFaber
-                | radix_target::Target::HirFhir
-                | radix_target::Target::MirFmir
-                | radix_target::Target::MirFmirBinary
-        ) {
+        if !self.target.supports_resource_identity() {
             self.typecheck_call_arg_exprs(args);
             self.invalid_operand_types("sermo_resource_target_unsupported", span);
             return Some(self.error_type);
