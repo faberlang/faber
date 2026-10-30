@@ -151,7 +151,7 @@ fn canonical_ranged_policy_prints_space_padded() {
 /// authored form (the witness is the bare policy word).
 #[test]
 fn authored_policy_range_prints_space_padded() {
-    let mut fx = Fixture::new();
+    let fx = Fixture::new();
     // `saturatus` keeps the LONG level (the parser marks only `exactus`
     // POLICY); the width child is the witness, the range is the one arg.
     let form = semantic_form(
@@ -266,7 +266,7 @@ fn canonical_list_length_range_prints_space_padded() {
 /// argument.
 #[test]
 fn authored_list_range_prints_space_padded() {
-    let mut fx = Fixture::new();
+    let fx = Fixture::new();
     let form = semantic_form(
         TypeFormLevel::LONG,
         fx.ranged_list,
