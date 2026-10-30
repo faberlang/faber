@@ -213,7 +213,7 @@ instans = "instans"
 objectum = "objectum"
 quidlibet = "quidlibet"
 lista = "lista"
-# Shipped bounded forms: lista<T, magnitudo N>, lista<T, magnitudo lo‥hi>, textus<magnitudo N>, ascii<magnitudo N>.
+# Shipped bounded forms: lista<T, magnitudo N>, lista<T, magnitudo lo ‥ hi>, textus<magnitudo N>, ascii<magnitudo N>.
 tabula = "tabula"
 # tabulae (ledger, an insertion-ordered map) is one letter from tabula (map) on purpose:
 # "two shades of the same thing" (Roman account books were tabulae). Not a typo;
@@ -1511,7 +1511,7 @@ help = "use _ for a monomorphic hole or a concrete union type"
 
 [diagnostics.SEM008.issues.lista_arity]
 message = "{lista} requires one type parameter"
-help = "use {lista}<T>, {lista}<T, {magnitudo} N> or {lista}<T, {magnitudo} lo‥hi>"
+help = "use {lista}<T>, {lista}<T, {magnitudo} N> or {lista}<T, {magnitudo} lo ‥ hi>"
 
 [diagnostics.SEM008.issues.tabula_arity]
 message = "tabula requires two type parameters"
@@ -1539,7 +1539,7 @@ help = "utere signo latitudinis nudo, ut u8 aut i64"
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "ambitus verbum modi condendi requirit; signum latitudinis nudum ambitum non accipit"
-help = "scribe verbum modi primum, ut saturatus<u32, 0‥8>, exactus<i32, -2‥3> aut modulus<u32, 0‥8>"
+help = "scribe verbum modi primum, ut saturatus<u32, 0 ‥ 8>, exactus<i32, -2 ‥ 3> aut modulus<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "finis ambitus numerus integer litteralis aut ∞ esse debet"
@@ -1547,7 +1547,7 @@ help = "scribe utrumque finem ut numerum integrum litteralem, ut 0‥8; finis no
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "modus condendi cum ambitu latitudinem et deinde unum ambitum accipit"
-help = "scribe modus<W, lo‥hi>, ut saturatus<u32, 0‥8>"
+help = "scribe modus<W, lo ‥ hi>, ut saturatus<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "ambitus nullum valorem tenet"
@@ -1571,11 +1571,11 @@ help = "in nucleo latitudine nuda utere et ambitum in hospite applica"
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "nucleum listam sine summo magnitudinis adhibere non potest ({site}); omnes sedes usque ad maximum evolvit"
-help = "da listae magnitudinem finitam constantem, ut {lista}<int, {magnitudo} 1…8>"
+help = "da listae magnitudinem finitam constantem, ut {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "finis ambitus longitudinis listae numerus integer non negativus litteralis aut ∞ esse debet"
-help = "scribe utrumque finem ut numerum integrum litteralem, ut {lista}<int, {magnitudo} 1‥8>; finis nominatus aut magnitudinis nondum paratur"
+help = "scribe utrumque finem ut numerum integrum litteralem, ut {lista}<int, {magnitudo} 1 ‥ 8>; finis nominatus aut magnitudinis nondum paratur"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "ambitus longitudinis listae nullam longitudinem tenet"
@@ -1587,11 +1587,11 @@ help = "longitudo numerus est: ambitum a 0 aut supra incipe"
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "ambitus longitudinis listae verbum modi condendi non accipit"
-help = "scribe ambitum in lista, ut {lista}<int, {magnitudo} 1…8>; semper trahit, et saturatus, exactus et modulus latitudinem numeri accipiunt"
+help = "scribe ambitum in lista, ut {lista}<int, {magnitudo} 1 … 8>; semper trahit, et saturatus, exactus et modulus latitudinem numeri accipiunt"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "numerus listae post `{magnitudo}` scribitur"
-help = "scribe `{lista}<int, {magnitudo} 4>` pro quattuor elementis ad summum, aut `{lista}<int, {magnitudo} 1…8>` pro ambitu; ambitus nudus valorem terminat, non numerum"
+help = "scribe `{lista}<int, {magnitudo} 4>` pro quattuor elementis ad summum, aut `{lista}<int, {magnitudo} 1 … 8>` pro ambitu; ambitus nudus valorem terminat, non numerum"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "capacitas post `{magnitudo}` scribitur"
@@ -4563,7 +4563,7 @@ help = "operandum ad minorem integrum typum coarcta ut regula intervalli exitum 
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "@ radix lane \"{lane}\" listam sine summo magnitudinis respuit: AD retrorsum omnes sedes usque ad maximum evolvit"
-help = "da listae magnitudinem finitam constantem, ut {lista}<int, {magnitudo} 1…8>, vel listam extra viam move"
+help = "da listae magnitudinem finitam constantem, ut {lista}<int, {magnitudo} 1 … 8>, vel listam extra viam move"
 
 [diagnostics.SEM059.issues.air_unbounded_integer]
 message = "@ radix lane \"{lane}\" integrum infinitum `inf` respuit: AIR integrum in acervo repraesentare non potest"

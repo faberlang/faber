@@ -625,7 +625,7 @@ main {
 }
 ```
 
-**Bounded-buffer family — shipped.** `list<T, size N>` (la `lista<T, magnitudo N>`), `string<size N>` and `ascii<size N>` are the capacity-bearing forms (`grammar/EBNF.md` Generic Collections lists the bounded list form as the shipped one). `list<T, size N>` is a capacity, at most N elements (`size 0…N`), not an exact length; a length range is `size lo‥hi` (half open) or `size lo…hi`, and a fresh literal takes its destination's capacity, so `let list<int, size 0…3> pair ← [1, 2]` is legal (`corpus/lista/ranged-short-literal.fab`, `corpus/genus/sized-list-field-literal.fab`). Probed: `mut list<f32, size 2> a ← [1.0, 2.0, 3.0]` is rejected (`SEM010 incompatible_tensor_index`), the type works in parameter position, and `append` on a bounded list is a failable call (`SEM011 failable_call_requires_handler` without a handler). The `string<_>` / `ascii<_>` capacity-hole forms are admitted but not fully shipped (EBNF row). Bounded `map` / `set` are not implied by the family.
+**Bounded-buffer family — shipped.** `list<T, size N>` (la `lista<T, magnitudo N>`), `string<size N>` and `ascii<size N>` are the capacity-bearing forms (`grammar/EBNF.md` Generic Collections lists the bounded list form as the shipped one). `list<T, size N>` is a capacity, at most N elements (`size 0 … N`), not an exact length; a length range is `size lo ‥ hi` (half open) or `size lo … hi`, and a fresh literal takes its destination's capacity, so `let list<int, size 0 … 3> pair ← [1, 2]` is legal (`corpus/lista/ranged-short-literal.fab`, `corpus/genus/sized-list-field-literal.fab`). Probed: `mut list<f32, size 2> a ← [1.0, 2.0, 3.0]` is rejected (`SEM010 incompatible_tensor_index`), the type works in parameter position, and `append` on a bounded list is a failable call (`SEM011 failable_call_requires_handler` without a handler). The `string<_>` / `ascii<_>` capacity-hole forms are admitted but not fully shipped (EBNF row). Bounded `map` / `set` are not implied by the family.
 
 **Hardcoded-width variant spellings in closed host-vocabulary enums are temporary.** A graphics library's `VertexFormat` (`Float32x4`, `Uint32`, …) mirrors WebGPU `GPUVertexFormat` (itself inherited from three.js); the spellings are accepted only because component width is a runtime value generics cannot parameterize — not because they are canonical. The intent is to convert such unions to proper generics once value-parameterized generics land; the library marks them with a TEMPORARY SHAPE note, so do not flag them today, and treat new ones that mirror a host vocabulary the same way.
 
@@ -1170,7 +1170,7 @@ the `≇` form is true).
 
 ## exact-list-equality-through-cast
 
-**List values reach strict exactness through a typed conversion — `X ≡ ([…] ↦ list<int>)` — rather than a loose untyped literal or numeric `≅`.**
+**List values reach strict exactness through a typed conversion — `X ≡ ([ … ] ↦ list<int>)` — rather than a loose untyped literal or numeric `≅`.**
 
 non-preferred · Evidence: `grammar/EBNF.md` `cast_expr` / `conversio_expr`; `crates/radix-semantic/src/passes/typecheck/ops.rs` (exact equality); `crates/radix-semantic/src/passes/typecheck/convert_test.rs` (typed list conversion). Verified: the loose and `≅` forms below are rejected, the cast form checks.
 

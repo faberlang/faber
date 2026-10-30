@@ -1258,7 +1258,7 @@ help = "使用单独的宽度标记，例如 u8 或 i64"
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "范围需要存储策略词；单独的宽度标记不能带范围"
-help = "先写策略词，例如 saturating<u32, 0‥8>、trapping<i32, -2‥3> 或 wrapping<u32, 0‥8>"
+help = "先写策略词，例如 saturating<u32, 0 ‥ 8>、trapping<i32, -2 ‥ 3> 或 wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "范围端点必须是整数字面量或 ∞"
@@ -1266,7 +1266,7 @@ help = "两个端点都写成整数字面量，例如 0‥8；命名端点或 si
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "带范围的存储策略接受一个宽度，然后是一个范围"
-help = "写成 policy<W, lo‥hi>，例如 saturating<u32, 0‥8>"
+help = "写成 policy<W, lo ‥ hi>，例如 saturating<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "该范围不包含任何值"
@@ -1290,11 +1290,11 @@ help = "在 kernel 内使用普通宽度，在主机端应用范围"
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "kernel 不能使用没有大小上限的列表 ({site})；kernel 会展开直到上限的每个槽位"
-help = "给列表一个有限的常量大小，例如 {lista}<int, {magnitudo} 1…8>"
+help = "给列表一个有限的常量大小，例如 {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "列表长度范围的端点必须是非负整数字面量或 ∞"
-help = "两个端点都写成整数字面量，例如 {lista}<int, {magnitudo} 1‥8>；命名端点或 size 端点尚未支持"
+help = "两个端点都写成整数字面量，例如 {lista}<int, {magnitudo} 1 ‥ 8>；命名端点或 size 端点尚未支持"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "该列表长度范围不包含任何长度"
@@ -1306,11 +1306,11 @@ help = "长度是计数：让范围从 0 或更大开始"
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "列表长度范围不接受存储策略词"
-help = "把范围写在列表上，例如 {lista}<int, {magnitudo} 1…8>；它总是陷阱，saturating、trapping 和 wrapping 只接受数字宽度"
+help = "把范围写在列表上，例如 {lista}<int, {magnitudo} 1 … 8>；它总是陷阱，saturating、trapping 和 wrapping 只接受数字宽度"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "列表的元素个数写在 `{magnitudo}` 之后"
-help = "写 `{lista}<int, {magnitudo} 4>` 表示最多 4 个元素，或 `{lista}<int, {magnitudo} 1…8>` 表示一个范围；裸范围限定的是值，不是个数"
+help = "写 `{lista}<int, {magnitudo} 4>` 表示最多 4 个元素，或 `{lista}<int, {magnitudo} 1 … 8>` 表示一个范围；裸范围限定的是值，不是个数"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "容量写在 `{magnitudo}` 之后"
@@ -3462,7 +3462,7 @@ help = "保持 v1 AIR subset 纯净：仅限 immutable locals、pure expressions
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "@ radix lane \"{lane}\" 拒绝没有大小上限的列表：反向 AD 会展开直到上限的每个槽位"
-help = "给列表一个有限的常量大小，例如 {lista}<int, {magnitudo} 1…8>，或把列表移出该 lane"
+help = "给列表一个有限的常量大小，例如 {lista}<int, {magnitudo} 1 … 8>，或把列表移出该 lane"
 
 [diagnostics.SEM059.issues.assignment_mutation]
 message = "@ radix lane \"{lane}\" 拒绝此函数体：assignment 是 mutation，不在 v1 AIR subset 之内"
