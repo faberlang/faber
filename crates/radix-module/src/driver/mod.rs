@@ -3502,7 +3502,7 @@ impl AnalyzedModule {
             radix_lanes,
             gpu_builtins,
             tensor_edge_policies,
-            semantic::passes::kernel_eligibility::KernelEligibilityReport::default(),
+            kernel_eligibility,
             #[cfg(feature = "mir-core")]
             graphics_source,
             diagnostics,

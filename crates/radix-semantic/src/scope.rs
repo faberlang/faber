@@ -2418,10 +2418,10 @@ impl Resolver {
         let mut mismatches = Vec::new();
         for (&namespace, interface) in &self.file_interfaces {
             for (&member, contract) in &interface.device_contracts {
-                if let InterfaceBodyChannel::Canonical(body) = &contract.body {
-                    if body.device_mode != expected {
-                        mismatches.push((namespace, member, body.device_mode));
-                    }
+                if let InterfaceBodyChannel::Canonical(body) = &contract.body
+                    && body.device_mode != expected
+                {
+                    mismatches.push((namespace, member, body.device_mode));
                 }
             }
         }
