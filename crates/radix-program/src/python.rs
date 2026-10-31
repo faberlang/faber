@@ -155,13 +155,16 @@ fn python_module_file_collisions(
 
 /// The name a unit's identity is refused by: the dotted spelling its
 /// importers use, or `__init__` for a source-root `mod.fab` unit.
+///
+/// Derived from the file the unit would write — the same spelling law that
+/// names it — so the refused name is always the module the collision is
+/// about: `main.py` refuses as `main`, the source root's `__init__.py` as
+/// `__init__`. Segments are identifier-sanitized file stems, so the
+/// directory-to-dot restore is lossless.
 fn python_module_display_name(segments: &[String]) -> String {
-    let spelling = radix_hir_python::python_module_spelling(segments);
-    if spelling.is_empty() {
-        "__init__".to_owned()
-    } else {
-        spelling
-    }
+    python_module_file(segments)
+        .strip_suffix(".py")
+        .map_or_else(String::new, |stem| stem.replace('/', "."))
 }
 
 /// The emitted file name of a unit's identity: the dotted module spelling
