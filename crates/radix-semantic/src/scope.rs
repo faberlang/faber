@@ -1123,13 +1123,12 @@ impl Resolver {
         types: &mut TypeTable,
         locale_pack: Option<&LocalePack>,
     ) -> Result<Vec<FileInterfaceSkippedExport>, FileInterfaceError> {
-        // Imported interfaces can carry compiler-owned frame nominals even
-        // when the consumer source never spells `channel`/`sermo` itself
-        // (for example, `db.Connection` exposes a private channel lease).
-        // Register the receiving resolver's builtin identities before any
-        // field/signature remap so BuiltinNominal snapshots resolve through
-        // the consumer DefIds rather than being skipped as unsupported.
-        crate::builtins::frame_types::register(self, types, interner);
+        // Imported interface snapshots can contain builtin frame nominals, but
+        // interface availability is not a source-level use. The analysis setup
+        // registers frame identities when the program uses frame syntax or
+        // imports `norma:db`; registering here would leak the unqualified
+        // status variants (notably `item`) into every consumer's scope and
+        // collide with ordinary user/import bindings.
         let mut imported_interfaces = FxHashMap::default();
         let mut skipped = Vec::new();
 
