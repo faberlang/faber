@@ -553,7 +553,7 @@ praepara_block ::= ('备置' | '异步备置' | '收尾' | '异步收尾') '全�
 # [271] fac_stmt
 fac_stmt ::= '执行' fac_modifier? block_stmt cape_clause? ('当' expression)?
 # [272] fac_modifier
-fac_modifier ::= '全部' | '设备' | '合格'
+fac_modifier ::= '全部' | '设备'
 # [273] IDENTIFIER
 IDENTIFIER ::=
 # [274] NUMBER
@@ -991,7 +991,6 @@ productions. It is not a second keyword authority.
 | Declarations | `类` | class |
 | Error | `抛错` | throw |
 | Error | `可抛` | throws marker |
-| Control | `合格` | device-eligibility modifier after `执行` (en `eligible`); contextual |
 | Params | `不变` | immutable modifier |
 | Declarations | `契约` | interface contract |
 | Genus | `实现` | implements |
@@ -3090,15 +3089,18 @@ comment.
 
 ## Testing
 
-`测试` modifiers include `预期失败` (en `expect_failure`): the case passes only
-when its body escapes through the error channel, and a case that completes
-cleanly fails (strict expected-failure). The other modifiers are `跳过`,
+`测试` modifiers include `预期失败` (en `expect_failure`): the case passes when
+its body produces a failure captured by the test runner, including a failed
+assertion or a runtime fault/trap; it fails if the body completes cleanly. A
+wall-clock timeout, step-budget exhaustion or blocked/capability outcome does
+not satisfy `预期失败`, because it does not establish that the body failed. With
+`重复 N`, every run must satisfy `预期失败`. The other modifiers are `跳过`,
 `预期`, `仅`, `仅于`, `标签`, `时限`, `计量`, `重复`, and
 `易碎`. `重复 N` runs the case N times and passes only if every run
-passes; it does not retry until a pass. `易碎 N` is rejected by `faber test`
-because flaky retries are not executed, so the case body does not run. The
-counts of `时限`, `重复` and `易碎` are non-negative integer literals;
-a float is `test_modifier_integer`.
+satisfies the case's expectations; it does not retry until a pass. `易碎 N`
+is rejected by `faber test` because flaky retries are not executed, so the case
+body does not run. The counts of `时限`, `重复` and `易碎` are
+non-negative integer literals; a float is `test_modifier_integer`.
 
 ---
 
@@ -3280,10 +3282,10 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `执行 { ... }` is the explicit `do` block and executes its body once.
 - `执行 { ... } 当 condition` is the post-test loop form; postfix `当` attaches only to `执行`, not arbitrary preceding blocks.
 - `捕获` is an attachment shared by several structured forms, not a semantic mode owned by `执行`. A plain `执行` is often used when an otherwise unattached block needs a local handler: `执行 { ... } 捕获 err { ... }`.
-- The modifier slot directly after `执行` holds at most one of `全部` (en `do all`), `设备` (en `do device`), or `合格` (en `do eligible`). Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `let int eligible ← 1` stays legal.
-- `执行 合格` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `执行` fault timing and restores surrounding permission on exit. In a trailing-`当` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `执行 合格` activates permission when executed.
-- `执行 全部 { ... }` runs its launches under deferred fault delivery: a kernel error reaches the block's `捕获` once, at the block's exit (or, with a `当` tail, at each back edge).
-- `执行 设备 { ... }` (en `do device`) is a checked device-resident region. It is defined as the surface of a private kernel-of-kernels function called once under `执行 全部` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies). Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `当` / `遍历 范围` loops are unchanged. Captures are classified by writes (a captured `传入` scalar or genus is device state). The block's own `捕获` stays outside it and receives faults and `⇥` errors once, at the block's exit; a `当` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `执行 设备` (`fac_machina_nested`), a `返回` / `中断` / `继续` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `线程` loop or `归约` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device (`nucleum_region_device_read_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `执行 全部`, so every device route is unchanged.
+- The modifier slot directly after `执行` holds `全部` (en `do all`) or `设备` (en `do device`), never both: a second modifier word is `PARSE020 fac_modifier_redundant`. Both words are contextual and claimed only in this slot, so `let int device ← 1` stays legal.
+- In runner/device execution, `执行 全部 { ... } 捕获 err { ... }` defers per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
+- With a `当` tail, delivery occurs per iteration. Because the `捕获` on `执行 全部 { ... } 捕获 ... 当 condition` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `当` loop can instead let the outer loop continue.
+- `执行 设备 { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `执行 全部` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `当` / `遍历 范围` loops are unchanged. Captures are classified by writes (a captured `传入` scalar or genus is device state). The block's own `捕获` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `当` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `执行 设备` (`fac_machina_nested`), a `返回` / `中断` / `继续` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `线程` loop or `归约` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device (`nucleum_region_device_read_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `执行 全部`, so every device route is unchanged.
 
 ---
 
