@@ -5451,15 +5451,29 @@ impl FunctionBuilder<'_> {
         continuation: MirBlockId,
     ) -> Option<()> {
         let (coordinate_def, coordinate_name) = iter.coordinates[level];
-        let numerus = MirType::semantic(
+        let coordinate_ty = if self.device_role == Some(MirDeviceRole::Kernel) && !self.air_coordinates {
+            // Kernel coordinates are declared i32 even when an individual
+            // body use is implicitly widened. Recovering the declaration
+            // from that use makes the counter depend on statement order.
+            let Some(coordinate) = self
+                .types
+                .find_sized_numeric(Primitive::Numerus, NumericWidth::I32)
+            else {
+                self.errors
+                    .push(MirError::missing_type(iter.span, "kernel coordinate carrier"));
+                return None;
+            };
+            coordinate
+        } else {
             coordinate_type(iter.body, coordinate_def)
                 .or_else(|| {
                     iter.coordinates
                         .iter()
                         .find_map(|(def, _)| coordinate_type(iter.body, *def))
                 })
-                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus)),
-        );
+                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+        };
+        let numerus = MirType::semantic(coordinate_ty);
         let coordinate = self.next_local_id();
         self.locals.push(MirLocalDecl {
             id: coordinate,
