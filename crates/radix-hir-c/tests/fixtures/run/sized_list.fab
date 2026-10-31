@@ -1,0 +1,39 @@
++++
+locale = "en"
++++
+# `list<i8>` … `list<u64>`: the element is the plain C width, every element
+# store is the range-checked sized store, a read widens, and the exact sum
+# keeps the width at the store only. A same-width `list<b8>` view is a fresh
+# list of the same cells.
+
+fn add(u8 a) → int {
+    return a + 100
+}
+
+main {
+    let list<u8> xs ← [200, 5]
+    mut list<i8> ys ← [-100, 3]
+    ys.append(50)
+    ys[1] ← 7
+    print xs
+    print ys
+    print xs.sum(), ys.sum()
+
+    let u8 kept ← xs.sum()
+    print kept
+
+    let list<u64> edge ← [18446744073709551615]
+    print edge
+
+    let list<b8> raw ← [1, 2]
+    let list<u8> plain ← raw ↦ list<u8>
+    let list<b8> back ← plain ↦ list<b8>
+    print plain, back
+    let list<u16> le ← raw ↦ list<u16> via Le
+    let list<u16> be ← raw ↦ list<u16> via Be
+    print le, be
+
+    print ys.sorted()
+    print 200 ∷ u8 ∈ xs, 4 ∷ i8 ∉ ys
+    print add(10), add(200)
+}

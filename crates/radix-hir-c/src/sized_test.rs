@@ -57,3 +57,91 @@ fn an_ascription_checks_against_its_type() {
         "{code}"
     );
 }
+
+#[test]
+fn a_list_of_sized_integers_uses_the_width_family() {
+    let code = emitted("main {\n    let list<u8> xs ← [1, 2]\n    print xs\n}");
+    assert!(
+        code.contains("faber_list_u8_of(faber_a, 2, (uint8_t[]){INT64_C(1), INT64_C(2)})"),
+        "{code}"
+    );
+    assert!(code.contains("faber_list_u8_show(faber_a, l_xs)"), "{code}");
+}
+
+/// The element store rule of a sized integer holds per element: the store is
+/// the range-checked `faber_store_<w>` at the element site, never a widened
+/// element or a silent truncation.
+#[test]
+fn an_element_store_into_a_sized_list_checks_the_range() {
+    let code = emitted(
+        "fn add(u8 a) → int {\n    return a + 100\n}\nmain {\n    let list<u8> xs ← [add(10), 5]\n    print xs\n}",
+    );
+    assert!(
+        code.contains("faber_store_u8(f_add(faber_a, INT64_C(10)), \"collection element\")"),
+        "{code}"
+    );
+}
+
+/// An exact element (no store node, because typecheck proved its range)
+/// narrows through the fit check, and a written element store traps with the
+/// runner's wording.
+#[test]
+fn an_exact_element_narrows_through_the_fit_check() {
+    let code = emitted(
+        "main {\n    let int n ← 150\n    let list<u8> fine ← [n + 50, 5]\n    print fine\n}",
+    );
+    // `n + 50` folds to the in-range 200, so the literal carries it; nothing
+    // widened the element past its width.
+    assert!(
+        code.contains("(uint8_t[]){INT64_C(200), INT64_C(5)}"),
+        "{code}"
+    );
+}
+
+#[test]
+fn an_indexed_write_into_a_sized_list_checks_the_range() {
+    let code = emitted(
+        "fn add(u8 a) → int {\n    return a + 100\n}\nmain {\n    mut list<u8> xs ← [1, 2]\n    xs[0] ← add(10)\n    print xs\n}",
+    );
+    assert!(
+        code.contains("faber_list_u8_set(l_xs, INT64_C(0), ((int64_t)faber_store_u8(f_add(faber_a, INT64_C(10)), \"assignment\"))"),
+        "{code}"
+    );
+}
+
+/// A sized list sums exactly, in the ether: the declared width applies only
+/// where the total is stored.
+#[test]
+fn a_sized_list_sums_exactly_and_the_width_applies_at_the_store() {
+    let code = emitted(
+        "main {\n    let list<trapping<u8>> xs ← [100, 100]\n    print xs.sum()\n    let trapping<u8> kept ← xs.sum()\n    print kept\n}",
+    );
+    assert!(
+        code.contains("faber_i128_text(faber_list_u8_sum(l_xs)"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_store_u8(faber_list_u8_sum(l_xs), \"declaration of `kept`\")"),
+        "{code}"
+    );
+}
+
+/// An optional element read still needs the element's optional form, which a
+/// sized integer does not have on this target yet; it refuses by name.
+#[test]
+fn an_optional_read_on_a_sized_list_stays_refused() {
+    let construct = crate::test_support::rejected(
+        "main {\n    let list<u8> xs ← [1, 2]\n    print xs.get(0)\n}",
+    );
+    assert_eq!(construct, "list element without an optional form");
+}
+
+/// The set contract stays a separate gap: a set of sized integers is refused
+/// by name, not quietly stored as its width family.
+#[test]
+fn a_set_of_sized_integers_stays_refused() {
+    let construct = crate::test_support::rejected(
+        "main {\n    let set<u8> xs ← [1, 2] ∷ set<u8>\n    print xs\n}",
+    );
+    assert_eq!(construct, "set of sized integers");
+}

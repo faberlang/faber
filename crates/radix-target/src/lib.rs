@@ -355,13 +355,29 @@ impl Target {
         matches!(self, Self::MirMetal)
     }
 
+    /// Whether this target is one of the Faber execution paths that consume
+    /// host-owned runtime values. Shared by the ranged-value and resource
+    /// capability checks so callers do not duplicate backend variant lists.
+    fn is_faber_execution_target(self) -> bool {
+        matches!(self, Self::HirFaber | Self::HirRust | Self::MirStepper)
+    }
+
+    /// Whether this target supports the channel resource identity operation.
+    /// Source generation and the runner need the same typed resource contract;
+    /// the intermediate FHIR/FMIR paths preserve it for later lowering.
+    #[must_use]
+    pub fn supports_resource_identity(self) -> bool {
+        self.is_faber_execution_target()
+            || matches!(self, Self::HirFhir | Self::MirFmir | Self::MirFmirBinary)
+    }
+
     /// Whether this target applies a ranged store policy
     /// (`saturating|trapping|wrapping<W, lo‥hi>`, need) at the store.
     /// Every other target would read the cell as its bare width and silently
     /// drop the range, so it is refused by name before an emitter runs.
     #[must_use]
     pub fn lowers_ranged_int(self) -> bool {
-        matches!(self, Self::HirFaber | Self::HirRust | Self::MirStepper)
+        self.is_faber_execution_target()
     }
 
     /// Whether this target applies a list length range (`list<T, size lo‥hi>`,
@@ -370,7 +386,7 @@ impl Target {
     /// range, so it is refused by name before an emitter runs.
     #[must_use]
     pub fn lowers_ranged_list(self) -> bool {
-        matches!(self, Self::HirFaber | Self::HirRust | Self::MirStepper)
+        self.is_faber_execution_target()
     }
 
     /// Feature that enables this target when it is feature-gated.

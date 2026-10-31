@@ -17,7 +17,9 @@
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::{DefId, HirCallArg, HirInterface, HirItemKind, HirModule};
 use radix_lexer::Span;
-use radix_types::{AppliedArg, ContractRef, FuncSig, Primitive, Type, TypeId};
+use radix_types::{
+    AppliedArg, ContractRef, FuncSig, ParamType, Primitive, SemanticParamMode, Type, TypeId,
+};
 
 use super::TypeChecker;
 use crate::radix_contract::{CLOSING_METHOD, RadixContractRole, contract_error};
@@ -101,6 +103,49 @@ impl TypeChecker<'_> {
         self.types.closing_contract == Some(required.contract)
             && required.args.is_empty()
             && self.sermo_shape(witness).is_some()
+    }
+
+    /// Authenticate a retained native resource lease by kind, without
+    /// exposing constructors for its native identifier.
+    pub(super) fn check_sermo_resource_id(
+        &mut self,
+        receiver_ty: TypeId,
+        method_name: &str,
+        explicit_type_args: &[TypeId],
+        args: &mut [HirCallArg],
+        span: Span,
+    ) -> Option<TypeId> {
+        if method_name != "resource_id" || self.sermo_shape(receiver_ty).is_none() {
+            return None;
+        }
+        if !explicit_type_args.is_empty() {
+            self.typecheck_call_arg_exprs(args);
+            self.invalid_operand_types(super::call::ISSUE_DIRECTIONAL_VIEW_METHOD_TYPE_ARGS, span);
+            return Some(self.error_type);
+        }
+        if !self.target.supports_resource_identity() {
+            self.typecheck_call_arg_exprs(args);
+            self.invalid_operand_types("sermo_resource_target_unsupported", span);
+            return Some(self.error_type);
+        }
+        let text = self.types.primitive(Primitive::Textus);
+        let ret = self.types.primitive(Primitive::Numerus);
+        let sig = FuncSig {
+            type_params: Vec::new(),
+            params: vec![ParamType {
+                ty: text,
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+            }],
+            ret,
+            err: Some(text),
+            is_async: false,
+            is_generator: false,
+        };
+        self.check_call_args(&sig, args, span);
+        self.reject_failable_call(&sig, span);
+        Some(ret)
     }
 
     /// `s.close()` on a conversation: `bivalens`, failing with `textus`.

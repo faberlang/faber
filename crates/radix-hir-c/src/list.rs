@@ -207,6 +207,11 @@ impl Emitter<'_> {
         let operand = self.expr(value)?;
         let operand = match elem {
             Elem::Int => self.fit(operand)?,
+            // A sized element keeps the sized store rule: the typechecker's
+            // element store (an `Element` site) already checked the range, and
+            // an exact value that arrives with no store node narrows through
+            // the fit check, never a truncation.
+            Elem::Sized(width) => self.settle(operand, Ty::Sized(width))?,
             // A modular word reduces modulo 2^W at the element store, exactly
             // as a scalar store does; a value that already carries the class
             // is left alone.
@@ -614,8 +619,25 @@ impl Emitter<'_> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("optional query on a list of genus"));
         }
-        let inner = Inner::from_ty(elem.ty())
-            .ok_or_else(|| unsupported("list element without an optional form"))?;
+        // Only the optional reads (an end, an indexed element, a removed
+        // end) need the element's optional form; a query that returns the
+        // element class itself (a membership, a transform, a sum) never
+        // forms one, so an element class without an optional (a sized
+        // integer) refuses only the reads.
+        let optional_read = matches!(
+            op,
+            MirCollectionOp::First
+                | MirCollectionOp::Last
+                | MirCollectionOp::RemoveFirst
+                | MirCollectionOp::RemoveLast
+        ) || (op == MirCollectionOp::Index
+            && entry.return_kind == IntrinsicReturnKind::OptionInner);
+        let inner = optional_read
+            .then(|| {
+                Inner::from_ty(elem.ty())
+                    .ok_or_else(|| unsupported("list element without an optional form"))
+            })
+            .transpose()?;
         // An element argument or an index argument, evaluated after the list.
         let mut operands = vec![list];
         match (op, args) {
@@ -658,8 +680,13 @@ impl Emitter<'_> {
             );
         let prelude = self.sequence(&mut operands)?;
         self.support.need(Helper::List(elem, ListOp::At));
-        self.need_class(Ty::Opt(inner));
-        let operand = self.list_query_read(elem, inner, op, entry, &operands)?;
+        if let Some(inner) = inner {
+            self.need_class(Ty::Opt(inner));
+        }
+        let operand = match inner {
+            Some(inner) => self.list_query_optional_read(elem, inner, op, &operands)?,
+            None => self.list_query_read(elem, op, &operands)?,
+        };
         let text = wrap(&prelude, &operand.text);
         let value = operand.value;
         let text = if value == Value::Truth && !prelude.is_empty() {
@@ -670,13 +697,12 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value).with_effect(effect))
     }
 
-    /// Emit optional end, indexed, removed, and extremum reads.
-    fn list_query_read(
+    /// Emit optional end, indexed, and removed reads.
+    fn list_query_optional_read(
         &mut self,
         elem: Elem,
         inner: Inner,
         op: MirCollectionOp,
-        entry: &radix_intrinsics::MethodIntrinsic,
         operands: &[Operand],
     ) -> Result<Operand, CodegenError> {
         let suffix = self.elem_suffix(elem)?;
@@ -695,7 +721,7 @@ impl Emitter<'_> {
                 );
                 self.optional_call(elem, inner, &slot, &call)?
             }
-            MirCollectionOp::Index if entry.return_kind == IntrinsicReturnKind::OptionInner => {
+            MirCollectionOp::Index => {
                 let slot = format!("faber_o{}", self.temps);
                 let call = format!("faber_list_{suffix}_get({}, {}, &{slot})", o(0), o(1));
                 self.optional_call(elem, inner, &slot, &call)?
@@ -710,6 +736,19 @@ impl Emitter<'_> {
                 let call = format!("faber_list_{suffix}_remove_last({}, &{slot})", o(0));
                 self.optional_call(elem, inner, &slot, &call)?
             }
+            _ => return Err(unsupported("optional read outside the optional reads")),
+        })
+    }
+
+    /// Emit extremum reads and the non-optional queries.
+    fn list_query_read(
+        &mut self,
+        elem: Elem,
+        op: MirCollectionOp,
+        operands: &[Operand],
+    ) -> Result<Operand, CodegenError> {
+        let o = |at: usize| operands[at].text.clone();
+        Ok(match op {
             MirCollectionOp::ArgMax | MirCollectionOp::ArgMin if elem == Elem::Int => {
                 let which = if op == MirCollectionOp::ArgMax {
                     "argmax"
@@ -812,6 +851,16 @@ impl Emitter<'_> {
                 self.support.need(Helper::Types);
                 self.support.need(Helper::Add);
                 Operand::new(format!("faber_list_i64_sum({})", o(0)), Value::Exact)
+            }
+            // A sized list sums exactly, in the ether: the width applies
+            // only where the total is stored, never per element.
+            MirCollectionOp::Sum if matches!(elem, Elem::Sized(_)) => {
+                self.support.need(Helper::Types);
+                self.support.need(Helper::Add);
+                Operand::new(
+                    format!("faber_list_{}_sum({})", self.elem_suffix(elem)?, o(0)),
+                    Value::Exact,
+                )
             }
             _ => return Err(unsupported("list method outside the subset")),
         })

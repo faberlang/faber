@@ -2479,6 +2479,10 @@ struct BreakableContext {
     /// decide if the after-block stays live when the body's straight-line
     /// fall-through is dead (e.g. a body whose only effect is `rumpe`).
     rumpe_used: bool,
+    /// `resource_scopes.len()` when this breakable was pushed: a `rumpe` or
+    /// `perge` through it leaves every lexical resource scope opened above
+    /// this depth, so those scopes' locals release on the exiting edge.
+    resource_depth: usize,
 }
 
 /// Active `reducta via summa` sequential fold: a valued `redde` inside the
@@ -2530,10 +2534,28 @@ struct HandlerContext {
     error_place: MirPlace,
     error_ty: MirType,
     error_block: MirBlockId,
+    /// Resource-bearing locals and temporaries declared inside the handled
+    /// body so far, in declaration order. The body's scope stays on the stack
+    /// when its error edge seals the block, so the normal scope-exit release
+    /// never runs on that edge; the catch block releases these records
+    /// (reverse declaration order) before it reads the error.
+    resource_locals: Vec<MirLocalId>,
+    resource_temps: Vec<MirTempId>,
     /// DFS push order of this capture boundary (shared counter with
     /// `TrapContext`), so mixed `fac { capta { … } }` nesting routes each
     /// alternate exit to the innermost boundary.
     depth: usize,
+}
+
+/// One lexical resource scope: the resource-bearing locals and temporaries
+/// declared inside one HIR block, released when the block exits normally.
+/// Error and return edges leave the scope on the stack: the active handler
+/// releases its own records on the catch edge, and a return drops the
+/// complete frame at run time.
+#[derive(Debug, Clone, Default)]
+struct ResourceScope {
+    temps: Vec<MirTempId>,
+    locals: Vec<MirLocalId>,
 }
 
 /// Active `capta { ... }` capture boundary (UT): failable calls and `iace`
@@ -2857,6 +2879,10 @@ pub struct FunctionBuilder<'a> {
     /// kernel's inline flow.
     filum_capture: Option<FilumCapture>,
     handlers: Vec<HandlerContext>,
+    /// Lexical resource scopes open in this body, innermost last. Blocks push
+    /// one scope; normal exits release it, error/return edges leave it for
+    /// the handler records or run-time frame teardown.
+    resource_scopes: Vec<ResourceScope>,
     /// Handled blocks open now that carry device markers; empty unless the
     /// unit declares a `⇥` kernel.
     device_blocks: Vec<DeviceBlockContext>,
@@ -2948,6 +2974,7 @@ impl<'a> FunctionBuilder<'a> {
             reduction_fold: None,
             filum_capture: None,
             handlers: Vec::new(),
+            resource_scopes: Vec::new(),
             device_blocks: Vec::new(),
             traps: Vec::new(),
             capture_depth: 0,
@@ -5414,7 +5441,255 @@ impl<'a> FunctionBuilder<'a> {
         )]
         let id = MirTempId(self.temps.len() as u32);
         self.temps.push(MirTemp { id, ty, span });
+        self.record_resource_temp(id, ty);
         id
+    }
+
+    /// Open the lexical resource scope of one HIR block.
+    fn begin_resource_scope(&mut self) {
+        self.resource_scopes.push(ResourceScope::default());
+    }
+
+    /// Current lexical resource-scope depth. Handler and loop-control edges
+    /// rebalance to the depth they captured on entry.
+    fn resource_scope_depth(&self) -> usize {
+        self.resource_scopes.len()
+    }
+
+    /// Record one just-lowered local when its type owns a native resource: the
+    /// innermost scope releases it on normal exit, and the innermost active
+    /// handler releases it on the error edge.
+    fn record_resource_local(&mut self, def_id: DefId) {
+        let Some(binding) = self.bindings.get(&def_id) else {
+            return;
+        };
+        if !self.mir_type_bears_resource(binding.ty) {
+            return;
+        }
+        let local = binding.local;
+        if let Some(scope) = self.resource_scopes.last_mut()
+            && !scope.locals.contains(&local)
+        {
+            scope.locals.push(local);
+        }
+        if let Some(handler) = self.handlers.last_mut()
+            && !handler.resource_locals.contains(&local)
+        {
+            handler.resource_locals.push(local);
+        }
+    }
+
+    /// Record one just-allocated temporary when its type owns a native
+    /// resource, so the region that created it releases the handle reference
+    /// the temp still holds on each of its exits.
+    fn record_resource_temp(&mut self, temp: MirTempId, ty: MirType) {
+        if !self.mir_type_bears_resource(ty) {
+            return;
+        }
+        if let Some(scope) = self.resource_scopes.last_mut()
+            && !scope.temps.contains(&temp)
+        {
+            scope.temps.push(temp);
+        }
+        if let Some(handler) = self.handlers.last_mut()
+            && !handler.resource_temps.contains(&temp)
+        {
+            handler.resource_temps.push(temp);
+        }
+    }
+
+    /// Release the innermost lexical resource scope on normal block exit:
+    /// temporaries first, then locals, each in reverse declaration order
+    /// (a prepared writer releases before its owning transaction, mirroring
+    /// the runner's frame teardown order).
+    fn release_resource_scope(&mut self, span: Span) {
+        let Some(scope) = self.resource_scopes.pop() else {
+            return;
+        };
+        self.emit_scope_release(&scope, span);
+    }
+
+    /// Release every lexical resource scope deeper than `depth` (an edge that
+    /// leaves all of them, such as a catch entry or a loop-control exit).
+    /// Innermost scope first, each scope as [`Self::release_resource_scope`].
+    fn release_inner_resource_scopes(&mut self, depth: usize, span: Span) {
+        while self.resource_scopes.len() > depth {
+            let Some(scope) = self.resource_scopes.pop() else {
+                break;
+            };
+            self.emit_scope_release(&scope, span);
+        }
+    }
+
+    /// Rebalance the scope stack to `depth` without emitting releases: the
+    /// handler's own records already cover these resources on the catch edge.
+    fn drop_inner_resource_scopes(&mut self, depth: usize) {
+        while self.resource_scopes.len() > depth {
+            self.resource_scopes.pop();
+        }
+    }
+
+    /// Emit `release_storage` for one scope's records, innermost declaration
+    /// first. A no-op on a sealed block (the edge's own records or run-time
+    /// frame teardown own that path).
+    fn emit_scope_release(&mut self, scope: &ResourceScope, span: Span) {
+        if !self.current_is_open() {
+            return;
+        }
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        for temp in scope.temps.iter().rev() {
+            self.runtime_call_to_place(
+                None,
+                MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                vec![MirOperand::Temp(*temp)],
+                vacuum,
+                span,
+            );
+        }
+        for local in scope.locals.iter().rev() {
+            self.runtime_call_to_place(
+                None,
+                MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                vec![MirOperand::Place(MirPlace::local(*local))],
+                vacuum,
+                span,
+            );
+        }
+    }
+
+    /// Release the resources a handled body declared, before the catch block
+    /// reads the error: the handler's records in reverse declaration order
+    /// (temporaries, then locals), then the scope stack rebalances to the
+    /// handler's entry depth without a second emission.
+    fn release_handler_resources(&mut self, handler: &HandlerContext, resource_depth: usize, span: Span) {
+        if self.current_is_open() {
+            let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+            for temp in handler.resource_temps.iter().rev() {
+                self.runtime_call_to_place(
+                    None,
+                    MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                    vec![MirOperand::Temp(*temp)],
+                    vacuum,
+                    span,
+                );
+            }
+            for local in handler.resource_locals.iter().rev() {
+                self.runtime_call_to_place(
+                    None,
+                    MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                    vec![MirOperand::Place(MirPlace::local(*local))],
+                    vacuum,
+                    span,
+                );
+            }
+        }
+        self.drop_inner_resource_scopes(resource_depth);
+    }
+
+    /// Whether a MIR storage type owns a native resource (a channel lease)
+    /// that lexical-scope cleanup must release.
+    fn mir_type_bears_resource(&self, ty: MirType) -> bool {
+        self.type_id_bears_resource(ty.semantic_id(), 0, &mut FxHashSet::default())
+    }
+
+    /// Recursive core of [`Self::mir_type_bears_resource`]: struct fields
+    /// (including imported interface structs), enum payloads, containers,
+    /// tuples, options, unions and applied generic arguments preserve the
+    /// cleanup classification. Type parameters fail open (their instantiation
+    /// is not statically known here), as do references, which borrow rather
+    /// than own. Fail open past the depth guard for pathological nesting.
+    ///
+    /// A recursive nominal revisits its own semantic node down its fields;
+    /// the visited set cuts those revisits because the first visit already
+    /// explored every field path through that node. Without the cut the
+    /// branching walk over a recursive carrier is exponential in the depth
+    /// guard, not merely deep (corpus/recursio/expressio-arbor hung here).
+    fn type_id_bears_resource(&self, ty: TypeId, depth: usize, visiting: &mut FxHashSet<TypeId>) -> bool {
+        if depth > 24 {
+            return false;
+        }
+        if !visiting.insert(ty) {
+            return false;
+        }
+        let bears = match self.normalized_type(ty) {
+            Type::Struct(def) => {
+                if Some(*def) == self.context.sermo_def
+                    || Some(*def) == self.context.meus_def
+                    || Some(*def) == self.context.tuus_def
+                {
+                    return true;
+                }
+                self.context
+                    .struct_field_types
+                    .get(def)
+                    .is_some_and(|fields| {
+                        fields
+                            .values()
+                            .any(|field| self.type_id_bears_resource(field.semantic_id(), depth + 1, visiting))
+                    })
+            }
+            Type::Enum(def) => self.context.enum_variants.get(def).is_some_and(|variants| {
+                variants.iter().any(|variant| {
+                    self.context
+                        .variant_field_tys
+                        .get(variant)
+                        .is_some_and(|fields| {
+                            fields
+                                .values()
+                                .any(|field| self.type_id_bears_resource(field.semantic_id(), depth + 1, visiting))
+                        })
+                })
+            }),
+            Type::Applied(base, args) => {
+                if let Type::Struct(def) = self.normalized_type(*base)
+                    && (Some(*def) == self.context.sermo_def
+                        || Some(*def) == self.context.meus_def
+                        || Some(*def) == self.context.tuus_def)
+                {
+                    return true;
+                }
+                // A generic carrier may store its argument (Holder<T>); the
+                // declaration-site param list is not available here, so the
+                // argument itself carries the classification. Releasing a
+                // carrier that ignored its argument is a run-time no-op.
+                args.iter().any(|arg| match arg {
+                    radix_types::AppliedArg::Type(arg) => self.type_id_bears_resource(*arg, depth + 1, visiting),
+                    radix_types::AppliedArg::Size(_) => false,
+                })
+            }
+            Type::Array(element)
+            | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. }
+            | Type::Queue(element)
+            | Type::BoundedQueue { element, .. }
+            | Type::Stack(element)
+            | Type::BoundedStack { element, .. }
+            | Type::Set(element)
+            | Type::Option(element)
+            | Type::Cursor(element)
+            | Type::Promissum(element)
+            | Type::Tensor(element, _)
+            | Type::Vector(element, _)
+            | Type::Matrix(element, _)
+            | Type::Sparsa(element, _) => self.type_id_bears_resource(*element, depth + 1, visiting),
+            Type::Map(key, value) | Type::Ledger(key, value) => {
+                self.type_id_bears_resource(*key, depth + 1, visiting)
+                    || self.type_id_bears_resource(*value, depth + 1, visiting)
+            }
+            Type::PromissumFailable(value, alternate) | Type::AsyncCursor(value, alternate) => {
+                self.type_id_bears_resource(*value, depth + 1, visiting)
+                    || self.type_id_bears_resource(*alternate, depth + 1, visiting)
+            }
+            Type::Tuple(members) | Type::Union(members) | Type::Intersection(members) => members
+                .iter()
+                .any(|member| self.type_id_bears_resource(*member, depth + 1, visiting)),
+            Type::Record(fields) => fields
+                .values()
+                .any(|field| self.type_id_bears_resource(*field, depth + 1, visiting)),
+            _ => false,
+        };
+        visiting.remove(&ty);
+        bears
     }
 
     pub fn fresh_block(&mut self, span: Span) -> MirBlockId {

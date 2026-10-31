@@ -28,6 +28,8 @@ impl HirVisitor for FunctionBuilder<'_> {
             return;
         }
 
+        self.begin_resource_scope();
+
         for stmt in &block.statements {
             if !self.current_is_open() {
                 break;
@@ -39,6 +41,16 @@ impl HirVisitor for FunctionBuilder<'_> {
             && self.current_is_open()
         {
             self.visit_expr(expr);
+        }
+        if self.current_is_open() {
+            self.release_resource_scope(block.span);
+        } else if !self.handlers.is_empty() || !self.traps.is_empty() {
+            // Preserve the body scope until its handler edge is lowered. The
+            // catch block releases these resources before it reads the error.
+        } else if !self.resource_scopes.is_empty() {
+            // A return/error path drops the complete frame; keep the stack
+            // balanced for the surrounding lexical builder.
+            self.resource_scopes.pop();
         }
     }
 
@@ -57,6 +69,7 @@ impl HirVisitor for FunctionBuilder<'_> {
         match &stmt.kind {
             HirStatementKind::Local(local) => {
                 self.lower_local(local, stmt.span);
+                self.record_resource_local(local.def_id);
             }
             HirStatementKind::Expr(expr) => self.visit_expr(expr),
             HirStatementKind::Redde(Some(expr)) => {
