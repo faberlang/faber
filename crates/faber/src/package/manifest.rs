@@ -380,6 +380,25 @@ pub fn manifest_package_build_target(input: &Path) -> Result<Option<Target>, Box
     manifest_build_target(manifest.build.target.as_deref(), &path).map(Some)
 }
 
+/// The `[build] target` a package manifest explicitly declares for an input
+/// path. `Ok(None)` when no manifest is discoverable or its `[build]` table
+/// names no target: unlike [`manifest_package_build_target`], the implicit
+/// portable default is not substituted, so callers can tell "declared" from
+/// "defaulted" (plain `faber check` compiles against a declared target only).
+///
+/// # Errors
+/// Fails when a discoverable manifest exists but cannot be read, or when it
+/// names an unsupported build target.
+pub fn manifest_declared_build_target(input: &Path) -> Result<Option<Target>, Box<Diagnostic>> {
+    let Some((manifest, path)) = input_manifest(input)? else {
+        return Ok(None);
+    };
+    match manifest.build.target.as_deref() {
+        None => Ok(None),
+        Some(_) => manifest_build_target(manifest.build.target.as_deref(), &path).map(Some),
+    }
+}
+
 /// Resolve the manifest `[check]` section for an input path.
 ///
 /// `None` when no package layout is discoverable, no manifest exists, or

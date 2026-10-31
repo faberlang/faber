@@ -80,7 +80,7 @@ fn fail(message: &str) -> ! {
 
 /// Terminate after a compile that produced no output; the diagnostics were
 /// already printed.
-fn fail_compilation(diagnostics: &[radix::module::Diagnostic]) -> ! {
+pub fn fail_compilation(diagnostics: &[radix::module::Diagnostic]) -> ! {
     eprintln!("compilation failed");
     crate::exit_status::exit_for_compile_failure(diagnostics);
 }
@@ -110,7 +110,7 @@ fn exit_runner_feature_unavailable() -> ! {
 }
 
 /// Report a diagnostic's message and terminate.
-fn fail_with_diagnostic(diag: &radix::module::Diagnostic) -> ! {
+pub fn fail_with_diagnostic(diag: &radix::module::Diagnostic) -> ! {
     let has_path_context = ["path", "base", "artifact"]
         .iter()
         .all(|name| diag.args.iter().any(|arg| arg.name == *name));
@@ -141,7 +141,7 @@ fn report_diagnostics_and_exit(
     crate::exit_status::exit_for_diagnostics(diagnostics);
 }
 
-fn report_diagnostics_and_exit_mode(
+pub fn report_diagnostics_and_exit_mode(
     diagnostics: &[radix::module::Diagnostic],
     locale_pack: Option<&radix::module::locale::LocalePack>,
     message: &str,
@@ -854,6 +854,16 @@ pub fn should_treat_as_package_from_args(input: &[String]) -> bool {
     should_treat_as_package(&path)
 }
 
+/// Command-layer hook for the `check --target T` refusal step.
+///
+/// The step runs the compilation a build or emit for the target would run,
+/// reports its diagnostics, and exits like a refused build — so it lives in
+/// the command layer (the binary), and the check driver calls it after
+/// analysis passes and before `ok`. A function pointer, in the seam style of
+/// `radix::program::emit::EmissionSeams`.
+pub type CheckTargetRefusalStep =
+    fn(Target, &radix::services::CheckCommand, &Path, Option<&radix::module::locale::LocalePack>);
+
 /// Execute the package-aware `faber check` command.
 ///
 /// The permissive mode intentionally downgrades only unresolved/import-driven
@@ -864,12 +874,25 @@ pub fn should_treat_as_package_from_args(input: &[String]) -> bool {
 /// `kernel_complexity_budget` the `--kernel-complexity-budget` one (the
 /// advisory kernel-entry budget). Each falls back independently to its
 /// manifest `[check]` key, then to the driver's baked-in default.
+///
+/// `check_target` is the `--target T` CLI override. When it names a target,
+/// the analysis config uses it (beating a declared `[build] target`, exactly
+/// as in `faber build`), and after analysis passes the target-refusal step
+/// runs the compilation a build or emit for T would run. Without the flag a
+/// manifest-declared `[build] target` is still refusal-checked, so plain
+/// check cannot pass a package its own manifest forbids; a defaulted target
+/// (no flag, no declaration) keeps plain check analysis-only. The refusal
+/// step itself arrives as `refusal_step`: the command layer owns printing and
+/// exiting, so it hands the hook in and the driver calls it after analysis
+/// passes and before `ok`.
 pub fn cmd_check_package(
     command: radix::services::CheckCommand,
     complexity_budget: Option<u32>,
     kernel_complexity_budget: Option<u32>,
     lower: bool,
     device: Option<DeviceAdviceRequest>,
+    check_target: Option<Target>,
+    refusal_step: Option<CheckTargetRefusalStep>,
 ) {
     if command.input.is_empty() || command.input[0] == "-" {
         eprintln!("error: package checking requires a path input");
@@ -883,12 +906,29 @@ pub fn cmd_check_package(
     // targets (e.g. fmir-text) do not trigger TARGETLANE001.
     // A manifest that cannot be read or names an unsupported target is fatal,
     // exactly as in `faber build`; a package with no manifest checks as
-    // `Target::HirRust`.
-    let check_target = match manifest_build_target_for_input(&input_path) {
-        Ok(Some(target)) => target,
-        Ok(None) => Target::HirRust,
+    // `Target::HirRust`. An explicit `--target` beats the manifest; a manifest
+    // read failure is fatal even when the CLI overrides, also as in `build`.
+    let manifest_target = match manifest_build_target_for_input(&input_path) {
+        Ok(target) => target,
         Err(diag) => fail_with_diagnostic(&diag),
     };
+    // The refusal step needs a target in play: the CLI flag, or a target the
+    // manifest actually declares (a defaulted implicit target never triggers
+    // compilation, so plain check on a declaration-less manifest stays
+    // analysis-only).
+    let refusal_target = match check_target {
+        Some(target) => Some(target),
+        None => match super::manifest_declared_build_target(&input_path) {
+            Ok(declared) => declared,
+            Err(diag) => fail_with_diagnostic(&diag),
+        },
+    };
+    if let Some(target) = refusal_target
+        && !super::target_gate::target_compiled_in(target)
+    {
+        super::target_gate::exit_target_not_in_this_build(target);
+    }
+    let check_target = check_target.or(manifest_target).unwrap_or(Target::HirRust);
 
     let (config, locale_pack) = match config_with_locale(
         check_target,
@@ -899,7 +939,9 @@ pub fn cmd_check_package(
         Ok((config, pack)) => {
             let config = config.with_warn_policy(radix::module::driver::WarnPolicy {
                 deny_all_warnings: command.deny_warnings,
-                deny_codes: command.deny_codes,
+                // Cloned: the target-refusal step rebuilds the same policy
+                // from `command` after analysis.
+                deny_codes: command.deny_codes.clone(),
             });
             // CC-U3/CC-U6 layering, one budget at a time: each CLI flag
             // beats its manifest `[check]` key, which beats the baked
@@ -1014,6 +1056,15 @@ pub fn cmd_check_package(
             command.diagnostic_mode,
             locale_pack.as_ref(),
         );
+    }
+
+    if fatal_errors == 0
+        && let (Some(target), Some(step)) = (refusal_target, refusal_step)
+    {
+        // The target-refusal step is command glue (it prints and exits), so
+        // the command layer owns it and hands it in as a seam, in the style
+        // of `EmissionSeams`.
+        step(target, &command, &input_path, locale_pack.as_ref());
     }
 
     if fatal_errors == 0 {
@@ -1507,7 +1558,7 @@ pub fn compile_clif_package_input(input: &Path) -> CompileResult {
 ///
 /// Returns the generated Metal Shading Language source.
 #[cfg(feature = "mir-metal")]
-pub(super) fn compile_package_metal_text(
+pub fn compile_package_metal_text(
     config: &radix::module::Config,
     input_path: &Path,
 ) -> Result<String, Vec<radix::module::Diagnostic>> {
@@ -1558,7 +1609,7 @@ pub(super) fn compile_package_metal_text(
     )?
 }
 
-fn compile_package_input(
+pub fn compile_package_input(
     input: &[String],
     force_package: bool,
     target: Target,
