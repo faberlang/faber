@@ -209,8 +209,29 @@ fn remove_previously_owned_python_files(
     emptied_dirs.sort_by(|a, b| b.components().cmp(a.components()));
     emptied_dirs.dedup();
     for dir in emptied_dirs {
-        if dir != output_dir {
-            let _ = fs::remove_dir(&dir);
+        if dir == output_dir {
+            continue;
+        }
+        // A directory that still holds files is simply kept.
+        match fs::remove_dir(&dir) {
+            Err(err)
+                if !matches!(
+                    err.kind(),
+                    std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::NotFound
+                ) =>
+            {
+                return Err(crate::package_diagnostic_error(format!(
+                    "failed to remove stale '{}': {err}",
+                    dir.display()
+                ))
+                .with_arg("issue", "package_python_emit_failed")
+                .with_arg("target", "python")
+                .with_arg(
+                    crate::exit_status::CLASS_ARG,
+                    crate::exit_status::CLASS_CANT_CREATE,
+                ));
+            }
+            _ => {}
         }
     }
     Ok(())
