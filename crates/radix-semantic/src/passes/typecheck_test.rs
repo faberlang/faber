@@ -1289,6 +1289,7 @@ fn duplico_import_contract() -> (
             }],
             ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
             err: None,
+            eligibility: None,
             is_async: false,
             is_generator: false,
             device: None,
