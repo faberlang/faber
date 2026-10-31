@@ -2,7 +2,9 @@
 //! slot, `saturatus<u32, 0‥8>`. Both ends are always written, `∞` / `-∞` mean
 //! "no bound on that side", and a one-sided range is refused by name.
 
-use crate::test_support::{assert_parse_error_issue, parse_ok};
+use crate::test_support::{assert_parse_error_issue, parse_ok, parse_ok_la};
+use crate::{ParseResult, parse};
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{GenericArgExpr, RangeBoundExpr, RangeKind, StmtKind, TypeExprKind};
 
 fn range_of(source: &str) -> (RangeBoundExpr, RangeBoundExpr, RangeKind) {
@@ -165,4 +167,211 @@ fn a_bare_range_on_a_list_is_not_sized() {
 fn size_before_a_single_count_is_a_lift_not_a_range() {
     let args = list_args("sit lista<numerus, magnitudo 4> xs ← [1]\n");
     assert!(matches!(args[1], GenericArgExpr::Size(_)), "{:?}", args[1]);
+}
+
+/// English surface pack for the spacing tests: the en words these sources
+/// use, mapped to their Latin registry identities.
+struct EnRangePack;
+
+impl KeywordPack for EnRangePack {
+    fn pack_id(&self) -> &'static str {
+        "en-range-test"
+    }
+
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        match text {
+            "let" => Some("sit"),
+            "size" => Some("magnitudo"),
+            _ => None,
+        }
+    }
+
+    fn type_latin_key(&self, text: &str) -> Option<&str> {
+        match text {
+            "int" => Some("numerus"),
+            "list" => Some("lista"),
+            "trapping" => Some("exactus"),
+            "saturating" => Some("saturatus"),
+            _ => None,
+        }
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
+fn parse_en(source: &str) -> ParseResult {
+    parse(lex_with_locale_pack(source, &EnRangePack))
+}
+
+/// The range slot of a one-binding program, by kind.
+fn policy_range(result: ParseResult, context: &str) -> (RangeBoundExpr, RangeBoundExpr, RangeKind) {
+    let program = result
+        .program
+        .as_ref()
+        .unwrap_or_else(|| panic!("program parses: {context}"));
+    let StmtKind::Var(decl) = &program.statements[0].kind else {
+        panic!("expected a binding: {context}");
+    };
+    let ty = decl.ty.as_ref().expect("annotation");
+    let TypeExprKind::Named(_, args) = &ty.kind else {
+        panic!("expected a named type: {context}");
+    };
+    let GenericArgExpr::Range(range) = args
+        .iter()
+        .find(|arg| matches!(arg, GenericArgExpr::Range(_)))
+        .unwrap_or_else(|| panic!("expected a range slot: {context}"))
+    else {
+        unreachable!("filtered above");
+    };
+    (range.lo.clone(), range.hi.clone(), range.kind)
+}
+
+/// Need: the formatter prints every range glyph space-padded in type
+/// positions (operator ruling 2026-10-30), and the grammar's range_argument
+/// is a token sequence — so the spaced form already parses beside the tight
+/// one, in every locale. Both spellings must yield the same range.
+#[test]
+fn spaced_and_tight_policy_ranges_parse_the_same_in_la() {
+    for (source, lo_want, hi_want, kind_want) in [
+        (
+            "sit exactus<i32, -2‥3> x ← 1\n",
+            -2,
+            3,
+            RangeKind::Exclusive,
+        ),
+        (
+            "sit exactus<i32, -2 ‥ 3> x ← 1\n",
+            -2,
+            3,
+            RangeKind::Exclusive,
+        ),
+        (
+            "sit saturatus<u8, 0…255> x ← 1\n",
+            0,
+            255,
+            RangeKind::Inclusive,
+        ),
+        (
+            "sit saturatus<u8, 0 … 255> x ← 1\n",
+            0,
+            255,
+            RangeKind::Inclusive,
+        ),
+    ] {
+        let (lo, hi, kind) = policy_range(parse_ok_la(source), source);
+        assert_eq!(literal(&lo), lo_want, "{source}");
+        assert_eq!(literal(&hi), hi_want, "{source}");
+        assert!(
+            matches!(
+                (kind, kind_want),
+                (RangeKind::Exclusive, RangeKind::Exclusive)
+                    | (RangeKind::Inclusive, RangeKind::Inclusive)
+            ),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn spaced_and_tight_policy_ranges_parse_the_same_in_en() {
+    for (source, lo_want, hi_want, kind_want) in [
+        (
+            "let trapping<i32, -2‥3> x ← 1\n",
+            -2,
+            3,
+            RangeKind::Exclusive,
+        ),
+        (
+            "let trapping<i32, -2 ‥ 3> x ← 1\n",
+            -2,
+            3,
+            RangeKind::Exclusive,
+        ),
+        (
+            "let saturating<u8, 0…255> x ← 1\n",
+            0,
+            255,
+            RangeKind::Inclusive,
+        ),
+        (
+            "let saturating<u8, 0 … 255> x ← 1\n",
+            0,
+            255,
+            RangeKind::Inclusive,
+        ),
+    ] {
+        let (lo, hi, kind) = policy_range(parse_en(source), source);
+        assert_eq!(literal(&lo), lo_want, "{source}");
+        assert_eq!(literal(&hi), hi_want, "{source}");
+        assert!(
+            matches!(
+                (kind, kind_want),
+                (RangeKind::Exclusive, RangeKind::Exclusive)
+                    | (RangeKind::Inclusive, RangeKind::Inclusive)
+            ),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn spaced_and_tight_list_size_ranges_parse_the_same_in_la() {
+    for (source, kind_want) in [
+        (
+            "sit lista<numerus, magnitudo 1…8> xs ← [1]\n",
+            RangeKind::Inclusive,
+        ),
+        (
+            "sit lista<numerus, magnitudo 1 … 8> xs ← [1]\n",
+            RangeKind::Inclusive,
+        ),
+        (
+            "sit lista<numerus, magnitudo 1‥8> xs ← [1]\n",
+            RangeKind::Exclusive,
+        ),
+        (
+            "sit lista<numerus, magnitudo 1 ‥ 8> xs ← [1]\n",
+            RangeKind::Exclusive,
+        ),
+    ] {
+        let (lo, hi, kind) = policy_range(parse_ok_la(source), source);
+        assert_eq!(literal(&lo), 1, "{source}");
+        assert_eq!(literal(&hi), 8, "{source}");
+        assert!(
+            matches!(
+                (kind, kind_want),
+                (RangeKind::Exclusive, RangeKind::Exclusive)
+                    | (RangeKind::Inclusive, RangeKind::Inclusive)
+            ),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn spaced_and_tight_list_size_ranges_parse_the_same_in_en() {
+    for (source, kind_want) in [
+        ("let list<int, size 1…8> xs ← [1]\n", RangeKind::Inclusive),
+        ("let list<int, size 1 … 8> xs ← [1]\n", RangeKind::Inclusive),
+        ("let list<int, size 1‥8> xs ← [1]\n", RangeKind::Exclusive),
+        ("let list<int, size 1 ‥ 8> xs ← [1]\n", RangeKind::Exclusive),
+    ] {
+        let (lo, hi, kind) = policy_range(parse_en(source), source);
+        assert_eq!(literal(&lo), 1, "{source}");
+        assert_eq!(literal(&hi), 8, "{source}");
+        assert!(
+            matches!(
+                (kind, kind_want),
+                (RangeKind::Exclusive, RangeKind::Exclusive)
+                    | (RangeKind::Inclusive, RangeKind::Inclusive)
+            ),
+            "{source}"
+        );
+    }
 }

@@ -140,6 +140,39 @@ fn convert_implet_orderable_revalidates_in_latin() {
 }
 
 #[test]
+fn convert_canonicalizes_type_range_spacing_in_latin() {
+    let root = tempfile::tempdir().expect("create tight-range source");
+    let source = root.path().join("ranges.fab");
+    fs::write(
+        &source,
+        r#"+++
+locale = "en"
++++
+main {
+    let trapping<i32, -2‥3> signed ← 2
+    let list<int, size 1…8> values ← [1, 2]
+}
+"#,
+    )
+    .expect("write source");
+    let converted = run_faber_convert_stdout_with_args(&[
+        "convert",
+        "--to",
+        "la",
+        "--stdout",
+        source.to_str().expect("utf8 source path"),
+    ]);
+    assert!(
+        converted.contains("exactus<i32, -2 ‥ 3>"),
+        "converted policy range must pad its glyph:\n{converted}"
+    );
+    assert!(
+        converted.contains("lista<numerus, magnitudo 1 … 8>"),
+        "converted list range must pad its glyph:\n{converted}"
+    );
+}
+
+#[test]
 fn convert_intervallum_print_revalidates_stepped_value_in_latin() {
     let converted = convert_corpus_fixture_to_latin("intervallum/print.fab");
     assert!(converted.contains("intervallum<numerus, 3> stepped"));

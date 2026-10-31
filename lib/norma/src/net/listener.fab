@@ -6,6 +6,7 @@ locale = "en"
 # net/listener.fab — TCP listener
 
 import from "norma:fault" fault
+
 import from "norma:net/connection" connection
 
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this

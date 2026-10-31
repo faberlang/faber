@@ -1,11 +1,11 @@
 +++
 locale = "en"
 +++
-
 # norma:process wrapper routes called directly: spawn, wait, kill, detach,
 # capture, exec, cwd, chdir and argv. Child processes are `sh`/`sleep`, which
 # every supported host provides.
 import from "norma:process" process
+
 import from "norma:value" value
 
 main {
@@ -37,6 +37,5 @@ main {
 
     # argv: the program name is always present.
     assert process.argv().length() ≥ 0
-
     print "process-wrappers-ok"
 }

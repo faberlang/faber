@@ -1869,32 +1869,34 @@ errors, and only when a non-finite value is stored or converted into it.
 integer width. The trapping float cell is not available on device targets.
 
 **Ranged store policies.** A store policy takes a range as a
-second argument after the width: `saturatus<u32, 0‥8>` (en
-`saturating<u32, 0‥8>`) stores into `u32` and clamps into `[0, 8)`;
-`exactus<i32, -2‥3>` (en `trapping<i32, -2‥3>`) traps outside `[-2, 3)`;
-`โมดูลัส<u32, 0‥8>` (en `wrapping<u32, 0‥8>`) reduces modulo the range's
-length, offset by its low end, so `10` stored in `wrapping<u32, 0‥8>` is `2`.
+second argument after the width: `saturatus<u32, 0 ‥ 8>` (en
+`saturating<u32, 0 ‥ 8>`) stores into `u32` and clamps into `[0, 8)`;
+`exactus<i32, -2 ‥ 3>` (en `trapping<i32, -2 ‥ 3>`) traps outside `[-2, 3)`;
+`โมดูลัส<u32, 0 ‥ 8>` (en `wrapping<u32, 0 ‥ 8>`) reduces modulo the range's
+length, offset by its low end, so `10` stored in `wrapping<u32, 0 ‥ 8>` is `2`.
 The range is its own type-argument slot (`range_argument`), told apart from a
-type or a `size` argument by the range glyph after its first bound.
+type or a `size` argument by the range glyph after its first bound. Canonical
+formatting pads `‥` and `…` with spaces on both sides in type positions; the
+parser continues to accept the earlier tight spelling.
 
 - **The width stays explicit.** The representation, the ABI and the kernel index
   envelope are the width's; the range refines inside it and must fit it. Both
-  ends are always written (`0…` alone is `PARSE040 range_bound_required`).
-  `‥` is half-open (`0‥8` holds `0` through `7`) and `…` is inclusive (`0…7`).
-  `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞‥8>`); `∞` stays
+  ends are always written (`0 …` alone is `PARSE040 range_bound_required`).
+  `‥` is half-open (`0 ‥ 8` holds `0` through `7`) and `…` is inclusive (`0 … 7`).
+  `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞ ‥ 8>`); `∞` stays
   illegal as an integer value. Unsigned widths need a low end of at least 0;
-  signed widths take negative ends (`-2‥3`). A range the width cannot hold, an
+  signed widths take negative ends (`-2 ‥ 3`). A range the width cannot hold, an
   empty range, a named or `size` end (not built: `ranged_policy_bound_not_constant`)
   and a float, decimal or `inf` width are named `SEM008` refusals.
-- **The policy word is mandatory.** `u8<0‥8>` is
+- **The policy word is mandatory.** `u8<0 ‥ 8>` is
   `SEM008 ranged_policy_word_required`; the edge behaviour is always visible.
 - **Each existing form is sugar for one explicit form.** `saturating<u8>` is
-  `saturating<u8, 0…255>`, a bare `u8` is `trapping<u8, 0…255>` and `inf` is
-  `trapping<inf, -∞…∞>`. A range that is the whole width is the plain form:
+  `saturating<u8, 0 … 255>`, a bare `u8` is `trapping<u8, 0 … 255>` and `inf` is
+  `trapping<inf, -∞ … ∞>`. A range that is the whole width is the plain form:
   the two spellings are one type, and no existing program changes.
 - **Arithmetic stays unbounded; the store applies the range.** A value read from
   a ranged cell computes as its width, so `cx + 1` is exact and
-  `saturating<u32, 0‥8>` mixes with any other `saturating<u32, ..>` value in
+  `saturating<u32, 0 ‥ 8>` mixes with any other `saturating<u32, ..>` value in
   arithmetic. Only a store into a ranged cell (declaration, assignment, argument,
   return, field, element, `↑` `↓`) applies the policy once; storing a value of
   another range is a store. A constant stored with `←` follows the policy, and a
@@ -1914,14 +1916,14 @@ type or a `size` argument by the range glyph after its first bound.
 
 **List size ranges.** After the `ขนาด` marker (en
 `size`) the same range slot is the second argument of `lista`:
-`lista<numerus, ขนาด 4‥8>` (en `list<int, size 4‥8>`) holds four to seven
-elements and `lista<numerus, ขนาด 1…∞>` is never empty. The marker says the
-range bounds a count: a bare range bounds a value (`exactus<u8, 0…255>`), and
-`lista<T, 4>` or `lista<T, 4‥8>` is retired by name
+`lista<numerus, ขนาด 4 ‥ 8>` (en `list<int, size 4 ‥ 8>`) holds four to seven
+elements and `lista<numerus, ขนาด 1 … ∞>` is never empty. The marker says the
+range bounds a count: a bare range bounds a value (`exactus<u8, 0 … 255>`), and
+`lista<T, 4>` or `lista<T, 4 ‥ 8>` is retired by name
 (`SEM008 list_count_needs_size`). A list range is
 trapping only and takes no policy word: `saturatus<lista<T>, …>` and the other
 policy words around a list are `SEM008 ranged_list_policy_word`. `lista<T>` is
-`ขนาด 0…∞` and `lista<T, ขนาด N>` is `ขนาด 0…N`, one type each. A push past the maximum and a
+`ขนาด 0 … ∞` and `lista<T, ขนาด N>` is `ขนาด 0 … N`, one type each. A push past the maximum and a
 removal below the minimum report on `⇥`, a `↦` into a range checks the length
 and takes `⊥`, and `primus` / `ultimus` of a range with a floor of one return
 `T`. Both ends are integer literals or `∞` (`ranged_list_bound_not_constant`),
@@ -2133,7 +2135,7 @@ author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
   (`air_unbounded_integer`).
 - **Collections and loops.** `lista<inf>`, `tabula<inf, V>`, `copia<inf>`,
   tuples, `inf ∪ nihil`, genus fields, variant payloads and generic
-  instantiation at `inf` are ordinary. In `วน ช่วง a‥b` the binder takes the
+  instantiation at `inf` are ordinary. In `วน ช่วง a ‥ b` the binder takes the
   join of the bounds (an `inf` bound gives an `inf` binder).
 - **Display.** `print`, a `§` hole in a template and a composite print show the
   decimal digits with a leading `-` for a negative, with no grouping or suffix;
@@ -2284,23 +2286,23 @@ prefer sugar. Choose per module or file.
 - `ขณะ` = while
 - `วน ออก...กำหนด`/`วน ออก...แปร` = for-of (values)
 - `วน จาก...กำหนด`/`วน จาก...แปร` = for-in (keys)
-- `วน ช่วง range กำหนด/แปร i` = range iteration (e.g. `วน ช่วง 0‥10 ต่อ 2 กำหนด i { บันทึก i }`; `ต่อ` belongs to the range expression)
+- `วน ช่วง range กำหนด/แปร i` = range iteration (e.g. `วน ช่วง 0 ‥ 10 ต่อ 2 กำหนด i { บันทึก i }`; `ต่อ` belongs to the range expression)
 - In an `วน ... เส้นใย` lane body, `คืน เส้นใย` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `คืน` stays forbidden there; `คืน เส้นใย` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `ไปต่อ` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `ต่อ`).** The bounds alone pick the
-direction of a range: `a‥b` and `a…b` count up when `a <= b` and count down
+direction of a range: `a ‥ b` and `a … b` count up when `a <= b` and count down
 when `a > b`. The optional `ต่อ` step is a *positive stride* applied in
-whatever direction the range moves, so `10‥0 ต่อ 2` yields `10 8 6 4 2`, `0‥10
-ต่อ 2` yields `0 2 4 6 8`, and `10…0 ต่อ 5` yields `10 5 0`. A step is never
+whatever direction the range moves, so `10 ‥ 0 ต่อ 2` yields `10 8 6 4 2`, `0 ‥ 10
+ต่อ 2` yields `0 2 4 6 8`, and `10 … 0 ต่อ 5` yields `10 5 0`. A step is never
 signed: a zero or negative step is an error, a compile error
 (`range_step_not_positive`) when the step is a literal and a run-time trap
-otherwise. Equal bounds walk the ascending way (`5‥5` is empty, `5…5` is the
+otherwise. Equal bounds walk the ascending way (`5 ‥ 5` is empty, `5 … 5` is the
 single value `5`). The step never changes which endpoint a range includes:
 `…` includes its end only when the progression reaches it.
 
 A range value carries its step in its type: `range<T>` has step 1, and
 `range<T, S>` carries the compile-time constant `S > 0`, as in
-`let range<int, 2> evens ← 0…10 step 2`. A step in a value position must be a
+`let range<int, 2> evens ← 0 … 10 step 2`. A step in a value position must be a
 positive integer literal; a run-time step remains inline in `for range` and
 bracket windows and is rejected elsewhere (`intervallum_value_step_unsupported`).
 A stepped range takes integer bounds only; an `instans` bound takes no step
@@ -2310,7 +2312,7 @@ across different steps, but these are named rejections, never silent drops of
 the step.
 
 A range binder declared `แปร` is a fresh per-iteration copy of the walk's
-counter. A write to it inside the body (`วน ช่วง 0‥6 แปร i { i ← i + 1 }`)
+counter. A write to it inside the body (`วน ช่วง 0 ‥ 6 แปร i { i ← i + 1 }`)
 changes only the body's copy and never steers the loop, so the example visits
 `0 1 2 3 4 5`. In an `วน ช่วง` product each binder is refreshed once per
 iteration of its own axis.
@@ -2419,7 +2421,7 @@ patterns (`กรณี u32` over a `numerus`) and length-shaped patterns (`ก�
 lista<numerus, ขนาด 4>` over a `lista<numerus>`; bounded `textus` and `ascii`; tensor figures). Ask an integer's width or range with an `เป็น` test,
 and ask a length with `.longitudo()` in a `ถ้า`.
 
-There are no range patterns (`กรณี 1‥5`). Test the range with `ถ้า` inside the
+There are no range patterns (`กรณี 1 ‥ 5`). Test the range with `ถ้า` inside the
 arm.
 
 A NaN pattern is rejected. NaN never equals itself, so it could never match;
@@ -2624,7 +2626,7 @@ The `↦` glyph (U+21A6, "rightwards arrow from bar") is the runtime value conve
 - `n ↦ ascii<ขนาด N> ผ่านทาง Hex|Bin|Oct` — shipped; fixed-width lowercase digits, zero-padded to `N`, with overflow and negative sources rejected.
 - `n ↦ ascii<_> ผ่านทาง Hex|Bin|Oct` — shipped for const-foldable numerus sources; the hole is solved to the source digit count. Runtime sources leave the hole unsolved and require explicit `N`.
 
-**The `ผ่านทาง` clause (D11.9).** A convert hint is a clause on the conversion, not a type argument: `"ff" ↦ i32 ผ่านทาง Hex`, `65 ↦ littera ผ่านทาง Code`, `lista<b8>[0‥2] ↦ u16 ผ่านทาง Le ↦ b16 ↦ f16 ↦ f32`. The grammar is `conversio_expr := '↦' type_annotation via_clause? inline_default?` and `via_clause := 'ผ่านทาง' IDENTIFIER`.
+**The `ผ่านทาง` clause (D11.9).** A convert hint is a clause on the conversion, not a type argument: `"ff" ↦ i32 ผ่านทาง Hex`, `65 ↦ littera ผ่านทาง Code`, `lista<b8>[0 ‥ 2] ↦ u16 ผ่านทาง Le ↦ b16 ↦ f16 ↦ f32`. The grammar is `conversio_expr := '↦' type_annotation via_clause? inline_default?` and `via_clause := 'ผ่านทาง' IDENTIFIER`.
 
 - `ผ่านทาง` is contextual: it is claimed only on the conversion's own line, immediately after the target type. Everywhere else it is an ordinary identifier (radix corpora contain 186 real uses of `ผ่านทาง` as an identifier: gradus 129, examples 29, inferentia 26, norma 2).
 - The hint (`Hex`, `Bin`, `Oct`, `Be`, `Le`, `Code`) is a compile-time identifier that selects the conversion row. It is not part of the target type and it is not a keyword. The set is exactly those six (there is no `Radix` hint; `Bits` retired, see below). Hint spellings are the same short English identifiers in every locale; the word `ผ่านทาง` itself is per-locale (`ผ่านทาง` in en and la).
@@ -2636,18 +2638,18 @@ The `↦` glyph (U+21A6, "rightwards arrow from bar") is the runtime value conve
 The hint selects the conversion row. `Hex` / `Bin` / `Oct` / `Be` / `Le` / `Code` are convert hints in the `ผ่านทาง` clause, not keywords and not new `baseType` productions. For ascii output, `Hex` / `Bin` / `Oct` select the lowercase fixed-width digit pack; the hint is not part of type identity. Target support is not a grammar production (see Target Support).
 
 - `"ff" ↦ i32 ผ่านทาง Hex` — shipped; text parse at radix 16 (`Bin` = 2, `Oct` = 8). Hex/Bin/Oct text parse is unchanged by endian hints.
-- `lista<b8>[lo‥hi] ↦ W ผ่านทาง Be` / `… ↦ W ผ่านทาง Le` — endian unpack of an exact-width window (`W` is `i16` / `i32` / `i64` / `u16` / `u32` / `u64`; window length 2 / 4 / 8). Shipped on rust, the MIR runner, Go, and TypeScript. TypeScript `i64`/`u64` stay fail-closed (JS number is not exact). A `lista<b8>` itself has no endian; `lista<b8> ↦ u32` without `ผ่านทาง Be` / `ผ่านทาง Le` stays rejected. A short window fails (no pad).
-- `lista<b8>[lo‥hi] ↦ f32 ผ่านทาง Be|Le` / `… ↦ f64 ผ่านทาง Be|Le` — shipped alongside the integer rows (float endian unpack of an exact-width window, 4 / 8 bytes; same fail rules: exact window required, a short window fails, `ผ่านทาง Be` / `ผ่านทาง Le` mandatory).
+- `lista<b8>[lo ‥ hi] ↦ W ผ่านทาง Be` / `… ↦ W ผ่านทาง Le` — endian unpack of an exact-width window (`W` is `i16` / `i32` / `i64` / `u16` / `u32` / `u64`; window length 2 / 4 / 8). Shipped on rust, the MIR runner, Go, and TypeScript. TypeScript `i64`/`u64` stay fail-closed (JS number is not exact). A `lista<b8>` itself has no endian; `lista<b8> ↦ u32` without `ผ่านทาง Be` / `ผ่านทาง Le` stays rejected. A short window fails (no pad).
+- `lista<b8>[lo ‥ hi] ↦ f32 ผ่านทาง Be|Le` / `… ↦ f64 ผ่านทาง Be|Le` — shipped alongside the integer rows (float endian unpack of an exact-width window, 4 / 8 bytes; same fail rules: exact window required, a short window fails, `ผ่านทาง Be` / `ผ่านทาง Le` mandatory).
 - `lista<b8> ↦ tensor<E, [d1, …, dk]> ผ่านทาง Le` / `… ผ่านทาง Be` — bulk faithful reinterpretation of a byte string as a typed tensor (shipped on the checker and the MIR runner). The source is `lista<b8>` or the bounded `lista<b8, ขนาด N>`; each target extent is a literal or a run-time size read from an in-scope binding (`size n`, la `ขนาด n`); `E` is `u8` / `i8` / `i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`, or a genus with a fixed byte layout (a record row, below). The `ผ่านทาง Le` / `ผ่านทาง Be` hint is required for every element wider than 8 bits (no hint, or any other hint, is `SEM016` `list_b8_to_tensor_unspecified`; an element outside the set is `list_b8_to_tensor_element_unsupported`) and is forbidden on an 8-bit element (`u8`, `i8`), which has no byte order (a clause written on one is `SEM016` `bits_via_clause_not_allowed`). Element `i` occupies bytes `[i·w, (i+1)·w)` for element width `w`, in row-major order (last index fastest), read in the byte order of the hint. It is pure bit reinterpretation with no numeric conversion: NaN payloads, `-0.0` and subnormals survive exactly, as in the scalar window rows. The byte length must be exactly `product(shape) · w`, with no truncation and no padding; a mismatch is a recoverable error (`จับ`, `⊥` and `⇥` apply, and outside `main` a bare `↦` needs a handler), and a compile error (`SEM016` `list_b8_to_tensor_length_mismatch`) when the source length is statically known (a `|...|` literal or a constant window). A run-time extent (`tensor<f32, [2, size n]>`, with `n` an in-scope binding) is checked when the conversion runs: the byte length must equal `product(shape) · w` for the extent values at that point, with the same recoverable error on a mismatch as for literal extents. On Rust a `size` parameter or an expression extent (`size (n - 1)`) is still declined by name (`rust_list_b8_to_tensor_runtime_extent_unsupported`); read a local binding instead. The reverse is the whole-tensor byte encode, `tensor<E, shape> ↦ lista<b8> ผ่านทาง Be|Le`: every element, in row-major order, becomes its `E`-width bytes in the byte order of the hint, so the byte count is the element count times the width and a round trip returns the tensor (shipped on the MIR runner and Rust; Go, TypeScript, Swift and several MIR targets decline it by name). The list form `lista<E> ↦ lista<b8> ผ่านทาง Be|Le` below is its list counterpart. A genus element (`tensor<Block, [n]>`, where `Block` is a non-generic genus whose fields all have a fixed size: sized numerics, register vectors and fixed-size `lista<…, ขนาด N>`; a nested genus, text or a nullable field has no fixed layout) is a record row: it takes `ผ่านทาง Le` only, because the row's byte image is the little-endian layout of its fields (`ผ่านทาง Be` is `SEM016` `list_b8_to_tensor_record_big_endian`, and no hint is `list_b8_to_tensor_unspecified`). The row width comes from that layout, so the byte length must be a whole number of rows and exactly `product(shape) · row width`; the checker cannot see the layout, so every length mismatch is a recoverable run-time failure with a stable issue (`runner_list_b8_to_tensor_record_truncated`, `…_trailing_bytes`, `…_misaligned`, `…_overflow`), and a genus with no fixed layout is refused by name (`list_b8_to_tensor_record_layout_refused`). The runner keeps the rows as the bytes and decodes one only when an element is read; a field store through an element (`t[[i]].f ← v`, also `↑`/`↓`) decodes the row, changes the field and stores the whole element back into the tensor, so the write is never lost. Worked example: `|00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40| ↦ tensor<f32, [2, 3]> ผ่านทาง Le` prints `[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]`, and `|01 02 03 04| ↦ tensor<u16, [2]> ผ่านทาง Be` prints `[258, 772]` where `ผ่านทาง Le` prints `[513, 1027]`.
 - `lista<bN> ↦ lista<E>` / `lista<E> ↦ lista<bN>` — bulk conversion between a raw-bits list and a numeric list (a `ผ่านทาง Le` / `ผ่านทาง Be` clause exactly when the bit width changes, and never when it stays the same). A same-width conversion (`lista<b8> ↦ lista<u8>`, `lista<b16> ↦ lista<u16>`, the signed twins, and back) takes no clause at any width, and a clause written on one is `SEM016` `bits_via_clause_not_allowed`. A width change (`lista<b8> ↦ lista<u16>`, `lista<u16> ↦ lista<b8>`, `lista<b8> ↦ lista<b16>`, `lista<b8> ↦ lista<f32>`) requires the clause (`SEM016` `bits_via_clause_required`): each source element is written as width/8 bytes in the byte order of the clause and the byte stream is regrouped at the target width, so `lista<b8> ↦ lista<u16> ผ่านทาง Le` of `[1, 2, 3, 4]` is `[513, 1027]` and `ผ่านทาง Be` is `[258, 772]`. A byte total that is not a whole number of target elements is a recoverable run-time error (`bits list length mismatch`). Shipped on the checker and the MIR runner; every emitter refuses the width-changing form by name. The `lista<b8> ↦ tensor<E, [shape]>` row above follows the same rule (no clause on an 8-bit element).
 - `ผ่านทาง Bits` — **retired**. A bit pattern is a `bN` value (`b8`, `b16`, `b32`, `b64`), and the one rule is: from a number, `↦` converts the value; from bits, `↦` to a same-width type reads those bits as that type. A float to its pattern is `x ↦ b32` (b16 for f16 and bf16, b64 for f64); a pattern to a float is `p ↦ f32`; a number that holds a pattern says so in one step, `u16 ↦ b16 ↦ f16`. `n ↦ f32` on a `u32` stays the value conversion. Every `ผ่านทาง Bits` spelling is `SEM016` (`conversio_via_bits_retired`), whose help names the `↦ bN` replacement.
-- `W ↦ lista<b8, ขนาด N> ผ่านทาง Be` / `… ↦ lista<b8, ขนาด N> ผ่านทาง Le` — shipped on the checker, the MIR runner and Rust, for a sized numeric source `W` (`i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`) and a target `lista<b8, ขนาด N>` whose `N` equals the source element's byte width. The `ผ่านทาง Le` / `ผ่านทาง Be` hint is required: no hint, or any other hint, is `SEM016` `numeric_to_octeti_unspecified`, and a wrong `N` is `SEM016` `octeti_endian_width_mismatch`. The row cannot fail — no recovery channel, no `⊥` — and it is bit-exact: two's-complement integers and IEEE-754 bits, so NaN payloads and `-0.0` survive the round trip. An unsized `int` source, an 8-bit source (write `x ↦ b8`, with no clause; there is no `lista<b8, ขนาด 1>` row) and an unsized `lista<b8>` target keep `numeric_to_octeti_unspecified`. Go declines the row by name (`go_scalar_octeti_conversio_unsupported`), and the other targets refuse bounded `lista<b8, ขนาด N>`. Register targets take the clause today: `v ↦ lista<b8, ขนาด 16> ผ่านทาง Le`, `corpus[0‥16] ↦ vector<u32, ขนาด 4> ผ่านทาง Be`.
+- `W ↦ lista<b8, ขนาด N> ผ่านทาง Be` / `… ↦ lista<b8, ขนาด N> ผ่านทาง Le` — shipped on the checker, the MIR runner and Rust, for a sized numeric source `W` (`i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`) and a target `lista<b8, ขนาด N>` whose `N` equals the source element's byte width. The `ผ่านทาง Le` / `ผ่านทาง Be` hint is required: no hint, or any other hint, is `SEM016` `numeric_to_octeti_unspecified`, and a wrong `N` is `SEM016` `octeti_endian_width_mismatch`. The row cannot fail — no recovery channel, no `⊥` — and it is bit-exact: two's-complement integers and IEEE-754 bits, so NaN payloads and `-0.0` survive the round trip. An unsized `int` source, an 8-bit source (write `x ↦ b8`, with no clause; there is no `lista<b8, ขนาด 1>` row) and an unsized `lista<b8>` target keep `numeric_to_octeti_unspecified`. Go declines the row by name (`go_scalar_octeti_conversio_unsupported`), and the other targets refuse bounded `lista<b8, ขนาด N>`. Register targets take the clause today: `v ↦ lista<b8, ขนาด 16> ผ่านทาง Le`, `corpus[0 ‥ 16] ↦ vector<u32, ขนาด 4> ผ่านทาง Be`.
 - `'A' ↦ u32 ผ่านทาง Code` — shipped; the code point as a `u32` (`u32` holds every code point, as Rust's `char as u32`); the source must be `littera`. `65 ↦ littera ผ่านทาง Code` — shipped; builds the character for that code point, failing above U+10FFFF and on a surrogate. `Code` is a `ผ่านทาง` hint like `Hex`/`Le`; any other hint on these targets, or a source/target type other than `littera`/`u32`, is `SEM016` (`code_hint_pair_mismatch`).
 - `n ↦ textus` / `n ↦ ascii` / `n ↦ littera` — a number's digits (D10.6): `7 ↦ textus` = `"7"`, `7 ↦ ascii` = `"7"`, `7 ↦ littera` = `'7'`; `littera` fails outside 0–9 (`42 ↦ littera` fails, two letters).
 - `littera ↦ numerus` — parses the digit, failing otherwise (as `"22" ↦ numerus` parses).
 - `littera ↦ textus` — the one-letter string; never fails.
 - `textus ↦ littera` — the only letter; fails unless the text is exactly one letter.
-- `lista<b8> ↦ textus` — UTF-8 decode; can fail. `lista<b8> ↦ ascii` — checks every byte is below 128, same bytes; can fail. `lista<b8>[i‥i+1] ↦ ascii` — one byte through a window (mirrors `lista<b8>[lo‥hi] ↦ W ผ่านทาง Be`).
+- `lista<b8> ↦ textus` — UTF-8 decode; can fail. `lista<b8> ↦ ascii` — checks every byte is below 128, same bytes; can fail. `lista<b8>[i ‥ i+1] ↦ ascii` — one byte through a window (mirrors `lista<b8>[lo ‥ hi] ↦ W ผ่านทาง Be`).
 
 Explicit integer narrowing is magnitude-checked on every backend:
 `n ↦ u8` converts a value that fits unchanged, and a value out of the
@@ -2656,7 +2658,7 @@ error channel, or the `⊥` default when one is written. Into `โมดูล�
 `saturatus<W>` targets `↦` reduces or clamps and cannot fail. Use `โมดูลัส<W>`
 for wrapping arithmetic.
 
-**Interval clamp (`↦ lo‥hi`).** When the target of `↦` is a range instead of a type, the conversion clamps a number into that interval: `15 ↦ 0‥10` is 9 (the half-open `‥` excludes its end), `15 ↦ 0…10` is 10 (`…` includes it), `wide ↦ 10…50` clamps one `intervallum` value into another range, and a stored `intervallum` value is a legal target too (`x ↦ fines`). The grammar production is `conversio_expr := '↦' (type_annotation | interval_target) via_clause? inline_default?` with `interval_target := range_expr`. The parser reads the operand as an interval, not a type, when it opens with a number literal or a non-type identifier; a capitalized name, a known type word, or a qualified `ns.Type` stays a type. A clamp is total, so it takes no `ผ่านทาง` hint (`conversio_via_target_takes_no_hint`), no `⊥` default (`intervallum_clamp_recovery_unsupported`) and no `ต่อ` step (`intervallum_value_step_unsupported`); these are semantic rejections of a shape the grammar still admits.
+**Interval clamp (`↦ lo ‥ hi`).** When the target of `↦` is a range instead of a type, the conversion clamps a number into that interval: `15 ↦ 0 ‥ 10` is 9 (the half-open `‥` excludes its end), `15 ↦ 0 … 10` is 10 (`…` includes it), `wide ↦ 10 … 50` clamps one `intervallum` value into another range, and a stored `intervallum` value is a legal target too (`x ↦ fines`). The grammar production is `conversio_expr := '↦' (type_annotation | interval_target) via_clause? inline_default?` with `interval_target := range_expr`. The parser reads the operand as an interval, not a type, when it opens with a number literal or a non-type identifier; a capitalized name, a known type word, or a qualified `ns.Type` stays a type. A clamp is total, so it takes no `ผ่านทาง` hint (`conversio_via_target_takes_no_hint`), no `⊥` default (`intervallum_clamp_recovery_unsupported`) and no `ต่อ` step (`intervallum_value_step_unsupported`); these are semantic rejections of a shape the grammar still admits.
 
 **Default channel (`⊥`):** `⊥` (U+22A5 UP TACK) supplies a value when a
 conversion or a failable call fails: `คงที่ numerus n ← "abc" ↦ numerus ⊥ 0`,
@@ -2849,22 +2851,22 @@ For `textus`, bracket indexing is Unicode-scalar based:
 # Produces "§".
 "Salve, §!"[7]
 # Produces "hello".
-"hello world"[0‥5]
+"hello world"[0 ‥ 5]
 # Produces "hello world".
 "hello world"[0 usque 10]
 # Produces "ace".
-"abcdef"[0‥6 per 2]
+"abcdef"[0 ‥ 6 per 2]
 ```
 
 Text slices accept the full range form, including `ต่อ`.
 
 For `lista<T>`, bracket indexing is a single element or an exclusive window.
-A single-element index must be one integer. A window `xs[lo‥hi]` takes the full
+A single-element index must be one integer. A window `xs[lo ‥ hi]` takes the full
 range form (`‥`, `…`, and `ต่อ`), and the window is a **new list of the same
 elements**: the copy is shallow, so reference-type elements are shared and
-`สำเนา` is not read as deep. The range must lie fully inside `0‥length` and run
+`สำเนา` is not read as deep. The range must lie fully inside `0 ‥ length` and run
 forward; otherwise the run dies. An empty window at a valid position
-(`xs[0‥0]`, `xs[n‥n]`) is `[]`.
+(`xs[0 ‥ 0]`, `xs[n ‥ n]`) is `[]`.
 
 ```fab
 # Element at position i.
@@ -2872,7 +2874,7 @@ xs[i]
 # Write element at position i.
 xs[i] ← v
 # Exclusive window → a new lista<T>. Fully in bounds or the run dies.
-xs[lo‥hi]
+xs[lo ‥ hi]
 ```
 
 The copy-out methods report on the error channel instead of trimming:
@@ -2913,17 +2915,17 @@ For a `lista<b8>` byte string, bracket indexing is a byte or an exclusive window
 # One byte → u8. O(1). Traps on out-of-bounds.
 buf[i]
 # Exclusive window → lista<b8>. Fully in bounds or fail (no short slice, no pad).
-buf[lo‥hi]
+buf[lo ‥ hi]
 ```
 
 The index must be an integer or a range. A compile-time-provable out-of-range
-index on a `|...|` literal (`|จาก ถึง be ef|[0‥5]`) is a structured reject.
+index on a `|...|` literal (`|จาก ถึง be ef|[0 ‥ 5]`) is a structured reject.
 Runtime out-of-bounds traps — the same trapping model as
-lista bracket access, not textus short-slice. A lista `[lo‥hi]` is a live window
+lista bracket access, not textus short-slice. A lista `[lo ‥ hi]` is a live window
 (a new list of the same elements), fully in bounds or the run dies.
 
 A `lista<b8>` is the endian host. Parse byte windows on the buffer
-(`buf[lo‥hi] ↦ W ผ่านทาง Be|Le`). Cross to a numeric list once, for element work,
+(`buf[lo ‥ hi] ↦ W ผ่านทาง Be|Le`). Cross to a numeric list once, for element work,
 via `lista<b8> ↦ lista<u8>` (representation change only; other element
 types fail closed). The reverse `lista<u8> ↦ lista<b8>` is live. Do not
 detour through `valor`. Lists stay for element work, not endian windows.

@@ -69,6 +69,9 @@ mod test_stats;
 #[path = "test_stats_test.rs"]
 mod test_stats_test;
 #[cfg(test)]
+#[path = "type_range_format_test.rs"]
+mod type_range_format_test;
+#[cfg(test)]
 #[path = "typed_zero_format_test.rs"]
 mod typed_zero_format_test;
 pub(crate) mod update;

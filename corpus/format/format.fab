@@ -40,7 +40,7 @@ fn line(string heading, float value, int tally) → string {
 }
 
 # Numbers: precision, width, zero-pad, align, fill, sign.
-fn numbers() {
+fn numbers() → void {
     let float pretium ← 12.5
     print "Summa: §"(pretium ¶ ".2")
     let int n ← 42
@@ -56,7 +56,7 @@ fn numbers() {
 }
 
 # Kinds: hex, binary, octal, scientific; floats; unsigned widths.
-fn kinds() {
+fn kinds() → void {
     print 255 ¶ "x"
     print 255 ¶ "08x"
     print 5 ¶ "b"
@@ -73,7 +73,7 @@ fn kinds() {
 }
 
 # Text: truncate to characters, width, fill.
-fn strings() {
+fn strings() → void {
     let string nomen ← "Aurelia"
     print nomen ¶ ".3"
     print "[§]"(nomen ¶ "9")
@@ -82,7 +82,7 @@ fn strings() {
 }
 
 # Instants: named presets only.
-fn instants() {
+fn instants() → void {
     # Both literals are valid instants, so the handler never runs.
     do {
         let instant t ← "1979-05-27T07:32:00Z" ↦ instant
@@ -98,7 +98,7 @@ fn instants() {
 }
 
 # Edges: sign plus digits in hex; NaN and infinities ignore precision.
-fn edges() {
+fn edges() → void {
     print -42 ¶ "x"
     let float zero ← 0.0
     let float notnum ← nan
