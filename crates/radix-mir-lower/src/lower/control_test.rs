@@ -153,8 +153,7 @@ fn advance_block(builder: &FunctionBuilder<'_>) -> (usize, MirLocalId, MirLocalI
                     return None;
                 };
                 (reduced_projections.is_empty() && reduced == sum).then(|| local_add(value))?
-            })
-            else {
+            }) else {
                 continue;
             };
             if addition.counter == *counter {
@@ -191,7 +190,11 @@ fn reduced_edge(block: &OpenBlock, headroom: &MirTempId, stride: MirLocalId) -> 
                         MirValueKind::Binary {
                             op: MirBinOp::Sub,
                             lhs: MirOperand::Constant(MirConstant::Int(edge)),
-                            rhs: MirOperand::Place(MirPlace { base: MirPlaceBase::Local(subtracted), projections: sub_projections }),
+                            rhs:
+                                MirOperand::Place(MirPlace {
+                                    base: MirPlaceBase::Local(subtracted),
+                                    projections: sub_projections,
+                                }),
                         },
                     ..
                 },
@@ -232,7 +235,11 @@ fn guards_of(builder: &FunctionBuilder<'_>, advance: usize, counter: MirLocalId,
                             kind:
                                 MirValueKind::Binary {
                                     op: MirBinOp::LtEq | MirBinOp::GtEq,
-                                    lhs: MirOperand::Place(MirPlace { base: MirPlaceBase::Local(lhs), projections: lhs_projections }),
+                                    lhs:
+                                        MirOperand::Place(MirPlace {
+                                            base: MirPlaceBase::Local(lhs),
+                                            projections: lhs_projections,
+                                        }),
                                     rhs: MirOperand::Temp(headroom),
                                 },
                             ..
@@ -251,7 +258,11 @@ fn guards_of(builder: &FunctionBuilder<'_>, advance: usize, counter: MirLocalId,
                 None
             })
             .unwrap_or_else(|| panic!("advance predecessor {index} guards the add with a headroom comparison"));
-        let exit = if then_block == &block_id { else_block } else { then_block };
+        let exit = if then_block == &block_id {
+            else_block
+        } else {
+            then_block
+        };
         guards.push(Guard { edge, exit: usize::try_from(exit.0).expect("block id fits usize") });
     }
     guards

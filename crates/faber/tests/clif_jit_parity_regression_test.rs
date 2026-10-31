@@ -181,7 +181,10 @@ fn small_i64_edge_range_loop_matches_the_runner() {
     assert_eq!(runner.status.code(), Some(0), "{runner:?}");
     assert_eq!(jit.status.code(), Some(0), "{jit:?}");
     assert_eq!(runner.stdout, b"before\n8\n");
-    assert_eq!(jit.stdout, runner.stdout, "the edge walk agrees with the runner");
+    assert_eq!(
+        jit.stdout, runner.stdout,
+        "the edge walk agrees with the runner"
+    );
 }
 
 #[test]

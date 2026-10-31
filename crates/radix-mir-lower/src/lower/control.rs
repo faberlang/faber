@@ -4211,15 +4211,7 @@ impl FunctionBuilder<'_> {
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
 
         self.switch_to(increment_id);
-        self.lower_guarded_range_increment(
-            index,
-            step_local,
-            cond_id,
-            after_id,
-            bivalens,
-            index_ty,
-            range.span,
-        );
+        self.lower_guarded_range_increment(index, step_local, cond_id, after_id, bivalens, index_ty, range.span);
 
         self.switch_to(after_id);
         Some(())
@@ -6158,11 +6150,7 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.terminate_current(
-            MirTerminatorKind::Branch {
-                condition: fits_ascending,
-                then_block: advance_id,
-                else_block: exit_id,
-            },
+            MirTerminatorKind::Branch { condition: fits_ascending, then_block: advance_id, else_block: exit_id },
             span,
         );
 
@@ -6176,19 +6164,10 @@ impl FunctionBuilder<'_> {
             index_ty,
             span,
         );
-        let fits_descending = self.binary_temp(
-            MirBinOp::GtEq,
-            MirOperand::Place(MirPlace::local(index)),
-            floor,
-            bivalens,
-            span,
-        );
+        let fits_descending =
+            self.binary_temp(MirBinOp::GtEq, MirOperand::Place(MirPlace::local(index)), floor, bivalens, span);
         self.terminate_current(
-            MirTerminatorKind::Branch {
-                condition: fits_descending,
-                then_block: advance_id,
-                else_block: exit_id,
-            },
+            MirTerminatorKind::Branch { condition: fits_descending, then_block: advance_id, else_block: exit_id },
             span,
         );
 

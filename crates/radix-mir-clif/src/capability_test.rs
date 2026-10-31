@@ -960,19 +960,17 @@ fn i64_edge_loop_is_lowered() {
     let numerus = ty(&types, Primitive::Numerus);
     let bivalens = ty(&types, Primitive::Bivalens);
 
-    let assign = |place, kind, result_ty| {
-        MirStatement {
-            kind: MirStatementKind::Assign {
-                place,
-                value: MirValue {
-                    id: MirValueId(0),
-                    kind,
-                    ty: result_ty,
-                    span: sample_span(),
-                },
+    let assign = |place, kind, result_ty| MirStatement {
+        kind: MirStatementKind::Assign {
+            place,
+            value: MirValue {
+                id: MirValueId(0),
+                kind,
+                ty: result_ty,
+                span: sample_span(),
             },
-            span: sample_span(),
-        }
+        },
+        span: sample_span(),
     };
     let binary = |op, lhs, rhs| MirValueKind::Binary { op, lhs, rhs };
 
@@ -1100,16 +1098,28 @@ fn i64_edge_loop_is_lowered() {
             source: None,
             name: None,
             params: Vec::new(),
-            locals: vec![
-                local(0, numerus),
-                local(1, numerus),
-                local(2, numerus),
-            ],
+            locals: vec![local(0, numerus), local(1, numerus), local(2, numerus)],
             temps: vec![
-                MirTemp { id: MirTempId(0), ty: bivalens, span: sample_span() },
-                MirTemp { id: MirTempId(1), ty: numerus, span: sample_span() },
-                MirTemp { id: MirTempId(2), ty: bivalens, span: sample_span() },
-                MirTemp { id: MirTempId(3), ty: numerus, span: sample_span() },
+                MirTemp {
+                    id: MirTempId(0),
+                    ty: bivalens,
+                    span: sample_span(),
+                },
+                MirTemp {
+                    id: MirTempId(1),
+                    ty: numerus,
+                    span: sample_span(),
+                },
+                MirTemp {
+                    id: MirTempId(2),
+                    ty: bivalens,
+                    span: sample_span(),
+                },
+                MirTemp {
+                    id: MirTempId(3),
+                    ty: numerus,
+                    span: sample_span(),
+                },
             ],
             blocks,
             return_ty: ty(&types, Primitive::Vacuum),
