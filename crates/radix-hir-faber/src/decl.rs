@@ -3,9 +3,9 @@
 //! This backend prints analyzed HIR back into canonical Faber declaration text.
 //! It is source-preserving in the semantic sense: declarations keep their
 //! language shape, names, types, annotations, imports, and declaration bodies
-//! where that information survives in HIR. It is not a pretty-printer for
-//! original source files; comments, author spacing, and non-canonical layout are
-//! intentionally not reconstructed.
+//! where that information survives in HIR. Layout is canonical rather than
+//! reconstructed from the original source; retained comments and their line
+//! breaks are emitted from HIR presentation trivia.
 //!
 //! INVARIANTS
 //! ==========
@@ -123,17 +123,14 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         let await_assignment = self.await_assignment_bindings.contains(&def_id);
-        if constant.statica.is_some() {
-            // A module-level constant is spelled `fixum` (st1 R15); a genus
-            // constant member takes the same word.
-            writer.write(surface.contextual_keyword("fixum"));
-        } else {
-            writer.write(surface.contextual_keyword(if constant.mutable {
+        // Compile-time module constants use `fixum`, like genus constant members.
+        writer.write(surface.contextual_keyword(
+            if constant.statica.is_none() && constant.mutable {
                 "varia"
             } else {
                 "fixum"
-            }));
-        }
+            },
+        ));
         writer.write(" ");
         if let Some(ty) = constant.ty {
             let site = HirTypeSite {
@@ -156,9 +153,8 @@ impl super::FaberCodegen<'_> {
             ..
         } = &constant.value.kind
         {
-            // Typed `↤` constant initializer: lowering stores the
-            // binding as the assignment target, so re-emit as
-            // `sit T name ↤ source [⊥ default]`.
+            // Lowering stores the binding as the assignment target, so only
+            // the source, conversion parameters, and recovery follow `↤` here.
             writer.write(" ↤ ");
             self.write_expr_prec(source, 1, names, surface, writer);
             self.write_conversio_assign_via(params, surface, writer);
@@ -192,15 +188,13 @@ impl super::FaberCodegen<'_> {
         writer.write(surface.keyword(TokenKind::Ex));
         writer.write(" ");
         self.write_symbol_literal(import.path, writer);
-        // The parser retired explicit import `privata` (VM-U3); the
-        // absence of `publica` is the private default. Emit only the
-        // non-default tier, mirroring the author/pretty printers.
+        // Without `publica`, imports are private by default. Explicit import
+        // `privata` is not accepted, so only the non-default tier is emitted.
         if import.visibility == radix_syntax::Visibility::Publica {
             writer.write(" ");
             writer.write(surface.keyword(TokenKind::Publica));
         }
         if import.selective {
-            // EOT-2 selective import: `fixum member [ut alias], …`.
             // `name` is the exported spelling (source order preserved),
             // `alias` the caller-owned local. An explicit identity
             // alias collapses to the bare exported name: the member
@@ -213,16 +207,12 @@ impl super::FaberCodegen<'_> {
                     writer.write(",");
                 }
                 writer.write(" ");
-                let name = self.symbol_to_string(item.name);
-                match item.alias {
-                    Some(alias) if alias != item.name => {
-                        writer.write(&name);
-                        writer.write(" ");
-                        writer.write(surface.keyword(TokenKind::Ut));
-                        writer.write(" ");
-                        writer.write(&self.symbol_to_string(alias));
-                    }
-                    _ => writer.write(&name),
+                writer.write(&self.symbol_to_string(item.name));
+                if let Some(alias) = item.alias.filter(|alias| *alias != item.name) {
+                    writer.write(" ");
+                    writer.write(surface.keyword(TokenKind::Ut));
+                    writer.write(" ");
+                    writer.write(&self.symbol_to_string(alias));
                 }
             }
             writer.newline();
@@ -859,8 +849,11 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        let Some(keyword) = callable_posture_keyword(posture) else {
-            return;
+        let keyword = match posture {
+            CallablePosture::SyncFinite => return,
+            CallablePosture::AsyncFinite => "fiet",
+            CallablePosture::SyncStream => "fiunt",
+            CallablePosture::AsyncStream => "fient",
         };
         writer.write(" ");
         writer.write(surface.contextual_keyword(keyword));
@@ -949,15 +942,6 @@ impl super::FaberCodegen<'_> {
             writer.write(&self.type_to_faber(*arg, names, surface));
         }
         writer.write(">");
-    }
-}
-
-fn callable_posture_keyword(posture: CallablePosture) -> Option<&'static str> {
-    match posture {
-        CallablePosture::SyncFinite => None,
-        CallablePosture::AsyncFinite => Some("fiet"),
-        CallablePosture::SyncStream => Some("fiunt"),
-        CallablePosture::AsyncStream => Some("fient"),
     }
 }
 

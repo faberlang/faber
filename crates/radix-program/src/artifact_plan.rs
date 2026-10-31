@@ -177,8 +177,16 @@ pub fn plan_package(package: &AnalyzedProgram, target: Target) -> ArtifactPlan {
             (true, None, generated_entry_id(&nodes))
         }
         Target::HirHaskell => {
-            plan_haskell_artifacts(package, &package_id, &mut nodes, &mut edges, &mut seen_ids);
-            (true, None, generated_entry_id(&nodes))
+            // Haskell codegen rejects imports by name
+            // (`haskell_target_import_identity_missing`), so sibling units
+            // cannot assemble into a package. Decline through the same
+            // plan gate swift, sexp, llvm and c decline through, instead of
+            // reporting a pending assembly.
+            (
+                false,
+                Some("the haskell target has no package assembly: haskell codegen rejects imports by name (haskell_target_import_identity_missing), so sibling units cannot link".to_owned()),
+                None,
+            )
         }
         Target::HirFaber => (
             false,
@@ -807,26 +815,6 @@ fn plan_python_artifacts(
                 );
             }
         }
-    }
-}
-
-fn plan_haskell_artifacts(
-    package: &AnalyzedProgram,
-    package_id: &PackageId,
-    nodes: &mut Vec<ArtifactNode>,
-    edges: &mut Vec<DependencyEdge>,
-    seen: &mut BTreeSet<String>,
-) {
-    for unit in package.nodes.values() {
-        push_haskell_unit(
-            &package.spec.package_root,
-            package_id,
-            &unit.module_segments,
-            unit.is_entry,
-            nodes,
-            edges,
-            seen,
-        );
     }
 }
 

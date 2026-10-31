@@ -3132,6 +3132,28 @@ static inline faber_i128 faber_list_i64_sum(const faber_list_i64 *list) {
     return total;
 }
 
+/* A sized-integer list (`list<i8>` … `list<u64>`) sums exactly like `int`:
+ * the accumulation is unbounded and the declared width applies only where
+ * the total is stored. */
+#define FABER_LIST_SIZED_SUM(NAME, TYPE)                                                \
+    static inline faber_i128 faber_list_##NAME##_sum(const faber_list_##NAME *list) {  \
+        faber_i128 total = 0;                                                           \
+        int64_t at;                                                                     \
+        for (at = 0; at < list->len; at++) {                                            \
+            total = faber_add(total, (faber_i128)list->items[at]);                      \
+        }                                                                               \
+        return total;                                                                   \
+    }
+
+FABER_LIST_SIZED_SUM(i8, int8_t)
+FABER_LIST_SIZED_SUM(i16, int16_t)
+FABER_LIST_SIZED_SUM(i32, int32_t)
+FABER_LIST_SIZED_SUM(u8, uint8_t)
+FABER_LIST_SIZED_SUM(u16, uint16_t)
+FABER_LIST_SIZED_SUM(u32, uint32_t)
+FABER_LIST_SIZED_SUM(u64, uint64_t)
+#undef FABER_LIST_SIZED_SUM
+
 static inline bool faber_list_i64_argmax(const faber_list_i64 *list, int64_t *out) {
     int64_t at;
     if (list->len == 0) {

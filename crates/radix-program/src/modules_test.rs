@@ -1,4 +1,5 @@
-use super::{module_segments_for_file, sanitize_rust_module_ident};
+use super::{detect_module_name_collisions, module_segments_for_file, sanitize_rust_module_ident};
+use crate::PackageFile;
 use std::path::PathBuf;
 
 #[test]
@@ -58,4 +59,67 @@ fn module_segments_map_proba_to_distinct_test_module() {
         module_segments_for_file(&source_root, &tests, None),
         vec!["math_proba".to_owned()]
     );
+}
+
+#[test]
+fn colliding_module_identities_are_refused_with_both_files_named() {
+    // Sanitization trims underscores, so `twin_.fab` and `_twin.fab` derive
+    // one module identity; the refusal names the identity and both files.
+    let parse_file = |path: &str, segments: &[&str]| {
+        let lex = radix_module::lexer::lex("");
+        let parse = radix_module::parser::parse(lex);
+        PackageFile {
+            path: PathBuf::from(path),
+            module_segments: segments.iter().map(|s| s.to_string()).collect(),
+            raw_source: String::new(),
+            source: String::new(),
+            body_byte_offset: 0,
+            frontmatter: None,
+            locale_pack: None,
+            locale_declared: false,
+            program: parse.program.expect("program"),
+            interner: parse.interner,
+            library_imports: Vec::new(),
+            expanded_library_imports: Vec::new(),
+            default_import_names: std::collections::BTreeMap::new(),
+        }
+    };
+    let files = vec![
+        parse_file("/pkg/src/_twin.fab", &["twin"]),
+        parse_file("/pkg/src/twin_.fab", &["twin"]),
+    ];
+    let collisions = detect_module_name_collisions(&files);
+    assert_eq!(collisions.len(), 1, "one collision, not one per file");
+    let diag = &collisions[0];
+    assert_eq!(diag.code.as_deref(), Some("PKG001"));
+    assert!(
+        diag.args
+            .contains(&radix_module::diagnostics::DiagnosticArg::new(
+                "issue",
+                "package_module_name_collision"
+            ))
+    );
+    assert!(
+        diag.args
+            .contains(&radix_module::diagnostics::DiagnosticArg::new(
+                "module", "twin"
+            ))
+    );
+    assert!(
+        diag.args
+            .contains(&radix_module::diagnostics::DiagnosticArg::new(
+                "prior",
+                "/pkg/src/_twin.fab"
+            )),
+        "the first file the identity claimed is named: {:?}",
+        diag.args
+    );
+    assert!(diag.file == "/pkg/src/twin_.fab");
+
+    // Distinct identities collide with nothing.
+    let distinct = vec![
+        parse_file("/pkg/src/_twin.fab", &["twin"]),
+        parse_file("/pkg/src/twin_.fab", &["other"]),
+    ];
+    assert!(detect_module_name_collisions(&distinct).is_empty());
 }

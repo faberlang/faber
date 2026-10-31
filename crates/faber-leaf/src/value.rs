@@ -6,6 +6,7 @@ pub enum Arg {
     Nil,
     Str(String),
     Int(i64),
+    Float(f64),
     Bool(bool),
     Bytes(Vec<u8>),
     Strs(Vec<String>),
@@ -18,6 +19,8 @@ pub enum Arg {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
     Unit,
+    /// SQL NULL is a value, distinct from an absent/unit reply.
+    Nil,
     Bool(bool),
     Int(i64),
     Float(f64),

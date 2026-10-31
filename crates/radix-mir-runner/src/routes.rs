@@ -2,7 +2,7 @@
 //!
 //! Shared leaves (`faber-leaf`) serve `solum:*`, `consolum:*`, `processus:*`
 //! (except `processus:exi`), `tempus:*`, `aleator:*`, `caelum:*`, `http:*`,
-//! `websocket:*`, and `machina:*`. `processus:exi` stays on `Host::exit`.
+//! `websocket:*`, `machina:*`, and `db:*` (SQLite). `processus:exi` stays on `Host::exit`.
 
 use super::{Host, MapKey, Value};
 use faber_leaf::{self as leaf, Arg, Reply};
@@ -23,6 +23,20 @@ pub fn serve_route<H: Host + ?Sized>(
 ) -> Option<Result<Vec<Value>, Value>> {
     if route == "processus:exi" {
         return Some(exit_process(host, opener, span));
+    }
+    if leaf::db::is_route(route) {
+        let args = match db_opener_args(opener) {
+            Ok(args) => args,
+            Err(error) => {
+                let fault = leaf::db::DbFault::bind(route, error);
+                return Some(Err(reply_to_value(fault.to_reply()).unwrap_or(Value::Nil)));
+            }
+        };
+        return Some(match leaf::db::serve(route, &args) {
+            Some(Ok(reply)) => Ok(reply_to_values(reply)),
+            Some(Err(error)) => Err(leaf_error_value(&error)),
+            None => return None,
+        });
     }
     if leaf::is_route(route) {
         let args = opener_leaf_args(opener);
@@ -92,6 +106,7 @@ fn value_to_arg(value: &Value) -> Option<Arg> {
         Value::Nil | Value::Unit => Some(Arg::Nil),
         Value::Str(text) => Some(Arg::Str(text.clone())),
         Value::Int(n) => Some(Arg::Int(*n)),
+        Value::Float(value) => Some(Arg::Float(*value)),
         Value::Bool(value) => Some(Arg::Bool(*value)),
         Value::Octeti(bytes) => Some(Arg::Bytes(bytes.clone())),
         Value::Array(items) => {
@@ -183,6 +198,7 @@ fn reply_to_values(reply: Reply) -> Vec<Value> {
 fn reply_to_value(reply: Reply) -> Option<Value> {
     match reply {
         Reply::Unit => None,
+        Reply::Nil => Some(Value::Nil),
         Reply::Bool(value) => Some(Value::Bool(value)),
         Reply::Int(value) => Some(Value::Int(value)),
         Reply::Float(value) => Some(Value::Float(value)),
@@ -212,7 +228,70 @@ fn reply_to_value(reply: Reply) -> Option<Value> {
 /// WHY: kind and path are the whole crossing record; the leaf's `Display`
 /// text is platform prose and stays in the leaf's local frame.
 fn leaf_error_value(error: &leaf::LeafError) -> Value {
+    if let Some(fault) = error.database_fault() {
+        return reply_to_value(fault.to_reply()).unwrap_or(Value::Nil);
+    }
     fault_record_value(error.kind().variant_name(), error.path())
+}
+
+fn db_opener_args(opener: &Value) -> Result<Vec<Arg>, &'static str> {
+    match opener {
+        Value::Array(items) => items.borrow().iter().map(db_value_to_arg).collect(),
+        Value::Nil => Ok(Vec::new()),
+        other => Ok(vec![db_value_to_arg(other)?]),
+    }
+}
+
+fn db_value_to_arg(value: &Value) -> Result<Arg, &'static str> {
+    match value {
+        Value::Nil => Ok(Arg::Nil),
+        Value::Bool(value) => Ok(Arg::Bool(*value)),
+        Value::Int(value) => Ok(Arg::Int(*value)),
+        Value::Float(value) => Ok(Arg::Float(*value)),
+        Value::Str(value) => Ok(Arg::Str(value.clone())),
+        Value::Octeti(value) => Ok(Arg::Bytes(value.clone())),
+        Value::Array(values) => values
+            .borrow()
+            .iter()
+            .map(db_value_to_arg)
+            .collect::<Result<Vec<_>, _>>()
+            .map(Arg::List),
+        Value::Map(fields) => db_tagged_blob(fields),
+        _ => Err("unsupported database argument value"),
+    }
+}
+
+fn db_tagged_blob(fields: &Rc<RefCell<FxHashMap<MapKey, Value>>>) -> Result<Arg, &'static str> {
+    let fields = fields.borrow();
+    if fields.len() != 2
+        || !matches!(
+            fields.get(&MapKey::Str("kind".to_owned())),
+            Some(Value::Str(kind)) if kind == "Blob"
+        )
+    {
+        return Err("database maps must be the exact Blob tag {kind, value}");
+    }
+    let value = fields
+        .get(&MapKey::Str("value".to_owned()))
+        .ok_or("database Blob tag is missing value")?;
+    let bytes = match value {
+        Value::Octeti(bytes) => bytes.clone(),
+        Value::Array(values) => values
+            .borrow()
+            .iter()
+            .map(|value| match value {
+                Value::UInt(value) => {
+                    u8::try_from(*value).map_err(|_| "database Blob byte is out of range")
+                }
+                Value::Int(value) => {
+                    u8::try_from(*value).map_err(|_| "database Blob byte is out of range")
+                }
+                _ => Err("database Blob value must contain integer bytes"),
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        _ => return Err("database Blob value must be bytes or an integer list"),
+    };
+    Ok(Arg::Bytes(bytes))
 }
 
 /// The two-entry `kind`/`path` failure record, shared by the leaf route and
@@ -230,3 +309,7 @@ pub(crate) fn fault_record_value(kind: &str, path: &str) -> Value {
 #[cfg(test)]
 #[path = "routes_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "db_routes_test.rs"]
+mod db_tests;

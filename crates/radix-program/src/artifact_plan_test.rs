@@ -146,8 +146,18 @@ fn plan_package_go_and_ts_are_supported_seams() {
     assert_eq!(ts.target, "ts");
     assert!(python.supported);
     assert_eq!(python.target, "python");
-    assert!(haskell.supported);
+    // Haskell declines through the plan gate: its codegen rejects imports by
+    // name, so sibling units cannot assemble (the rejection names the cause).
+    assert!(!haskell.supported);
     assert_eq!(haskell.target, "haskell");
+    assert!(
+        haskell
+            .rejection
+            .as_deref()
+            .is_some_and(|why| why.contains("haskell_target_import_identity_missing")),
+        "haskell rejection must name the by-name cause: {:?}",
+        haskell.rejection
+    );
 }
 
 #[test]

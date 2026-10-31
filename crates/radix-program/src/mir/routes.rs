@@ -294,6 +294,43 @@ pub fn build_package_fmir_image(
     )
 }
 
+/// The compile stage of the fmir-family package build routes (`faber build
+/// -t fmir` and `-t fmir-text`): analyze, link, lower, plan the CLI surface
+/// the way those routes plan it (`FmirTextRuntime`), and validate —
+/// everything they do before writing an image, writing nothing. The refusal
+/// surface `faber check --target` shares with those builds: a check that
+/// passes here cannot be refused later by a build for the same route.
+/// # Errors
+/// Returns the analysis, lowering, CLI-planning, and validator diagnostics.
+pub fn check_package_fmir_route(
+    config: &Config,
+    input: &Path,
+    seams: &MirSeams,
+) -> Result<(), Vec<Diagnostic>> {
+    with_prepared_package_mir_with_cli_mode(
+        config,
+        input,
+        &[],
+        CliPlanningMode::FmirTextRuntime,
+        seams,
+        |_, _| Ok(()),
+    )
+}
+
+/// The compile stage of the scena artifact route (`faber build -t scena`):
+/// the shared prepare under the scena route's CLI planning mode (`Parsed`),
+/// writing nothing. The refusal surface `faber check --target` shares with
+/// that build.
+/// # Errors
+/// Returns the analysis, lowering, CLI-planning, and validator diagnostics.
+pub fn check_package_scena_route(
+    config: &Config,
+    input: &Path,
+    seams: &MirSeams,
+) -> Result<(), Vec<Diagnostic>> {
+    with_prepared_package_mir(config, input, &[], seams, |_, _| Ok(()))
+}
+
 /// Build the FMIR binary image AND run it from the in-memory image (FMIR
 /// e2e-hardening CTO-1): the source-built image carries the merged program's
 /// struct/variant validation metadata (`FmirValidationMetadata`), which the
