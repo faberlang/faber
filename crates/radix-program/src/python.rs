@@ -13,16 +13,22 @@
 //! installed on the codegen — never the textual import path, which cannot
 //! express `../` escapes, frontmatter groups, or identifier sanitization. The
 //! product writer (`faber build -t python`) consumes the collection and the
-//! entry directly; there is no single-stream fold.
+//! entry directly; there is no single-stream fold. Because identifier
+//! sanitization can map two identities to one file (`main_.fab` and the
+//! entry both spell `main`), assembly refuses colliding module names by
+//! name instead of letting the writer overwrite one with the other.
 
 use std::path::Path;
 
 use radix_hir_python::PythonCodegen;
 
 use radix_module::codegen::Codegen as _;
+use radix_module::diagnostics::Diagnostic;
 use radix_module::driver::AnalyzedModule;
 
+use crate::PYTHON_ENTRY_FILE;
 use crate::analyze::{AnalyzedProgram, AnalyzedProgramNode};
+use crate::artifact_plan::ModuleId;
 use crate::emit::{PackageCompileResult, compile_failure};
 use crate::package_diagnostic_error;
 
@@ -43,6 +49,12 @@ pub(crate) fn compile_package_python(
         );
         return compile_failure(diagnostics);
     };
+
+    let collisions = python_module_file_collisions(package, &entry_id);
+    if !collisions.is_empty() {
+        diagnostics.extend(collisions);
+        return compile_failure(diagnostics);
+    }
 
     let mut entry_code = None;
     let mut sibling_files: Vec<(String, String)> = Vec::new();
@@ -93,6 +105,66 @@ pub(crate) fn compile_package_python(
         #[cfg(feature = "hir-python")]
         python_modules: sibling_files,
     }
+}
+
+/// Refuse colliding module names by name: the sanitized identity decides a
+/// unit's file, so two units that claim one file — or a sibling that claims
+/// the entry's [`PYTHON_ENTRY_FILE`] — would overwrite each other on disk
+/// (the writer emits modules first and the entry last) and be
+/// indistinguishable to `import`. The entry claims its file first; every
+/// later claimant is refused with both claimants named.
+fn python_module_file_collisions(
+    package: &AnalyzedProgram,
+    entry_id: &ModuleId,
+) -> Vec<Diagnostic> {
+    let mut owners: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut collisions = Vec::new();
+    if let Some(entry) = package.nodes.get(entry_id) {
+        owners.insert(
+            PYTHON_ENTRY_FILE.to_owned(),
+            format!("the entry {}", entry.path.display()),
+        );
+    }
+    for (id, unit) in &package.nodes {
+        if id == entry_id {
+            continue;
+        }
+        let file = python_module_file(&unit.module_segments);
+        let name = python_module_display_name(&unit.module_segments);
+        if let Some(prior) = owners.get(&file) {
+            collisions.push(
+                package_diagnostic_error(format!(
+                    "Python package assembly: module `{name}` ({}) writes `{file}`, \
+                     already claimed by {prior}; rename one of the units so every module \
+                     keeps its own file",
+                    unit.path.display()
+                ))
+                .with_file(unit.path.display().to_string())
+                .with_arg("issue", "package_python_module_collision")
+                .with_arg("module", name)
+                .with_arg("file", file)
+                .with_arg("prior", prior.clone())
+                .with_arg("target", "python"),
+            );
+            continue;
+        }
+        owners.insert(file, format!("module `{name}` ({})", unit.path.display()));
+    }
+    collisions
+}
+
+/// The name a unit's identity is refused by: the dotted spelling its
+/// importers use, or `__init__` for a source-root `mod.fab` unit.
+///
+/// Derived from the file the unit would write — the same spelling law that
+/// names it — so the refused name is always the module the collision is
+/// about: `main.py` refuses as `main`, the source root's `__init__.py` as
+/// `__init__`. Segments are identifier-sanitized file stems, so the
+/// directory-to-dot restore is lossless.
+fn python_module_display_name(segments: &[String]) -> String {
+    python_module_file(segments)
+        .strip_suffix(".py")
+        .map_or_else(String::new, |stem| stem.replace('/', "."))
 }
 
 /// The emitted file name of a unit's identity: the dotted module spelling
