@@ -138,9 +138,10 @@ use radix_mir_fmir::{
     is_known_host_requirement,
 };
 use radix_mir_lower::lower::{
-    LoweredMirUnit, MirRuntimeRecordField, MirRuntimeRecordValue, MirTensorEdgePolicyMetadata,
+    MirRuntimeRecordField, MirRuntimeRecordValue, MirTensorEdgePolicyMetadata,
     MirTensorEdgePolicySelector, lower_analyzed_unit,
 };
+pub(crate) use radix_mir_lower::lower::LoweredMirUnit;
 use radix_mir_runner::{
     Host, RunnerError, RunnerKernelPolicy, RunnerStats, run_entry_with_process_exit,
     run_entry_with_stats_and_kernel_policy,

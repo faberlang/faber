@@ -147,12 +147,19 @@ pub type Incipit = unsafe extern "C" fn(*const std::ffi::c_void) -> i32;
 /// program: an `(arena) -> i32` function in the C calling convention that stays
 /// callable for the duration of the call.
 pub unsafe fn run_program(arguments: Vec<String>, incipit: Incipit) -> i32 {
-    let _ = CONTEXT.set(Context { arguments });
-    // One program, one run, one root arena: fresh conversations, a fresh
-    // arena installed for the incipit, and everything released when it hands
-    // back the status. A trap path exits the process, whose kernel reclaims
-    // the chunks — the same law the linked C route runs under.
+    let _ = CONTEXT.set(Context {
+        arguments: arguments.clone(),
+    });
+    // One program, one run, one root arena: fresh conversations, fresh leaf
+    // execution state (a prior in-process run's entropy seed, argv and
+    // stream handles never cross), a fresh arena installed for the incipit,
+    // and everything released when it hands back the status. A trap path
+    // exits the process, whose kernel reclaims the chunks — the same law the
+    // linked C route runs under. `processus:argumenta` reads the installed
+    // argv, the same crossing the runner's `install_argv` makes.
     sermo::reset_conversations();
+    faber_leaf::reset_execution_state();
+    faber_leaf::process::install_argv(arguments);
     let arena = Arena::new();
     let arena_pointer = std::ptr::from_ref(&arena).cast::<std::ffi::c_void>();
     // The entry hands back the process exit status (`main exit <expr>`), 0
