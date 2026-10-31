@@ -88,10 +88,7 @@ fn never_exercised_ts_emission(
 #[cfg(any(feature = "hir-go", feature = "hir-ts"))]
 fn dispatch_probe_seams() -> EmissionSeams {
     #[cfg(feature = "hir-go")]
-    fn stub_go_emission(
-        _package: &AnalyzedProgram,
-        _input: &Path,
-    ) -> PackageCompileResult {
+    fn stub_go_emission(_package: &AnalyzedProgram, _input: &Path) -> PackageCompileResult {
         PackageCompileResult {
             compile_result: radix_module::CompileResult {
                 output: Some(Output::Go(radix_module::GoOutput {
@@ -102,16 +99,11 @@ fn dispatch_probe_seams() -> EmissionSeams {
             go_modules: Vec::new(),
             #[cfg(feature = "hir-python")]
             python_modules: Vec::new(),
-            #[cfg(feature = "hir-python")]
-            python_bindings: Vec::new(),
         }
     }
 
     #[cfg(feature = "hir-ts")]
-    fn stub_ts_emission(
-        _package: &AnalyzedProgram,
-        _input: &Path,
-    ) -> radix_module::CompileResult {
+    fn stub_ts_emission(_package: &AnalyzedProgram, _input: &Path) -> radix_module::CompileResult {
         radix_module::CompileResult {
             output: Some(Output::TypeScript(radix_module::TypeScriptOutput {
                 code: String::new(),
@@ -158,7 +150,6 @@ fn go_package_test_emission(package: &AnalyzedProgram, _input: &Path) -> Package
         go_modules,
         #[cfg(feature = "hir-python")]
         python_modules: Vec::new(),
-        python_bindings: Vec::new(),
     }
 }
 
@@ -404,8 +395,11 @@ entry = "main.fab"
         Target::MirWgsl,
     ];
     for target in targets {
-        let result =
-            compile_package(&Config::default().with_target(target), &dir, &dispatch_probe_seams());
+        let result = compile_package(
+            &Config::default().with_target(target),
+            &dir,
+            &dispatch_probe_seams(),
+        );
         assert!(
             !result
                 .diagnostics

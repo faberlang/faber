@@ -93,9 +93,6 @@ pub mod test_source_filter;
 #[cfg(feature = "mir-wasm")]
 pub mod wasm;
 
-#[cfg(all(test, feature = "hir-python"))]
-#[path = "python_debug_probe_test.rs"]
-mod python_debug_probe;
 #[cfg(test)]
 pub(crate) mod test_support;
 

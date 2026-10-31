@@ -17,12 +17,13 @@ use std::path::{Path, PathBuf};
 
 use radix::module::diagnostics::Diagnostic;
 use radix::program::discovery::BuildLayout;
+use serde_json::json;
 
 use super::faber_emission_seams;
 
 const PYTHON_TARGET: radix::module::codegen::Target = radix::module::codegen::Target::HirPython;
 
-/// The entry file every Python package build writes.
+/// The entry file every Python package writes.
 const ENTRY_FILE: &str = "main.py";
 
 /// Write the package's Python module set and return the entry path.
@@ -86,8 +87,10 @@ fn python_output_dir(layout: &BuildLayout, out_dir: &Path) -> PathBuf {
     }
 }
 
-/// Write the entry and every sibling module file, removing stale `.py` files
-/// a previous build of this package left behind.
+/// Write the entry and every sibling module file, then record the set as
+/// this build's owned files. Stale files from the previous build (a unit
+/// renamed or removed since) go first, deleted only when the previous
+/// build's record names them.
 fn write_python_module_set(
     output_dir: &Path,
     entry_code: &str,
@@ -107,7 +110,10 @@ fn write_python_module_set(
             crate::exit_status::CLASS_CANT_CREATE,
         )
     })?;
-    remove_stale_owned_python_files(output_dir, modules)?;
+    let owned: BTreeSet<String> = std::iter::once(ENTRY_FILE.to_owned())
+        .chain(modules.iter().map(|(file, _)| file.replace('\\', "/")))
+        .collect();
+    remove_previously_owned_python_files(output_dir, &owned)?;
     for (file, code) in modules {
         let path = output_dir.join(file);
         if let Some(parent) = path.parent() {
@@ -128,6 +134,7 @@ fn write_python_module_set(
     }
     let entry = output_dir.join(ENTRY_FILE);
     write_python_file(&entry, entry_code, format, linter)?;
+    write_owned_record(output_dir, &owned)?;
     Ok(())
 }
 
@@ -151,65 +158,102 @@ fn write_python_file(
     })
 }
 
-/// Delete `.py` files under `output_dir` this build does not own, so a
-/// renamed or removed unit cannot linger and shadow the new module set.
-/// Directories left empty by the sweep go too (best effort).
-fn remove_stale_owned_python_files(
+/// Delete the previous build's files this build no longer writes, then the
+/// directories it emptied (best effort: a non-owned leftover such as
+/// `__pycache__` keeps its directory).
+///
+/// The record — not the directory listing — names what may go: a `.py` the
+/// record does not list (a user's file in a shared `--out-dir`) is never
+/// touched, and a record this build cannot read cleans nothing.
+fn remove_previously_owned_python_files(
     output_dir: &Path,
-    modules: &[(String, String)],
+    owned: &BTreeSet<String>,
 ) -> Result<(), Diagnostic> {
-    let owned: BTreeSet<String> = std::iter::once(ENTRY_FILE.to_owned())
-        .chain(modules.iter().map(|(file, _)| file.replace('\\', "/")))
-        .collect();
-    let mut dirs: Vec<PathBuf> = vec![output_dir.to_path_buf()];
-    while let Some(dir) = dirs.pop() {
-        let entries = fs::read_dir(&dir).map_err(|err| {
+    let Some(previous) = read_owned_record(output_dir) else {
+        return Ok(());
+    };
+    let mut emptied_dirs: Vec<PathBuf> = Vec::new();
+    for file in previous {
+        if owned.contains(&file) {
+            continue;
+        }
+        // WHY: the record is this build's own output; the relative-`.py`
+        // guard keeps a hand-edited record from naming anything outside the
+        // emitted module set's shape.
+        if file.starts_with('/') || file.contains("..") || !file.ends_with(".py") || file.is_empty()
+        {
+            continue;
+        }
+        let path = output_dir.join(&file);
+        if !path.is_file() {
+            continue;
+        }
+        fs::remove_file(&path).map_err(|err| {
             crate::package_diagnostic_error(format!(
-                "failed to read Python module dir '{}': {err}",
-                dir.display()
+                "failed to remove stale '{}': {err}",
+                path.display()
             ))
             .with_arg("issue", "package_python_emit_failed")
             .with_arg("target", "python")
+            .with_arg(
+                crate::exit_status::CLASS_ARG,
+                crate::exit_status::CLASS_CANT_CREATE,
+            )
         })?;
-        for entry in entries {
-            let entry = entry.map_err(|err| {
-                crate::package_diagnostic_error(format!(
-                    "failed to inspect Python module dir '{}': {err}",
-                    dir.display()
-                ))
-                .with_arg("issue", "package_python_emit_failed")
-                .with_arg("target", "python")
-            })?;
-            let path = entry.path();
-            if path.is_dir() {
-                dirs.push(path);
-                continue;
-            }
-            if path.extension().and_then(|ext| ext.to_str()) != Some("py") {
-                continue;
-            }
-            let relative = path
-                .strip_prefix(output_dir)
-                .map_or_else(|_| path.clone(), |rel| rel.to_path_buf());
-            let name = relative.to_string_lossy().replace('\\', "/");
-            if owned.contains(&name) {
-                continue;
-            }
-            fs::remove_file(&path).map_err(|err| {
-                crate::package_diagnostic_error(format!(
-                    "failed to remove stale '{}': {err}",
-                    path.display()
-                ))
-                .with_arg("issue", "package_python_emit_failed")
-                .with_arg("target", "python")
-                .with_arg(
-                    crate::exit_status::CLASS_ARG,
-                    crate::exit_status::CLASS_CANT_CREATE,
-                )
-            })?;
+        if let Some(parent) = path.parent() {
+            emptied_dirs.push(parent.to_path_buf());
+        }
+    }
+    // Deepest first, so a nested module directory disappears before its
+    // parent is judged empty. The output root itself is never removed.
+    emptied_dirs.sort_by(|a, b| b.components().cmp(a.components()));
+    emptied_dirs.dedup();
+    for dir in emptied_dirs {
+        if dir != output_dir {
+            let _ = fs::remove_dir(&dir);
         }
     }
     Ok(())
+}
+
+/// The owned-file record's path inside the output directory:
+/// `.faber-python-modules.json`, the JSON list of files the previous build
+/// of this package wrote. Cleanup deletes only files the record names, so a
+/// build never touches a `.py` it did not write — the output directory can
+/// be a user-supplied `--out-dir`.
+fn owned_record_path(output_dir: &Path) -> PathBuf {
+    output_dir.join(".faber-python-modules.json")
+}
+
+/// The files the previous build recorded, or `None` when no readable record
+/// exists (first build, or a record another writer clobbered).
+fn read_owned_record(output_dir: &Path) -> Option<Vec<String>> {
+    let raw = fs::read_to_string(owned_record_path(output_dir)).ok()?;
+    let record = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    let files = record.get("files")?.as_array()?;
+    Some(
+        files
+            .iter()
+            .filter_map(|file| file.as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+/// Record this build's owned files, so the next build can clean exactly them.
+fn write_owned_record(output_dir: &Path, owned: &BTreeSet<String>) -> Result<(), Diagnostic> {
+    let record = json!({"files": owned.iter().collect::<Vec<_>>()});
+    fs::write(owned_record_path(output_dir), format!("{record}\n")).map_err(|err| {
+        crate::package_diagnostic_error(format!(
+            "failed to write '{}': {err}",
+            owned_record_path(output_dir).display()
+        ))
+        .with_arg("issue", "package_python_emit_failed")
+        .with_arg("target", "python")
+        .with_arg(
+            crate::exit_status::CLASS_ARG,
+            crate::exit_status::CLASS_CANT_CREATE,
+        )
+    })
 }
 
 #[cfg(test)]

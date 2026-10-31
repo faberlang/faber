@@ -45,10 +45,6 @@ pub struct PackageCompileResult {
     /// codegen. This output is explicit, never hidden thread-local state.
     #[cfg(feature = "hir-python")]
     pub python_modules: Vec<(String, String)>,
-    /// Python `(local binding, merged-stream name)` pairs the single-stream
-    /// fold writes after the sibling bodies (namespace and member aliases).
-    #[cfg(feature = "hir-python")]
-    pub python_bindings: Vec<(String, String)>,
 }
 
 /// Go package-emission seam: faber's `generate_package_go_result` (uses the
@@ -89,8 +85,6 @@ pub fn compile_failure(diagnostics: Vec<Diagnostic>) -> PackageCompileResult {
         go_modules: Vec::new(),
         #[cfg(feature = "hir-python")]
         python_modules: Vec::new(),
-        #[cfg(feature = "hir-python")]
-        python_bindings: Vec::new(),
     }
 }
 
@@ -131,7 +125,6 @@ fn unsupported_plan_failure(plan: ArtifactPlan, input: &Path) -> PackageCompileR
 pub fn compile_package(config: &Config, input: &Path, seams: &EmissionSeams) -> CompileResult {
     let mut result = compile_package_result(config, input, seams);
     fold_go_modules_into_output(&mut result);
-    fold_python_modules_into_output(&mut result);
     std::mem::replace(
         &mut result.compile_result,
         compile_failure(Vec::new()).compile_result,
@@ -173,64 +166,6 @@ fn fold_go_modules_into_output(result: &mut PackageCompileResult) {
 /// Without `hir-go` there is no Go output to fold.
 #[cfg(not(feature = "hir-go"))]
 fn fold_go_modules_into_output(_result: &mut PackageCompileResult) {}
-
-/// Fold the Python multi-module collection into the single output stream.
-///
-/// `faber build -t python` consumes [`PackageCompileResult::python_modules`]
-/// through the generic package lane, which writes one output file: the
-/// sibling units merge into the entry source dependencies-first (the pure
-/// `merge_package_modules` fold), so the emitted `.py` runs standalone.
-/// Multi-file consumers read the collection from `compile_package_result`
-/// instead.
-#[cfg(feature = "hir-python")]
-fn fold_python_modules_into_output(result: &mut PackageCompileResult) {
-    if result.python_modules.is_empty() {
-        return;
-    }
-    match result.compile_result.output.take() {
-        Some(radix_module::Output::Python(python)) => {
-            let modules = result
-                .python_modules
-                .iter()
-                .map(|(file_name, code)| radix_hir_python::PythonPackageModule {
-                    // The file path nests the unit's segments as directories;
-                    // the import spelling dots them (`sub/thing` → `sub.thing`).
-                    module: file_name.trim_end_matches(".py").replace('/', "."),
-                    code: code.clone(),
-                })
-                .collect::<Vec<_>>();
-            let internal_specifiers = modules
-                .iter()
-                .map(|module| module.module.clone())
-                .collect::<std::collections::BTreeSet<_>>();
-            match radix_hir_python::merge_package_modules(
-                &python.code,
-                &modules,
-                &internal_specifiers,
-                &result.python_bindings,
-            ) {
-                Ok(code) => {
-                    result.compile_result.output =
-                        Some(radix_module::Output::Python(radix_module::PythonOutput {
-                            code,
-                        }));
-                }
-                Err(err) => {
-                    result.compile_result.diagnostics.push(
-                        crate::package_diagnostic_error(err.to_string())
-                            .with_arg("issue", "package_python_merge_collision")
-                            .with_arg("target", "python"),
-                    );
-                }
-            }
-        }
-        output => result.compile_result.output = output,
-    }
-}
-
-/// Without `hir-python` there is no Python output to fold.
-#[cfg(not(feature = "hir-python"))]
-fn fold_python_modules_into_output(_result: &mut PackageCompileResult) {}
 
 /// Compile a package and keep the full Go result envelope. Used by Faber's
 /// Go package adapter; `compile_package` returns only the compiler result.
@@ -466,12 +401,10 @@ fn compile_package_ts(
             go_modules: Vec::new(),
             #[cfg(feature = "hir-python")]
             python_modules: Vec::new(),
-            python_bindings: Vec::new(),
         }
     }
 }
 
-#[cfg(feature = "hir-python")]
 fn compile_package_python(package: &AnalyzedProgram, input: &Path) -> PackageCompileResult {
     #[cfg(not(feature = "hir-python"))]
     return compile_failure(vec![
@@ -598,7 +531,6 @@ fn compile_package_wasm(package: AnalyzedProgram, input: &Path) -> PackageCompil
             go_modules: Vec::new(),
             #[cfg(feature = "hir-python")]
             python_modules: Vec::new(),
-            python_bindings: Vec::new(),
         }
     }
 }

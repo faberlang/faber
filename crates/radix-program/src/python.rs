@@ -3,22 +3,18 @@
 //! Mirrors the Wasm lane's posture: the compiler assembles the package itself,
 //! with no product toolchain seam. Every unit is emitted through the shared
 //! HIR→Python codegen as a standalone module — per-module `.py` emission with
-//! imports derived from analyzed identity, exactly as `decl.rs
-//! generate_import` spells them — and the collection travels in
+//! imports derived from analyzed identity — and the collection travels in
 //! [`PackageCompileResult::python_modules`] (the Go `go_modules` analog).
 //!
-//! The generic package build lane writes a single output, so
-//! `compile_package` folds the collection into the entry stream through the
-//! pure [`merge_package_modules`] (the TypeScript fold, adapted to Python's
-//! namespace-import shape): sibling bodies join the entry stream
-//! dependencies-first, sibling import lines are dropped, and each sibling's
-//! top-level names are bound into a namespace object under the name its
-//! importers spell, so qualified references (`geometry.area`, `decl.mk`)
-//! keep working. A product multi-file writer later can consume
-//! `python_modules` plus the entry code from `compile_package_result`
-//! directly.
+//! Filenames and imports share one law: both derive from the analyzed module
+//! identity of the unit. A sibling at `src/sub/thing.fab` is written as
+//! `sub/thing.py`, and every importer's `import` line spells the same segments
+//! dotted (`import sub.thing as thing`) through the package-import override
+//! installed on the codegen — never the textual import path, which cannot
+//! express `../` escapes, frontmatter groups, or identifier sanitization. The
+//! product writer (`faber build -t python`) consumes the collection and the
+//! entry directly; there is no single-stream fold.
 
-use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use radix_hir_python::PythonCodegen;
@@ -31,7 +27,7 @@ use crate::emit::{PackageCompileResult, compile_failure};
 use crate::package_diagnostic_error;
 
 /// Assemble a Python package: every unit as a standalone `.py` module with
-/// its analyzed imports, plus the entry stream the fold runs.
+/// its analyzed imports, plus the entry module the writer runs.
 pub(crate) fn compile_package_python(
     package: &AnalyzedProgram,
     input: &Path,
@@ -49,7 +45,7 @@ pub(crate) fn compile_package_python(
     };
 
     let mut entry_code = None;
-    let mut sibling_files: Vec<(String, String, String)> = Vec::new();
+    let mut sibling_files: Vec<(String, String)> = Vec::new();
     for (id, unit) in &package.nodes {
         let code = match generate_python_unit(unit) {
             Ok(code) => code,
@@ -68,16 +64,11 @@ pub(crate) fn compile_package_python(
         if *id == entry_id {
             entry_code = Some(code);
         } else {
-            // The Python module spelling the package's imports write: the
-            // unit's path segments, dotted. The file name nests the same
-            // segments as directories, as the artifact plan lays out.
-            let module = unit.module_segments.join(".");
-            let file = if unit.module_segments.is_empty() {
-                "__init__.py".to_owned()
-            } else {
-                format!("{}.py", unit.module_segments.join("/"))
-            };
-            sibling_files.push((file, module, code));
+            // The unit's analyzed identity is the file name: segments nested
+            // as directories, each sanitized as a Python identifier so the
+            // stem matches the dotted spelling its importers use.
+            let file = python_module_file(&unit.module_segments);
+            sibling_files.push((file, code));
         }
     }
     let Some(entry_code) = entry_code else {
@@ -90,9 +81,6 @@ pub(crate) fn compile_package_python(
         return compile_failure(diagnostics);
     };
 
-    let internal_specifiers = internal_import_specifiers(package);
-    let bindings = internal_import_bindings(package, &internal_specifiers);
-
     PackageCompileResult {
         compile_result: radix_module::CompileResult {
             output: Some(radix_module::Output::Python(radix_module::PythonOutput {
@@ -103,12 +91,22 @@ pub(crate) fn compile_package_python(
         #[cfg(feature = "hir-go")]
         go_modules: Vec::new(),
         #[cfg(feature = "hir-python")]
-        python_modules: sibling_files
-            .iter()
-            .map(|(file, _, code)| (file.clone(), code.clone()))
-            .collect(),
-        #[cfg(feature = "hir-python")]
-        python_bindings: bindings,
+        python_modules: sibling_files,
+    }
+}
+
+/// The emitted file name of a unit's identity: the dotted module spelling
+/// nested as directories (`["sub", "thing"]` → `sub/thing.py`). A unit whose
+/// identity is the source root itself (`mod.fab` beside the entry) becomes
+/// the directory's `__init__.py`.
+fn python_module_file(segments: &[String]) -> String {
+    if segments.is_empty() {
+        "__init__.py".to_owned()
+    } else {
+        format!(
+            "{}.py",
+            radix_hir_python::python_module_spelling(segments).replace('.', "/")
+        )
     }
 }
 
@@ -121,6 +119,7 @@ fn generate_python_unit(
     r#gen.set_display_tokens(analysis.display_tokens.clone());
     r#gen.set_failable_facts(&failable_facts(analysis));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies.ordo_order.comparisons);
+    r#gen.set_package_import_modules(sibling_import_modules(analysis));
     register_python_imports(&mut r#gen, analysis);
     let output = r#gen.generate(&analysis.hir, &analysis.types, &analysis.interner)?;
     Ok(output.code)
@@ -141,24 +140,83 @@ fn failable_facts(analysis: &AnalyzedModule) -> radix_hir_python::FailableFacts 
     }
 }
 
-/// Register the merged-stream spellings of the unit's imported definitions.
+/// Sibling-import spellings for one unit: raw import path → the dotted Python
+/// module of the target unit's analyzed identity.
+///
+/// The analyzed package identities map each import's *binding* (the namespace
+/// name its references spell, or the raw path for a selective import, which
+/// binds no namespace) to the target file's module segments. Walking the
+/// unit's imports with the same key recovers the target identity, so the
+/// emitted `import` line names the module file the assembly writes — even
+/// when the path itself cannot (`../other`, a frontmatter group, or segments
+/// that need Python identifier sanitization). Imports the analysis did not
+/// resolve to a sibling (libraries, target natives) keep the textual
+/// transform.
+fn sibling_import_modules(analysis: &AnalyzedModule) -> std::collections::BTreeMap<String, String> {
+    let mut modules = std::collections::BTreeMap::new();
+    let Some(identities) = analysis.package_import_identities.as_ref() else {
+        return modules;
+    };
+    for item in &analysis.hir.items {
+        let radix_module::hir::HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.target.is_some() {
+            continue;
+        }
+        let path = analysis.interner.resolve(import.path).to_owned();
+        // A selective import binds no namespace, so the identity table keys it
+        // by its raw path; a namespace import keys by the binding its items
+        // spell (the alias when one was spelled, D7.7's declared module name
+        // otherwise) — the same key the analysis builds.
+        let keys = if import.selective {
+            vec![path.clone()]
+        } else {
+            import
+                .items
+                .iter()
+                .map(|item| {
+                    analysis
+                        .interner
+                        .resolve(item.alias.unwrap_or(item.name))
+                        .to_owned()
+                })
+                .collect()
+        };
+        for key in keys {
+            let Some(segments) = identities.imports.get(&key) else {
+                continue;
+            };
+            if segments.is_empty() {
+                continue;
+            }
+            modules.insert(
+                path.clone(),
+                radix_hir_python::python_module_spelling(segments),
+            );
+        }
+    }
+    modules
+}
+
+/// Register the per-module spellings of the unit's imported definitions.
 ///
 /// The per-unit name catalog only knows local declarations, so references
 /// into sibling modules (`decl.mk`, a `decl.Mensura` annotation) resolve
 /// through registrations instead: the namespace binding's own definition
 /// spells the binding, and the file interface's type exports keep their
 /// member spelling qualified through the binding (`shapes.Circle`) — both
-/// the standalone module file and the merged stream resolve the member
-/// through the binding (the module attribute on its own file, the namespace
-/// object the merge writes). This mirrors the Go registration at the same
-/// boundary.
+/// the standalone module file and any consumer resolve the member through
+/// the binding (the module attribute on its own file). This mirrors the Go
+/// registration at the same boundary.
 fn register_python_imports(r#gen: &mut PythonCodegen<'_>, analysis: &AnalyzedModule) {
     let resolver = &analysis.resolver;
     let interner = &analysis.interner;
     let libraries = &analysis.libraries;
     // Defs a spelled import already registered with a qualified spelling; the
     // bindingless walk below must not clobber them with the bare member name.
-    let mut registered: HashSet<radix_module::hir::DefId> = HashSet::new();
+    let mut registered: std::collections::HashSet<radix_module::hir::DefId> =
+        std::collections::HashSet::new();
     for item in &analysis.hir.items {
         let radix_module::hir::HirItemKind::Import(import) = &item.kind else {
             continue;
@@ -206,83 +264,4 @@ fn register_python_imports(r#gen: &mut PythonCodegen<'_>, analysis: &AnalyzedMod
             r#gen.register_imported_def(export.def_id, interner.resolve(canonical).to_owned());
         }
     }
-}
-
-/// Python module spellings in the package that name a sibling unit (`./` or
-/// `../` relative import paths, normalized the way the import emitter spells
-/// them). The fold drops those import lines.
-fn internal_import_specifiers(package: &AnalyzedProgram) -> BTreeSet<String> {
-    let mut specifiers = BTreeSet::new();
-    for unit in package.nodes.values() {
-        for item in &unit.analysis.hir.items {
-            let radix_module::hir::HirItemKind::Import(import) = &item.kind else {
-                continue;
-            };
-            if import.target.is_some() {
-                continue;
-            }
-            let path = unit.analysis.interner.resolve(import.path);
-            if path.starts_with("./") || path.starts_with("../") {
-                specifiers.insert(normalize_python_module(path));
-            }
-        }
-    }
-    specifiers
-}
-
-/// `(local binding, merged-stream name)` pairs the fold writes after the
-/// sibling bodies: namespace aliases (`geometry = planum`) and selective
-/// member aliases (`make = mk`) for imports that name a sibling.
-fn internal_import_bindings(
-    package: &AnalyzedProgram,
-    internal_specifiers: &BTreeSet<String>,
-) -> Vec<(String, String)> {
-    let mut bindings = Vec::new();
-    for unit in package.nodes.values() {
-        for item in &unit.analysis.hir.items {
-            let radix_module::hir::HirItemKind::Import(import) = &item.kind else {
-                continue;
-            };
-            if import.target.is_some() {
-                continue;
-            }
-            let module = normalize_python_module(unit.analysis.interner.resolve(import.path));
-            if !internal_specifiers.contains(&module) {
-                continue;
-            }
-            let canon = module.rsplit('.').next().unwrap_or(&module).to_owned();
-            if import.selective {
-                for member in &import.items {
-                    let local = member.alias.as_ref().unwrap_or(&member.name);
-                    bindings.push((
-                        unit.analysis.interner.resolve(*local).to_owned(),
-                        unit.analysis.interner.resolve(member.name).to_owned(),
-                    ));
-                }
-            } else if !import.items.is_empty() {
-                // A namespace import: the binding is the item's local name
-                // (the declared module name when none was spelled, D7.7).
-                let item = &import.items[0];
-                let binding = item.alias.as_ref().unwrap_or(&item.name);
-                let binding = unit.analysis.interner.resolve(*binding).to_owned();
-                if binding != canon {
-                    bindings.push((binding, canon));
-                }
-            }
-        }
-    }
-    bindings.sort();
-    bindings.dedup();
-    bindings
-}
-
-/// Normalize a relative import path to the Python module spelling the import
-/// emitter writes (`./planum` becomes `planum`).
-fn normalize_python_module(path: &str) -> String {
-    let trimmed = path
-        .trim_start_matches("./")
-        .trim_start_matches('/')
-        .trim_end_matches(".fab")
-        .trim_end_matches(".py");
-    trimmed.replace(['/', '\\'], ".")
 }
