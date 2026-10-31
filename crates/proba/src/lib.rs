@@ -28,7 +28,11 @@ use radix_mir_runner::{
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+// Protects temporary replacement of Rust's process-global panic hook.
+static PANIC_HOOK_LOCK: Mutex<()> = Mutex::new(());
 
 /// How a proba case executes its `@ kernel` calls.
 #[derive(Clone, Copy)]
@@ -851,7 +855,11 @@ fn execute_case(
         timeout_secs.and_then(|secs| Instant::now().checked_add(Duration::from_secs(secs)));
     // Assertion failures call Host::abort which panics on BufferHost; catch as a
     // body failure. Under erratur, this captured failure is the expected result.
-    // Silence the default panic hook so failed cases do not dump a backtrace to stderr.
+    // Temporarily silence the process panic hook so failed cases do not dump a
+    // backtrace to stderr.
+    let _panic_hook_guard = PANIC_HOOK_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let trapped = catch_unwind(AssertUnwindSafe(|| {
@@ -895,6 +903,7 @@ fn execute_case(
         }
     }));
     std::panic::set_hook(previous_hook);
+    drop(_panic_hook_guard);
     let (run_result, stats) = match trapped {
         Ok(pair) => pair,
         Err(payload) => {

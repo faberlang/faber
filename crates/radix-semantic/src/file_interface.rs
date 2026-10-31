@@ -394,6 +394,12 @@ pub enum InterfaceTypeSnapshot {
     Union(Vec<InterfaceTypeSnapshot>),
     Intersection(Vec<InterfaceTypeSnapshot>),
     Tuple(Vec<InterfaceTypeSnapshot>),
+    /// Compiler-owned nominal whose declaration identity is re-established
+    /// from the importing resolver.  Builtin frame declarations are injected
+    /// after collection and have no module identity to carry across this
+    /// boundary, so representing them as ordinary name-bearing nominals would
+    /// either lose their identity or incorrectly attach the provider module.
+    BuiltinNominal(InterfaceBuiltinNominal),
     Nominal(InterfaceNominalType),
 }
 
@@ -647,6 +653,28 @@ pub struct InterfaceNominalType {
     /// (faber package path) leave this false and stay kind-exact
     /// (council-11 `correct_before_next_phase`).
     pub kind_guessed: bool,
+}
+
+/// Compiler-owned nominal identities that may occur inside an exported
+/// interface.  These are resolved through the consumer's builtin registry,
+/// never by their source spelling or by a provider module identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InterfaceBuiltinNominal {
+    Sermo,
+    Scrinium,
+    Meus,
+    Tuus,
+    Status,
+}
+
+impl InterfaceBuiltinNominal {
+    #[must_use]
+    pub const fn kind(self) -> InterfaceNominalKind {
+        match self {
+            Self::Sermo | Self::Scrinium | Self::Meus | Self::Tuus => InterfaceNominalKind::Struct,
+            Self::Status => InterfaceNominalKind::Enum,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1146,6 +1174,9 @@ fn snapshot_nominal_type(
     let Some(resolver) = resolver else {
         return Err(FileInterfaceError::NominalTypeUnsupported { kind });
     };
+    if let Some(builtin) = resolver.builtin_nominal_for_def_id(kind, def_id) {
+        return Ok(InterfaceTypeSnapshot::BuiltinNominal(builtin));
+    }
     let Some(symbol) = resolver.get_symbol(def_id) else {
         return Err(FileInterfaceError::NominalTypeUnsupported { kind });
     };
@@ -1369,6 +1400,24 @@ fn import_interface_type_inner(
                 .map(|element| import_interface_type_inner(element, types, interner, resolver))
                 .collect::<FileInterfaceResult<Vec<_>>>()?;
             Ok(types.tuple(elements))
+        }
+        InterfaceTypeSnapshot::BuiltinNominal(builtin) => {
+            let Some(resolver) = resolver else {
+                return Err(FileInterfaceError::NominalTypeUnsupported {
+                    kind: builtin.kind(),
+                });
+            };
+            let Some(def_id) = resolver.builtin_nominal_def_id(*builtin) else {
+                return Err(FileInterfaceError::NominalTypeUnsupported {
+                    kind: builtin.kind(),
+                });
+            };
+            let ty = match builtin.kind() {
+                InterfaceNominalKind::Struct => Type::Struct(def_id),
+                InterfaceNominalKind::Enum => Type::Enum(def_id),
+                InterfaceNominalKind::Interface => Type::Interface(def_id),
+            };
+            Ok(types.intern(ty))
         }
         InterfaceTypeSnapshot::Nominal(nominal) => {
             import_nominal_type(nominal, types, interner, resolver)

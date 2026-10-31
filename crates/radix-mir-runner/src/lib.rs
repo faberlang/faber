@@ -481,6 +481,29 @@ struct Frame {
     blocks: Vec<OpenBlock>,
 }
 
+impl Frame {
+    /// Drop storage-bearing values in the same order MIR lexical cleanup uses:
+    /// temps first, then locals, each in reverse declaration order. Database
+    /// prepared writers must release before their owning transactions, or a
+    /// transaction rollback can report `Busy` and leave the resource open.
+    fn release_storage_reverse(&mut self) {
+        // `MirOperand::Value` caches are implicit copies, not roots. Drop
+        // them before the storage slots so they cannot prolong a lease after
+        // its lexical owner is released.
+        self.values.clear();
+        for slot in self.temps.iter_mut().rev() {
+            if let Some(value) = slot.take() {
+                value.release_storage();
+            }
+        }
+        for slot in self.locals.iter_mut().rev() {
+            if let Some(value) = slot.take() {
+                value.release_storage();
+            }
+        }
+    }
+}
+
 /// One open handled block (U9-5): the delivery target of a queued kernel error.
 struct OpenBlock {
     /// Unique per dynamic entry, increasing; the owner tag of its launches.
@@ -1996,6 +2019,25 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     }
 
     fn pop_frame(&mut self) -> Option<Frame> {
+        let mut frame = self.frames.pop();
+        if let Some(frame) = frame.as_mut() {
+            frame.release_storage_reverse();
+        }
+        if let Some(frame) = frame.as_ref()
+            && let Some(stats) = self.stats.as_mut()
+        {
+            stats.leave_function(frame.function);
+        }
+        frame
+    }
+
+    /// Pop a frame that is being parked, not finished: a generator suspended
+    /// at its `cede` keeps its whole state (locals, temps, caches) for its
+    /// next resumption. The teardown release must not run here — it takes
+    /// every slot, and the resumed generator would read uninitialized locals.
+    /// Abandoned cursors still release: the parked frame
+    /// drops with the cursor's last reference and its slots drop with it.
+    fn park_frame(&mut self) -> Option<Frame> {
         let frame = self.frames.pop();
         if let Some(frame) = frame.as_ref()
             && let Some(stats) = self.stats.as_mut()
@@ -2278,17 +2320,38 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     };
                     self.return_error = None;
                     self.return_value = Some(value);
+                    // Capture mut-parameter writeback values before the frame
+                    // teardown clears its storage in reverse lexical order.
+                    let pending_writebacks = self
+                        .frames
+                        .last_mut()
+                        .map(|frame| std::mem::take(&mut frame.mut_writebacks))
+                        .unwrap_or_default();
+                    let mut writebacks = Vec::with_capacity(pending_writebacks.len());
+                    let mut writeback_error = None;
+                    for (caller, place, local) in pending_writebacks {
+                        let Some(value) = self
+                            .frames
+                            .last()
+                            .and_then(|frame| frame.locals.get(local.0 as usize))
+                            .cloned()
+                            .flatten()
+                        else {
+                            writeback_error = Some(RunnerError::internal(
+                                terminator.span,
+                                "mut write-back parameter cell is uninitialized",
+                            ));
+                            break;
+                        };
+                        writebacks.push((caller, place, value));
+                    }
+                    if let Some(error) = writeback_error {
+                        self.fail(error);
+                        continue;
+                    }
                     let returned = self.pop_frame();
-                    if let Some(mut frame) = returned {
-                        for (caller, place, local) in std::mem::take(&mut frame.mut_writebacks) {
-                            let Some(value) = frame.locals.get(local.0 as usize).cloned().flatten()
-                            else {
-                                self.fail(RunnerError::internal(
-                                    terminator.span,
-                                    "mut write-back parameter cell is uninitialized",
-                                ));
-                                break;
-                            };
+                    if let Some(frame) = returned {
+                        for (caller, place, value) in writebacks {
                             if let Err(error) =
                                 self.write_place_at(caller, &place, value, terminator.span)
                             {
@@ -2481,6 +2544,28 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 Ok(StatementOutcome::Continue)
             }
             MirStatementKind::RuntimeCall { destination, call } => {
+                if matches!(
+                    call.intrinsic,
+                    radix_mir::MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage)
+                ) {
+                    let base = match call.args.first() {
+                        Some(MirOperand::Place(place)) if place.projections.is_empty() => {
+                            place.base.clone()
+                        }
+                        Some(MirOperand::Temp(temp)) => MirPlaceBase::Temp(*temp),
+                        _ => {
+                            return Err(RunnerError::internal(
+                                statement.span,
+                                "release storage requires an unprojected local or temporary",
+                            ));
+                        }
+                    };
+                    self.release_storage_slot(base, statement.span)?;
+                    if let Some(destination) = destination {
+                        self.write_place(destination, Value::Unit, statement.span)?;
+                    }
+                    return Ok(StatementOutcome::Continue);
+                }
                 if let radix_mir::MirIntrinsic::DeviceBlock(op) = &call.intrinsic {
                     return self.execute_device_block(*op, call, statement.span);
                 }
@@ -2539,6 +2624,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         {
                             self.propagate_runtime_failure(error).map(|_| None)
                         }
+                        Err(error) if error.is_conversion_failure() => {
+                            self.propagate_runtime_failure(error).map(|_| None)
+                        }
                         Err(error) => Err(error),
                     },
                 };
@@ -2588,6 +2676,58 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    fn release_storage_slot(&mut self, base: MirPlaceBase, span: Span) -> Result<(), RunnerError> {
+        let (value, cache_keys) = {
+            let frame = self
+                .frames
+                .last_mut()
+                .ok_or_else(|| RunnerError::internal(span, "release storage without a frame"))?;
+            let value = match &base {
+                MirPlaceBase::Local(local) => frame.locals.get_mut(local.0 as usize),
+                MirPlaceBase::Temp(temp) => frame.temps.get_mut(temp.0 as usize),
+            }
+            .and_then(Option::take);
+            let cache_keys = value.as_ref().map_or_else(Vec::new, |value| {
+                frame
+                    .values
+                    .iter()
+                    .filter_map(|(id, candidate)| value.shares_storage(candidate).then_some(*id))
+                    .collect::<Vec<_>>()
+            });
+            (value, cache_keys)
+        };
+
+        {
+            let frame = self
+                .frames
+                .last_mut()
+                .ok_or_else(|| RunnerError::internal(span, "release storage without a frame"))?;
+            for id in cache_keys {
+                frame.values.remove(&id);
+            }
+        }
+        if let Some(value) = value {
+            value.release_storage();
+        }
+        let frame = self
+            .frames
+            .last_mut()
+            .ok_or_else(|| RunnerError::internal(span, "release storage without a frame"))?;
+        match base {
+            MirPlaceBase::Local(local) => write_slot(
+                &mut frame.locals,
+                local.0 as usize,
+                Value::Unit,
+                span,
+                "local",
+            )?,
+            MirPlaceBase::Temp(temp) => {
+                write_slot(&mut frame.temps, temp.0 as usize, Value::Unit, span, "temp")?
+            }
+        }
+        Ok(())
+    }
+
     fn propagate_runtime_failure(
         &mut self,
         error: RunnerError,
@@ -2604,7 +2744,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         // Every other failure keeps the text payload and its textus/ignotum
         // alternate exit.
         let fault = fault_record_args(&error);
-        let accepts_payload = if fault.is_some() {
+        let database_fault = database_fault_args(&error);
+        let accepts_payload = if fault.is_some() || database_fault.is_some() {
             matches!(
                 self.types.get(error_ty.semantic_id()),
                 Type::Primitive(Primitive::Textus | Primitive::Ignotum | Primitive::Valor)
@@ -2631,7 +2772,12 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         };
 
         self.return_value = None;
-        self.return_error = Some(failure_channel_value(&primitive, fault, error.message));
+        self.return_error = Some(failure_channel_value(
+            &primitive,
+            fault,
+            database_fault,
+            error.message,
+        ));
         self.pop_frame();
         Ok(StatementOutcome::FrameReturned)
     }
@@ -4396,6 +4542,30 @@ fn fault_record_args(error: &RunnerError) -> Option<(String, String)> {
     ))
 }
 
+fn database_fault_args(error: &RunnerError) -> Option<Vec<(String, String)>> {
+    let kind = error.arg("db_kind")?;
+    let operation = error.arg("db_operation")?;
+    let mut facts = vec![
+        ("kind".to_owned(), kind.to_owned()),
+        ("operation".to_owned(), operation.to_owned()),
+    ];
+    for key in [
+        "source",
+        "row",
+        "column",
+        "expected",
+        "observed",
+        "primary_code",
+        "extended_code",
+        "message",
+    ] {
+        if let Some(value) = error.arg(&format!("db_{key}")) {
+            facts.push((key.to_owned(), value.to_owned()));
+        }
+    }
+    Some(facts)
+}
+
 /// Shape the alternate-exit payload for a runtime failure.
 ///
 /// Only an ignotum or valor channel receives the two-entry fault record;
@@ -4404,14 +4574,46 @@ fn fault_record_args(error: &RunnerError) -> Option<(String, String)> {
 fn failure_channel_value(
     channel: &Primitive,
     fault: Option<(String, String)>,
+    database_fault: Option<Vec<(String, String)>>,
     message: String,
 ) -> Value {
-    match (fault, channel) {
-        (Some((kind, path)), Primitive::Ignotum | Primitive::Valor) => {
+    match (database_fault, fault, channel) {
+        (Some(facts), _, Primitive::Ignotum | Primitive::Valor) => database_fault_value(&facts),
+        (Some(_), _, _) => Value::Str(message),
+        (_, Some((kind, path)), Primitive::Ignotum | Primitive::Valor) => {
             routes::fault_record_value(&kind, &path)
         }
-        _ => Value::Str(message),
+        (_, _, _) => Value::Str(message),
     }
+}
+
+fn database_fault_value(facts: &[(String, String)]) -> Value {
+    let mut fields = FxHashMap::default();
+    for key in [
+        "kind",
+        "operation",
+        "source",
+        "row",
+        "column",
+        "expected",
+        "observed",
+        "primary_code",
+        "extended_code",
+        "message",
+    ] {
+        fields.insert(MapKey::Str(key.to_owned()), Value::Nil);
+    }
+    for (key, value) in facts {
+        let item = match key.as_str() {
+            "row" | "primary_code" | "extended_code" => value
+                .parse::<i64>()
+                .map(Value::Int)
+                .unwrap_or_else(|_| Value::Str(value.clone())),
+            _ => Value::Str(value.clone()),
+        };
+        fields.insert(MapKey::Str(key.clone()), item);
+    }
+    Value::Map(Rc::new(RefCell::new(fields)))
 }
 
 /// Decode a lexer `ascii` literal payload through the one escape table.

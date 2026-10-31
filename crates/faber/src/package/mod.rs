@@ -67,6 +67,8 @@ pub mod mir;
 mod packed_projection;
 #[cfg(feature = "hir-ts")]
 mod product;
+#[cfg(feature = "hir-python")]
+mod python_build;
 #[cfg(feature = "hir-rust")]
 mod runtime_dependency;
 #[cfg(any(feature = "hir-rust", feature = "hir-go", feature = "hir-ts"))]
@@ -92,6 +94,20 @@ mod ts_runtime;
 #[cfg(feature = "hir-rust")]
 #[cfg(test)]
 pub(crate) use binding::verify_library_binding_shapes;
+
+/// Canonical host triple for a supported native (arch, os) pair: the name a
+/// native lane embeds its runtime archive under (`llvm-host` and `clif`).
+/// Native host builds only; there is no cross-compilation support table.
+pub(crate) fn host_target_triple(arch: &str, os: &str) -> Option<String> {
+    match (arch, os) {
+        ("aarch64", "macos") => Some("aarch64-apple-darwin".to_owned()),
+        ("x86_64", "macos") => Some("x86_64-apple-darwin".to_owned()),
+        ("aarch64", "linux") => Some("aarch64-unknown-linux-gnu".to_owned()),
+        ("x86_64", "linux") => Some("x86_64-unknown-linux-gnu".to_owned()),
+        _ => None,
+    }
+}
+
 pub use binding::{load_target_bindings, verify_library_bindings};
 #[cfg(feature = "hir-rust")]
 pub(crate) use cargo::{
@@ -115,8 +131,13 @@ pub use clif_jit::{cmd_run_clif_jit, run_default_engine_or_decline};
 #[cfg(feature = "mir-clif")]
 pub use cmd::compile_clif_package_input;
 pub use cmd::{
-    CHECKS_BUT_DOES_NOT_LOWER, DeviceAdviceRequest, cmd_build, cmd_check_package, cmd_emit_package,
-    should_treat_as_package_from_args, use_package_compiler, use_package_compiler_from_args,
+    CHECKS_BUT_DOES_NOT_LOWER, CheckTargetRefusalStep, DeviceAdviceRequest, cmd_build,
+    cmd_check_package, cmd_emit_package, should_treat_as_package_from_args, use_package_compiler,
+    use_package_compiler_from_args,
+};
+pub use cmd::{
+    compile_package_input, compile_package_metal_text, fail_compilation, fail_with_diagnostic,
+    report_diagnostics_and_exit_mode,
 };
 #[cfg(feature = "hir-go")]
 pub use go_build::go_program::cmd_run_go;
@@ -134,8 +155,9 @@ pub(crate) use manifest::manifest_locale;
 pub(crate) use manifest::validate_manifest;
 pub use manifest::{
     DeviceChoice, FaberManifest, ManifestProduct, ManifestProductEmit, ManifestProductKind,
-    ManifestProductShaders, manifest_package_build_target as manifest_build_target_for_input,
-    read_manifest, resolve_format_width, resolve_safe_kernels,
+    ManifestProductShaders, manifest_declared_build_target, manifest_declares_library,
+    manifest_package_build_target as manifest_build_target_for_input, read_manifest,
+    resolve_format_width, resolve_safe_kernels,
 };
 #[cfg(feature = "runner")]
 pub use manifest::{
