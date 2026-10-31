@@ -451,6 +451,15 @@ fn dispatch(command: Command) {
 fn cmd_check(args: crate::cli::CheckArgs) {
     reject_reader_locale_without_package(args.locale.as_deref(), &args.input, args.package);
     validate_deny_codes(&args.deny);
+    let check_target = args.target.map(crate::cli::FaberCliTarget::to_radix);
+    if check_target.is_some() {
+        // The target-refusal step compiles what a build would compile, so it
+        // needs the same input a build needs: a path, not stdin.
+        if args.input.is_empty() || args.input[0] == "-" {
+            eprintln!("error: `check --target` needs a file or package path, not stdin");
+            exit_status::exit_usage();
+        }
+    }
     let package_shaped = args.package || package::should_treat_as_package_from_args(&args.input);
     if args.lower && !package_shaped {
         eprintln!("error: `check --lower` needs a file or package path, not stdin");
@@ -513,6 +522,8 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 device,
                 partitions: args.partitions,
             }),
+            check_target,
+            Some(check_target_refusals as package::CheckTargetRefusalStep),
         );
     } else {
         cmd_check_file(
@@ -530,6 +541,186 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             false,
             false,
         );
+    }
+}
+
+/// The `check --target T` refusal step.
+///
+/// Runs the same compilation `faber build --target T` and `faber emit --target
+/// T` run for this input shape and reports its diagnostics, writing nothing:
+/// the emitted artifact is discarded. Package-shaped inputs take the same
+/// package route `faber emit` takes (the router both build and emit share);
+/// everything else compiles through the single-file lane emit takes, its
+/// package-analysis retry included. Any error diagnostic exits the way a
+/// refused build exits, so a check that prints `ok` cannot be refused later
+/// by a build for the same target.
+pub(crate) fn check_target_refusals(
+    target: radix::module::codegen::Target,
+    command: &CheckCommand,
+    input_path: &std::path::Path,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+) {
+    use radix::module::codegen::{OutputMode, Target};
+    // `faber build` refuses evm before any routing: it is a single-file emit
+    // target, and check refuses for the same reason with the same words.
+    if target == Target::MirEvm {
+        eprintln!(
+            "error: evm is an experimental single-file emit target; use faber emit --target evm, not build"
+        );
+        exit_status::exit_usage();
+    }
+    let result = if package::use_package_compiler_from_args(target, &command.input, command.package)
+    {
+        // Package lane. metal-text takes its merged-consumer compile (the
+        // package planner has no MirMetal artifact plan); everything else the
+        // plan-driven package compiler owns, including the package-MIR `clif`
+        // object emitter.
+        #[cfg(not(feature = "mir-metal"))]
+        if target == Target::MirMetal {
+            package::target_gate::exit_target_not_in_this_build(Target::MirMetal);
+        }
+        #[cfg(feature = "mir-metal")]
+        if target == Target::MirMetal {
+            let (config, _) = match package::config_with_locale(
+                target,
+                input_path,
+                command.locale.as_deref(),
+                command.diagnostics_locale.as_deref(),
+            ) {
+                Ok(selection) => selection,
+                Err(diag) => {
+                    package::fail_with_diagnostic(&package::attach_path_diagnostic_context(diag))
+                }
+            };
+            if let Err(diagnostics) = package::compile_package_metal_text(&config, input_path) {
+                package::report_diagnostics_and_exit_mode(
+                    &diagnostics,
+                    locale_pack,
+                    "metal-text package check failed",
+                    command.diagnostic_mode,
+                );
+            }
+            return;
+        }
+        // The artifact-family routes compile through their own prepare (the
+        // stage `faber build -t scena` / `-t fmir` / `-t fmir-text` runs
+        // before writing an image), not the plan-driven package compiler,
+        // which has no artifact plan for them.
+        #[cfg(not(feature = "runner"))]
+        if matches!(
+            target,
+            Target::MirScena | Target::MirFmir | Target::MirFmirBinary
+        ) {
+            package::target_gate::exit_target_not_in_this_build(target);
+        }
+        #[cfg(feature = "runner")]
+        if matches!(
+            target,
+            Target::MirScena | Target::MirFmir | Target::MirFmirBinary
+        ) {
+            let config = match package::config_with_locale(
+                target,
+                input_path,
+                command.locale.as_deref(),
+                command.diagnostics_locale.as_deref(),
+            ) {
+                Ok((config, _)) => config,
+                Err(diag) => {
+                    package::fail_with_diagnostic(&package::attach_path_diagnostic_context(diag))
+                }
+            };
+            let message = match target {
+                Target::MirScena => "scena package check failed",
+                Target::MirFmir => "fmir-text package check failed",
+                _ => "fmir package check failed",
+            };
+            let route = if target == Target::MirScena {
+                radix::program::mir::check_package_scena_route(
+                    &config,
+                    input_path,
+                    &package::mir::faber_mir_seams(),
+                )
+            } else {
+                radix::program::mir::check_package_fmir_route(
+                    &config,
+                    input_path,
+                    &package::mir::faber_mir_seams(),
+                )
+            };
+            if let Err(diagnostics) = route {
+                package::report_diagnostics_and_exit_mode(
+                    &diagnostics,
+                    locale_pack,
+                    message,
+                    command.diagnostic_mode,
+                );
+            }
+            return;
+        }
+        package::compile_package_input(
+            &command.input,
+            command.package,
+            target,
+            command.locale.as_deref(),
+            command.diagnostics_locale.as_deref(),
+        )
+        .0
+    } else {
+        // Single-file lane, the route `faber emit -t T <file>` takes —
+        // including its package-analysis retry, so a lone file whose
+        // `comptime` reaches an import does not over-refuse where emit
+        // re-emits through the linked import closure.
+        let (config, code_pack) = match package::config_with_locale(
+            target,
+            input_path,
+            command.locale.as_deref(),
+            command.diagnostics_locale.as_deref(),
+        ) {
+            Ok((config, pack)) => (
+                config
+                    .with_dev_locale_root()
+                    .with_warn_policy(radix::module::driver::WarnPolicy {
+                        deny_all_warnings: command.deny_warnings,
+                        deny_codes: command.deny_codes.clone(),
+                    }),
+                pack,
+            ),
+            Err(diag) => {
+                package::fail_with_diagnostic(&package::attach_path_diagnostic_context(diag))
+            }
+        };
+        let result = radix::module::Compiler::new(config).compile(input_path);
+        // The retry rebuilds its own config from this shape, exactly as emit
+        // hands its command over.
+        let emit_shape = EmitCommand {
+            input: command.input.clone(),
+            package: false,
+            target,
+            reflection: false,
+            #[cfg(feature = "mir-llvm")]
+            cuda_descriptor: None,
+            output: None,
+            diagnostic_mode: command.diagnostic_mode,
+            diagnostics_locale_pack: None,
+            locale: command.locale.clone(),
+            diagnostics_locale: command.diagnostics_locale.clone(),
+            output_mode: OutputMode::Application,
+            module_name: None,
+        };
+        emit::retry_single_file_via_package_analysis(&emit_shape, code_pack.as_ref(), result)
+    };
+
+    faber_cli::postprocess::print_diagnostics(
+        &result.diagnostics,
+        command.diagnostic_mode,
+        locale_pack,
+    );
+    if result
+        .diagnostics
+        .iter()
+        .any(radix::module::diagnostics::Diagnostic::is_error)
+    {
+        package::fail_compilation(&result.diagnostics);
     }
 }
 

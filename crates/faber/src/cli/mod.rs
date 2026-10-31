@@ -32,6 +32,12 @@ not found. Identity always follows the import specifier, never the manifest.
 
 Packages that pin locale = \"la\" parse on the Latin keyword surface. English
 sources in those packages fail until the pin matches the source locale.
+
+`--target T` checks against compilation target T with the same refusal logic
+`faber build --target T` uses: what passes here cannot be refused later by a
+build for the same target. Without the flag, a package whose manifest declares
+`[build] target` is checked against that target; with neither, check runs
+semantic analysis only.
 ";
 
 const FORMAT_LONG_ABOUT: &str = "\
@@ -654,6 +660,13 @@ pub struct CheckArgs {
     /// Force package checking mode
     #[arg(long)]
     pub package: bool,
+
+    /// Compilation target to check against: reports the refusals a build or
+    /// emit for this target would give, writing nothing. Without it, a
+    /// package manifest's declared `[build] target` is checked when present.
+    /// Needs a file or package path, not stdin
+    #[arg(short = 't', long = "target", value_enum, conflicts_with_all = ["air"])]
+    pub target: Option<FaberCliTarget>,
 
     /// Input file or package path, or '-' / omitted for stdin
     pub input: Vec<String>,
