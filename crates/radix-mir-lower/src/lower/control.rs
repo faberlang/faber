@@ -4211,15 +4211,15 @@ impl FunctionBuilder<'_> {
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
 
         self.switch_to(increment_id);
-        let next = self.binary_temp(
-            MirBinOp::Add,
-            MirOperand::Place(MirPlace::local(index)),
-            MirOperand::Place(MirPlace::local(step_local)),
+        self.lower_guarded_range_increment(
+            index,
+            step_local,
+            cond_id,
+            after_id,
+            bivalens,
             index_ty,
             range.span,
         );
-        self.assign(MirPlace::local(index), next, index_ty, range.span);
-        self.terminate_current(MirTerminatorKind::Goto(cond_id), range.span);
 
         self.switch_to(after_id);
         Some(())
@@ -4489,15 +4489,15 @@ impl FunctionBuilder<'_> {
         }
 
         self.switch_to(increment_id);
-        let next = self.binary_temp(
-            MirBinOp::Add,
-            MirOperand::Place(MirPlace::local(range_axis.index)),
-            MirOperand::Place(MirPlace::local(range_axis.step)),
+        self.lower_guarded_range_increment(
+            range_axis.index,
+            range_axis.step,
+            cond_id,
+            loop_after_id,
+            bivalens,
             numerus,
             span,
         );
-        self.assign(MirPlace::local(range_axis.index), next, numerus, span);
-        self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
 
         self.switch_to(loop_after_id);
         self.terminate_open_current(MirTerminatorKind::Goto(continuation), span);
@@ -6092,6 +6092,118 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
     }
 
+    /// Advance a range counter by its stride without ever leaving the
+    /// counter's own `i64` carrier.
+    ///
+    /// The admission test already accepted the current value, so at the
+    /// increment the counter sits inside the bound. Adding the stride can
+    /// still leave the carrier at an edge bound (`i64::MAX … i64::MAX`
+    /// inclusive steps past its endpoint) and every native backend traps that
+    /// add even though the walk is about to exit. Split the advance by stride
+    /// sign and test the carrier headroom first — `i64::MAX - step` with a
+    /// positive stride and `i64::MIN - step` with a negative one never
+    /// overflow — so the add runs only in range. A candidate past the carrier
+    /// edge is also past the bound (the bound lives in the same carrier), so
+    /// the walk leaves through `exit` without storing an out-of-carrier
+    /// counter; the math stays unbounded and only in-carrier stores are
+    /// observed.
+    ///
+    /// Ends with the current block terminated; callers continue from
+    /// `exit`.
+    fn lower_guarded_range_increment(
+        &mut self,
+        index: MirLocalId,
+        step: MirLocalId,
+        cond_id: MirBlockId,
+        exit_id: MirBlockId,
+        bivalens: MirType,
+        index_ty: MirType,
+        span: Span,
+    ) {
+        let ascending_id = self.fresh_block(span);
+        let descending_id = self.fresh_block(span);
+        let advance_id = self.fresh_block(span);
+
+        let step_is_positive = self.binary_temp(
+            MirBinOp::Gt,
+            MirOperand::Place(MirPlace::local(step)),
+            MirOperand::Constant(MirConstant::Int(0)),
+            bivalens,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch {
+                condition: step_is_positive,
+                then_block: ascending_id,
+                else_block: descending_id,
+            },
+            span,
+        );
+
+        self.switch_to(ascending_id);
+        let headroom = self.assign_temp(
+            MirValueKind::Binary {
+                op: MirBinOp::Sub,
+                lhs: MirOperand::Constant(MirConstant::Int(i64::MAX)),
+                rhs: MirOperand::Place(MirPlace::local(step)),
+            },
+            index_ty,
+            span,
+        );
+        let fits_ascending = self.binary_temp(
+            MirBinOp::LtEq,
+            MirOperand::Place(MirPlace::local(index)),
+            headroom,
+            bivalens,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch {
+                condition: fits_ascending,
+                then_block: advance_id,
+                else_block: exit_id,
+            },
+            span,
+        );
+
+        self.switch_to(descending_id);
+        let floor = self.assign_temp(
+            MirValueKind::Binary {
+                op: MirBinOp::Sub,
+                lhs: MirOperand::Constant(MirConstant::Int(i64::MIN)),
+                rhs: MirOperand::Place(MirPlace::local(step)),
+            },
+            index_ty,
+            span,
+        );
+        let fits_descending = self.binary_temp(
+            MirBinOp::GtEq,
+            MirOperand::Place(MirPlace::local(index)),
+            floor,
+            bivalens,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch {
+                condition: fits_descending,
+                then_block: advance_id,
+                else_block: exit_id,
+            },
+            span,
+        );
+
+        self.switch_to(advance_id);
+        let next = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(index)),
+            MirOperand::Place(MirPlace::local(step)),
+            index_ty,
+            span,
+        );
+        self.assign(MirPlace::local(index), next, index_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
+    }
+
     pub(super) fn binary_temp(
         &mut self,
         op: MirBinOp,
@@ -6270,3 +6382,7 @@ fn handled_body_is_omnia(body: &HirBlock) -> bool {
             Some(HirExpressionKind::Block(inner) | HirExpressionKind::Loop(inner)) if omnia_block(inner)
         )
 }
+
+#[cfg(test)]
+#[path = "control_test.rs"]
+mod control_tests;
