@@ -14096,7 +14096,10 @@ fn package_mir_linking_fails_closed_on_unresolvable_companion() {
     // identity instead of silently skipping the companion (which previously
     // surfaced as an unstable runner-internal `missing MIR function` error).
     // The primal here has no tensor parameter, so radix's reverse-AD snapshot
-    // pass skips it and no companion function is ever generated.
+    // pass skips it and no companion function is ever generated. The call
+    // follows the companion ABI (every primal param, then residual, then
+    // upstream) so it typechecks and the failure lands exactly at the link
+    // gate below.
     let dir = test_temp_dir("package-mir-companion-unresolved");
     let lib_root = dir.join("lib");
     fs::create_dir_all(lib_root.join("testgrad/src")).expect("create library");
@@ -14149,7 +14152,7 @@ functio simple_add(i32 a, i32 b) → numerus {
 import from "testgrad:gradient" gradient
 
 main {
-    let _ g ← gradient.ghost(gradient.nil(), 5)
+    let _ g ← gradient.ghost(1, 2, gradient.nil(), 5)
     print "companion-ran"
 }
 "#,
