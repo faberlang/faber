@@ -855,43 +855,57 @@ fn sermo_ops_still_name_the_gap_in_storage_order() {
 }
 
 #[test]
-fn sermo_text_materialization_is_still_declined() {
+fn sermo_scalar_and_open_data_materializations_are_capable() {
     let mut types = TypeTable::new();
     let handle = sermo_handle(&mut types);
-    let textus = ty(&types, Primitive::Textus);
     let vacuum = ty(&types, Primitive::Vacuum);
-    let program = single_function(FunctionShape {
-        params: Vec::new(),
-        locals: vec![local(0, handle), local(1, textus)],
-        temps: Vec::new(),
-        statements: vec![
-            runtime_call(
-                MirIntrinsic::SermoOpen,
-                vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
-                handle,
-            ),
-            runtime_call(
-                explicit_conversion(handle, textus),
-                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
-                textus,
-            ),
-        ],
-        terminator: MirTerminatorKind::Return(None),
-        return_ty: vacuum,
-        error_ty: None,
-        is_async: false,
-        is_generator: false,
-    });
-
-    let verdict = classify_with_types(&program, &types);
-    let gaps = verdict.gaps();
-    assert_eq!(gaps.len(), 1, "one gap expected: {gaps:?}");
-    assert!(
-        gaps[0]
-            .shape()
-            .contains("Convert Runtime explicit Struct->Textus"),
-        "a text materialization has no CLIF symbol yet: {gaps:?}"
+    let textus = ty(&types, Primitive::Textus);
+    let bivalens = ty(&types, Primitive::Bivalens);
+    let fractus = ty(&types, Primitive::Fractus);
+    let valor = ty(&types, Primitive::Valor);
+    let byte_element = types.intern(Type::Bits(radix_types::BitsWidth::B8));
+    let bytes = MirType::semantic(types.intern(Type::Array(byte_element)));
+    let texts = MirType::semantic(
+        types.intern(Type::Array(types.primitive(Primitive::Textus))),
     );
+    for (name, target) in [
+        ("textus", textus),
+        ("bivalens", bivalens),
+        ("fractus", fractus),
+        ("valor", valor),
+        ("lista<b8>", bytes),
+        ("lista<textus>", texts),
+    ] {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, handle), local(1, target)],
+            temps: Vec::new(),
+            statements: vec![
+                runtime_call(
+                    MirIntrinsic::SermoOpen,
+                    vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
+                    handle,
+                ),
+                runtime_call(
+                    explicit_conversion(handle, target),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    target,
+                ),
+            ],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+
+        let verdict = classify_with_types(&program, &types);
+        assert!(
+            verdict.gaps().is_empty(),
+            "a {name} materialization is inside the CLIF subset: {:?}",
+            verdict.gaps()
+        );
+    }
 }
 
 #[test]

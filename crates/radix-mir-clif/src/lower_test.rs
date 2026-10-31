@@ -532,7 +532,7 @@ fn format_string_newline_escape_emits_a_real_newline() {
 }
 
 #[test]
-fn sermo_lower_text_materialization_still_declines() {
+fn sermo_lower_text_materialization_lowers() {
     let (program, types, interner) = open_then_convert(Primitive::Textus);
     let lowered = emit_program(
         &program,
@@ -543,7 +543,7 @@ fn sermo_lower_text_materialization_still_declines() {
         &StructMeta::default(),
     );
 
-    assert!(lowered.is_err(), "textus materialization stays declined");
+    lowered.expect("a textus materialization lowers to the runtime symbol");
 }
 
 #[test]

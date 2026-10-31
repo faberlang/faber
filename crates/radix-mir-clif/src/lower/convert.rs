@@ -707,6 +707,45 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// An explicit open-data (`json`, `valor`) unboxing into a map: the
+    /// payload tag decides, a mismatch takes the conversion's recovery, and
+    /// without one it fails by name — the shape `value.get`'s narrowing and
+    /// the `processus:lege` carrier read lower through.
+    pub(super) fn open_map_convert(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+        variable: Variable,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => Some(self.scalar(operand)?),
+            _ => None,
+        };
+        let tag = self.builder.ins().iconst(types::I32, abi::TAG_MAP);
+        let is_map = self
+            .call_runtime(&abi::UNION_HAS_TAG, &[value, tag])?
+            .ok_or_else(|| Decline::new("map tag result"))?;
+        let zero = self.builder.ins().iconst(types::I8, 0);
+        let failed = self.builder.ins().icmp(IntCC::Equal, is_map, zero);
+        let bits = self
+            .call_runtime(&abi::OPT_BITS, &[value])?
+            .ok_or_else(|| Decline::new("map payload result"))?;
+        let map = self.element_value(bits, Rep::Map);
+        let converted = self.finish_conversion(
+            map,
+            Some((
+                failed,
+                Failure::Static("valor to map conversion failed"),
+            )),
+            recovery,
+            Rep::Map,
+            region,
+        )?;
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
     fn byte_order_flag(
         &self,
         conversion: &MirConversion,
@@ -1747,6 +1786,7 @@ pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<Memb
         Type::Primitive(Primitive::Bivalens) => MemberTest::Tag(abi::TAG_BOOL),
         Type::Primitive(Primitive::Textus | Primitive::Ascii) => MemberTest::Tag(abi::TAG_TEXT),
         Type::Array(_) | Type::BoundedArray { .. } => MemberTest::Tag(abi::TAG_LIST),
+        Type::Map(..) => MemberTest::Tag(abi::TAG_MAP),
         Type::Struct(def) => MemberTest::Struct(*def),
         Type::Primitive(Primitive::Nihil) => MemberTest::Nil,
         _ => return None,

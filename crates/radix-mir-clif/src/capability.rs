@@ -20,6 +20,7 @@
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
+use radix_lexer::Interner;
 use radix_mir::visit::MirVisitor;
 use radix_mir::{
     MirAggregate, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
@@ -29,7 +30,7 @@ use radix_mir::{
     MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueKind, ValidatedMir,
 };
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
-use radix_types::{Primitive, SemanticMutability, Type, TypeId, TypeTable};
+use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
 
 /// Slug for shapes the CLIF subset does not cover yet.
 pub const SLUG_CLIF_SUBSET: &str = "clif-subset";
@@ -502,18 +503,36 @@ impl<'a> ClifCapability<'a> {
     }
 
     /// A conversation handle materializing to a CLIF-supported value. The
-    /// `SERMO_MATERIALIZE_I64`, `SERMO_DRAIN`, and
-    /// `SERMO_MATERIALIZE_INSTANT` symbols cover numerus, vacuum, and instans;
-    /// textus, fractus, and bivalens remain declined.
+    /// `SERMO_MATERIALIZE_*` family covers the scalar replies (`numerus`,
+    /// `fractus`, `bivalens`, `textus`), the two list replies (`lista<b8>`,
+    /// `lista<textus>`), open data, and the two epoch forms (`vacuum` drain,
+    /// `instans`); every other target stays a named gap.
     fn sermo_materialization(&self, conversion: &MirConversion) -> bool {
         conversion.store.is_none()
             && self.is_sermo_handle(conversion.source_ty)
-            && matches!(
-                self.types
-                    .get(self.resolve_alias(conversion.target_ty.semantic_id())),
-                Type::Primitive(Primitive::Numerus | Primitive::Vacuum | Primitive::Instans)
-                    | Type::SizedInstans(_)
-            )
+            && match self
+                .types
+                .get(self.resolve_alias(conversion.target_ty.semantic_id()))
+            {
+                Type::Primitive(
+                    Primitive::Numerus
+                    | Primitive::Fractus
+                    | Primitive::Bivalens
+                    | Primitive::Textus
+                    | Primitive::Vacuum
+                    | Primitive::Instans
+                    | Primitive::Valor
+                    | Primitive::Json,
+                )
+                | Type::SizedInstans(_) => true,
+                Type::Array(element) | Type::BoundedArray { element, .. } => {
+                    matches!(
+                        self.types.get(self.resolve_alias(*element)),
+                        Type::Primitive(Primitive::Textus) | Type::Bits(BitsWidth::B8)
+                    )
+                }
+                _ => false,
+            }
     }
 
     fn is_unknown(&self, ty: MirType) -> bool {
@@ -645,6 +664,23 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json | Primitive::Valor)
                     )
         );
+        // The same box unboxed as a map: the payload tag decides at run time
+        // (`value.get`'s narrowing, the `processus:lege` carrier read).
+        let open_map = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Primitive(Primitive::Json | Primitive::Valor)
+                    )
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Map(..)
+                    )
+        );
         // A leaf opener is typed `valor` in HIR while the operand keeps its
         // own scalar representation, so the `SermoSetOpener` conversion is an
         // identity at the type table. It boxes the payload the shims read, so
@@ -661,7 +697,7 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json | Primitive::Valor)
                     )
         );
-        open_data || open_identity
+        open_data || open_identity || open_map
     }
 
     fn supported_collection(op: MirCollectionOp) -> bool {
@@ -1004,6 +1040,42 @@ impl MirVisitor for ClifCapability<'_> {
         }
         radix_mir::visit::walk_terminator(self, terminator);
     }
+}
+
+/// The `ad` routes a program opens as conversations, deduplicated, in
+/// storage order.
+///
+/// The package leaf gate reads this: a route naming a native leaf the
+/// `clif` target does not declare is a target-capability refusal, decided
+/// before the subset classifier runs.
+#[must_use]
+pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) -> Vec<String> {
+    use radix_mir::{MirConstant, MirOperand, MirStatementKind};
+
+    let mut routes: Vec<String> = Vec::new();
+    for function in validated.program().functions {
+        for block in &function.blocks {
+            for statement in &block.statements {
+                let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                    continue;
+                };
+                if !matches!(call.intrinsic, MirIntrinsic::SermoOpen) {
+                    continue;
+                }
+                let [MirOperand::Constant(MirConstant::String(symbol))] = call.args.as_slice()
+                else {
+                    continue;
+                };
+                let route = radix_lexer::textus_literal::decode_textus_literal(
+                    interner.resolve(*symbol),
+                );
+                if !routes.iter().any(|existing| *existing == route) {
+                    routes.push(route);
+                }
+            }
+        }
+    }
+    routes
 }
 
 /// Classify a validated program against the CLIF target before emission.
