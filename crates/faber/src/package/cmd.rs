@@ -96,6 +96,7 @@ fn fail_compilation(diagnostics: &[radix::module::Diagnostic]) -> ! {
     not(feature = "mir-wasm"),
     not(feature = "mir-metal"),
     not(feature = "hir-go"),
+    not(feature = "hir-python"),
 ))]
 fn exit_target_feature_unavailable(target: Target) -> ! {
     super::target_gate::exit_target_not_in_this_build(target)
@@ -496,6 +497,43 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
                     return;
                 }
                 Err(failure) => failure.exit(locale_pack.as_ref(), command.diagnostic_mode),
+            }
+        }
+    }
+
+    // Package Python builds write target/faber/python: the entry main.py
+    // plus every sibling unit as its own importable module file (imports
+    // spelled by the per-unit emitter), and print the entry. An explicit
+    // --out-dir relocates the module set. No backend recipe runs: python3
+    // executes the entry directly.
+    if is_package && target == Target::HirPython {
+        #[cfg(not(feature = "hir-python"))]
+        exit_target_feature_unavailable(Target::HirPython);
+        #[cfg(feature = "hir-python")]
+        {
+            let layout = match discover_build_layout(&input_path, &command.out_dir) {
+                Ok(l) => l,
+                Err(d) => fail_with_diagnostic(&d),
+            };
+            match super::python_build::build_python_program(
+                &config,
+                &input_path,
+                &layout,
+                &command.out_dir,
+                format,
+                linter,
+                locale_pack.as_ref(),
+                command.diagnostic_mode,
+            ) {
+                Ok(entry) => {
+                    println!("{}", entry.display());
+                    return;
+                }
+                Err(diagnostics) => super::build_recipe::report_and_exit_mode(
+                    &diagnostics,
+                    locale_pack.as_ref(),
+                    command.diagnostic_mode,
+                ),
             }
         }
     }
