@@ -1618,57 +1618,72 @@ pub fn compile_clif_package_input(input: &Path) -> CompileResult {
 /// module driver's text-target handoff does. Local entry roles come from the
 /// lowered unit's explicit metadata carrier, never from name inference.
 ///
+/// The item exists in every build so public callers reach it without naming
+/// the backend's feature; the compile itself is feature-gated, and the
+/// target gate refuses the target before any routing in builds without the
+/// backend, so the gateless arm is unreachable there.
+///
 /// Returns the generated Metal Shading Language source.
-#[cfg(feature = "mir-metal")]
 pub fn compile_package_metal_text(
     config: &radix::module::Config,
     input_path: &Path,
 ) -> Result<String, Vec<radix::module::Diagnostic>> {
-    radix::program::mir::with_interpreted_lowered_package_mir(
-        config,
-        input_path,
-        &super::mir::faber_mir_seams(),
-        |lowered| -> Result<String, Vec<radix::module::Diagnostic>> {
-            let mut local_entry_roles = radix::module::semantic::FxHashMap::default();
-            for function in &lowered.validated.program().functions {
-                if let Some(source) = function.source
-                    && let Some(role) = lowered
-                        .device_function_metadata
-                        .get(&function.id)
-                        .and_then(radix_mir::device::MirDeviceFunctionMetadata::entry_role)
-                {
-                    local_entry_roles.insert(source, role);
+    #[cfg(not(feature = "mir-metal"))]
+    {
+        let _ = (config, input_path);
+        unreachable!(
+            "metal-text package compile reached in a build without the backend; \
+             the target gate refuses the target before any routing"
+        );
+    }
+    #[cfg(feature = "mir-metal")]
+    {
+        radix::program::mir::with_interpreted_lowered_package_mir(
+            config,
+            input_path,
+            &super::mir::faber_mir_seams(),
+            |lowered| -> Result<String, Vec<radix::module::Diagnostic>> {
+                let mut local_entry_roles = radix::module::semantic::FxHashMap::default();
+                for function in &lowered.validated.program().functions {
+                    if let Some(source) = function.source
+                        && let Some(role) = lowered
+                            .device_function_metadata
+                            .get(&function.id)
+                            .and_then(radix_mir::device::MirDeviceFunctionMetadata::entry_role)
+                    {
+                        local_entry_roles.insert(source, role);
+                    }
                 }
-            }
-            let device_roles = radix_mir::device::merge_imported_entry_roles(
-                local_entry_roles,
-                &radix::program::mir::imported_entry_facts(lowered),
-                lowered.validated.program(),
-            )
-            .map_err(|error| {
-                vec![
-                    crate::package_diagnostic_error(error.message())
-                        .with_file(input_path.display().to_string())
-                        .with_arg("issue", error.issue()),
-                ]
-            })?;
-            radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
-                &device_roles,
-                &lowered.device_function_metadata,
-                &lowered.validated,
-                &lowered.interner,
-            )
-            .map(|output| output.source)
-            .map_err(|error| {
-                vec![
-                    crate::package_diagnostic_error(error.message)
-                        .with_file(input_path.display().to_string())
-                        .with_arg("issue", error.issue)
-                        .with_arg("shape", error.shape),
-                ]
-            })
-        },
-    )?
+                let device_roles = radix_mir::device::merge_imported_entry_roles(
+                    local_entry_roles,
+                    &radix::program::mir::imported_entry_facts(lowered),
+                    lowered.validated.program(),
+                )
+                .map_err(|error| {
+                    vec![
+                        crate::package_diagnostic_error(error.message())
+                            .with_file(input_path.display().to_string())
+                            .with_arg("issue", error.issue()),
+                    ]
+                })?;
+                radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
+                    &device_roles,
+                    &lowered.device_function_metadata,
+                    &lowered.validated,
+                    &lowered.interner,
+                )
+                .map(|output| output.source)
+                .map_err(|error| {
+                    vec![
+                        crate::package_diagnostic_error(error.message)
+                            .with_file(input_path.display().to_string())
+                            .with_arg("issue", error.issue)
+                            .with_arg("shape", error.shape),
+                    ]
+                })
+            },
+        )?
+    }
 }
 
 pub fn compile_package_input(

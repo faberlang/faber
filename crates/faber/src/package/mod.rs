@@ -135,7 +135,6 @@ pub use cmd::{
     cmd_check_package, cmd_emit_package, should_treat_as_package_from_args, use_package_compiler,
     use_package_compiler_from_args,
 };
-#[cfg_attr(not(feature = "mir-metal"), allow(unused_imports))]
 pub use cmd::{
     compile_package_input, compile_package_metal_text, fail_compilation, fail_with_diagnostic,
     report_diagnostics_and_exit_mode,

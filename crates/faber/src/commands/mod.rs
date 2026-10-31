@@ -566,7 +566,7 @@ pub(crate) fn check_target_refusals(
     use radix::module::codegen::{OutputMode, Target};
     // A target this build lacks is refused before any routing, from the same
     // single decision point `faber build` refuses it at (target_gate), so the
-    // feature-gated routes below only ever spell the feature-on path.
+    // backend-gated routes below only ever run their feature-on path.
     if !package::target_gate::target_compiled_in(target) {
         package::target_gate::exit_target_not_in_this_build(target);
     }
@@ -581,11 +581,11 @@ pub(crate) fn check_target_refusals(
     let result = if package::use_package_compiler_from_args(target, &command.input, command.package)
     {
         // Package lane. metal-text takes its merged-consumer compile (the
-        // package planner has no MirMetal artifact plan); everything else the
+        // package planner has no artifact plan for it); everything else the
         // plan-driven package compiler owns, including the package-MIR `clif`
-        // object emitter.
-        #[cfg(feature = "mir-metal")]
-        if target == Target::MirMetal {
+        // object emitter. The route question goes through the target
+        // capability tables, never a private variant name.
+        if target.compiles_package_through_merged_consumer() {
             let (config, _) = match package::config_with_locale(
                 target,
                 input_path,
@@ -610,9 +610,10 @@ pub(crate) fn check_target_refusals(
         // The artifact-family routes compile through their own prepare (the
         // stage `faber build -t scena` / `-t fmir` / `-t fmir-text` runs
         // before writing an image), not the plan-driven package compiler,
-        // which has no artifact plan for them.
+        // which has no artifact plan for them. The route comes from the
+        // target capability tables, never a private variant name.
         #[cfg(feature = "runner")]
-        if let Some((message, scena_route)) = mir_artifact_check_family(target) {
+        if let Some(route) = target.package_mir_artifact_route() {
             let config = match package::config_with_locale(
                 target,
                 input_path,
@@ -624,24 +625,22 @@ pub(crate) fn check_target_refusals(
                     package::fail_with_diagnostic(&package::attach_path_diagnostic_context(diag))
                 }
             };
-            let route = if scena_route {
-                radix::program::mir::check_package_scena_route(
-                    &config,
-                    input_path,
-                    &package::mir::faber_mir_seams(),
-                )
-            } else {
-                radix::program::mir::check_package_fmir_route(
-                    &config,
-                    input_path,
-                    &package::mir::faber_mir_seams(),
-                )
+            let route_check = match route {
+                radix::module::codegen::PackageMirArtifactRoute::Scena => {
+                    radix::program::mir::check_package_scena_route
+                }
+                radix::module::codegen::PackageMirArtifactRoute::FmirText => {
+                    radix::program::mir::check_package_fmir_route
+                }
             };
-            if let Err(diagnostics) = route {
+            if let Err(diagnostics) =
+                route_check(&config, input_path, &package::mir::faber_mir_seams())
+            {
+                let name = target.as_str();
                 package::report_diagnostics_and_exit_mode(
                     &diagnostics,
                     locale_pack,
-                    message,
+                    &format!("{name} package check failed"),
                     command.diagnostic_mode,
                 );
             }
@@ -681,23 +680,18 @@ pub(crate) fn check_target_refusals(
         };
         let result = radix::module::Compiler::new(config).compile(input_path);
         // The retry rebuilds its own config from this shape, exactly as emit
-        // hands its command over.
-        let emit_shape = EmitCommand {
-            input: command.input.clone(),
-            package: false,
-            target,
-            reflection: false,
-            #[cfg(feature = "mir-llvm")]
-            cuda_descriptor: None,
-            output: None,
-            diagnostic_mode: command.diagnostic_mode,
-            diagnostics_locale_pack: None,
-            locale: command.locale.clone(),
-            diagnostics_locale: command.diagnostics_locale.clone(),
-            output_mode: OutputMode::Application,
-            module_name: None,
-        };
-        emit::retry_single_file_via_package_analysis(&emit_shape, code_pack.as_ref(), result)
+        // hands its command over — as the emit-command view the retry reads,
+        // not a full emit command.
+        emit::retry_single_file_via_package_analysis(
+            emit::PackageAnalysisRetry {
+                input: &command.input,
+                target,
+                output_mode: OutputMode::Application,
+                module_name: None,
+            },
+            code_pack.as_ref(),
+            result,
+        )
     };
 
     faber_cli::postprocess::print_diagnostics(
@@ -711,22 +705,6 @@ pub(crate) fn check_target_refusals(
         .any(radix::module::diagnostics::Diagnostic::is_error)
     {
         package::fail_compilation(&result.diagnostics);
-    }
-}
-
-/// The package-MIR artifact-check family a target takes: the failure message
-/// of its prepare route and whether that route is the scena one (the two
-/// fmir spellings share the fmir route). `None` for every other target.
-#[cfg(feature = "runner")]
-fn mir_artifact_check_family(
-    target: radix::module::codegen::Target,
-) -> Option<(&'static str, bool)> {
-    use radix::module::codegen::Target;
-    match target {
-        Target::MirScena => Some(("scena package check failed", true)),
-        Target::MirFmir => Some(("fmir-text package check failed", false)),
-        Target::MirFmirBinary => Some(("fmir package check failed", false)),
-        _ => None,
     }
 }
 
