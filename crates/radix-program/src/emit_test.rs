@@ -109,6 +109,7 @@ fn go_package_test_emission(package: &AnalyzedProgram, _input: &Path) -> Package
         go_modules,
         #[cfg(feature = "hir-python")]
         python_modules: Vec::new(),
+        python_bindings: Vec::new(),
     }
 }
 
@@ -211,7 +212,8 @@ fn compile_package_rust_targets_plan_go_and_python() {
     // Target-neutral planning parity: the Rust emission entry must reject
     // non-HIR package targets through the same plan gates the dispatcher
     // applies (unsupported targets are rejected; Go and TypeScript dispatch to
-    // product seams, while python exercises the assembly-pending branch).
+    // product seams, python assembles compiler-side, and haskell declines by
+    // name through the plan gate).
     let dir = temp_dir("plan-gates");
     fs::create_dir_all(dir.join("src")).expect("create src");
     fs::write(
@@ -248,21 +250,97 @@ entry = "main.fab"
 
     #[cfg(feature = "hir-python")]
     {
-        let pending = compile_package(
+        // The python target assembles compiler-side: a single-unit package
+        // compiles to Python output, and no target reports the old
+        // assembly-pending issue anymore.
+        let compiled = compile_package_result(
             &Config::default().with_target(Target::HirPython),
             &dir,
             &test_seams(),
         );
         assert!(
-            pending
+            compiled.compile_result.success(),
+            "expected python package assembly to compile, got {:?}",
+            compiled
+                .compile_result
                 .diagnostics
                 .iter()
-                .any(|diag| diag.issue() == Some("package_target_assembly_pending")),
-            "expected package_target_assembly_pending, got {:?}",
-            pending
+                .map(|diag| (diag.code, diag.issue()))
+                .collect::<Vec<_>>()
+        );
+        assert!(matches!(
+            compiled.compile_result.output,
+            Some(radix_module::Output::Python(_))
+        ));
+        assert_eq!(compiled.python_modules, [] as [(String, String); 0]);
+    }
+
+    #[cfg(feature = "hir-haskell")]
+    {
+        // The haskell target declines a package by name, like swift, sexp,
+        // llvm and c: imports are rejected by name today, so sibling units
+        // cannot assemble.
+        let declined = compile_package(
+            &Config::default().with_target(Target::HirHaskell),
+            &dir,
+            &test_seams(),
+        );
+        assert!(
+            declined
+                .diagnostics
+                .iter()
+                .any(|diag| diag.issue() == Some("package_target_unsupported")),
+            "expected haskell package_target_unsupported, got {:?}",
+            declined
                 .diagnostics
                 .iter()
                 .map(|diag| diag.issue())
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn no_target_reports_package_target_assembly_pending() {
+    // The pending branch is gone: every non-Rust target either dispatches to
+    // its assembly or declines through the plan gate.
+    let dir = temp_dir("pending-gone");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "pending-gone"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(dir.join("src/main.fab"), "main { }\n").expect("write entry");
+    let targets = [
+        Target::HirGo,
+        Target::HirTypeScript,
+        Target::HirHaskell,
+        Target::HirC,
+        Target::HirSwift,
+        Target::MirLlvm,
+        Target::MirSexp,
+        Target::MirWgsl,
+    ];
+    for target in targets {
+        let result = compile_package(&Config::default().with_target(target), &dir, &test_seams());
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|diag| diag.issue() == Some("package_target_assembly_pending")),
+            "{target} must not report package_target_assembly_pending, got {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|diag| (diag.code, diag.issue()))
                 .collect::<Vec<_>>()
         );
     }
