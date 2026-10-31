@@ -2144,9 +2144,7 @@ fn semantic_facts(
     let initializations = buffers
         .iter()
         .map(|buffer| {
-            let policy = if buffer.param {
-                InitializationPolicy::HostProvided
-            } else if first_access_reads_buffer(program, buffer.id) {
+            let policy = if buffer.param || first_access_reads_buffer(program, buffer.id) {
                 InitializationPolicy::HostProvided
             } else if buffer.readwrite {
                 InitializationPolicy::ZeroFill
