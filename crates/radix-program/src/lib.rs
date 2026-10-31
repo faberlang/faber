@@ -98,6 +98,13 @@ pub(crate) mod test_support;
 
 pub(crate) const MANIFEST_FILE: &str = "faber.toml";
 
+/// The file the entry unit of a Python package lands in (`python` assembly
+/// law; ungated so the product writer can name it in every build). The
+/// Python assembly refuses sibling modules whose sanitized identity writes
+/// this file: the writer emits the module set first and the entry last, so
+/// the entry would silently overwrite the sibling's module.
+pub const PYTHON_ENTRY_FILE: &str = "main.py";
+
 /// One loaded package source file.
 ///
 /// `RP2c`: moved from `crates/faber/src/package/mod.rs` with the import-graph
