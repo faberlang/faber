@@ -415,14 +415,9 @@ fn compile_package_ts(
 /// through here, so the declaration and the runtime archive cannot drift
 /// apart silently.
 #[cfg(feature = "mir-clif")]
-fn clif_leaf_gate(
-    lowered: &crate::mir::LoweredMirUnit<'_>,
-    input: &Path,
-) -> Option<Diagnostic> {
-    let routes = radix_mir_clif::capability::sermo_opened_routes(
-        &lowered.validated,
-        &lowered.interner,
-    );
+fn clif_leaf_gate(lowered: &crate::mir::LoweredMirUnit<'_>, input: &Path) -> Option<Diagnostic> {
+    let routes =
+        radix_mir_clif::capability::sermo_opened_routes(&lowered.validated, &lowered.interner);
     radix_codegen_shared::reject_unsupported_leaf(&routes, Target::MirClif)
         .err()
         .map(|error| {

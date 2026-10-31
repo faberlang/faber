@@ -4,7 +4,7 @@
       "outcome": "known-fail",
       "phase": "emit",
       "diagnostic_contains": "clif-subset",
-      "reason": "The clif package emitter declines this case at emit: the MIR capability classifier reports the `clif-subset` issue before any code is generated, so the process leaf (`processus`) is never lowered and the object is never linked. The clif lane carries no `processus:*` leaf port yet; re-measure this row when that port lands."
+      "reason": "The clif package emitter declines this case at emit: the MIR capability classifier reports the `clif-subset` issue before any code is generated, so the process leaf (`processus`) is never lowered and the object is never linked. The `processus` leaf is declared for clif and served through the shared conversation runtime (the exit, env and wrapper rows prove that port); the missing piece is the clif lowering subset for the MIR shapes this proof imports, which lands as its own change. Re-measure this row when that subset widens."
     },
     "c": {
       "outcome": "known-fail",

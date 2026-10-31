@@ -865,9 +865,7 @@ fn sermo_scalar_and_open_data_materializations_are_capable() {
     let valor = ty(&types, Primitive::Valor);
     let byte_element = types.intern(Type::Bits(radix_types::BitsWidth::B8));
     let bytes = MirType::semantic(types.intern(Type::Array(byte_element)));
-    let texts = MirType::semantic(
-        types.intern(Type::Array(types.primitive(Primitive::Textus))),
-    );
+    let texts = MirType::semantic(types.intern(Type::Array(types.primitive(Primitive::Textus))));
     for (name, target) in [
         ("textus", textus),
         ("bivalens", bivalens),

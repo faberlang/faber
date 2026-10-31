@@ -734,10 +734,7 @@ impl FunctionLower<'_, '_> {
         let map = self.element_value(bits, Rep::Map);
         let converted = self.finish_conversion(
             map,
-            Some((
-                failed,
-                Failure::Static("valor to map conversion failed"),
-            )),
+            Some((failed, Failure::Static("valor to map conversion failed"))),
             recovery,
             Rep::Map,
             region,

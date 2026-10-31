@@ -375,10 +375,16 @@ fn opener_arguments(present: &super::Present) -> Vec<Arg> {
         let items = list_elements(present.bits);
         if !items.is_empty() && items.iter().all(|(tag, _)| *tag == super::TAG_BITS) {
             return vec![Arg::Bytes(
-                items.iter().map(|(_, bits)| u8::try_from(*bits).unwrap_or(0)).collect(),
+                items
+                    .iter()
+                    .map(|(_, bits)| u8::try_from(*bits).unwrap_or(0))
+                    .collect(),
             )];
         }
-        return items.iter().filter_map(|(tag, bits)| element_arg(*tag, *bits)).collect();
+        return items
+            .iter()
+            .filter_map(|(tag, bits)| element_arg(*tag, *bits))
+            .collect();
     }
     element_arg(present.tag, present.bits).into_iter().collect()
 }
@@ -441,9 +447,7 @@ fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
 /// `bits` is null or a live runtime list the valor boxing built.
 fn list_elements(bits: i64) -> &'static [(i32, i64)] {
     // SAFETY: the caller guarantees the handle; a null handle has no elements.
-    unsafe { (bits as *const super::List).as_ref() }.map_or(&[], |list| {
-        list.items.as_slice()
-    })
+    unsafe { (bits as *const super::List).as_ref() }.map_or(&[], |list| list.items.as_slice())
 }
 
 /// Open a conversation on `route` and return its one-based handle.
@@ -673,7 +677,10 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
     };
     super::list_new_from(
         arena,
-        bytes.iter().map(|byte| (super::TAG_BITS, i64::from(*byte))).collect(),
+        bytes
+            .iter()
+            .map(|byte| (super::TAG_BITS, i64::from(*byte)))
+            .collect(),
     )
 }
 
@@ -728,11 +735,17 @@ fn reply_element(arena: *const super::Arena, reply: &Reply) -> Option<(i32, i64)
                 .iter()
                 .filter_map(|item| {
                     reply_element(arena, item).map(|(tag, bits)| {
-                        (super::TAG_OPT, arena.put(super::Present { tag, bits }) as i64)
+                        (
+                            super::TAG_OPT,
+                            arena.put(super::Present { tag, bits }) as i64,
+                        )
                     })
                 })
                 .collect();
-            Some((super::TAG_LIST, super::list_new_from(arena, elements) as i64))
+            Some((
+                super::TAG_LIST,
+                super::list_new_from(arena, elements) as i64,
+            ))
         }
     }
 }
@@ -740,7 +753,10 @@ fn reply_element(arena: *const super::Arena, reply: &Reply) -> Option<(i32, i64)
 fn byte_list(arena: *const super::Arena, bytes: &[u8]) -> *mut super::List {
     super::list_new_from(
         arena,
-        bytes.iter().map(|byte| (super::TAG_BITS, i64::from(*byte))).collect(),
+        bytes
+            .iter()
+            .map(|byte| (super::TAG_BITS, i64::from(*byte)))
+            .collect(),
     )
 }
 
@@ -770,14 +786,7 @@ fn reply_map(arena: *const super::Arena, fields: &[(String, Reply)]) -> *mut sup
         let key_text = super::text_new(arena, key.as_bytes());
         // SAFETY: `map` is a live map this module just created.
         unsafe {
-            super::__faber_clif_v1_map_set(
-                arena,
-                map,
-                super::TAG_TEXT,
-                key_text as i64,
-                tag,
-                bits,
-            )
+            super::__faber_clif_v1_map_set(arena, map, super::TAG_TEXT, key_text as i64, tag, bits)
         };
     }
     map

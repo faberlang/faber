@@ -5001,9 +5001,7 @@ impl FunctionLower<'_, '_> {
         // The fault crossing runs after the materialization; a channel no
         // crossing can serve declines the whole conversion before any code.
         let crossing = conversion.recovery.is_none();
-        if crossing
-            && !matches!(self.error_rep, None | Some(Rep::Opt) | Some(Rep::Text))
-        {
+        if crossing && !matches!(self.error_rep, None | Some(Rep::Opt) | Some(Rep::Text)) {
             return Err(Decline::new("sermo fault channel"));
         }
         // A unit conversation is consumed for effects and has no result

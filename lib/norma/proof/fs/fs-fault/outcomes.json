@@ -4,7 +4,7 @@
       "outcome": "known-fail",
       "phase": "emit",
       "diagnostic_contains": "clif-subset",
-      "reason": "The clif package emitter declines this case at emit: the MIR capability classifier reports the `clif-subset` issue before any code is generated, so the fs leaf (`solum`) is never lowered and neither fault is measured. The clif lane carries no `solum:*` leaf port yet; re-measure this row when that port lands."
+      "reason": "The clif package emitter declines this case at emit: the MIR capability classifier reports the `clif-subset` issue before any code is generated, so the fs leaf (`solum`) is never lowered and neither fault is measured. The `solum` leaf is declared for clif and served through the shared conversation runtime (the stdio rows prove that port); the missing piece is the clif lowering subset for the MIR shapes this proof imports, which lands as its own change. Re-measure this row when that subset widens."
     },
     "c": {
       "outcome": "known-fail",

@@ -137,11 +137,11 @@ use radix_mir_fmir::{
     decode_binary_image, decode_text_image, encode_binary_image, encode_text_image,
     is_known_host_requirement,
 };
+pub(crate) use radix_mir_lower::lower::LoweredMirUnit;
 use radix_mir_lower::lower::{
     MirRuntimeRecordField, MirRuntimeRecordValue, MirTensorEdgePolicyMetadata,
     MirTensorEdgePolicySelector, lower_analyzed_unit,
 };
-pub(crate) use radix_mir_lower::lower::LoweredMirUnit;
 use radix_mir_runner::{
     Host, RunnerError, RunnerKernelPolicy, RunnerStats, run_entry_with_process_exit,
     run_entry_with_stats_and_kernel_policy,

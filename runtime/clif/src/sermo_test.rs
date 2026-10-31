@@ -6,7 +6,7 @@ use super::{
     __faber_clif_v1_sermo_drain, __faber_clif_v1_sermo_failed, __faber_clif_v1_sermo_fault_kind,
     __faber_clif_v1_sermo_fault_message, __faber_clif_v1_sermo_fault_path,
     __faber_clif_v1_sermo_fault_record, __faber_clif_v1_sermo_materialize_bytes,
-    __faber_clif_v1_sermo_materialize_i64, __faber_clif_v1_sermo_materialize_i8,
+    __faber_clif_v1_sermo_materialize_i8, __faber_clif_v1_sermo_materialize_i64,
     __faber_clif_v1_sermo_materialize_strs, __faber_clif_v1_sermo_materialize_text,
     __faber_clif_v1_sermo_materialize_valor, __faber_clif_v1_sermo_open,
     __faber_clif_v1_sermo_set_opener_i64, __faber_clif_v1_sermo_set_opener_nil,
@@ -350,10 +350,7 @@ impl Drop for TestTempDir {
 }
 
 fn temp_path(label: &str) -> (TestTempDir, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
-        "faber-clif-sermo-{label}-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("faber-clif-sermo-{label}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("test temp directory");
     (TestTempDir(dir.clone()), dir.join(label))
 }
@@ -480,7 +477,10 @@ fn text_bool_and_strs_materialize_through_the_exports() {
         __faber_clif_v1_sermo_set_opener_valor(
             crate::test_arena_ptr(),
             missing,
-            boxed_opener(crate::TAG_TEXT, text_handle(b"/nonexistent/faber-clif-sermo")),
+            boxed_opener(
+                crate::TAG_TEXT,
+                text_handle(b"/nonexistent/faber-clif-sermo"),
+            ),
         )
     };
     assert_eq!(
@@ -501,7 +501,10 @@ fn text_bool_and_strs_materialize_through_the_exports() {
         __faber_clif_v1_sermo_set_opener_valor(
             crate::test_arena_ptr(),
             lines,
-            boxed_opener(crate::TAG_TEXT, text_handle(path.to_str().unwrap_or("").as_bytes())),
+            boxed_opener(
+                crate::TAG_TEXT,
+                text_handle(path.to_str().unwrap_or("").as_bytes()),
+            ),
         )
     };
     let list = __faber_clif_v1_sermo_materialize_strs(crate::test_arena_ptr(), lines);
@@ -522,13 +525,19 @@ fn a_byte_reply_materializes_as_b8_elements() {
         __faber_clif_v1_sermo_set_opener_valor(
             crate::test_arena_ptr(),
             handle,
-            boxed_opener(crate::TAG_TEXT, text_handle(path.to_str().unwrap_or("").as_bytes())),
+            boxed_opener(
+                crate::TAG_TEXT,
+                text_handle(path.to_str().unwrap_or("").as_bytes()),
+            ),
         )
     };
     let list = __faber_clif_v1_sermo_materialize_bytes(crate::test_arena_ptr(), handle);
     // SAFETY: `list` is the live list the export just built.
     unsafe {
-        assert_eq!(crate::__faber_clif_v1_list_len(crate::test_arena_ptr(), list), 4);
+        assert_eq!(
+            crate::__faber_clif_v1_list_len(crate::test_arena_ptr(), list),
+            4
+        );
         for (index, byte) in [0xde, 0xad, 0xbe, 0xef].into_iter().enumerate() {
             assert_eq!(
                 crate::__faber_clif_v1_list_get(
@@ -600,7 +609,12 @@ fn the_fault_record_carries_kind_and_path() {
     let message = __faber_clif_v1_sermo_fault_message(crate::test_arena_ptr(), handle);
     assert_eq!(
         unsafe { super::super::text_bytes(message) },
-        format!("{} {}", LeafErrorKind::InvalidArgument.variant_name(), ROUTE).as_bytes(),
+        format!(
+            "{} {}",
+            LeafErrorKind::InvalidArgument.variant_name(),
+            ROUTE
+        )
+        .as_bytes(),
         "the message joins the two facts the runner joins"
     );
 }
@@ -618,7 +632,7 @@ fn no_fault_answers_an_empty_record_and_message() {
         unsafe {
             super::super::text_bytes(__faber_clif_v1_sermo_fault_message(
                 crate::test_arena_ptr(),
-                handle
+                handle,
             ))
         },
         b"".as_slice()

@@ -1066,9 +1066,8 @@ pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) ->
                 else {
                     continue;
                 };
-                let route = radix_lexer::textus_literal::decode_textus_literal(
-                    interner.resolve(*symbol),
-                );
+                let route =
+                    radix_lexer::textus_literal::decode_textus_literal(interner.resolve(*symbol));
                 if !routes.iter().any(|existing| *existing == route) {
                     routes.push(route);
                 }
