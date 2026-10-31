@@ -53,6 +53,10 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # Embedded reader-locale packs: gzip via flate2 (already in the workspace lock
 # through zip's deflate backend). Build-time compressor + runtime decoder.
 flate2 = "1"
+# The TS product wrapper scans emitted declaration names with the lexer's own
+# identifier continuation class (XID), so a Hindi or Thai name carrying
+# combining marks is never truncated at the mark.
+unicode-ident = "1"
 
 # `faber update`: public release lookup, verified archive download, and the
 # versioned install layout. HTTP(S) rides the shared `faber-leaf` client
