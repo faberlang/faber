@@ -1,9 +1,7 @@
-//! Validated MIR to a Cranelift object (goal `radix-mir-clif`, unit C3).
+//! Lowers validated MIR into Cranelift functions and runtime calls.
 //!
-//! The lowering is a direct walk of MIR: every function becomes one exported
-//! symbol, locals and temps become Cranelift variables, and every terminator
-//! becomes a jump, branch or return. A shape outside the current subset ends
-//! the whole emission with a [`Decline`] that names it, never with wrong code.
+//! Object and JIT emission share this lowering and its ABI. A shape outside
+//! the supported subset ends emission with a [`Decline`] that names it.
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
@@ -699,7 +697,6 @@ pub(super) fn lower_module(
     Ok(incipit)
 }
 
-/// The policy family of an integer store slot.
 /// How a modular word result reduces to its representative.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reduction {
@@ -707,6 +704,7 @@ enum Reduction {
     Sign(u32),
 }
 
+/// The policy family of an integer store slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StorePolicy {
     Trapping,
@@ -743,9 +741,9 @@ struct FunctionLower<'f, 'a> {
     cells: handroll::FxHashSet<Slot>,
     /// The next scratch temporary id above every declared one.
     scratch_floor: u32,
-    /// `mut` parameters passed by address: the slot, the address and the
-    /// representation to write back at every exit.
-    pointer_params: Vec<(Slot, Variable, Rep)>,
+    /// `mut` parameters passed by address: the slot and the address to write
+    /// back through at every exit.
+    pointer_params: Vec<(Slot, Variable)>,
     /// Temporaries that hold the wide integer carrier.
     wide_slots: handroll::FxHashSet<Slot>,
     /// Wide values known to be an `i64` extended.
@@ -944,7 +942,7 @@ impl FunctionLower<'_, '_> {
                 let loaded = self.builder.ins().load(cl, MemFlagsData::new(), value, 0);
                 self.builder.def_var(variable, loaded);
                 self.pointer_params
-                    .push((Slot::Local(param.local), address, rep));
+                    .push((Slot::Local(param.local), address));
             } else {
                 self.builder.def_var(variable, value);
             }
@@ -1290,17 +1288,13 @@ impl FunctionLower<'_, '_> {
     }
 
     /// A literal operand stored into a `bN` slot: the pattern itself.
-    fn bits_constant(
-        &mut self,
-        constant: &MirConstant,
-        _width: BitsWidth,
-    ) -> Lowered<Option<Value>> {
+    fn bits_constant(&mut self, constant: &MirConstant) -> Lowered<Value> {
         let pattern = match constant {
             MirConstant::Int(literal) => *literal,
             MirConstant::UInt(literal) => i64::from_ne_bytes(literal.to_ne_bytes()),
             _ => return Err(Decline::new("bits constant")),
         };
-        Ok(Some(self.builder.ins().iconst(types::I64, pattern)))
+        Ok(self.builder.ins().iconst(types::I64, pattern))
     }
 
     /// The handle of a static text literal.
@@ -1823,10 +1817,8 @@ impl FunctionLower<'_, '_> {
     /// a `bN` element is the pattern itself.
     fn element_operand(&mut self, operand: &MirOperand, element: MirType) -> Lowered<(Value, Rep)> {
         let rep = rep_of(self.state.input.types, element)?;
-        if let (Rep::Bits(width), MirOperand::Constant(constant)) = (rep, operand)
-            && let Some(value) = self.bits_constant(constant, width)?
-        {
-            return Ok((value, rep));
+        if let (Rep::Bits(_), MirOperand::Constant(constant)) = (rep, operand) {
+            return Ok((self.bits_constant(constant)?, rep));
         }
         let (value, have) = self.scalar(operand)?;
         let value = self.coerce(value, have, rep)?;
@@ -1839,7 +1831,7 @@ impl FunctionLower<'_, '_> {
         Ok((value, rep))
     }
 
-    /// Load a list element chain: every projection must be an index.
+    /// Read a place through its container and closure projections.
     fn read_projected(&mut self, place: &MirPlace) -> Lowered<(Value, Rep)> {
         let slot = Self::base_slot(place);
         let (variable, rep) = self.slot(slot)?;
@@ -1888,8 +1880,7 @@ impl FunctionLower<'_, '_> {
         Ok((current, current_rep))
     }
 
-    /// Store into `a[i]...[k]`: the list chain up to the last index is read,
-    /// the last index is a `list_set`.
+    /// Store through the final projection after reading its containing value.
     fn write_projected(&mut self, place: &MirPlace, value: Value, rep: Rep) -> Lowered<()> {
         let Some((last, prefix)) = place.projections.split_last() else {
             return Err(Decline::new("place projection write without projections"));
@@ -2162,8 +2153,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// A `genus` construction: fields supplied by name, stored in declaration
-    /// order.
     /// An anonymous record literal: fields stored in name order.
     fn construct_anonymous(
         &mut self,
@@ -2207,6 +2196,8 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// A `genus` construction: fields supplied by name, stored in declaration
+    /// order.
     fn construct_struct(
         &mut self,
         destination: &MirPlace,
@@ -3853,8 +3844,8 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Round a float through `f32`: the store and per-operation width of a
-    /// float narrower than `f64`. The round trip is exact on
-    /// an already-rounded value, so re-rounding is free.
+    /// float narrower than `f64`. The round trip is exact on an already-rounded
+    /// value, so re-rounding is free.
     fn round_f32(&mut self, value: Value) -> Value {
         let narrow = self.builder.ins().fdemote(types::F32, value);
         self.builder.ins().fpromote(types::F64, narrow)
@@ -4042,7 +4033,7 @@ impl FunctionLower<'_, '_> {
         let target_rep = rep_of(self.state.input.types, self.place_type(place)?)?;
         let (computed, rep) = match (&value.kind, target_rep) {
             (MirValueKind::Operand(MirOperand::Constant(constant)), Rep::Bits(width)) => {
-                (self.bits_constant(constant, width)?, Rep::Bits(width))
+                (Some(self.bits_constant(constant)?), Rep::Bits(width))
             }
             _ => self.value(value)?,
         };
@@ -4118,63 +4109,28 @@ impl FunctionLower<'_, '_> {
             MirStatementKind::Construct {
                 destination,
                 aggregate,
-            } if matches!(
-                aggregate.kind,
-                MirAggregateKind::Array | MirAggregateKind::Vector
-            ) =>
-            {
-                self.construct_array(destination, aggregate)
-            }
-            MirStatementKind::Construct {
-                destination,
-                aggregate,
-            } if matches!(
-                aggregate.kind,
-                MirAggregateKind::Map | MirAggregateKind::Set
-            ) =>
-            {
-                self.construct_map(destination, aggregate)
-            }
-            MirStatementKind::Construct {
-                destination,
-                aggregate,
-            } if matches!(
-                aggregate.kind,
+            } => match aggregate.kind {
+                MirAggregateKind::Array | MirAggregateKind::Vector => {
+                    self.construct_array(destination, aggregate)
+                }
+                MirAggregateKind::Map | MirAggregateKind::Set => {
+                    self.construct_map(destination, aggregate)
+                }
                 MirAggregateKind::Struct(_)
-                    | MirAggregateKind::EnumVariant(_)
-                    | MirAggregateKind::Record
-            ) =>
-            {
-                self.construct_struct(destination, aggregate)
-            }
-            MirStatementKind::Construct {
-                destination,
-                aggregate,
-            } if aggregate.kind == MirAggregateKind::Tuple => {
-                self.construct_tuple(destination, aggregate)
-            }
-            MirStatementKind::Construct {
-                destination,
-                aggregate,
-            } if matches!(aggregate.kind, MirAggregateKind::Interval { .. }) => {
-                self.construct_interval(destination, aggregate)
-            }
-            MirStatementKind::Construct {
-                destination,
-                aggregate,
-            } if aggregate.kind == MirAggregateKind::SharedCell => {
-                self.construct_cell(destination, aggregate)
-            }
-            MirStatementKind::Construct {
-                destination,
-                aggregate,
-            } if matches!(aggregate.kind, MirAggregateKind::ClosureEnvironment(_)) => {
-                let MirAggregateKind::ClosureEnvironment(id) = aggregate.kind else {
-                    return Err(Decline::new("closure environment kind"));
-                };
-                self.construct_environment(destination, id, aggregate)
-            }
-            MirStatementKind::Construct { .. } => Err(Decline::new("aggregate construction")),
+                | MirAggregateKind::EnumVariant(_)
+                | MirAggregateKind::Record => self.construct_struct(destination, aggregate),
+                MirAggregateKind::Tuple => self.construct_tuple(destination, aggregate),
+                MirAggregateKind::Interval { .. } => {
+                    self.construct_interval(destination, aggregate)
+                }
+                MirAggregateKind::SharedCell => self.construct_cell(destination, aggregate),
+                MirAggregateKind::ClosureEnvironment(id) => {
+                    self.construct_environment(destination, id, aggregate)
+                }
+                MirAggregateKind::Tensor
+                | MirAggregateKind::SparseTensor
+                | MirAggregateKind::Matrix => Err(Decline::new("aggregate construction")),
+            },
         }
     }
 
@@ -6412,7 +6368,7 @@ impl FunctionLower<'_, '_> {
 
     /// Store each by-address `mut` parameter's final value through its address.
     fn write_back_pointer_params(&mut self) -> Lowered<()> {
-        for (slot, address, _) in self.pointer_params.clone() {
+        for (slot, address) in self.pointer_params.clone() {
             let (variable, _) = self.slot(slot)?;
             let value = self.builder.use_var(variable);
             let address = self.builder.use_var(address);
