@@ -75,7 +75,7 @@ fn ensure_runtime_archive(release: bool) -> Result<PathBuf, Diagnostic> {
     if let Some((triple, bytes)) = PREBUILT_CLIF_RUNTIME
         && host_clif_target_triple().is_ok_and(|host| host == triple)
     {
-        return materialize_prebuilt_archive(&super::embedded_runtime::cache_dir(), triple, bytes);
+        return stage_runtime_archive(&super::embedded_runtime::cache_dir(), triple, bytes);
     }
     let root = checkout_root();
     let manifest = root.join("runtime").join("clif").join("Cargo.toml");
@@ -98,35 +98,67 @@ fn ensure_runtime_archive(release: bool) -> Result<PathBuf, Diagnostic> {
     if release {
         build.arg("--release");
     }
-    let output = build.output().map_err(|error| {
-        issue(
-            format!("cannot run cargo to build the clif runtime: {error}"),
-            "clif_runtime_archive_unavailable",
-        )
-    })?;
-    if !output.status.success() {
-        return Err(issue(
-            format!(
-                "building the clif runtime failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ),
-            "clif_runtime_archive_unavailable",
-        ));
-    }
+    let mut run_cargo = || {
+        build
+            .output()
+            .map_err(|error| {
+                issue(
+                    format!("cannot run cargo to build the clif runtime: {error}"),
+                    "clif_runtime_archive_unavailable",
+                )
+            })
+            .and_then(|output| {
+                output.status.success().then_some(()).ok_or_else(|| {
+                    issue(
+                        format!(
+                            "building the clif runtime failed: {}",
+                            String::from_utf8_lossy(&output.stderr)
+                        ),
+                        "clif_runtime_archive_unavailable",
+                    )
+                })
+            })
+    };
+    run_cargo()?;
     let archive = target_dir
         .join(if release { "release" } else { "debug" })
         .join(ARCHIVE_NAME);
-    if archive.is_file() {
-        Ok(archive)
-    } else {
-        Err(issue(
-            format!(
-                "the clif runtime archive is missing at {}",
-                archive.display()
-            ),
-            "clif_runtime_archive_unavailable",
-        ))
-    }
+    // Link a content-addressed copy, never the live cargo output: concurrent
+    // `faber build -t clif` processes each run cargo over the same target
+    // directory, and a rebuild replaces `target/<profile>/libfaber_rt_clif.a`
+    // (unlink, then rename) — a sibling's linker that opens the live path in
+    // that window dies with `ld: library ... not found`. The staged copy is
+    // immutable once written, exactly like the embedded release archive.
+    let read_archive = |missing_ok: bool| -> Result<Option<Vec<u8>>, Diagnostic> {
+        match fs::read(&archive) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if missing_ok && error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(issue(
+                format!("failed to read '{}': {error}", archive.display()),
+                "clif_runtime_archive_unavailable",
+            )),
+        }
+    };
+    let bytes = match read_archive(true)? {
+        Some(bytes) => bytes,
+        None => {
+            // The read met a sibling rebuild's replace window; re-running
+            // cargo waits out the sibling holding the target lock and
+            // restores the archive before the second read.
+            run_cargo()?;
+            read_archive(false)?.ok_or_else(|| {
+                issue(
+                    format!(
+                        "the clif runtime archive is missing at {}",
+                        archive.display()
+                    ),
+                    "clif_runtime_archive_unavailable",
+                )
+            })?
+        }
+    };
+    let triple = host_clif_target_triple()?;
+    stage_runtime_archive(&super::embedded_runtime::cache_dir(), &triple, &bytes)
 }
 
 /// Write `object` under `out_dir` and link it into an executable named after
@@ -190,15 +222,13 @@ pub fn link_executable(
     Ok(executable)
 }
 
-/// Materialize the embedded archive for `triple` under `cache`, content
-/// addressed by its digest, and return its path. A cache entry whose bytes no
-/// longer match the embedded ones is rewritten, so a damaged or stale entry
-/// never links.
-fn materialize_prebuilt_archive(
-    cache: &Path,
-    triple: &str,
-    bytes: &[u8],
-) -> Result<PathBuf, Diagnostic> {
+/// Materialize a runtime archive under `cache`, content addressed by its
+/// digest, and return its path. A cache entry whose bytes no longer match the
+/// given ones is rewritten, so a damaged or stale entry never links. Both the
+/// embedded release archive and a freshly cargo-built dev archive stage here:
+/// the digest-named copy is immutable once written, so a concurrent rebuild of
+/// the live cargo output cannot pull the archive out from under a linker.
+fn stage_runtime_archive(cache: &Path, triple: &str, bytes: &[u8]) -> Result<PathBuf, Diagnostic> {
     static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
     let digest = handroll::sha256_hex(bytes);
     let dir = cache.join("clif");
