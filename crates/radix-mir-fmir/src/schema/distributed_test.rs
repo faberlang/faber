@@ -122,7 +122,7 @@ fn wire_program_fixture() -> WireDeviceProgram {
                             binding: 0,
                         },
                         access: WireResourceAccess::Read,
-                        generation: 1,
+                        generation: 0,
                         initialization: super::WireInitializationPolicy::HostProvided,
                     },
                     WireDeviceResource {

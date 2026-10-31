@@ -543,20 +543,20 @@ fn is_zero(value: &u64) -> bool {
 }
 
 impl DeviceSpanSyncMetadata {
-    pub(crate) fn new(kind: &str, count: u64, bytes: u64, blocked_ns: u64) -> Self {
+    pub(crate) fn new(
+        kind: &str,
+        count: u64,
+        bytes: u64,
+        peer_bytes: u64,
+        blocked_ns: u64,
+    ) -> Self {
         Self {
             kind: kind.to_owned(),
             count,
             bytes,
-            peer_bytes: 0,
+            peer_bytes,
             blocked_ns,
         }
-    }
-
-    #[cfg(feature = "device-runtime")]
-    pub(crate) fn with_peer_bytes(mut self, peer_bytes: u64) -> Self {
-        self.peer_bytes = peer_bytes;
-        self
     }
 }
 
@@ -778,8 +778,6 @@ impl DeviceMetadata {
                 span: runtime.span.as_ref().map(|span| {
                     DeviceSpanMetadata::from_stats(span).with_avoidable(&receipt.span_avoidable)
                 }),
-                // Mapped by field access: the open-core ratchet counts
-                // every private-crate path mention, even in comments.
                 cpu_partitions: runtime.cpu_partitions.as_ref().map(|coverage| {
                     DeviceCpuPartitionMetadata {
                         partitions: coverage.partitions,
@@ -888,9 +886,9 @@ impl DeviceSpanMetadata {
                         sync.kind.as_str(),
                         sync.count,
                         sync.bytes,
+                        sync.peer_bytes,
                         sync.blocked_ns,
                     )
-                    .with_peer_bytes(sync.peer_bytes)
                 })
                 .collect(),
             avoidable: Vec::new(),
@@ -935,9 +933,9 @@ impl DeviceSpanMetadata {
                                 sync.kind.as_str(),
                                 sync.count,
                                 sync.bytes,
+                                sync.peer_bytes,
                                 sync.blocked_ns,
                             )
-                            .with_peer_bytes(sync.peer_bytes)
                         })
                         .collect(),
                 })

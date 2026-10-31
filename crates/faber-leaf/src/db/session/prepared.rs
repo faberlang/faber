@@ -5,13 +5,15 @@ pub(crate) use super::ledger::churn_active_count;
 pub(super) use super::ledger::{TokenLedger, TokenState};
 
 use super::super::fault::{DbFault, fault_error};
-use super::super::registry::SessionCommand;
+use super::super::registry::{SessionCommand, SessionState};
 use super::super::{
     ROUTE_BEGIN, ROUTE_CLOSE, ROUTE_COMMIT, ROUTE_EXECUTE, ROUTE_NEXT, ROUTE_PREPARE,
     ROUTE_PREPARED_CLOSE, ROUTE_PREPARED_EXECUTE, ROUTE_PREPARED_RETURNING_ID, ROUTE_QUERY,
     ROUTE_ROLLBACK, ROUTE_TX_CLEANUP, Reply, ReplyCallback,
 };
-use super::{QueryAction, bind_values, execute, next_reply, open_query, user_sql};
+use super::{
+    Incoming, QueryAction, bind_values, execute, next_reply, next_request, open_query, user_sql,
+};
 use crate::error::LeafError;
 use crate::value::Arg;
 #[cfg(test)]
@@ -60,12 +62,15 @@ impl TxMode {
 
 pub(super) enum IdleAction {
     Continue,
-    EnterTransaction {
-        token: i64,
-        mode: TxMode,
-        reply: ReplyCallback,
-    },
+    EnterTransaction(BeginRequest),
     Exit(Option<ReplyCallback>),
+}
+
+/// One accepted `db:begin` waiting to enter its transaction loop.
+pub(super) struct BeginRequest {
+    pub(super) token: i64,
+    pub(super) mode: TxMode,
+    pub(super) reply: ReplyCallback,
 }
 
 #[cfg(test)]
@@ -102,14 +107,12 @@ pub(super) fn idle_loop(
     connection: &mut Connection,
     path: &str,
     commands: &Receiver<SessionCommand>,
+    state: &SessionState,
     ledger: &mut TokenLedger,
 ) -> Option<IdleAction> {
     let mut exhausted = false;
     loop {
-        let command = commands.recv().ok()?;
-        let SessionCommand::Request { route, args, reply } = command else {
-            return None;
-        };
+        let Incoming { route, args, reply } = next_request(commands, state)?;
         match route.as_str() {
             ROUTE_EXECUTE => {
                 exhausted = false;
@@ -117,7 +120,7 @@ pub(super) fn idle_loop(
             }
             ROUTE_QUERY => {
                 exhausted = false;
-                match open_query(connection, path, &args, reply, commands) {
+                match open_query(connection, path, &args, reply, commands, state) {
                     QueryAction::Idle => {}
                     QueryAction::Exhausted => exhausted = true,
                     QueryAction::Exit(callback) => return Some(IdleAction::Exit(callback)),
@@ -148,11 +151,15 @@ pub(super) fn idle_loop(
                         continue;
                     }
                 };
-                return Some(IdleAction::EnterTransaction { token, mode, reply });
+                return Some(IdleAction::EnterTransaction(BeginRequest {
+                    token,
+                    mode,
+                    reply,
+                }));
             }
             ROUTE_PREPARE => {
                 return Some(prepared_connection_loop(
-                    connection, commands, &args, reply, ledger,
+                    connection, commands, state, &args, reply, ledger,
                 ));
             }
             ROUTE_PREPARED_EXECUTE | ROUTE_PREPARED_RETURNING_ID => reply(Err(fault_error(
@@ -174,6 +181,7 @@ pub(super) fn idle_loop(
 fn prepared_connection_loop(
     connection: &mut Connection,
     commands: &Receiver<SessionCommand>,
+    state: &SessionState,
     args: &[Arg],
     reply: ReplyCallback,
     ledger: &mut TokenLedger,
@@ -186,19 +194,20 @@ fn prepared_connection_loop(
     }
     reply(result);
     loop {
-        let Ok(command) = commands.recv() else {
-            return IdleAction::Exit(None);
-        };
-        let SessionCommand::Request { route, args, reply } = command else {
+        let Some(Incoming { route, args, reply }) = next_request(commands, state) else {
             return IdleAction::Exit(None);
         };
         match route.as_str() {
             ROUTE_PREPARE => reply(prepare_connection(connection, &args, &mut prepared, ledger)),
-            ROUTE_PREPARED_EXECUTE | ROUTE_PREPARED_RETURNING_ID => reply(
-                prepared_execute_connection(&route, &args, &mut prepared, ledger),
-            ),
+            ROUTE_PREPARED_EXECUTE | ROUTE_PREPARED_RETURNING_ID => reply(prepared_execute_inner(
+                &route,
+                &args,
+                0,
+                &mut prepared,
+                ledger,
+            )),
             ROUTE_PREPARED_CLOSE => {
-                let result = prepared_close_connection(&args, &mut prepared, ledger);
+                let result = prepared_close_inner(&args, 0, &mut prepared, ledger);
                 let empty = prepared.is_empty();
                 reply(result);
                 if empty {
@@ -248,11 +257,11 @@ pub(super) fn transaction_loop(
     connection: &mut Connection,
     path: &str,
     commands: &Receiver<SessionCommand>,
-    token: i64,
-    mode: TxMode,
-    reply: ReplyCallback,
+    state: &SessionState,
+    begin: BeginRequest,
     ledger: &mut TokenLedger,
 ) -> bool {
+    let BeginRequest { token, mode, reply } = begin;
     let transaction = match connection.transaction_with_behavior(mode.behavior()) {
         Ok(transaction) => transaction,
         Err(error) => {
@@ -268,13 +277,7 @@ pub(super) fn transaction_loop(
     reply(Ok(Reply::Int(token)));
     let mut prepared = HashMap::<i64, PreparedStatement<'_>>::new();
     loop {
-        let Ok(command) = commands.recv() else {
-            drop(prepared);
-            drop(transaction);
-            ledger.close_transaction(token);
-            return false;
-        };
-        let SessionCommand::Request { route, args, reply } = command else {
+        let Some(Incoming { route, args, reply }) = next_request(commands, state) else {
             drop(prepared);
             drop(transaction);
             ledger.close_transaction(token);
@@ -289,23 +292,34 @@ pub(super) fn transaction_loop(
                 ledger,
             )),
             ROUTE_PREPARED_EXECUTE | ROUTE_PREPARED_RETURNING_ID => {
-                let result =
-                    prepared_execute_transaction(&route, &args, token, &mut prepared, ledger);
-                if route == ROUTE_PREPARED_RETURNING_ID && result.is_err() {
+                let result = prepared_execute_inner(&route, &args, token, &mut prepared, ledger);
+                if transaction.is_autocommit() {
+                    // The engine already rolled this transaction back, for
+                    // example an `INSERT OR ROLLBACK` conflict. The token and
+                    // its prepared statements end here, so a later statement
+                    // cannot run in autocommit and silently commit outside
+                    // the transaction.
                     drop(prepared);
-                    let rollback_ok = transaction.rollback().is_ok();
+                    drop(transaction);
                     ledger.close_transaction(token);
                     reply(result);
-                    return rollback_ok;
+                    return true;
+                }
+                if route == ROUTE_PREPARED_RETURNING_ID && result.is_err() {
+                    drop(prepared);
+                    let rollback = transaction.rollback();
+                    ledger.close_transaction(token);
+                    reply(result);
+                    // A failed rollback ends the session only when the
+                    // transaction really survived it; the consumed
+                    // transaction already retried the rollback on drop.
+                    return rollback.is_ok() || connection.is_autocommit();
                 }
                 reply(result);
             }
-            ROUTE_PREPARED_CLOSE => reply(prepared_close_transaction(
-                token,
-                &args,
-                &mut prepared,
-                ledger,
-            )),
+            ROUTE_PREPARED_CLOSE => {
+                reply(prepared_close_inner(&args, token, &mut prepared, ledger));
+            }
             ROUTE_EXECUTE | ROUTE_QUERY | ROUTE_NEXT | ROUTE_BEGIN => {
                 reply(Err(fault_error(DbFault::busy(
                     route.as_str(),
@@ -322,9 +336,14 @@ pub(super) fn transaction_loop(
                     fault_error(DbFault::sqlite(ROUTE_COMMIT, Some(path.to_owned()), &error))
                 });
                 ledger.close_transaction(token);
-                let ok = result.is_ok();
+                let committed = result.is_ok();
                 reply(result);
-                return ok;
+                // A failed commit must not kill the owner: the transaction is
+                // consumed and its drop already attempted the rollback. The
+                // session continues whenever the connection left the
+                // transaction, and an owner that must end removes its own
+                // registry entry instead of stranding it.
+                return committed || connection.is_autocommit();
             }
             ROUTE_ROLLBACK | ROUTE_TX_CLEANUP => {
                 if let Err(error) = validate_transaction_token(token, &args, route.as_str(), ledger)
@@ -344,9 +363,9 @@ pub(super) fn transaction_loop(
                         ))
                     });
                 ledger.close_transaction(token);
-                let ok = result.is_ok();
+                let rolled_back = result.is_ok();
                 reply(result);
-                return ok;
+                return rolled_back || connection.is_autocommit();
             }
             ROUTE_CLOSE => {
                 drop(prepared);
@@ -443,25 +462,6 @@ fn prepare_sql(args: &[Arg], owner: i64, route: &str) -> Result<String, LeafErro
         return Err(fault_error(DbFault::bind(route, "SQL must be a string")));
     };
     Ok(sql.clone())
-}
-
-fn prepared_execute_connection(
-    route: &str,
-    args: &[Arg],
-    prepared: &mut HashMap<i64, PreparedStatement<'_>>,
-    ledger: &TokenLedger,
-) -> Result<Reply, LeafError> {
-    prepared_execute_inner(route, args, 0, prepared, ledger)
-}
-
-fn prepared_execute_transaction(
-    route: &str,
-    args: &[Arg],
-    owner: i64,
-    prepared: &mut HashMap<i64, PreparedStatement<'_>>,
-    ledger: &TokenLedger,
-) -> Result<Reply, LeafError> {
-    prepared_execute_inner(route, args, owner, prepared, ledger)
 }
 
 fn prepared_execute_inner(
@@ -610,21 +610,6 @@ fn prepared_returning_id(
     result
 }
 
-fn prepared_close_connection(
-    args: &[Arg],
-    prepared: &mut HashMap<i64, PreparedStatement<'_>>,
-    ledger: &mut TokenLedger,
-) -> Result<Reply, LeafError> {
-    prepared_close_inner(args, 0, prepared, ledger)
-}
-fn prepared_close_transaction(
-    owner: i64,
-    args: &[Arg],
-    prepared: &mut HashMap<i64, PreparedStatement<'_>>,
-    ledger: &mut TokenLedger,
-) -> Result<Reply, LeafError> {
-    prepared_close_inner(args, owner, prepared, ledger)
-}
 fn prepared_close_inner(
     args: &[Arg],
     owner: i64,
@@ -693,6 +678,10 @@ fn idle_transaction_cleanup(
         )));
     };
     match ledger.state(*token) {
+        None if route == ROUTE_COMMIT => Err(fault_error(DbFault::closed(
+            route,
+            "transaction is no longer active",
+        ))),
         None => Ok(Reply::Unit),
         Some(TokenState::Transaction) => Err(fault_error(DbFault::closed(
             route,

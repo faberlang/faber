@@ -3,7 +3,36 @@
 use std::path::Path;
 
 use crate::cli::FaberCliTarget;
+use radix::module::codegen::{OutputMode, Target};
 use radix::services::EmitCommand;
+
+/// The emit-command shape the package-analysis retry reads: the entry input
+/// and the emission surface it re-emits through (target, output mode, module
+/// name). The retry needs no emit sinks and none of the feature-gated emit
+/// surfaces, so `faber check --target`'s single-file lane hands the same
+/// retry its own shape without building an emit command.
+#[derive(Clone, Copy)]
+pub(super) struct PackageAnalysisRetry<'a> {
+    /// Input file path arguments; the first names the retry candidate.
+    pub input: &'a [String],
+    /// Backend target the re-emission compiles for.
+    pub target: Target,
+    /// Output mode controlling entry-point emission.
+    pub output_mode: OutputMode,
+    /// Explicit module name for library-mode output.
+    pub module_name: Option<&'a str>,
+}
+
+impl<'a> From<&'a EmitCommand> for PackageAnalysisRetry<'a> {
+    fn from(command: &'a EmitCommand) -> Self {
+        Self {
+            input: &command.input,
+            target: command.target,
+            output_mode: command.output_mode,
+            module_name: command.module_name.as_deref(),
+        }
+    }
+}
 
 // ST2-2.10: number of package analyses the retry seam entered on this thread.
 //
@@ -106,15 +135,14 @@ pub(super) fn library_package_roots(
 /// cannot be read fails the emit with its load diagnostics.
 pub(super) fn config_with_library_bindings(
     config: radix::driver::Config,
-    command: &EmitCommand,
+    target: Target,
     package: &radix::program::analyze::AnalyzedProgram,
 ) -> Result<radix::driver::Config, Vec<radix::module::diagnostics::Diagnostic>> {
-    if command.target != radix::module::codegen::Target::MirWgsl {
+    if target != Target::MirWgsl {
         return Ok(config);
     }
     let roots = library_package_roots(package);
-    let (bindings, diagnostics) =
-        merge_library_target_bindings(&roots, &command.target.to_string());
+    let (bindings, diagnostics) = merge_library_target_bindings(&roots, &target.to_string());
     if diagnostics.is_empty() {
         Ok(config.with_target_bindings(bindings))
     } else {
@@ -220,7 +248,11 @@ pub fn cmd_emit_with_locale(command: EmitCommand, format: bool, linter: bool) {
             Some(&locale_base),
         )
     };
-    let result = retry_single_file_via_package_analysis(&command, code_pack.as_ref(), result);
+    let result = retry_single_file_via_package_analysis(
+        PackageAnalysisRetry::from(&command),
+        code_pack.as_ref(),
+        result,
+    );
 
     faber_cli::postprocess::print_diagnostics(
         &result.diagnostics,
@@ -297,11 +329,11 @@ pub fn cmd_emit_with_locale(command: EmitCommand, format: bool, linter: bool) {
 /// its result, success or failure, replaces the single-file result. Any other
 /// diagnostic and any stdin, directory or non-`.fab` input keeps today's path.
 pub(super) fn retry_single_file_via_package_analysis(
-    command: &EmitCommand,
+    retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,
     single_file: radix::CompileResult,
 ) -> radix::CompileResult {
-    let Some(path) = retry_input_path(command) else {
+    let Some(path) = retry_input_path(retry.input) else {
         return single_file;
     };
     if single_file.output.is_some() {
@@ -314,13 +346,13 @@ pub(super) fn retry_single_file_via_package_analysis(
     {
         return single_file;
     }
-    emit_through_package_analysis(command, code_pack, path)
+    emit_through_package_analysis(retry, code_pack, path)
 }
 
 /// The `.fab` path a retry may act on: stdin, an empty input and directories
 /// stay on the single-file route.
-fn retry_input_path(command: &EmitCommand) -> Option<&Path> {
-    let first = command.input.first()?;
+fn retry_input_path(input: &[String]) -> Option<&Path> {
+    let first = input.first()?;
     if first.is_empty() || first == "-" {
         return None;
     }
@@ -339,9 +371,9 @@ fn retry_input_path(command: &EmitCommand) -> Option<&Path> {
 /// The package analysis evaluates the deferred `comptime` sites against the
 /// linked local import closure; the entry node's analyzed module then travels
 /// the same analysis-to-output tail as the single-file route, with the
-/// command's target, reader pack, output mode and module name.
+/// retry's target, reader pack, output mode and module name.
 pub(super) fn emit_through_package_analysis(
-    command: &EmitCommand,
+    retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,
     input: &Path,
 ) -> radix::CompileResult {
@@ -352,7 +384,7 @@ pub(super) fn emit_through_package_analysis(
     // resolves its package root to the empty path and refuses every local
     // import as `package_import_escape`.
     let input = faber_cli::package::absolutize_path(input);
-    let config = package_analysis_config(command, code_pack);
+    let config = package_analysis_config(retry, code_pack);
     let mut package = match radix::program::analyze::analyze_package(
         &config,
         &input,
@@ -366,7 +398,7 @@ pub(super) fn emit_through_package_analysis(
             };
         }
     };
-    let config = match config_with_library_bindings(config, command, &package) {
+    let config = match config_with_library_bindings(config, retry.target, &package) {
         Ok(config) => config,
         Err(diagnostics) => {
             return radix::CompileResult {
@@ -410,16 +442,16 @@ pub(super) fn emit_through_package_analysis(
 /// The single-file route's `Config` shape, rebuilt for the retry: target,
 /// output mode, module name and non-explicit reader pack.
 pub(super) fn package_analysis_config(
-    command: &EmitCommand,
+    retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,
 ) -> radix::driver::Config {
     let config = radix::driver::Config::default()
-        .with_target(command.target)
-        .with_output_mode(command.output_mode)
+        .with_target(retry.target)
+        .with_output_mode(retry.output_mode)
         .with_locale_pack_loader(faber_cli::package::embedded_locale_pack_loader())
         .with_dev_locale_root();
-    let config = match &command.module_name {
-        Some(name) => config.with_module_name(Some(name.clone())),
+    let config = match retry.module_name {
+        Some(name) => config.with_module_name(Some(name.to_owned())),
         None => config,
     };
     match code_pack {
