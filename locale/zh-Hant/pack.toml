@@ -3324,6 +3324,10 @@ help = "使呼叫端與被呼叫端的參數模式一致"
 message = "無法將 `de` 參數傳入 `in` 或 `ex` 位置"
 help = "使呼叫端與被呼叫端的參數模式一致"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "kernel argument {position}{?binding| (`|`)} 可寫，且與 argument {overlap} 共用儲存區"
+help = "kernel 會寫入它的 `{in}` 與 `{own}` argument，而每個 argument 在整個 launch 期間都保持存活，因此任兩個 argument 不得指向同一儲存區；請傳入互不重疊的 tensor，或先以 `← {copy}` / `materialize()` 繫結一份獨立複本"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "無法將 `ref` 值傳入 `mut` 或 `own` 位置"
 help = "傳遞 `mut` 或 `own` 值，或透過 `copy` 繫結"

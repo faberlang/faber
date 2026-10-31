@@ -3296,6 +3296,10 @@ help = "จัดโหมดพารามิเตอร์ของผู้
 message = "ไม่สามารถส่งพารามิเตอร์ `de` ไปยังตำแหน่ง `in` หรือ `ex` ได้"
 help = "จัดโหมดพารามิเตอร์ของผู้เรียกและฟังก์ชันปลายทางให้ตรงกัน"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "kernel argument ตัวที่ {position}{?binding| (`|`)} เขียนได้และใช้ที่เก็บร่วมกับ argument ตัวที่ {overlap}"
+help = "kernel เขียน argument `{in}` และ `{own}` ของตัวเอง โดย argument ทุกตัวยังคงมีชีวิตตลอดการเรียกใช้ทั้งหมด จึงห้ามให้ argument สองตัวชี้ที่เก็บเดียวกัน; ส่ง tensor ที่ไม่ซ้อนทับกัน หรือผูกสำเนาอิสระด้วย `← {copy}` / `materialize()` ก่อน"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "ไม่สามารถส่งค่า `ref` ไปยังตำแหน่ง `mut` หรือ `own` ได้"
 help = "ส่งค่า `mut` หรือ `own` หรือผูกผ่าน `copy`"
