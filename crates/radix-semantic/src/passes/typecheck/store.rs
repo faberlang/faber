@@ -120,7 +120,7 @@ impl IntSlot {
                 IntFamily::Saturating => "saturating",
                 IntFamily::Plain | IntFamily::Policy(_) => "trapping",
             };
-            return format!("{word}<{width}, {}…{}>", self.range.0, self.range.1);
+            return format!("{word}<{width}, {} … {}>", self.range.0, self.range.1);
         }
         match self.family {
             IntFamily::Plain => width,
@@ -557,8 +557,10 @@ impl TypeChecker<'_> {
     }
 
     /// Whether `expr` can evaluate to an unrounded decimal intermediate:
-    /// decimal `+ - * / %` and unary `-`, or a conditional, `discerne` or
-    /// block that yields one from any branch (n5b).
+    /// decimal `+ - * / ÷ %` and unary `-`, or a conditional, `discerne` or
+    /// block that yields one from any branch (n5b). `÷` over decimal
+    /// operands is `/` (d11-6 ruling 15), so its store rounds like one; an
+    /// integer `÷` is float-typed and never reaches this gate.
     fn carries_exact_decimal(expr: &HirExpression) -> bool {
         match &expr.kind {
             HirExpressionKind::Binary(
@@ -566,6 +568,7 @@ impl TypeChecker<'_> {
                 | radix_hir::HirBinOp::Sub
                 | radix_hir::HirBinOp::Mul
                 | radix_hir::HirBinOp::Div
+                | radix_hir::HirBinOp::TrueDiv
                 | radix_hir::HirBinOp::Mod,
                 ..,
             )

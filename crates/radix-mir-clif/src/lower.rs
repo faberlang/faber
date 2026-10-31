@@ -680,7 +680,23 @@ pub(super) fn lower_module(
             break;
         }
     }
-    entry_shims::define_entry_shims(&mut state, entry, mode)
+    let incipit = entry_shims::define_entry_shims(&mut state, entry, mode)?;
+    // The implicit-sret flag moves return values beyond the host's
+    // return-register budget through a hidden return-area pointer only the
+    // Cranelift ABI defines. A signature crossing into the Rust runtime with
+    // several returns would carry that hidden pointer against a C convention
+    // that knows nothing of it, so it is refused here by name instead of
+    // miscompiled. Runtime imports return at most one value by construction
+    // and the exported entries return one status word.
+    for (id, declaration) in module.declarations().get_functions() {
+        if declaration.linkage != Linkage::Local && declaration.signature.returns.len() > 1 {
+            return Err(Decline::new(format!(
+                "runtime boundary multi-return {}",
+                declaration.linkage_name(id)
+            )));
+        }
+    }
+    Ok(incipit)
 }
 
 /// The policy family of an integer store slot.
@@ -4569,6 +4585,15 @@ impl FunctionLower<'_, '_> {
                 let end = self.builder.ins().iconst(types::I64, i64::MAX);
                 let copied = self.call_runtime(&abi::LIST_SLICE, &[cursor, start, end])?;
                 self.define_result(destination, copied, Rep::List)
+            }
+            // CLIF retains conversations in its process-global runtime table;
+            // this MIR operation is only the lexical storage marker. Do not
+            // invent a release ABI or claim database-resource support here.
+            MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage) => {
+                if destination.is_some() || call.args.len() != 1 {
+                    return Err(Decline::new("release storage marker shape"));
+                }
+                Ok(())
             }
             // A conversation opens on a route: the route literal lowers to raw
             // bytes — a bare data symbol, deliberately not the headered text

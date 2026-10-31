@@ -123,7 +123,12 @@ fn unsupported_plan_failure(plan: ArtifactPlan, input: &Path) -> PackageCompileR
 /// carries only product-owned analysis and Go toolchain inputs.
 #[must_use]
 pub fn compile_package(config: &Config, input: &Path, seams: &EmissionSeams) -> CompileResult {
-    fold_go_modules_into_output(compile_package_result(config, input, seams))
+    let mut result = compile_package_result(config, input, seams);
+    fold_go_modules_into_output(&mut result);
+    std::mem::replace(
+        &mut result.compile_result,
+        compile_failure(Vec::new()).compile_result,
+    )
 }
 
 /// Fold the Go multi-module collection into the single output stream.
@@ -134,9 +139,9 @@ pub fn compile_package(config: &Config, input: &Path, seams: &EmissionSeams) -> 
 /// captures stdout into `main.go`) has no place for the sibling files, so
 /// their declarations merge into the entry source instead.
 #[cfg(feature = "hir-go")]
-fn fold_go_modules_into_output(mut result: PackageCompileResult) -> CompileResult {
+fn fold_go_modules_into_output(result: &mut PackageCompileResult) {
     if result.go_modules.is_empty() {
-        return result.compile_result;
+        return;
     }
     match result.compile_result.output.take() {
         Some(radix_module::Output::Go(go)) => {
@@ -156,14 +161,11 @@ fn fold_go_modules_into_output(mut result: PackageCompileResult) -> CompileResul
         }
         output => result.compile_result.output = output,
     }
-    result.compile_result
 }
 
 /// Without `hir-go` there is no Go output to fold.
 #[cfg(not(feature = "hir-go"))]
-fn fold_go_modules_into_output(result: PackageCompileResult) -> CompileResult {
-    result.compile_result
-}
+fn fold_go_modules_into_output(_result: &mut PackageCompileResult) {}
 
 /// Compile a package and keep the full Go result envelope. Used by Faber's
 /// Go package adapter; `compile_package` returns only the compiler result.
@@ -303,19 +305,27 @@ fn compile_package_internal(
         return compile_package_ts(&package, input, seams);
     }
 
+    if config.target == Target::HirPython {
+        return compile_package_python(&package, input);
+    }
+
     if config.target != Target::HirRust {
+        // Every remaining non-Rust target has a package artifact plan at
+        // most; only the Rust assembly builds. The planner's rejection reason
+        // names the gap (swift, sexp, llvm, c, haskell decline here).
         let plan = plan_package(&package, config.target);
         if !plan.supported {
             return unsupported_plan_failure(plan, input);
         }
-        // Planner seams exist; full product emit for TS is later deliveries.
-        return compile_failure(vec![crate::package_diagnostic_error(format!(
-            "package compilation has a {} artifact plan but full product assembly is not implemented yet",
-            plan.target
-        ))
-        .with_file(input.display().to_string())
-        .with_arg("issue", "package_target_assembly_pending")
-        .with_arg("target", plan.target)]);
+        return compile_failure(vec![
+            crate::package_diagnostic_error(format!(
+                "package compilation has a {} artifact plan but no package assembly route",
+                plan.target
+            ))
+            .with_file(input.display().to_string())
+            .with_arg("issue", "package_target_unsupported")
+            .with_arg("target", plan.target),
+        ]);
     }
 
     #[cfg(not(feature = "hir-rust"))]
@@ -392,6 +402,27 @@ fn compile_package_ts(
             #[cfg(feature = "hir-python")]
             python_modules: Vec::new(),
         }
+    }
+}
+
+fn compile_package_python(package: &AnalyzedProgram, input: &Path) -> PackageCompileResult {
+    #[cfg(not(feature = "hir-python"))]
+    return compile_failure(vec![
+        crate::package_diagnostic_error(
+            "target `python` is not available in this faber build; rebuild with feature `hir-python`",
+        )
+        .with_file(input.display().to_string())
+        .with_arg("issue", "package_target_unavailable")
+        .with_arg("target", "python"),
+    ]);
+
+    #[cfg(feature = "hir-python")]
+    {
+        let plan = plan_package(package, Target::HirPython);
+        if !plan.supported {
+            return unsupported_plan_failure(plan, input);
+        }
+        crate::python::compile_package_python(package, input)
     }
 }
 

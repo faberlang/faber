@@ -58,6 +58,8 @@ mod intervallum_spacing_test;
 mod radical_spacing_test;
 #[cfg(test)]
 mod static_field_read_test;
+#[cfg(test)]
+mod type_range_spacing_test;
 
 #[cfg(test)]
 mod itera_range_emit_test;

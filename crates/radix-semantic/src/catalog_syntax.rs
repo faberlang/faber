@@ -1021,7 +1021,8 @@ fn invalid_type_help(args: &[DiagnosticArg]) -> Option<String> {
             ))
         }
         "range_bound_required" => Some(
-            "write both ends, such as 0‥8 or 0…7, with ∞ or -∞ for no bound on a side".to_owned(),
+            "write both ends, such as 0 ‥ 8 or 0 … 7, with ∞ or -∞ for no bound on a side"
+                .to_owned(),
         ),
         _ => None,
     }

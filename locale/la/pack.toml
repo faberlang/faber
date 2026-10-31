@@ -213,7 +213,7 @@ instans = "instans"
 objectum = "objectum"
 quidlibet = "quidlibet"
 lista = "lista"
-# Shipped bounded forms: lista<T, magnitudo N>, lista<T, magnitudo lo‥hi>, textus<magnitudo N>, ascii<magnitudo N>.
+# Shipped bounded forms: lista<T, magnitudo N>, lista<T, magnitudo lo ‥ hi>, textus<magnitudo N>, ascii<magnitudo N>.
 tabula = "tabula"
 # tabulae (ledger, an insertion-ordered map) is one letter from tabula (map) on purpose:
 # "two shades of the same thing" (Roman account books were tabulae). Not a typo;
@@ -1147,7 +1147,7 @@ help = "write `{bare}`, not `{form}`; a width marker is its own type"
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "ambitus utrumque finem requirit"
-help = "scribe utrumque finem, ut 0‥8 aut 0…7, cum ∞ aut -∞ pro nullo fine in latere"
+help = "scribe utrumque finem spatiis: 0 ‥ 8 aut 0 … 7; ∞ aut -∞ terminum omittit"
 
 [diagnostics.PARSE040.issues.iuncta_arity_exceeded]
 message = "iuncta arity {count} exceeds maximum of 16; use a genus instead"
@@ -1519,7 +1519,7 @@ help = "use _ for a monomorphic hole or a concrete union type"
 
 [diagnostics.SEM008.issues.lista_arity]
 message = "{lista} requires one type parameter"
-help = "use {lista}<T>, {lista}<T, {magnitudo} N> or {lista}<T, {magnitudo} lo‥hi>"
+help = "use {lista}<T>, {lista}<T, {magnitudo} N> or {lista}<T, {magnitudo} lo ‥ hi>"
 
 [diagnostics.SEM008.issues.tabula_arity]
 message = "tabula requires two type parameters"
@@ -1547,19 +1547,19 @@ help = "utere signo latitudinis nudo, ut u8 aut i64"
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "ambitus verbum modi condendi requirit; signum latitudinis nudum ambitum non accipit"
-help = "scribe verbum modi primum, ut saturatus<u32, 0‥8>, exactus<i32, -2‥3> aut modulus<u32, 0‥8>"
+help = "scribe verbum modi primum, ut saturatus<u32, 0 ‥ 8>, exactus<i32, -2 ‥ 3> aut modulus<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "finis ambitus numerus integer litteralis aut ∞ esse debet"
-help = "scribe utrumque finem ut numerum integrum litteralem, ut 0‥8; finis nominatus aut magnitudinis nondum paratur"
+help = "scribe utrumque finem ut numerum integrum litteralem, ut 0 ‥ 8; finis nominatus aut magnitudinis nondum paratur"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "modus condendi cum ambitu latitudinem et deinde unum ambitum accipit"
-help = "scribe modus<W, lo‥hi>, ut saturatus<u32, 0‥8>"
+help = "scribe modus<W, lo ‥ hi>, ut saturatus<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "ambitus nullum valorem tenet"
-help = "finis infimus infra summum in lo‥hi esse debet, aut non supra eum in lo…hi"
+help = "finis infimus infra summum in lo ‥ hi esse debet, aut non supra eum in lo … hi"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "finis ambitus extra latitudinem iacet"
@@ -1579,15 +1579,15 @@ help = "in nucleo latitudine nuda utere et ambitum in hospite applica"
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "nucleum listam sine summo magnitudinis adhibere non potest ({site}); omnes sedes usque ad maximum evolvit"
-help = "da listae magnitudinem finitam constantem, ut {lista}<int, {magnitudo} 1…8>"
+help = "da listae magnitudinem finitam constantem, ut {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "finis ambitus longitudinis listae numerus integer non negativus litteralis aut ∞ esse debet"
-help = "scribe utrumque finem ut numerum integrum litteralem, ut {lista}<int, {magnitudo} 1‥8>; finis nominatus aut magnitudinis nondum paratur"
+help = "scribe utrumque finem ut numerum integrum litteralem, ut {lista}<int, {magnitudo} 1 ‥ 8>; finis nominatus aut magnitudinis nondum paratur"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "ambitus longitudinis listae nullam longitudinem tenet"
-help = "finis infimus infra summum in lo‥hi esse debet, aut non supra eum in lo…hi"
+help = "finis infimus infra summum in lo ‥ hi esse debet, aut non supra eum in lo … hi"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "finis ambitus longitudinis listae negativus esse non potest"
@@ -1595,11 +1595,11 @@ help = "longitudo numerus est: ambitum a 0 aut supra incipe"
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "ambitus longitudinis listae verbum modi condendi non accipit"
-help = "scribe ambitum in lista, ut {lista}<int, {magnitudo} 1…8>; semper trahit, et saturatus, exactus et modulus latitudinem numeri accipiunt"
+help = "scribe ambitum in lista, ut {lista}<int, {magnitudo} 1 … 8>; semper trahit, et saturatus, exactus et modulus latitudinem numeri accipiunt"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "numerus listae post `{magnitudo}` scribitur"
-help = "scribe `{lista}<int, {magnitudo} 4>` pro quattuor elementis ad summum, aut `{lista}<int, {magnitudo} 1…8>` pro ambitu; ambitus nudus valorem terminat, non numerum"
+help = "scribe `{lista}<int, {magnitudo} 4>` pro quattuor elementis ad summum, aut `{lista}<int, {magnitudo} 1 … 8>` pro ambitu; ambitus nudus valorem terminat, non numerum"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "capacitas post `{magnitudo}` scribitur"
@@ -2895,7 +2895,7 @@ help = "use a numeric range step"
 
 [diagnostics.SEM011.issues.range_step_not_positive]
 message = "gradus intervalli positivus esse debet"
-help = "gradum positivum scribe; fines intervalli directionem monstrant (10‥0 per 2 descendit)"
+help = "gradum positivum scribe; fines intervalli directionem monstrant (10 ‥ 0 per 2 descendit)"
 
 [diagnostics.SEM011.issues.intervallum_bound_required]
 message = "intervallum bound type must be numerus or instans"
@@ -3390,8 +3390,8 @@ message = "{lista}<b8> index requirit numerus vel intervallum"
 help = "indica {lista}<b8> per numerus vel intervallum integrum"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "a window [lo‥hi] needs a list"
-help = "take a window [lo‥hi] only of a {lista}, {textus} or {lista}<b8> value"
+message = "a window [lo ‥ hi] needs a list"
+help = "take a window [lo ‥ hi] only of a {lista}, {textus} or {lista}<b8> value"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "array index must be numerus"
@@ -3516,6 +3516,10 @@ help = "call a function or closure"
 [diagnostics.SEM012.issues.callee_not_callable]
 message = "callee is not callable"
 help = "call a function, closure, or callable value"
+
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "moduli spatium nominum vocari non potest"
+help = "membra per nominationem moduli adhibe (`m.f(...)`), vel membrum directe importa (`{importa} {ex} \"./util\" {fixum} f`)"
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' (a callable on the left) was retired"
@@ -4567,7 +4571,7 @@ help = "operandum ad minorem integrum typum coarcta ut regula intervalli exitum 
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "@ radix lane \"{lane}\" listam sine summo magnitudinis respuit: AD retrorsum omnes sedes usque ad maximum evolvit"
-help = "da listae magnitudinem finitam constantem, ut {lista}<int, {magnitudo} 1…8>, vel listam extra viam move"
+help = "da listae magnitudinem finitam constantem, ut {lista}<int, {magnitudo} 1 … 8>, vel listam extra viam move"
 
 [diagnostics.SEM059.issues.air_unbounded_integer]
 message = "@ radix lane \"{lane}\" integrum infinitum `inf` respuit: AIR integrum in acervo repraesentare non potest"
@@ -5119,11 +5123,11 @@ help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {e
 
 [diagnostics.WARN033]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"
+help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"
+help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
 [diagnostics.WARN034]
 message = "this string escapes `\\\"`; write it with «…», which needs no escapes"
@@ -5669,3 +5673,7 @@ help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scrip
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "Experimentum EVM recusat {shape} ({reason})"
 help = "Utere tantum parte scalari evm_entry; hoc experimentum nec fasciculos nec exsecutionem sustinet."
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "native resource leases are not implemented for this target"
+help = "execute resource scopes with the runner or generated Rust"

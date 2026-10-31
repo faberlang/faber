@@ -1,13 +1,13 @@
-//! Map-key and set-element eligibility (D3.4).
+//! Map-key and set-element eligibility.
 //!
 //! A `tabula` key or `copia` element must be hashable: no `fractus` of any
 //! width (NaN breaks equality, and ±0 hash apart on some targets), no
 //! mutable collection, no dynamic `valor`/`json` document. `iuncta`,
-//! `genus` and `discretio` keys are hashable when every part is (the
-//! campaign's settled default). The rule fires at each declared type —
-//! binding, parameter, field — so a bad key is a Faber diagnostic instead
-//! of a late `rustc` failure or a runner trap. Generic parameters and
-//! unresolved holes are admitted: their instantiation owns the fact.
+//! `genus` and `discretio` keys are hashable when every part is hashable. The
+//! rule fires at each declared type — binding, parameter, field — so a bad
+//! key is a Faber diagnostic instead of a late `rustc` failure or a runner
+//! trap. Generic parameters and unresolved holes are admitted: their
+//! instantiation owns the fact.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking

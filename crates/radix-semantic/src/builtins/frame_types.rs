@@ -122,7 +122,12 @@ fn register_status(resolver: &mut Resolver, types: &mut TypeTable, interner: &mu
             mutable: false,
             span: Span::default(),
         };
-        define_builtin_symbol(resolver, variant_symbol);
+        // Status members belong to the enum's variant namespace, not the
+        // surrounding value namespace. Keeping them unbound lets ordinary
+        // bindings such as an imported module named `item` coexist with the
+        // compiler-owned frame enum while `lookup_variant_bare` still resolves
+        // unqualified status patterns when appropriate.
+        resolver.register_unbound_symbol(variant_symbol);
         resolver.register_builtin_status_variant(def_id, variant_def, variant_name);
     }
     resolver.register_builtin_status(def_id);
@@ -363,7 +368,20 @@ pub fn program_needs_frame_types(
     interner: &Interner,
     locale_pack: Option<&crate::locale::LocalePack>,
 ) -> bool {
-    use radix_syntax::{DepthExceeded, ExprKind, Program, Visitor, walk_stmt};
+    use radix_syntax::{
+        DepthExceeded, ExprKind, Program, StmtKind, Visitor, walk_stmt, walk_type_expr,
+    };
+
+    // `norma:db` values own private compiler frame leases. Their imported
+    // signatures need the frame HIR shells for MIR ownership classification,
+    // even when consumer code does not spell `channel`/`sermo` itself. Do not
+    // infer that need from resolver registration alone: package interfaces
+    // may be present without the consumer importing this API.
+    if program.statements.iter().any(|stmt| {
+        matches!(&stmt.kind, StmtKind::Import(import) if interner.resolve(import.path) == "norma:db")
+    }) {
+        return true;
+    }
 
     struct FrameUsageVisitor<'a> {
         interner: &'a Interner,
@@ -423,6 +441,36 @@ pub fn program_needs_frame_types(
                 }
             }
             radix_syntax::walk_expr(self, expr);
+        }
+
+        fn visit_type_expr(&mut self, ty: &radix_syntax::TypeExpr) {
+            if self.found {
+                return;
+            }
+            let spelling = match &ty.kind {
+                radix_syntax::TypeExprKind::Named(name, _) => {
+                    Some(self.interner.resolve(name.name))
+                }
+                radix_syntax::TypeExprKind::Qualified(path, _) => {
+                    path.last().map(|name| self.interner.resolve(name.name))
+                }
+                _ => None,
+            };
+            let pack_frame = spelling.and_then(|name| {
+                self.locale_pack
+                    .and_then(|pack| pack.type_binding_kind(name))
+            });
+            if spelling.is_some_and(|name| {
+                matches!(
+                    name,
+                    "sermo" | "scrinium" | "meus" | "tuus" | "channel" | "frame" | "send" | "recv"
+                )
+            }) || matches!(pack_frame, Some(crate::locale::TypeBindingKind::Frame(_)))
+            {
+                self.found = true;
+                return;
+            }
+            walk_type_expr(self, ty);
         }
     }
 

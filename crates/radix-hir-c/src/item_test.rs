@@ -161,6 +161,19 @@ fn access_control_annotations_are_ignored() {
 }
 
 #[test]
+fn export_annotations_are_ignored() {
+    // `@ public` / `@ publica` mark the export surface; they decide what an
+    // importer may name and have no runtime effect, so the target ignores
+    // them on items, fields and methods.
+    let code = emitted(
+        "@ public\nclass Tab {\n    @ public\n    const int LIMIT = 7\n    @ public { }\n    fn get() → int {\n        return Tab.LIMIT\n    }\n}\n@ public\nfn top() → int {\n    return 1\n}\nmain {\n    print top()\n    print Tab.LIMIT\n}",
+    );
+    assert!(code.contains("struct g_Tab"), "{code}");
+    assert!(code.contains("k_Tab_LIMIT"), "{code}");
+    assert!(code.contains("f_top"), "{code}");
+}
+
+#[test]
 fn a_named_function_value_is_a_c_function_pointer() {
     let code = emitted(
         "fn twice(int n) → int {\n    return n * 2\n}\nfn apply((int) → int f, int n) → int {\n    return f(n)\n}\nmain {\n    let (int) → int g ← twice\n    print g(21)\n    print apply(twice, 5)\n}",

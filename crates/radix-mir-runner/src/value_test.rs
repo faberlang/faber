@@ -8,6 +8,7 @@
 )]
 
 use super::value::*;
+use crate::tensor_edge::{BuiltinEdgePolicy, TensorEdgeDescriptor, TensorEdgeResolution};
 use radix_lexer::Span;
 use radix_mir::MirBinOp;
 use radix_types::NumericWidth;
@@ -63,6 +64,73 @@ fn affine_prefix_view_keeps_shared_backing_without_weakening_bounds_checks() {
 
     let malformed_owner = TensorValue::contiguous(vec![Value::Int(1)], vec![2]);
     assert!(malformed_owner.has_contiguous_backing_mismatch());
+}
+
+#[test]
+fn inverse_expansion_maps_stretched_singletons_to_zero() {
+    let inverse = TensorInverseMap::Expand {
+        target_to_source: vec![None, Some(0), Some(1)],
+    };
+    assert_eq!(
+        inverse_view_coordinate(&[2, 3, 1], &[1, 2], &[3, 4, 2], &inverse),
+        Some(vec![0, 1])
+    );
+}
+
+#[test]
+fn inverse_expansion_rejects_out_of_range_source_axes() {
+    for source_axis in [1, usize::MAX] {
+        let inverse = TensorInverseMap::Expand {
+            target_to_source: vec![Some(source_axis)],
+        };
+        assert_eq!(inverse_view_coordinate(&[0], &[1], &[2], &inverse), None);
+    }
+}
+
+#[test]
+fn expanded_shifted_tensor_repeats_singletons_and_optional_edges_without_copying() {
+    let base = TensorValue::contiguous(
+        vec![Value::Int(10), Value::Int(20), Value::Int(30)],
+        vec![1, 3],
+    );
+    let mut shifted = base.clone();
+    shifted.push_edge_shift(TensorEdgeDescriptor::shifted(vec![0, 1]));
+    let expanded = shifted.expanded_view(vec![2, 4, 3]).expect("expanded view");
+    assert!(Arc::ptr_eq(&base.data, &expanded.data));
+
+    let mut expected = Vec::new();
+    for _ in 0..8 {
+        expected.extend([Value::Int(20), Value::Int(30), Value::Nil]);
+    }
+    assert_eq!(expanded.logical_values(), Some(expected));
+    assert_eq!(expanded.value_at(24), None);
+    assert_eq!(expanded.value_at_coordinates(&[2, 0, 0]), None);
+
+    base.set_value_at(1, Value::Int(99))
+        .expect("shared backing write");
+    assert_eq!(
+        expanded.value_at_coordinates(&[1, 3, 0]),
+        Some(Value::Int(99))
+    );
+}
+
+#[test]
+fn expanded_shifted_tensor_preserves_resolved_edges_on_other_axes() {
+    let mut shifted = TensorValue::contiguous(vec![Value::Int(10), Value::Int(20)], vec![2, 1]);
+    shifted.push_edge_shift(TensorEdgeDescriptor::shifted(vec![1, 0]));
+    assert!(shifted.resolve_edge_shift(TensorEdgeResolution::Builtin(BuiltinEdgePolicy::Wrap)));
+    let expanded = shifted.expanded_view(vec![2, 3]).expect("expanded view");
+    assert_eq!(
+        expanded.logical_values(),
+        Some(vec![
+            Value::Int(20),
+            Value::Int(20),
+            Value::Int(20),
+            Value::Int(10),
+            Value::Int(10),
+            Value::Int(10),
+        ])
+    );
 }
 
 #[test]

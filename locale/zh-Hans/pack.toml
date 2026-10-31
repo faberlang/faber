@@ -966,7 +966,7 @@ help = "写 `{bare}`，不要写 `{form}`；宽度标记本身就是类型"
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "范围需要两个端点"
-help = "写出两个端点，例如 0‥8 或 0…7；某一侧无界时用 ∞ 或 -∞"
+help = "写出两个端点，例如 0 ‥ 8 或 0 … 7；某一侧无界时用 ∞ 或 -∞"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "类型 '{type}' 未在此读者语言界面上声明"
@@ -1266,19 +1266,19 @@ help = "使用单独的宽度标记，例如 u8 或 i64"
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "范围需要存储策略词；单独的宽度标记不能带范围"
-help = "先写策略词，例如 saturating<u32, 0‥8>、trapping<i32, -2‥3> 或 wrapping<u32, 0‥8>"
+help = "先写策略词，例如 saturating<u32, 0 ‥ 8>、trapping<i32, -2 ‥ 3> 或 wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "范围端点必须是整数字面量或 ∞"
-help = "两个端点都写成整数字面量，例如 0‥8；命名端点或 size 端点尚未支持"
+help = "两个端点都写成整数字面量，例如 0 ‥ 8；命名端点或 size 端点尚未支持"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "带范围的存储策略接受一个宽度，然后是一个范围"
-help = "写成 policy<W, lo‥hi>，例如 saturating<u32, 0‥8>"
+help = "写成 policy<W, lo ‥ hi>，例如 saturating<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "该范围不包含任何值"
-help = "lo‥hi 的低端必须小于高端；lo…hi 的低端不能大于高端"
+help = "lo ‥ hi 的低端必须小于高端；lo … hi 的低端不能大于高端"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "范围端点超出了宽度"
@@ -1298,15 +1298,15 @@ help = "在 kernel 内使用普通宽度，在主机端应用范围"
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "kernel 不能使用没有大小上限的列表 ({site})；kernel 会展开直到上限的每个槽位"
-help = "给列表一个有限的常量大小，例如 {lista}<int, {magnitudo} 1…8>"
+help = "给列表一个有限的常量大小，例如 {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "列表长度范围的端点必须是非负整数字面量或 ∞"
-help = "两个端点都写成整数字面量，例如 {lista}<int, {magnitudo} 1‥8>；命名端点或 size 端点尚未支持"
+help = "两个端点都写成整数字面量，例如 {lista}<int, {magnitudo} 1 ‥ 8>；命名端点或 size 端点尚未支持"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "该列表长度范围不包含任何长度"
-help = "lo‥hi 的低端必须小于高端；lo…hi 的低端不能大于高端"
+help = "lo ‥ hi 的低端必须小于高端；lo … hi 的低端不能大于高端"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "列表长度范围的端点不能为负"
@@ -1314,11 +1314,11 @@ help = "长度是计数：让范围从 0 或更大开始"
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "列表长度范围不接受存储策略词"
-help = "把范围写在列表上，例如 {lista}<int, {magnitudo} 1…8>；它总是陷阱，saturating、trapping 和 wrapping 只接受数字宽度"
+help = "把范围写在列表上，例如 {lista}<int, {magnitudo} 1 … 8>；它总是陷阱，saturating、trapping 和 wrapping 只接受数字宽度"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "列表的元素个数写在 `{magnitudo}` 之后"
-help = "写 `{lista}<int, {magnitudo} 4>` 表示最多 4 个元素，或 `{lista}<int, {magnitudo} 1…8>` 表示一个范围；裸范围限定的是值，不是个数"
+help = "写 `{lista}<int, {magnitudo} 4>` 表示最多 4 个元素，或 `{lista}<int, {magnitudo} 1 … 8>` 表示一个范围；裸范围限定的是值，不是个数"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "容量写在 `{magnitudo}` 之后"
@@ -2649,8 +2649,8 @@ message = "textus index 必须是 numerus 或 range"
 help = "用 numerus 或整数 range 索引 textus"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "窗口 [lo‥hi] 需要列表"
-help = "只能对 lista、textus 或 {lista}<b8> 取窗口 [lo‥hi]"
+message = "窗口 [lo ‥ hi] 需要列表"
+help = "只能对 lista、textus 或 {lista}<b8> 取窗口 [lo ‥ hi]"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "array index 必须是 numerus"
@@ -2723,6 +2723,10 @@ help = "调用 function 或 closure"
 [diagnostics.SEM012.issues.callee_not_callable]
 message = "callee 不可调用"
 help = "调用 function、closure 或可调用值"
+
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "module 命名空间不可调用"
+help = "通过 import 绑定访问成员 (`m.f(...)`)，或直接导入成员 (`{importa} {ex} \"./util\" {fixum} f`)"
 
 [diagnostics.SEM013]
 message = "参数数量错误"
@@ -3470,7 +3474,7 @@ help = "保持 v1 AIR subset 纯净：仅限 immutable locals、pure expressions
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "@ radix lane \"{lane}\" 拒绝没有大小上限的列表：反向 AD 会展开直到上限的每个槽位"
-help = "给列表一个有限的常量大小，例如 {lista}<int, {magnitudo} 1…8>，或把列表移出该 lane"
+help = "给列表一个有限的常量大小，例如 {lista}<int, {magnitudo} 1 … 8>，或把列表移出该 lane"
 
 [diagnostics.SEM059.issues.assignment_mutation]
 message = "@ radix lane \"{lane}\" 拒绝此函数体：assignment 是 mutation，不在 v1 AIR subset 之内"
@@ -4425,3 +4429,7 @@ help = "该构造的借用判定需要区域推断；请报告以便区域引擎
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "EVM 试验拒绝 {shape}（{reason}）"
 help = "只使用有界的标量 evm_entry 子集；这个实验性目标没有包或执行面。"
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "此目标尚未实现原生资源租约"
+help = "用 runner 或生成的 Rust 执行资源作用域"

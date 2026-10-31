@@ -36,6 +36,13 @@ const ISSUE_MUT_ARGUMENT_TYPE_MISMATCH: &str = "mut_argument_type_mismatch";
 /// K5 (gpu-reset rule 15): a function over one number called on a tensor.
 pub(crate) const ISSUE_TENSOR_FUNCTION_NOT_LIFTED: &str = "tensor_function_not_lifted";
 const ISSUE_CALLEE_NOT_CALLABLE: &str = "callee_not_callable";
+/// A call whose callee is a module binding. A named import binds the module
+/// (a namespace), never a first-class value, so calling it lowers to a
+/// package-provider fetch no backend executes: the runner refuses with
+/// PKG001, the Rust build misses the symbol, the Go build redeclares it.
+/// Refuse here so check and the backends agree; members are reached through
+/// the binding or imported selectively (`const f`).
+const ISSUE_NAMESPACE_NOT_CALLABLE: &str = "namespace_not_callable";
 /// R1: the two sides of `⇇` differ in element type or shape.
 pub(crate) const ISSUE_COPY_INTO_TYPE_MISMATCH: &str = "copy_into_type_mismatch";
 /// R2: the left side of `⇇` is not tensor storage (scalar, list, matrix, ...).
@@ -922,6 +929,15 @@ impl TypeChecker<'_> {
             }
         }
         if let Some(result) = self.check_directional_view_method(
+            receiver_ty,
+            &method_name,
+            explicit_type_args,
+            args,
+            receiver.span,
+        ) {
+            return result;
+        }
+        if let Some(result) = self.check_sermo_resource_id(
             receiver_ty,
             &method_name,
             explicit_type_args,
@@ -1845,6 +1861,20 @@ impl TypeChecker<'_> {
                 } else {
                     self.types.intern(Type::Enum(parent))
                 };
+            }
+
+            // A module binding is a namespace, not a value (check_path reads
+            // it as `ignotum` only so qualified lookup keeps progressing).
+            // Without this refusal the ignotum call hatch admits the call and
+            // lowering emits the package-provider fetch the backends refuse.
+            if self
+                .resolver
+                .get_symbol(*def_id)
+                .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Module)
+            {
+                self.typecheck_call_arg_exprs(args);
+                self.not_callable(ISSUE_NAMESPACE_NOT_CALLABLE, callee.span);
+                return self.error_type;
             }
         }
 

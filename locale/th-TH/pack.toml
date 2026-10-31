@@ -922,7 +922,7 @@ help = "เขียน `{bare}` แทน `{form}`; ตัวระบุคว
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "ช่วงต้องมีปลายทั้งสองด้าน"
-help = "เขียนปลายทั้งสอง เช่น 0‥8 หรือ 0…7 และใช้ ∞ หรือ -∞ เมื่อด้านหนึ่งไม่มีขอบเขต"
+help = "เขียนปลายทั้งสอง เช่น 0 ‥ 8 หรือ 0 … 7 และใช้ ∞ หรือ -∞ เมื่อด้านหนึ่งไม่มีขอบเขต"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "ชนิด '{type}' ไม่ได้ประกาศบนพื้นผิวผู้อ่านนี้"
@@ -1234,19 +1234,19 @@ help = "ใช้เครื่องหมายความกว้างแ
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "ช่วงต้องมีคำนโยบายการจัดเก็บ; ตัวบอกความกว้างเปล่าไม่รับช่วง"
-help = "เขียนคำนโยบายก่อน เช่น saturating<u32, 0‥8>, trapping<i32, -2‥3> หรือ wrapping<u32, 0‥8>"
+help = "เขียนคำนโยบายก่อน เช่น saturating<u32, 0 ‥ 8>, trapping<i32, -2 ‥ 3> หรือ wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "ปลายของช่วงต้องเป็นจำนวนเต็มลิเทอรัลหรือ ∞"
-help = "เขียนปลายทั้งสองเป็นจำนวนเต็มลิเทอรัล เช่น 0‥8; ปลายที่เป็นชื่อหรือ size ยังไม่รองรับ"
+help = "เขียนปลายทั้งสองเป็นจำนวนเต็มลิเทอรัล เช่น 0 ‥ 8; ปลายที่เป็นชื่อหรือ size ยังไม่รองรับ"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "นโยบายการจัดเก็บแบบมีช่วงรับความกว้างแล้วตามด้วยหนึ่งช่วง"
-help = "เขียนเป็น policy<W, lo‥hi> เช่น saturating<u32, 0‥8>"
+help = "เขียนเป็น policy<W, lo ‥ hi> เช่น saturating<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "ช่วงนี้ไม่มีค่าใดเลย"
-help = "ปลายล่างต้องน้อยกว่าปลายบนใน lo‥hi หรือไม่เกินปลายบนใน lo…hi"
+help = "ปลายล่างต้องน้อยกว่าปลายบนใน lo ‥ hi หรือไม่เกินปลายบนใน lo … hi"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "ปลายของช่วงอยู่นอกความกว้าง"
@@ -1266,15 +1266,15 @@ help = "ใช้ความกว้างปกติใน kernel แล้�
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "kernel ใช้รายการที่ไม่มีขนาดสูงสุดไม่ได้ ({site}); kernel คลี่ทุกช่องจนถึงค่าสูงสุด"
-help = "กำหนดขนาดคงที่ที่จำกัดให้รายการ เช่น {lista}<int, {magnitudo} 1…8>"
+help = "กำหนดขนาดคงที่ที่จำกัดให้รายการ เช่น {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "ปลายของช่วงความยาวรายการต้องเป็นจำนวนเต็มลิเทอรัลที่ไม่ติดลบหรือ ∞"
-help = "เขียนปลายทั้งสองเป็นจำนวนเต็มลิเทอรัล เช่น {lista}<int, {magnitudo} 1‥8>; ปลายที่เป็นชื่อหรือ size ยังไม่รองรับ"
+help = "เขียนปลายทั้งสองเป็นจำนวนเต็มลิเทอรัล เช่น {lista}<int, {magnitudo} 1 ‥ 8>; ปลายที่เป็นชื่อหรือ size ยังไม่รองรับ"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "ช่วงความยาวรายการนี้ไม่มีความยาวใดเลย"
-help = "ปลายล่างต้องน้อยกว่าปลายบนใน lo‥hi หรือไม่เกินปลายบนใน lo…hi"
+help = "ปลายล่างต้องน้อยกว่าปลายบนใน lo ‥ hi หรือไม่เกินปลายบนใน lo … hi"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "ปลายของช่วงความยาวรายการติดลบไม่ได้"
@@ -1282,11 +1282,11 @@ help = "ความยาวคือจำนวนนับ: เริ่ม�
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "ช่วงความยาวรายการไม่รับคำนโยบายการจัดเก็บ"
-help = "เขียนช่วงบนรายการ เช่น {lista}<int, {magnitudo} 1…8>; ช่วงนี้จะ trap เสมอ ส่วน saturating, trapping และ wrapping รับความกว้างของตัวเลข"
+help = "เขียนช่วงบนรายการ เช่น {lista}<int, {magnitudo} 1 … 8>; ช่วงนี้จะ trap เสมอ ส่วน saturating, trapping และ wrapping รับความกว้างของตัวเลข"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "จำนวนของรายการเขียนหลัง `{magnitudo}`"
-help = "เขียน `{lista}<int, {magnitudo} 4>` สำหรับไม่เกิน 4 รายการ หรือ `{lista}<int, {magnitudo} 1…8>` สำหรับช่วง; ช่วงเปล่า ๆ จำกัดค่า ไม่ใช่จำนวน"
+help = "เขียน `{lista}<int, {magnitudo} 4>` สำหรับไม่เกิน 4 รายการ หรือ `{lista}<int, {magnitudo} 1 … 8>` สำหรับช่วง; ช่วงเปล่า ๆ จำกัดค่า ไม่ใช่จำนวน"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "ความจุเขียนหลัง `{magnitudo}`"
@@ -2617,8 +2617,8 @@ message = "ดัชนี textus ต้องเป็น numerus หรือ 
 help = "ใช้ numerus หรือช่วง integer เพื่อทำดัชนี textus"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "window [lo‥hi] ต้องใช้ list"
-help = "ใช้ window [lo‥hi] กับค่า lista, textus หรือ {lista}<b8> เท่านั้น"
+message = "window [lo ‥ hi] ต้องใช้ list"
+help = "ใช้ window [lo ‥ hi] กับค่า lista, textus หรือ {lista}<b8> เท่านั้น"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "ดัชนี array ต้องเป็น numerus"
@@ -2691,6 +2691,10 @@ help = "เรียกฟังก์ชันหรือ closure"
 [diagnostics.SEM012.issues.callee_not_callable]
 message = "callee เรียกใช้ไม่ได้"
 help = "เรียกฟังก์ชัน, closure หรือค่าที่เรียกใช้ได้"
+
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "namespace ของ module เรียกใช้ไม่ได้"
+help = "เข้าถึงสมาชิกผ่านตัวผูก import (`m.f(...)`) หรือ import สมาชิกโดยตรง (`{importa} {ex} \"./util\" {fixum} f`)"
 
 [diagnostics.SEM013]
 message = "จำนวนอาร์กิวเมนต์ไม่ถูกต้อง"
@@ -3438,7 +3442,7 @@ help = "รักษาเซตย่อย AIR v1 ให้บริสุท�
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "@ radix lane \"{lane}\" ปฏิเสธรายการที่ไม่มีขนาดสูงสุด: reverse AD คลี่ทุกช่องจนถึงค่าสูงสุด"
-help = "กำหนดขนาดคงที่ที่จำกัดให้รายการ เช่น {lista}<int, {magnitudo} 1…8> หรือย้ายรายการออกจากเลน"
+help = "กำหนดขนาดคงที่ที่จำกัดให้รายการ เช่น {lista}<int, {magnitudo} 1 … 8> หรือย้ายรายการออกจากเลน"
 
 [diagnostics.SEM059.issues.assignment_mutation]
 message = "@ radix lane \"{lane}\" ปฏิเสธตัวฟังก์ชันนี้: การกำหนดค่าเป็นการเปลี่ยนแปลงที่อยู่นอกเซตย่อย AIR v1"
@@ -4437,3 +4441,7 @@ help = "รูปแบบนี้ต้องอาศัยการอนุ
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "สไปก์ EVM ปฏิเสธ {shape} ({reason})"
 help = "ใช้เฉพาะส่วนย่อยสเกลาร์ evm_entry; เป้าหมายเชิงทดลองนี้ไม่มีพื้นผิวแพ็กเกจหรือการทำงาน"
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "ยังไม่มีการใช้งาน native resource lease บนเป้าหมายนี้"
+help = "รันขอบเขตของ resource ด้วย runner หรือ Rust ที่สร้างขึ้น"
