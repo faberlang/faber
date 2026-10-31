@@ -232,8 +232,7 @@ fn policy_range(result: ParseResult, context: &str) -> (RangeBoundExpr, RangeBou
     (range.lo.clone(), range.hi.clone(), range.kind)
 }
 
-/// Need: the formatter prints every range glyph space-padded in type
-/// positions (operator ruling 2026-10-30), and the grammar's range_argument
+/// The formatter prints every range glyph space-padded in type positions, and the grammar's range_argument
 /// is a token sequence — so the spaced form already parses beside the tight
 /// one, in every locale. Both spellings must yield the same range.
 #[test]

@@ -1340,8 +1340,7 @@ impl super::FaberCodegen<'_> {
             }
         };
         let glyph = if range.inclusive { "…" } else { "‥" };
-        // Need (operator ruling 2026-10-30): range glyphs are always
-        // space-padded, extending the 2026-10-17 expression law to type
+        // Range glyphs are always space-padded, extending the 2026-10-17 expression law to type
         // positions. Tight input still parses; only the output changes.
         format!(
             "{} {glyph} {}",

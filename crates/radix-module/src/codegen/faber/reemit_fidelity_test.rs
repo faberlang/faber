@@ -1733,7 +1733,7 @@ fn first_reduction_reemits_with_meaning_intact() {
 
 #[test]
 fn list_counts_re_emit_after_the_size_marker() {
-    // Need, extended by need: the count is written after
+    // The count is written after
     // `magnitudo` (en `size`). The authored bounds and glyph survive while
     // range-glyph spacing is canonicalized: `size N`, half-open `size 2 ‥ 5`,
     // inclusive `size 1 … ∞`.

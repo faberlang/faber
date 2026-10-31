@@ -1,5 +1,4 @@
-//! List size ranges survive Faber re-emission with canonical spacing (need
-//! 96f358c4, extended by need).
+//! List size ranges survive Faber re-emission with canonical spacing.
 //!
 //! `list<int, size 4 ‥ 8>` keeps its half-open glyph and bounds while padding
 //! the glyph, `size 4 … 8` keeps the inclusive one, `size 0 … ∞` stays
