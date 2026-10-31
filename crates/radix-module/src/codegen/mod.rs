@@ -275,7 +275,7 @@ use crate::semantic::{NumericWidth, Primitive, Type, TypeId};
 /// re-exported here for path stability (`crate::codegen::Target`,
 /// `crate::codegen::OutputMode`, `radix::Target`,
 /// `radix_module::codegen::Target`).
-pub use radix_target::{Leaf, OutputMode, Target};
+pub use radix_target::{Leaf, OutputMode, PackageMirArtifactRoute, Target};
 
 fn unavailable_target_error(target: Target) -> CodegenError {
     let feature = target.required_feature().unwrap_or("full-targets");

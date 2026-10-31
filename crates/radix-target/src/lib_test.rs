@@ -1,4 +1,4 @@
-use super::{OutputMode, Target};
+use super::{OutputMode, PackageMirArtifactRoute, Target};
 
 /// One arm per variant, no wildcard: adding a `Target` variant fails
 /// this function's compilation, forcing the variant into the walk;
@@ -195,6 +195,39 @@ fn wrapping_kernel_integers_are_metal_and_wgsl_only() {
             target.supports_wrapping_kernel_integers(),
             expected,
             "wrapping-kernel-integer support mismatch for {target}"
+        );
+    }
+}
+
+/// The merged-consumer package compile is the metal-text route only: the
+/// package planner has an artifact plan for every other package target.
+#[test]
+fn merged_consumer_package_compile_is_metal_text_only() {
+    for target in Target::ALL {
+        let expected = matches!(target, Target::MirMetal);
+        assert_eq!(
+            target.compiles_package_through_merged_consumer(),
+            expected,
+            "merged-consumer package compile mismatch for {target}"
+        );
+    }
+}
+
+/// The package-MIR artifact routes are exactly the runner artifact family:
+/// scena on its own route, the two fmir image spellings sharing the
+/// fmir-text route, and no other target preparing an artifact.
+#[test]
+fn package_mir_artifact_routes_are_the_runner_artifact_family() {
+    for target in Target::ALL {
+        let expected = match target {
+            Target::MirScena => Some(PackageMirArtifactRoute::Scena),
+            Target::MirFmir | Target::MirFmirBinary => Some(PackageMirArtifactRoute::FmirText),
+            _ => None,
+        };
+        assert_eq!(
+            target.package_mir_artifact_route(),
+            expected,
+            "package-MIR artifact route mismatch for {target}"
         );
     }
 }

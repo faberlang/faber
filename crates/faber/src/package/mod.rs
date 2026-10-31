@@ -131,8 +131,13 @@ pub use clif_jit::{cmd_run_clif_jit, run_default_engine_or_decline};
 #[cfg(feature = "mir-clif")]
 pub use cmd::compile_clif_package_input;
 pub use cmd::{
-    CHECKS_BUT_DOES_NOT_LOWER, DeviceAdviceRequest, cmd_build, cmd_check_package, cmd_emit_package,
-    should_treat_as_package_from_args, use_package_compiler, use_package_compiler_from_args,
+    CHECKS_BUT_DOES_NOT_LOWER, CheckTargetRefusalStep, DeviceAdviceRequest, cmd_build,
+    cmd_check_package, cmd_emit_package, should_treat_as_package_from_args, use_package_compiler,
+    use_package_compiler_from_args,
+};
+pub use cmd::{
+    compile_package_input, compile_package_metal_text, fail_compilation, fail_with_diagnostic,
+    report_diagnostics_and_exit_mode,
 };
 #[cfg(feature = "hir-go")]
 pub use go_build::go_program::cmd_run_go;
@@ -150,8 +155,9 @@ pub(crate) use manifest::manifest_locale;
 pub(crate) use manifest::validate_manifest;
 pub use manifest::{
     DeviceChoice, FaberManifest, ManifestProduct, ManifestProductEmit, ManifestProductKind,
-    ManifestProductShaders, manifest_package_build_target as manifest_build_target_for_input,
-    read_manifest, resolve_format_width, resolve_safe_kernels,
+    ManifestProductShaders, manifest_declared_build_target, manifest_declares_library,
+    manifest_package_build_target as manifest_build_target_for_input, read_manifest,
+    resolve_format_width, resolve_safe_kernels,
 };
 #[cfg(feature = "runner")]
 pub use manifest::{
