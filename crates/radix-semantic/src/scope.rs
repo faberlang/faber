@@ -2095,6 +2095,22 @@ impl Resolver {
         self.file_interfaces.contains_key(&namespace)
     }
 
+    /// The portable library identity of a namespace's file interface, when
+    /// the exporter recorded one (`norma:console` carries its provider package
+    /// and module path; a contract-installed interface carries none).
+    ///
+    /// The identity names the *provider*, not the consumer's binding, so it
+    /// stays stable under any import alias.
+    #[must_use]
+    pub fn namespace_file_identity(
+        &self,
+        namespace: LexSymbol,
+    ) -> Option<&InterfaceLibraryIdentity> {
+        self.file_interfaces
+            .get(&namespace)
+            .and_then(|interface| interface.identity.as_ref())
+    }
+
     /// Record that a selective import binding names an imported type export.
     pub fn bind_selective_type_import(
         &mut self,
