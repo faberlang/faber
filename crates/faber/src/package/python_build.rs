@@ -211,3 +211,7 @@ fn remove_stale_owned_python_files(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "python_build_test.rs"]
+mod tests;

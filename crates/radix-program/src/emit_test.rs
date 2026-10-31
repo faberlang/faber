@@ -80,6 +80,55 @@ fn never_exercised_ts_emission(
     unreachable!("ts emission is a faber-side seam; radix-program tests only run the Rust path")
 }
 
+/// Dispatch-completing stand-ins for the plan-gate sweep: the Go and
+/// TypeScript product emitters are faber-side seams, so the sweep replaces
+/// them with trivial successes to prove those targets dispatch to assembly
+/// (and never report the removed pending issue) without linking the product
+/// codegen.
+#[cfg(any(feature = "hir-go", feature = "hir-ts"))]
+fn dispatch_probe_seams() -> EmissionSeams {
+    #[cfg(feature = "hir-go")]
+    fn stub_go_emission(
+        _package: &AnalyzedProgram,
+        _input: &Path,
+    ) -> PackageCompileResult {
+        PackageCompileResult {
+            compile_result: radix_module::CompileResult {
+                output: Some(Output::Go(radix_module::GoOutput {
+                    code: String::new(),
+                })),
+                diagnostics: Vec::new(),
+            },
+            go_modules: Vec::new(),
+            #[cfg(feature = "hir-python")]
+            python_modules: Vec::new(),
+            #[cfg(feature = "hir-python")]
+            python_bindings: Vec::new(),
+        }
+    }
+
+    #[cfg(feature = "hir-ts")]
+    fn stub_ts_emission(
+        _package: &AnalyzedProgram,
+        _input: &Path,
+    ) -> radix_module::CompileResult {
+        radix_module::CompileResult {
+            output: Some(Output::TypeScript(radix_module::TypeScriptOutput {
+                code: String::new(),
+            })),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    EmissionSeams {
+        analysis: test_analysis_seams(),
+        #[cfg(feature = "hir-go")]
+        emit_go: stub_go_emission,
+        #[cfg(feature = "hir-ts")]
+        emit_ts: stub_ts_emission,
+    }
+}
+
 /// Real Go emission seam for the single-stream merge test: one full Go file
 /// per unit, the raw shape `radix-module` emits before product assembly wraps
 /// (or drops) the sibling files.
@@ -355,7 +404,8 @@ entry = "main.fab"
         Target::MirWgsl,
     ];
     for target in targets {
-        let result = compile_package(&Config::default().with_target(target), &dir, &test_seams());
+        let result =
+            compile_package(&Config::default().with_target(target), &dir, &dispatch_probe_seams());
         assert!(
             !result
                 .diagnostics
