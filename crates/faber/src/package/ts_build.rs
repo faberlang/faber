@@ -51,6 +51,11 @@ fn project_root(layout: &BuildLayout) -> PathBuf {
     layout.cargo_target_dir.join("faber").join("ts")
 }
 
+/// Private output root for a manifestless `faber run` process.
+fn run_scratch_root(process_id: u32) -> PathBuf {
+    std::env::temp_dir().join(format!("faber-run-ts-{process_id}"))
+}
+
 /// Build the package at `input` into a Node project and return it.
 ///
 /// # Errors
@@ -94,14 +99,14 @@ pub(crate) fn build_ts_program(
         );
 
     // Name a missing build tool before any file is written.
-    require_tool(&recipe.build).map_err(|diag| vec![diag])?;
+    let build_tool = require_tool(&recipe.build).map_err(|diag| vec![diag])?;
 
     let name = sanitize_file_stem(layout.binary_name());
     let root = project_root(layout);
     let compiled = compiled_runtime(&runtime_root).map_err(|diag| vec![diag])?;
     write_project(&root, &name, &files, &recipe, &compiled).map_err(|diag| vec![diag])?;
 
-    run_build(&recipe, &root).map_err(|diag| vec![diag])?;
+    run_build(&recipe, &build_tool, &root).map_err(|diag| vec![diag])?;
 
     let launcher = root.join("bin").join(format!("{name}.js"));
     if !launcher.is_file() {
@@ -173,9 +178,8 @@ fn write_project(
     Ok(())
 }
 
-fn run_build(recipe: &TsRecipe, root: &Path) -> Result<(), Diagnostic> {
-    let tool = require_tool(&recipe.build)?;
-    let output = Command::new(&tool)
+fn run_build(recipe: &TsRecipe, build_tool: &Path, root: &Path) -> Result<(), Diagnostic> {
+    let output = Command::new(build_tool)
         .args(&recipe.build[1..])
         .current_dir(root)
         .output()
@@ -193,7 +197,7 @@ fn run_build(recipe: &TsRecipe, root: &Path) -> Result<(), Diagnostic> {
 }
 
 /// Run a built program with `args`, streams inherited. Fails by name when
-/// the run tool (`node`) is not on `PATH`.
+/// the configured run tool is not on `PATH`.
 ///
 /// # Errors
 /// Returns a diagnostic when the run tool is missing or cannot start.
@@ -233,7 +237,9 @@ pub fn cmd_run_ts(
         };
     // A single `.fab` file has no package of its own: its project goes to a
     // scratch directory instead of beside the source.
-    let scratch = std::env::temp_dir().join("faber-run-ts");
+    // A manifestless file has no package-owned target tree. Keep concurrent
+    // `faber run` processes from clearing one another's generated projects.
+    let scratch = run_scratch_root(std::process::id());
     let layout = match super::cmd::discover_build_layout(&input, &scratch) {
         Ok(layout) => layout,
         Err(diag) => crate::package::build_recipe::report_and_exit_mode(
