@@ -25,8 +25,9 @@ pub use contract::*;
 pub use d64_fault::{D64_FAULT_TEXT, d64_fault_site, is_d64_type};
 pub use error::*;
 pub use lane_index::{
-    IndexGuard, LaneIndexProof, LaneWriteMap, LaneWriteSelector, UnprovenIndex,
-    UnprovenVectorIndex, lane_write_maps, unproven_indexes, unproven_vector_indexes,
+    IndexGuard, LaneIndexProof, LaneReadMap, LaneWriteMap, LaneWriteSelector, UnprovenIndex,
+    UnprovenVectorIndex, lane_identity_sum, lane_read_maps, lane_write_maps, unproven_indexes,
+    unproven_vector_indexes,
 };
 pub use launch::*;
 pub use resource::*;

@@ -351,6 +351,15 @@ fn dispatch(command: Command) {
         Command::Run(args) => cmd_run(args),
         #[cfg(not(feature = "runner"))]
         Command::Run(_) => exit_runner_feature_unavailable("run"),
+        #[cfg(feature = "device-runtime")]
+        Command::Worker(args) => {
+            if let Err(error) = package::cluster::run_worker_file(&args.config) {
+                eprintln!("worker: {error}");
+                std::process::exit(1);
+            }
+        }
+        #[cfg(not(feature = "device-runtime"))]
+        Command::Worker(_) => exit_runner_feature_unavailable("worker"),
         #[cfg(feature = "runner")]
         Command::FmirRun(args) => cmd_fmir_run_image(args),
         #[cfg(not(feature = "runner"))]

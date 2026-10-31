@@ -27,6 +27,7 @@ fn resolve_route_selection(
 
 fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
     RunArgs {
+        cluster: None,
         path,
         library: crate::cli::LibraryHomeArgs::default(),
         target: None,

@@ -1444,53 +1444,66 @@ impl MirKernelSignature {
         // the multi-output contract — every param is an input and the tuple
         // elements are DISTINCT output resources. Checked before the
         // single-output arms, which would reject the tuple as an aggregate.
-        let signature =
-            if !function.params.is_empty() && result_tuple_count(function, validation).is_some() {
-                Self::multi_output_return_kernel(
-                    function,
-                    &function.params,
-                    validation,
-                    interner,
-                    allow_host_owned_tensor_entry,
-                )?
-            } else if let Some(signature) = Self::scan_return_kernel(
+        let signature = if let [field, lane] = function.params.as_slice()
+            && is_lane_form(function)
+            && field.mode == MirParamMode::MutRef
+            && lane.mode == MirParamMode::Lane
+        {
+            Self::in_place_lane_kernel(
+                function,
+                field,
+                std::slice::from_ref(lane),
+                validation,
+                interner,
+                allow_host_owned_tensor_entry,
+            )?
+        } else if !function.params.is_empty() && result_tuple_count(function, validation).is_some()
+        {
+            Self::multi_output_return_kernel(
+                function,
+                &function.params,
+                validation,
+                interner,
+                allow_host_owned_tensor_entry,
+            )?
+        } else if let Some(signature) = Self::scan_return_kernel(
+            function,
+            validation,
+            interner,
+            allow_host_owned_tensor_entry,
+        )? {
+            signature
+        } else if let Some(signature) = Self::grouped_grid_reduce_return_kernel(
+            function,
+            validation,
+            interner,
+            allow_host_owned_tensor_entry,
+        )? {
+            signature
+        } else if let Some(interner) = interner {
+            if let Some(signature) = Self::source_named_indexed_view_kernel(
                 function,
                 validation,
                 interner,
                 allow_host_owned_tensor_entry,
             )? {
                 signature
-            } else if let Some(signature) = Self::grouped_grid_reduce_return_kernel(
-                function,
-                validation,
-                interner,
-                allow_host_owned_tensor_entry,
-            )? {
-                signature
-            } else if let Some(interner) = interner {
-                if let Some(signature) = Self::source_named_indexed_view_kernel(
-                    function,
-                    validation,
-                    interner,
-                    allow_host_owned_tensor_entry,
-                )? {
-                    signature
-                } else {
-                    Self::fallback_kernel_signature(
-                        function,
-                        validation,
-                        Some(interner),
-                        allow_host_owned_tensor_entry,
-                    )?
-                }
             } else {
                 Self::fallback_kernel_signature(
                     function,
                     validation,
-                    interner,
+                    Some(interner),
                     allow_host_owned_tensor_entry,
                 )?
-            };
+            }
+        } else {
+            Self::fallback_kernel_signature(
+                function,
+                validation,
+                interner,
+                allow_host_owned_tensor_entry,
+            )?
+        };
         let mut signature = signature;
         append_scan_scratch_resources(function, &mut signature, validation)?;
         append_partials_scratch_resource(function, &mut signature, validation)?;
@@ -1904,7 +1917,7 @@ impl MirKernelSignature {
         allow_host_owned_tensor_entry: bool,
     ) -> Result<Option<Self>, MirAbiError> {
         let params = function.params.as_slice();
-        if params.len() < 3 {
+        if params.len() < 2 {
             return Ok(None);
         }
 
@@ -1918,6 +1931,24 @@ impl MirKernelSignature {
         if builtin_start == params.len() {
             return Ok(None);
         }
+        let declared = &params[..builtin_start];
+        if is_lane_form(function)
+            && let [field] = declared
+            && field.mode == MirParamMode::MutRef
+        {
+            return Self::in_place_lane_kernel(
+                function,
+                field,
+                &params[builtin_start..],
+                validation,
+                Some(interner),
+                allow_host_owned_tensor_entry,
+            )
+            .map(Some);
+        }
+        if params.len() < 3 {
+            return Ok(None);
+        }
         if builtin_start < 2 {
             return Err(MirAbiError::new(
                 "indexed view kernel requires input/output parameters before builtin parameters",
@@ -1928,7 +1959,6 @@ impl MirKernelSignature {
         // the non-lane parameters; a kernel with no `mut` parameter keeps the
         // legacy positional rule (the last one). Scalars and input tensors may
         // appear before or after it, in any number and interleaving.
-        let declared = &params[..builtin_start];
         let mut_positions: Vec<usize> = declared
             .iter()
             .enumerate()
@@ -2483,6 +2513,86 @@ impl MirKernelSignature {
         ))
     }
 
+    /// The one-resource ABI for a mut-only LaneGrid function: the same
+    /// caller-owned tensor supplies the lane domain and receives each lane's
+    /// write. The input/output fields alias one binding with read-write access;
+    /// `resources()` exposes that physical storage slot once.
+    fn in_place_lane_kernel(
+        function: &MirFunction,
+        field: &MirParam,
+        builtin_params: &[MirParam],
+        validation: &MirValidationContext<'_>,
+        interner: Option<&Interner>,
+        allow_host_owned_tensor_entry: bool,
+    ) -> Result<Self, MirAbiError> {
+        if !is_vacuum(function.return_ty, validation) {
+            return Err(MirAbiError::new(ERR_INDEXED_VIEW_RETURNS_VACUUM));
+        }
+        if field.mode != MirParamMode::MutRef || !is_lane_form(function) {
+            return Err(MirAbiError::new(
+                "in-place lane ABI requires one mut tensor and a lane parameter",
+            ));
+        }
+        if kernel_has_collection_op(function, |_| true)
+            || grid_reduce_node(function).is_some()
+            || scan_node(function).is_some()
+        {
+            return Err(MirAbiError::new(
+                "in-place lane ABI does not admit a collection recipe",
+            ));
+        }
+        let element_ty =
+            device_view_element_type(field.ty, validation, allow_host_owned_tensor_entry)?;
+        let element_count = device_view_element_count_or_runtime(field.ty, validation)?;
+        let resource = MirKernelResource {
+            group: DEFAULT_KERNEL_RESOURCE_GROUP,
+            binding: 0,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role: MirKernelResourceRole::Input,
+            access: MirKernelResourceAccess::ReadWrite,
+            element_ty,
+            element_count,
+            source_local: Some(field.local),
+            source_name: param_source_name(field, interner),
+            reduced_projection: None,
+        };
+        let output = MirKernelResource {
+            role: MirKernelResourceRole::Output,
+            ..resource.clone()
+        };
+        Ok(Self {
+            function: function.id,
+            input: resource,
+            extra_inputs: Vec::new(),
+            output,
+            extra_outputs: Vec::new(),
+            accumulation_buffers: Vec::new(),
+            builtin_inputs: if let Some(interner) = interner {
+                builtin_inputs_for_named_params(builtin_params, validation, interner)?
+            } else {
+                builtin_params
+                    .iter()
+                    .filter(|param| param.mode == MirParamMode::Lane)
+                    .map(|param| MirKernelBuiltinInput {
+                        local: param.local,
+                        source_name: None,
+                        builtin: MirKernelBuiltin::GlobalInvocationX,
+                        ty: param.ty,
+                    })
+                    .collect()
+            },
+            called_builtins: called_builtins_for_function(function),
+            workgroup: MirWorkgroupSize { x: 1, y: 1, z: 1 },
+            dispatch_size: dispatch_size_for_1d_elements(
+                if element_count == super::RUNTIME_SHAPED_ELEMENT_COUNT {
+                    1
+                } else {
+                    element_count
+                },
+            ),
+        })
+    }
+
     fn indexed_view_kernel(
         function: &MirFunction,
         input: &MirParam,
@@ -2858,11 +2968,22 @@ impl MirKernelSignature {
         std::iter::once(&self.output).chain(self.extra_outputs.iter())
     }
 
-    /// All storage-buffer resources in role order: inputs, then the first
-    /// output, then the extra tuple outputs, then the accumulation buffers.
+    /// All physical storage-buffer resources in role order: inputs, then the
+    /// first output, then the extra tuple outputs, then the accumulation
+    /// buffers. A mut-only LaneGrid signature's input/output fields may name
+    /// the same read-write binding; that physical slot is emitted once.
     pub fn resources(&self) -> impl Iterator<Item = &MirKernelResource> {
+        let output_aliases_input = self.input.binding == self.output.binding
+            && self.input.source_local.is_some()
+            && self.input.source_local == self.output.source_local
+            && self.input.kind == MirKernelResourceKind::StorageBuffer
+            && self.output.kind == MirKernelResourceKind::StorageBuffer
+            && self.input.access == MirKernelResourceAccess::ReadWrite
+            && self.output.access == MirKernelResourceAccess::ReadWrite
+            && self.input.element_ty == self.output.element_ty
+            && self.input.element_count == self.output.element_count;
         self.input_resources()
-            .chain(std::iter::once(&self.output))
+            .chain(std::iter::once(&self.output).filter(move |_| !output_aliases_input))
             .chain(self.extra_outputs.iter())
             .chain(self.accumulation_buffers.iter())
     }

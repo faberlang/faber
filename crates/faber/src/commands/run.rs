@@ -64,6 +64,19 @@ pub(super) fn cmd_run(args: RunArgs) {
         exit_status::exit_usage();
     }
 
+    if args.cluster.is_some() {
+        #[cfg(feature = "device-runtime")]
+        {
+            run_cluster(&args, &input_path, diagnostic_mode);
+            return;
+        }
+        #[cfg(not(feature = "device-runtime"))]
+        {
+            eprintln!("error: cluster execution requires device-runtime");
+            exit_status::exit_usage();
+        }
+    }
+
     match args.target {
         // The named interpreter: exactly the route a clif-jit decline falls
         // back to — the code below interprets the input, so behaviour, output,
@@ -286,6 +299,89 @@ pub(super) fn fmir_image_input_error(path: &Path) -> Option<String> {
 /// extraction, or single-source runner. `faber run` always routes through
 /// this dispatch; nothing here compiles or invokes Cargo.
 #[cfg_attr(not(feature = "device-runtime"), allow(unused_variables))]
+#[cfg(feature = "device-runtime")]
+fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::DiagnosticMode) {
+    let fail = |message: String| -> ! {
+        let diagnostic = Diagnostic::error(message.clone())
+            .with_code("PKG001")
+            .with_arg("issue", "cluster_configuration_invalid")
+            .with_arg("detail", message);
+        eprint_run_diagnostics(
+            std::slice::from_ref(&diagnostic),
+            mode,
+            None,
+            eprint_route_diagnostics,
+        );
+        exit_status::exit_for_run_diagnostic(&diagnostic);
+    };
+    if args
+        .target
+        .is_some_and(|target| !matches!(target, crate::cli::RunTarget::Runner))
+    {
+        fail("cluster placement requires the device-session execution route".into());
+    }
+    let (selection, workers) =
+        resolve_route_options(args, path).unwrap_or_else(|error| fail(error.message.clone()));
+    if selection != DeviceSelection::Cpu {
+        fail("this cluster prototype requires an explicit cpu device; another class is never substituted".into());
+    }
+    let topology = args
+        .cluster
+        .as_deref()
+        .unwrap_or_else(|| fail("cluster topology is absent".into()));
+    let (config, pack) = script_package_config(
+        path,
+        args.locale.as_deref(),
+        args.diagnostics_locale.as_deref(),
+        args.safe,
+    )
+    .unwrap_or_else(|error| fail(error.message.clone()));
+    let collect = args.stats || args.stats_file.is_some();
+    let metadata = if collect {
+        Some(run_stats::package_metadata(path).unwrap_or_else(|e| fail(e.message.clone())))
+    } else {
+        None
+    };
+    let mut host = StdioHost::with_argumenta(args.args.clone());
+    let started = Instant::now();
+    match package::cluster::run_package(
+        &config,
+        path,
+        topology,
+        args.partitions,
+        workers.map(std::num::NonZeroU32::get),
+        &mut host,
+        collect,
+    ) {
+        Ok(run) => {
+            if let Err(diagnostics) = finish_device_run(
+                run,
+                metadata,
+                started,
+                args.stats,
+                args.stats_file.as_ref(),
+                &mut io::stdout(),
+                0,
+            ) {
+                eprint_run_diagnostics(&diagnostics, mode, pack.as_ref(), eprint_route_diagnostics);
+                exit_status::exit_for_run_diagnostics(&diagnostics);
+            }
+        }
+        Err(failure) => {
+            let diagnostics = finish_failed_device_run(
+                failure,
+                metadata,
+                started,
+                args.stats,
+                args.stats_file.as_ref(),
+                &mut io::stdout(),
+            );
+            eprint_run_diagnostics(&diagnostics, mode, pack.as_ref(), eprint_route_diagnostics);
+            exit_status::exit_for_run_diagnostics(&diagnostics);
+        }
+    }
+}
+
 fn interpret_path(
     path: &Path,
     program_args: &[String],

@@ -120,6 +120,164 @@ pub(crate) struct DeviceMetadata {
     pub(crate) downloaded_bytes: u64,
     pub(crate) runtime: DeviceRuntimeMetadata,
     pub(crate) entries: Vec<DeviceEntryMetadata>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cluster: Option<DeviceClusterMetadata>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceClusterMetadata {
+    pub(crate) workers: Vec<DeviceClusterWorkerMetadata>,
+    pub(crate) worker_image_sha256: String,
+    pub(crate) field_bytes: u64,
+    pub(crate) network_field_bytes: u64,
+    pub(crate) configured_workers: u64,
+    pub(crate) global_partitions: u64,
+    pub(crate) global_threads: u64,
+    pub(crate) completed_logical_calls: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceClusterWorkerMetadata {
+    pub(crate) worker_id: u64,
+    pub(crate) incarnation: String,
+    pub(crate) process_id: u32,
+    pub(crate) threads: u64,
+    pub(crate) configured_threads: u64,
+    pub(crate) partitions: Vec<DeviceClusterPartitionMetadata>,
+    pub(crate) entries: Vec<DeviceClusterEntryMetadata>,
+    pub(crate) launches: Vec<DeviceClusterLaunchMetadata>,
+    pub(crate) completed_launches: u64,
+    pub(crate) unlogged_launches: u64,
+    pub(crate) completed_reductions: u64,
+    pub(crate) command_submit_count: u64,
+    pub(crate) blocking_wait_count: u64,
+    pub(crate) blocking_wait_ns: u64,
+    pub(crate) allocated_bytes: u64,
+    pub(crate) peak_allocated_bytes: u64,
+    pub(crate) allocation_calls: u64,
+    pub(crate) artifact_bytes: u64,
+    pub(crate) read_bytes: u64,
+    pub(crate) write_bytes: u64,
+    pub(crate) peer_sent_bytes: u64,
+    pub(crate) peer_received_bytes: u64,
+    pub(crate) local_transfer_bytes: u64,
+    pub(crate) reduction_bytes: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceClusterPartitionMetadata {
+    pub(crate) id: u32,
+    pub(crate) threads: u64,
+    #[serde(default)]
+    pub(crate) worker_priorities: Vec<String>,
+    pub(crate) configured_threads: u64,
+    pub(crate) allocated_bytes: u64,
+    pub(crate) peak_allocated_bytes: u64,
+    pub(crate) allocation_calls: u64,
+    pub(crate) release_calls: u64,
+    pub(crate) completed_launches: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceClusterLaunchMetadata {
+    pub(crate) partition: u32,
+    pub(crate) entry: String,
+    pub(crate) logical_call: u64,
+    pub(crate) start: u64,
+    pub(crate) len: u64,
+    pub(crate) completion: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceClusterEntryMetadata {
+    pub(crate) partition: u32,
+    pub(crate) entry: String,
+    pub(crate) completed_launches: u64,
+    pub(crate) completed_lanes: u64,
+}
+
+#[cfg(feature = "device-runtime")]
+impl DeviceClusterMetadata {
+    pub(crate) fn from_stats(stats: &radix_device_core::runtime::ClusterStats) -> Self {
+        Self {
+            workers: stats
+                .workers
+                .iter()
+                .map(|worker| DeviceClusterWorkerMetadata {
+                    worker_id: worker.worker_id,
+                    incarnation: handroll::hex(&worker.incarnation),
+                    process_id: worker.process_id,
+                    threads: worker.threads,
+                    configured_threads: worker.configured_threads,
+                    partitions: worker
+                        .partitions
+                        .iter()
+                        .map(|partition| DeviceClusterPartitionMetadata {
+                            id: partition.id,
+                            threads: partition.threads,
+                            worker_priorities: partition.worker_priorities.clone(),
+                            configured_threads: partition.configured_threads,
+                            allocated_bytes: partition.allocated_bytes,
+                            peak_allocated_bytes: partition.peak_allocated_bytes,
+                            allocation_calls: partition.allocation_calls,
+                            release_calls: partition.release_calls,
+                            completed_launches: partition.completed_launches,
+                        })
+                        .collect(),
+                    entries: worker
+                        .entries
+                        .iter()
+                        .map(|entry| DeviceClusterEntryMetadata {
+                            partition: entry.partition,
+                            entry: entry.entry.clone(),
+                            completed_launches: entry.completed_launches,
+                            completed_lanes: entry.completed_lanes,
+                        })
+                        .collect(),
+                    launches: worker
+                        .launches
+                        .iter()
+                        .map(|launch| DeviceClusterLaunchMetadata {
+                            partition: launch.partition,
+                            entry: launch.entry.clone(),
+                            logical_call: launch.logical_call,
+                            start: launch.start,
+                            len: launch.len,
+                            completion: launch.completion,
+                        })
+                        .collect(),
+                    completed_launches: worker.completed_launches,
+                    unlogged_launches: worker.unlogged_launches,
+                    completed_reductions: worker.completed_reductions,
+                    command_submit_count: worker.command_submit_count,
+                    blocking_wait_count: worker.blocking_wait_count,
+                    blocking_wait_ns: worker.blocking_wait_ns,
+                    allocated_bytes: worker.allocated_bytes,
+                    peak_allocated_bytes: worker.peak_allocated_bytes,
+                    allocation_calls: worker.allocation_calls,
+                    artifact_bytes: worker.artifact_bytes,
+                    read_bytes: worker.read_bytes,
+                    write_bytes: worker.write_bytes,
+                    peer_sent_bytes: worker.peer_sent_bytes,
+                    peer_received_bytes: worker.peer_received_bytes,
+                    local_transfer_bytes: worker.local_transfer_bytes,
+                    reduction_bytes: worker.reduction_bytes,
+                })
+                .collect(),
+            worker_image_sha256: handroll::hex(&stats.worker_image_sha256),
+            field_bytes: stats.field_bytes,
+            network_field_bytes: stats.network_field_bytes,
+            configured_workers: stats.configured_workers,
+            global_partitions: stats.global_partitions,
+            global_threads: stats.global_threads,
+            completed_logical_calls: stats.completed_logical_calls,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -184,6 +342,8 @@ pub(crate) struct DeviceCpuPartitionMetadata {
     pub(crate) partitions: u64,
     /// Total workers of the one shared worker pool.
     pub(crate) workers: u64,
+    #[serde(default)]
+    pub(crate) worker_priorities: Vec<String>,
     /// The memory model; the CPU runtime spells it `shared-store`.
     pub(crate) memory_model: String,
     /// The per-launch log's bound; launches past it are per-entry totals only.
@@ -595,6 +755,10 @@ impl DeviceMetadata {
             downloads: receipt.downloads,
             uploaded_bytes: receipt.uploaded_bytes,
             downloaded_bytes: receipt.downloaded_bytes,
+            cluster: runtime
+                .cluster
+                .as_ref()
+                .map(DeviceClusterMetadata::from_stats),
             runtime: DeviceRuntimeMetadata {
                 launch_count: runtime.launch_count,
                 command_submit_count: runtime.command_submit_count,
@@ -620,6 +784,7 @@ impl DeviceMetadata {
                     DeviceCpuPartitionMetadata {
                         partitions: coverage.partitions,
                         workers: coverage.workers,
+                        worker_priorities: coverage.worker_priorities.clone(),
                         memory_model: coverage.memory_model.as_str().to_owned(),
                         launch_log_bound: coverage.launch_log_bound,
                         logged_launches: coverage.logged_launches,

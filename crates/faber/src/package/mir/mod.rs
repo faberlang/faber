@@ -530,6 +530,42 @@ pub fn run_package_on_device_session_shaped<H: radix_mir_runner::Host + ?Sized>(
     // Admission first: an unavailable explicit device fails before lowering
     // work is spent on it.
     let admitted = admit_device_session(input, selection, registry, shape)?;
+    run_package_with_admitted_session(config, input, admitted, host, collect_stats)
+}
+
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub(crate) fn run_package_on_opened_cluster<H: radix_mir_runner::Host + ?Sized>(
+    config: &Config,
+    input: &Path,
+    opened: radix_device_core::registry::OpenedDevice,
+    receipt: String,
+    admission_started: std::time::Instant,
+    host: &mut H,
+    collect_stats: bool,
+) -> Result<DeviceSessionRun, DeviceSessionFailure> {
+    let session = radix_device_core::session::DeviceSession::from_opened(opened)
+        .map_err(|error| vec![super::host_factory::host_error_diagnostic(&error)])?;
+    let admit_ns = elapsed_nanoseconds(admission_started.elapsed())
+        .ok_or_else(|| vec![mir_diag(input, "cluster admission duration overflows")])?;
+    eprintln!("{receipt}");
+    let admitted = AdmittedDeviceSession {
+        session,
+        backend: super::device::DeviceImageBackend::Cpu,
+        receipt,
+        admit_ns,
+        trace_kernels: false,
+    };
+    run_package_with_admitted_session(config, input, admitted, host, collect_stats)
+}
+
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+fn run_package_with_admitted_session<H: radix_mir_runner::Host + ?Sized>(
+    config: &Config,
+    input: &Path,
+    admitted: AdmittedDeviceSession,
+    host: &mut H,
+    collect_stats: bool,
+) -> Result<DeviceSessionRun, DeviceSessionFailure> {
     let receipt = admitted.receipt.clone();
     // WHY: taken here, before the preparation call, so the closure can read
     // the analysis/lowering time before any device work starts.
@@ -946,11 +982,17 @@ fn session_dispatcher(
     let lane_ranges = std::mem::take(&mut image.lane_ranges);
     let slab_origins = std::mem::take(&mut image.slab_origins);
     let write_maps = std::mem::take(&mut image.write_maps);
+    let read_maps = std::mem::take(&mut image.read_maps);
+    let identity_sums = std::mem::take(&mut image.identity_sums);
     let fusions = std::mem::take(&mut image.fusions);
     let units: Vec<radix_mir::KernelUnit> =
         image.kernels.into_iter().map(|(_, unit)| unit).collect();
     let dispatcher_start = Instant::now();
-    let fused_entries = fusions.iter().map(|fused| fused.entry.clone()).collect();
+    let fused_entries = fusions
+        .iter()
+        .map(|fused| fused.entry.clone())
+        .chain(image.support_entries)
+        .collect();
     // gpu-reset Q02: a tensor of fixed-layout records binds as typed row
     // bytes; each record element type the kernels name gets its row layout
     // from the layout law (a type with no layout stays unsupported by name).
@@ -993,6 +1035,9 @@ fn session_dispatcher(
         .borrow_mut()
         .set_empty_reductions(empty_reductions);
     dispatcher.borrow_mut().set_write_maps(write_maps);
+    dispatcher
+        .borrow_mut()
+        .set_partition_facts(read_maps, identity_sums);
     dispatcher.borrow_mut().set_reduce_fusions(fusions);
     if matches!(
         backend,
@@ -1069,10 +1114,15 @@ pub(crate) fn run_admitted_device_session<H: radix_mir_runner::Host + ?Sized>(
                 } else {
                     "device_run_failed".to_owned()
                 };
-                mir_diag(input, error.message)
+                let detail = error.message.clone();
+                let diagnostic = mir_diag(input, error.message)
                     .with_arg("issue", issue)
                     .with_arg("code", error.issue)
-                    .with_arg("exit_status", exit_status)
+                    .with_arg("detail", detail)
+                    .with_arg("exit_status", exit_status);
+                // Runner facts have owned names, while diagnostic template keys
+                // are static. Preserve them as an explicit JSON fact array.
+                diagnostic.with_arg("runtime_facts", serde_json::json!(error.args).to_string())
             })
             .collect::<Vec<_>>()
     };
