@@ -214,6 +214,27 @@ fn assert_committed_postcard(name: &str, committed: &[u8], device: &FmirDeviceSe
 }
 
 #[test]
+#[ignore = "regenerate the committed MD3J postcard fixtures from their builders"]
+fn regenerate_committed_postcards() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/md3j");
+    for (name, device) in [
+        ("eight-rank.postcard", eight_gib_device_section()),
+        (
+            "eight-rank-over-budget.postcard",
+            over_budget_device_section(),
+        ),
+        (
+            "eight-rank-over-budget-realcard.postcard",
+            realcard_over_budget_device_section(),
+        ),
+    ] {
+        let bytes = postcard::to_allocvec(&device).expect("MD3J fixture serializes");
+        std::fs::write(fixtures.join(name), bytes)
+            .unwrap_or_else(|error| panic!("{name} writes from its builder: {error}"));
+    }
+}
+
+#[test]
 fn committed_honest_postcard_matches_the_builder() {
     assert_committed_postcard(
         "eight-rank.postcard",

@@ -186,6 +186,18 @@ impl HostWiring {
             && !self.before.contains(&(producer, consumer))
     }
 
+    /// Whether the collected call-order facts support `first` before `second`.
+    /// The RPO comparison alone can order mutually exclusive branch sites, so
+    /// this also requires a reachable-after witness and two direct kernels.
+    #[must_use]
+    pub(super) fn is_before(&self, first: MirFunctionId, second: MirFunctionId) -> bool {
+        first != second
+            && !self.opaque.contains(&first)
+            && !self.opaque.contains(&second)
+            && self.before.contains(&(first, second))
+            && self.reaches.contains(&(first, second))
+    }
+
     fn known(&self, slot: Slot) -> Option<&SlotSites> {
         if self.opaque.contains(&slot.kernel) {
             return None;
