@@ -1,9 +1,61 @@
 use super::types::{BufferId, BufferLifetime, BufferRole, LaunchId, ObservationCadence, RegionId};
+use crate::MirFunctionId;
 use crate::abi::MirKernelResourceAccess;
 use crate::device_semantics::{DependencyEdge, DeviceEffectBoundaryKind, SemanticValueId};
 use crate::kernel_plan::PlanValidationError;
 use radix_hir::DefId;
+use radix_lexer::Span;
 use std::fmt;
+
+/// One host call of a kernel that a dependency-cycle witness names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CycleHostCall {
+    /// The host function containing the call.
+    pub host: MirFunctionId,
+    /// The call statement's byte span (body-relative; the defining file is
+    /// the host function's own source, which the MIR does not name).
+    pub span: Span,
+    /// Whether `host` is the package's entry function: the entry function
+    /// is defined in the entry source file by construction, so the span is
+    /// entry-file provenanced exactly when this holds. A span of any other
+    /// host function may belong to an imported file and must never be
+    /// attached to the entry file.
+    pub in_entry_function: bool,
+}
+
+/// One kernel call named by a [`DependencyCycleWitness`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CycleCallSite {
+    /// The kernel function the cycle's launch runs.
+    pub function: MirFunctionId,
+    /// The kernel's source name, resolved at construction; `None` only for
+    /// a function that carries no symbol.
+    pub function_name: Option<String>,
+    /// The first host call of this kernel in program order, when the kernel
+    /// is reached by a direct host `Call` at all.
+    pub host_call: Option<CycleHostCall>,
+}
+
+/// A deterministic producer/consumer cycle witness: the buffer whose value
+/// flows around the loop (when one edge of the loop names it) and the
+/// writing and reading kernel calls that close the loop.
+///
+/// Spans are byte ranges in each defining file's own coordinates. The MIR
+/// carries no multi-file definition→path map, so a span is file-qualified
+/// only through [`CycleHostCall::in_entry_function`]; anything else must be
+/// reported without a file rather than guessed onto the entry file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyCycleWitness {
+    /// The buffer whose content flows around the cycle, with its logical
+    /// name. `None` when the cycle's edges carry host call order only and
+    /// no single buffer names the loop.
+    pub buffer: Option<(BufferId, String)>,
+    /// The launch whose kernel writes the buffer (the cycle's first
+    /// producer when no buffer names it).
+    pub writer: CycleCallSite,
+    /// The launch whose kernel reads it.
+    pub reader: CycleCallSite,
+}
 
 /// Device-program validation failure (see [`DeviceProgram::validate`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -442,7 +494,9 @@ impl fmt::Display for DeviceProgramError {
             ),
             Self::DependencyCycle { edge } => write!(
                 f,
-                "dependency graph contains a cycle through launch {consumer} (edge {producer} → {consumer})",
+                "dependency graph contains a cycle through launch {consumer} over buffer {} \
+                 (edge {producer} → {consumer})",
+                edge.buffer,
                 producer = edge.producer,
                 consumer = edge.consumer,
             ),
