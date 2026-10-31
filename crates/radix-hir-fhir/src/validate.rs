@@ -4622,6 +4622,13 @@ pub(crate) fn validate_referential_integrity(
                 });
             }
         }
+        for member in &iface.const_members {
+            checks.check_symbol(*member)?;
+        }
+        for (canonical, projected) in &iface.canonical_exports {
+            checks.check_symbol(*canonical)?;
+            checks.check_symbol(*projected)?;
+        }
         for (sym, export) in &iface.exports {
             checks.check_symbol(*sym)?;
             match export {

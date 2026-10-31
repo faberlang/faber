@@ -1388,7 +1388,10 @@ impl Emitter<'_> {
             HirLiteral::Float(value) | HirLiteral::FloatText { value, .. } => {
                 Ok(self.float_literal(*value))
             }
-            HirLiteral::Octeti(_) => Err(unsupported("byte-buffer literal")),
+            // `|de ad be ef|`: a byte-buffer literal. The front end already
+            // validated the hex payload, so the bytes decode here and are
+            // stored faithfully as a fresh byte list.
+            HirLiteral::Octeti(symbol) => self.octeti_literal(*symbol),
             HirLiteral::JsonValor(_) => Err(unsupported("json literal")),
             HirLiteral::Regex(..) => Err(unsupported("regex literal")),
             // `null` against the `none` type: the only value, carried as a

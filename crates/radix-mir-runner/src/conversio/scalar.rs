@@ -52,6 +52,33 @@ fn exact_integer_to_narrow_float(
     }
 }
 
+/// The payload rows of a dynamic extraction into a sized fractus target: a
+/// float rounds at the slot and an integer rounds once from the integer, the
+/// same rounding `convert_to_fractus_from` applies on the static `↦
+/// fractus<W>` rows, so a decoded f32 field holds a binary32 value.
+pub(super) fn extract_fractus_at_width(
+    value: Value,
+    width: NumericWidth,
+    span: Span,
+) -> Result<Value, RunnerError> {
+    match value {
+        Value::Float(v) => Ok(Value::Float(round_float_at_slot(v, width))),
+        Value::Int(v) => match width {
+            // WHY: one rounding, nearest-even, straight from the integer;
+            // going through f64 first would round twice.
+            NumericWidth::F32 => Ok(Value::Float(f64::from(v as f32))),
+            NumericWidth::F16 | NumericWidth::BF16 => Ok(Value::Float(
+                exact_integer_to_narrow_float(Magnus::from_i64(v), width, span)?,
+            )),
+            _ => Ok(Value::Float(v as f64)),
+        },
+        _ => Err(RunnerError::conversion(
+            span,
+            "valor to fractus conversion failed",
+        )),
+    }
+}
+
 fn pack_ascii_digits(value: u128, width: usize, radix: u32) -> Option<String> {
     let unpadded = match radix {
         16 => format!("{value:x}"),

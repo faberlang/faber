@@ -180,11 +180,15 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// whose product disagrees with the count. A stale wire-11 device section
 /// fails nested admission before field interpretation — no compat
 /// projection.
+/// The current clean break is `14 → 15` (initial buffer generations): a read
+/// of the caller-initialized value carries generation 0, while writes remain
+/// generations 1 and greater. A produced read also needs its carried
+/// producer-to-consumer dependency; a matching writer elsewhere is not enough.
 /// Admitted independently of the outer image version:
 /// [`admit_device_section`] rejects a mismatched nested version before any
 /// field-level interpretation, with a focused diagnostic
 /// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
-pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 14;
+pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 15;
 
 /// The version ratchet of the optional distributed execution section
 /// (MD2-W1 A7). The section carries its OWN nested version, admitted

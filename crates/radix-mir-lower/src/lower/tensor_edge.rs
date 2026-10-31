@@ -226,8 +226,7 @@ pub(super) fn portable_tensor_edge_type_identity(
                 .collect::<Option<Vec<_>>>()?,
         ),
         Type::Record(fields) => portable_tensor_edge_record_identity(types, interner, fields)?,
-        // A ranged cell has no portable tensor-edge identity (tensor edges
-        // over ranges are need 5 of the ranged-policy series).
+        // A ranged cell has no portable tensor-edge identity.
         Type::RangedInt { .. }
         | Type::BoundedArray { .. } | Type::RangedArray { .. }
         | Type::Queue(_)

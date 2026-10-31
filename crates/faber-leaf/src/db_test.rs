@@ -3,8 +3,9 @@ use crate::test_support::handle_table_guard;
 use crate::value::{Arg, Reply};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::sync_channel;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
+use std::time::Duration;
 
 fn temp_database(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
@@ -376,4 +377,165 @@ fn open_failure_is_reported_before_a_handle_is_returned_and_reset_is_safe() {
         Some("Open")
     );
     reset_handles();
+}
+
+/// Park the session owner inside a reply callback and signal when it is
+/// parked. Commands sent while the owner is parked queue behind the parked
+/// one, which is the only deterministic way to observe queue-order defects.
+fn park_owner_in_callback(handle: i64, sql: &str) -> (Receiver<()>, SyncSender<()>) {
+    let (parked_sender, parked) = sync_channel(1);
+    let (release, release_receiver) = sync_channel(1);
+    start(
+        "db:execute",
+        vec![
+            Arg::Int(handle),
+            Arg::Str(sql.to_owned()),
+            params(Vec::new()),
+        ],
+        Box::new(move |result| {
+            assert!(result.is_ok());
+            let _ = parked_sender.send(());
+            let _ = release_receiver.recv();
+        }),
+    )
+    .expect("parking request is accepted");
+    (parked, release)
+}
+
+#[test]
+fn synchronous_reentry_from_a_session_callback_is_refused() {
+    let _guard = handle_table_guard();
+    let path = temp_database("reentry");
+    let handle = open(&path);
+    execute(handle, "CREATE TABLE item (id INTEGER)", Vec::new()).unwrap();
+    let reentry_args = vec![
+        Arg::Int(handle),
+        Arg::Str("INSERT INTO item VALUES (2)".to_owned()),
+        params(Vec::new()),
+    ];
+    let (sender, receiver) = sync_channel(1);
+    start(
+        "db:execute",
+        vec![
+            Arg::Int(handle),
+            Arg::Str("INSERT INTO item VALUES (1)".to_owned()),
+            params(Vec::new()),
+        ],
+        Box::new(move |result| {
+            assert!(result.is_ok());
+            // This callback runs on the session owner thread: a synchronous
+            // request to the same session can never be answered and must be
+            // refused instead of deadlocking on its own reply.
+            let reentry = serve("db:execute", &reentry_args).expect("the database route is served");
+            let fault = reentry
+                .map(|_| ())
+                .map_err(|error| error.database_fault().map(|fault| fault.kind.clone()));
+            let _ = sender.send(fault);
+        }),
+    )
+    .unwrap();
+    let outcome = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("synchronous re-entry must not deadlock the session");
+    assert_eq!(outcome, Err(Some("Busy".to_owned())));
+    close(handle).unwrap();
+    cleanup(&path);
+}
+
+#[test]
+fn a_rejected_close_keeps_the_session_registered() {
+    let _guard = handle_table_guard();
+    let path = temp_database("rejected-close");
+    let handle = open(&path);
+    execute(handle, "CREATE TABLE item (id INTEGER)", Vec::new()).unwrap();
+    let (parked, release) = park_owner_in_callback(handle, "INSERT INTO item VALUES (1)");
+    parked
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the owner parks inside its reply callback");
+    // Fill the bounded command queue while the owner cannot drain it.
+    for _ in 0..super::registry::COMMAND_CAPACITY {
+        start("db:next", vec![Arg::Int(handle)], Box::new(|_| {}))
+            .expect("queue-filling request is accepted");
+    }
+    let (close_sender, closed) = sync_channel(1);
+    start(
+        "db:close",
+        vec![Arg::Int(handle)],
+        Box::new(move |result| {
+            let _ = close_sender.send(result);
+        }),
+    )
+    .unwrap();
+    let rejected = closed
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the rejected close is still answered");
+    let error = rejected.expect_err("a full command queue rejects the close");
+    assert_eq!(
+        error.database_fault().map(|fault| fault.kind.as_str()),
+        Some("Busy")
+    );
+    release.send(()).expect("release the parked owner");
+    // The rejection must not detach the registry entry: the handle stays
+    // usable and a later close still succeeds.
+    execute(handle, "INSERT INTO item VALUES (2)", Vec::new()).unwrap();
+    close(handle).unwrap();
+    cleanup(&path);
+}
+
+#[test]
+fn requests_queued_behind_a_close_each_receive_exactly_one_reply() {
+    let _guard = handle_table_guard();
+    let path = temp_database("queued-close");
+    let handle = open(&path);
+    execute(handle, "CREATE TABLE item (id INTEGER)", Vec::new()).unwrap();
+    let (parked, release) = park_owner_in_callback(handle, "INSERT INTO item VALUES (1)");
+    parked
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the owner parks inside its reply callback");
+    let (close_sender, closed) = sync_channel(1);
+    start(
+        "db:close",
+        vec![Arg::Int(handle)],
+        Box::new(move |result| {
+            let _ = close_sender.send(result);
+        }),
+    )
+    .unwrap();
+    let (queued_sender, queued) = sync_channel(1);
+    start(
+        "db:execute",
+        vec![
+            Arg::Int(handle),
+            Arg::Str("INSERT INTO item VALUES (2)".to_owned()),
+            params(Vec::new()),
+        ],
+        Box::new(move |result| {
+            let _ = queued_sender.send(result);
+        }),
+    )
+    .unwrap();
+    release.send(()).expect("release the parked owner");
+    assert!(
+        closed
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the close is answered")
+            .is_ok()
+    );
+    let rejected = queued
+        .recv_timeout(Duration::from_secs(5))
+        .expect("a request queued behind the close is answered exactly once");
+    assert!(rejected.is_err(), "a closed session refuses queued work");
+    assert!(
+        queued.try_recv().is_err(),
+        "the queued request is answered exactly once"
+    );
+    let reopened = open(&path);
+    query(reopened, "SELECT id FROM item", Vec::new()).unwrap();
+    let row = next(reopened).unwrap();
+    let Reply::List(cells) = map_value(&row, "row") else {
+        panic!("expected one row");
+    };
+    assert_eq!(map_value(&cells[0], "value"), &Reply::Int(1));
+    close(reopened).unwrap();
+    cleanup(&path);
 }

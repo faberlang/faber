@@ -2143,7 +2143,17 @@ fn struct_field_type_sites_remap_to_struct_owner_once() {
     );
 }
 
-#[cfg(all(feature = "hir-rust", feature = "hir-ts", feature = "hir-go", feature = "hir-swift"))]
+// Each leg selects itself by its own feature below, so a build with any one
+// of them keeps the probe and its available legs: the Faber leg does not
+// need the four private backends. With none of them the probe has nothing
+// to prove and compiles out.
+#[cfg(any(
+    feature = "hir-rust",
+    feature = "hir-ts",
+    feature = "hir-go",
+    feature = "hir-swift",
+    feature = "hir-faber"
+))]
 #[test]
 fn hir_artifact_round_trip_acceptance() {
     // Source matching the hello-world fixture.
@@ -2158,13 +2168,21 @@ fn hir_artifact_round_trip_acceptance() {
 
     use crate::codegen::{Target, generate_from_analyzed};
 
-    let targets: &[(Target, &str)] = &[
+    let targets: Vec<(Target, &str)> = [
+        #[cfg(feature = "hir-rust")]
         (Target::HirRust, "Rust"),
+        #[cfg(feature = "hir-ts")]
         (Target::HirTypeScript, "TypeScript"),
+        #[cfg(feature = "hir-go")]
         (Target::HirGo, "Go"),
+        #[cfg(feature = "hir-swift")]
         (Target::HirSwift, "Swift"),
+        #[cfg(feature = "hir-faber")]
         (Target::HirFaber, "Faber"),
-    ];
+    ]
+    .into_iter()
+    .collect();
+    assert!(!targets.is_empty(), "at least one HIR target feature must be enabled");
 
     // Phase 1: run codegen on the original unit, capture outputs.
     let original_outputs: Vec<_> = targets
@@ -2612,10 +2630,17 @@ fn output_code(output: &crate::Output) -> &str {
 /// Need: an `ordo` comparison orders by declared discriminant, and a
 /// loaded unit must carry the order rows that say so. Without them it lowered
 /// the comparison as a plain operator and gave wrong results on every target.
-// The target list carries only private leaves (rust/ts/go/swift/python), so
-// in the public cut every leg compiles out and the probe has nothing to
-// prove: it compiles out with them.
-#[cfg(feature = "hir-rust")]
+// The target list carries only private leaves (rust/ts/go/swift/python) and
+// each leg selects itself by its own feature below, so a build with any one
+// of the five backends keeps the probe; in the public cut every leg compiles
+// out and the probe has nothing to prove: it compiles out with them.
+#[cfg(any(
+    feature = "hir-rust",
+    feature = "hir-ts",
+    feature = "hir-go",
+    feature = "hir-swift",
+    feature = "hir-python"
+))]
 #[test]
 fn ordo_order_rows_survive_the_fhir_round_trip() {
     use crate::codegen::{Target, generate_from_analyzed};

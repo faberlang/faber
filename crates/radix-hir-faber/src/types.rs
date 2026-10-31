@@ -1,10 +1,9 @@
-//! Canonical Faber type emission.
+//! Faber type emission at the HIR-to-source boundary.
 //!
-//! The Faber backend prints semantic [`Type`] values back into source-level
-//! type syntax. This is a grammar boundary: declarations elsewhere in the
-//! backend rely on this module to produce type-first Faber spellings such as
-//! `textus`, `lista<T>`, references as `de T`/`in T`, and function types with
-//! Faber arrows.
+//! Authored type forms retain per-occurrence spellings through the target
+//! keyword surface; semantic [`Type`] values supply the canonical fallback
+//! when presentation is absent. Declarations elsewhere in the backend rely
+//! on both paths to produce source-level type syntax without inferring types.
 
 use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
@@ -49,8 +48,8 @@ impl super::FaberCodegen<'_> {
         let ty = self.types.get(type_id);
 
         match ty {
-            // Ruling d477c76d retires the `octeti`/`bytes` word: a raw-bit
-            // buffer is a list of `b8`, bounded or not.
+            // The retired `octeti`/`bytes` word re-emits as a list of `b8`,
+            // bounded or not.
             Type::Primitive(Primitive::Octeti) => format!(
                 "{}<{}>",
                 surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
@@ -199,7 +198,7 @@ impl super::FaberCodegen<'_> {
 
             // Bare width marker (`u8`, `f32`, `d64`, `inf`): valid in every
             // locale and every type position. The wrapped `numerus<u8>` /
-            // `fractus<f32>` spellings are retired (N7c); the policy words
+            // `fractus<f32>` spellings are retired; the policy words
             // (`trapping`, `wrapping`, `saturating`) keep their own heads.
             Type::SizedNumeric(prim, width) => match prim {
                 Primitive::Numerus | Primitive::Fractus => width.faber_marker().to_owned(),
@@ -239,7 +238,7 @@ impl super::FaberCodegen<'_> {
             Type::Option(inner) => {
                 let inner = self.type_to_faber(self.flatten_option(*inner), names, surface);
                 // Nullable type: both members are type positions, so the null
-                // constituent uses the null *type* surface (D23.2: en `none`,
+                // constituent uses the null *type* surface (en `none`,
                 // la `nihil`), never the value literal.
                 format!(
                     "{inner} ∪ {}",
@@ -397,10 +396,10 @@ impl super::FaberCodegen<'_> {
     /// canonical spelling when no form exists there (synthesized/hand-built
     /// HIR).
     ///
-    /// Policy (goal §8): a present form whose root witness differs from
-    /// `type_id`, carries a level illegal for its constructor, or has the
-    /// wrong child arity/kind fails closed with [`CodegenError`] — it is
-    /// never guessed around or silently re-spelled.
+    /// A present form whose root witness differs from `type_id`, carries a level
+    /// illegal for its constructor, or has the wrong child arity/kind fails
+    /// closed with [`CodegenError`] — it is never guessed around or silently
+    /// re-spelled.
     pub(super) fn type_to_faber_at(
         &self,
         site: &HirTypeSite,
@@ -462,7 +461,7 @@ impl super::FaberCodegen<'_> {
     /// Render a user-defined alias/nominal head: the retained source path plus
     /// its own authored argument list, which is intentionally independent of
     /// the canonical expansion's child list. Equivalence of the instantiation
-    /// beyond def identity is FHIR/revalidation territory (goal §9/§10).
+    /// beyond def identity is FHIR/revalidation territory.
     fn named_form_to_faber(
         &self,
         form: &HirTypeForm,
@@ -538,9 +537,9 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// POLICY spelling (D11.8): the explicit default-policy head over a
-    /// sized numeric witness, `trapping<u8>` / la `exactus<u8>`. The witness
-    /// is the bare marker's own type, so only integer and `d64` widths carry it.
+    /// POLICY spelling: an explicit policy head such as `trapping<u8>` /
+    /// la `exactus<u8>`. Integer default-policy witnesses are bare markers;
+    /// policy-float witnesses retain their policy.
     fn semantic_policy_form_to_faber(
         &self,
         form: &HirTypeForm,
@@ -550,9 +549,6 @@ impl super::FaberCodegen<'_> {
             Type::Error => Ok("<error>".to_owned()),
             Type::SizedNumeric(Primitive::Numerus, width) => {
                 let range = self.authored_range(form)?;
-                if range.is_none() {
-                    Self::expect_no_form_args(form)?;
-                }
                 Ok(Self::policy_type_to_faber(
                     radix_types::IntPolicy::Trapping,
                     *width,
@@ -590,7 +586,7 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// `wrapping<inf>` / `saturating<inf>` spelling (ruling 49): the witness is
+    /// `wrapping<inf>` / `saturating<inf>` spelling: the witness is
     /// bare `inf` (the words have nothing to wrap or clamp on an unbounded
     /// integer), so only the level remembers which policy word was written.
     fn semantic_inf_word_form_to_faber(
@@ -603,9 +599,6 @@ impl super::FaberCodegen<'_> {
             Type::Error => Ok("<error>".to_owned()),
             Type::SizedNumeric(Primitive::Numerus, width) if width.is_unbounded() => {
                 let range = self.authored_range(form)?;
-                if range.is_none() {
-                    Self::expect_no_form_args(form)?;
-                }
                 let policy = match word {
                     TypeBindingKind::ModularWord => radix_types::IntPolicy::Wrapping,
                     TypeBindingKind::SaturatingWord => radix_types::IntPolicy::Saturating,
@@ -782,9 +775,6 @@ impl super::FaberCodegen<'_> {
             }
             Type::ModularWord(width) => {
                 let range = self.authored_range(form)?;
-                if range.is_none() {
-                    Self::expect_no_form_args(form)?;
-                }
                 Ok(Self::policy_type_to_faber(
                     radix_types::IntPolicy::Wrapping,
                     *width,
@@ -794,9 +784,6 @@ impl super::FaberCodegen<'_> {
             }
             Type::SaturatingWord(width) => {
                 let range = self.authored_range(form)?;
-                if range.is_none() {
-                    Self::expect_no_form_args(form)?;
-                }
                 Ok(Self::policy_type_to_faber(
                     radix_types::IntPolicy::Saturating,
                     *width,
@@ -837,7 +824,7 @@ impl super::FaberCodegen<'_> {
                 Ok(self.bounded_primitive_head(Primitive::Ascii, *capacity, surface))
             }
             Type::BoundedOcteti { capacity } => {
-                // Ruling d477c76d spells the bounded byte buffer `lista<b8, magnitudo N>`,
+                // A bounded byte buffer spells `lista<b8, magnitudo N>`,
                 // so the live authored form carries the `b8` type child; the
                 // retired `octeti<N>`/`bytes<N>` word carried none. Both
                 // re-emit as the list form.
@@ -854,8 +841,7 @@ impl super::FaberCodegen<'_> {
                 ))
             }
             // An authored empty-arg array form witnesses the retired
-            // `octeti`/`bytes` word (ruling d477c76d); it re-emits as the
-            // list form.
+            // `octeti`/`bytes` word; it re-emits as the list form.
             Type::Array(element)
                 if form.args.is_empty()
                     && matches!(self.types.get(*element), Type::Bits(BitsWidth::B8)) =>
@@ -1154,7 +1140,6 @@ impl super::FaberCodegen<'_> {
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
     ) -> Result<String, CodegenError> {
-        // The count is checked above; the slice is exactly one element.
         let children = self.exact_type_form_children(form, 1, names, surface)?;
         let [child] = children.as_slice() else {
             return Err(malformed_type_form(
@@ -1287,8 +1272,8 @@ impl super::FaberCodegen<'_> {
         figura: IndexId,
         surface: &impl KeywordSurface,
     ) -> String {
-        // The vector long form writes its lane count after the `size` marker
-        //; the other heads take a bracketed extent.
+        // The vector long form writes its lane count after the `size` marker;
+        // the other heads take a bracketed extent.
         let extent = if matches!(kind, TensorFamilyKind::Vector) {
             self.vector_width_to_faber(figura, surface)
         } else {
@@ -1315,6 +1300,7 @@ impl super::FaberCodegen<'_> {
 
     /// Recover an authored range argument from the form tree, rendering its
     /// source glyph and endpoints instead of reconstructing resolved bounds.
+    /// Only an empty argument list or a single range is accepted.
     fn authored_range(&self, form: &HirTypeForm) -> Result<Option<String>, CodegenError> {
         match form.args.as_slice() {
             [] => Ok(None),
@@ -1340,8 +1326,7 @@ impl super::FaberCodegen<'_> {
             }
         };
         let glyph = if range.inclusive { "…" } else { "‥" };
-        // Range glyphs are always space-padded, extending the 2026-10-17 expression law to type
-        // positions. Tight input still parses; only the output changes.
+        // Keep range spacing consistent with expression positions.
         format!(
             "{} {glyph} {}",
             bound_to_string(&range.lo),
@@ -1377,19 +1362,12 @@ impl super::FaberCodegen<'_> {
         hi: i128,
         surface: &impl KeywordSurface,
     ) -> String {
-        let word = match policy {
-            radix_types::IntPolicy::Trapping => surface.type_surface(TypeBindingKind::TrappingWord),
-            radix_types::IntPolicy::Wrapping => surface.contextual_keyword("modulus"),
-            radix_types::IntPolicy::Saturating => {
-                surface.type_surface(TypeBindingKind::SaturatingWord)
-            }
-        };
         let range = if hi < i128::from(u64::MAX) {
             format!("{lo} ‥ {}", hi + 1)
         } else {
             format!("{lo} … {hi}")
         };
-        format!("{word}<{}, {range}>", width.faber_marker())
+        Self::policy_type_to_faber(policy, width, Some(&range), surface)
     }
 
     /// A list length range spelled after the `size` marker, inclusive:
@@ -1537,7 +1515,7 @@ mod tests;
 #[path = "types_form_test.rs"]
 mod form_test;
 
-/// Type-surface binding of a policy-float cell's policy word (D5): the same
+/// Type-surface binding of a policy-float cell's policy word: the same
 /// `TrappingWord` / `SaturatingWord` bindings the integer cells use.
 fn policy_word_binding(policy: radix_types::FloatPolicy) -> TypeBindingKind {
     match policy {

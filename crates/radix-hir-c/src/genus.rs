@@ -528,32 +528,48 @@ impl Emitter<'_> {
             .map(|(_, konst)| (konst.c_name.clone(), konst.ty))
     }
 
-    /// The file-scope declarations of a genus's type-level constants. They
-    /// carry `__attribute__((unused))`: a constant no code reads is still a
-    /// legal declaration, and an unused `static const` is a warning under the
-    /// target's `-Werror`.
-    pub(crate) fn class_constants(&mut self, def_id: DefId) -> Result<String, CodegenError> {
+    /// Every constant of one genus, as the file-scope declarations and the
+    /// assignments `main` runs first for the values that allocate (an arena
+    /// object such as a byte buffer, or any built expression), mirroring a
+    /// module constant's two paths. They carry `__attribute__((unused))`:
+    /// a constant no code reads is still a legal declaration, and an unused
+    /// `static` is a warning under the target's `-Werror`.
+    pub(crate) fn class_constants(
+        &mut self,
+        def_id: DefId,
+    ) -> Result<(String, String), CodegenError> {
         let consts = self
             .genera
             .get(&def_id)
             .map(|genus| genus.consts.clone())
             .unwrap_or_default();
         let mut out = String::new();
+        let mut initializers = String::new();
         for (_, konst) in consts {
             let value = self.expr(&konst.value)?;
             if value.value != Value::from(konst.ty) {
                 return Err(unsupported("class constant without a folded value"));
             }
             self.need_class(konst.ty);
-            writeln!(
-                out,
-                "static {} __attribute__((unused)) = {};",
-                self.declare(konst.ty, &konst.c_name, false)?,
-                value.text
-            )
-            .ok();
+            if crate::items::file_scope_initializer(&value, &konst.value) {
+                writeln!(
+                    out,
+                    "static {} __attribute__((unused)) = {};",
+                    self.declare(konst.ty, &konst.c_name, false)?,
+                    value.text
+                )
+                .ok();
+            } else {
+                writeln!(
+                    out,
+                    "static {} __attribute__((unused));",
+                    self.declare(konst.ty, &konst.c_name, true)?
+                )
+                .ok();
+                writeln!(initializers, "    {} = {};", konst.c_name, value.text).ok();
+            }
         }
-        Ok(out)
+        Ok((out, initializers))
     }
 
     /// The field `name` of an already evaluated genus value.

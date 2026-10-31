@@ -1,9 +1,8 @@
 //! Library import resolution for package compilation (faber seam).
 //!
-//! `RP2c`: the resolver family (specifier → interface file) moved to
-//! `radix-program` with the explicit-input posture — `radix-program` never
-//! reads the ambient environment. This module keeps the faber-owned ambient
-//! discovery seam — the configured library home and the Norma library
+//! The specifier-to-interface resolver lives in `radix-program`, which receives
+//! explicit inputs and does not inspect ambient state. This module owns Faber's
+//! ambient discovery seam — the configured library home and the Norma library
 //! embedded in the binary — and constructs the explicit resolver inputs the
 //! compiler crate requires.
 
@@ -49,8 +48,9 @@ pub struct ResolvedLibraryHome {
 
 /// Identity derived from the import specifier's provider segment.
 ///
-/// WHY: `LibraryProvider` is not a manifest fact. `norma` stays
-/// `Builtin("norma")` even when a checkout has `cista.toml` or `faber.toml`.
+/// Never inspects a manifest: `norma` remains the built-in provider based on
+/// the import specifier, even if its checkout contains `cista.toml` or
+/// `faber.toml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpecifierIdentity {
     Builtin,
@@ -185,7 +185,8 @@ pub fn resolved_library_home() -> Option<ResolvedLibraryHome> {
 /// Identity from the provider name in an import specifier (`norma:fs`).
 ///
 /// Never inspects a manifest. Passing `faber.toml` / `cista.toml` metadata
-/// here would be the U3 identity-guardrail defect.
+/// here would make identity depend on checkout contents instead of the
+/// provider named by the import specifier.
 pub fn specifier_identity(provider: &str) -> SpecifierIdentity {
     if provider == "norma" {
         SpecifierIdentity::Builtin

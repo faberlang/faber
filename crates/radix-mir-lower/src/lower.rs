@@ -1,35 +1,14 @@
-//! HIR-to-MIR lowering orchestration for the compiler-developer MIR surface.
+//! Lowers analyzed HIR into validated, execution-shaped MIR.
 //!
-//! This module is the boundary between a fully analyzed HIR unit and the
-//! execution-shaped MIR model used by MIR dumps, validation, and temporary MIR
-//! probes. It deliberately depends on [`AnalyzedModuleApplicationView`] rather than raw HIR so
-//! lowering can preserve semantic identity, resolved definitions, inferred
-//! types, entry metadata, and the interner without rebuilding semantic context.
+//! [`AnalyzedModuleApplicationView`] supplies semantic identities, resolved
+//! definitions, inferred types, and entry metadata. Lowering extends its own
+//! cloned type arena and interner rather than mutating the analyzed input.
 //!
-//! ERROR STRATEGY
-//! ==============
-//! MIR lowering is fail-closed infrastructure. Unsupported HIR surfaces, missing
-//! semantic types, sealed-block misuse, and post-lowering validation failures are
-//! reported as [`MirError`] values; they are not guessed around in order to emit
-//! partial MIR. This keeps developer-facing MIR inspection honest while the MIR
-//! subset grows toward the full language.
-//!
-//! ORCHESTRATION
-//! =============
-//! [`MirLowerer`] owns whole-program order: collect context maps, lower
-//! supported top-level items, synthesize the primitive entry function when
-//! allowed, and hand the complete program to validation. [`FunctionBuilder`]
-//! owns one function body at a time, including local bindings, temporaries,
-//! open basic blocks, loop/handler stacks, and value numbering.
-//!
-//! INVARIANTS
-//! ==========
-//! - Every emitted block is finalized with exactly one terminator before the
-//!   program reaches validation.
-//! - MIR types are copied from semantic `TypeId`s; missing HIR type information
-//!   is a lowering error, not a codegen fallback.
-//! - Unsupported features remain explicit diagnostics so later MIR work can add
-//!   support without inheriting silent behavior.
+//! [`MirLowerer`] owns whole-program ordering and metadata; [`FunctionBuilder`]
+//! owns each body's storage, values, and control-flow frontier. Every emitted
+//! block has exactly one terminator before validation. Unsupported HIR, missing
+//! types, sealed-block misuse, and validation failures produce [`MirError`]
+//! values rather than a partially accepted program.
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
@@ -245,23 +224,23 @@ pub struct LoweredMirUnit<'a> {
     /// Validated MIR token and sole owner of the program that passed
     /// [`validate_program`] against the enclosed context.
     pub validated: ValidatedMir<'a>,
-    /// Owned companion-relation carrier (S3-A2): primal → companion device
+    /// Owned companion-relation carrier: primal → companion device
     /// materialization facts, populated by the driver's
     /// `apply_air_backward_bundle` (driver-side today; part of the AIR
     /// backward bundle the driver applies around the lowering)
     /// instead of being discarded after validation. The faber device-program
     /// constructor consumes it to lower generated companions into kernels.
     pub companions: radix_mir::device::MirCompanionMap,
-    /// Imported-device routes transferred from this unit's lowering context
-    /// (KPC-WIRE `done_when` (c)), keyed by import-item `DefId`: the v2 device
-    /// role, launch visibility, provider-route identity, and explicit body
+    /// Imported-device routes transferred from this unit's lowering context,
+    /// keyed by import-item `DefId`: the device role, launch visibility,
+    /// provider-route identity, and explicit body
     /// channel collected at the import items. Package linking joins each
     /// route to the merged synthetic template `DefId` and instantiates
     /// against the resulting index; the single-unit path leaves the map
     /// untouched.
     pub imported_device_routes: FxHashMap<DefId, Vec<ImportedDeviceRoute>>,
     /// Concrete imported-device instances registered for this unit by
-    /// package-link instantiation (KPC-WIRE `done_when` (d)): one entry per
+    /// package-link instantiation: one entry per
     /// [`MirMonomorphizationKey`], each proving the instance was admitted
     /// under its route's role + body channel rather than a role bit alone.
     /// Empty until package linking runs the device-aware instantiation.
@@ -367,7 +346,7 @@ pub struct MirLoweringOptions {
     /// default-path lowering when the caller supplied no parsed runtime
     /// fields for a CLI record local.
     pub cli_record_fields_by_type: Arc<FxHashMap<TypeId, Vec<MirRuntimeRecordField>>>,
-    /// S8.2: build CLI-record entry/command records from runtime-filled temps
+    /// Build CLI-record entry/command records from runtime-filled temps
     /// (see [`FunctionBuilderContext::cli_adapter_active`]).
     pub cli_adapter_active: bool,
     /// Function item `DefId` to a shader stage the caller resolved outside the
@@ -440,7 +419,7 @@ pub fn lower_analyzed_unit(
     // symbols intern into this clone, so the analyzed unit's interner keeps
     // exactly the symbols upstream phases produced.
     let mut interner = unit.interner.clone();
-    // The snapshot carries only the arena; the ordering-contract fact (D1.4)
+    // The snapshot carries only the arena; the ordering-contract fact
     // rides along for monomorphization's bound dispatch.
     types.ordering_contract = unit.types.ordering_contract;
     scan::ensure_scan_types(unit.hir, &mut types);
@@ -671,7 +650,7 @@ fn apply_device_form_lowering(
     // Device fragment checking and composition are device-form machinery.
     // Host kernel lowering skips both: a kernel is an ordinary function,
     // and a call to a helper kernel stays a plain call.
-    // DFV2-4: launch entries are the public `@ nucleum` sources — the
+    // Launch entries are the public `@ nucleum` sources — the
     // only device functions that stay program symbols when device
     // code also calls them; composed private helpers are pruned.
     let launch_entries = radix_mir::device_entry_roles_from_hir(unit.hir, interner)
@@ -737,8 +716,8 @@ fn build_lowering_validation<'a>(
     closure_environments: &[MirClosureEnvironment],
 ) -> Result<LoweringValidation<'a>, Vec<MirError>> {
     let mut maps = LoweringContextMaps::collect(unit);
-    // KPC-WIRE done_when (c): the module-owned route map is transferred
-    // exactly once instead of being dropped with the rest of the walk.
+    // Transfer the module-owned route map exactly once rather than dropping
+    // it with the rest of the walk.
     let imported_device_routes = maps.take_imported_device_routes();
     let mut validation = maps.validation;
     align_function_signatures_with_mir_params(&mut validation, &program.functions);
@@ -1134,14 +1113,9 @@ fn ensure_applied_genus_self_types(hir: &radix_hir::HirModule, types: &mut TypeT
 }
 
 /// The interned `IndexExpr::Param` node for a declared size parameter, reusing
-/// an existing node so shape witnesses share one identity (GSF-1).
+/// an existing node so shape witnesses share one identity.
 fn size_param_index(types: &mut TypeTable, name: Symbol) -> IndexId {
-    let existing = (0..types.index_count()).find_map(|ordinal| {
-        #[expect(clippy::cast_possible_truncation, reason = "IndexId is a u32 arena index by design")]
-        let id = IndexId(ordinal as u32);
-        matches!(types.get_index(id), IndexExpr::Param(found) if *found == name).then_some(id)
-    });
-    existing.unwrap_or_else(|| types.intern_index(IndexExpr::Param(name)))
+    symbolic_size_index(types, name).unwrap_or_else(|| types.intern_index(IndexExpr::Param(name)))
 }
 
 fn ensure_itera_coordinate_array_types(hir: &radix_hir::HirModule, types: &mut TypeTable) {
@@ -1197,9 +1171,9 @@ fn ensure_itera_coordinate_array_types(hir: &radix_hir::HirModule, types: &mut T
     }
 }
 
-/// An `itera ex` over an enum name walks the enum's declared members
-///. Lowering materializes that series as a `lista<Enum>` temp,
-/// so the list type is interned here, once, before function lowering begins
+/// An `itera ex` over an enum name walks the enum's declared members.
+/// Lowering materializes that series as a `lista<Enum>` temp, so the list type
+/// is interned here, once, before function lowering begins
 /// (function lowering holds the type table immutably).
 fn ensure_enum_iteration_array_types(hir: &radix_hir::HirModule, types: &mut TypeTable) {
     struct EnumIterationCollector<'a> {
@@ -1229,8 +1203,8 @@ fn ensure_enum_iteration_array_types(hir: &radix_hir::HirModule, types: &mut Typ
 }
 
 /// An `itera ab` over a value of `intervallum` type (not a range literal)
-/// materializes the interval into a `lista<T>` temp, so the
-/// list type is interned here, once, before function lowering begins
+/// materializes the interval into a `lista<T>` temp, so the list type is
+/// interned here, once, before function lowering begins
 /// (function lowering holds the type table immutably).
 fn ensure_intervallum_iteration_array_types(hir: &radix_hir::HirModule, types: &mut TypeTable) {
     struct IntervallumIterationCollector<'a> {
@@ -1330,32 +1304,31 @@ struct DiagnosticSymbols {
     /// option argument's payload is absent (`display::option` semantics).
     ///
     /// Keep this in lockstep with the Rust runtime carrier
-    /// (`faber::display::option`), which owns the text. D23.2 splits the null
-    /// *value* (`nulla`) from the null *type* (`nihil`); the value display must
-    /// therefore move to `nulla` on both sides together — this string, the
-    /// runtime carrier, and the corpus `.expected` oracles — in the D23.2
-    /// sweep, never here alone.
+    /// (`faber::display::option`), which owns the text. The null *value*
+    /// (`nulla`) is distinct from the null *type* (`nihil`); the value display
+    /// must therefore move to `nulla` on both sides together — this string,
+    /// the runtime carrier, and the corpus `.expected` oracles — never here
+    /// alone.
     nihil: Symbol,
     /// Lockstep `itera ex` runtime admission message: the
     /// fail-closed equal-length guard's panic textus.
     lockstep_length_mismatch: Symbol,
-    /// Failed `numerus ↦ Ordo` payload (D9.4): no member has the value.
+    /// Failed `numerus ↦ Ordo` payload: no member has the value.
     ordo_no_member: Symbol,
-    /// Integer `potentia` with a negative exponent (ruling 28): the
+    /// Integer `potentia` with a negative exponent: the
     /// arithmetic trap's panic textus.
     potentia_negative_exponent: Symbol,
-    /// A range step that is zero or negative at run time (ruling 2026-10-02):
+    /// A range step that is zero or negative at run time:
     /// the stride guard's panic textus.
     range_step_not_positive: Symbol,
-    /// Bracket store added a key to a map while a loop over it ran (need, O1(3)).
+    /// Bracket store added a key to a map while a loop over it ran.
     map_changed_size: Symbol,
-    /// The checked `ponde` store's out-of-range error textus (K11): the
+    /// The checked `ponde` store's out-of-range error textus: the
     /// runtime-contract message the fatal index form also reports.
     ponde_invalid_index: Symbol,
-    /// The checked `accipe` read's out-of-range error textus (K11-b).
+    /// The checked `accipe` read's out-of-range error textus.
     accipe_invalid_index: Symbol,
-    /// The `at` read's (la `apud`) out-of-range index / missing key textus
-    ///.
+    /// The `at` read's (la `apud`) out-of-range index / missing key textus.
     at_out_of_range: Symbol,
     /// The list `slice` window's (la `sectio`) fault payload template: the
     /// fault kind plus start, end and list length as data.
@@ -1740,7 +1713,7 @@ impl<'a> MirLowerer<'a> {
             .extend(device_function_metadata);
 
         let shader_stage = self.compute_shader_stage(function, def_id, span);
-        // KCM-05: named device functions carry the same explicit role,
+        // Named device functions carry the same explicit role,
         // stage, and visibility facts as source-less kernel closures. The
         // device-program constructor is fail-closed when this row is absent,
         // so populate it at the source-function lowering boundary rather than
@@ -1818,9 +1791,10 @@ impl<'a> MirLowerer<'a> {
 
     /// Lower one function or method body through a fresh [`FunctionBuilder`].
     ///
-    /// Parameter binding differs between top-level functions and genus methods,
-    /// so callers supply an `add_params` hook while this helper owns builder
-    /// context construction, body visitation, and synthetic-function extraction.
+    /// Parameter binding differs between free functions and genus methods:
+    /// methods prepend a receiver, while functions may carry CLI arguments
+    /// or inherited lane bindings. Both share body visitation and extraction
+    /// of synthetic functions and metadata.
     fn lower_callable_body(
         &mut self,
         body_ctx: &BodyLoweringContext<'_, '_>,
@@ -1849,6 +1823,7 @@ impl<'a> MirLowerer<'a> {
             config.device_role,
             shader_stage,
         );
+        builder.air_coordinates = self.unit.radix_lanes.lane_for(config.def_id) == Some(radix_semantic::RadixLane::Air);
         builder.function_shape_relations = function_shape_relations;
         builder.formal_parameter_offset = formal_parameter_offset;
         builder.size_params = size_param_names(&callable.type_params);
@@ -1913,9 +1888,7 @@ impl<'a> MirLowerer<'a> {
 
     fn push_function_with_synthetics(&mut self, function: MirFunction, synthetics: Vec<MirFunction>) {
         self.functions.push(function);
-        for synthetic in synthetics {
-            self.functions.push(synthetic);
-        }
+        self.functions.extend(synthetics);
     }
 
     /// Lower the top-level entry block as a synthetic vacuum-returning function.
@@ -2037,9 +2010,9 @@ fn inherited_lane_binding_locals(
         .collect()
 }
 
-/// Annotation exclusivity check shared by device-role and shader-stage
-/// assignment (CTO a7c616ed, extended NF-2: at most one of Entry/Fragment/
-/// `is_vertex`/`is_fragment` may be set).
+/// Device-role and shader-stage assignment share one exclusivity check:
+/// at most one compute-entry, composition-fragment, vertex, or fragment
+/// annotation may be set.
 fn annotations_exclusive(function: &HirFunction) -> bool {
     [
         function.is_kernel,
@@ -2059,8 +2032,7 @@ fn annotations_exclusive(function: &HirFunction) -> bool {
 /// composition role (`Fragment`). Graphics shader stages (`@ vertex`/
 /// `@ fragment`) set `is_vertex`/`is_fragment` on `HirFunction`, but the
 /// shader-stage identity seam is `MirKernelShaderStage`, not
-/// `MirDeviceRole` (CTO a7c616ed: do not conflate execution stage with
-/// compute helper role).
+/// `MirDeviceRole`: execution stage and compute helper role are distinct.
 fn device_role_for_function(function: &HirFunction) -> Option<MirDeviceRole> {
     if !annotations_exclusive(function) {
         return None;
@@ -2093,12 +2065,9 @@ pub fn shader_stage_for_function(function: &HirFunction) -> Option<MirKernelShad
     }
 }
 
-/// Body-visible `magnitudo` parameters of one callable, def → name. A value
-/// position naming one of these defs carries its compile-time size into MIR
-/// (sgr C2a); `typus` parameters are types, never values.
 impl MirLowerer<'_> {
     /// `(type parameter, method) → contract method` for one callable's
-    /// `implet` bounds (D1.1). The first bound that declares a method wins,
+    /// `implet` bounds. The first bound that declares a method wins,
     /// matching the typechecker's lookup order.
     fn bound_method_targets(&self, params: &[HirTypeParam]) -> FxHashMap<(Symbol, Symbol), DefId> {
         let mut targets = FxHashMap::default();
@@ -2107,7 +2076,7 @@ impl MirLowerer<'_> {
                 continue;
             };
             for bound in bounds {
-                // D1.4: a call through the ordering bound targets the
+                // A call through the ordering bound targets the
                 // contract itself; monomorphization picks the witness genus's
                 // `compare` or the built-in compare. The contract may be
                 // imported, so its method has no local definition.
@@ -2145,6 +2114,8 @@ impl MirLowerer<'_> {
     }
 }
 
+/// Body-visible `magnitudo` parameters, def → name. Value positions carry
+/// their compile-time sizes into MIR; `typus` parameters are never values.
 fn size_param_names(params: &[HirTypeParam]) -> FxHashMap<DefId, Symbol> {
     params
         .iter()
@@ -2225,10 +2196,9 @@ struct BreakableContext {
     resource_depth: usize,
 }
 
-/// Active `reducta via summa` sequential fold: a valued `redde` inside the
-/// term body adds into `accumulator` with `+` and continues the iteration
-/// loop instead of returning from the enclosing function.
-/// Exact temporaries for one bucket; no per-operation store policy applies.
+/// Exact temporaries for one reduction bucket; no per-operation store policy
+/// applies. A valued `redde` in the term body updates the fold rather than
+/// returning from the enclosing function.
 #[derive(Clone)]
 struct ReductionBucket {
     accumulator: MirTempId,
@@ -2267,7 +2237,7 @@ struct EligibilityScopeContext {
     capture_depth: usize,
 }
 
-/// An open handled block that carries device fault-delivery markers (U9-5).
+/// An open handled block that carries device fault-delivery markers.
 #[derive(Debug, Clone, Copy)]
 struct DeviceBlockContext {
     /// `breakables.len()` when the block opened: a `rumpe`/`perge` leaves the
@@ -2306,7 +2276,7 @@ struct ResourceScope {
     locals: Vec<MirLocalId>,
 }
 
-/// Active `capta { ... }` capture boundary (UT): failable calls and `iace`
+/// Active `capta { ... }` capture boundary: failable calls and `iace`
 /// inside the body lower to `TryCall` whose error block wraps the payload
 /// into the trap carrier instead of entering a cape body or reaching
 /// `ReturnError`.
@@ -2352,7 +2322,7 @@ struct ProviderImport {
     item: Symbol,
     /// Package-resolved file-interface call targets (`verb → synthesized
     /// external-definition id`) when the import resolves to a sibling
-    /// user-code module under package identity context (D-PA1). `None` keeps
+    /// user-code module under package identity context. `None` keeps
     /// the provider route (raw import spelling).
     file_interface_functions: Option<FxHashMap<Symbol, DefId>>,
 }
@@ -2393,7 +2363,7 @@ pub struct FunctionBuilderContext<'a> {
     /// Lockstep `itera ex` runtime admission message: the
     /// fail-closed equal-length guard's panic textus.
     diagnostic_lockstep_length_mismatch: Symbol,
-    /// Failed `numerus ↦ Ordo` payload textus (D9.4).
+    /// Failed `numerus ↦ Ordo` payload textus.
     diagnostic_ordo_no_member: Symbol,
     diagnostic_potentia_negative_exponent: Symbol,
     diagnostic_range_step_not_positive: Symbol,
@@ -2408,7 +2378,7 @@ pub struct FunctionBuilderContext<'a> {
     diagnostic_ranged_push_past_maximum: Symbol,
     diagnostic_ranged_remove_below_minimum: Symbol,
     /// A `⇥` kernel exists in the unit: handled blocks emit the device
-    /// fault-delivery markers (U9-5).
+    /// fault-delivery markers.
     fault_delivery: bool,
     function_errors: Arc<FxHashMap<DefId, MirType>>,
     function_async: Arc<FxHashMap<DefId, bool>>,
@@ -2432,7 +2402,7 @@ pub struct FunctionBuilderContext<'a> {
     /// (local + imported file-interface structs). Local structs are also in
     /// [`Self::structs`]; imported structs exist only here. Aggregate
     /// materialization falls back to this map for zero-init of imported
-    /// struct-typed values (FMIR e2e-hardening CTO-1).
+    /// struct-typed values.
     struct_field_types: Arc<FxHashMap<DefId, FxHashMap<radix_lexer::Symbol, MirType>>>,
     variant_parents: Arc<FxHashMap<DefId, DefId>>,
     /// Enum declaration → ordered variant defs (local + imported file-interface
@@ -2446,7 +2416,7 @@ pub struct FunctionBuilderContext<'a> {
     pub variant_fields: Arc<FxHashMap<DefId, Vec<radix_lexer::Symbol>>>,
     variant_field_tys: Arc<FxHashMap<DefId, FxHashMap<radix_lexer::Symbol, MirType>>>,
     /// Registry conversion rows keyed by ordered pair `(source →
-    /// destination)`: the coherence registry's user rows (CTR-06). The
+    /// destination)`: the coherence registry's user rows. The
     /// failable-call recovery path uses these to re-select the registered
     /// function when a package rewrite dropped the call-site conversion.
     conversion_rows: Arc<FxHashMap<ConversionPair, DefId>>,
@@ -2474,7 +2444,7 @@ pub struct FunctionBuilderContext<'a> {
     /// the shared default-path fallback when the caller supplied no parsed
     /// runtime fields for a CLI record local.
     cli_record_fields_by_type: Arc<FxHashMap<TypeId, Vec<MirRuntimeRecordField>>>,
-    /// S8.2: CLI-record locals/params are constructed from runtime-filled
+    /// CLI-record locals/params are constructed from runtime-filled
     /// temps the emitted LLVM adapter seeds from the static descriptor parse
     /// table (the compile-time field values are only shape placeholders).
     cli_adapter_active: bool,
@@ -2585,13 +2555,6 @@ impl HirVisitor for TopLevelConstCollector<'_> {
     }
 }
 
-/// Stateful builder for one MIR function.
-///
-/// The builder translates typed HIR body structure into MIR locals, temporaries,
-/// values, and basic blocks. Its mutable state models the current CFG frontier:
-/// `current` is `None` after a terminator, `breakables` records `perge`/`rumpe`
-/// targets, and `handlers` records active alternate-exit handlers. Any attempt
-/// to keep emitting after a block is sealed becomes a lowering error.
 /// One record tensor element an assignment target reaches through: the
 /// receiver and coordinate list it was read with, and the decoded copy the
 /// target's field store mutates (see `FunctionBuilder::element_writebacks`).
@@ -2601,6 +2564,13 @@ pub(crate) struct ElementWriteback {
     element: MirPlace,
 }
 
+/// Stateful builder for one MIR function.
+///
+/// The builder translates typed HIR body structure into MIR locals, temporaries,
+/// values, and basic blocks. Its mutable state models the current CFG frontier:
+/// `current` is `None` after a terminator, `breakables` records `perge`/`rumpe`
+/// targets, and `handlers` records active alternate-exit handlers. Any attempt
+/// to keep emitting after a block is sealed becomes a lowering error.
 pub struct FunctionBuilder<'a> {
     types: &'a TypeTable,
     error_ty: Option<MirType>,
@@ -2620,11 +2590,10 @@ pub struct FunctionBuilder<'a> {
     last_terminated: Option<MirBlockId>,
     breakables: Vec<BreakableContext>,
     reduction_fold: Option<ReductionFoldContext>,
-    /// Active `reducta via summa … filum` term capture (SFR-5): a valued
+    /// Active `reducta via summa … filum` term capture: a valued
     /// `redde` inside the captured term body stores the term value into
-    /// `term_result` and
-    /// exits the body — the statements land in the filum plan entry, not the
-    /// kernel's inline flow.
+    /// `term_result` and exits the body — the statements land in the filum
+    /// plan entry, not the kernel's inline flow.
     filum_capture: Option<FilumCapture>,
     handlers: Vec<HandlerContext>,
     /// Lexical resource scopes open in this body, innermost last. Blocks push
@@ -2636,7 +2605,7 @@ pub struct FunctionBuilder<'a> {
     device_blocks: Vec<DeviceBlockContext>,
     /// Authored active-execution permission, independent of fault ownership.
     eligibility_scopes: Vec<EligibilityScopeContext>,
-    /// Active `capta` trap boundaries (UT); see [`TrapContext`].
+    /// Active `capta` trap boundaries; see [`TrapContext`].
     traps: Vec<TrapContext>,
     /// Monotonic DFS order shared by handler and trap pushes, so
     /// `innermost_capture` picks the lexically innermost boundary.
@@ -2666,8 +2635,8 @@ pub struct FunctionBuilder<'a> {
     /// write. `None` outside an assignment target.
     element_writebacks: Option<Vec<ElementWriteback>>,
     /// `var` locals of this body that closures capture and that are rebound
-    /// somewhere: their storage is a shared cell (operator ruling 2026-09-24,
-    /// unmarked closures share the enclosing scope).
+    /// somewhere: their storage is a shared cell because unmarked closures
+    /// share the enclosing scope.
     shared_bindings: FxHashSet<DefId>,
     /// In-scope shared bindings → the place holding the cell itself (the
     /// declaring local, or a closure-environment capture slot). Paths read and
@@ -2676,16 +2645,19 @@ pub struct FunctionBuilder<'a> {
     shared_cells: FxHashMap<DefId, MirPlace>,
     /// Enclosing callable's `magnitudo` parameters, def → name. A body path
     /// to one of these defs lowers to the symbolic size operand, never a
-    /// runtime local (sgr C2a).
+    /// runtime local.
     size_params: FxHashMap<DefId, Symbol>,
-    /// Enclosing callable's contract-bound methods (D1.1), keyed by
+    /// Enclosing callable's contract-bound methods, keyed by
     /// `(type parameter, method)`: the contract method a `T` receiver call
     /// targets until monomorphization picks the witness's own method.
     bound_methods: FxHashMap<(Symbol, Symbol), DefId>,
     parent_function_id: MirFunctionId,
     device_role: Option<MirDeviceRole>,
+    /// AIR's shape-derived coordinate carrier takes precedence over the
+    /// portable kernel carrier, as it does during semantic checking.
+    air_coordinates: bool,
     pub shader_stage: Option<MirKernelShaderStage>,
-    /// `copy` parameters (D-6): `(param local, owned duplicate local, type,
+    /// `copy` parameters: `(param local, owned duplicate local, type,
     /// span)`. The body binds the duplicate; entry emits the deep copy.
     copy_param_entries: Vec<(MirLocalId, MirLocalId, MirType, Span)>,
     function_shape_relations: Vec<ShapeRelation>,
@@ -2748,6 +2720,7 @@ impl<'a> FunctionBuilder<'a> {
             bound_methods: FxHashMap::default(),
             parent_function_id,
             device_role,
+            air_coordinates: false,
             shader_stage,
             copy_param_entries: Vec::new(),
             function_shape_relations: Vec::new(),
@@ -2789,7 +2762,7 @@ impl<'a> FunctionBuilder<'a> {
     /// conversion, the same resolution [`Self::lower_shape_expr`] applies
     /// there); elsewhere a parameter stays symbolic, as
     /// [`index_contains_runtime_extent`] treats it, so package finalization
-    /// can substitute the axis's `ShapeSize` term (GSF-2).
+    /// can substitute the axis's `ShapeSize` term.
     fn body_index_contains_runtime_extent(
         &self,
         index: IndexId,
@@ -2858,7 +2831,7 @@ impl<'a> FunctionBuilder<'a> {
         self.locals
             .push(MirLocalDecl { id: local, name: Some(name), ty: mir_ty, mutable, span });
         if copy_param {
-            // `copy` (D-6): the callee receives a fresh owned duplicate at
+            // `copy`: the callee receives a fresh owned duplicate at
             // entry; the caller's value is never shared with the body.
             let duplicate = self.next_local_id();
             self.locals
@@ -2873,7 +2846,7 @@ impl<'a> FunctionBuilder<'a> {
             .insert(def_id, LocalBinding { local, ty: mir_ty });
     }
 
-    /// Emit the entry deep copy for every `copy` parameter (D-6).
+    /// Emit the entry deep copy for every `copy` parameter.
     fn emit_copy_param_entries(&mut self) {
         for (param, duplicate, ty, span) in std::mem::take(&mut self.copy_param_entries) {
             self.runtime_call_to_place(
@@ -2912,12 +2885,8 @@ impl<'a> FunctionBuilder<'a> {
             .insert(def_id, LocalBinding { local, ty: mir_ty });
     }
 
-    /// Inject synthetic `MirLocalDecl`s (name, type, mutable) for a
-    /// `@vertex` function, and create `DefId`→local bindings so HIR paths
-    /// in the function body (e.g. `position`, `out_position`) resolve to
-    /// these injected MIR locals.
-    ///
-    /// The item list is pre-built in [`lower_analyzed_unit`].
+    /// Add an unnamed synthetic local and bind it to a HIR definition for
+    /// direct builder tests, without requiring a source declaration.
     pub fn add_test_binding(&mut self, def_id: DefId, ty: MirType, mutable: bool) -> MirLocalId {
         let local = self.next_local_id();
         self.locals
@@ -2981,7 +2950,7 @@ impl<'a> FunctionBuilder<'a> {
             .insert(param.def_id, LocalBinding { local: id, ty: mir_ty });
     }
 
-    /// S8.2: one runtime-filled temp per record field, in the record type's
+    /// One runtime-filled temp per record field, in the record type's
     /// field order, so the emitted CLI adapter can seed the record construct
     /// from the static descriptor parse table.
     fn runtime_adapter_record_fields(&mut self, record_ty: TypeId, span: Span) -> Vec<MirNamedOperand> {
@@ -3047,12 +3016,12 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     /// Lower a CLI-bound record (param or runtime-provided local) into a
-    /// constructed record aggregate assigned to `id`. Field sources: S8.2
+    /// constructed record aggregate assigned to `id`. Field sources:
     /// runtime-filled adapter temps, parsed runtime fields for this local, or
     /// descriptor-derived fields keyed by the record type.
     fn lower_cli_record_initializer(&mut self, id: MirLocalId, ty: TypeId, mir_ty: MirType, span: Span) {
         let fields = if self.context.cli_adapter_active {
-            // S8.2: the record reads runtime-filled temps; the emitted adapter
+            // The record reads runtime-filled temps; the emitted adapter
             // seeds them from the typed value table.
             self.runtime_adapter_record_fields(ty, span)
         } else if let Some(fields) = self
@@ -3125,7 +3094,7 @@ impl<'a> FunctionBuilder<'a> {
             return None;
         };
 
-        // A `copy` bind elaborates to an exclusive owned value (D-6), and an
+        // A `copy` bind elaborates to an exclusive owned value, and an
         // `own` bind takes the source's value over: the local stores the
         // payload type, like a `copy` / `own` parameter, so field projection
         // and method receivers see the struct, not the access wrapper.
@@ -3185,7 +3154,7 @@ impl<'a> FunctionBuilder<'a> {
                 self.emit_store_shape_check(init.id, value.clone(), span)?;
                 self.assign(MirPlace::local(id), value, mir_ty, span);
             } else if copy_bind {
-                // `copy` bind (D-6): deep-duplicate the initializer; the
+                // `copy` bind: deep-duplicate the initializer; the
                 // source stays live and shares nothing with the binding.
                 let source = self.lower_expr_value(init)?;
                 self.runtime_call_to_place(
@@ -3204,7 +3173,6 @@ impl<'a> FunctionBuilder<'a> {
             // Runtime-provided vertex shader locals (position, out_position)
             // are bound by the runtime, not by an initializer or zero-init.
         } else if local.mutable {
-            // M-007: `varia` without initializer receives a type zero at the decl site.
             let zero = self.type_zero_operand(ty, span)?;
             self.assign(MirPlace::local(id), zero, mir_ty, span);
         }
@@ -3360,12 +3328,10 @@ impl<'a> FunctionBuilder<'a> {
 
     /// Lower conversion-directed assignment (`target ↤ source`, U+21A4).
     ///
-    /// `↤` is derived sugar for an explicit conversion — `x ↤ e` ≡
-    /// `x ← e ↦ typeof(x)` — per the 2026-10-05 operator ruling
-    /// (`docs/factory/tensor-conversions/goal.md`, C2). The shared `↦`
-    /// conversion owner `lower_conversio` is the single conversion
-    /// implementation; no parallel path exists or may be added (the C2
-    /// equivalence tests in `lower/conversion_check_test.rs` pin that).
+    /// `↤` is derived sugar for an explicit conversion: `x ↤ e` ≡
+    /// `x ← e ↦ typeof(x)`. Both forms must use `lower_conversio`, not parallel
+    /// conversion implementations; the equivalence tests in
+    /// `radix-module/src/mir/lower/conversion_check_test.rs` pin that.
     ///
     /// Eval order matches ordinary `←` exactly, with the conversion inserted
     /// between source evaluation and the store:
@@ -3455,7 +3421,7 @@ impl<'a> FunctionBuilder<'a> {
         let lhs = MirOperand::Place(place.clone());
         let rhs = MirOperand::Constant(MirConstant::Int(1));
         let value = self.assign_temp(MirValueKind::Binary { op: bin_op, lhs, rhs }, ty, span);
-        // `place ↑` is a store (d11-6 row 4): the exact successor lands in the
+        // `place ↑` is a store: the exact successor lands in the
         // slot under the slot's policy, and a failure has the store identity.
         let value = if !self.is_device_lowering() && self.is_integer_store_slot(ty) {
             let slot = match &inc_dec.target.kind {
@@ -3497,7 +3463,7 @@ impl<'a> FunctionBuilder<'a> {
         match self.normalized_type(self.types.peel_access_marker(ty.semantic_id()).1) {
             // Every integer slot takes the node: at the cap the exact successor
             // (`i64::MAX + 1`) is a value the carrier holds, so only the store
-            // check keeps it out of an `i64` slot (ruling 17).
+            // check keeps it out of an `i64` slot.
             Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
@@ -3690,7 +3656,7 @@ impl<'a> FunctionBuilder<'a> {
                 let binding = self.lower_top_level_const_binding(def_id, konst, expr.span)?;
                 return Some(MirOperand::Place(MirPlace::local(binding.local)));
             }
-            // sgr C2a: a body-visible `magnitudo` parameter names its
+            // A body-visible `magnitudo` parameter names its
             // compile-time size, not a runtime value. Carry it as the
             // symbolic shape-size operand on the parameter's own interned
             // node — shape bindings at instantiation fold it to the concrete
@@ -3738,7 +3704,7 @@ impl<'a> FunctionBuilder<'a> {
                         MirType::semantic(self.types.primitive(Primitive::Fractus)),
                         expr.span,
                     );
-                    // Size-type Z1 force: the size name reads as an int, so
+                    // The size name reads as an int, so
                     // convert the Fractus shape-size operand (same pattern as
                     // lower/runtime.rs rope shape arguments).
                     let numerus = self.expr_ty(expr)?;
@@ -3820,7 +3786,7 @@ impl<'a> FunctionBuilder<'a> {
                 // carrying its own width: a bare `Int`/`UInt` constant is typed
                 // `numerus`, and MIR rejects it against a `bN` parameter. Ride
                 // a temp typed by the literal's own semantic type, the way a
-                // bounded `ascii<N>` rides one (need, item 11), and
+                // bounded `ascii<N>` rides one, and
                 // keep the zero-extended `UInt` carrier a raw-bits cell stores
                 // (it prints as hex, and the `Int` carrier does not).
                 if let Some(bits_ty) = ty.filter(|ty| matches!(self.normalized_type(*ty), Type::Bits(_))) {
@@ -3853,12 +3819,12 @@ impl<'a> FunctionBuilder<'a> {
                 ));
                 None
             }
-            // A literal beyond `u64` types only as `inf` (ruling 34): an exact
+            // A literal beyond `u64` types only as `inf`: an exact
             // bignum constant, never truncated.
             HirLiteral::BigInt(digits) => Some(MirOperand::Constant(inf_literal_constant(digits))),
-            // decimal-widths D1 successor: a decimal-typed
-            // text literal lowers to its exact scaled carrier through the one
-            // shared text→carrier conversion; the f64 field never intermediates.
+            // A decimal-typed text literal lowers to its exact scaled carrier
+            // through the shared text→carrier conversion; the f64 field never
+            // intermediates.
             HirLiteral::FloatText { value, text } if let Some(width) = self.decimal_literal_width(ty) => {
                 let Some(interner) = self.context.interner else {
                     // Without the interner the digit text is unreadable; keep
@@ -3890,10 +3856,9 @@ impl<'a> FunctionBuilder<'a> {
                 let operand = MirOperand::Constant(MirConstant::Ascii(*value));
                 // WHY: a MIR ascii constant is typed bare `ascii`, so as a
                 // bare aggregate item it cannot satisfy a bounded `ascii<N>`
-                // element type (need, item 11), nor a `littera`
-                // slot where semantic analysis already typed a one-letter
-                // literal as the scalar (D10.5). A temp typed by the
-                // literal's own semantic type carries the slot.
+                // element type, nor a `littera` slot where semantic analysis
+                // already typed a one-letter literal as the scalar. A temp
+                // typed by the literal's own semantic type carries the slot.
                 match ty.filter(|ty| {
                     matches!(
                         self.normalized_type(*ty),
@@ -3968,7 +3933,7 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     /// Whether a literal's type is the unbounded `inf` (an `inf` slot holds
-    /// any integer literal exactly, ruling 34).
+    /// any integer literal exactly).
     fn literal_ty_is_unbounded(&self, ty: Option<TypeId>) -> bool {
         ty.is_some_and(|ty| radix_types::numeric_width::is_unbounded_integer_type(self.types, ty))
     }
@@ -3990,7 +3955,7 @@ impl<'a> FunctionBuilder<'a> {
             ));
             return None;
         };
-        // Need: a byte literal is a `lista<b8>`, so it lowers to a
+        // A byte literal is a `lista<b8>`, so it lowers to a
         // list of byte patterns typed by the cell; the opaque `Octeti`
         // constant remains only for a legacy primitive-typed slot.
         if let Some(list_ty) = ty.filter(|ty| self.is_bits_byte_list(*ty)) {
@@ -4043,7 +4008,7 @@ impl<'a> FunctionBuilder<'a> {
         }
         let mir_op = mir_un_op(op);
         // `-9223372036854775808`: the magnitude 2^63 has no `Int(i64)` form,
-        // but its negation is exactly `i64::MIN` (d11-6 ruling 12: an untyped
+        // but its negation is exactly `i64::MIN` (an untyped
         // constant is an exact value), so the negated literal is one constant.
         if op == HirUnOp::Neg
             && let HirExpressionKind::Literal(HirLiteral::Int(magnitude)) = &operand.kind
@@ -4077,12 +4042,8 @@ impl<'a> FunctionBuilder<'a> {
         Some(self.assign_temp(MirValueKind::Unary { op, operand }, ty, expr.span))
     }
 
-    /// Lowers a runtime variant check (`est <type>`) to MIR.
-    ///
-    /// MIR does not model valor variant discrimination directly; per the existing
-    /// `air/to_mir.rs` rule, `est` collapses to an equality test at this level.
-    /// Lower `expr est <type>` / `expr non est <type>` into a runner-dispatched
-    /// variant-tag check.
+    /// Lower `expr est <type>` / `expr non est <type>` into a runtime
+    /// variant-tag check, except for the null-presence probe.
     ///
     /// The target type travels with the intrinsic so the runtime can check the
     /// operand's actual variant tag instead of approximating it as a nullity
@@ -4100,7 +4061,7 @@ impl<'a> FunctionBuilder<'a> {
         // A type test against the null type is the null-presence probe: route
         // it back to the unary `is_nil` / `is_not_nil` lowering that the
         // legacy `est nihil` value form used, rather than the runner-dispatched
-        // variant-tag intrinsic (DECISIONS D23.1).
+        // variant-tag intrinsic.
         if matches!(self.types.get(ty), Type::Primitive(Primitive::Nihil)) {
             return Some(self.lower_nil_test(positive, operand, result_ty, outer.span));
         }
@@ -4119,7 +4080,7 @@ impl<'a> FunctionBuilder<'a> {
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        // K4: a scalar operator over tensors is one elementwise lift; both
+        // A scalar operator over tensors is one elementwise lift; both
         // operands are always evaluated, so it precedes the short-circuit.
         if let Some(lift) = self.tensor_lift_binary_op(op, lhs, rhs) {
             return self.lower_tensor_lift(lift, &[lhs, rhs], expr);
@@ -4137,9 +4098,8 @@ impl<'a> FunctionBuilder<'a> {
         {
             return self.lower_lista_elementwise(op, lhs, rhs, expr);
         }
-        // `et` / `aut` over a `lista<bivalens>` lift per element (Q-C of the
-        // 2026-10-04 comparisons ruling); both sides are always evaluated, so
-        // it precedes the short-circuit.
+        // `et` / `aut` over a `lista<bivalens>` lift per element; both sides
+        // are always evaluated, so this precedes the short-circuit.
         if matches!(op, HirBinOp::And | HirBinOp::Or)
             && expr.ty.is_some_and(|ty| {
                 matches!(
@@ -4164,7 +4124,7 @@ impl<'a> FunctionBuilder<'a> {
         if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
             return self.lower_range_membership(op == HirBinOp::NotInRange, lhs, rhs, expr);
         }
-        // TENSOR-GLYPHS-3A: glyph products dispatch by operand family before
+        // Glyph products dispatch by operand family before
         // the primitive `mir_bin_op` fallback (which fails them closed).
         if op.is_glyph_product() {
             return self.lower_glyph_product(op, lhs, rhs, expr);
@@ -4180,7 +4140,7 @@ impl<'a> FunctionBuilder<'a> {
         if matches!(op, HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq) {
             return self.lower_fuzzy_comparison(op, lhs, rhs, expr);
         }
-        // A1/C5 numeric collection laws have a dedicated MIR collection-op
+        // Numeric collection arithmetic has a dedicated MIR collection-op
         // seam: every pair reaches the runner, which pairs the live lengths
         // (a capacity never stands in for one).
         if matches!(op, HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div)
@@ -4209,8 +4169,8 @@ impl<'a> FunctionBuilder<'a> {
         {
             return self.lower_tuple_order(op, lhs, rhs, expr);
         }
-        // Operator ruling 2026-10-15: `≺ ≻ ≤ ≥` over two values
-        // of one `ordo` order by their declared discriminants. Typecheck
+        // `≺ ≻ ≤ ≥` over two values of one `ordo` order by their declared
+        // discriminants. Typecheck
         // recorded the rows keyed by the left operand; convert both operands to
         // those integers and compare.
         if matches!(op, HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq)
@@ -4229,9 +4189,9 @@ impl<'a> FunctionBuilder<'a> {
                 .push(MirError::unsupported(expr.span, "binary operator without a MIR primitive"));
             return None;
         };
-        // GT-1: the decimal d64-scale join is the shared comparison join —
-        // ordering (mixed-ordering-join) and the ≅/≈ value-equality tiers both
-        // widen decimal operands at the d64 carrier before the bool op.
+        // The decimal d64-scale join is the shared comparison join: ordering
+        // and the ≅/≈ value-equality tiers both widen decimal operands at the
+        // d64 carrier before the bool op.
         let (mut lhs_value, mut rhs_value) = if matches!(
             op,
             HirBinOp::Lt
@@ -4471,7 +4431,7 @@ impl<'a> FunctionBuilder<'a> {
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        // GT-1: fuzzy equality joins decimal operands at the d64 scale
+        // Fuzzy equality joins decimal operands at the d64 scale
         // like every other comparison tier; raw scaled carriers would
         // compare a d64 carrier against a peer at another scale.
         let (lhs, rhs) = self.lower_decimal_join_operands(lhs, rhs)?;
@@ -4541,9 +4501,9 @@ impl<'a> FunctionBuilder<'a> {
         Some(self.assign_temp(MirValueKind::Unary { op: MirUnOp::Not, operand: contained }, ty, expr.span))
     }
 
-    /// `÷` (d11-6 ruling 15): integer operands convert to `f64` and divide;
+    /// `÷`: integer operands convert to `f64` and divide;
     /// float and decimal operands lower exactly like `/`. An integer zero
-    /// divisor traps (ruling 19c) through a discarded integer `1 / divisor`,
+    /// divisor traps through a discarded integer `1 / divisor`,
     /// which fails with the runtime's standard division error.
     fn lower_true_division(
         &mut self,
@@ -4556,7 +4516,7 @@ impl<'a> FunctionBuilder<'a> {
         let rhs_ty = self.expr_ty(rhs)?;
         let is_integer = |this: &Self, ty: MirType| {
             let semantic = this.types.peel_access_marker(ty.semantic_id()).1;
-            // `wrapping` and `saturating` words are integers too (ruling 15).
+            // `wrapping` and `saturating` words are integers too.
             matches!(
                 this.normalized_type(semantic),
                 Type::Primitive(Primitive::Numerus)
@@ -4589,7 +4549,7 @@ impl<'a> FunctionBuilder<'a> {
             self.binary_temp(MirBinOp::Div, one, rhs_value.clone(), rhs_ty, expr.span);
         }
         // An untyped constant operand joins the typed operand's range
-        // computation (ruling 12), so its HIR type can be a word type while
+        // computation, so its HIR type can be a word type while
         // the MIR constant is a plain integer: convert from the constant's
         // own MIR type, which is what the validator checks the operand against.
         let convert = |this: &mut Self, value: MirOperand, source_ty: MirType| {
@@ -4630,7 +4590,7 @@ impl<'a> FunctionBuilder<'a> {
         ))
     }
 
-    /// Tuple `≺ ≻ ≤ ≥` (D1.4): lexicographic three-way compare, then the
+    /// Tuple `≺ ≻ ≤ ≥`: lexicographic three-way compare, then the
     /// glyph against zero. Elements must be built-in orderables; a genus
     /// element would need its own `compare` call per position, which MIR
     /// does not expand yet, so it fails closed here.
@@ -4750,7 +4710,7 @@ impl<'a> FunctionBuilder<'a> {
         ))
     }
 
-    /// M-007 zero of a no-initializer enum-typed local: the first variant in
+    /// Zero of a no-initializer enum-typed local: the first variant in
     /// declaration order with a fully zeroed payload. A `varia` placeholder is
     /// assigned before any read, so any variant is sound; the first is the
     /// deterministic "zero" (mirrors C enum zero-init picking enumerator 0).
@@ -4822,7 +4782,7 @@ impl<'a> FunctionBuilder<'a> {
             Type::SizedNumeric(Primitive::Numerus, _) => {
                 Some(self.assign_temp(MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))), mir_ty, span))
             }
-            // N7E-3: a policy-float cell zero-inits as the bare float of its width.
+            // A policy-float cell zero-inits as the bare float of its width.
             Type::SizedNumeric(Primitive::Fractus, _) | Type::PolicyFloat(_, _) => Some(self.assign_temp(
                 MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
                 mir_ty,
@@ -4918,27 +4878,13 @@ impl<'a> FunctionBuilder<'a> {
         }
         if matches!(rhs.kind, HirExpressionKind::Literal(HirLiteral::Nil)) {
             let operand = self.lower_expr_value(lhs)?;
-            return Some(self.lower_nil_comparison(op, operand, result_ty, expr.span));
+            return Some(self.lower_nil_test(matches!(op, HirBinOp::Is), operand, result_ty, expr.span));
         }
         if matches!(lhs.kind, HirExpressionKind::Literal(HirLiteral::Nil)) {
             let operand = self.lower_expr_value(rhs)?;
-            return Some(self.lower_nil_comparison(op, operand, result_ty, expr.span));
+            return Some(self.lower_nil_test(matches!(op, HirBinOp::Is), operand, result_ty, expr.span));
         }
         None
-    }
-
-    /// `est`/`non est` against a literal `nihil` collapses to a nil-check
-    /// unary op (`est` → `IsNil`, `non est` → `IsNotNil`), matching the
-    /// `air/to_mir.rs` rule that variant discrimination reduces to equality
-    /// at this level.
-    fn lower_nil_comparison(
-        &mut self,
-        op: HirBinOp,
-        operand: MirOperand,
-        result_ty: MirType,
-        span: Span,
-    ) -> MirOperand {
-        self.lower_nil_test(matches!(op, HirBinOp::Is), operand, result_ty, span)
     }
 
     /// `est nihil` → `IsNil`, `non est nihil` → `IsNotNil`.
@@ -4947,13 +4893,13 @@ impl<'a> FunctionBuilder<'a> {
         self.assign_temp(MirValueKind::Unary { op, operand }, result_ty, span)
     }
 
-    /// `vel` short-circuits (operator ruling 2026-09-24): the fallback is
+    /// `vel` short-circuits: the fallback is
     /// evaluated only when the left operand is `nihil`. An effect-free
     /// fallback (literal, path) keeps the single `option coalesce` op, since
     /// eager evaluation is unobservable; any other fallback lowers behind a
     /// nil branch, mirroring `lower_logical_short_circuit`.
     fn lower_coalesce(&mut self, lhs: &HirExpression, rhs: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
-        // K4: `vel` over a tensor fills each `nihil` element; both operands are evaluated.
+        // `vel` over a tensor fills each `nihil` element; both operands are evaluated.
         if let Some(lift) = self.tensor_lift_binary_op(HirBinOp::Coalesce, lhs, rhs) {
             return self.lower_tensor_lift(lift, &[lhs, rhs], expr);
         }
@@ -5526,13 +5472,6 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     fn finish_blocks(&mut self) -> Vec<MirBlock> {
-        for index in 0..self.blocks.len() {
-            if self.blocks[index].terminator.is_none() {
-                let span = self.blocks[index].span;
-                self.blocks[index].terminator = Some(MirTerminator { kind: MirTerminatorKind::Unreachable, span });
-            }
-        }
-
         self.blocks
             .drain(..)
             .map(|block| MirBlock {
@@ -5607,7 +5546,7 @@ impl<'a> FunctionBuilder<'a> {
 
     /// Join decimal comparison operands at the d64 scaled carrier before the
     /// bool-valued MIR binary op. Shared by ordering and the ≅/≈ equality
-    /// tiers (GT-1). The result type of a comparison is bivalens, so runner
+    /// tiers. The result type of a comparison is bivalens, so runner
     /// normalization keyed only from that result would otherwise miss the
     /// decimal operand widths entirely.
     fn lower_decimal_join_operands(
@@ -5617,7 +5556,7 @@ impl<'a> FunctionBuilder<'a> {
     ) -> Option<(MirOperand, MirOperand)> {
         let Some((lhs_ty, rhs_ty, target_ty)) = self.decimal_join_target(lhs, rhs) else {
             let (l, r) = (self.lower_expr_value(lhs)?, self.lower_expr_value(rhs)?);
-            // A decimal beside a float compares by exact value (ruling 22); the
+            // A decimal beside a float compares by exact value; the
             // runner reads the decimal's scale from the operand's static type,
             // so a constant operand is materialized into a typed temp.
             let l = self.typed_decimal_operand(lhs, l)?;
@@ -5672,12 +5611,12 @@ impl<'a> FunctionBuilder<'a> {
         if lhs_width.is_none() && rhs_width.is_none() {
             return None;
         }
-        // Ruling 22: a decimal beside a non-constant integer compares by exact
+        // A decimal beside a non-constant integer compares by exact
         // value; joining the integer at `d64` would trap for a large one. The
         // runner reads both static types (a constant integer still joins).
         let plain_integer = |expr: &HirExpression, semantic: TypeId| {
             let ty = self.normalized_type(semantic);
-            // Ruling 37: `inf` beside a decimal is an exact cross-family
+            // `inf` beside a decimal is an exact cross-family
             // comparison like any plain integer — constant or not (joining it
             // at `d64` would trap for a large value).
             if matches!(ty, Type::SizedNumeric(Primitive::Numerus, width) if width.is_unbounded()) {
@@ -5798,8 +5737,8 @@ impl<'a> FunctionBuilder<'a> {
     }
 }
 
-/// The MIR constant of an `inf` literal (canonical decimal digits, ruling
-/// 34): the 64-bit constants when the value fits them, so arithmetic and
+/// The MIR constant of an `inf` literal (canonical decimal digits):
+/// the 64-bit constants when the value fits them, so arithmetic and
 /// equality see one spelling, and an exact `Magnus` constant beyond.
 pub(super) fn inf_literal_constant(digits: &str) -> MirConstant {
     match handroll::Magnus::parse_decimal(digits) {
@@ -5852,7 +5791,7 @@ fn mir_bin_op(op: HirBinOp) -> Option<MirBinOp> {
         // fails closed for any future caller.
         // Glyph products are intercepted by `lower_binary` before this point;
         // keep the explicit fail-closed arm for any future caller.
-        // `÷` (d11-6 ruling 15) has no MIR primitive yet; fail closed.
+        // `÷` lowers through conversions and division, not a dedicated primitive.
         HirBinOp::FuzzyEq
         | HirBinOp::FuzzyNotEq
         | HirBinOp::InRange
@@ -5880,7 +5819,7 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
             "gradient expressions before tensor-glyphs 2B backward-companion MIR lowering"
         }
         HirExpressionKind::Block(_) => "block expressions before nested-block MIR lowering",
-        // UT: trap lowers through `visit_trap_expr`; kept exhaustive here for
+        // Trap lowers through `visit_trap_expr`; kept exhaustive here for
         // any future caller.
         HirExpressionKind::Trap(_) => "capta trap before capture-boundary MIR lowering",
         HirExpressionKind::CallDefault { .. } => "call default before capture-boundary MIR lowering",
@@ -5892,7 +5831,7 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::IteraLockstep { .. } => {
             "lockstep itera before aligned-walk MIR lowering"
         }
-        // Unreachable from the lowering dispatcher (the NR-3 range product
+        // Unreachable from the lowering dispatcher (the range product
         // lowers through `visit_itera_range_expr`); kept so this naming
         // match stays exhaustive for any future caller.
         HirExpressionKind::IteraRange { .. } => {

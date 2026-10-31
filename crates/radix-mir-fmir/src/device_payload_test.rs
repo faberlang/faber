@@ -88,7 +88,7 @@ fn sample_wire_program() -> WireDeviceProgram {
                         binding: 0,
                     },
                     access: WireResourceAccess::Read,
-                    generation: 1,
+                    generation: 0,
                     initialization: WireInitializationPolicy::HostProvided,
                 },
                 WireDeviceResource {
@@ -2609,7 +2609,7 @@ fn faber_projected_two_kernel_wire() -> WireDeviceProgram {
                             binding: 0,
                         },
                         access: WireResourceAccess::Read,
-                        generation: 1,
+                        generation: 0,
                         initialization: WireInitializationPolicy::HostProvided,
                     },
                     WireDeviceResource {
@@ -2793,8 +2793,8 @@ fn decode_rejects_second_generation_producer_on_wire() {
 
 #[test]
 fn decode_rejects_zero_generation_on_wire() {
-    // F2: generation 0 is the reserved unset sentinel; an unset generation is
-    // rejected.
+    // F2: write generations start at 1; only a read may consume initial
+    // generation 0.
     let result = wire_admission_error(|program| {
         program.kernels[0].resources[1].generation = 0;
     });
@@ -2834,8 +2834,8 @@ fn decode_rejects_dependency_cycle_on_wire() {
 
 #[test]
 fn decode_rejects_missing_dependency_on_wire() {
-    // F3: a generation producer not reachable from any root is a missing
-    // dependency — it could never be scheduled.
+    // F2/F3: a nonzero read needs the carried edge from its generation's
+    // producer; producer reachability through unrelated roots is insufficient.
     let result = wire_admission_error(|program| {
         *program = two_kernel_chain_program();
         program.dependencies.clear();
@@ -2843,7 +2843,7 @@ fn decode_rejects_missing_dependency_on_wire() {
     assert!(matches!(
         result,
         Err(FmirImageError::WireProgramInvalid { detail })
-            if detail.contains("not reachable from any root")
+            if detail.contains("no producer dependency edge")
     ));
 }
 
@@ -3294,7 +3294,7 @@ fn gi3_inference_recipe_plans_round_trip_on_the_wire() {
 /// semantic facts, no version bump.
 #[test]
 fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 14);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
     let plans = [
         WireCollectionKernelPlan::QuantizedMatMul(WireQuantizedMatMulPlan {
             m: 8,
@@ -3351,7 +3351,7 @@ fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
 /// wire-10 un-ratcheted; the S2 clean break records it at wire 11.
 #[test]
 fn batched_matmul_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 14);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
     let shared = || WireMatMulSharedMemory {
         shared_a: WireSharedMemoryLayout {
             element_byte_width: 4,
@@ -3465,7 +3465,7 @@ fn batched_matmul_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_softmax_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 14);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
     // Decode attention: scores [5,3,1,76] + declared-length mask [1,76].
     let decode = WireCollectionKernelPlan::BatchedRowSoftmax(WireBatchedRowSoftmaxPlan {
         axis: 3,
@@ -3538,7 +3538,7 @@ fn batched_softmax_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_transpose_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 14);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
     // Decode attention: K [5,76,64] → Kᵀ [5,64,76] over the row-major
     // [76,320] arena.
     let decode = WireCollectionKernelPlan::BatchedTranspose(WireBatchedTransposePlan {
