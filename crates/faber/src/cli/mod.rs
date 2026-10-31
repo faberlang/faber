@@ -235,8 +235,8 @@ pub enum Command {
     #[command(long_about = CONVERT_LONG_ABOUT)]
     Convert(ConvertArgs),
 
-    /// Insert `mut` before every unmarked class field (D16.1 migration;
-    /// span-based, every other byte unchanged; report-only unless `--write`
+    /// Insert `mut` before every unmarked class field (span-based, every
+    /// other byte unchanged; report-only unless `--write`
     /// is given)
     #[command(name = "field-modifier-codemod")]
     FieldModifierCodemod(FieldModifierCodemodArgs),
