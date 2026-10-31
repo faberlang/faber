@@ -618,6 +618,7 @@ dependencies = [
  "tar",
  "tempfile",
  "toml",
+ "unicode-ident",
  "zip",
 ]
 

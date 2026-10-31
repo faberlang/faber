@@ -124,3 +124,100 @@ fn a_project_recipe_override_changes_only_its_key() {
     assert_eq!(parsed["compilerOptions"]["module"], "nodenext");
     fs::remove_dir_all(&root).ok();
 }
+
+// ── Real tool execution over the product corpus packages ───────────────────
+//
+// The package-build route (`faber build -t ts`) is the product route for
+// TypeScript: analyze the package, emit one ES module per unit, compile the
+// project with `tsc`, run it with `node`. These tests exercise the product
+// corpus packages through that whole route with the real tools — not the
+// emit-only fast path and not a tool-missing early exit.
+
+/// Path of one `corpus-product` package, e.g. `contract-import`.
+fn corpus_product(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("corpus-product")
+        .join(name)
+}
+
+/// Build one product corpus package through the real route and run the
+/// compiled launcher with `node`, asserting success and returning stdout.
+/// The build writes only under the package's own (git-ignored) `target/`.
+/// Returns `None` when `tsc`/`node` are not on `PATH`.
+fn build_and_run_corpus_product(name: &str) -> Option<String> {
+    if !tool_available("tsc") || !tool_available("node") {
+        eprintln!("tsc/node missing on PATH; skipping ts package run of {name}");
+        return None;
+    }
+    let root = corpus_product(name);
+    let program = build(&root).expect("package builds through the ts product route");
+    assert!(program.launcher.is_file());
+    let output = Command::new("node")
+        .arg(&program.launcher)
+        .output()
+        .expect("node runs the built program");
+    assert!(
+        output.status.success(),
+        "node run of {name} failed: {output:?}"
+    );
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[test]
+fn the_four_contract_forms_build_and_run_on_ts() {
+    // The four import contract shapes (`import from "./shapes"` plain,
+    // contract alias, privata alias, wildcard) each build through the
+    // package route and run to their golden stdout.
+    for (name, golden) in [
+        ("contract-import", "contract-import.expected"),
+        ("contract-import-alias", "contract-import.expected"),
+        ("alias-contract-import", "alias-contract-import.expected"),
+        ("contract-import-wildcard", "contract-import.expected"),
+    ] {
+        let Some(stdout) = build_and_run_corpus_product(name) else {
+            return;
+        };
+        let expected =
+            fs::read_to_string(corpus_product(name).join(golden)).expect("golden stdout");
+        assert_eq!(stdout, expected, "{name} stdout");
+    }
+}
+
+#[test]
+fn hindi_combining_mark_identifiers_build_and_run_on_ts() {
+    // Devanagari identifiers carry combining marks (virama `्`, vowel
+    // signs): `स्वागत`, `संदेश`. The build must emit them whole, compile
+    // them with the real `tsc`, and run with the real `node` to the
+    // package's golden stdout.
+    let Some(stdout) = build_and_run_corpus_product("reader-locale/hi") else {
+        return;
+    };
+    let expected = fs::read_to_string(corpus_product("reader-locale/hi").join("src/main.expected"))
+        .expect("golden stdout");
+    assert_eq!(stdout, expected);
+}
+
+#[test]
+fn thai_combining_mark_identifiers_build_and_run_on_ts() {
+    // Thai identifiers carry combining tone marks (`ค่า`, `ชื่อ`). The
+    // expected stdout is the interpreter's own output for this package
+    // (it ships no golden file).
+    let Some(stdout) = build_and_run_corpus_product("reader-locale/th-TH") else {
+        return;
+    };
+    assert_eq!(stdout, "ขอต้อนรับ, ทุกคน!\nจริง\n0\n0\n");
+}
+
+#[test]
+fn regio_default_module_binding_builds_and_runs_on_ts() {
+    // `import from "./planum"` with no spelled binding binds the sibling's
+    // declared `module geometry` name, not the path segment; the built
+    // program runs to its golden stdout.
+    let Some(stdout) = build_and_run_corpus_product("regio") else {
+        return;
+    };
+    let expected =
+        fs::read_to_string(corpus_product("regio").join("regio.expected")).expect("golden stdout");
+    assert_eq!(stdout, expected);
+}
