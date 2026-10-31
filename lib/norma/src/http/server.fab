@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # http/server.fab — HTTP/1.1 listener over provider http:* routes
 #
 # Public import: import from "norma:http/server" server
@@ -31,9 +30,13 @@ import from "norma:http/headers" headers
 # prefix a non-namespace (SEM005/SEM002). Same alias must be used in the
 # facade so PKG001 does not fire.
 import from "norma:http/request" httpreq
+
 import from "norma:http/response" response
+
 import from "norma:http/chunked" chunked
+
 import from "norma:http/sse" sse
+
 import from "norma:fault" fault
 
 # A bare leaf `call ↦ T` failure crosses as the record (`valor`); this
@@ -67,7 +70,7 @@ class Listener {
 class Incoming {
     mut string id = ""
     mut int connection = 0
-    mut httpreq.Request req = httpreq.Request { }
+    mut httpreq.Request req = httpreq.Request {}
 }
 
 # Open chunked writer from http:respond_open.
@@ -176,16 +179,7 @@ fn incoming_of(value raw) → Incoming {
     # defaulting an id or connection.
     do {
         let map<string, value> fields ↤ raw
-        return Incoming {
-            id = fields["id"] ↦ string,
-            connection = fields["connection"] ↦ int,
-            req = httpreq.from_target(
-                fields["method"] ↦ string,
-                fields["path"] ↦ string,
-                headers_from_carrier(fields["headers"]),
-                body_text(fields["body"])
-            )
-        }
+        return Incoming { id = fields["id"] ↦ string, connection = fields["connection"] ↦ int, req = httpreq.from_target(fields["method"] ↦ string, fields["path"] ↦ string, headers_from_carrier(fields["headers"]), body_text(fields["body"])) }
     }
     catch err {
         panic "norma:http/server.incoming_of: malformed accept response: §"(err)
@@ -206,24 +200,15 @@ fn keep_alive(headers.Headers headers) → bool {
 
 @ public
 fn keep_alive_version(string version, headers.Headers headers) → bool {
-    if has_connection_token(headers, "close") {
-        return false
-    }
-    if is_http10(version) {
-        return has_connection_token(headers, "keep-alive")
-    }
+    if has_connection_token(headers, "close") then return false
+    if is_http10(version) then return has_connection_token(headers, "keep-alive")
     return true
 }
 
 # One-shot reply. The provider writes content-length and closes.
 @ public
 fn reply(Incoming incoming, int status, headers.Headers headers, string body) → void ⇥ fault.IoFault {
-    let list<value> args ← [
-        incoming.id ↦ value,
-        status ↦ value,
-        headers_carrier(headers) ↦ value,
-        body ↦ value
-    ]
+    let list<value> args ← [incoming.id ↦ value, status ↦ value, headers_carrier(headers) ↦ value, body ↦ value]
     return respond(args)
 }
 
@@ -235,11 +220,7 @@ fn reply_with(Incoming incoming, response.Response response) → void ⇥ fault.
 # Begin a chunked response. Caller writes frames then finish.
 @ public
 fn open(Incoming incoming, int status, headers.Headers headers) → Stream ⇥ fault.IoFault {
-    let list<value> args ← [
-        incoming.id ↦ value,
-        status ↦ value,
-        headers_carrier(headers) ↦ value
-    ]
+    let list<value> args ← [incoming.id ↦ value, status ↦ value, headers_carrier(headers) ↦ value]
     return Stream { writer = respond_open(args) }
 }
 
@@ -293,9 +274,7 @@ fn has_connection_token(headers.Headers headers, string want) → bool {
     let string folded ← ascii_lower(want)
     for from headers.entries let entry {
         if ascii_lower(entry.name) ≡ "connection" {
-            if line_has_token(entry.value, folded) {
-                return true
-            }
+            if line_has_token(entry.value, folded) then return true
         }
     }
     return false
@@ -321,9 +300,7 @@ fn line_has_token(string line, string folded_want) → bool {
             }
             j ← j + 1
         }
-        if ascii_lower(line.slice(i, j) ⊥ "") ≡ folded_want {
-            return true
-        }
+        if ascii_lower(line.slice(i, j) ⊥ "") ≡ folded_want then return true
         i ← j
     }
     return false
@@ -385,9 +362,7 @@ fn lower_char(string c) → string {
     let string lower ← "abcdefghijklmnopqrstuvwxyz"
     mut int i ← 0
     while i ≺ 26 {
-        if (upper.slice(i, i + 1) ⊥ "") ≡ c {
-            return lower.slice(i, i + 1) ⊥ ""
-        }
+        if (upper.slice(i, i + 1) ⊥ "") ≡ c then return lower.slice(i, i + 1) ⊥ ""
         i ← i + 1
     }
     return c
@@ -402,20 +377,14 @@ describe "server" {
     }
 
     test "http11 honors connection close" {
-        let headers.Headers closed ← headers.Headers {
-            entries = [headers.Header { name = "Connection", value = "close" }]
-        }
+        let headers.Headers closed ← headers.Headers { entries = [headers.Header { name = "Connection", value = "close" }] }
         assert not keep_alive(closed)
     }
 
     test "http11 close is case-insensitive and list-aware" {
-        let headers.Headers mixed ← headers.Headers {
-            entries = [headers.Header { name = "Connection", value = "Keep-Alive, Close" }]
-        }
+        let headers.Headers mixed ← headers.Headers { entries = [headers.Header { name = "Connection", value = "Keep-Alive, Close" }] }
         assert not keep_alive(mixed)
-        let headers.Headers titled ← headers.Headers {
-            entries = [headers.Header { name = "CONNECTION", value = "Close" }]
-        }
+        let headers.Headers titled ← headers.Headers { entries = [headers.Header { name = "CONNECTION", value = "Close" }] }
         assert not keep_alive(titled)
     }
 
@@ -423,22 +392,14 @@ describe "server" {
         let headers.Headers blank ← headers.Headers { entries = [] }
         assert not keep_alive_version("HTTP/1.0", blank)
         assert not keep_alive_version("1.0", blank)
-        let headers.Headers named ← headers.Headers {
-            entries = [headers.Header { name = "Connection", value = "Keep-Alive" }]
-        }
+        let headers.Headers named ← headers.Headers { entries = [headers.Header { name = "Connection", value = "Keep-Alive" }] }
         assert keep_alive_version("HTTP/1.0", named)
-        assert not keep_alive_version("HTTP/1.0", headers.Headers {
-            entries = [headers.Header { name = "Connection", value = "close" }]
-        })
+        assert not keep_alive_version("HTTP/1.0", headers.Headers { entries = [headers.Header { name = "Connection", value = "close" }] })
     }
 
     test "incoming and stream genera construct" {
         let Listener listener ← Listener { handle = 7 }
-        let Incoming incoming ← Incoming {
-            id = "http-1",
-            connection = 3,
-            req = httpreq.Request { method = "GET", path = "/x", query = "", body = "" }
-        }
+        let Incoming incoming ← Incoming { id = "http-1", connection = 3, req = httpreq.Request { method = "GET", path = "/x", query = "", body = "" } }
         let Stream stream ← Stream { writer = 9 }
         assert listener.handle ≡ 7
         assert incoming.id ≡ "http-1"

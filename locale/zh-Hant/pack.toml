@@ -967,7 +967,7 @@ help = "寫 `{bare}`，不要寫 `{form}`；寬度標記本身就是型別"
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "範圍需要兩個端點"
-help = "寫出兩個端點，例如 0‥8 或 0…7；某一側無界時用 ∞ 或 -∞"
+help = "寫出兩個端點，例如 0 ‥ 8 或 0 … 7；某一側無界時用 ∞ 或 -∞"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "型別 '{type}' 未在此讀者語言介面上宣告"
@@ -1267,19 +1267,19 @@ help = "使用裸寬度標記，例如 u8 或 i64"
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "範圍需要儲存策略詞；單獨的寬度標記不能帶範圍"
-help = "先寫策略詞，例如 saturating<u32, 0‥8>、trapping<i32, -2‥3> 或 wrapping<u32, 0‥8>"
+help = "先寫策略詞，例如 saturating<u32, 0 ‥ 8>、trapping<i32, -2 ‥ 3> 或 wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "範圍端點必須是整數字面量或 ∞"
-help = "兩個端點都寫成整數字面量，例如 0‥8；具名端點或 size 端點尚未支援"
+help = "兩個端點都寫成整數字面量，例如 0 ‥ 8；具名端點或 size 端點尚未支援"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "帶範圍的儲存策略接受一個寬度，然後是一個範圍"
-help = "寫成 policy<W, lo‥hi>，例如 saturating<u32, 0‥8>"
+help = "寫成 policy<W, lo ‥ hi>，例如 saturating<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "該範圍不包含任何值"
-help = "lo‥hi 的低端必須小於高端；lo…hi 的低端不能大於高端"
+help = "lo ‥ hi 的低端必須小於高端；lo … hi 的低端不能大於高端"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "範圍端點超出了寬度"
@@ -1299,15 +1299,15 @@ help = "在 kernel 內使用普通寬度，在主機端套用範圍"
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "kernel 不能使用沒有大小上限的列表 ({site})；kernel 會展開直到上限的每個槽位"
-help = "給列表一個有限的常數大小，例如 {lista}<int, {magnitudo} 1…8>"
+help = "給列表一個有限的常數大小，例如 {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "列表長度範圍的端點必須是非負整數字面量或 ∞"
-help = "兩個端點都寫成整數字面量，例如 {lista}<int, {magnitudo} 1‥8>；具名端點或 size 端點尚未支援"
+help = "兩個端點都寫成整數字面量，例如 {lista}<int, {magnitudo} 1 ‥ 8>；具名端點或 size 端點尚未支援"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "該列表長度範圍不包含任何長度"
-help = "lo‥hi 的低端必須小於高端；lo…hi 的低端不能大於高端"
+help = "lo ‥ hi 的低端必須小於高端；lo … hi 的低端不能大於高端"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "列表長度範圍的端點不能為負"
@@ -1315,11 +1315,11 @@ help = "長度是計數：讓範圍從 0 或更大開始"
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "列表長度範圍不接受儲存策略詞"
-help = "把範圍寫在列表上，例如 {lista}<int, {magnitudo} 1…8>；它總是陷阱，saturating、trapping 和 wrapping 只接受數字寬度"
+help = "把範圍寫在列表上，例如 {lista}<int, {magnitudo} 1 … 8>；它總是陷阱，saturating、trapping 和 wrapping 只接受數字寬度"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "列表的元素個數寫在 `{magnitudo}` 之後"
-help = "寫 `{lista}<int, {magnitudo} 4>` 表示最多 4 個元素，或 `{lista}<int, {magnitudo} 1…8>` 表示一個範圍；裸範圍限定的是值，不是個數"
+help = "寫 `{lista}<int, {magnitudo} 4>` 表示最多 4 個元素，或 `{lista}<int, {magnitudo} 1 … 8>` 表示一個範圍；裸範圍限定的是值，不是個數"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "容量寫在 `{magnitudo}` 之後"
@@ -2646,8 +2646,8 @@ message = "textus 索引必須是 numerus 或範圍"
 help = "使用 numerus 或整數範圍索引 textus"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "視窗 [lo‥hi] 需要列表"
-help = "只能對 lista、textus 或 {lista}<b8> 取視窗 [lo‥hi]"
+message = "視窗 [lo ‥ hi] 需要列表"
+help = "只能對 lista、textus 或 {lista}<b8> 取視窗 [lo ‥ hi]"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "陣列索引必須是 numerus"
@@ -2720,6 +2720,10 @@ help = "呼叫函式或閉包"
 [diagnostics.SEM012.issues.callee_not_callable]
 message = "被呼叫項不可呼叫"
 help = "呼叫函式、閉包或可呼叫值"
+
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "module 命名空間不可呼叫"
+help = "透過 import 綁定存取成員 (`m.f(...)`)，或直接匯入成員 (`{importa} {ex} \"./util\" {fixum} f`)"
 
 [diagnostics.SEM013]
 message = "引數數量錯誤"
@@ -3467,7 +3471,7 @@ help = "讓 v1 AIR 子集保持純粹：不可變區域變數、純表達式、A
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "@ radix lane \"{lane}\" 拒絕沒有大小上限的列表：反向 AD 會展開直到上限的每個槽位"
-help = "給列表一個有限的常數大小，例如 {lista}<int, {magnitudo} 1…8>，或把列表移出該 lane"
+help = "給列表一個有限的常數大小，例如 {lista}<int, {magnitudo} 1 … 8>，或把列表移出該 lane"
 
 [diagnostics.SEM059.issues.assignment_mutation]
 message = "@ radix lane \"{lane}\" 拒絕此函式主體：指派變更不在 v1 AIR 子集內"

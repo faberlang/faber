@@ -36,7 +36,6 @@ main {
     let u8 max ← 255
     let int big ← 9223372036854775807
     let i8 m ← -5
-
     print lo ¶ "x"
     print hi ¶ "04x"
     print max ¶ "x"

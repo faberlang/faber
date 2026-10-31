@@ -923,7 +923,7 @@ help = "viết `{bare}` thay vì `{form}`; dấu hiệu độ rộng tự nó l�
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "phạm vi cần cả hai đầu mút"
-help = "viết cả hai đầu mút, ví dụ 0‥8 hoặc 0…7; dùng ∞ hoặc -∞ khi một phía không giới hạn"
+help = "viết cả hai đầu mút, ví dụ 0 ‥ 8 hoặc 0 … 7; dùng ∞ hoặc -∞ khi một phía không giới hạn"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "kiểu '{type}' không được khai báo trên bề mặt ngôn ngữ đọc này"
@@ -1223,19 +1223,19 @@ help = "dùng một dấu độ rộng trần như u8 hoặc i64"
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "phạm vi cần một từ chính sách lưu; dấu chiều rộng trần không nhận phạm vi"
-help = "viết từ chính sách trước, ví dụ saturating<u32, 0‥8>, trapping<i32, -2‥3> hoặc wrapping<u32, 0‥8>"
+help = "viết từ chính sách trước, ví dụ saturating<u32, 0 ‥ 8>, trapping<i32, -2 ‥ 3> hoặc wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "đầu mút của phạm vi phải là số nguyên literal hoặc ∞"
-help = "viết cả hai đầu mút là số nguyên literal, ví dụ 0‥8; đầu mút có tên hoặc theo size chưa được hỗ trợ"
+help = "viết cả hai đầu mút là số nguyên literal, ví dụ 0 ‥ 8; đầu mút có tên hoặc theo size chưa được hỗ trợ"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "chính sách lưu có phạm vi nhận chiều rộng rồi đến một phạm vi"
-help = "viết policy<W, lo‥hi>, ví dụ saturating<u32, 0‥8>"
+help = "viết policy<W, lo ‥ hi>, ví dụ saturating<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "phạm vi không chứa giá trị nào"
-help = "đầu thấp phải nhỏ hơn đầu cao với lo‥hi, hoặc không lớn hơn với lo…hi"
+help = "đầu thấp phải nhỏ hơn đầu cao với lo ‥ hi, hoặc không lớn hơn với lo … hi"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "một đầu mút của phạm vi nằm ngoài chiều rộng"
@@ -1255,15 +1255,15 @@ help = "dùng chiều rộng thường trong kernel và áp dụng phạm vi ở
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "kernel không dùng được danh sách không có kích thước tối đa ({site}); kernel trải phẳng mọi ô cho đến mức tối đa"
-help = "cho danh sách một kích thước hữu hạn cố định, ví dụ {lista}<int, {magnitudo} 1…8>"
+help = "cho danh sách một kích thước hữu hạn cố định, ví dụ {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "đầu mút của phạm vi độ dài danh sách phải là số nguyên literal không âm hoặc ∞"
-help = "viết cả hai đầu mút là số nguyên literal, ví dụ {lista}<int, {magnitudo} 1‥8>; đầu mút có tên hoặc theo size chưa được hỗ trợ"
+help = "viết cả hai đầu mút là số nguyên literal, ví dụ {lista}<int, {magnitudo} 1 ‥ 8>; đầu mút có tên hoặc theo size chưa được hỗ trợ"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "phạm vi độ dài danh sách không chứa độ dài nào"
-help = "đầu thấp phải nhỏ hơn đầu cao với lo‥hi, hoặc không lớn hơn với lo…hi"
+help = "đầu thấp phải nhỏ hơn đầu cao với lo ‥ hi, hoặc không lớn hơn với lo … hi"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "đầu mút của phạm vi độ dài danh sách không thể âm"
@@ -1271,11 +1271,11 @@ help = "độ dài là một số đếm: bắt đầu phạm vi từ 0 trở l�
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "phạm vi độ dài danh sách không nhận từ chính sách lưu"
-help = "viết phạm vi trên danh sách, ví dụ {lista}<int, {magnitudo} 1…8>; nó luôn bẫy lỗi, còn saturating, trapping và wrapping nhận chiều rộng số"
+help = "viết phạm vi trên danh sách, ví dụ {lista}<int, {magnitudo} 1 … 8>; nó luôn bẫy lỗi, còn saturating, trapping và wrapping nhận chiều rộng số"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "số phần tử của danh sách được viết sau `{magnitudo}`"
-help = "viết `{lista}<int, {magnitudo} 4>` cho tối đa 4 phần tử, hoặc `{lista}<int, {magnitudo} 1…8>` cho một phạm vi; phạm vi trần giới hạn một giá trị, không phải số lượng"
+help = "viết `{lista}<int, {magnitudo} 4>` cho tối đa 4 phần tử, hoặc `{lista}<int, {magnitudo} 1 … 8>` cho một phạm vi; phạm vi trần giới hạn một giá trị, không phải số lượng"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "sức chứa được viết sau `{magnitudo}`"
@@ -2606,8 +2606,8 @@ message = "chỉ mục textus phải là numerus hoặc range"
 help = "lập chỉ mục textus bằng numerus hoặc range số nguyên"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "cửa sổ [lo‥hi] cần một danh sách"
-help = "chỉ lấy cửa sổ [lo‥hi] từ giá trị lista, textus hoặc {lista}<b8>"
+message = "cửa sổ [lo ‥ hi] cần một danh sách"
+help = "chỉ lấy cửa sổ [lo ‥ hi] từ giá trị lista, textus hoặc {lista}<b8>"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "chỉ mục mảng phải là numerus"
@@ -2680,6 +2680,10 @@ help = "gọi một hàm hoặc closure"
 [diagnostics.SEM012.issues.callee_not_callable]
 message = "callee không thể gọi được"
 help = "gọi một hàm, closure hoặc giá trị callable"
+
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "namespace của module không thể gọi được"
+help = "truy cập thành viên qua liên kết import (`m.f(...)`) hoặc import thành viên trực tiếp (`{importa} {ex} \"./util\" {fixum} f`)"
 
 [diagnostics.SEM013]
 message = "sai arity"
@@ -3427,7 +3431,7 @@ help = "giữ tập con AIR v1 thuần: biến cục bộ bất biến, biểu t
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "@ radix lane \"{lane}\" từ chối danh sách không có kích thước tối đa: reverse AD trải phẳng mọi ô cho đến mức tối đa"
-help = "cho danh sách một kích thước hữu hạn cố định, ví dụ {lista}<int, {magnitudo} 1…8>, hoặc chuyển danh sách ra khỏi lane"
+help = "cho danh sách một kích thước hữu hạn cố định, ví dụ {lista}<int, {magnitudo} 1 … 8>, hoặc chuyển danh sách ra khỏi lane"
 
 [diagnostics.SEM059.issues.assignment_mutation]
 message = "@ radix lane \"{lane}\" từ chối thân hàm này: phép gán là thay đổi nằm ngoài tập con AIR v1"

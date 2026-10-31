@@ -218,7 +218,7 @@ instans = "instant"
 objectum = "object"
 quidlibet = "any"
 lista = "list"
-# Shipped bounded forms: lista<T, magnitudo N>, lista<T, magnitudo lo‥hi>, textus<magnitudo N>, ascii<magnitudo N>.
+# Shipped bounded forms: lista<T, magnitudo N>, lista<T, magnitudo lo ‥ hi>, textus<magnitudo N>, ascii<magnitudo N>.
 tabula = "map"
 # ledger: insertion-ordered map; la tabulae sits beside tabula on purpose.
 tabulae = "ledger"
@@ -1382,7 +1382,7 @@ help = "write `{bare}`, not `{form}`; a width marker is its own type"
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "a range needs both ends"
-help = "write both ends, such as 0‥8 or 0…7, with ∞ or -∞ for no bound on a side"
+help = "write both ends with spaces: `0 ‥ 8` or `0 … 7`; ∞ or -∞ for an open end"
 
 [diagnostics.PARSE040.issues.iuncta_arity_exceeded]
 message = "iuncta arity {count} exceeds maximum of 16; use a class instead"
@@ -1810,7 +1810,7 @@ help = "use _ for a monomorphic hole or a concrete union type"
 
 [diagnostics.SEM008.issues.lista_arity]
 message = "{lista} requires one type parameter"
-help = "use {lista}<T>, {lista}<T, {magnitudo} N> or {lista}<T, {magnitudo} lo‥hi>"
+help = "use {lista}<T>, {lista}<T, {magnitudo} N> or {lista}<T, {magnitudo} lo ‥ hi>"
 
 [diagnostics.SEM008.issues.tabula_arity]
 message = "map requires two type parameters"
@@ -1838,15 +1838,15 @@ help = "use a bare width marker such as `u8`, `i64` or `f32`"
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "a range needs a store policy word; a bare width marker takes no range"
-help = "write the policy word first, such as saturating<u32, 0‥8>, trapping<i32, -2‥3> or wrapping<u32, 0‥8>"
+help = "write the policy word first, such as saturating<u32, 0 ‥ 8>, trapping<i32, -2 ‥ 3> or wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "a range end must be an integer literal or ∞"
-help = "use integer values or infinity markers (`-∞` only at the low end), such as `0‥8` or `0‥∞`; names and size expressions are not constant bounds"
+help = "use integer values or infinity markers (`-∞` only at the low end), such as `0 ‥ 8` or `0 ‥ ∞`; names and size expressions are not constant bounds"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "a ranged store policy takes the width and then one range"
-help = "write policy<W, lo‥hi>, such as saturating<u32, 0‥8>"
+help = "write policy<W, lo ‥ hi>, such as saturating<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "the range holds no value"
@@ -1870,11 +1870,11 @@ help = "use the plain width in the kernel and apply the range on the host"
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "a kernel cannot use a list with no upper size ({site}); it unrolls every slot up to the maximum"
-help = "give the list a finite constant size, such as {lista}<int, {magnitudo} 1…8>"
+help = "give the list a finite constant size, such as {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "a list length range end must be a non-negative integer literal or ∞"
-help = "use integer values or infinity markers (`-∞` only at the low end), such as `{lista}<int, {magnitudo} 1‥∞>`; names and size expressions are not constant bounds"
+help = "use integer values or infinity markers (`-∞` only at the low end), such as `{lista}<int, {magnitudo} 1 ‥ ∞>`; names and size expressions are not constant bounds"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "the list length range holds no length"
@@ -1886,11 +1886,11 @@ help = "use non-negative values for both ends, since a list length cannot be neg
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "a list length range takes no store policy word"
-help = "write the range on the list, such as {lista}<int, {magnitudo} 1…8>; it always traps, and saturating, trapping and wrapping take a number width"
+help = "write the range on the list, such as {lista}<int, {magnitudo} 1 … 8>; it always traps, and saturating, trapping and wrapping take a number width"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "a list count is written after `{magnitudo}`"
-help = "write `{lista}<int, {magnitudo} 4>` for at most 4 elements, or `{lista}<int, {magnitudo} 1…8>` for a range; a bare range bounds a value, not a count"
+help = "write `{lista}<int, {magnitudo} 4>` for at most 4 elements, or `{lista}<int, {magnitudo} 1 … 8>` for a range; a bare range bounds a value, not a count"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "a capacity is written after `{magnitudo}`"
@@ -2846,7 +2846,7 @@ help = "Use the same numeric type for the value and both range bounds; convert t
 
 [diagnostics.SEM010.issues.intra_requires_intervallum_range]
 message = "intra requires a range"
-help = "Use `∈` or `∉` with a range on the right, such as `value ∈ 0‥10`"
+help = "Use `∈` or `∉` with a range on the right, such as `value ∈ 0 ‥ 10`"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes are incompatible"
@@ -2858,7 +2858,7 @@ help = "Use `↦` for a runtime conversion; `∷` only asserts a type the expres
 
 [diagnostics.SEM010.issues.itera_ab_source_requires_range]
 message = "{itera} ab source must be a range expression"
-help = "Use {itera} {ab} start‥end for a range; use {itera} {ex} source to iterate a collection"
+help = "Use {itera} {ab} start ‥ end for a range; use {itera} {ex} source to iterate a collection"
 
 [diagnostics.SEM010.issues.itera_apud_arity_mismatch]
 message = "{apud} coordinate count must equal the iterable rank"
@@ -3234,7 +3234,7 @@ help = "Use a numeric step, such as `step 2`."
 
 [diagnostics.SEM011.issues.range_step_not_positive]
 message = "range step must be positive"
-help = "write a positive step; the range bounds pick the direction (10‥0 step 2 counts down)"
+help = "write a positive step; the range bounds pick the direction (10 ‥ 0 step 2 counts down)"
 
 [diagnostics.SEM011.issues.intervallum_bound_required]
 message = "range bound type must be int or instant"
@@ -3729,8 +3729,8 @@ message = "{lista}<b8> index must be int or range"
 help = "index a {lista}<b8> with int or an integer range"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "a window [lo‥hi] needs a list"
-help = "take a window [lo‥hi] only of a {lista}, {textus}, {ascii}, or {lista}<b8> value"
+message = "a window [lo ‥ hi] needs a list"
+help = "take a window [lo ‥ hi] only of a {lista}, {textus}, {ascii}, or {lista}<b8> value"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "array index must be int"
@@ -3872,6 +3872,10 @@ help = "call a function or closure"
 message = "callee is not callable"
 help = "call a function, closure, or callable value"
 
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "module namespace is not callable"
+help = "reach members through the import binding (`m.f(...)`) or import the member directly (`{importa} {ex} \"./util\" {fixum} f`)"
+
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' (a callable on the left) was retired"
 help = "call the function as `function(value)`; for output use `{nota} value` or send to a sink with `sink ⇜ value`"
@@ -3986,7 +3990,7 @@ help = "remove the recovery arm from this range clamp"
 
 [diagnostics.SEM016.issues.intervallum_target_not_range]
 message = "range conversio target must be a range value"
-help = "Use a range expression as the target, such as `x ↦ 0‥10`"
+help = "Use a range expression as the target, such as `x ↦ 0 ‥ 10`"
 
 [diagnostics.SEM016.issues.intervallum_clamp_bound_mismatch]
 message = "range clamp requires matching bound types"
@@ -4058,7 +4062,7 @@ help = "Write the byte order with the conversion, such as `{lista}<b8> ↦ {list
 
 [diagnostics.SEM016.issues.octeti_to_numerus_unspecified]
 message = "conversion from {lista}<b8> to int is unspecified (byte width and endianness); use `chorda` or explicit byte verbs instead"
-help = "Select a fixed-width target and an exact byte window, for example `bytes[0‥4] ↦ u32 {via} Le`"
+help = "Select a fixed-width target and an exact byte window, for example `bytes[0 ‥ 4] ↦ u32 {via} Le`"
 
 [diagnostics.SEM016.issues.octeti_endian_width_mismatch]
 message = "{lista}<b8> endian conversion requires a window whose length matches the target width (2, 4, or 8 bytes)"
@@ -4078,7 +4082,7 @@ help = "ensure the value is nonnegative, then choose an unsigned width that fits
 
 [diagnostics.SEM016.issues.octeti_to_fractus_unspecified]
 message = "conversion from {lista}<b8> to float is unspecified (IEEE width and endianness); use `chorda` or explicit byte verbs instead"
-help = "read an exact-width byte window with an explicit order, e.g. `raw[0‥4] ↦ f32 via Le`"
+help = "read an exact-width byte window with an explicit order, e.g. `raw[0 ‥ 4] ↦ f32 via Le`"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_unspecified]
 message = "conversion from {lista}<b8> to a tensor needs the byte order of each element; write `via Le` or `via Be`"
@@ -5006,7 +5010,7 @@ help = "narrow an operand to a smaller integer type so the range rule proves the
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "@ radix lane \"{lane}\" rejects a list with no upper size: reverse AD unrolls every slot up to the maximum"
-help = "give the list a finite constant size, such as {lista}<int, {magnitudo} 1…8>, or move the list out of the lane"
+help = "give the list a finite constant size, such as {lista}<int, {magnitudo} 1 … 8>, or move the list out of the lane"
 
 [diagnostics.SEM059.issues.air_unbounded_integer]
 message = "@ radix lane \"{lane}\" rejects the unbounded integer `inf`: AIR has no representation for a heap integer"
@@ -5578,11 +5582,11 @@ help = "bind the iteration coordinate with `{apud}` on a `{filum}` loop: `{itera
 
 [diagnostics.WARN033]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"
+help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"
+help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
 [diagnostics.WARN034]
 message = "this string escapes `\\\"`; write it with «…», which needs no escapes"

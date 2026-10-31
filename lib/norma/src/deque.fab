@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # deque.fab — double-ended queue (deque)
 #
 # Etymology: deque — thread / strand, drawn from either end; Latin locale spelling `fila`.
@@ -75,7 +74,9 @@ class Deque<T> {
             # become accessible from the tail end.
             while not self.head.is_empty() {
                 let T ∪ none moved ← self.head.remove_last()
-                if moved not is none then self.tail.append(moved)
+                if moved not is none {
+                    self.tail.append(moved)
+                }
             }
             return self.tail.remove_last()
         }
@@ -89,7 +90,9 @@ class Deque<T> {
             # become accessible from the head end.
             while not self.tail.is_empty() {
                 let T ∪ none moved ← self.tail.remove_last()
-                if moved not is none then self.head.append(moved)
+                if moved not is none {
+                    self.head.append(moved)
+                }
             }
             return self.head.remove_last()
         }
@@ -141,7 +144,7 @@ class Deque<T> {
 
 @ public
 fn empty<T>() → Deque<T> {
-    return Deque { }
+    return Deque {}
 }
 
 # First element of the source becomes the queue head (`tail = res` with empty `head`).
