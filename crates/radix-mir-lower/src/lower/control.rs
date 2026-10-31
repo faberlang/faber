@@ -6127,17 +6127,35 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
     }
 
+    /// Inclusive edges of a range counter's integer carrier, at the counter's
+    /// own width. A sized signed `numerus` width guards at its own edges so a
+    /// device kernel coordinate (an `i32` carrier) never materializes a
+    /// constant its width cannot represent; the unbounded integer, plain
+    /// `numerus`, and every width whose range does not fit the `i64`
+    /// constant carrier widen to the `i64` edges.
+    fn range_carrier_edges(&self, ty: MirType) -> (i64, i64) {
+        let (_, carrier) = self.types.peel_access_marker(ty.semantic_id());
+        match self.types.get(carrier) {
+            Type::SizedNumeric(Primitive::Numerus, width) => width
+                .integer_range()
+                .and_then(|(min, max)| Some((i64::try_from(min).ok()?, i64::try_from(max).ok()?)))
+                .unwrap_or((i64::MIN, i64::MAX)),
+            _ => (i64::MIN, i64::MAX),
+        }
+    }
+
     /// Advance a range counter by its stride without ever leaving the
-    /// counter's own `i64` carrier.
+    /// counter's own integer carrier.
     ///
     /// The admission test already accepted the current value, so at the
     /// increment the counter sits inside the bound. Adding the stride can
-    /// still leave the carrier at an edge bound (`i64::MAX … i64::MAX`
-    /// inclusive steps past its endpoint) and every native backend traps that
+    /// still leave the carrier at an edge bound (past-the-end inclusive
+    /// steps at the carrier's top edge) and every native backend traps that
     /// add even though the walk is about to exit. Split the advance by stride
-    /// sign and test the carrier headroom first — `i64::MAX - step` with a
-    /// positive stride and `i64::MIN - step` with a negative one never
-    /// overflow — so the add runs only in range. A candidate past the carrier
+    /// sign and test the carrier headroom first — `max - step` with a
+    /// positive stride and `min - step` with a negative one never
+    /// overflow, at the counter's own width — so the add runs only in range.
+    /// A candidate past the carrier
     /// edge is also past the bound (the bound lives in the same carrier), so
     /// the walk leaves through `exit` without storing an out-of-carrier
     /// counter; the math stays unbounded and only in-carrier stores are
@@ -6158,6 +6176,7 @@ impl FunctionBuilder<'_> {
         let ascending_id = self.fresh_block(span);
         let descending_id = self.fresh_block(span);
         let advance_id = self.fresh_block(span);
+        let (carrier_min, carrier_max) = self.range_carrier_edges(index_ty);
 
         let step_is_positive = self.binary_temp(
             MirBinOp::Gt,
@@ -6179,7 +6198,7 @@ impl FunctionBuilder<'_> {
         let headroom = self.assign_temp(
             MirValueKind::Binary {
                 op: MirBinOp::Sub,
-                lhs: MirOperand::Constant(MirConstant::Int(i64::MAX)),
+                lhs: MirOperand::Constant(MirConstant::Int(carrier_max)),
                 rhs: MirOperand::Place(MirPlace::local(step)),
             },
             index_ty,
@@ -6201,7 +6220,7 @@ impl FunctionBuilder<'_> {
         let floor = self.assign_temp(
             MirValueKind::Binary {
                 op: MirBinOp::Sub,
-                lhs: MirOperand::Constant(MirConstant::Int(i64::MIN)),
+                lhs: MirOperand::Constant(MirConstant::Int(carrier_min)),
                 rhs: MirOperand::Place(MirPlace::local(step)),
             },
             index_ty,

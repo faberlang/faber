@@ -27,13 +27,16 @@ fn int_literal(magnitude: u64, ty: TypeId, id: HirId) -> HirExpression {
 
 /// Lower `for range <start>…<end> [step <step>] let i { }` (one empty-body
 /// axis, mode `Ab`) in a fresh builder and return the builder with the walk
-/// lowered from one open entry block.
+/// lowered from one open entry block. `binder_ty` types the binder the way
+/// an inferred kernel coordinate is typed; `None` leaves the body empty and
+/// the walk on the default carrier.
 fn lower_range_walk(
     types: &TypeTable,
     start: u64,
     end: u64,
     step: Option<u64>,
     kind: HirRangeKind,
+    binder_ty: Option<TypeId>,
 ) -> FunctionBuilder<'_> {
     let numerus = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
@@ -41,6 +44,25 @@ fn lower_range_walk(
     let mut builder = FunctionBuilder::new(types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
+
+    // The walk's carrier is the binder's inferred coordinate type when the
+    // body reads the binder (`coordinate_type`), so a typed body path pins
+    // the carrier the way a kernel coordinate read does.
+    let body = binder_ty
+        .map(|carrier| {
+            let binder_read = HirStatement {
+                id: HirId(9),
+                kind: HirStatementKind::Expr(HirExpression {
+                    id: HirId(8),
+                    kind: HirExpressionKind::Path(BINDER),
+                    ty: Some(carrier),
+                    span: Span::default(),
+                }),
+                span: Span::default(),
+            };
+            HirBlock::simple(vec![binder_read], None, Span::default())
+        })
+        .unwrap_or_else(|| HirBlock::simple(Vec::new(), None, Span::default()));
 
     let iter = HirExpression {
         id: HirId(3),
@@ -50,7 +72,7 @@ fn lower_range_walk(
             step: step.map(|stride| Box::new(int_literal(stride, numerus, HirId(5)))),
             kind,
         },
-        ty: Some(numerus),
+        ty: Some(binder_ty.unwrap_or(numerus)),
         span: Span::default(),
     };
     let expression = HirExpression {
@@ -62,7 +84,7 @@ fn lower_range_walk(
             binding: BINDER,
             binding_name: ITEM,
             iter: Box::new(iter),
-            body: HirBlock::simple(Vec::new(), None, Span::default()),
+            body,
             mutable: false,
         },
         ty: Some(vacuum),
@@ -301,11 +323,41 @@ fn range_increment_stops_before_out_of_bound() {
         9_223_372_036_854_775_807,
         None,
         HirRangeKind::Inclusive,
+        None,
     );
     assert_guarded_walk(&edge);
 
     // A written stride overshooting the endpoint needs the same guard, for
     // inclusive and exclusive bounds alike.
-    let stride = lower_range_walk(&types, 0, 9_223_372_036_854_775_807, Some(4), HirRangeKind::Exclusive);
+    let stride = lower_range_walk(&types, 0, 9_223_372_036_854_775_807, Some(4), HirRangeKind::Exclusive, None);
     assert_guarded_walk(&stride);
+}
+
+/// An `i32`-carried walk guards at its own carrier edges. A device kernel
+/// coordinate counter walks an `i32` carrier, where an `i64`-edge headroom
+/// constant is not representable: a backend that truncates it flips the
+/// guard's sign, and the walk rejects every advance.
+#[test]
+fn range_increment_guards_at_the_counter_s_own_carrier_width() {
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let walk = lower_range_walk(&types, 0, 3, None, HirRangeKind::Exclusive, Some(i32_ty));
+    let (advance, counter, stride) = advance_block(&walk);
+    assert_ne!(counter, stride, "the counter and stride are distinct locals");
+    let guards = guards_of(&walk, advance, counter, stride);
+    assert_eq!(guards.len(), 2, "the add is guarded once per stride sign");
+    assert!(
+        guards.iter().any(|guard| guard.edge == i64::from(i32::MAX)),
+        "the ascending guard reduces the i32 carrier edge: {guards:?}"
+    );
+    assert!(
+        guards.iter().any(|guard| guard.edge == i64::from(i32::MIN)),
+        "the descending guard reduces the i32 carrier edge: {guards:?}"
+    );
+    for guard in &guards {
+        assert!(
+            !reaches(&walk, guard.exit, advance),
+            "a guard exit leaves the walk without reaching the add again"
+        );
+    }
 }
