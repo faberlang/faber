@@ -82,6 +82,8 @@ pub mod modules;
 pub mod nucleum;
 pub mod paths;
 pub mod praefixum_imports;
+#[cfg(feature = "hir-python")]
+pub mod python;
 pub mod qualify;
 pub mod route_table;
 #[cfg(feature = "hir-rust")]
@@ -93,6 +95,9 @@ pub mod wasm;
 
 #[cfg(test)]
 pub(crate) mod test_support;
+#[cfg(all(test, feature = "hir-python"))]
+#[path = "python_debug_probe_test.rs"]
+mod python_debug_probe;
 
 pub(crate) const MANIFEST_FILE: &str = "faber.toml";
 
