@@ -561,6 +561,12 @@ pub(crate) fn check_target_refusals(
     locale_pack: Option<&radix::module::locale::LocalePack>,
 ) {
     use radix::module::codegen::{OutputMode, Target};
+    // A target this build lacks is refused before any routing, from the same
+    // single decision point `faber build` refuses it at (target_gate), so the
+    // feature-gated routes below only ever spell the feature-on path.
+    if !package::target_gate::target_compiled_in(target) {
+        package::target_gate::exit_target_not_in_this_build(target);
+    }
     // `faber build` refuses evm before any routing: it is a single-file emit
     // target, and check refuses for the same reason with the same words.
     if target == Target::MirEvm {
@@ -575,10 +581,6 @@ pub(crate) fn check_target_refusals(
         // package planner has no MirMetal artifact plan); everything else the
         // plan-driven package compiler owns, including the package-MIR `clif`
         // object emitter.
-        #[cfg(not(feature = "mir-metal"))]
-        if target == Target::MirMetal {
-            package::target_gate::exit_target_not_in_this_build(Target::MirMetal);
-        }
         #[cfg(feature = "mir-metal")]
         if target == Target::MirMetal {
             let (config, _) = match package::config_with_locale(
@@ -606,18 +608,8 @@ pub(crate) fn check_target_refusals(
         // stage `faber build -t scena` / `-t fmir` / `-t fmir-text` runs
         // before writing an image), not the plan-driven package compiler,
         // which has no artifact plan for them.
-        #[cfg(not(feature = "runner"))]
-        if matches!(
-            target,
-            Target::MirScena | Target::MirFmir | Target::MirFmirBinary
-        ) {
-            package::target_gate::exit_target_not_in_this_build(target);
-        }
         #[cfg(feature = "runner")]
-        if matches!(
-            target,
-            Target::MirScena | Target::MirFmir | Target::MirFmirBinary
-        ) {
+        if let Some((message, scena_route)) = mir_artifact_check_family(target) {
             let config = match package::config_with_locale(
                 target,
                 input_path,
@@ -629,12 +621,7 @@ pub(crate) fn check_target_refusals(
                     package::fail_with_diagnostic(&package::attach_path_diagnostic_context(diag))
                 }
             };
-            let message = match target {
-                Target::MirScena => "scena package check failed",
-                Target::MirFmir => "fmir-text package check failed",
-                _ => "fmir package check failed",
-            };
-            let route = if target == Target::MirScena {
+            let route = if scena_route {
                 radix::program::mir::check_package_scena_route(
                     &config,
                     input_path,
@@ -721,6 +708,22 @@ pub(crate) fn check_target_refusals(
         .any(radix::module::diagnostics::Diagnostic::is_error)
     {
         package::fail_compilation(&result.diagnostics);
+    }
+}
+
+/// The package-MIR artifact-check family a target takes: the failure message
+/// of its prepare route and whether that route is the scena one (the two
+/// fmir spellings share the fmir route). `None` for every other target.
+#[cfg(feature = "runner")]
+fn mir_artifact_check_family(
+    target: radix::module::codegen::Target,
+) -> Option<(&'static str, bool)> {
+    use radix::module::codegen::Target;
+    match target {
+        Target::MirScena => Some(("scena package check failed", true)),
+        Target::MirFmir => Some(("fmir-text package check failed", false)),
+        Target::MirFmirBinary => Some(("fmir package check failed", false)),
+        _ => None,
     }
 }
 
