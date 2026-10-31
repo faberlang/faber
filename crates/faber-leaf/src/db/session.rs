@@ -208,6 +208,7 @@ fn run_query(
     commands: &Receiver<SessionCommand>,
     state: &SessionState,
 ) -> QueryAction {
+    let published_columns = columns;
     let mut rows =
         match user_sql::with_user_scope(|| statement.query(params_from_iter(values.iter()))) {
             Ok(rows) => rows,
@@ -220,7 +221,7 @@ fn run_query(
                 return QueryAction::Idle;
             }
         };
-    reply(Ok(query_metadata_reply(columns)));
+    reply(Ok(query_metadata_reply(&published_columns)));
     let mut ordinal = 0_i64;
     loop {
         let Some(Incoming { route, args, reply }) = next_request(commands, state) else {
@@ -234,7 +235,7 @@ fn run_query(
                     reply(Err(error));
                     continue;
                 }
-                match next_query_row(&mut rows, &mut ordinal, path) {
+                match next_query_row(&mut rows, &mut ordinal, &published_columns, path) {
                     Ok(Some(row)) => reply(Ok(next_reply(false, row))),
                     Ok(None) => {
                         drop(rows);
@@ -275,6 +276,7 @@ fn run_query(
 fn next_query_row(
     rows: &mut Rows<'_>,
     ordinal: &mut i64,
+    published_columns: &[String],
     path: &str,
 ) -> Result<Option<Reply>, LeafError> {
     let Some(row) = user_sql::next(rows)
@@ -282,6 +284,27 @@ fn next_query_row(
     else {
         return Ok(None);
     };
+    let observed_columns = row
+        .as_ref()
+        .column_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if observed_columns != published_columns {
+        let mut fault = DbFault::admission(
+            ROUTE_NEXT,
+            Some(*ordinal),
+            None,
+            &format!(
+                "{} columns matching published metadata",
+                published_columns.len()
+            ),
+            &format!("{} columns: {observed_columns:?}", observed_columns.len()),
+            format!("query row shape changed after metadata was published for {path}"),
+        );
+        fault.source = Some(path.to_owned());
+        return Err(fault_error(fault));
+    }
     let reply = row_reply(row, *ordinal, path)?;
     *ordinal += 1;
     Ok(Some(reply))
@@ -350,16 +373,16 @@ fn column_metadata(statement: &Statement<'_>, path: &str) -> Result<Vec<String>,
     Ok(names)
 }
 
-fn query_metadata_reply(columns: Vec<String>) -> Reply {
+fn query_metadata_reply(columns: &[String]) -> Reply {
     Reply::Map(vec![(
         "columns".to_owned(),
         Reply::List(
             columns
-                .into_iter()
+                .iter()
                 .enumerate()
                 .map(|(index, name)| {
                     Reply::Map(vec![
-                        ("name".to_owned(), Reply::Str(name)),
+                        ("name".to_owned(), Reply::Str(name.clone())),
                         (
                             "ordinal".to_owned(),
                             Reply::Int(i64::try_from(index).unwrap_or(i64::MAX)),
