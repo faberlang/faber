@@ -17,7 +17,10 @@ use radix_hir::{DefId, HirItemKind, HirModule, HirStatementKind};
 
 use super::typecheck::{TypeChecker, typecheck};
 use crate::SemanticErrorKind;
-use crate::file_interface::{FileExport, FileExportKind, FileInterface, InterfaceStructExport};
+use crate::file_interface::{
+    FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceParam,
+    InterfaceStructExport, InterfaceTypeSnapshot,
+};
 use crate::passes::visibility_annotation::VisibilityTier;
 use crate::test_support::args_have_no_legacy_message;
 use crate::test_support::test_span;
@@ -1263,6 +1266,130 @@ fn wrong_call_arity_uses_structured_issue_arg() {
 #[test]
 fn non_callable_callee_uses_structured_issue_arg() {
     test_support::assert_rejects_with_issue("incipit { nota 1() }", "callee_not_callable");
+}
+
+/// A file interface exporting one `duplico: int -> int` function, plus the
+/// visibility tiers the importing side's namespace surface validates against.
+fn duplico_import_contract() -> (
+    BTreeMap<String, BTreeMap<String, VisibilityTier>>,
+    BTreeMap<String, FileInterface>,
+) {
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "duplico".to_owned(),
+        kind: FileExportKind::Function(InterfaceCallable {
+            type_params: Vec::new(),
+            tensor_edge_policy_requirements: Vec::new(),
+            params: vec![InterfaceParam {
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                mode: crate::SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+                axis: false,
+            }],
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            device: None,
+        }),
+    });
+    let tiers = BTreeMap::from([("duplico".to_owned(), VisibilityTier::Publica)]);
+    (
+        BTreeMap::from([("util".to_owned(), tiers)]),
+        BTreeMap::from([("util".to_owned(), interface)]),
+    )
+}
+
+#[test]
+fn named_import_module_binding_called_bare_is_refused() {
+    // A named import binds the module (the namespace), never a member, so a
+    // bare call of the binding is a namespace call. It used to slip through
+    // the ignotum call hatch and lower to a package-provider fetch every
+    // backend refuses (runner PKG001, Rust missing symbol, Go redeclaration);
+    // check must refuse it first so check and run agree.
+    let (exports, interfaces) = duplico_import_contract();
+    let result = test_support::analyze_source_with_import_contract(
+        r#"importa ex "./util" duplico
+
+incipit {
+    duplico(21)
+}
+"#,
+        exports.clone(),
+        interfaces.clone(),
+    );
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.kind == SemanticErrorKind::NonCallable
+                && diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "namespace_not_callable")
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "expected namespace_not_callable for a bare call of the import binding, got {:?}",
+                result.diagnostics
+            )
+        });
+    assert!(
+        args_have_no_legacy_message(&diagnostic.args),
+        "namespace_not_callable must remain a structured diagnostic: {diagnostic:?}"
+    );
+}
+
+#[test]
+fn aliased_module_binding_called_bare_is_refused_too() {
+    // The refusal keys on the callee being a module binding, not on the
+    // binding's spelling: `util as u` called bare is the same namespace call.
+    let (exports, interfaces) = duplico_import_contract();
+    let result = test_support::analyze_source_with_import_contract(
+        r#"importa ex "./util" util ut u
+
+incipit {
+    u(21)
+}
+"#,
+        exports,
+        interfaces,
+    );
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == SemanticErrorKind::NonCallable
+                && diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "namespace_not_callable")
+        }),
+        "expected namespace_not_callable for `u(21)`, got {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn member_call_through_import_binding_still_checks() {
+    // The legal spellings stay green: members are reached through the binding
+    // (`u.duplico(21)`), or imported selectively (`const duplico`).
+    let (exports, interfaces) = duplico_import_contract();
+    let result = test_support::analyze_source_with_import_contract(
+        r#"importa ex "./util" util ut u
+
+incipit {
+    u.duplico(21)
+}
+"#,
+        exports,
+        interfaces,
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(
+        errors.is_empty(),
+        "member call through the import binding must check green, got {:?}",
+        result.diagnostics
+    );
 }
 
 #[test]

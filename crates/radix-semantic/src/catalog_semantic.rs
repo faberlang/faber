@@ -427,6 +427,9 @@ fn semantic_wrong_arity_help(args: &[DiagnosticArg]) -> Option<String> {
 fn semantic_not_callable_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "callee_not_callable" => Some("call a function, closure, or callable value".to_owned()),
+        "namespace_not_callable" => {
+            Some("reach members through the import binding (`m.f(...)`) or import the member directly (`import from \"./lib\" const f`)".to_owned())
+        }
         _ => None,
     }
 }

@@ -2720,6 +2720,10 @@ help = "呼叫函式或閉包"
 message = "被呼叫項不可呼叫"
 help = "呼叫函式、閉包或可呼叫值"
 
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "module 命名空間不可呼叫"
+help = "透過 import 綁定存取成員 (`m.f(...)`)，或直接匯入成員 (`{importa} {ex} \"./util\" {fixum} f`)"
+
 [diagnostics.SEM013]
 message = "引數數量錯誤"
 help = "調整引數數量"

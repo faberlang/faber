@@ -63,8 +63,9 @@ main {
 
 /// The namespace-import spelling of a name that is a *module* inside the
 /// package, not an exported function: `scale_layer` is bound leniently as an
-/// untyped namespace, so no import-surface diagnostic is produced and the first
-/// named failure lands at the call site in typecheck.
+/// untyped namespace, so no import-surface diagnostic is produced and the
+/// first named failure is the call-site refusal that the namespace binding is
+/// not callable.
 const LEAF_SOURCE: &str = r#"+++
 locale = "en"
 +++
@@ -139,16 +140,16 @@ fn air_import_boundary_module_qualified_call_declines_method_call() {
 }
 
 #[test]
-fn air_import_boundary_leaf_binding_types_ignotum() {
+fn air_import_boundary_leaf_binding_declines_at_the_call_site() {
     let dir = crate::test_support::test_temp_dir("gt02-leaf-binding");
     let pairs = diagnostic_pairs_for(&dir, LEAF_SOURCE);
     assert!(
         pairs
             .iter()
-            .any(|(code, issue)| code.as_deref() == Some("SEM011")
-                && issue.as_deref() == Some("numeric_operands_required")),
-        "a namespace-imported name that is not an exported function must reach \
-         typecheck and decline as SEM011.numeric_operands_required: {pairs:?}"
+            .any(|(code, issue)| code.as_deref() == Some("SEM012")
+                && issue.as_deref() == Some("namespace_not_callable")),
+        "a namespace-imported name that is not an exported function must decline \
+         at the call site as SEM012.namespace_not_callable: {pairs:?}"
     );
     assert!(
         !pairs

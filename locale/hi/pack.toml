@@ -2692,6 +2692,10 @@ help = "function या closure को call करें"
 message = "callee callable नहीं है"
 help = "function, closure या callable value को call करें"
 
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "module namespace callable नहीं है"
+help = "import binding के ज़रिए members तक पहुँचें (`m.f(...)`) या member को directly import करें (`{importa} {ex} \"./util\" {fixum} f`)"
+
 [diagnostics.SEM013]
 message = "गलत arity"
 help = "arguments की संख्या समायोजित करें"

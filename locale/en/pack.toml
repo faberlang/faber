@@ -3871,6 +3871,10 @@ help = "call a function or closure"
 message = "callee is not callable"
 help = "call a function, closure, or callable value"
 
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "module namespace is not callable"
+help = "reach members through the import binding (`m.f(...)`) or import the member directly (`{importa} {ex} \"./util\" {fixum} f`)"
+
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' (a callable on the left) was retired"
 help = "call the function as `function(value)`; for output use `{nota} value` or send to a sink with `sink ⇜ value`"
