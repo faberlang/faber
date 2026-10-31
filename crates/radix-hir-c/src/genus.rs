@@ -597,7 +597,10 @@ impl Emitter<'_> {
     pub(crate) fn ignorable_annotation(&self, annotation: &radix_hir::HirAnnotation) -> bool {
         matches!(
             self.names.resolve_symbol(annotation.family),
-            "private" | "internal" | "privata" | "interna"
+            // Visibility travels through the resolver and the package export
+            // facts, not through generated C: a `public` item and a `private`
+            // one emit the same text.
+            "private" | "internal" | "public" | "privata" | "interna" | "publica"
         )
     }
 
