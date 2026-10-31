@@ -22,7 +22,8 @@ use crate::value::{Arg, Reply};
 use fault::fault_error;
 use registry::{
     SessionCommand, cancel as cancel_session, defer as defer_reply, detach_session, insert_session,
-    is_closed_handle, join_removed_session, reset_handles as reset_registry, session_sender,
+    is_closed_handle, join_removed_session, reset_handles as reset_registry,
+    session_owned_by_current_thread, session_sender,
 };
 use rusqlite::Connection;
 use std::sync::mpsc::sync_channel;
@@ -98,6 +99,15 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
             Ok(handle) => handle,
             Err(error) => return Some(Err(error)),
         };
+        if session_owned_by_current_thread(handle) {
+            // A synchronous request from the session's own owner thread can
+            // never be answered: the owner is executing this caller. Refuse
+            // instead of deadlocking on a reply the caller must deliver.
+            return Some(Err(fault_error(DbFault::busy(
+                route,
+                "a session owner cannot serve its own request synchronously",
+            ))));
+        }
         let result = if route == ROUTE_CLOSE && is_closed_handle(handle) {
             Ok(Reply::Unit)
         } else {
@@ -148,8 +158,13 @@ pub fn start(route: &str, args: Vec<Arg>, reply: ReplyCallback) -> Result<(), Le
         Err(error) => return defer_reply(reply, Err(error)),
     };
     let reply = if route == ROUTE_CLOSE {
-        Box::new(move |result| {
-            detach_session(handle);
+        Box::new(move |result: Result<Reply, LeafError>| {
+            // Only an accepted close detaches the registry entry: a rejected
+            // close (a full command queue, for example) leaves the session
+            // usable instead of stranding a live owner without its handle.
+            if result.is_ok() {
+                detach_session(handle);
+            }
             reply(result);
         }) as ReplyCallback
     } else {

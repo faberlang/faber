@@ -5,7 +5,7 @@ mod prepared;
 mod user_sql;
 
 use super::fault::{DbFault, fault_error};
-use super::registry::SessionCommand;
+use super::registry::{SessionCommand, SessionState};
 use super::{
     ROUTE_BEGIN, ROUTE_CLOSE, ROUTE_EXECUTE, ROUTE_NEXT, ROUTE_PREPARE, ROUTE_PREPARED_EXECUTE,
     ROUTE_PREPARED_RETURNING_ID, ROUTE_QUERY, Reply, ReplyCallback,
@@ -15,6 +15,7 @@ use crate::value::Arg;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, Rows, Statement, params_from_iter};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 pub(super) enum QueryAction {
@@ -23,30 +24,66 @@ pub(super) enum QueryAction {
     Exit(Option<ReplyCallback>),
 }
 
+/// The next request a session loop should execute.
+pub(super) struct Incoming {
+    pub(super) route: String,
+    pub(super) args: Vec<Arg>,
+    pub(super) reply: ReplyCallback,
+}
+
+/// Wait for the next request a session loop should execute, refusing to run
+/// anything after cancellation.
+///
+/// `sqlite3_interrupt` aborts only statements that already started, so a
+/// session cancelled while its owner is busy must observe the flag before
+/// every statement: a queued commit is answered with a cancellation error
+/// instead of running.
+pub(super) fn next_request(
+    commands: &Receiver<SessionCommand>,
+    state: &SessionState,
+) -> Option<Incoming> {
+    loop {
+        match commands.recv().ok()? {
+            SessionCommand::Shutdown => return None,
+            SessionCommand::Request { route, args, reply } => {
+                if state.is_cancelled() {
+                    reply(Err(LeafError::cancelled("db")));
+                    continue;
+                }
+                return Some(Incoming { route, args, reply });
+            }
+        }
+    }
+}
+
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn run_session(
+    handle: i64,
+    state: Arc<SessionState>,
     connection: Connection,
     path: String,
     commands: Receiver<SessionCommand>,
 ) {
+    state.set_owner(std::thread::current().id());
     let mut connection = connection;
     user_sql::install(&connection);
     let mut ledger = prepared::TokenLedger::default();
+    let mut closed_by_request = false;
     loop {
-        let Some(action) = prepared::idle_loop(&mut connection, &path, &commands, &mut ledger)
+        let Some(action) =
+            prepared::idle_loop(&mut connection, &path, &commands, &state, &mut ledger)
         else {
             break;
         };
         match action {
             prepared::IdleAction::Continue => {}
-            prepared::IdleAction::EnterTransaction { token, mode, reply } => {
+            prepared::IdleAction::EnterTransaction(begin) => {
                 if !prepared::transaction_loop(
                     &mut connection,
                     &path,
                     &commands,
-                    token,
-                    mode,
-                    reply,
+                    &state,
+                    begin,
                     &mut ledger,
                 ) {
                     break;
@@ -55,12 +92,22 @@ pub(crate) fn run_session(
             prepared::IdleAction::Exit(callback) => {
                 drop(connection);
                 if let Some(callback) = callback {
+                    closed_by_request = true;
                     callback(Ok(Reply::Unit));
                 }
                 break;
             }
         }
     }
+    if !closed_by_request {
+        // The owner ended without a close reply: its registry entry must not
+        // outlive the worker, or the handle answers with a stale session.
+        super::registry::detach_session(handle);
+    }
+    // Requests accepted behind the last processed command still own their
+    // reply callbacks; each is answered exactly once before the receiver
+    // drops them.
+    super::registry::drain_unanswered(&commands, &state);
 }
 
 #[cfg(test)]
@@ -107,6 +154,7 @@ pub(super) fn open_query(
     args: &[Arg],
     reply: ReplyCallback,
     commands: &Receiver<SessionCommand>,
+    state: &SessionState,
 ) -> QueryAction {
     let (sql, params) = match query_arguments(ROUTE_QUERY, args) {
         Ok(values) => values,
@@ -147,7 +195,7 @@ pub(super) fn open_query(
             return QueryAction::Idle;
         }
     };
-    run_query(path, statement, values, columns, reply, commands)
+    run_query(path, statement, values, columns, reply, commands, state)
 }
 
 #[allow(clippy::needless_pass_by_value)]
@@ -158,6 +206,7 @@ fn run_query(
     columns: Vec<String>,
     reply: ReplyCallback,
     commands: &Receiver<SessionCommand>,
+    state: &SessionState,
 ) -> QueryAction {
     let mut rows =
         match user_sql::with_user_scope(|| statement.query(params_from_iter(values.iter()))) {
@@ -174,58 +223,51 @@ fn run_query(
     reply(Ok(query_metadata_reply(columns)));
     let mut ordinal = 0_i64;
     loop {
-        let Ok(command) = commands.recv() else {
+        let Some(Incoming { route, args, reply }) = next_request(commands, state) else {
             drop(rows);
             drop(statement);
             return QueryAction::Exit(None);
         };
-        match command {
-            SessionCommand::Shutdown => {
+        match route.as_str() {
+            ROUTE_NEXT => {
+                if let Err(error) = super::handle_argument(ROUTE_NEXT, &args) {
+                    reply(Err(error));
+                    continue;
+                }
+                match next_query_row(&mut rows, &mut ordinal, path) {
+                    Ok(Some(row)) => reply(Ok(next_reply(false, row))),
+                    Ok(None) => {
+                        drop(rows);
+                        drop(statement);
+                        reply(Ok(next_reply(true, Reply::Nil)));
+                        return QueryAction::Exhausted;
+                    }
+                    Err(error) => {
+                        drop(rows);
+                        drop(statement);
+                        reply(Err(error));
+                        return QueryAction::Idle;
+                    }
+                }
+            }
+            ROUTE_EXECUTE
+            | ROUTE_QUERY
+            | ROUTE_BEGIN
+            | ROUTE_PREPARE
+            | ROUTE_PREPARED_EXECUTE
+            | ROUTE_PREPARED_RETURNING_ID => reply(Err(fault_error(DbFault::busy(
+                route.as_str(),
+                "a query is active on this connection",
+            )))),
+            ROUTE_CLOSE => {
                 drop(rows);
                 drop(statement);
-                return QueryAction::Exit(None);
+                return QueryAction::Exit(Some(reply));
             }
-            SessionCommand::Request { route, args, reply } => match route.as_str() {
-                ROUTE_NEXT => {
-                    if let Err(error) = super::handle_argument(ROUTE_NEXT, &args) {
-                        reply(Err(error));
-                        continue;
-                    }
-                    match next_query_row(&mut rows, &mut ordinal, path) {
-                        Ok(Some(row)) => reply(Ok(next_reply(false, row))),
-                        Ok(None) => {
-                            drop(rows);
-                            drop(statement);
-                            reply(Ok(next_reply(true, Reply::Nil)));
-                            return QueryAction::Exhausted;
-                        }
-                        Err(error) => {
-                            drop(rows);
-                            drop(statement);
-                            reply(Err(error));
-                            return QueryAction::Idle;
-                        }
-                    }
-                }
-                ROUTE_EXECUTE
-                | ROUTE_QUERY
-                | ROUTE_BEGIN
-                | ROUTE_PREPARE
-                | ROUTE_PREPARED_EXECUTE
-                | ROUTE_PREPARED_RETURNING_ID => reply(Err(fault_error(DbFault::busy(
-                    route.as_str(),
-                    "a query is active on this connection",
-                )))),
-                ROUTE_CLOSE => {
-                    drop(rows);
-                    drop(statement);
-                    return QueryAction::Exit(Some(reply));
-                }
-                _ => reply(Err(fault_error(DbFault::bind(
-                    route.as_str(),
-                    "unsupported active-query route",
-                )))),
-            },
+            _ => reply(Err(fault_error(DbFault::bind(
+                route.as_str(),
+                "unsupported active-query route",
+            )))),
         }
     }
 }
