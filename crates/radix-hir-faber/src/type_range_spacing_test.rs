@@ -1,5 +1,4 @@
-//! Range-spacing law for type positions (need, operator ruling
-//! 2026-10-30): the `‥`/`…` glyphs are always space-padded wherever they
+//! Range-spacing law for type positions: the `‥`/`…` glyphs are always space-padded wherever they
 //! print, extending the 2026-10-17 expression law (`intervallum_spacing_test`)
 //! to ranged policies and list length ranges. Tight input still parses; only
 //! the formatter's canonical output changes.
