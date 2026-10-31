@@ -653,7 +653,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             Some("write policy<W, lo ‥ hi>, such as saturating<u32, 0 ‥ 8>".to_owned())
         }
         WidthLowerIssue::RANGED_EMPTY | WidthLowerIssue::RANGED_LIST_EMPTY => Some(
-            "the low end must be below the high end of lo‥hi, or not above it for lo…hi".to_owned(),
+            "the low end must be below the high end of lo ‥ hi, or not above it for lo … hi".to_owned(),
         ),
         WidthLowerIssue::RANGED_OUTSIDE_WIDTH => Some(
             "keep both ends inside the width; ∞ is only a high end and -∞ only a low end".to_owned(),
@@ -674,7 +674,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "use an integer width such as u8 or i32; float, decimal and inf widths take no range yet".to_owned(),
         ),
         WidthLowerIssue::LIST_COUNT_NEEDS_SIZE => Some(
-            "write list<int, size 4> for at most 4 elements, or list<int, size 1…8> for a range; a bare range bounds a value, not a count".to_owned(),
+            "write list<int, size 4> for at most 4 elements, or list<int, size 1 … 8> for a range; a bare range bounds a value, not a count".to_owned(),
         ),
         WidthLowerIssue::CAPACITY_NEEDS_SIZE => Some(
             "write the capacity after size: queue<int, size 4>, stack<int, size 4>, string<size 8> or ascii<size 8>".to_owned(),
@@ -885,7 +885,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             Some("¶ formats numbers, textus, and instans; write a function that returns textus".to_owned())
         }
         "octeti_index_must_be_numerus_or_range" => Some("index octeti with numerus or an integer range".to_owned()),
-        "window_requires_list" => Some("take a window [lo‥hi] only of a lista, textus or octeti".to_owned()),
+        "window_requires_list" => Some("take a window [lo ‥ hi] only of a lista, textus or octeti".to_owned()),
         "array_index_must_be_numerus" => Some("index lista values with numerus".to_owned()),
         "indexing_requires_array_or_map" => {
             Some("index only lista, tabula, tensor, textus, or ignotum values".to_owned())
@@ -1520,7 +1520,7 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
         },
         WarningKind::UnprovenKernelIndex => DiagnosticSpec {
             code: "WARN033",
-            help: Some("convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"),
+            help: Some("convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"),
         },
         WarningKind::PreferGuillemetQuote => DiagnosticSpec {
             code: "WARN034",

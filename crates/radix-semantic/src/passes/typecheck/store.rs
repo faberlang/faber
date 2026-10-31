@@ -120,7 +120,7 @@ impl IntSlot {
                 IntFamily::Saturating => "saturating",
                 IntFamily::Plain | IntFamily::Policy(_) => "trapping",
             };
-            return format!("{word}<{width}, {}…{}>", self.range.0, self.range.1);
+            return format!("{word}<{width}, {} … {}>", self.range.0, self.range.1);
         }
         match self.family {
             IntFamily::Plain => width,
