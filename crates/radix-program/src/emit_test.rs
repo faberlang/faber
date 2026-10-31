@@ -80,6 +80,55 @@ fn never_exercised_ts_emission(
     unreachable!("ts emission is a faber-side seam; radix-program tests only run the Rust path")
 }
 
+/// Dispatch-completing stand-ins for the plan-gate sweep: the Go and
+/// TypeScript product emitters are faber-side seams, so the sweep replaces
+/// them with trivial successes to prove those targets dispatch to assembly
+/// (and never report the removed pending issue) without linking the product
+/// codegen.
+#[cfg(any(feature = "hir-go", feature = "hir-ts"))]
+fn dispatch_probe_seams() -> EmissionSeams {
+    #[cfg(feature = "hir-go")]
+    fn stub_go_emission(
+        _package: &AnalyzedProgram,
+        _input: &Path,
+    ) -> PackageCompileResult {
+        PackageCompileResult {
+            compile_result: radix_module::CompileResult {
+                output: Some(Output::Go(radix_module::GoOutput {
+                    code: String::new(),
+                })),
+                diagnostics: Vec::new(),
+            },
+            go_modules: Vec::new(),
+            #[cfg(feature = "hir-python")]
+            python_modules: Vec::new(),
+            #[cfg(feature = "hir-python")]
+            python_bindings: Vec::new(),
+        }
+    }
+
+    #[cfg(feature = "hir-ts")]
+    fn stub_ts_emission(
+        _package: &AnalyzedProgram,
+        _input: &Path,
+    ) -> radix_module::CompileResult {
+        radix_module::CompileResult {
+            output: Some(Output::TypeScript(radix_module::TypeScriptOutput {
+                code: String::new(),
+            })),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    EmissionSeams {
+        analysis: test_analysis_seams(),
+        #[cfg(feature = "hir-go")]
+        emit_go: stub_go_emission,
+        #[cfg(feature = "hir-ts")]
+        emit_ts: stub_ts_emission,
+    }
+}
+
 /// Real Go emission seam for the single-stream merge test: one full Go file
 /// per unit, the raw shape `radix-module` emits before product assembly wraps
 /// (or drops) the sibling files.
@@ -213,7 +262,7 @@ fn compile_package_rust_targets_plan_go_and_python() {
     // non-HIR package targets through the same plan gates the dispatcher
     // applies (unsupported targets are rejected; Go and TypeScript dispatch to
     // product seams, python assembles compiler-side, and haskell declines by
-    // name through the plan gate).
+    // name through the plan gate, proven by its own test below).
     let dir = temp_dir("plan-gates");
     fs::create_dir_all(dir.join("src")).expect("create src");
     fs::write(
@@ -274,30 +323,55 @@ entry = "main.fab"
         ));
         assert_eq!(compiled.python_modules, [] as [(String, String); 0]);
     }
+}
 
-    #[cfg(feature = "hir-haskell")]
-    {
-        // The haskell target declines a package by name, like swift, sexp,
-        // llvm and c: imports are rejected by name today, so sibling units
-        // cannot assemble.
-        let declined = compile_package(
-            &Config::default().with_target(Target::HirHaskell),
-            &dir,
-            &test_seams(),
-        );
-        assert!(
-            declined
-                .diagnostics
-                .iter()
-                .any(|diag| diag.issue() == Some("package_target_unsupported")),
-            "expected haskell package_target_unsupported, got {:?}",
-            declined
-                .diagnostics
-                .iter()
-                .map(|diag| diag.issue())
-                .collect::<Vec<_>>()
-        );
-    }
+#[cfg(feature = "hir-haskell")]
+#[test]
+fn compile_package_haskell_declines_by_name() {
+    // The haskell target declines a package by name, like swift, sexp,
+    // llvm and c: imports are rejected by name today
+    // (`haskell_target_import_identity_missing`), so sibling units cannot
+    // assemble. The plan-gate rejection names the target and that cause —
+    // never the removed `package_target_assembly_pending`.
+    let dir = temp_dir("haskell-declines");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "haskell-declines"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(dir.join("src/main.fab"), "main { }\n").expect("write entry");
+
+    let declined = compile_package(
+        &Config::default().with_target(Target::HirHaskell),
+        &dir,
+        &test_seams(),
+    );
+    assert!(
+        declined.diagnostics.iter().any(|diag| {
+            diag.issue() == Some("package_target_unsupported")
+                && diag
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "target" && arg.value == "haskell")
+                && diag
+                    .message
+                    .contains("haskell_target_import_identity_missing")
+        }),
+        "expected haskell to decline by name through the plan gate, got {:?}",
+        declined
+            .diagnostics
+            .iter()
+            .map(|diag| (diag.code, diag.issue(), &diag.message))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -330,7 +404,8 @@ entry = "main.fab"
         Target::MirWgsl,
     ];
     for target in targets {
-        let result = compile_package(&Config::default().with_target(target), &dir, &test_seams());
+        let result =
+            compile_package(&Config::default().with_target(target), &dir, &dispatch_probe_seams());
         assert!(
             !result
                 .diagnostics

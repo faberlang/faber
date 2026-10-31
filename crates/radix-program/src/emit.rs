@@ -132,7 +132,10 @@ pub fn compile_package(config: &Config, input: &Path, seams: &EmissionSeams) -> 
     let mut result = compile_package_result(config, input, seams);
     fold_go_modules_into_output(&mut result);
     fold_python_modules_into_output(&mut result);
-    std::mem::replace(&mut result.compile_result, compile_failure(Vec::new()).compile_result)
+    std::mem::replace(
+        &mut result.compile_result,
+        compile_failure(Vec::new()).compile_result,
+    )
 }
 
 /// Fold the Go multi-module collection into the single output stream.
@@ -208,7 +211,9 @@ fn fold_python_modules_into_output(result: &mut PackageCompileResult) {
             ) {
                 Ok(code) => {
                     result.compile_result.output =
-                        Some(radix_module::Output::Python(radix_module::PythonOutput { code }));
+                        Some(radix_module::Output::Python(radix_module::PythonOutput {
+                            code,
+                        }));
                 }
                 Err(err) => {
                     result.compile_result.diagnostics.push(
@@ -377,13 +382,15 @@ fn compile_package_internal(
         if !plan.supported {
             return unsupported_plan_failure(plan, input);
         }
-        return compile_failure(vec![crate::package_diagnostic_error(format!(
-            "package compilation has a {} artifact plan but no package assembly route",
-            plan.target
-        ))
-        .with_file(input.display().to_string())
-        .with_arg("issue", "package_target_unsupported")
-        .with_arg("target", plan.target)]);
+        return compile_failure(vec![
+            crate::package_diagnostic_error(format!(
+                "package compilation has a {} artifact plan but no package assembly route",
+                plan.target
+            ))
+            .with_file(input.display().to_string())
+            .with_arg("issue", "package_target_unsupported")
+            .with_arg("target", plan.target),
+        ]);
     }
 
     #[cfg(not(feature = "hir-rust"))]
