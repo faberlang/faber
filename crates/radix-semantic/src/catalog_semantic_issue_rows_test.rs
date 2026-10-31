@@ -234,9 +234,9 @@ fn scanner_skips_a_reject_method_with_another_signature() {
 }
 
 /// The slug scan above covers the `en` row for `tensor_method_receiver`; the
-/// catalog arm still needs its own proof: an issue with no
-/// `air_purity_reason` arm leaves the help renderer at its fallthrough and the
-/// diagnostic loses its baseline help.
+/// catalog arm still needs its own proof: an issue with no catalog-recognized
+/// slug leaves the help renderer at its fallthrough and the diagnostic loses
+/// its baseline help.
 #[test]
 fn air_purity_tensor_method_receiver_issue_renders_through_the_catalog() {
     let args = [
@@ -247,6 +247,27 @@ fn air_purity_tensor_method_receiver_issue_renders_through_the_catalog() {
     let help = super::semantic_help(SemanticErrorKind::AirPurityViolation, &args)
         .expect("catalog recognizes the tensor_method_receiver air-purity issue");
     assert_eq!(help, super::AIR_PURITY_HELP);
+}
+
+#[test]
+fn air_purity_method_issues_require_the_template_argument() {
+    for issue in ["method_call", "tensor_method_receiver"] {
+        let args = [DiagnosticArg::new("issue", issue)];
+        assert!(
+            super::semantic_help(SemanticErrorKind::AirPurityViolation, &args).is_none(),
+            "{issue} requires its method argument"
+        );
+
+        let args = [
+            DiagnosticArg::new("issue", issue),
+            DiagnosticArg::new("method", "gelu"),
+        ];
+        assert_eq!(
+            super::semantic_help(SemanticErrorKind::AirPurityViolation, &args),
+            Some(super::AIR_PURITY_HELP.to_owned()),
+            "{issue} renders shared baseline help when its method argument is present"
+        );
+    }
 }
 
 /// Catalog help renders as Markdown, so the backticks inside every `Some(help)`

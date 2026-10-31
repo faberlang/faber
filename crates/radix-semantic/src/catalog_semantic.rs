@@ -348,7 +348,7 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         SemanticErrorKind::VariableUndefined => semantic_undefined_variable_help(args),
         SemanticErrorKind::ArityMismatch => semantic_wrong_arity_help(args),
         SemanticErrorKind::ConstSharedIntoVar => Some(semantic_const_shared_into_var_help(args)),
-        SemanticErrorKind::CopyNonduplicable => semantic_copy_nonduplicable_help(args),
+        SemanticErrorKind::CopyNonduplicable => Some(semantic_copy_nonduplicable_help(args)),
         SemanticErrorKind::Warning(WarningKind::MonomorphicHoleSolvedToUnion) => {
             semantic_monomorphic_hole_solved_to_union_help(args)
         }
@@ -370,12 +370,6 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         _ => None,
     }
 }
-
-// CLI CONTRACT
-
-// MODULE GRAPH
-
-// CONTROL FLOW
 
 // TYPE ANNOTATIONS AND CALLS
 
@@ -436,8 +430,8 @@ fn semantic_not_callable_help(args: &[DiagnosticArg]) -> Option<String> {
 
 // CONVERSION AND OPERAND TYPES
 
-/// Help for the removed `d32` decimal width (D11.7). Other type-lowering
-/// issues keep the per-code default help.
+/// Help for the removed `d32` decimal width. Other type-lowering issues keep
+/// the per-code default help.
 fn semantic_removed_width_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         WidthLowerIssue::REMOVED_DECIMAL_WIDTH => {
@@ -1183,8 +1177,6 @@ fn semantic_undefined_member_help(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
-// HIR LOWERING
-
 // ASSIGNMENT AND OWNERSHIP
 
 /// Help for SEM065 `const_shared_into_var`.
@@ -1203,125 +1195,79 @@ fn semantic_const_shared_into_var_help(args: &[DiagnosticArg]) -> String {
 }
 
 /// Help for SEM066 `copy_nonduplicable_member`.
-fn semantic_copy_nonduplicable_help(args: &[DiagnosticArg]) -> Option<String> {
-    Some(match arg_value(args, "head") {
+fn semantic_copy_nonduplicable_help(args: &[DiagnosticArg]) -> String {
+    match arg_value(args, "head") {
         Some(head) => format!(
             "{head} is a resource with identity: share the value without `copy`, or take the resource over with `own` where the consumer may own it"
         ),
         None =>
             "share the value without `copy`, or take the resource over with `own` where the consumer may own it"
                 .to_owned(),
-    })
+    }
 }
-
-// TYPE MISMATCH
 
 // AIR PURITY
 
 const AIR_PURITY_HELP: &str = "keep the v1 AIR subset pure: immutable locals, pure expressions, AIR-lane calls, and tensor arithmetic intrinsics only";
 
-/// Return the v1-AIR-subset rejection reason for a recognized air-purity issue.
+/// Identify AIR-purity issues with the shared baseline help.
 ///
-/// Shared by the message and help renderers so the recognized-issue set has
-/// one source: a `Some(_)` reason enables both message formatting and the
-/// shared baseline help, while `None` leaves both at their fallthrough.
-fn air_purity_reason(args: &[DiagnosticArg]) -> Option<String> {
-    Some(match arg_value(args, "issue")? {
-        "air_unbounded_list_size" => {
-            "a list with no upper size has no unrolled AIR form".to_owned()
-        }
-        "air_unbounded_integer" => {
-            "the unbounded integer `inf` has no AIR representation".to_owned()
-        }
-        "async_function" => "async functions are outside the v1 AIR subset".to_owned(),
-        "assignment_mutation" => "assignment is mutation outside the v1 AIR subset".to_owned(),
-        "breakable_block" => "breakable blocks are outside the v1 AIR subset".to_owned(),
-        "cede" => "`cede` is outside the v1 AIR subset".to_owned(),
-        "cli_mounted_function" => "CLI-mounted functions are outside the v1 AIR subset".to_owned(),
-        "closure" => "closures are outside the v1 AIR subset".to_owned(),
-        "defaulted_parameter" => "defaulted parameters are outside the v1 AIR subset".to_owned(),
-        "deferred_local_init" => {
-            "deferred local initialization is outside the v1 AIR subset".to_owned()
-        }
-        "diagnostic_output" => {
-            "diagnostic output is a host effect outside the v1 AIR subset".to_owned()
-        }
-        "dum_loop" => "`dum` loops are outside the v1 AIR subset".to_owned(),
-        "expression_ad" => "expression-form ad is outside the v1 AIR subset".to_owned(),
-        "expression_statement" => "expression statements are outside the v1 AIR subset".to_owned(),
-        "generator_function" => "generator functions are outside the v1 AIR subset".to_owned(),
-        "iace" => "`iace` is outside the v1 AIR subset".to_owned(),
-        "inc_dec_mutation" => {
-            "increment/decrement mutation is outside the v1 AIR subset".to_owned()
-        }
-        "input_read" => "input reads are host effects outside the v1 AIR subset".to_owned(),
-        "itera_loop" => match arg_value(args, "causa") {
-            Some(causa) => format!("`itera` loops are outside the v1 AIR subset ({causa})"),
-            None => "`itera` loops are outside the v1 AIR subset".to_owned(),
-        },
-        "kernel_device_function" => {
-            "kernel/device functions are outside the v1 AIR subset".to_owned()
-        }
-        "loop" => "loops are outside the v1 AIR subset".to_owned(),
-        "loop_control" => "loop control is outside the v1 AIR subset".to_owned(),
-        "method_call" => {
-            let method = arg_value(args, "method")?;
-            format!("method call `{method}` is outside the v1 AIR subset")
-        }
-        "missing_body" => "AIR-lane functions must have a body".to_owned(),
-        "mori" => "`mori` is outside the v1 AIR subset".to_owned(),
-        "mutable_varia" => "mutable `varia` bindings are outside the v1 AIR subset".to_owned(),
-        "named_call_arg" => "named call arguments are outside the v1 AIR subset".to_owned(),
-        "non_air_call" => {
-            "calls from AIR-lane functions must target another AIR-lane function".to_owned()
-        }
-        "optional_null_chain" => {
-            "optional/null assertion chains are outside the v1 AIR subset".to_owned()
-        }
-        "reducta_expression_unsupported" => {
-            "reduction expressions are outside the v1 AIR subset".to_owned()
-        }
-        "reducta_first_unbounded_source" => {
-            "first reductions need a source with a statically known extent in the v1 AIR subset"
-                .to_owned()
-        }
-        "recoverable_handler" => "recoverable handlers are outside the v1 AIR subset".to_owned(),
-        "recovery_type_mismatch" => {
-            "a recovery arm must exit with the handled region's value type in the v1 AIR subset"
-                .to_owned()
-        }
-        "reference_place_op" => {
-            "reference/place operations are outside the v1 AIR subset".to_owned()
-        }
-        "rethrow_in_recovery" => {
-            "`iace` inside a recovery arm is outside the v1 AIR subset".to_owned()
-        }
-        "runtime_assertion" => "runtime assertions are outside the v1 AIR subset".to_owned(),
-        "runtime_conversion" => "runtime `↦` conversion is outside the v1 AIR subset".to_owned(),
-        "runtime_provided_binding" => {
-            "runtime-provided bindings are outside the v1 AIR subset".to_owned()
-        }
-        "runtime_variant_check" => {
-            "runtime `est` variant check is outside the v1 AIR subset".to_owned()
-        }
-        "sort_expression_unsupported" => {
-            "sort expressions are outside the v1 AIR subset".to_owned()
-        }
-        "spread_call_arg" => "spread call arguments are outside the v1 AIR subset".to_owned(),
-        "tacet" => "`tacet` is outside the v1 AIR subset".to_owned(),
-        "tensor_method_receiver" => {
-            let method = arg_value(args, "method")?;
-            format!(
-                "tensor method `{method}` on a non-tensor receiver is outside the v1 AIR subset"
-            )
-        }
-        "unapproved_effect" => "scan expressions are outside the v1 AIR subset".to_owned(),
-        _ => return None,
-    })
+/// Specific rejection messages live in the reader-locale pack; this catalog
+/// only needs to recognize their issue slugs. The two method issues require a
+/// method argument because their localized message templates interpolate it.
+fn has_air_purity_help(args: &[DiagnosticArg]) -> bool {
+    match arg_value(args, "issue") {
+        Some(
+            "air_unbounded_list_size"
+            | "air_unbounded_integer"
+            | "async_function"
+            | "assignment_mutation"
+            | "breakable_block"
+            | "cede"
+            | "cli_mounted_function"
+            | "closure"
+            | "defaulted_parameter"
+            | "deferred_local_init"
+            | "diagnostic_output"
+            | "dum_loop"
+            | "expression_ad"
+            | "expression_statement"
+            | "generator_function"
+            | "iace"
+            | "inc_dec_mutation"
+            | "input_read"
+            | "itera_loop"
+            | "kernel_device_function"
+            | "loop"
+            | "loop_control"
+            | "missing_body"
+            | "mori"
+            | "mutable_varia"
+            | "named_call_arg"
+            | "non_air_call"
+            | "optional_null_chain"
+            | "reducta_expression_unsupported"
+            | "reducta_first_unbounded_source"
+            | "recoverable_handler"
+            | "recovery_type_mismatch"
+            | "reference_place_op"
+            | "rethrow_in_recovery"
+            | "runtime_assertion"
+            | "runtime_conversion"
+            | "runtime_provided_binding"
+            | "runtime_variant_check"
+            | "sort_expression_unsupported"
+            | "spread_call_arg"
+            | "tacet"
+            | "unapproved_effect",
+        ) => true,
+        Some("method_call" | "tensor_method_receiver") => arg_value(args, "method").is_some(),
+        _ => false,
+    }
 }
 
 fn semantic_air_purity_help(args: &[DiagnosticArg]) -> Option<String> {
-    air_purity_reason(args).map(|_| AIR_PURITY_HELP.to_owned())
+    has_air_purity_help(args).then(|| AIR_PURITY_HELP.to_owned())
 }
 
 // IMPORT PATHS
@@ -1395,8 +1341,6 @@ fn semantic_conflicting_visibility_help(args: &[DiagnosticArg]) -> Option<String
         _ => None,
     }
 }
-
-// PATTERN COVERAGE
 
 // WARNING SPECS
 
