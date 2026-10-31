@@ -286,7 +286,10 @@ impl Command {
     /// ambient resolution themselves and must not observe a pre-installed
     /// home, or their embedded provenance would misreport as configured.
     pub fn installs_embedded_library_fallback(&self) -> bool {
-        matches!(self, Self::Emit(_) | Self::Format(_))
+        matches!(
+            self,
+            Self::Emit(_) | Self::Format(_) | Self::Test(_) | Self::Verify(_)
+        )
     }
 }
 

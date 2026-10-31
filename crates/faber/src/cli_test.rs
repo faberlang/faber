@@ -1246,6 +1246,29 @@ fn emit_installs_the_embedded_library_fallback_for_every_target() {
 }
 
 #[test]
+fn test_and_verify_install_the_embedded_library_fallback() {
+    // The single-file `test` and `verify` lanes lower the input through the
+    // standalone module resolver; on a released or relocated binary with no
+    // in-tree `lib/` they refused `norma:*` imports with PKG001
+    // `unknown_library_module` while `run`, `check`, `doc` and `cost` passed.
+    // Dispatch must install the embedded Norma home for them exactly as it
+    // already does for Emit and Format.
+    for argv in [
+        vec!["faber", "test", "main.fab"],
+        vec!["faber", "verify", "main.fab"],
+    ] {
+        let cli = Cli::try_parse_from(argv.clone()).unwrap_or_else(|err| {
+            panic!("parse {}: {err}", argv.join(" "));
+        });
+        let command = cli.command.expect("subcommand");
+        assert!(
+            command.installs_embedded_library_fallback(),
+            "{command:?} must install the embedded library fallback"
+        );
+    }
+}
+
+#[test]
 fn provenance_reporting_commands_never_install_the_embedded_fallback() {
     // `doctor` and `check-library` report the resolved library home's
     // provenance themselves; a pre-installed home would misreport the
