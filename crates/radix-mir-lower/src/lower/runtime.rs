@@ -1603,9 +1603,6 @@ impl FunctionBuilder<'_> {
                 "meus" => radix_mir::MirSermoOp::ViewMeus,
                 "tuus" => radix_mir::MirSermoOp::ViewTuus,
                 "close" if args.is_empty() => return self.lower_sermo_close(receiver, expr),
-                "resource_id" if args.len() == 1 => {
-                    return self.lower_sermo_resource_id(receiver, args, expr);
-                }
                 _ => return None,
             }
         } else if Some(receiver_def) == self.context.meus_def {
@@ -1630,42 +1627,6 @@ impl FunctionBuilder<'_> {
         lowered_args.extend(self.lower_hir_call_args(args)?);
         let return_ty = self.expr_ty(expr)?;
         Some(self.runtime_call_value(MirIntrinsic::Sermo(op), lowered_args, return_ty, expr.span))
-    }
-
-    /// Recover a native resource id and route a rejected capability through
-    /// the enclosing `⇥ textus` channel, matching `s.close()`'s explicit
-    /// failure scratch path.
-    fn lower_sermo_resource_id(
-        &mut self,
-        receiver: &HirExpression,
-        args: &[HirCallArg],
-        expr: &HirExpression,
-    ) -> Option<MirOperand> {
-        let span = expr.span;
-        let receiver = self.lower_expr_value(receiver)?;
-        let mut lowered = vec![receiver.clone()];
-        lowered.extend(self.lower_hir_call_args(args)?);
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
-        let resource = self.runtime_call_value(MirIntrinsic::Sermo(MirSermoOp::ResourceId), lowered, numerus, span);
-        let failed = self.runtime_call_value(
-            MirIntrinsic::Sermo(MirSermoOp::ResourceIdFailed),
-            vec![receiver.clone()],
-            MirType::semantic(self.types.primitive(Primitive::Bivalens)),
-            span,
-        );
-        let failure = self.fresh_block(span);
-        let success = self.fresh_block(span);
-        self.terminate_current(
-            MirTerminatorKind::Branch { condition: failed, then_block: failure, else_block: success },
-            span,
-        );
-        self.switch_to(failure);
-        let message =
-            self.runtime_call_value(MirIntrinsic::Sermo(MirSermoOp::ResourceIdError), vec![receiver], textus, span);
-        self.fail_with_textus(message, span);
-        self.switch_to(success);
-        Some(resource)
     }
 
     /// `sink ⇜ item` (need-5): the operator form of `sink.sink(item)`.
@@ -1821,21 +1782,19 @@ impl FunctionBuilder<'_> {
         let error_temp = self.push_temp(err_ty, span);
         let fail_block = self.fresh_block(span);
         let join = self.fresh_block(span);
-        let resource_depth = self.resource_scope_depth();
         self.capture_depth += 1;
         self.traps.push(TrapContext {
             destination: MirPlace::temp(error_temp),
             join_block: fail_block,
             error_paths: false,
             depth: self.capture_depth,
-            resource_depth,
+            carrier: TrapCarrier::RawError,
         });
         let call = self.lower_failable_call(callee, args, ty, err_ty, None, span);
         let error_paths = self.traps.pop().is_some_and(|trap| trap.error_paths);
         let call_reaches = call.is_some() && self.terminate_open_current(MirTerminatorKind::Goto(join), span);
         if error_paths {
             self.switch_to(fail_block);
-            self.release_inner_resource_scopes(resource_depth, span);
             self.die_on_failure(MirOperand::Temp(error_temp), span);
         } else {
             self.seal_unreachable(fail_block, span);
@@ -3875,7 +3834,7 @@ impl FunctionBuilder<'_> {
                     span,
                 );
                 self.switch_to(error_block);
-                self.assign(trap.destination, MirOperand::Temp(error_temp), err_ty, span);
+                self.store_trapped_error(&trap, MirOperand::Temp(error_temp), err_ty, span);
                 self.terminate_current(MirTerminatorKind::Goto(trap.join_block), span);
                 self.switch_to(ok_block);
                 return Some(MirOperand::Constant(MirConstant::Unit));
@@ -3894,7 +3853,7 @@ impl FunctionBuilder<'_> {
                 span,
             );
             self.switch_to(error_block);
-            self.assign(trap.destination, MirOperand::Temp(error_temp), err_ty, span);
+            self.store_trapped_error(&trap, MirOperand::Temp(error_temp), err_ty, span);
             self.terminate_current(MirTerminatorKind::Goto(trap.join_block), span);
             self.switch_to(ok_block);
             return Some(MirOperand::Temp(destination));
@@ -3902,9 +3861,6 @@ impl FunctionBuilder<'_> {
 
         if let Some(handler) = self.handlers.last().cloned() {
             let ok_block = self.fresh_block(span);
-            let error_block = self.fresh_block(span);
-            let error_temp = self.push_temp(err_ty, span);
-            let error_place = MirPlace::temp(error_temp);
             if self.is_vacuum(ty) {
                 self.terminate_current(
                     MirTerminatorKind::TryCall {
@@ -3912,15 +3868,11 @@ impl FunctionBuilder<'_> {
                         callee,
                         args: lowered_args,
                         ok_block,
-                        error_place,
-                        error_block,
+                        error_place: handler.error_place,
+                        error_block: handler.error_block,
                     },
                     span,
                 );
-                self.switch_to(error_block);
-                self.release_handler_resources(&handler, span);
-                self.assign(handler.error_place, MirOperand::Temp(error_temp), err_ty, span);
-                self.terminate_current(MirTerminatorKind::Goto(handler.error_block), span);
                 self.switch_to(ok_block);
                 return Some(MirOperand::Constant(MirConstant::Unit));
             }
@@ -3932,15 +3884,11 @@ impl FunctionBuilder<'_> {
                     callee,
                     args: lowered_args,
                     ok_block,
-                    error_place,
-                    error_block,
+                    error_place: handler.error_place,
+                    error_block: handler.error_block,
                 },
                 span,
             );
-            self.switch_to(error_block);
-            self.release_handler_resources(&handler, span);
-            self.assign(handler.error_place, MirOperand::Temp(error_temp), err_ty, span);
-            self.terminate_current(MirTerminatorKind::Goto(handler.error_block), span);
             self.switch_to(ok_block);
             return Some(MirOperand::Temp(destination));
         }

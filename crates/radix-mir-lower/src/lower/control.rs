@@ -395,7 +395,7 @@ impl FunctionBuilder<'_> {
         if let Some(trap) = self.take_innermost_trap() {
             let error_ty = self.expr_ty(value)?;
             let operand = self.lower_transfer_expr(value)?;
-            self.assign(trap.destination, operand, error_ty, span);
+            self.store_trapped_error(&trap, operand, error_ty, span);
             self.terminate_current(MirTerminatorKind::Goto(trap.join_block), span);
             return None;
         }
@@ -403,7 +403,6 @@ impl FunctionBuilder<'_> {
         if let Some(handler) = self.handlers.last().cloned() {
             let error_ty = self.expr_ty(value)?;
             let value = self.lower_transfer_expr(value)?;
-            self.release_handler_resources(&handler, span);
             let place = handler.error_place;
             self.assign(place, value, error_ty, span);
             self.terminate_current(MirTerminatorKind::Goto(handler.error_block), span);
@@ -464,14 +463,11 @@ impl FunctionBuilder<'_> {
         let handler_binding = LocalBinding { local: handler_local, ty: error_ty };
         self.bindings.insert(catch.binding_def_id, handler_binding);
 
-        let handler_resource_depth = self.resource_scope_depth();
         self.capture_depth += 1;
         self.handlers.push(HandlerContext {
             error_place: MirPlace::local(handler_local),
             error_ty,
             error_block: handler_id,
-            resource_locals: Vec::new(),
-            resource_temps: Vec::new(),
             depth: self.capture_depth,
         });
         let omnia = handled_body_is_omnia(body);
@@ -501,7 +497,6 @@ impl FunctionBuilder<'_> {
         });
         let handler_reaches = if handler_entered || !body_diverges {
             self.switch_to(handler_id);
-            self.release_inner_resource_scopes(handler_resource_depth, catch.span);
             self.emit_device_handler_exit(catch.span);
             self.visit_block(&catch.body);
             self.terminate_open_current(MirTerminatorKind::Goto(after_id), catch.span)
@@ -519,28 +514,45 @@ impl FunctionBuilder<'_> {
 
     /// Lower a `capta { ... }` capture boundary (UT).
     ///
-    /// The trap result is the union-typed destination temp. The body lowers
-    /// into that destination (its trailing expression is the success member);
-    /// every failable call and `iace` inside wraps its payload into the same
-    /// destination through the existing `TryCall` error block and joins — a
-    /// trapped error never reaches `ReturnError`.
+    /// The trap result is the tagged `trapped<R, T>` value (ruling f9d8a611):
+    /// the body's trailing expression lowers into a success temp that wraps
+    /// into `returned { value }` in the destination, and every failable call
+    /// and `iace` inside the body wraps its payload into `thrown { error }`
+    /// in the same destination through the existing `TryCall` error blocks —
+    /// a trapped error never reaches `ReturnError`.
     pub(super) fn lower_trap_expr(&mut self, body: &HirBlock, expr: &HirExpression) -> Option<MirOperand> {
-        let ty = self.expr_ty(expr)?;
+        let mir_ty = self.expr_ty(expr)?;
         let span = expr.span;
-        let destination_temp = self.push_temp(ty, span);
+        let carrier = self.trapped_carrier(mir_ty, span)?;
+        let (trapped_ty, returned_variant) = match &carrier {
+            TrapCarrier::Tagged { ty, returned_variant, thrown_variant: _ } => (*ty, *returned_variant),
+            TrapCarrier::RawError => {
+                self.errors.push(MirError::validation(
+                    span,
+                    "trapped_carrier returns the tagged carrier for a capta boundary",
+                ));
+                return None;
+            }
+        };
+
+        let destination_temp = self.push_temp(trapped_ty, span);
         let destination = MirPlace::temp(destination_temp);
         let join = self.fresh_block(span);
+        // The body lowers into its own success temp so the wrap below reads
+        // one `R`-typed value on every success path (a vacuum body stores the
+        // unit there through the same destination lowering).
+        let success_ty = self.trapped_success_slot(mir_ty, span)?;
+        let success_temp = self.push_temp(MirType::semantic(success_ty), span);
 
-        let resource_depth = self.resource_scope_depth();
         self.capture_depth += 1;
         self.traps.push(TrapContext {
             destination: destination.clone(),
             join_block: join,
             error_paths: false,
             depth: self.capture_depth,
-            resource_depth,
+            carrier,
         });
-        self.lower_block_to_destination(body, destination.clone(), ty, span);
+        self.lower_block_to_destination(body, MirPlace::temp(success_temp), MirType::semantic(success_ty), span)?;
         let Some(trap) = self.traps.pop() else {
             self.errors.push(MirError::validation(
                 span,
@@ -549,15 +561,110 @@ impl FunctionBuilder<'_> {
             return None;
         };
 
-        self.release_inner_resource_scopes(trap.resource_depth, span);
-
-        let body_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join), span);
+        let body_reaches = self.current_is_open();
+        if body_reaches {
+            let value = MirOperand::Temp(success_temp);
+            let returned_fields = self.variant_payload(returned_variant, vec![value], span);
+            let wrapped = self.construct_temp(
+                MirAggregateKind::EnumVariant(returned_variant),
+                returned_fields,
+                trapped_ty,
+                span,
+            );
+            self.assign(destination.clone(), wrapped, trapped_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
+        }
         if body_reaches || trap.error_paths {
             self.switch_to(join);
         } else {
             self.seal_unreachable(join, span);
         }
         Some(MirOperand::Temp(destination_temp))
+    }
+
+    /// Resolve the `trapped<R, T>` application of a `capta` boundary into its
+    /// tagged carrier: the application type plus the builtin genus's
+    /// `returned` / `thrown` variant definitions.
+    fn trapped_carrier(&mut self, ty: MirType, span: Span) -> Option<TrapCarrier> {
+        let ty = ty.semantic_id();
+        let Type::Applied(base, _) = self.types.get(ty).clone() else {
+            self.errors.push(MirError::unsupported(
+                span,
+                "capta trap result is not the tagged trapped<R, T> application",
+            ));
+            return None;
+        };
+        let Type::Enum(trapped_def) = self.types.get(base).clone() else {
+            self.errors.push(MirError::unsupported(
+                span,
+                "capta trap result base is not the builtin trapped genus",
+            ));
+            return None;
+        };
+        let Some(interner) = self.context.interner else {
+            self.errors.push(MirError::missing_type(
+                span,
+                "capta trap carrier resolution requires the interner",
+            ));
+            return None;
+        };
+        let variant = |name: &'static str| {
+            interner.lookup(name).and_then(|symbol| {
+                self.context
+                    .enum_variant_by_name
+                    .get(&(trapped_def, symbol))
+                    .copied()
+            })
+        };
+        let (Some(returned_variant), Some(thrown_variant)) = (variant("returned"), variant("thrown")) else {
+            self.errors.push(MirError::unsupported(
+                span,
+                "capta trap carrier is missing the builtin trapped variant metadata",
+            ));
+            return None;
+        };
+        Some(TrapCarrier::Tagged { ty: MirType::semantic(ty), returned_variant, thrown_variant })
+    }
+
+    /// The `R` slot of a `trapped<R, T>` application.
+    fn trapped_success_slot(&mut self, ty: MirType, span: Span) -> Option<TypeId> {
+        let Type::Applied(_, args) = self.types.get(ty.semantic_id()).clone() else {
+            self.errors
+                .push(MirError::missing_type(span, "capta trap success slot"));
+            return None;
+        };
+        match args.first() {
+            Some(radix_types::AppliedArg::Type(success)) => Some(*success),
+            _ => {
+                self.errors
+                    .push(MirError::missing_type(span, "capta trap success slot"));
+                None
+            }
+        }
+    }
+
+    /// Store one captured error payload into its boundary destination: the
+    /// tagged `capta` carrier wraps it into `thrown { error }`, while the
+    /// raw-error boundaries (`call ⊥ default`, the dying `⇜` call) keep the
+    /// payload unwrapped for their own readers.
+    pub(super) fn store_trapped_error(
+        &mut self,
+        trap: &TrapContext,
+        payload: MirOperand,
+        payload_ty: MirType,
+        span: Span,
+    ) {
+        match &trap.carrier {
+            TrapCarrier::Tagged { ty, thrown_variant, returned_variant: _ } => {
+                let thrown_fields = self.variant_payload(*thrown_variant, vec![payload], span);
+                let wrapped =
+                    self.construct_temp(MirAggregateKind::EnumVariant(*thrown_variant), thrown_fields, *ty, span);
+                self.assign(trap.destination.clone(), wrapped, *ty, span);
+            }
+            TrapCarrier::RawError => {
+                self.assign(trap.destination.clone(), payload, payload_ty, span);
+            }
+        }
     }
 
     /// Lower `call ⊥ default` (D17.7) through the trap machinery.
@@ -590,22 +697,16 @@ impl FunctionBuilder<'_> {
         let fail_block = self.fresh_block(span);
         let join = self.fresh_block(span);
 
-        let resource_depth = self.resource_scope_depth();
         self.capture_depth += 1;
         self.traps.push(TrapContext {
             destination: MirPlace::temp(error_temp),
             join_block: fail_block,
             error_paths: false,
             depth: self.capture_depth,
-            resource_depth,
+            carrier: TrapCarrier::RawError,
         });
         self.lower_block_to_destination(body, destination.clone(), ty, span);
         let error_paths = self.traps.pop().is_some_and(|trap| trap.error_paths);
-        if error_paths {
-            // The trap's body scope is retained until its fallback edge so
-            // resource-bearing temps/locals are released before the default.
-            self.release_inner_resource_scopes(resource_depth, span);
-        }
         let body_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join), span);
 
         let mut default_reaches = false;
@@ -3623,8 +3724,6 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        self.begin_resource_scope();
-
         for stmt in &block.statements {
             if !self.current_is_open() {
                 return Some(());
@@ -3633,32 +3732,22 @@ impl FunctionBuilder<'_> {
         }
 
         if !self.current_is_open() {
-            if self.handlers.is_empty() && self.traps.is_empty() && !self.resource_scopes.is_empty() {
-                self.resource_scopes.pop();
-            }
             return Some(());
         }
 
         let Some(expr) = &block.expr else {
             if self.is_vacuum(ty) {
                 self.assign(destination, MirOperand::Constant(MirConstant::Unit), ty, span);
-                self.release_resource_scope(block.span);
                 return Some(());
             }
             self.errors.push(MirError::unsupported(
                 block.span,
                 "expression-valued block without a tail expression",
             ));
-            self.resource_scopes.pop();
             return None;
         };
-        let result = self.lower_expr_to_destination(expr, destination, ty);
-        if self.current_is_open() {
-            self.release_resource_scope(block.span);
-        } else if !self.resource_scopes.is_empty() {
-            self.resource_scopes.pop();
-        }
-        result
+
+        self.lower_expr_to_destination(expr, destination, ty)
     }
 
     /// Lower `si` when its result is used only for control effects.
@@ -3752,14 +3841,11 @@ impl FunctionBuilder<'_> {
         self.bindings
             .insert(catch.binding_def_id, LocalBinding { local: handler_local, ty: error_ty });
 
-        let handler_resource_depth = self.resource_scope_depth();
         self.capture_depth += 1;
         self.handlers.push(HandlerContext {
             error_place: MirPlace::local(handler_local),
             error_ty,
             error_block: handler_id,
-            resource_locals: Vec::new(),
-            resource_temps: Vec::new(),
             depth: self.capture_depth,
         });
         self.open_device_block(false, handler_id, MirPlace::local(handler_local), span);
@@ -3795,7 +3881,6 @@ impl FunctionBuilder<'_> {
         let then_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
 
         self.switch_to(handler_id);
-        self.release_inner_resource_scopes(handler_resource_depth, catch.span);
         self.emit_device_handler_exit(catch.span);
         self.visit_block(&catch.body);
         let handler_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join_id), catch.span);
@@ -6085,7 +6170,6 @@ impl FunctionBuilder<'_> {
         context.rumpe_used = true;
         let target = context.rumpe_target;
         let target_len = self.breakables.len();
-        self.release_resource_scope(span);
         self.emit_device_exits_to(target_len, span);
         self.terminate_current(MirTerminatorKind::Goto(target), span);
     }
@@ -6108,7 +6192,6 @@ impl FunctionBuilder<'_> {
         while loop_index > 0 && self.breakables[loop_index - 1].perge_target == Some(perge_target) {
             loop_index -= 1;
         }
-        self.release_resource_scope(span);
         self.emit_device_exits_to(loop_index + 1, span);
         self.terminate_current(MirTerminatorKind::Goto(perge_target), span);
     }
@@ -6131,7 +6214,6 @@ impl FunctionBuilder<'_> {
         // `perge` passes through to the enclosing loop's continue edge (or
         // stays unset when no loop encloses the block in this function).
         let perge_target = self.breakables.last().and_then(|outer| outer.perge_target);
-        self.begin_resource_scope();
         let context = BreakableContext { perge_target, rumpe_target: exit_id, rumpe_used: false };
         self.breakables.push(context);
         self.visit_block_statements(block);
@@ -6141,11 +6223,6 @@ impl FunctionBuilder<'_> {
         let Some(context) = self.breakables.pop() else {
             return;
         };
-        if self.current_is_open() {
-            self.release_resource_scope(block.span);
-        } else if self.resource_scope_depth() > 0 {
-            self.resource_scopes.pop();
-        }
         let body_reaches = self.terminate_open_current(MirTerminatorKind::Goto(exit_id), span);
 
         // The after-block is reachable if the body's straight-line fall-through
