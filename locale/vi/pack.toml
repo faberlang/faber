@@ -4361,6 +4361,32 @@ help = "hãy cài opt của LLVM bên cạnh llvm-as hoặc trong PATH, rồi x�
 message = "clang liên kết {path} thất bại: {detail}"
 help = "hãy kiểm tra clang hoạt động và kho lưu trữ runtime khớp với trình biên dịch này; chi tiết là đầu ra của chính clang"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "các kernel này phụ thuộc lẫn nhau: `{writer}` ghi và `{reader}` đọc{?buffer| cùng `|`}."
+help = "{?writer_at|Lần ghi ở |. |}{?reader_at|Lần đọc ở |. |}Cho giá trị một tensor riêng giữa hai lần gọi, hoặc sắp xếp lại các lần gọi để lần đọc diễn ra trước lần ghi theo sau."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "một kernel đọc `{buffer}` trước khi có giá trị nào được lưu vào nó"
+help = "truyền một giá trị vào, hoặc lấp đầy tensor bằng một lần gọi kernel trước đó trước khi nó được đọc"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "kernel `{kernel}` dùng một dạng mà thiết bị {device} không thể khởi chạy"
+help = "soát tham số và thân của kernel với các dạng mà thiết bị đã chọn hỗ trợ, hoặc chọn thiết bị khác"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "kernel `{kernel}` trộn các phép toán mà thiết bị {device} không thể khởi chạy riêng"
+help = "chia kernel để mỗi lần gọi gói một phép toán, hoặc chạy gói trên thiết bị hỗ trợ tổ hợp này"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "thiết bị {device} từ chối chương trình này: {reason}"
+help = "lý do nêu điều thiết bị giới hạn; thay đổi chương trình hoặc chọn thiết bị khác"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "thiết bị {device} gặp lỗi khi chạy chương trình này: {reason}"
+help = "lý do nêu điều thiết bị trả về; kiểm tra thiết bị và đầu vào của kernel rồi chạy lại"
+
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]

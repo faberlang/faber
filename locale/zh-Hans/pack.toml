@@ -4361,6 +4361,32 @@ help = "请将 LLVM 的 opt 安装在 llvm-as 旁或 PATH 中，然后重新构�
 message = "clang 链接 {path} 失败：{detail}"
 help = "请确认 clang 可正常运行且运行时归档与本编译器匹配；详情为 clang 自身的输出"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "这些内核相互依赖：`{writer}` 写入而 `{reader}` 读取{?buffer| 同一个 `|`}。"
+help = "{?writer_at|写入位于 |。|}{?reader_at|读取位于 |。|}在两次调用之间为该值分配独立的 tensor，或调整调用顺序，使读取先于其后的写入。"
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "内核在 `{buffer}` 存入任何值之前读取它"
+help = "传入一个值，或在读取之前先用更早的内核调用填充 tensor"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "内核 `{kernel}` 使用了 {device} 设备无法启动的形式"
+help = "对照所选设备支持的形式检查内核的参数和主体，或选择其他设备"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "内核 `{kernel}` 混合了 {device} 设备无法分开启动的操作"
+help = "拆分内核，使每次调用只覆盖一个操作，或在支持该组合的设备上运行包"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "{device} 设备拒绝此程序：{reason}"
+help = "原因指明了设备的限制；修改程序或选择其他设备"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "{device} 设备在运行此程序时失败：{reason}"
+help = "原因指明设备返回的内容；检查设备和内核的输入，然后重新运行"
+
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
