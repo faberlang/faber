@@ -335,11 +335,10 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         return;
     }
 
-    // Stage 9 S9.2: `faber build --target llvm-host` routes to the shared
-    // package-to-LLVM builder + native verify/link (the SAME builder the
-    // pairwise harness uses). Never Rust codegen for the program, never a `cc`
-    // fallback; fails with a structured diagnostic when the toolchain or
-    // runtime archive is unavailable or the host triple is unsupported.
+    // Package llvm-host builds use the shared package-to-LLVM builder and native
+    // verification/linking path, the same builder used by the pairwise harness.
+    // They never generate Rust code or fall back to `cc`; unavailable toolchains,
+    // runtime archives, and unsupported host triples produce diagnostics.
     if is_package && target == Target::MirLlvmHost {
         #[cfg(not(feature = "mir-llvm"))]
         exit_target_feature_unavailable(Target::MirLlvmHost);
@@ -364,11 +363,11 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         }
     }
 
-    // U6-D: package Wasm builds emit one package-aware module per unit and
-    // print the module output directory. Linking/running is external (the
-    // product host's job); the build artifact is the module set + link
-    // manifest. The `wasm` target is the text target — binary conversion is
-    // an external-tool step (`wat2wasm` / `wasm-tools parse`).
+    // Package Wasm builds emit one package-aware module per unit and print the
+    // module output directory. Linking/running is external (the product host's
+    // job); the build artifact is the module set + link manifest. The `wasm`
+    // target is the text target — binary conversion is an external-tool step
+    // (`wat2wasm` / `wasm-tools parse`).
     if is_package && target == Target::MirWasm {
         #[cfg(not(feature = "mir-wasm"))]
         exit_target_feature_unavailable(Target::MirWasm);
@@ -398,7 +397,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         }
     }
 
-    // SGR-U2: `.fab` metal-text builds use the package lane. The interpreted
+    // `.fab` metal-text builds use the package lane. The interpreted
     // merged consumer instantiates library imports so concrete imported device
     // registrations join the entry-role map before the probe; the single-file
     // lane has no registrations and fails the empty-kernels gate.
@@ -429,7 +428,8 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         }
     }
 
-    // WHY: browser products are TypeScript-target builds (private backend).
+    // Browser products use the TypeScript target and a separate product build
+    // path.
     #[cfg(feature = "hir-ts")]
     if is_package && target == Target::HirTypeScript {
         let layout = match discover_build_layout(&input_path, &command.out_dir) {
@@ -472,8 +472,8 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     }
 
     // Package Go builds write target/faber/go (module, vendored runtime) and
-    // run the backend recipe's build command. The multi-module file
-    // collection travels inside the compile result itself (FBR-P2-003).
+    // run the backend recipe's build command. The multi-module file collection
+    // travels inside the compile result itself.
     if is_package && target == Target::HirGo {
         #[cfg(not(feature = "hir-go"))]
         exit_target_feature_unavailable(Target::HirGo);
@@ -589,7 +589,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
             Ok(l) => l,
             Err(d) => fail_with_diagnostic(&d),
         };
-        // FBR-P2-004: the per-package advisory lock spans the full emit + cargo
+        // The per-package advisory lock spans the full emit + cargo
         // sequence (library crates, generated crate snapshot, Cargo invocation)
         // so concurrent builds of this package cannot interleave files from
         // different runtime plans. Dropped when the block ends.
@@ -626,7 +626,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
                 command.diagnostic_mode,
             );
         }
-        // G4: emit native-binding library crates before the application crate links them.
+        // Emit native-binding library crates before the application crate links them.
         match super::library_link::emit_linked_library_crates(&layout.package_root, &layout) {
             Ok(linked) => {
                 runtime_plan.library_path_deps = linked
@@ -939,8 +939,7 @@ pub fn cmd_check_package(
                 deny_all_warnings: command.deny_warnings,
                 deny_codes: command.deny_codes,
             });
-            // CC-U3/CC-U6 layering, one budget at a time: each CLI flag
-            // beats its manifest `[check]` key, which beats the baked
+            // Each CLI flag beats its manifest `[check]` key, which beats the baked
             // default; the two budgets never borrow each other's layers.
             let check = super::manifest::manifest_check_section(&input_path);
             let budget = complexity_budget.or_else(|| check.as_ref()?.complexity_budget);
@@ -1389,7 +1388,7 @@ pub fn cmd_emit_package(command: radix::services::EmitCommand, format: bool, lin
         );
         crate::exit_status::exit_usage();
     }
-    // SGR-U2: `.fab` metal-text emits take the package lane's merged
+    // `.fab` metal-text emits take the package lane's merged
     // consumer, mirroring the build branch — radix-program::emit has no
     // MirMetal artifact plan and reports the input as unsupported.
     if use_package_compiler_from_args(command.target, &command.input, command.package)
