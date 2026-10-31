@@ -167,7 +167,7 @@ fn sibling_import_modules(analysis: &AnalyzedModule) -> std::collections::BTreeM
         let path = analysis.interner.resolve(import.path).to_owned();
         // A selective import binds no namespace, so the identity table keys it
         // by its raw path; a namespace import keys by the binding its items
-        // spell (the alias when one was spelled, D7.7's declared module name
+        // spell (the alias when one was spelled, the declared module name
         // otherwise) — the same key the analysis builds.
         let keys = if import.selective {
             vec![path.clone()]

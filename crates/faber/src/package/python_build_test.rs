@@ -29,7 +29,7 @@ fn build(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
 #[test]
 fn python_multi_module_package_builds_and_runs() {
     // The regio shape: a sibling that declares `module geometry`, imported by
-    // the entry with the default binding (D7.7). The build must write the
+    // the entry with the default binding. The build must write the
     // sibling module file plus the entry, the entry must import the sibling,
     // and running the entry with python3 prints the package's answer.
     let dir = test_temp_dir("python-multi-module");

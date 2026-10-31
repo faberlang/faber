@@ -47,7 +47,7 @@ fn build_with_reader_locale(root: &Path) -> Result<TsProgram, Vec<Diagnostic>> {
 
 #[test]
 fn a_default_named_import_binds_the_declared_module_name() {
-    // The regio shape (D7.7): the sibling file is planum.fab but declares
+    // The regio shape: the sibling file is planum.fab but declares
     // `module geometry`, so an import that spells no binding must reach the
     // declared name, not the file stem.
     if !tool_available("tsc") || !tool_available("node") {
