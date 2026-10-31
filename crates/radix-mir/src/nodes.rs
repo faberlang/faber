@@ -1710,12 +1710,27 @@ pub enum MirSermoOp {
         frame: DefId,
     },
     DrainCursor,
+    /// Release one lexical storage slot without explicitly closing the
+    /// conversation. The runtime drops its handle reference; aliases that
+    /// escaped the scope keep the conversation alive. This is emitted by
+    /// lexical-scope cleanup for resource-bearing locals.
+    ReleaseStorage,
+    /// Recover an authenticated native resource id from a retained channel.
+    ResourceId,
+    /// Whether the previous resource-id lookup failed.
+    ResourceIdFailed,
+    /// Take the previous resource-id lookup failure message.
+    ResourceIdError,
 }
 
 impl MirSermoOp {
     #[must_use]
     pub fn spelling(&self) -> &'static str {
         match self {
+            Self::ReleaseStorage => "release_storage",
+            Self::ResourceId => "resource_id",
+            Self::ResourceIdFailed => "resource_id_failed",
+            Self::ResourceIdError => "resource_id_error",
             Self::ViewMeus => "view_meus",
             Self::ViewTuus => "view_tuus",
             Self::Send => "send",

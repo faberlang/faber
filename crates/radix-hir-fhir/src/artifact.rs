@@ -84,7 +84,7 @@ pub struct RadixBackwardWire {
 pub struct FileInterfaceSnapshot {
     /// Closed ordinary-callable proof contracts (schema v63).
     pub eligibility_contracts: Vec<(Symbol, EligibilityContractWire)>,
-    /// Imported device contracts, retaining compiled-body policy (schema v63).
+    /// Imported device contracts, retaining compiled-body policy (schema v64).
     pub device_contracts: Vec<(Symbol, DeviceContractWire)>,
     pub exports: Vec<(Symbol, FileExportSnapshot)>,
     /// `@ nondum` gates of exported free functions, keyed by the
@@ -94,6 +94,17 @@ pub struct FileInterfaceSnapshot {
     /// consumer-visible member spelling (schema v52). A constant absent here
     /// did not fold and stays non-constant for a consumer.
     pub const_values: Vec<(Symbol, ConstValueWire)>,
+    /// Export members that are constants (schema v63), sorted. A constant
+    /// export rides [`FileExportSnapshot::Type`] with its value type, so this
+    /// set is what distinguishes a constant from a type export: without it a
+    /// loaded unit cannot answer "is this export a constant" the way the
+    /// direct surface does.
+    pub const_members: Vec<Symbol>,
+    /// Canonical export name to consumer-visible (projected) `exports` key
+    /// (schema v63), sorted. A locale-projected library interface keys its
+    /// exports by surface spellings; canonical names (selective imports,
+    /// canonical const lookups) resolve through this map.
+    pub canonical_exports: Vec<(Symbol, Symbol)>,
 }
 
 /// Portable imported-device contract.
@@ -836,13 +847,19 @@ pub struct FunctionProvenanceTableWire {
 /// shared-field ordinal against its union definition so FHIR can retain those
 /// member comments; schema-v61 artifacts fail closed because the serialized
 /// owner-kind enum gained a variant.
-/// Version 63 carries the kernel-eligibility authority: mandatory
+/// Version 63 adds `const_members` and `canonical_exports` to the file
+/// interface snapshot: the resolver facts the Go selective-import seam reads
+/// (`namespace_file_const`, canonical-to-projected export resolution). Without
+/// them a loaded unit misclassifies a selectively imported constant as a type
+/// member and cannot resolve a canonical library member name at all;
+/// schema-v62 artifacts fail closed because the snapshot struct gained fields.
+/// Version 64 carries the kernel-eligibility authority: mandatory
 /// mode-independent proof facts per local callable (`HirArtifact::kernel_eligibility`,
 /// with structured reasons and complete direct call edges), imported device
 /// contracts retaining their compiled-body policy, and closed scalar-f32
 /// source proofs on imported ordinary callables in file-interface snapshots;
-/// schema-v62 artifacts fail closed.
-pub const SCHEMA_VERSION: u32 = 63;
+/// schema-v63 artifacts fail closed.
+pub const SCHEMA_VERSION: u32 = 64;
 
 /// Portable boundary where a retained runtime shape equality is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1337,7 +1354,7 @@ pub struct HirArtifact {
     /// Per-target inferred device requirements (schema v32).
     pub kernel_requirements: KernelRequirementsWire,
 
-    /// Mode-independent original typed-HIR proof facts (schema v63).
+    /// Mode-independent original typed-HIR proof facts (schema v64).
     pub kernel_eligibility: KernelEligibilityWire,
 
     /// Resolved edge-policy dispatch and generic provider facts (schema v33).

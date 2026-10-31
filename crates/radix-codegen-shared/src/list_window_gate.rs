@@ -152,7 +152,7 @@ pub fn reject_list_window(
     }
     Err(CodegenError {
         message: format!(
-            "the list window `xs[lo‥hi]` is not supported on the {target:?} target: \
+            "the list window `xs[lo ‥ hi]` is not supported on the {target:?} target: \
              only the Faber source emitter and the MIR runner implement it"
         ),
         args: vec![

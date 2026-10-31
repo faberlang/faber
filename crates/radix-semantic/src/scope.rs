@@ -32,11 +32,12 @@
 use super::types::{FuncSig, Type, TypeId, TypeTable};
 use crate::file_interface::{
     FileExportKind, FileInterface, FileInterfaceError, InterfaceBodyChannel,
-    InterfaceCanonicalBody, InterfaceConstValue, InterfaceDeviceContract, InterfaceDeviceRole,
-    InterfaceDeviceVisibility, InterfaceEligibilityContract, InterfaceEligibilityProof,
-    InterfaceGenericParam, InterfaceLibraryIdentity, InterfaceMemberKind, InterfaceMethodExport,
-    InterfaceNominalExport, InterfaceNominalKind, InterfaceStructExport, InterfaceUnavailable,
-    import_interface_callable_with_resolver, import_interface_type_with_resolver,
+    InterfaceBuiltinNominal, InterfaceCanonicalBody, InterfaceConstValue, InterfaceDeviceContract,
+    InterfaceDeviceRole, InterfaceDeviceVisibility, InterfaceEligibilityContract,
+    InterfaceEligibilityProof, InterfaceGenericParam, InterfaceLibraryIdentity,
+    InterfaceMemberKind, InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind,
+    InterfaceStructExport, InterfaceUnavailable, import_interface_callable_with_resolver,
+    import_interface_type_with_resolver,
 };
 use crate::locale::LocalePack;
 use crate::passes::visibility_annotation::VisibilityTier;
@@ -442,7 +443,7 @@ pub struct ImportedFileInterface {
     /// consts are first-class value references (`module.CONST`), resolved by
     /// [`Resolver::namespace_file_const`].
     const_members: FxHashSet<LexSymbol>,
-    /// Folded values of const members whose exporter folded them (ST2-1),
+    /// Folded values of const members whose exporter folded them,
     /// keyed like `const_members`. A const without an entry is not constant
     /// in a consumer's `=` initializer.
     const_values: FxHashMap<LexSymbol, InterfaceConstValue>,
@@ -472,15 +473,14 @@ struct ImportedFileType {
     ty: TypeId,
     def_id: Option<DefId>,
     methods: Vec<ImportedFileInterfaceMethod>,
-    /// Ordered declaration parameter kinds for the exported alias/nominal
-    /// (S0-R1). Drives kind-directed application checking on
-    /// `namespace.Type<…>` uses; empty for const exports and legacy
-    /// artifact-restored interfaces.
+    /// Ordered declaration parameter kinds for the exported alias/nominal.
+    /// Drives kind-directed application checking on `namespace.Type<…>` uses;
+    /// empty for const exports and legacy artifact-restored interfaces.
     decl_param_kinds: Vec<radix_syntax::GenericParamKind>,
 }
 
 /// One `@ ad` route served by an imported file, with its conversation
-/// types materialized into this file's type table (D6.11).
+/// types materialized into this file's type table.
 #[derive(Debug, Clone, Copy)]
 pub struct ImportedAdRoute {
     pub route: LexSymbol,
@@ -505,7 +505,7 @@ pub struct ImportedFileInterfaceMethod {
     /// Declared `axis` markers in parameter order; empty when the exporter
     /// predates the flag or the method declares none.
     pub axis: Vec<bool>,
-    /// Member visibility for `genus` methods (D5.3); public elsewhere.
+    /// Member visibility for `genus` methods; public elsewhere.
     pub visibility: radix_syntax::MemberVisibility,
     /// `@ nondum` gates of a `genus` method; every call is refused (SEM017).
     pub unavailable: Vec<InterfaceUnavailable>,
@@ -534,9 +534,9 @@ pub struct ImportedFileStructField {
     pub ty: TypeId,
     pub optional: bool,
     pub required: bool,
-    /// Authored genus field modifier (D16.1), carried across the interface.
+    /// Authored genus field modifier, carried across the interface.
     pub modifier: Option<radix_syntax::FieldModifier>,
-    /// Member visibility (D5.3), carried across the interface.
+    /// Member visibility, carried across the interface.
     pub visibility: radix_syntax::MemberVisibility,
     pub init: Option<HirExpression>,
 }
@@ -581,7 +581,7 @@ pub struct ImportedEnumVariant {
     /// omitted from `fields`. The row stays visible so the commune projection
     /// can arm the variant (its pattern binds only the shared field), but
     /// [`Resolver::variant_child`] excludes the row so the package-MIR merge
-    /// still fails closed on the unknown payload identity (council-11).
+    /// still fails closed on the unknown payload identity.
     pub payload_unresolved: bool,
 }
 
@@ -873,7 +873,7 @@ impl BareVariantLookup {
 /// Result of resolving a variant path's qualified imported parent (`a.A.X`).
 ///
 /// Qualification binds the imported parent identity before any bare-variant
-/// fallback (CTO UVN-1): two imported unions may share a terminal variant
+/// fallback: two imported unions may share a terminal variant
 /// name, and a miss against an identified variant-bearing parent is a hard
 /// error — it never falls through to the bare table and binds through another
 /// union.
@@ -925,12 +925,12 @@ pub struct Resolver {
     builtin_sermo_def_id: Option<DefId>,
     builtin_meus_def_id: Option<DefId>,
     builtin_tuus_def_id: Option<DefId>,
-    /// Builtin generic genus `trapped<R, T>` (f9d8a611): definition id, plus
+    /// Builtin generic genus `trapped<R, T>`: definition id, plus
     /// whether the program applied it (a `trapped<...>` type position or a
     /// `capta` boundary, which applies it implicitly).
     builtin_trapped_def_id: Option<DefId>,
     builtin_trapped_applied: bool,
-    /// Conversation types of `@ ad` routes served by imported files (D6.11).
+    /// Conversation types of `@ ad` routes served by imported files.
     imported_ad_routes: Vec<ImportedAdRoute>,
     builtin_status_variants: Vec<(DefId, LexSymbol)>,
     variant_parents: FxHashMap<DefId, DefId>,
@@ -988,8 +988,8 @@ pub struct Resolver {
     imported_enum_variants: FxHashMap<DefId, Vec<ImportedEnumVariant>>,
     /// `@ commune` fields keyed by the union's `DefId` (local after lowering,
     /// imported after file-interface install). Runtime-only: FHIR snapshots
-    /// rebuild imported rows from the interface; TEU3 carries the region on
-    /// HIR for local emit.
+    /// rebuild imported rows from the interface; HIR carries the region on
+    /// local enums for emission.
     commune_fields: FxHashMap<DefId, Vec<CommuneField>>,
     /// Conversion coherence registry keyed by the ordered concrete pair
     /// `(source → destination)`. Builtin and user rows share this one
@@ -1032,7 +1032,7 @@ pub struct Resolver {
     /// names both members, and `Color`/`Forma` name their variants. Runtime-only;
     /// excluded from snapshots.
     subject_member_sets: FxHashMap<DefId, Vec<String>>,
-    /// Selective imports that bind a type export (D22.5), keyed by the
+    /// Selective imports that bind a type export, keyed by the
     /// caller-owned binding `DefId` → (import path, exported spelling). The
     /// binding names the imported type itself: type positions resolve it to
     /// the same `TypeId` as the qualified path. Runtime-only; excluded from
@@ -1042,13 +1042,13 @@ pub struct Resolver {
     /// `@ nondum`, keyed by the caller-owned binding `DefId`. Every use of the
     /// binding is refused (SEM017). Runtime-only; excluded from snapshots.
     unavailable_bindings: FxHashMap<DefId, Vec<InterfaceUnavailable>>,
-    /// Declaration parameter names of imported implendum exports (D1.2).
+    /// Declaration parameter names of imported implendum exports.
     imported_contract_type_params: FxHashMap<DefId, Vec<LexSymbol>>,
     /// Declaration parameter names of imported generic enum exports, keyed by
     /// the consumer enum `DefId`. Variant payload fields reference these names,
     /// so construction needs them to substitute applied witnesses.
     imported_enum_type_params: FxHashMap<DefId, Vec<LexSymbol>>,
-    /// `@ radix contract` roles of imported implendum exports (D1.4).
+    /// `@ radix contract` roles of imported implendum exports.
     imported_contract_roles: FxHashMap<DefId, String>,
 }
 
@@ -1231,6 +1231,12 @@ impl Resolver {
         types: &mut TypeTable,
         locale_pack: Option<&LocalePack>,
     ) -> Result<Vec<FileInterfaceSkippedExport>, FileInterfaceError> {
+        // Imported interface snapshots can contain builtin frame nominals, but
+        // interface availability is not a source-level use. The analysis setup
+        // registers frame identities when the program uses frame syntax or
+        // imports `norma:db`; registering here would leak the unqualified
+        // status variants (notably `item`) into every consumer's scope and
+        // collide with ordinary user/import bindings.
         let mut imported_interfaces = FxHashMap::default();
         let mut skipped = Vec::new();
 
@@ -1312,8 +1318,8 @@ impl Resolver {
                             export_identity.as_ref(),
                             InterfaceGenericParam::kinds(&nominal.params),
                         );
-                        // Contract arity and argument substitution (D1.2)
-                        // need the imported implendum's parameter names.
+                        // Contract arity and argument substitution need the
+                        // imported implendum's parameter names.
                         if let ImportedFileExport::Type(ImportedFileType {
                             def_id: Some(def_id),
                             ..
@@ -1621,7 +1627,7 @@ impl Resolver {
 
     /// Materialize the conversation types of imported `@ ad` handlers. A
     /// route whose opener or reply names a nominal this file cannot see stays
-    /// untyped: its call sites keep bare `sermo` (D6.12).
+    /// untyped: its call sites keep bare `sermo`.
     fn import_ad_routes(
         &mut self,
         interfaces: &BTreeMap<String, FileInterface>,
@@ -1785,8 +1791,8 @@ impl Resolver {
         // namespace's nominal shells exist: a variant field may reference a
         // nominal from a sibling module that sorts later in the interface map,
         // and eager remap would skip the whole export (WARN014) on an
-        // otherwise-valid cross-module union (S1-U2: gradus `capsula.Manifesta`
-        // carries `manifestum.ManifestumGguf`).
+        // otherwise-valid cross-module union whose payload names a nominal
+        // exported by a sibling module.
         let variants = nominal
             .variants
             .iter()
@@ -1838,9 +1844,9 @@ impl Resolver {
     /// row itself always stays, flagged `payload_unresolved`: the commune
     /// projection arms every variant from these rows and its pattern binds
     /// only the shared field, so a dropped row would leave that variant to
-    /// the runtime trap fallback, while `variant_child`
-    /// excludes flagged rows so the package-MIR merge still fails closed on
-    /// the unknown payload identity (council-11 `correct_before_next_phase`).
+    /// the runtime trap fallback, while `variant_child` excludes flagged
+    /// rows so the package-MIR merge fails closed on the unknown payload
+    /// identity.
     fn import_enum_variants_partial(
         &mut self,
         enum_def: DefId,
@@ -2194,6 +2200,22 @@ impl Resolver {
     #[must_use]
     pub fn namespace_has_file_interface(&self, namespace: LexSymbol) -> bool {
         self.file_interfaces.contains_key(&namespace)
+    }
+
+    /// The portable library identity of a namespace's file interface, when
+    /// the exporter recorded one (`norma:console` carries its provider package
+    /// and module path; a contract-installed interface carries none).
+    ///
+    /// The identity names the *provider*, not the consumer's binding, so it
+    /// stays stable under any import alias.
+    #[must_use]
+    pub fn namespace_file_identity(
+        &self,
+        namespace: LexSymbol,
+    ) -> Option<&InterfaceLibraryIdentity> {
+        self.file_interfaces
+            .get(&namespace)
+            .and_then(|interface| interface.identity.as_ref())
     }
 
     /// Record that a selective import binding names an imported type export.
@@ -2641,7 +2663,7 @@ impl Resolver {
 
     /// Ordered declaration parameter kinds for an imported file namespace
     /// type member (`module.Type`), from the interface's `{name, kind}` export
-    /// metadata (S0-R1). `None` when the member is not a type export.
+    /// metadata. `None` when the member is not a type export.
     #[must_use]
     pub fn namespace_file_decl_param_kinds(
         &self,
@@ -2686,7 +2708,7 @@ impl Resolver {
     }
 
     /// Folded compile-time value of a post-HIR canonical file-interface CONST
-    /// member, when its exporter folded one (ST2-1). `None` for a const whose
+    /// member, when its exporter folded one. `None` for a const whose
     /// initializer did not fold, and for every non-const member.
     #[must_use]
     pub fn namespace_file_const_value_canonical(
@@ -3032,7 +3054,7 @@ impl Resolver {
     }
 
     /// Export name of each imported `genus` and `discretio` (the display
-    /// name `print` renders as a construction literal, D2.8).
+    /// name `print` renders as a construction literal).
     #[must_use]
     pub fn imported_file_nominal_names(&self) -> Vec<(DefId, LexSymbol)> {
         self.file_interfaces
@@ -3047,7 +3069,8 @@ impl Resolver {
     }
 
     /// Imported `genus` declarations reached through a cross-package
-    /// namespace binding: their `@ interna` members are unreachable (D5.3).
+    /// namespace binding: their `@ interna` members are inaccessible across
+    /// that package boundary.
     #[must_use]
     pub fn imported_cross_package_structs(&self) -> Vec<DefId> {
         self.file_interfaces
@@ -3077,7 +3100,7 @@ impl Resolver {
             .collect()
     }
 
-    /// Declaration parameter names of an imported implendum (D1.2).
+    /// Declaration parameter names of an imported implendum.
     #[must_use]
     pub fn imported_contract_type_params(&self, def_id: DefId) -> Option<&[LexSymbol]> {
         self.imported_contract_type_params
@@ -3093,7 +3116,7 @@ impl Resolver {
             .map(Vec::as_slice)
     }
 
-    /// `@ radix contract` role of an imported implendum (D1.4).
+    /// `@ radix contract` role of an imported implendum.
     #[must_use]
     pub fn imported_contract_role(&self, def_id: DefId) -> Option<&str> {
         self.imported_contract_roles
@@ -3705,7 +3728,50 @@ impl Resolver {
         self.builtin_tuus_def_id
     }
 
-    /// Builtin `trapped<R, T>` genus definition id (f9d8a611).
+    /// Map a portable builtin frame nominal to this resolver's definition id.
+    ///
+    /// Returns `None` when the frame types are not registered in this
+    /// compilation, so a consumer that never uses frame syntax (and never
+    /// imports `norma:db`) skips the export instead of binding it to an
+    /// unrelated definition.
+    #[must_use]
+    pub fn builtin_nominal_def_id(&self, builtin: InterfaceBuiltinNominal) -> Option<DefId> {
+        match builtin {
+            InterfaceBuiltinNominal::Sermo => self.builtin_sermo_def_id(),
+            InterfaceBuiltinNominal::Scrinium => self.builtin_scrinium_def_id(),
+            InterfaceBuiltinNominal::Meus => self.builtin_meus_def_id(),
+            InterfaceBuiltinNominal::Tuus => self.builtin_tuus_def_id(),
+            InterfaceBuiltinNominal::Status => self.builtin_status_def_id(),
+        }
+    }
+
+    /// Recognize a compiler-owned frame nominal by definition id when
+    /// snapshotting an interface, so builtin frame declarations travel as
+    /// portable builtin identities instead of carrying a provider module
+    /// identity they do not have.
+    #[must_use]
+    pub fn builtin_nominal_for_def_id(
+        &self,
+        kind: InterfaceNominalKind,
+        def_id: DefId,
+    ) -> Option<InterfaceBuiltinNominal> {
+        let builtin = if Some(def_id) == self.builtin_sermo_def_id() {
+            InterfaceBuiltinNominal::Sermo
+        } else if Some(def_id) == self.builtin_scrinium_def_id() {
+            InterfaceBuiltinNominal::Scrinium
+        } else if Some(def_id) == self.builtin_meus_def_id() {
+            InterfaceBuiltinNominal::Meus
+        } else if Some(def_id) == self.builtin_tuus_def_id() {
+            InterfaceBuiltinNominal::Tuus
+        } else if Some(def_id) == self.builtin_status_def_id() {
+            InterfaceBuiltinNominal::Status
+        } else {
+            return None;
+        };
+        (builtin.kind() == kind).then_some(builtin)
+    }
+
+    /// Builtin `trapped<R, T>` genus definition id.
     #[must_use]
     pub fn builtin_trapped_def_id(&self) -> Option<DefId> {
         self.builtin_trapped_def_id
@@ -3946,7 +4012,7 @@ impl Resolver {
     /// An imported variant whose payload failed consumer-side remap is left
     /// out, matching [`Self::variant_child`]: the consumer cannot name it in a
     /// pattern, so coverage is proven over the partial remap and codegen
-    /// synthesizes the fallback arm.
+    /// synthesizes a fallback arm.
     #[must_use]
     pub fn non_local_enum_variants(&self) -> Vec<(DefId, Vec<DefId>)> {
         let mut lists: Vec<(DefId, Vec<DefId>)> = self
@@ -4269,7 +4335,7 @@ impl Resolver {
 
     /// Return whether the current context is inside a loop in this function.
     ///
-    /// `perge` targets the nearest loop (ruling R3): a plain `fac` block is
+    /// `perge` targets the nearest loop: a plain `fac` block is
     /// [`ScopeKind::Breakable`], not a loop, so the search passes through it.
     /// A function or closure boundary stops the search.
     #[must_use]
@@ -4384,6 +4450,9 @@ impl Resolver {
                 let eligibility_contracts = iface.eligibility_contracts;
                 let unavailable = iface.unavailable;
                 let const_values = iface.const_values;
+                let const_members: FxHashSet<LexSymbol> = iface.const_members.into_iter().collect();
+                let canonical_exports: FxHashMap<LexSymbol, LexSymbol> =
+                    iface.canonical_exports.into_iter().collect();
                 let exports: FxHashMap<LexSymbol, ImportedFileExport> = iface
                     .exports
                     .into_iter()
@@ -4467,10 +4536,10 @@ impl Resolver {
                     ImportedFileInterface {
                         exports,
                         tensor_edge_policy_requirements: FxHashMap::default(),
-                        canonical_exports: FxHashMap::default(),
+                        canonical_exports,
                         strict_members: false,
                         identity: None,
-                        const_members: FxHashSet::default(),
+                        const_members,
                         const_values: const_values
                             .into_iter()
                             .map(|(member, value)| (member, interface_const_value_from_wire(value)))
@@ -4660,6 +4729,14 @@ impl Resolver {
                     .map(|(&member, contract)| (member, interface_device_to_wire(contract)))
                     .collect();
                 device_contracts.sort_by_key(|(member, _)| member.0);
+                let mut const_members: Vec<_> = imported.const_members.iter().copied().collect();
+                const_members.sort_by_key(|member| member.0);
+                let mut canonical_exports: Vec<_> = imported
+                    .canonical_exports
+                    .iter()
+                    .map(|(&canonical, &projected)| (canonical, projected))
+                    .collect();
+                canonical_exports.sort_by_key(|(canonical, _)| canonical.0);
                 (
                     ns,
                     FileInterfaceSnapshot {
@@ -4668,6 +4745,8 @@ impl Resolver {
                         exports,
                         unavailable,
                         const_values,
+                        const_members,
+                        canonical_exports,
                     },
                 )
             })

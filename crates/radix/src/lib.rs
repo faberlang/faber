@@ -58,9 +58,9 @@ pub mod program {
     #[cfg(feature = "mir-wasm")]
     pub use radix_program::wasm;
     pub use radix_program::{
-        LibraryImportBinding, PackageFile, analyze, artifact_plan, discovery, emit, file_interface,
-        frontmatter, import_graph, library, lockfile, manifest, member_path, modules, paths,
-        qualify, route_table, source_files, test_source_filter,
+        LibraryImportBinding, PYTHON_ENTRY_FILE, PackageFile, analyze, artifact_plan, discovery,
+        emit, file_interface, frontmatter, import_graph, library, lockfile, manifest, member_path,
+        modules, paths, qualify, route_table, source_files, test_source_filter,
     };
     #[cfg(feature = "hir-rust")]
     pub use radix_program::{codegen, rust_target};

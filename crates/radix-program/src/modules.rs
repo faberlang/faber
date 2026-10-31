@@ -59,6 +59,54 @@ fn module_segments(source_root: &Path, file: &Path) -> Vec<String> {
 /// `radix_codegen_shared::ident`.
 pub use radix_codegen_shared::sanitize_rust_module_ident;
 
+/// Refuse two source files that derive one module identity, naming both
+/// files and the identity they share.
+///
+/// The identity (segments) is the package graph's key and every target's
+/// per-unit name — the Rust `mod` tree, the Python writer's file
+/// (`twin_.fab` and `_twin.fab` both become `twin.py`). Sanitization trims
+/// underscores, so distinct file names can collide; the second file would
+/// silently replace the first in the graph and one unit's code would drop
+/// from every artifact. The check names the collision so the package is
+/// refused by name instead of quietly losing a unit.
+pub fn detect_module_name_collisions(
+    files: &[super::PackageFile],
+) -> Vec<radix_module::diagnostics::Diagnostic> {
+    let mut owners: std::collections::BTreeMap<&[String], &Path> =
+        std::collections::BTreeMap::new();
+    let mut collisions = Vec::new();
+    for file in files {
+        let Some(prior) = owners.get(file.module_segments.as_slice()) else {
+            owners.insert(file.module_segments.as_slice(), file.path.as_path());
+            continue;
+        };
+        collisions.push(
+            crate::package_diagnostic_error(format!(
+                "package module name collision: {} and {} both derive module {}; \
+                 rename one of the files",
+                prior.display(),
+                file.path.display(),
+                module_display_name(&file.module_segments)
+            ))
+            .with_file(file.path.display().to_string())
+            .with_arg("issue", "package_module_name_collision")
+            .with_arg("module", module_display_name(&file.module_segments))
+            .with_arg("prior", prior.display().to_string()),
+        );
+    }
+    collisions
+}
+
+/// The dotted spelling a collision is refused by: the identity's segments,
+/// or the source-root module's `__init__` spelling for empty segments.
+fn module_display_name(segments: &[String]) -> String {
+    if segments.is_empty() {
+        "__init__".to_owned()
+    } else {
+        segments.join(".")
+    }
+}
+
 #[cfg(test)]
 #[path = "modules_test.rs"]
 mod tests;

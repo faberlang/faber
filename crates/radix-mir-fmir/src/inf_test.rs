@@ -9,10 +9,11 @@ use crate::schema::{
     FmirTextToolchainSection, FmirTextTypesSection, PACKAGE_MIR_ARTIFACT_VERSION,
 };
 use crate::{decode_binary_image, encode_binary_image};
+use radix_hir::DefId;
 use radix_lexer::Span;
 use radix_mir::{
     MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirOperand, MirProgram,
-    MirScalarLayout, MirTerminator, MirTerminatorKind, MirType,
+    MirScalarLayout, MirSermoOp, MirTerminator, MirTerminatorKind, MirType,
 };
 use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 
@@ -159,4 +160,24 @@ fn the_new_variants_are_appended_so_every_earlier_index_is_unchanged() {
         index(postcard::to_allocvec(&MirScalarLayout::Magnus).expect("postcard")),
         14
     );
+}
+
+#[test]
+fn sermo_variants_append_without_shifting_the_existing_wire_indices() {
+    let index = |value: MirSermoOp| postcard::to_allocvec(&value).expect("postcard")[0];
+    assert_eq!(index(MirSermoOp::ViewMeus), 0);
+    assert_eq!(index(MirSermoOp::ViewTuus), 1);
+    assert_eq!(index(MirSermoOp::Send), 2);
+    assert_eq!(index(MirSermoOp::Flush), 3);
+    assert_eq!(index(MirSermoOp::Finish), 4);
+    assert_eq!(index(MirSermoOp::Close), 5);
+    assert_eq!(index(MirSermoOp::CloseFailed), 6);
+    assert_eq!(index(MirSermoOp::CloseError), 7);
+    assert_eq!(index(MirSermoOp::Receive { frame: DefId(7) }), 8);
+    assert_eq!(index(MirSermoOp::Cursor { frame: DefId(7) }), 9);
+    assert_eq!(index(MirSermoOp::DrainCursor), 10);
+    assert_eq!(index(MirSermoOp::ReleaseStorage), 11);
+    assert_eq!(index(MirSermoOp::ResourceId), 12);
+    assert_eq!(index(MirSermoOp::ResourceIdFailed), 13);
+    assert_eq!(index(MirSermoOp::ResourceIdError), 14);
 }

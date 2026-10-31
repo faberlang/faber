@@ -1,0 +1,718 @@
+//! Python package build tests: the module set the build writes and runs.
+
+use std::fs;
+use std::process::Command;
+
+use super::super::test_support::test_temp_dir;
+use super::*;
+use radix::module::codegen::Target;
+use radix::module::driver::Config;
+
+/// Build `dir` for Python and return `(entry path, module root)`.
+fn build(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let layout = super::super::discover_build_layout(dir).expect("layout");
+    let entry = build_python_program(
+        &Config::default().with_target(Target::HirPython),
+        dir,
+        &layout,
+        std::path::Path::new("."),
+        false,
+        false,
+        None,
+        radix::services::DiagnosticMode::Normal,
+    )
+    .expect("python package build");
+    let module_root = layout.cargo_target_dir.join("faber").join("python");
+    (entry, module_root)
+}
+
+#[test]
+fn python_multi_module_package_builds_and_runs() {
+    // The regio shape: a sibling that declares `module geometry`, imported by
+    // the entry with the default binding. The build must write the
+    // sibling module file plus the entry, the entry must import the sibling,
+    // and running the entry with python3 prints the package's answer.
+    let dir = test_temp_dir("python-multi-module");
+    fs::create_dir_all(dir.join("src")).expect("src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "python-multi"
+version = "0.1.0"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("manifest");
+    fs::write(
+        dir.join("src/planum.fab"),
+        r#"
+module geometry
+
+@ public
+fn area(int width, int height) → int {
+    return width * height
+}
+"#,
+    )
+    .expect("sibling");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./planum"
+
+main {
+    print geometry.area(3, 4)
+}
+"#,
+    )
+    .expect("entry");
+
+    let layout = super::super::discover_build_layout(&dir).expect("layout");
+    let entry = build_python_program(
+        &Config::default().with_target(Target::HirPython),
+        &dir,
+        &layout,
+        std::path::Path::new("."),
+        false,
+        false,
+        None,
+        radix::services::DiagnosticMode::Normal,
+    )
+    .expect("python package build");
+    let module_root = layout.cargo_target_dir.join("faber").join("python");
+    assert_eq!(entry, module_root.join("main.py"));
+    let sibling = module_root.join("planum.py");
+    assert!(
+        sibling.is_file(),
+        "sibling module missing: {}",
+        sibling.display()
+    );
+    let entry_code = fs::read_to_string(&entry).expect("entry code");
+    assert!(
+        entry_code.contains("import planum as geometry"),
+        "entry must import the sibling module:\n{entry_code}"
+    );
+
+    let run = Command::new("python3")
+        .arg(&entry)
+        .output()
+        .expect("run python3");
+    assert!(
+        run.status.success(),
+        "python3 failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "12\n",
+        "package run mismatch: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// Filenames and imports share one analyzed identity: a nested sibling is
+/// `sub/thing.py` and every importer spells `sub.thing` (never the textual
+/// `./sub/thing` transform), a selective import binds members through
+/// `from … import`, and an aliased namespace import keeps its alias. The
+/// entry runs and prints, proving the set is a working Python package.
+#[test]
+fn python_package_aligns_nested_selective_and_aliased_imports() {
+    let dir = test_temp_dir("python-align-imports");
+    fs::create_dir_all(dir.join("src/sub")).expect("src/sub");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "python-align"
+version = "0.1.0"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("manifest");
+    fs::write(
+        dir.join("src/sub/peer.fab"),
+        r#"
+module peer
+
+@ public
+fn twice(int x) → int {
+    return x * 2
+}
+"#,
+    )
+    .expect("nested peer");
+    fs::write(
+        dir.join("src/sub/thing.fab"),
+        r#"
+module thing
+
+import from "./peer"
+
+@ public
+fn quad(int x) → int {
+    return peer.twice(peer.twice(x))
+}
+"#,
+    )
+    .expect("nested sibling");
+    fs::write(
+        dir.join("src/shapes.fab"),
+        r#"
+module shapes
+
+@ public
+const int K = 7
+
+@ public
+fn area(int width, int height) → int {
+    return width * height
+}
+"#,
+    )
+    .expect("flat sibling");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./sub/thing"
+import from "./shapes" shapes as sh
+import from "./shapes" const K, area as surface
+
+main {
+    print thing.quad(3)
+    print sh.K
+    print K + surface(2, 5)
+}
+"#,
+    )
+    .expect("entry");
+
+    let (entry, module_root) = build(&dir);
+    assert_eq!(entry, module_root.join("main.py"));
+    assert!(
+        module_root.join("sub/thing.py").is_file(),
+        "nested sibling must nest by its identity"
+    );
+    assert!(module_root.join("sub/peer.py").is_file());
+    assert!(module_root.join("shapes.py").is_file());
+    let thing_code = fs::read_to_string(module_root.join("sub/thing.py")).expect("thing code");
+    assert!(
+        thing_code.contains("import sub.peer as peer"),
+        "a nested unit must import its peer through the analyzed identity:\n{thing_code}"
+    );
+    let entry_code = fs::read_to_string(&entry).expect("entry code");
+    assert!(
+        entry_code.contains("import sub.thing as thing"),
+        "entry must import the nested sibling dotted:\n{entry_code}"
+    );
+    assert!(
+        entry_code.contains("import shapes as sh"),
+        "aliased namespace import must keep the alias:\n{entry_code}"
+    );
+    assert!(
+        entry_code.contains("from shapes import K, area as surface"),
+        "selective import must bind members with aliases:\n{entry_code}"
+    );
+
+    let run = Command::new("python3")
+        .arg(&entry)
+        .output()
+        .expect("run python3");
+    assert!(
+        run.status.success(),
+        "python3 failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "12\n7\n17\n",
+        "package run mismatch: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// Cleanup is owned: a rebuild deletes the files the previous build recorded
+/// (a renamed unit cannot linger and shadow the new set), and never touches a
+/// `.py` the record does not name — the output can be a user `--out-dir`.
+#[test]
+fn python_build_cleanup_removes_only_owned_files() {
+    let dir = test_temp_dir("python-owned-cleanup");
+    fs::create_dir_all(dir.join("src")).expect("src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "python-owned"
+version = "0.1.0"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("manifest");
+    fs::write(
+        dir.join("src/planum.fab"),
+        r#"
+module geometry
+
+@ public
+fn area(int width, int height) → int {
+    return width * height
+}
+"#,
+    )
+    .expect("first sibling");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./planum"
+
+main {
+    print geometry.area(3, 4)
+}
+"#,
+    )
+    .expect("entry");
+
+    let (entry, module_root) = build(&dir);
+    assert!(module_root.join("planum.py").is_file());
+    // A user file the build never wrote, plus a user nested module.
+    fs::write(module_root.join("user.py"), "# user file\n").expect("user file");
+    fs::create_dir_all(module_root.join("userpkg")).expect("user pkg dir");
+    fs::write(module_root.join("userpkg/__init__.py"), "").expect("user init");
+
+    // Rename the unit: the next build must drop `planum.py` (recorded as
+    // owned) but keep both user files.
+    fs::rename(dir.join("src/planum.fab"), dir.join("src/planum2.fab")).expect("rename");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./planum2"
+
+main {
+    print geometry.area(3, 4)
+}
+"#,
+    )
+    .expect("entry again");
+    let (entry, module_root) = build(&dir);
+    assert!(
+        !module_root.join("planum.py").exists(),
+        "a renamed unit's stale module must go"
+    );
+    assert!(
+        module_root.join("planum2.py").is_file(),
+        "the renamed unit's module must land"
+    );
+    assert!(
+        module_root.join("user.py").is_file(),
+        "a user .py the build never recorded must survive"
+    );
+    assert!(
+        module_root.join("userpkg/__init__.py").is_file(),
+        "a user package directory must survive"
+    );
+
+    let run = Command::new("python3")
+        .arg(&entry)
+        .output()
+        .expect("run python3");
+    assert!(
+        run.status.success(),
+        "python3 failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "12\n");
+}
+
+/// A hand-edited owned record cannot aim cleanup outside the output root:
+/// a planted parent symlink, a `..` walk, an absolute path, or a
+/// Windows-drive-shaped name names nothing this build owns, while the
+/// renamed unit's stale module still goes.
+#[cfg(unix)]
+#[test]
+fn python_cleanup_cannot_leave_the_output_root() {
+    use std::os::unix::fs::symlink;
+
+    let dir = test_temp_dir("python-cleanup-confined");
+    fs::create_dir_all(dir.join("src")).expect("src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "python-confined"
+version = "0.1.0"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("manifest");
+    fs::write(
+        dir.join("src/planum.fab"),
+        r#"
+module geometry
+
+@ public
+fn area(int width, int height) → int {
+    return width * height
+}
+"#,
+    )
+    .expect("sibling");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./planum"
+
+main {
+    print geometry.area(3, 4)
+}
+"#,
+    )
+    .expect("entry");
+
+    let (_, module_root) = build(&dir);
+    assert!(module_root.join("planum.py").is_file());
+
+    // Victims a rewritten record will try to name: one under a planted
+    // parent symlink out of the root, one a `..` walk above it, one by
+    // absolute path, and a drive-shaped in-root name no build writes.
+    let outside = dir.join("outside");
+    fs::create_dir_all(&outside).expect("outside dir");
+    fs::write(outside.join("victim.py"), "# outside victim\n").expect("symlinked victim");
+    let above_root = module_root.parent().unwrap().join("escape.py");
+    fs::write(&above_root, "# escape victim\n").expect("escape victim");
+    let absolute = dir.join("absolute-victim.py");
+    fs::write(&absolute, "# absolute victim\n").expect("absolute victim");
+    fs::write(module_root.join("C:\\victim.py"), "# drive-shaped name\n")
+        .expect("drive-shaped victim");
+    symlink(&outside, module_root.join("link")).expect("planted parent symlink");
+
+    let record = serde_json::json!({
+        "files": [
+            "main.py",
+            "planum.py",
+            "link/victim.py",
+            "../escape.py",
+            absolute.display().to_string(),
+            "C:\\victim.py",
+        ]
+    });
+    fs::write(
+        module_root.join(".faber-python-modules.json"),
+        format!("{record}\n"),
+    )
+    .expect("rewrite record");
+
+    // Rename the unit so `planum.py` is stale and cleanup runs.
+    fs::rename(dir.join("src/planum.fab"), dir.join("src/planum2.fab")).expect("rename");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./planum2"
+
+main {
+    print geometry.area(3, 4)
+}
+"#,
+    )
+    .expect("entry again");
+    let (entry, module_root) = build(&dir);
+
+    assert!(
+        outside.join("victim.py").is_file(),
+        "a symlinked parent must not aim cleanup outside the output root"
+    );
+    assert!(
+        above_root.is_file(),
+        "a `..` walk must not aim cleanup outside the output root"
+    );
+    assert!(
+        absolute.is_file(),
+        "an absolute record path must name nothing this build owns"
+    );
+    assert!(
+        module_root.join("C:\\victim.py").is_file(),
+        "a drive-shaped record name must name nothing this build owns"
+    );
+    assert!(
+        !module_root.join("planum.py").exists(),
+        "a renamed unit's stale module must still go"
+    );
+    assert!(module_root.join("planum2.py").is_file());
+
+    let run = Command::new("python3")
+        .arg(&entry)
+        .output()
+        .expect("run python3");
+    assert!(
+        run.status.success(),
+        "python3 failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "12\n");
+}
+
+/// A recorded module name that has become a symlink unlinks the link and
+/// never the file it points at: a stale `planum.py` repointed at a user's
+/// `notes.txt` loses the link and `notes.txt` keeps its bytes, while a
+/// stale name symlinked out of the output root still deletes nothing.
+#[cfg(unix)]
+#[test]
+fn python_cleanup_unlinks_a_symlinked_stale_name_never_its_target() {
+    use std::os::unix::fs::symlink;
+
+    let dir = test_temp_dir("python-cleanup-symlink");
+    fs::create_dir_all(dir.join("src")).expect("src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "python-symlink"
+version = "0.1.0"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("manifest");
+    fs::write(
+        dir.join("src/planum.fab"),
+        r#"
+module geometry
+
+@ public
+fn area(int width, int height) → int {
+    return width * height
+}
+"#,
+    )
+    .expect("sibling");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./planum"
+
+main {
+    print geometry.area(3, 4)
+}
+"#,
+    )
+    .expect("entry");
+
+    let (_, module_root) = build(&dir);
+    assert!(module_root.join("planum.py").is_file());
+
+    // A user file the build never wrote, with the stale module's name
+    // repointed at it, plus a link aiming outside the root the record will
+    // also name.
+    fs::write(module_root.join("notes.txt"), "# user notes\n").expect("user notes");
+    fs::remove_file(module_root.join("planum.py")).expect("drop stale module");
+    symlink("notes.txt", module_root.join("planum.py")).expect("repoint stale name");
+    let outside = dir.join("outside");
+    fs::create_dir_all(&outside).expect("outside dir");
+    fs::write(outside.join("keep.py"), "# outside target\n").expect("outside target");
+    symlink(&outside.join("keep.py"), module_root.join("escaped.py")).expect("outside link");
+    let record = serde_json::json!({
+        "files": ["main.py", "planum.py", "escaped.py"]
+    });
+    fs::write(
+        module_root.join(".faber-python-modules.json"),
+        format!("{record}\n"),
+    )
+    .expect("rewrite record");
+
+    // Rename the unit so `planum.py` is stale and cleanup runs.
+    fs::rename(dir.join("src/planum.fab"), dir.join("src/planum2.fab")).expect("rename");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./planum2"
+
+main {
+    print geometry.area(3, 4)
+}
+"#,
+    )
+    .expect("entry again");
+    let (entry, module_root) = build(&dir);
+
+    assert!(
+        !module_root.join("planum.py").exists(),
+        "a symlinked stale name must lose the link itself"
+    );
+    assert_eq!(
+        fs::read_to_string(module_root.join("notes.txt")).expect("target bytes"),
+        "# user notes\n",
+        "cleanup must never delete the file a stale symlink points at"
+    );
+    assert!(
+        fs::symlink_metadata(module_root.join("escaped.py"))
+            .expect("outside link")
+            .is_symlink(),
+        "a link out of the output root deletes nothing, so the link stays"
+    );
+    assert!(
+        outside.join("keep.py").is_file(),
+        "a link out of the output root must not reach its target"
+    );
+    assert!(
+        module_root.join("planum2.py").is_file(),
+        "the renamed unit's module must land"
+    );
+
+    let run = Command::new("python3")
+        .arg(&entry)
+        .output()
+        .expect("run python3");
+    assert!(
+        run.status.success(),
+        "python3 failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "12\n");
+}
+
+/// Colliding module names are refused by name, and nothing is written:
+/// `main_.fab` sanitizes to the entry's own `main.py` (the writer emits
+/// modules first and the entry last, so the sibling would be overwritten),
+/// and `twin_.fab`/`_twin.fab` both sanitize to module `twin` (identifier
+/// sanitization trims underscores), colliding before emission at the
+/// identity the package graph keys on.
+#[test]
+fn python_package_refuses_colliding_module_names() {
+    use super::super::test_support::{diagnostic_has_arg, diagnostic_has_issue};
+
+    let write_unit = |dir: &std::path::Path, name: &str, module: &str, fn_name: &str| {
+        fs::write(
+            dir.join(format!("src/{name}.fab")),
+            format!(
+                r#"
+module {module}
+
+@ public
+fn {fn_name}(int x) → int {{
+    return x + 1
+}}
+"#
+            ),
+        )
+        .expect(name);
+    };
+    let build_package = |label: &str| {
+        let dir = test_temp_dir(label);
+        fs::create_dir_all(dir.join("src")).expect("src");
+        fs::write(
+            dir.join("faber.toml"),
+            format!(
+                r#"
+[package]
+name = "{label}"
+version = "0.1.0"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#
+            ),
+        )
+        .expect("manifest");
+        dir
+    };
+    let build = |dir: &std::path::Path| {
+        let layout = super::super::discover_build_layout(dir).expect("layout");
+        let result = build_python_program(
+            &Config::default().with_target(Target::HirPython),
+            dir,
+            &layout,
+            std::path::Path::new("."),
+            false,
+            false,
+            None,
+            radix::services::DiagnosticMode::Normal,
+        );
+        (
+            result.expect_err("colliding module names must be refused"),
+            layout.cargo_target_dir.join("faber").join("python"),
+        )
+    };
+
+    // The sibling that would be overwritten by the entry: `main_.fab`
+    // sanitizes to `main`, the entry's own file name.
+    let dir = build_package("python-entry-collision");
+    write_unit(&dir, "main_", "geometry", "area");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./main_"
+
+main {
+    print geometry.area(4)
+}
+"#,
+    )
+    .expect("entry");
+    let (error, module_root) = build(&dir);
+    let entry_collision = error.iter().any(|diag| {
+        diagnostic_has_issue(diag, "package_python_module_collision")
+            && diagnostic_has_arg(diag, "module", "main")
+            && diagnostic_has_arg(diag, "file", "main.py")
+    });
+    assert!(
+        entry_collision,
+        "the sibling that writes the entry's main.py must be refused by name: {error:?}"
+    );
+    assert!(
+        !module_root.join("main.py").exists(),
+        "a refused package must write no entry"
+    );
+
+    // Two siblings that sanitize to one module identity: the collision is
+    // refused where the graph keys on it, with both files named.
+    let dir = build_package("python-twin-collision");
+    write_unit(&dir, "twin_", "alpha", "one");
+    write_unit(&dir, "_twin", "beta", "two");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./twin_"
+import from "./_twin"
+
+main {
+    print alpha.one(1)
+    print beta.two(1)
+}
+"#,
+    )
+    .expect("entry");
+    let (error, module_root) = build(&dir);
+    let twin_collision = error.iter().any(|diag| {
+        diagnostic_has_issue(diag, "package_module_name_collision")
+            && diagnostic_has_arg(diag, "module", "twin")
+            && error.iter().any(|other| {
+                diagnostic_has_arg(
+                    other,
+                    "prior",
+                    dir.join("src/_twin.fab").display().to_string(),
+                )
+            })
+    });
+    assert!(
+        twin_collision,
+        "two siblings that sanitize to one module must be refused by name, with both files named: {error:?}"
+    );
+    assert!(
+        !module_root.join("twin.py").exists(),
+        "a refused package must write no modules"
+    );
+}

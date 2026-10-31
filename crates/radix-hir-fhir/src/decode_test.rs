@@ -196,6 +196,8 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
                 )],
                 unavailable: Vec::new(),
                 const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
             },
         )],
         used_namespaces: vec![Symbol(0)],
@@ -266,6 +268,8 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
                 )],
                 unavailable: Vec::new(),
                 const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
             },
         )],
         used_namespaces: vec![Symbol(0)],
@@ -451,14 +455,14 @@ fn policy_float_cells_round_trip_through_the_artifact_codec() {
 }
 
 #[test]
-fn decode_rejects_schema_v64_without_ordinary_eligibility_contracts() {
+fn decode_rejects_schema_v63_without_ordinary_eligibility_contracts() {
     let mut artifact = stub_artifact();
-    artifact.schema_version = 64;
+    artifact.schema_version = 63;
     let bytes = encode(&artifact).expect("encode old schema header");
     assert!(matches!(
         decode(&bytes),
         Err(HirArtifactError::UnsupportedSchemaVersion {
-            found: 64,
+            found: 63,
             expected: SCHEMA_VERSION,
         })
     ));

@@ -391,6 +391,8 @@ fn manifest_target_command_probe() {
             None,
             false,
             None,
+            None,
+            None,
         ),
         "build" | "build-explicit" => super::cmd_build(
             radix::services::BuildCommand {

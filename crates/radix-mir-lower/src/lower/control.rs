@@ -419,16 +419,19 @@ impl FunctionBuilder<'_> {
         self.bindings.insert(catch.binding_def_id, handler_binding);
 
         self.capture_depth += 1;
+        let resource_depth = self.resource_scope_depth();
         self.handlers.push(HandlerContext {
             error_place: MirPlace::local(handler_local),
             error_ty,
             error_block: handler_id,
+            resource_locals: Vec::new(),
+            resource_temps: Vec::new(),
             depth: self.capture_depth,
         });
         let omnia = handled_body_is_omnia(body);
         self.open_device_block(omnia, handler_id, MirPlace::local(handler_local), span);
         self.visit_block(body);
-        self.handlers.pop();
+        let handler = self.handlers.pop();
         self.close_device_block(span);
         let body_reaches = self.terminate_open_current(MirTerminatorKind::Goto(after_id), span);
 
@@ -453,6 +456,12 @@ impl FunctionBuilder<'_> {
         let handler_reaches = if handler_entered || !body_diverges {
             self.switch_to(handler_id);
             self.emit_device_handler_exit(catch.span);
+            if let Some(handler) = handler.as_ref() {
+                // The body's scope stayed on the stack when its error edge
+                // sealed the block: release what it declared before the catch
+                // reads the error, then rebalance the scope stack.
+                self.release_handler_resources(handler, resource_depth, catch.span);
+            }
             self.visit_block(&catch.body);
             self.terminate_open_current(MirTerminatorKind::Goto(after_id), catch.span)
         } else {
@@ -1906,6 +1915,7 @@ impl FunctionBuilder<'_> {
                 perge_target: Some(increment),
                 rumpe_target: after,
                 rumpe_used: false,
+                resource_depth: self.resource_scopes.len(),
             });
             if let Some(body) = body {
                 self.visit_block(body);
@@ -2734,6 +2744,7 @@ impl FunctionBuilder<'_> {
             perge_target: Some(capture_exit),
             rumpe_target: capture_exit,
             rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
         });
         let previous_capture = self
             .filum_capture
@@ -2903,10 +2914,13 @@ impl FunctionBuilder<'_> {
             .insert(catch.binding_def_id, LocalBinding { local: handler_local, ty: error_ty });
 
         self.capture_depth += 1;
+        let resource_depth = self.resource_scope_depth();
         self.handlers.push(HandlerContext {
             error_place: MirPlace::local(handler_local),
             error_ty,
             error_block: handler_id,
+            resource_locals: Vec::new(),
+            resource_temps: Vec::new(),
             depth: self.capture_depth,
         });
         self.open_device_block(false, handler_id, MirPlace::local(handler_local), span);
@@ -2937,12 +2951,17 @@ impl FunctionBuilder<'_> {
 
         self.switch_to(then_id);
         self.visit_block(then_block);
-        self.handlers.pop();
+        let handler = self.handlers.pop();
         self.close_device_block(span);
         let then_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
 
         self.switch_to(handler_id);
         self.emit_device_handler_exit(catch.span);
+        if let Some(handler) = handler.as_ref() {
+            // Release what the then-branch declared before the catch reads the
+            // error, then rebalance the scope stack (see lower_handled_block).
+            self.release_handler_resources(handler, resource_depth, catch.span);
+        }
         self.visit_block(&catch.body);
         let handler_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join_id), catch.span);
 
@@ -3038,6 +3057,7 @@ impl FunctionBuilder<'_> {
                 perge_target: Some(body_id),
                 rumpe_target: after_id,
                 rumpe_used: false,
+                resource_depth: self.resource_scopes.len(),
             });
             self.visit_block(block);
             self.breakables.pop();
@@ -3054,6 +3074,7 @@ impl FunctionBuilder<'_> {
             perge_target: Some(test_id),
             rumpe_target: after_id,
             rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
         });
         let eligibility = self.open_eligibility_scope(block, expr.span);
         for stmt in body {
@@ -3123,6 +3144,7 @@ impl FunctionBuilder<'_> {
             perge_target: Some(cond_id),
             rumpe_target: after_id,
             rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
         });
         self.switch_to(body_id);
         self.visit_block(body);
@@ -3266,6 +3288,7 @@ impl FunctionBuilder<'_> {
             perge_target: Some(increment_id),
             rumpe_target: after_id,
             rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
         });
         self.switch_to(body_id);
         self.copy_range_binder(binder, index, index_ty, range.span);
@@ -3541,6 +3564,7 @@ impl FunctionBuilder<'_> {
                 perge_target: Some(increment_id),
                 rumpe_target: loop_after_id,
                 rumpe_used: false,
+                resource_depth: self.resource_scopes.len(),
             });
             self.visit_block(body);
             self.breakables.pop();
@@ -4239,6 +4263,7 @@ impl FunctionBuilder<'_> {
             perge_target: Some(increment_id),
             rumpe_target: after_id,
             rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
         });
         self.visit_block(iter.body);
         self.breakables.pop();
@@ -4437,6 +4462,7 @@ impl FunctionBuilder<'_> {
             perge_target: Some(increment_id),
             rumpe_target: after_id,
             rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
         });
         self.visit_block(body);
         self.breakables.pop();
@@ -4514,15 +4540,29 @@ impl FunctionBuilder<'_> {
         continuation: MirBlockId,
     ) -> Option<()> {
         let (coordinate_def, coordinate_name) = iter.coordinates[level];
-        let numerus = MirType::semantic(
+        let coordinate_ty = if self.device_role == Some(MirDeviceRole::Kernel) && !self.air_coordinates {
+            // Kernel coordinates are declared i32 even when an individual
+            // body use is implicitly widened. Recovering the declaration
+            // from that use makes the counter depend on statement order.
+            let Some(coordinate) = self
+                .types
+                .find_sized_numeric(Primitive::Numerus, NumericWidth::I32)
+            else {
+                self.errors
+                    .push(MirError::missing_type(iter.span, "kernel coordinate carrier"));
+                return None;
+            };
+            coordinate
+        } else {
             coordinate_type(iter.body, coordinate_def)
                 .or_else(|| {
                     iter.coordinates
                         .iter()
                         .find_map(|(def, _)| coordinate_type(iter.body, *def))
                 })
-                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus)),
-        );
+                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+        };
+        let numerus = MirType::semantic(coordinate_ty);
         let coordinate = self.next_local_id();
         self.locals.push(MirLocalDecl {
             id: coordinate,
@@ -4644,6 +4684,7 @@ impl FunctionBuilder<'_> {
             perge_target: Some(increment_id),
             rumpe_target: loop_after_id,
             rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
         });
         self.visit_block(iter.body);
         self.breakables.pop();
@@ -4717,6 +4758,7 @@ impl FunctionBuilder<'_> {
             perge_target: Some(increment_id),
             rumpe_target: loop_after_id,
             rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
         });
         self.visit_block(iter.body);
         self.breakables.pop();
@@ -4839,6 +4881,7 @@ impl FunctionBuilder<'_> {
                     perge_target: Some(lane_end),
                     rumpe_target: after_id,
                     rumpe_used: false,
+                    resource_depth: self.resource_scopes.len(),
                 });
                 self.visit_block(iter.body);
                 let Some(ctx) = self.breakables.pop() else {
@@ -5344,7 +5387,12 @@ impl FunctionBuilder<'_> {
         };
         context.rumpe_used = true;
         let target = context.rumpe_target;
+        let resource_depth = context.resource_depth;
         let target_len = self.breakables.len();
+        // The break leaves every lexical resource scope the breakable opened
+        // above its entry depth; release those locals on this edge (a
+        // return-path break target keeps only scopes the loop still owns).
+        self.release_inner_resource_scopes(resource_depth, span);
         self.emit_device_exits_to(target_len, span);
         self.emit_eligibility_exits_to(target_len, span);
         self.terminate_current(MirTerminatorKind::Goto(target), span);
@@ -5368,6 +5416,10 @@ impl FunctionBuilder<'_> {
         while loop_index > 0 && self.breakables[loop_index - 1].perge_target == Some(perge_target) {
             loop_index -= 1;
         }
+        // `perge` re-enters the loop head, leaving every lexical resource
+        // scope the loop body opened: release them on this edge.
+        let resource_depth = self.breakables[loop_index].resource_depth;
+        self.release_inner_resource_scopes(resource_depth, span);
         self.emit_device_exits_to(loop_index + 1, span);
         self.emit_eligibility_exits_to(loop_index + 1, span);
         self.terminate_current(MirTerminatorKind::Goto(perge_target), span);
@@ -5391,10 +5443,26 @@ impl FunctionBuilder<'_> {
         // `perge` passes through to the enclosing loop's continue edge (or
         // stays unset when no loop encloses the block in this function).
         let perge_target = self.breakables.last().and_then(|outer| outer.perge_target);
-        let context = BreakableContext { perge_target, rumpe_target: exit_id, rumpe_used: false };
+        let context = BreakableContext {
+            perge_target,
+            rumpe_target: exit_id,
+            rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
+        };
         self.breakables.push(context);
         let eligibility = self.open_eligibility_scope(block, span);
+        self.begin_resource_scope();
         self.visit_block_statements(block);
+        if self.current_is_open() {
+            self.release_resource_scope(span);
+        } else if !self.handlers.is_empty() || !self.traps.is_empty() {
+            // Preserve the block scope until its handler edge is lowered. The
+            // catch block releases these resources before it reads the error.
+        } else if !self.resource_scopes.is_empty() {
+            // A return/error path drops the complete frame; keep the stack
+            // balanced for the surrounding lexical builder.
+            self.resource_scopes.pop();
+        }
         self.close_eligibility_scope(eligibility, span);
         // WHY: read back the context so `rumpe_used` reflects any `rumpe` that
         // fired while lowering the body. The body may have pushed and popped

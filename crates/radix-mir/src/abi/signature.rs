@@ -280,7 +280,14 @@ fn scan_tensor_element_count(
 /// excluded from the runtime rule: the lane domain carries its own
 /// axis-extent guard and a single-lane body runs one invocation, so neither
 /// dispatches per element — and a run-time-shaped surface outside the
-/// elementwise rule keeps the pre-U2 skip.
+/// elementwise rule keeps the pre-U2 skip. A whole-grid reduction
+/// ([`MirIntrinsic::FilumReduce`] in its grid form) and a whole-source scan
+/// ([`MirIntrinsic::Scan`]) are the contract-bearing collectives of that
+/// law in their lane-form spellings, not `Collection` intrinsics: they are
+/// excluded here by their node, because a singleton source (`[1] -> [1]`)
+/// reads as scalar-shaped to the count gate below, and the channel would
+/// sit between the declared parameters and the dispatcher-owned scratch,
+/// shifting every later positional binding.
 ///
 /// The count type (`numerus<u32>`, L8/L9) must already exist in the frozen
 /// type table; when it cannot be resolved the kernel keeps the static
@@ -294,6 +301,13 @@ fn maybe_append_runtime_extent(
     signature: &mut MirKernelSignature,
     validation: &MirValidationContext<'_>,
 ) {
+    // The contract-bearing collectives (the U2 non-goals) in their lane-form
+    // spellings: a whole-grid reduction or a whole-source scan carries the
+    // reduction contract whatever its element counts are, so the scalar
+    // shape gate below must not admit a singleton `[1] -> [1]` collective.
+    if grid_reduce_node(function).is_some() || scan_node(function).is_some() {
+        return;
+    }
     let runtime_shaped = signature
         .resources()
         .any(MirKernelResource::is_runtime_shaped);

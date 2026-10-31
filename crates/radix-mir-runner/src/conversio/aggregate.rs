@@ -652,7 +652,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             let converted = match input.get(&key).cloned() {
                 Some(Value::Nil) if optional.contains(&name) => Value::Nil,
                 Some(field_value) => {
-                    match self.convert_to_struct_field(field_value, ty, struct_defaults, span) {
+                    let converted = self.convert_struct_field_value(
+                        field_value,
+                        ty,
+                        struct_defaults,
+                        span,
+                        missing_policy,
+                    );
+                    match converted {
                         Ok(value) => value,
                         Err(_) => {
                             return self.recover_or_fail(
@@ -666,17 +673,18 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 None if optional.contains(&name) => self
                     .eval_struct_default(def_id, name, struct_defaults, span)?
                     .unwrap_or(Value::Nil),
-                None => match self.missing_struct_field_default(ty, missing_policy) {
-                    Some(default) => self
-                        .eval_struct_default(def_id, name, struct_defaults, span)?
-                        .unwrap_or(default),
-                    None => {
-                        return self.recover_or_fail(
-                            recovery,
-                            span,
-                            "valor to genus conversion failed",
-                        );
-                    }
+                None => match self.eval_struct_default(def_id, name, struct_defaults, span)? {
+                    Some(default) => default,
+                    None => match self.missing_struct_field_default(ty, missing_policy) {
+                        Some(default) => default,
+                        None => {
+                            return self.recover_or_fail(
+                                recovery,
+                                span,
+                                "valor to genus conversion failed",
+                            );
+                        }
+                    },
                 },
             };
             out.insert(name, converted);
@@ -734,16 +742,17 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 None if optional.contains(&name) => self
                     .eval_struct_default(def_id, name, struct_defaults, span)?
                     .unwrap_or(Value::Nil),
-                None => match self.missing_struct_field_default(ty, missing_policy) {
-                    Some(default) => self
-                        .eval_struct_default(def_id, name, struct_defaults, span)?
-                        .unwrap_or(default),
-                    None => {
-                        return Err(RunnerError::conversion(
-                            span,
-                            "valor to genus conversion failed",
-                        ));
-                    }
+                None => match self.eval_struct_default(def_id, name, struct_defaults, span)? {
+                    Some(default) => default,
+                    None => match self.missing_struct_field_default(ty, missing_policy) {
+                        Some(default) => default,
+                        None => {
+                            return Err(RunnerError::conversion(
+                                span,
+                                "valor to genus conversion failed",
+                            ));
+                        }
+                    },
                 },
             };
             out.insert(name, converted);
@@ -770,6 +779,39 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         self.convert_to_target(value, target, target, &[], None, struct_defaults, span)
     }
 
+    /// One field of a genus being built from a dynamic-source map. A
+    /// JSON-origin map (the `Json` missing-field policy) keeps dynamic
+    /// extraction at the field boundary: the field value is a fragment of a
+    /// JSON document, so a nested genus, `lista`, or `tabula` must keep the
+    /// JSON-origin policy at every depth, and a scalar must extract exactly
+    /// (a numeric `textus` payload, a `bivalens`, or a fractional `fractus`
+    /// never coerces into a number slot) instead of taking the static
+    /// conversion rows, which parse and truncate. A `valor`-origin map keeps
+    /// the static field conversion: `valor ↦ genus` documents zero-init for
+    /// defaultable fields and its scalars already extract through the dynamic
+    /// rows when the source is dynamic (`conversio.rs`).
+    fn convert_struct_field_value(
+        &mut self,
+        value: Value,
+        target: TypeId,
+        struct_defaults: &[MirStructFieldDefaults],
+        span: Span,
+        missing_policy: MissingFieldPolicy,
+    ) -> Result<Value, RunnerError> {
+        match missing_policy {
+            MissingFieldPolicy::Json => self.extract_dynamic_value_for_type(
+                value,
+                target,
+                struct_defaults,
+                span,
+                missing_policy,
+            ),
+            MissingFieldPolicy::Valor => {
+                self.convert_to_struct_field(value, target, struct_defaults, span)
+            }
+        }
+    }
+
     pub(crate) fn extract_dynamic_value_for_type(
         &mut self,
         value: Value,
@@ -778,6 +820,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
         missing_policy: MissingFieldPolicy,
     ) -> Result<Value, RunnerError> {
+        // An alias target decodes as the type it names, the same resolution
+        // the static `↦` path applies before it reads its target row.
+        let target = self.resolve_conversion_target(target);
         match self.types.get(target) {
             Type::Primitive(Primitive::Nihil) => match value {
                 Value::Nil => Ok(Value::Nil),
@@ -824,15 +869,19 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     "valor to numerus conversion failed",
                 )),
             },
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
-                match value {
-                    Value::Float(value) => Ok(Value::Float(value)),
-                    Value::Int(value) => Ok(Value::Float(value as f64)),
-                    _ => Err(RunnerError::conversion(
-                        span,
-                        "valor to fractus conversion failed",
-                    )),
-                }
+            // The unsized fractus rides the f64 carrier; a sized fractus
+            // rounds at the slot exactly as the static `↦ fractus<W>` rows
+            // do, so a decoded f32 field holds a binary32 value.
+            Type::Primitive(Primitive::Fractus) => match value {
+                Value::Float(value) => Ok(Value::Float(value)),
+                Value::Int(value) => Ok(Value::Float(value as f64)),
+                _ => Err(RunnerError::conversion(
+                    span,
+                    "valor to fractus conversion failed",
+                )),
+            },
+            Type::SizedNumeric(Primitive::Fractus, width) => {
+                super::scalar::extract_fractus_at_width(value, *width, span)
             }
             Type::Primitive(Primitive::Textus) => match value {
                 Value::Str(value) => Ok(Value::Str(value)),

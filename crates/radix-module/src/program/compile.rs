@@ -40,27 +40,26 @@ pub(crate) struct CachedImportTarget {
     /// consumer without a fresh filesystem resolution, which would fail once
     /// the target has been deleted and change the contract across calls.
     target_path: PathBuf,
-    /// The target's declared `regio` name (D7.7): the default binding for a
+    /// The target's declared `regio` name: the default binding for a
     /// path-inferred import of this target.
     region_name: Option<String>,
-    /// Analyzed unit carried for HIR emission (ARCH-U4 / S01-3): the target
-    /// is analyzed once per driver run, right where this entry parses it,
-    /// under the contract codegen needs — backend emission maps over carried
-    /// units instead of re-entering the front half from disk. `None` only in
-    /// the transient window between the parse-memo insert (the recursion
-    /// brake) and the analysis back-patch, and for targets a cyclic import
-    /// re-enters during that window.
+    /// Analyzed unit carried for HIR emission: the target is analyzed once per
+    /// driver run, right where this entry parses it, under the contract codegen
+    /// needs. Backend emission maps over carried units instead of re-entering
+    /// the front half from disk. `None` only in the transient window between
+    /// the parse-memo insert (the recursion brake) and the analysis back-patch,
+    /// and for targets a cyclic import re-enters during that window.
     provider_unit: Option<crate::driver::CarriedProviderUnit>,
 }
 
-/// Memoized outcome for one import target (KPC-WIRE, advisory D2).
+/// Memoized outcome for one import target.
 ///
 /// `Parsed` serves the cached surface. `Unparsable` records a target that
 /// resolved and read but produced no parseable program: the failure is
 /// memoized with the surface so a repeated import of the same physical file
 /// reports the same named import-site failure once per driver run instead of
-/// silently matching no namespace (advisory D5 — the session memo both
-/// scopes and deduplicates the failure).
+/// silently matching no namespace. The session memo both scopes and
+/// deduplicates the failure.
 #[derive(Clone)]
 pub(crate) enum CachedImportTargetEntry {
     Parsed(Box<CachedImportTarget>),
@@ -82,12 +81,12 @@ enum ImportTargetLookup {
 }
 
 /// Map type of the driver-run-scoped import-target memo cell carried by
-/// [`SessionMemos`](crate::driver::SessionMemos) (ARCH-U3 / S01-9).
+/// [`SessionMemos`](crate::driver::SessionMemos).
 pub(crate) type ImportTargetCache = FxHashMap<(Option<String>, PathBuf), CachedImportTargetEntry>;
 
 /// True when the file interface exports at least one device-bearing
-/// function — the only imports whose interface the provider route carries
-/// (DFV2-3). Recorded per consumer on
+/// function — the only imports whose interface the provider route carries.
+/// Recorded per consumer on
 /// [`PackageImportIdentities::device_interfaces`](crate::driver::PackageImportIdentities::device_interfaces).
 fn interface_bears_device(interface: &FileInterface) -> bool {
     interface
@@ -486,21 +485,21 @@ pub(crate) struct ImportContract {
     /// library-owned `locale/<consumer-locale>/pack.toml` fragments.
     pub(crate) library_package_roots: BTreeSet<PathBuf>,
     /// Analyzed provider units for this module's direct import edges, keyed
-    /// by import-path spelling (ARCH-U4 / S01-3): carriage for backend
-    /// emission, not a resolver fact — `into_module_contract` leaves it here
-    /// and the program-layer entries move it onto the analyzed output.
+    /// by import-path spelling: carriage for backend emission, not a resolver
+    /// fact. `into_module_contract` leaves it here and the program-layer
+    /// entries move it onto the analyzed output.
     pub(crate) provider_units: crate::driver::ProviderUnitView,
-    /// Fail-closed import-site facts (KPC-WIRE, advisory D2): imported
-    /// libraries that resolved and read but did not parse. The binding's
-    /// namespace surface stays uninstalled — it stops silently matching — and
-    /// the driver surfaces each fact as a named import-site `Diagnostic`.
+    /// Fail-closed import-site facts: imported libraries that resolved and
+    /// read but did not parse. The binding's namespace surface stays
+    /// uninstalled — it stops silently matching — and the driver surfaces
+    /// each fact as a named import-site `Diagnostic`.
     pub(crate) import_site_failures: Vec<ImportSiteFailure>,
     /// Provider-qualified imports that could not resolve to a library module;
     /// the driver turns the first fact into the package diagnostic identity.
     pub(crate) import_resolve_failures: Vec<ImportResolveFailure>,
     /// Import path spelling → target `regio` name for default-named imports
-    /// whose target declares one (D7.7). Every binding-keyed map above is
-    /// keyed by the declared name; the driver rewrites its own parse to match.
+    /// whose target declares one. Every binding-keyed map above is keyed by
+    /// the declared name; the driver rewrites its own parse to match.
     pub(crate) default_import_names: BTreeMap<String, String>,
 }
 
@@ -525,9 +524,9 @@ pub(crate) struct ImportResolveFailure {
     pub(crate) cause_issue: &'static str,
 }
 
-/// Named import-site diagnostic for a parse-failed imported library (KPC-WIRE
-/// `done_when` (i), advisory D2/D3): rides the driver-side [`Diagnostic`]
-/// channel only — never a `FileInterfaceError` or an interface-type change.
+/// Named import-site diagnostic for a parse-failed imported library: it uses
+/// the driver-side [`Diagnostic`] channel only, never a `FileInterfaceError`
+/// or an interface-type change.
 fn import_site_parse_failure_diagnostic(consumer: &Path, failure: &ImportSiteFailure) -> crate::Diagnostic {
     crate::Diagnostic::error(format!(
         "imported library `{}` from `{}` did not parse: {}",
@@ -597,10 +596,11 @@ pub struct PreparedProgramModule {
     pub session: crate::driver::Session,
     pub contract: crate::driver::ModuleImportContract,
     pub package_identities: Option<crate::driver::PackageImportIdentities>,
-    /// Analyzed provider units for this module's import edges (ARCH-U4 /
-    /// S01-3): carriage for the analyzed output — the program-layer analysis
-    /// entries install it on the returned unit, and `compile_prepared_*`
-    /// threads it through [`crate::driver::ModuleCompileRequest`].
+    /// Analyzed provider units for this module's import edges, keyed by
+    /// import-path spelling: carriage for the analyzed output. The
+    /// program-layer analysis entries install it on the returned unit, and
+    /// `compile_prepared_*` threads it through
+    /// [`crate::driver::ModuleCompileRequest`].
     pub provider_units: crate::driver::ProviderUnitView,
 }
 
@@ -629,10 +629,10 @@ fn prepare_program_module_with_bindings(
     let mut pack = if session.config.locale_pack_explicit {
         session.config.locale_pack.clone()
     } else {
-        // A declared-but-unresolvable frontmatter locale fails closed here
-        //: falling back to the session pack would install it
-        // as an explicit override and the driver would never report the
-        // malformed declaration — the source silently compiled as English.
+        // A declared-but-unresolvable frontmatter locale fails closed here:
+        // falling back to the session pack would install it as an explicit
+        // override and the driver would never report the malformed
+        // declaration — the source silently compiled as English.
         frontmatter_locale_pack_from_source(&session.config, &path.display().to_string(), source)?
             .or_else(|| session.config.locale_pack.clone())
     };
@@ -656,10 +656,10 @@ fn prepare_program_module_with_bindings(
             )
         })?;
     }
-    // Fail-closed import-site propagation (KPC-WIRE done_when (i), advisory
-    // D2): a parse-failed imported library stops the compile with its named
-    // diagnostic instead of degrading to an interfaceless namespace. The
-    // first failure names the site; the contract carries every fact.
+    // Fail-closed import-site propagation: a parse-failed imported library
+    // stops the compile with its named diagnostic instead of degrading to an
+    // interfaceless namespace. The first failure names the site; the contract
+    // carries every fact.
     if let Some(failure) = import.import_site_failures.first() {
         return Err(Box::new(import_site_parse_failure_diagnostic(path, failure)));
     }
@@ -674,16 +674,16 @@ fn prepare_program_module_with_bindings(
         config = config.with_target_bindings(resolve(&import.library_package_roots));
     }
     // Package identities key by binding: rewrite default-named imports to
-    // their targets' declared names first (D7.7), as the driver will.
+    // their targets' declared names first, as the driver will.
     if let Some((program, interner)) = parsed.as_mut() {
         super::default_import::apply_default_import_names(program, interner, &import.default_import_names);
     }
     let provider_units = import.provider_units.clone();
     Ok(PreparedProgramModule {
-        // Per-module re-wrap of the caller's session (ARCH-U3): the prepared
-        // module's session carries the resolved pack config but shares memo
-        // identity with the driver run, so target parses performed during
-        // contract discovery serve the analysis that follows.
+        // Per-module re-wrap of the caller's session: the prepared module's
+        // session carries the resolved pack config but shares memo identity
+        // with the driver run, so target parses performed during contract
+        // discovery serve the analysis that follows.
         session: session.re_wrap(config),
         contract: import.into_module_contract(),
         package_identities: parsed.as_ref().and_then(|(program, interner)| {
@@ -709,7 +709,7 @@ pub fn prepare_program_module_for_name(
     } else {
         Ok(PreparedProgramModule {
             // Re-wrap, not a fresh run: in-memory names keep the driver's
-            // memo identity even without a contract walk (ARCH-U3).
+            // memo identity even without a contract walk.
             session: session.re_wrap(session.config.clone()),
             contract: crate::driver::ModuleImportContract::default(),
             package_identities: None,
@@ -737,9 +737,9 @@ pub fn analyze_prepared_program_path(
         source,
         crate::driver::AnalyzeRequest { cli_program: None, contract },
     )?;
-    // Carry the analyzed provider units on the analyzed output (ARCH-U4 /
-    // S01-3): backend emission maps over the view instead of re-entering the
-    // front half from disk.
+    // Carry the analyzed provider units on the analyzed output: backend
+    // emission maps over the view instead of re-entering the front half from
+    // disk.
     unit.provider_units = provider_units;
     Ok(unit)
 }
@@ -762,8 +762,8 @@ pub fn analyze_prepared_program_name(
         source,
         crate::driver::AnalyzeRequest { cli_program: None, contract },
     )?;
-    // Carry the analyzed provider units on the analyzed output (ARCH-U4 /
-    // S01-3), mirroring `analyze_prepared_program_path`.
+    // Carry the analyzed provider units on the analyzed output, mirroring
+    // `analyze_prepared_program_path`.
     unit.provider_units = provider_units;
     Ok(unit)
 }
@@ -779,11 +779,11 @@ pub fn analyze_prepared_program_name(
 /// keys inserted on success.
 ///
 /// A target that resolved and read but did not parse returns
-/// [`ImportTargetLookup::Unparsable`] (KPC-WIRE, advisory D2): the parse
-/// failure is a named import-site fact for the consumer, never a silent
-/// `None`. Provider-qualified resolution failures retain their structured
-/// error for the consumer's package diagnostic; unresolved relative and
-/// `§` targets stay [`ImportTargetLookup::Unresolved`].
+/// [`ImportTargetLookup::Unparsable`]: the parse failure is a named import-site
+/// fact for the consumer, never a silent `None`. Provider-qualified resolution
+/// failures retain their structured error for the consumer's package
+/// diagnostic; unresolved relative and `§` targets stay
+/// [`ImportTargetLookup::Unresolved`].
 fn cached_import_target(
     session: &crate::driver::Session,
     from_file: &Path,
@@ -847,9 +847,9 @@ fn cached_import_target(
     let Some((target_program, target_interner)) =
         parse_program_for_namespace_exports(&target_path.display().to_string(), &target_source, target_pack.as_ref())
     else {
-        // Fail-closed parse-failure propagation (KPC-WIRE, advisory D2): the
-        // library has content but no parseable program. Memoize the failure
-        // under both path keys so a repeated import reports once.
+        // Fail-closed parse-failure propagation: the library has content but
+        // no parseable program. Memoize the failure under both path keys so a
+        // repeated import reports once.
         {
             let mut cache = session.memos.import_targets.borrow_mut();
             let entry = CachedImportTargetEntry::Unparsable(target_path.clone());
@@ -887,24 +887,24 @@ fn cached_import_target(
         }
     }
     // Analyze the target under the contract codegen needs and carry the unit
-    // on this memo entry (ARCH-U4 / S01-3): emission maps over carried units
-    // instead of re-entering the front half from disk at every codegen call.
+    // on this memo entry: emission maps over carried units instead of
+    // re-entering the front half from disk at every codegen call.
     // The parse entry above is inserted first because the analysis re-enters
     // contract discovery for the target's own imports — a provider import
     // cycle must hit the memo instead of recursing.
     let provider_unit = provider_unit_for_target(session, &target_path, &target_source);
-    // ST2-1: the AST-built interface carries constant types only; the folded
-    // values come from the analyzed provider unit, so a consumer's `=`
-    // initializer folds `module.NAME` from this run's source, never a stale one.
+    // The AST-built interface carries constant types only; folded values
+    // come from the analyzed provider unit, so a consumer's `=` initializer
+    // folds `module.NAME` from this run's source, never a stale one.
     let mut interface = cached.interface.clone();
     if let Some(unit) = provider_unit.lock_unit() {
         apply_tensor_edge_policy_requirements(&mut interface, &unit);
     }
     let const_values = provider_const_values(&provider_unit);
     apply_const_values(&mut interface, &const_values);
-    // ST3-2: the AST-built class fields carry no initializer; the analyzed
-    // provider unit supplies the genus static-field defaults a consumer's
-    // `module.Tab.Z` read inlines.
+    // The AST-built class fields carry no initializer; the analyzed provider
+    // unit supplies the static-field defaults a consumer's `module.Tab.Z`
+    // read inlines.
     apply_static_field_defaults(&mut interface, &provider_unit);
     {
         let mut cache = session.memos.import_targets.borrow_mut();
@@ -1056,16 +1056,14 @@ fn apply_tensor_edge_policy_requirements(interface: &mut FileInterface, provider
     }
 }
 
-/// Analyze one parsed import target under the contract codegen needs
-/// (ARCH-U4 / S01-3): the importing session's own config plus bodyless
-/// functions and the target package's `[reader] locale` pack — the exact
-/// configuration the Rust provider-module emitter analyzed under when it
-/// re-entered the front half from disk, aligned rather than forked, so
-/// carried emission facts cannot differ from the analysis-time facts they
-/// replace. Failures are carried as the marker, never propagated: the
-/// consumer's compile path does not analyze providers today and must not
-/// start failing on their diagnostics; emission fails closed on the marker
-/// instead.
+/// Analyze one parsed import target under the contract codegen needs: the
+/// importing session's own config plus bodyless functions and the target
+/// package's `[reader] locale` pack — the same configuration used by the Rust
+/// provider-module emitter when it re-enters the front half from disk, so
+/// carried emission facts match the analysis-time facts they replace. Failures
+/// are carried as the marker, never propagated: the consumer's compile path
+/// does not analyze providers today and must not start failing on their
+/// diagnostics; emission fails closed on the marker instead.
 ///
 /// Public so the package-analysis path (radix-program) mints carriage through
 /// this same entry instead of forking the provider analysis config.
@@ -1077,14 +1075,12 @@ pub fn provider_unit_for_target(
 ) -> crate::driver::CarriedProviderUnit {
     use crate::driver::CarriedProviderUnit;
 
-    // Derives from the importing session's config: the
-    // provider analysis shares the run's locale policy — the caller's
-    // language-pack root and product loader — instead of minting a fresh
-    // default that re-discovers a workspace root the session explicitly has
-    // none of (an installed binary resolves the provider's declared locale
-    // through its embedded packs). The target, warning and praefixum policies
-    // ride along the same way, so carried emission facts match the analysis
-    // facts of the run that asked for them.
+    // Derives from the importing session's config: provider analysis shares
+    // the run's locale policy, including the caller's language-pack root and
+    // product loader, instead of rediscovering a workspace root that the
+    // session may explicitly lack. The target, warning and praefixum policies
+    // ride along too, so carried emission facts match the analysis facts of
+    // the run that asked for them.
     let mut config = session.config.clone().with_bodyless_functions();
     // The provider's own reader surface wins over the importing session's
     // pack selection (chain steps 1–2 of `import_target_locale_pack`): the
@@ -1098,9 +1094,9 @@ pub fn provider_unit_for_target(
     if let Some(pack) = package_reader_locale_pack(session, target_path) {
         config = config.with_locale_pack(pack);
     }
-    // Per-provider re-wrap (ARCH-U3): the provider's analysis session carries
-    // its own contract config but shares the driver run's memo identity, so
-    // the provider's own contract walk reuses the run's parse-once cells.
+    // Per-provider re-wrap: the provider's analysis session carries its own
+    // contract config but shares the driver run's memo identity, so the
+    // provider's contract walk reuses the run's parse-once cells.
     let provider_session = session.re_wrap(config);
     let name = target_path.display().to_string();
     let prepared = match prepare_program_module(target_path, target_source, &provider_session) {
@@ -1275,7 +1271,7 @@ pub(crate) fn import_contract_for_parsed_file(
             continue;
         }
         let target = cached_import_target(session, path, import_path, pack_key.as_ref(), resolved_pack, templates);
-        // D7.7: a default-named import binds the target's declared `regio`
+        // A default-named import binds the target's declared `regio`
         // name; the driver rewrites its parse through `default_import_names`.
         if let ImportTargetLookup::Parsed(target) = &target
             && super::default_import::import_takes_default_name(decl)
@@ -1289,11 +1285,11 @@ pub(crate) fn import_contract_for_parsed_file(
         let target = match target {
             ImportTargetLookup::Parsed(target) => target,
             ImportTargetLookup::Unparsable(target_path) => {
-                // Fail-closed propagation (KPC-WIRE done_when (i)): record the
-                // named import-site fact and leave the binding's surface
-                // uninstalled, so an interfaceless namespace stops silently
-                // matching. The gate fires only on parse failure with library
-                // content — never on surfaceless-by-design namespaces.
+                // Fail-closed propagation: record the named import-site fact
+                // and leave the binding's surface uninstalled, so an
+                // interfaceless namespace stops silently matching. The gate
+                // fires only on parse failure with library content — never on
+                // surfaceless-by-design namespaces.
                 contract.import_site_failures.push(ImportSiteFailure {
                     binding: binding.clone(),
                     import_path: import_path.to_owned(),
@@ -1331,11 +1327,10 @@ pub(crate) fn import_contract_for_parsed_file(
         contract
             .namespace_seams
             .insert(binding.clone(), crate::import_resolve::same_package(session, path, target_path));
-        // Carry the analyzed unit for this edge (ARCH-U4 / S01-3): the walk
-        // is the one place the import-path spelling and the parsed target are
-        // in hand together, and every file-interface binding it installs gets
-        // its carried unit here — HIR emission maps over the view instead of
-        // re-resolving providers from disk at emit time.
+        // Carry the analyzed unit for this edge: the walk has both the
+        // import-path spelling and parsed target, so every installed file
+        // interface binding gets its carried unit here. HIR emission maps over
+        // this view instead of re-resolving providers from disk at emit time.
         if let Some(unit) = target.provider_unit.clone() {
             contract.provider_units.insert(import_path, unit);
         }
@@ -1345,12 +1340,11 @@ pub(crate) fn import_contract_for_parsed_file(
             contract.library_package_roots.insert(root);
         }
         // Seed the transitive same-package walk from every resolvable direct
-        // import target (MRL-4, extended to package-form nested edges): a
-        // module's public surface can name sibling nominals through its own
-        // relative or package-form imports (`list<p.Punctum>` in a `Catena`
-        // field, `capsule.Capsule` in an `admit_capsule` signature), and a
-        // consumer that imports only the outer module cannot remap those
-        // fields without the sibling's nominal registrations. Relative
+        // import target: a module's public surface can name sibling nominals
+        // through its own relative or package-form imports (`list<p.Punctum>`
+        // in a `Catena` field, `capsule.Capsule` in an `admit_capsule`
+        // signature), and a consumer that imports only the outer module cannot
+        // remap those fields without the sibling's nominal registrations. Relative
         // targets seed with a derived identity only when their own edge
         // carries one; provider-form targets seed with the identity derived
         // from their provider spelling.
@@ -1377,7 +1371,7 @@ pub(crate) fn import_contract_for_parsed_file(
 }
 
 /// Collect file interfaces for the same-package imports of an imported
-/// module, transitively (MRL-4).
+/// module, transitively.
 ///
 /// Relative (`./sibling`), provider-form (`norma:fault`), and package-form
 /// (bare source-root) edges are followed: the provider and package-form
@@ -1487,8 +1481,8 @@ fn collect_transitive_same_package_interfaces(
         if !visited.insert(target.target_path.clone()) {
             continue;
         }
-        // D7.7: the producer's own default-named import binds its target's
-        // declared `regio` name, exactly as the producer's analysis does.
+        // A default-named import binds the producer's target's declared
+        // `regio` name, exactly as the producer's analysis does.
         let binding = match &target.region_name {
             Some(region) if super::default_import::import_takes_default_name(decl) => region.clone(),
             _ => binding,
@@ -1734,9 +1728,9 @@ fn package_identity_facts_for_parsed_file(
         let Ok(target) = crate::import_resolve::resolve_namespace_import(session, &path, import_path, templates) else {
             continue;
         };
-        // DFV2-3: record the target's device-bearing interface for this
-        // consumer so the MIR provider route can carry role + body channel
-        // into the consumer link. The record rides the unit's own
+        // Record the target's device-bearing interface for this consumer so
+        // the MIR provider route can carry role and body channel into the
+        // consumer link. The record rides the unit's own
         // `PackageImportIdentities` — never a process-wide registry — so the
         // route sees the same interface the resolver installed and can only
         // ever serve this unit. Served through the import-target memo, so an
@@ -2108,7 +2102,11 @@ fn class_export_from_stmt(
     ctx: &SnapshotContext,
 ) -> Option<FileExport> {
     let name = interner.resolve(decl.name.name).to_owned();
-    let no_params = BTreeSet::new();
+    let class_type_param_names: BTreeSet<&str> = decl
+        .type_params
+        .iter()
+        .map(|param| interner.resolve(param.name.name))
+        .collect();
     let fields = decl
         .members
         .iter()
@@ -2118,7 +2116,7 @@ fn class_export_from_stmt(
             };
             Some(InterfaceStructField {
                 name: interner.resolve(field.name.name).to_owned(),
-                ty: interface_type_from_type_expr(&field.ty, interner, &no_params, nominal_kinds, ctx)?,
+                ty: interface_type_from_type_expr(&field.ty, interner, &class_type_param_names, nominal_kinds, ctx)?,
                 optional: field.sponte,
                 required: !field.sponte && field.init.is_none(),
                 default: None,
@@ -2134,11 +2132,12 @@ fn class_export_from_stmt(
             let ClassMemberKind::Method(method) = &member.kind else {
                 return None;
             };
-            let type_param_names: BTreeSet<&str> = method
+            let mut type_param_names: BTreeSet<&str> = method
                 .type_params
                 .iter()
                 .map(|tp| interner.resolve(tp.name.name))
                 .collect();
+            type_param_names.extend(class_type_param_names.iter().copied());
             let callable_type_params =
                 interface_callable_params(&method.type_params, interner, &type_param_names, nominal_kinds, ctx)?;
             let mut params = Vec::new();
@@ -2382,9 +2381,9 @@ fn interface_export_from_stmt(
     ctx: &SnapshotContext,
 ) -> Option<FileExport> {
     let name = interner.resolve(decl.name.name).to_owned();
-    // Method signatures ride the interface so importers can implement
-    // the contract and call it through a bound (D1.1/D1.2); the
-    // contract's own parameters stay symbolic.
+    // Method signatures ride the interface so importers can implement the
+    // contract and call it through a bound; the contract's own parameters stay
+    // symbolic.
     let type_param_names: BTreeSet<&str> = decl
         .type_params
         .iter()
@@ -2421,13 +2420,17 @@ fn type_alias_export_from_stmt(
 ) -> Option<FileExport> {
     let name = interner.resolve(decl.name.name).to_owned();
     let params = interface_generic_params(&decl.type_params, interner);
-    let no_params = BTreeSet::new();
+    let type_param_names: BTreeSet<&str> = decl
+        .type_params
+        .iter()
+        .map(|param| interner.resolve(param.name.name))
+        .collect();
     Some(FileExport {
         name: name.clone(),
         kind: FileExportKind::TypeAlias(InterfaceAliasExport {
             name,
             params,
-            body: interface_type_from_type_expr(&decl.ty, interner, &no_params, nominal_kinds, ctx)?,
+            body: interface_type_from_type_expr(&decl.ty, interner, &type_param_names, nominal_kinds, ctx)?,
         }),
     })
 }
@@ -2479,8 +2482,9 @@ fn interface_generic_params(
 
 /// Callable-side descriptor row for the AST export snapshot.
 ///
-/// Stage 1 never carried constraints, so they stay `Any`; defaults snapshot
-/// through the same type-expression walker as parameter types.
+/// Constraints are not represented in this syntax-side snapshot, so they
+/// stay `Any`; defaults snapshot through the same type-expression walker as
+/// parameter types.
 fn interface_callable_params(
     params: &[crate::syntax::TypeParam],
     interner: &crate::lexer::Interner,
@@ -2594,9 +2598,9 @@ fn interface_type_from_type_expr(
                     "json" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Json)),
                     "valor" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Valor)),
                     "instans" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Instans)),
-                    // Raw-bits markers `bN` (ruling d477c76d): locale-neutral
-                    // like `u8`, so `lista<b8>` (the byte list)
-                    // snapshots its element as Bits, never a guessed genus.
+                    // Raw-bits markers `bN` are locale-neutral like `u8`, so
+                    // `lista<b8>` (the byte list) snapshots its element as
+                    // Bits, never a guessed genus.
                     "b8" => Some(InterfaceTypeSnapshot::Bits(BitsWidth::B8)),
                     "b16" => Some(InterfaceTypeSnapshot::Bits(BitsWidth::B16)),
                     "b32" => Some(InterfaceTypeSnapshot::Bits(BitsWidth::B32)),
@@ -2671,23 +2675,22 @@ fn interface_type_from_type_expr(
         TypeExprKind::Func(func) => {
             // Function-type reference (`(A, B) → Ret`), e.g. a closure-valued
             // parameter. Keep the callable contract so the export installs.
-            let no_params = BTreeSet::new();
             let mut params = Vec::new();
             for param in &func.params {
                 params.push(InterfaceParam {
-                    ty: interface_parameter_type_from_type_expr(param, interner, &no_params, nominal_kinds, ctx)?,
+                    ty: interface_parameter_type_from_type_expr(param, interner, type_params, nominal_kinds, ctx)?,
                     mode: SemanticParamMode::Owned,
                     optional: false,
                     sponte: false,
                     axis: false,
                 });
             }
-            let ret = interface_type_from_type_expr(&func.ret, interner, &no_params, nominal_kinds, ctx)?;
+            let ret = interface_type_from_type_expr(&func.ret, interner, type_params, nominal_kinds, ctx)?;
             let err = match &func.err {
                 Some(err_ty) => Some(Box::new(interface_type_from_type_expr(
                     err_ty,
                     interner,
-                    &no_params,
+                    type_params,
                     nominal_kinds,
                     ctx,
                 )?)),
@@ -3007,7 +3010,7 @@ fn annotations_include_callable_family(
     })
 }
 
-/// v2 device contract for one exported function declaration (DFV2-3).
+/// Device contract for one exported function declaration.
 ///
 /// The import link carries the device fact and the body channel together:
 /// `@ nucleum` (or the reader-locale `@ kernel` spelling) sets the role, the

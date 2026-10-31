@@ -74,6 +74,40 @@ functio k(tensor<f32, [8]> src) → f32 ∪ nihil {
 }
 
 #[test]
+fn kernel_index_warning_proves_matching_reduction_coordinate_extents() {
+    let source = r"
+@ nucleum
+functio dot<magnitudo N>(tensor<f32, [N]> a, tensor<f32, [N]> b, varia tensor<f32, [1]> out) → vacuum {
+    out[0] ← reducta via summa ex a apud [i] filum lane sit x { redde x * b[i] }
+}
+";
+    let analysis = analyze_source(source);
+    assert!(
+        analysis.diagnostics.iter().all(|diag| !diag.is_error()),
+        "{:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(unproven_count(source), 0);
+}
+
+#[test]
+fn kernel_index_warning_keeps_mismatched_reduction_extents_unproven() {
+    let source = r"
+@ nucleum
+functio dot<magnitudo N, magnitudo M>(tensor<f32, [N]> a, tensor<f32, [M]> b, varia tensor<f32, [1]> out) → vacuum {
+    out[0] ← reducta via summa ex a apud [i] filum lane sit x { redde x * b[i] }
+}
+";
+    let analysis = analyze_source(source);
+    assert!(
+        analysis.diagnostics.iter().all(|diag| !diag.is_error()),
+        "{:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(unproven_count(source), 1);
+}
+
+#[test]
 fn kernel_index_warning_does_not_trust_a_binder_of_a_different_extent() {
     let source = r"
 @ nucleum

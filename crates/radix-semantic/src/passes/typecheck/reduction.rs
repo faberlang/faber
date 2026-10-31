@@ -548,6 +548,7 @@ pub(super) fn check_reduction_expr(
         checker.insert_binding(*id, integer);
     }
     checker.seed_coordinates(dispatch, None, coordinates);
+    super::tensor_index::record_coordinate_binder_extents(checker, dispatch, coordinates);
     if let Some((id, _)) = filum {
         checker.insert_binding(id, integer);
     }
