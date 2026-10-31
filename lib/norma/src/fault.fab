@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # fault.fab - I/O Fault Union
 #
 # Etymology: fault — the failed I/O crossing, materialized as a value;
@@ -21,21 +20,51 @@ import from "norma:value" value
 # `path` is the path (or address) the program passed.
 @ public
 union IoFault {
-    NotFound { string path },
-    Permission { string path },
-    NotADirectory { string path },
-    IsADirectory { string path },
-    InvalidArgument { string path },
-    AlreadyExists { string path },
-    TimedOut { string path },
-    ConnectionRefused { string path },
-    ConnectionReset { string path },
-    AddrInUse { string path },
-    Io { string path },
-    Closed { string path },
-    Unset { string path },
-    Unavailable { string path },
-    Cancelled { string path }
+    NotFound {
+        string path
+    },
+    Permission {
+        string path
+    },
+    NotADirectory {
+        string path
+    },
+    IsADirectory {
+        string path
+    },
+    InvalidArgument {
+        string path
+    },
+    AlreadyExists {
+        string path
+    },
+    TimedOut {
+        string path
+    },
+    ConnectionRefused {
+        string path
+    },
+    ConnectionReset {
+        string path
+    },
+    AddrInUse {
+        string path
+    },
+    Io {
+        string path
+    },
+    Closed {
+        string path
+    },
+    Unset {
+        string path
+    },
+    Unavailable {
+        string path
+    },
+    Cancelled {
+        string path
+    }
 }
 
 # =============================================================================

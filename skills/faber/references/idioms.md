@@ -38,7 +38,7 @@ Prefer:
 - a comment on its own line: `#` must be the first non-whitespace token, and `code # note` is `LEX007 inline_hash_after_code`
 - `async` / `generator` / `async_generator` (la `fiet` / `fiunt` / `fient`) for new async and stream code
 - the long type spellings (`list<f32>`, `tensor<f32, [2, 2]>`) in general code; the width sugar (`lf32`, `tf32[2, 2]`, bare `f32`) belongs in numeric and tensor code. Match the surrounding file
-- capacity facts with `size`: `list<T, size N>`, `queue<T, size N>`, `stack<T, size N>`, `string<size N>`, `ascii<size N>`, `vector<f32, size 4>` (bare counts there are retired `SEM008`; bracketed shapes, `vf32[4]` and `_` holes are unchanged; explicit generic call sizes too: `mk<int, size 4>(xs)`). `list<T, size N>` is at most N elements; `size lo‥hi` is a half-open length range (`size lo…hi` includes `hi`); growth past the maximum or removal below the minimum reports on `⇥`, and a minimum of one or more makes `first()` / `last()` non-optional. A short list literal takes its destination's capacity (also in class fields); an over-long literal is refused. Sized and ranged lists keep their size contract across import and export
+- capacity facts with `size`: `list<T, size N>`, `queue<T, size N>`, `stack<T, size N>`, `string<size N>`, `ascii<size N>`, `vector<f32, size 4>` (bare counts there are retired `SEM008`; bracketed shapes, `vf32[4]` and `_` holes are unchanged; explicit generic call sizes too: `mk<int, size 4>(xs)`). `list<T, size N>` is at most N elements; `size lo ‥ hi` is a half-open length range (`size lo … hi` includes `hi`); growth past the maximum or removal below the minimum reports on `⇥`, and a minimum of one or more makes `first()` / `last()` non-optional. A short list literal takes its destination's capacity (also in class fields); an over-long literal is refused. Sized and ranged lists keep their size contract across import and export
 - no byte type words: `bytes`, `octeti`, `byte` and `octetus` are gone with no aliases; use `list<b8>` / `list<b8, size N>`, `b8` for raw byte bits and `u8` for a numeric byte
 - a newline ends a bare `return`; a returned expression must begin on the `return` line
 - no mixing plain and numbered template holes: it stays legal but warns `WARN035 mixed_plain_numbered_template_holes`, and plain holes count from argument 0 independently of numbered ones; number every hole
@@ -242,8 +242,8 @@ Short form of the "Numeric model" in `grammar/EBNF.md`:
 - Arithmetic computes the exact value; the **slot** applies its policy at the store. A bare marker
   (`u8`, `i32`) traps when the value does not fit; `wrapping<u8>` (la `modulus<u8>`) reduces;
   `saturating<u8>` (la `saturatus<u8>`) clamps. Policy words keep their `<W>`; the bare marker is the
-  canonical width spelling. A range refines the policy: `saturating<u32, 0‥8>` clamps into 0 to 7,
-  `trapping<i32, -2‥3>` traps outside -2 to 2, `wrapping<u32, 0‥5>` wraps around 5 slots (`‥` half open,
+  canonical width spelling. A range refines the policy: `saturating<u32, 0 ‥ 8>` clamps into 0 to 7,
+  `trapping<i32, -2 ‥ 3>` traps outside -2 to 2, `wrapping<u32, 0 ‥ 5>` wraps around 5 slots (`‥` half open,
   `…` inclusive, both ends written, `∞` for no bound); the range applies at the store only. Cross-policy stores still need `↦` in 1.17 (do not remove those conversions), and ranged integer stores execute on the runner and Rust only; other executable targets and kernels refuse them by name.
 - `/` floors on integers and `%` takes the divisor's sign (`-7 / 2` is -4, `-7 % 2` is 1); `÷` is true
   division and yields a float. Writing `let f64 avg ← a / b` with integer operands is
@@ -273,7 +273,7 @@ kind = "keyword"
 category = "control-flow"
 canonical = true
 summary = "Cartesian walk of two ranges with two binders."
-syntax = "for range <a>‥<b>, <c>‥<d> let <i>, <j> { }"
+syntax = "for range <a> ‥ <b>, <c> ‥ <d> let <i>, <j> { }"
 related = ["ex", "de", "apud"]
 locale = "en"
 +++
@@ -358,7 +358,7 @@ main {
 Scalar operators also lift elementwise over a `tensor` (`+ -` against a scalar or equal shape, `*`, `/`,
 `%`, `÷` by a scalar, `⤒ ⤓`, the comparisons, `✓ ✗` selects), so `a + b` and `a / 2.0` on `tf32[3]` need
 no loop. `tensor * tensor` is rejected (`SEM011 tensor_multiply_requires_glyph`): write `⊙` for the elementwise
-product or `·` for contraction. `length()` is the element count, `rank()` the number of axes and `norm()` the Euclidean norm (`rank` and `norm` are spelled so in every locale); English edge policy is `.edge<clamp>()` (e.g. `base.shift([-1]).edge<clamp>()`), and Latin keeps `.limes<…>()`, so do not copy `limes` into an English file. See "Tensor lifting" in `grammar/EBNF.md`.
+product or `·` for contraction. `length()` is the element count, `rank()` the number of axes and `norm()` the Euclidean norm (`rank` and `norm` are spelled so in every locale); English edge policy is `.edge<clamp>()` (e.g. `base.shift([-1]).edge<clamp>()`), and Latin keeps `.limes< … >()`, so do not copy `limes` into an English file. See "Tensor lifting" in `grammar/EBNF.md`.
 
 ## Iteration and reduction — pick the construct, not the loop
 
@@ -379,7 +379,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   `lockstep-n3.fab`, `lockstep-at-index.fab`; declines in
   `lockstep-decline.fab`. Never keep aligned lists together with a hand-written
   counter — the lockstep series exists exactly for that index-free shape.
-- Cartesian walk of N declared ranges → `for range a‥b, c‥d let i, j`
+- Cartesian walk of N declared ranges → `for range a ‥ b, c ‥ d let i, j`
   (en). N ranges yield the full output-space product in leftmost-outermost
   row-major order: the first binder is the outer loop, the last the inner.
   Use it when the product itself is the declared output space (grids,
@@ -413,7 +413,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   fn _max_index(list<f32> xs) → int {
       mut int best ← 0
       mut f32 best_val ← xs.get(0) coalesce 0.0 ∷ f32
-      for range 1‥xs.length() let i {
+      for range 1 ‥ xs.length() let i {
           let f32 v ← xs.get(i) coalesce 0.0 ∷ f32
           if v ≻ best_val {
               best_val ← v
@@ -540,7 +540,7 @@ exercised by `lib/norma/exempla/error-conversio/` (`faber check` on the director
 
 ## Container walks preserve the bound
 
-`for range 0‥rows` is the wrong construct when `rows` was re-derived from the
+`for range 0 ‥ rows` is the wrong construct when `rows` was re-derived from the
 extent of the bounded or shaped container that the body then indexes. This is
 a **LOST STATIC FACT**, not a style preference: the range form severs the loop
 from the thing it iterates. The stride math is no longer mechanically
@@ -556,8 +556,8 @@ fn sum_bad(list<f32> data, list<int> shape) → f32 {
     let int rows ← shape.get(0) coalesce 1
     let int cols ← shape.get(1) coalesce 1
     mut f32 total ← 0.0
-    for range 0‥rows let i {
-        for range 0‥cols let j {
+    for range 0 ‥ rows let i {
+        for range 0 ‥ cols let j {
             total ← total + (data.get(i * cols + j) coalesce 0.0 ∷ f32)
         }
     }

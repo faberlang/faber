@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # fs read/write leaf routes through the async-posture Norma wrappers.
 #
 # Covers: solum:scribet (write_file_async), solum:apponet (append_async),
@@ -12,6 +11,7 @@ locale = "en"
 # trip runs last so a pinned byte-route gap on one target cannot hide the rest.
 
 import from "norma:fs" fs
+
 import from "norma:process" process
 
 async_main {
@@ -41,7 +41,6 @@ async_main {
     await_const void _ ← fs.write_file_async(linesPath, "first\nsecond\n")
     await_const list<string> lines ← fs.read_lines_async(linesPath)
     assert lines ≡ (["first", "second"] ↦ list<string>)
-
     fs.delete(textPath)
     fs.delete(appendPath)
     fs.delete(linesPath)
@@ -51,6 +50,5 @@ async_main {
     await_const list<b8> got ← fs.read_bytes_async(bytesPath)
     assert got ≡ |de ad be ef|
     fs.delete(bytesPath)
-
     print "norma/fs/fs-read-write-async ok"
 }

@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # http-server-streams: the server's streaming and listener-construction
 # surface over live loopback exchanges on one thread. Each client exchange is
 # split (open_pending writes the request, finish_pending reads the head) so
@@ -12,11 +11,17 @@ locale = "en"
 # keep_alive_version, bind_at, bind_limited, bind_full and stop.
 
 import from "norma:fault" fault
+
 import from "norma:http/client" client
+
 import from "norma:http/headers" headers
+
 import from "norma:http/response" response
+
 import from "norma:http/server" server
+
 import from "norma:http/sse" sse
+
 import from "norma:text" text
 
 fn drain(client.Receive got) → string ⇥ fault.IoFault {
@@ -55,7 +60,7 @@ main {
     let client.Receive got_with ← client.finish_pending(first)
     assert got_with.status ≡ 202
     assert drain(got_with) ≡ "prebuilt"
-    assert (got_with.headers.get("x-via") coalesce "") ≡ "reply_with"
+    assert got_with.headers.get("x-via") coalesce "" ≡ "reply_with"
 
     # Chunked reply: Stream.write, server.write_chunk, Stream.finish.
     let client.Request second ← client.open_pending("GET", base + "/chunks", none, "")
@@ -100,7 +105,7 @@ main {
     server.send_event(events, sse.Event { name = "two", data = "second", id = "", retry = "" })
     events.finish(false)
     let client.Receive got_events ← client.finish_pending(fifth)
-    assert (got_events.headers.get("content-type") coalesce "") ≡ "text/event-stream"
+    assert got_events.headers.get("content-type") coalesce "" ≡ "text/event-stream"
     let list<sse.Event> parsed ← sse.parse(drain(got_events))
     assert parsed.length() ≡ 2
     assert (parsed.get(0) coalesce sse.Event { name = "", data = "", id = "", retry = "" }).name ≡ "one"
@@ -146,7 +151,6 @@ main {
     assert not server.keep_alive_version("HTTP/1.0", headers.empty())
     assert server.keep_alive_version("HTTP/1.0", keeping)
     assert server.keep_alive_version("HTTP/1.1", keeping)
-
     listener.stop()
     print "http-server-streams-ok"
 }

@@ -112,9 +112,7 @@ fn skip_ignored(string wire, int start) → int {
         elif c ≡ "#" {
             index ← skip_comment(wire, index)
         }
-        else {
-            return index
-        }
+        else then return index
     }
     return index
 }
@@ -147,9 +145,13 @@ fn parse_basic_string(string wire, int start) → cursor.Scan ⇥ string {
     while index ≺ wire.length() {
         let string c ← wire.slice(index, index + 1) ⊥ ""
         if c ≡ «"» then return result(out ↦ value, index + 1)
-        if c ≡ "\n" then throw "norma:toml.parse: unterminated string"
+        if c ≡ "\n" {
+            throw "norma:toml.parse: unterminated string"
+        }
         if c ≡ "\\" {
-            if index + 1 ≥ wire.length() then throw "norma:toml.parse: truncated escape"
+            if index + 1 ≥ wire.length() {
+                throw "norma:toml.parse: truncated escape"
+            }
             let string letter ← wire.slice(index + 1, index + 2) ⊥ ""
             if letter ≡ "u" {
                 let cursor.Scan escaped ← parse_unicode(wire, index + 2)
@@ -159,7 +161,9 @@ fn parse_basic_string(string wire, int start) → cursor.Scan ⇥ string {
             }
             else {
                 let string ∪ none raw ← unescape(letter)
-                if raw is none then throw "norma:toml.parse: unknown escape"
+                if raw is none {
+                    throw "norma:toml.parse: unknown escape"
+                }
                 out ← out + (raw ↦ string ⊥ "")
                 index ← index + 2
             }
@@ -173,16 +177,22 @@ fn parse_basic_string(string wire, int start) → cursor.Scan ⇥ string {
 }
 
 fn parse_unicode(string wire, int start) → cursor.Scan ⇥ string {
-    if start + 4 ≻ wire.length() then throw "norma:toml.parse: truncated unicode escape"
+    if start + 4 ≻ wire.length() {
+        throw "norma:toml.parse: truncated unicode escape"
+    }
     mut int code ← 0
     mut int i ← 0
     while i ≺ 4 {
         let int ∪ none digit ← hex_value(wire.slice(start + i, start + i + 1) ⊥ "")
-        if digit is none then throw "norma:toml.parse: invalid unicode escape"
+        if digit is none {
+            throw "norma:toml.parse: invalid unicode escape"
+        }
         code ← code * 16 + (digit ↦ int ⊥ 0)
         i ← i + 1
     }
-    if code ≺ 0 or code ≻ 127 then throw "norma:toml.parse: unicode escape out of ASCII v1"
+    if code ≺ 0 or code ≻ 127 {
+        throw "norma:toml.parse: unicode escape out of ASCII v1"
+    }
     return result((([code ↦ u8 ⊥ 0] ↦ list<b8>) ↦ string ⊥ "") ↦ value, start + 4)
 }
 
@@ -192,7 +202,9 @@ fn parse_literal_string(string wire, int start) → cursor.Scan ⇥ string {
     while index ≺ wire.length() {
         let string c ← wire.slice(index, index + 1) ⊥ ""
         if c ≡ "'" then return result(out ↦ value, index + 1)
-        if c ≡ "\n" then throw "norma:toml.parse: unterminated literal string"
+        if c ≡ "\n" {
+            throw "norma:toml.parse: unterminated literal string"
+        }
         out ← out + c
         index ← index + 1
     }
@@ -201,11 +213,15 @@ fn parse_literal_string(string wire, int start) → cursor.Scan ⇥ string {
 
 fn parse_key(string wire, int start) → cursor.Scan ⇥ string {
     let int index ← skip_space(wire, start)
-    if index ≥ wire.length() then throw "norma:toml.parse: expected key"
+    if index ≥ wire.length() {
+        throw "norma:toml.parse: expected key"
+    }
     let string c ← wire.slice(index, index + 1) ⊥ ""
     if c ≡ «"» then return parse_basic_string(wire, index)
     if c ≡ "'" then return parse_literal_string(wire, index)
-    if not is_bare(c) then throw "norma:toml.parse: expected key"
+    if not is_bare(c) {
+        throw "norma:toml.parse: expected key"
+    }
     mut int end ← index
     while end ≺ wire.length() and is_bare(wire.slice(end, end + 1) ⊥ "") {
         end ← end + 1
@@ -235,21 +251,19 @@ fn parse_key_path(string wire, int start) → cursor.Scan ⇥ string {
 fn parse_array(string wire, int start) → cursor.Scan ⇥ string {
     mut list<value> items ← empty
     mut int index ← skip_ignored(wire, start + 1)
-    if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "]" {
-        return result(items ↦ value, index + 1)
-    }
+    if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "]" then return result(items ↦ value, index + 1)
     while index ≺ wire.length() {
         let cursor.Scan item ← parse_value(wire, index)
         items.append(item.payload)
         index ← skip_ignored(wire, item.index)
-        if index ≥ wire.length() then throw "norma:toml.parse: unterminated array"
+        if index ≥ wire.length() {
+            throw "norma:toml.parse: unterminated array"
+        }
         let string delim ← wire.slice(index, index + 1) ⊥ ""
         if delim ≡ "]" then return result(items ↦ value, index + 1)
         if delim ≡ "," {
             index ← skip_ignored(wire, index + 1)
-            if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "]" {
-                return result(items ↦ value, index + 1)
-            }
+            if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "]" then return result(items ↦ value, index + 1)
         }
         else {
             throw "norma:toml.parse: expected ',' or ']'"
@@ -261,9 +275,7 @@ fn parse_array(string wire, int start) → cursor.Scan ⇥ string {
 fn parse_inline_table(string wire, int start) → cursor.Scan ⇥ string {
     mut map<string, value> fields ← empty
     mut int index ← skip_space(wire, start + 1)
-    if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "}" {
-        return result(fields ↦ value, index + 1)
-    }
+    if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "}" then return result(fields ↦ value, index + 1)
     while index ≺ wire.length() {
         let cursor.Scan path ← parse_key_path(wire, index)
         index ← skip_space(wire, path.index)
@@ -274,10 +286,14 @@ fn parse_inline_table(string wire, int start) → cursor.Scan ⇥ string {
         let list<string> keys ↤ path.payload ⊥ empty
         fields ← put_path(fields, keys, scanned.payload)
         index ← skip_space(wire, scanned.index)
-        if index ≥ wire.length() then throw "norma:toml.parse: unterminated inline table"
+        if index ≥ wire.length() {
+            throw "norma:toml.parse: unterminated inline table"
+        }
         let string delim ← wire.slice(index, index + 1) ⊥ ""
         if delim ≡ "}" then return result(fields ↦ value, index + 1)
-        if delim ≢ "," then throw "norma:toml.parse: expected ',' or '}'"
+        if delim ≢ "," {
+            throw "norma:toml.parse: expected ',' or '}'"
+        }
         index ← skip_space(wire, index + 1)
     }
     throw "norma:toml.parse: unterminated inline table"
@@ -341,9 +357,7 @@ fn parse_number(string wire, int start) → cursor.Scan ⇥ string {
     mut bool is_float ← false
     if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "0" and index + 1 ≺ wire.length() {
         let string mark ← wire.slice(index + 1, index + 2) ⊥ ""
-        if mark ≡ "x" or mark ≡ "o" or mark ≡ "b" {
-            return parse_prefixed_int(wire, start, index + 2, mark)
-        }
+        if mark ≡ "x" or mark ≡ "o" or mark ≡ "b" then return parse_prefixed_int(wire, start, index + 2, mark)
     }
     index ← take_digits(wire, index)
     if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "." {
@@ -362,17 +376,19 @@ fn parse_number(string wire, int start) → cursor.Scan ⇥ string {
         }
     }
     let string token ← (wire.slice(start, index) ⊥ "").replace("_", "")
-    if is_float {
-        return result((token ↦ float) ↦ value, index)
-    }
+    if is_float then return result((token ↦ float) ↦ value, index)
     return result((token ↦ int) ↦ value, index)
 }
 
 fn parse_prefixed_int(string wire, int token_start, int digits_start, string mark) → cursor.Scan ⇥ string {
     mut int index ← digits_start
     mut int radix ← 16
-    if mark ≡ "o" then radix ← 8
-    if mark ≡ "b" then radix ← 2
+    if mark ≡ "o" {
+        radix ← 8
+    }
+    if mark ≡ "b" {
+        radix ← 2
+    }
     mut int acc ← 0
     mut bool any ← false
     while index ≺ wire.length() {
@@ -382,15 +398,23 @@ fn parse_prefixed_int(string wire, int token_start, int digits_start, string mar
             continue
         }
         let int ∪ none digit ← hex_value(c)
-        if digit is none then break
+        if digit is none {
+            break
+        }
         let int d ← digit ↦ int ⊥ 0
-        if d ≥ radix then break
+        if d ≥ radix {
+            break
+        }
         acc ← acc * radix + d
         any ← true
         index ← index + 1
     }
-    if not any then throw "norma:toml.parse: invalid integer prefix"
-    if (wire.slice(token_start, token_start + 1) ⊥ "") ≡ "-" then acc ← 0 - acc
+    if not any {
+        throw "norma:toml.parse: invalid integer prefix"
+    }
+    if (wire.slice(token_start, token_start + 1) ⊥ "") ≡ "-" {
+        acc ← 0 - acc
+    }
     return result(acc ↦ value, index)
 }
 
@@ -404,7 +428,9 @@ fn parse_keyword(string wire, int start, string word, value payload) → cursor.
 
 fn parse_value(string wire, int start) → cursor.Scan ⇥ string {
     let int index ← skip_space(wire, start)
-    if index ≥ wire.length() then throw "norma:toml.parse: expected value"
+    if index ≥ wire.length() {
+        throw "norma:toml.parse: expected value"
+    }
     let string c ← wire.slice(index, index + 1) ⊥ ""
     if c ≡ «"» then return parse_basic_string(wire, index)
     if c ≡ "'" then return parse_literal_string(wire, index)
@@ -470,7 +496,9 @@ fn copy_map(map<string, value> src) → map<string, value> {
 }
 
 fn map_of(value node) → map<string, value> ⇥ string {
-    if node not is map<string, value> then throw "norma:toml.parse: expected table"
+    if node not is map<string, value> {
+        throw "norma:toml.parse: expected table"
+    }
     return node ↦ map<string, value> ⊥ empty
 }
 
@@ -486,10 +514,14 @@ fn rest_keys(list<string> path) → list<string> {
 
 fn put_path(map<string, value> incoming, list<string> path, value payload) → map<string, value> ⇥ string {
     mut map<string, value> root ← copy_map(incoming)
-    if path.length() ≡ 0 then throw "norma:toml.parse: empty key"
+    if path.length() ≡ 0 {
+        throw "norma:toml.parse: empty key"
+    }
     if path.length() ≡ 1 {
         let string key ← path.get(0) coalesce ""
-        if root.has(key) then throw "norma:toml.parse: duplicate key §"(key)
+        if root.has(key) {
+            throw "norma:toml.parse: duplicate key §"(key)
+        }
         root.put(key, payload)
         return root
     }
@@ -499,7 +531,9 @@ fn put_path(map<string, value> incoming, list<string> path, value payload) → m
         let value existing ← root.get(head)
         if existing is list<value> {
             mut list<value> items ← as_value_list(existing)
-            if items.length() ≡ 0 then throw "norma:toml.parse: empty table array"
+            if items.length() ≡ 0 {
+                throw "norma:toml.parse: empty table array"
+            }
             let int last ← items.length() - 1
             child ← map_of(items.get(last))
             child ← put_path(child, rest_keys(path), payload)
@@ -528,7 +562,9 @@ fn put_path_table(map<string, value> incoming, list<string> path) → map<string
         let value existing ← root.get(head)
         if existing is list<value> {
             mut list<value> items ← as_value_list(existing)
-            if items.length() ≡ 0 then throw "norma:toml.parse: empty table array"
+            if items.length() ≡ 0 {
+                throw "norma:toml.parse: empty table array"
+            }
             let int last ← items.length() - 1
             child ← map_of(items.get(last))
             child ← put_path_table(child, rest_keys(path))
@@ -545,13 +581,17 @@ fn put_path_table(map<string, value> incoming, list<string> path) → map<string
 
 fn append_table_array(map<string, value> incoming, list<string> path) → map<string, value> ⇥ string {
     mut map<string, value> root ← copy_map(incoming)
-    if path.length() ≡ 0 then throw "norma:toml.parse: empty table array path"
+    if path.length() ≡ 0 {
+        throw "norma:toml.parse: empty table array path"
+    }
     if path.length() ≡ 1 {
         let string key ← path.get(0) coalesce ""
         mut list<value> items ← empty
         if root.has(key) {
             let value existing ← root.get(key)
-            if existing not is list<value> then throw "norma:toml.parse: key is not a table array"
+            if existing not is list<value> {
+                throw "norma:toml.parse: key is not a table array"
+            }
             items ← as_value_list(existing)
         }
         mut map<string, value> child ← empty
