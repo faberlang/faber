@@ -5,7 +5,6 @@ mod emit;
 use clap::{Parser, Subcommand, ValueEnum};
 pub use emit::{EmitArgs, FaberCliTarget};
 use faber_cli::package::DeviceChoice;
-use radix::module::codegen::Target;
 use std::path::PathBuf;
 
 const FABER_AFTER_HELP: &str = include_str!("../../help/faber-after-help.md");
@@ -327,7 +326,8 @@ fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
         None => faber_cli::package::manifest_build_target_for_input(path)
             .ok()
             .flatten()
-            .unwrap_or(Target::HirRust),
+            // The same default `faber build` applies when no target is named.
+            .unwrap_or_else(|| FaberCliTarget::HirRust.to_radix()),
     };
     !faber_cli::package::use_package_compiler(target, path, args.package)
 }
