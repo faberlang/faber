@@ -347,20 +347,18 @@ entry = "main.fab"
     );
     assert!(
         declined.diagnostics.iter().any(|diag| {
-            diag.issue() == Some("package_target_unsupported")
+            diag.code == Some("PKG001")
+                && diag.issue() == Some("package_target_unsupported")
                 && diag
                     .args
                     .iter()
                     .any(|arg| arg.name == "target" && arg.value == "haskell")
-                && diag
-                    .message
-                    .contains("haskell_target_import_identity_missing")
         }),
         "expected haskell to decline by name through the plan gate, got {:?}",
         declined
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue(), &diag.message))
+            .map(|diag| (diag.code, diag.issue(), &diag.args))
             .collect::<Vec<_>>()
     );
 }
