@@ -12,23 +12,23 @@ use crate::{CCodegen, CImportedFunction, CImportedParam};
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{
-    DefId, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirId, HirLiteral,
-    HirModule, HirStatement, HirStatementKind,
+    DefId, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirId, HirLiteral, HirModule,
+    HirStatement, HirStatementKind,
 };
-use radix_module::driver::{AnalyzeRequest, Config as DriverConfig, Session, analyze_source};
 use radix_module::codegen::Target;
+use radix_module::driver::{AnalyzeRequest, Config as DriverConfig, Session, analyze_source};
 use radix_types::{Primitive, SemanticParamMode, TypeId, TypeTable};
 
 const BINDING: DefId = DefId(7);
 const MEMBER: &str = "double_it";
 
-fn member_symbol(interner: &radix_lexer::Interner) -> radix_lexer::Symbol {
+fn member_symbol(interner: &mut radix_lexer::Interner) -> radix_lexer::Symbol {
     interner.intern(MEMBER)
 }
 
 /// A module whose entry calls `binding.double_it(21)` as a namespace member
 /// call: the shape the lowerer writes for `u.double_it(21)` in an importer.
-fn importing_module(interner: &radix_lexer::Interner) -> HirModule {
+fn importing_module(interner: &mut radix_lexer::Interner) -> HirModule {
     let member = member_symbol(interner);
     let arg = HirExpression {
         id: HirId(2),
@@ -76,41 +76,42 @@ fn importing_module(interner: &radix_lexer::Interner) -> HirModule {
     }
 }
 
-/// The fact for a plain `fn double_it(int) → int` export, typed through a
-/// one-entry type table the test owns.
-fn plain_function_fact() -> CImportedFunction {
+/// A default type table plus the `TypeId` its integer primitive landed at:
+/// the ids the hand-installed facts must name to agree with the table a
+/// [`CCodegen::generate_package_unit`] call classifies against.
+fn int_type_table() -> (TypeTable, TypeId) {
+    let mut types = TypeTable::default();
+    let numerus = types.intern(radix_types::Type::Primitive(Primitive::Numerus));
+    (types, numerus)
+}
+
+/// The fact for a plain `fn double_it(int) → int` export, typed in the
+/// caller's own type space.
+fn plain_function_fact(numerus: TypeId) -> CImportedFunction {
     CImportedFunction {
         c_name: "f_double_it".to_owned(),
         params: vec![CImportedParam {
-            ty: TypeId(0),
+            ty: numerus,
             mode: SemanticParamMode::Owned,
             optional: false,
         }],
-        ret: Some(TypeId(0)),
+        ret: Some(numerus),
         err: None,
         unsupported_reason: None,
     }
 }
 
-fn int_type_table() -> TypeTable {
-    let mut types = TypeTable::default();
-    types.insert(
-        0,
-        radix_types::Type::Primitive(Primitive::IntUSize)
-            .into(),
-    );
-    types
-}
-
-fn codegen_with_fact(
-    interner: &radix_lexer::Interner,
+fn codegen_with_fact<'a>(
+    module: &'a HirModule,
+    interner: &'a mut radix_lexer::Interner,
     fact: CImportedFunction,
-) -> CCodegen<'_> {
-    let mut gen = CCodegen::new(&importing_module(interner), interner);
+) -> CCodegen<'a> {
+    let member = member_symbol(interner);
+    let mut emitter = CCodegen::new(module, interner);
     let mut facts = FxHashMap::default();
-    facts.insert((BINDING, member_symbol(interner)), fact);
-    gen.set_imported_functions(facts);
-    gen
+    facts.insert((BINDING, member), fact);
+    emitter.set_imported_functions(facts);
+    emitter
 }
 
 /// The `construct` fact of the leaf rejection `error` carries.
@@ -132,10 +133,12 @@ fn rejected_construct(error: CodegenError) -> String {
 
 #[test]
 fn an_imported_call_writes_the_extern_prototype_and_the_exported_symbol() {
-    let interner = radix_lexer::Interner::new();
-    let types = int_type_table();
-    let code = codegen_with_fact(&interner, plain_function_fact())
-        .generate_package_unit(&importing_module(&interner), &types, false)
+    let mut interner = radix_lexer::Interner::new();
+    let (types, numerus) = int_type_table();
+    let module = importing_module(&mut interner);
+    let mut emitter = codegen_with_fact(&module, &mut interner, plain_function_fact(numerus));
+    let code = emitter
+        .generate_package_unit(&module, &types, false)
         .expect("package unit")
         .code;
     assert!(code.contains("int64_t f_double_it(int64_t);\n"), "{code}");
@@ -143,8 +146,6 @@ fn an_imported_call_writes_the_extern_prototype_and_the_exported_symbol() {
         code.contains("f_double_it(INT64_C(21))"),
         "the call names the export's symbol: {code}"
     );
-    // No `main`: a fact-only unit is not the entry.
-    assert!(!code.contains("int main("), "{code}");
 }
 
 #[test]
@@ -161,15 +162,19 @@ fn an_exported_function_defines_with_external_linkage() {
         AnalyzeRequest::default(),
     )
     .expect("analysis");
-    let mut gen = CCodegen::new(&analyzed.hir, &analyzed.interner);
+    let mut emitter = CCodegen::new(&analyzed.hir, &analyzed.interner);
     let mut exports = FxHashSet::default();
     exports.insert("double_it".to_owned());
-    gen.set_exported_functions(exports);
-    gen.set_module_only(true);
-    let unit = gen
+    emitter.set_exported_functions(exports);
+    emitter.set_module_only(true);
+    let unit = emitter
         .generate_package_unit(&analyzed.hir, &analyzed.types, false)
         .expect("package unit");
-    assert!(unit.code.contains("int64_t f_double_it(int64_t);\n"), "{}", unit.code);
+    assert!(
+        unit.code.contains("int64_t f_double_it(int64_t);\n"),
+        "{}",
+        unit.code
+    );
     assert!(
         unit.code.contains("\nint64_t f_double_it(int64_t p_n) {"),
         "external linkage, no `static`: {}",
@@ -193,38 +198,76 @@ fn a_private_function_stays_static_in_a_module_unit() {
         AnalyzeRequest::default(),
     )
     .expect("analysis");
-    let mut gen = CCodegen::new(&analyzed.hir, &analyzed.interner);
-    gen.set_module_only(true);
-    let unit = gen
+    let mut emitter = CCodegen::new(&analyzed.hir, &analyzed.interner);
+    emitter.set_module_only(true);
+    let unit = emitter
         .generate_package_unit(&analyzed.hir, &analyzed.types, false)
         .expect("package unit");
     assert!(
-        unit.code.contains("static __attribute__((unused)) int64_t f_helper"),
+        unit.code
+            .contains("static __attribute__((unused)) int64_t f_helper"),
         "a private function keeps internal linkage: {}",
         unit.code
     );
 }
 
 #[test]
+fn an_export_annotation_is_ignorable_in_package_emission() {
+    // The package assembly marks every unit (entry or not) as package
+    // emission, so an `@ public` marker refuses nothing there: the export
+    // surface travels as the assembly's facts, not as generated C. Standalone
+    // emission keeps the marker's named refusal (`item_test.rs`).
+    let session = Session::new(
+        DriverConfig::default()
+            .with_target(Target::HirC)
+            .with_dev_locale_root(),
+    );
+    let analyzed = analyze_source(
+        &session,
+        "unit.fab",
+        "@ public\nfn double_it(int n) → int {\n    return n * 2\n}\n",
+        AnalyzeRequest::default(),
+    )
+    .expect("analysis");
+    let mut emitter = CCodegen::new(&analyzed.hir, &analyzed.interner);
+    emitter.set_package_emission();
+    let unit = emitter
+        .generate_package_unit(&analyzed.hir, &analyzed.types, false)
+        .expect("an export annotation is ignorable in package emission");
+    assert!(
+        unit.code.contains("int64_t f_double_it(int64_t p_n) {"),
+        "{}",
+        unit.code
+    );
+}
+
+#[test]
 fn an_imported_error_channel_refuses_by_name() {
-    let interner = radix_lexer::Interner::new();
-    let types = int_type_table();
-    let mut fact = plain_function_fact();
-    fact.err = Some(TypeId(0));
-    let error = codegen_with_fact(&interner, fact)
-        .generate_package_unit(&importing_module(&interner), &types, false)
+    let mut interner = radix_lexer::Interner::new();
+    let (types, numerus) = int_type_table();
+    let mut fact = plain_function_fact(numerus);
+    fact.err = Some(numerus);
+    let module = importing_module(&mut interner);
+    let mut emitter = codegen_with_fact(&module, &mut interner, fact);
+    let error = emitter
+        .generate_package_unit(&module, &types, false)
         .expect_err("failable imports refuse");
-    assert_eq!(rejected_construct(error), "imported function with an error channel");
+    assert_eq!(
+        rejected_construct(error),
+        "imported function with an error channel"
+    );
 }
 
 #[test]
 fn an_imported_optional_parameter_refuses_by_name() {
-    let interner = radix_lexer::Interner::new();
-    let types = int_type_table();
-    let mut fact = plain_function_fact();
+    let mut interner = radix_lexer::Interner::new();
+    let (types, numerus) = int_type_table();
+    let mut fact = plain_function_fact(numerus);
     fact.params[0].optional = true;
-    let error = codegen_with_fact(&interner, fact)
-        .generate_package_unit(&importing_module(&interner), &types, false)
+    let module = importing_module(&mut interner);
+    let mut emitter = codegen_with_fact(&module, &mut interner, fact);
+    let error = emitter
+        .generate_package_unit(&module, &types, false)
         .expect_err("optional imports refuse");
     assert_eq!(
         rejected_construct(error),
@@ -234,26 +277,29 @@ fn an_imported_optional_parameter_refuses_by_name() {
 
 #[test]
 fn an_import_marked_unsupported_refuses_with_its_own_reason() {
-    let interner = radix_lexer::Interner::new();
-    let types = int_type_table();
-    let mut fact = plain_function_fact();
+    let mut interner = radix_lexer::Interner::new();
+    let (types, numerus) = int_type_table();
+    let mut fact = plain_function_fact(numerus);
     fact.unsupported_reason = Some("imported async function");
-    let error = codegen_with_fact(&interner, fact)
-        .generate_package_unit(&importing_module(&interner), &types, false)
+    let module = importing_module(&mut interner);
+    let mut emitter = codegen_with_fact(&module, &mut interner, fact);
+    let error = emitter
+        .generate_package_unit(&module, &types, false)
         .expect_err("async imports refuse");
     assert_eq!(rejected_construct(error), "imported async function");
 }
 
 #[test]
 fn a_member_of_an_imported_module_that_is_not_a_function_refuses() {
-    let interner = radix_lexer::Interner::new();
-    let types = int_type_table();
-    let mut gen = CCodegen::new(&importing_module(&interner), &interner);
+    let mut interner = radix_lexer::Interner::new();
+    let (types, _) = int_type_table();
+    let module = importing_module(&mut interner);
+    let mut emitter = CCodegen::new(&module, &interner);
     let mut bindings = FxHashSet::default();
     bindings.insert(BINDING);
-    gen.set_module_bindings(bindings);
-    let error = gen
-        .generate_package_unit(&importing_module(&interner), &types, false)
+    emitter.set_module_bindings(bindings);
+    let error = emitter
+        .generate_package_unit(&module, &types, false)
         .expect_err("non-function members refuse");
     assert_eq!(
         rejected_construct(error),

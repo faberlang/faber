@@ -115,11 +115,13 @@ fn two_file_package_binary_output_matches_the_runner() {
 }
 
 #[test]
-fn an_import_declaring_entry_file_is_package_shaped_for_c() {
+fn an_import_declaring_entry_file_is_package_shaped_for_a_c_build() {
     let dir = test_temp_dir("c-routing");
     let entry = write_package(&dir, C_UTIL, C_MAIN);
     // The need's invocation shape: `faber build --target c src/main.fab`.
-    assert!(super::super::cmd::use_package_compiler(
+    // The build-only predicate sends the importing file to the C package
+    // builder, which links the sibling's translation unit.
+    assert!(super::super::cmd::use_package_compiler_for_build(
         Target::HirC,
         &entry,
         false
@@ -127,9 +129,16 @@ fn an_import_declaring_entry_file_is_package_shaped_for_c() {
     // A plain lone file keeps the single-file C route.
     let plain = dir.join("src").join("plain.fab");
     fs::write(&plain, "main {\n    print 1\n}\n").expect("write plain");
-    assert!(!super::super::cmd::use_package_compiler(
+    assert!(!super::super::cmd::use_package_compiler_for_build(
         Target::HirC,
         &plain,
+        false
+    ));
+    // Emit and check share the narrower predicate: the same importing file
+    // keeps the single-file emit route and its named import refusal there.
+    assert!(!super::super::cmd::use_package_compiler(
+        Target::HirC,
+        &entry,
         false
     ));
 }

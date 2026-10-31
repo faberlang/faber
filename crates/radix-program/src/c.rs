@@ -261,6 +261,10 @@ fn emit_unit(
 ) -> Result<(String, bool), Vec<Diagnostic>> {
     let mut emitter = CCodegen::new(&unit.analysis.hir, &unit.analysis.interner);
     emitter.set_display_tokens(unit.analysis.display_tokens.clone());
+    // Every unit of the set is package emission, entry or not, so the
+    // export-surface annotations are ignorable across the whole package —
+    // including an entry unit that installs no facts of its own.
+    emitter.set_package_emission();
     if !plan.is_entry {
         emitter.set_module_only(true);
     }

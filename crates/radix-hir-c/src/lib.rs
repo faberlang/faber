@@ -85,6 +85,8 @@ mod octeti_test;
 #[cfg(test)]
 mod option_test;
 #[cfg(test)]
+mod package_test;
+#[cfg(test)]
 mod range_test;
 #[cfg(test)]
 mod reject_test;
@@ -232,6 +234,15 @@ impl<'a> CCodegen<'a> {
             self.package_mode = true;
         }
         self.module_only = module_only;
+    }
+
+    /// Mark package emission for a unit that installs no package facts of
+    /// its own: an entry unit with no imports and nothing exported. The
+    /// package assembly calls this for every unit, so the export-surface
+    /// annotations (`@ public`, `@ publica`) are ignorable across the whole
+    /// unit set and the entry unit's own markers refuse nothing.
+    pub fn set_package_emission(&mut self) {
+        self.package_mode = true;
     }
 
     /// Emit one package unit with a package-wide arena decision.
