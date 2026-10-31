@@ -4589,3 +4589,7 @@ help = "هذه الصيغة تحتاج استنتاج المناطق لقرار�
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "تجربة EVM ترفض {shape} ({reason})"
 help = "استخدم فقط المجموعة الجزئية العددية evm_entry؛ هذا الهدف التجريبي بلا حزمة أو سطح تنفيذ."
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "لا يوجد تنفيذ لإيجارات الموارد الأصلية على هذا الهدف"
+help = "نفِّذ نطاقات الموارد على المشغِّل أو على Rust المولَّد"

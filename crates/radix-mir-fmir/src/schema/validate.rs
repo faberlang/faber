@@ -373,17 +373,19 @@ fn validate_wire_semantic_values(
     Ok(())
 }
 
-/// Rule F2: every slot carries an explicit generation (0 is the reserved
-/// unset sentinel); a (value, generation) has exactly one producer; every
-/// generation a slot consumes is produced elsewhere or covered by an
-/// initialization fact (complete inputs).
+/// Rule F2: each write slot carries one nonzero producer generation. A read
+/// consumes its carried generation, with generation 0 reserved for the
+/// separately initialized initial value; a read-write slot produces a
+/// nonzero generation and consumes the previous one. Nonzero reads require
+/// their producer dependency, and only generation 0 may be supplied by an
+/// initialization fact.
 fn validate_wire_generations(wire: &WireDeviceProgram) -> Result<(), crate::error::FmirImageError> {
     for kernel in &wire.kernels {
         for resource in &kernel.resources {
-            if resource.generation == 0 {
+            if resource.generation == 0 && resource.access != WireResourceAccess::Read {
                 return Err(wire_invalid(format!(
-                    "a slot on buffer {} carries generation 0 (the reserved unset sentinel)",
-                    resource.buffer.id
+                    "a write or read-write slot on buffer {} carries generation 0 (reserved for an initialized initial read)",
+                    resource.buffer.id,
                 )));
             }
         }
@@ -403,7 +405,7 @@ fn validate_wire_generations(wire: &WireDeviceProgram) -> Result<(), crate::erro
             let Some(consumed) = consumed else {
                 continue;
             };
-            let produced_elsewhere = wire
+            let producer_kernel = wire
                 .kernels
                 .iter()
                 .enumerate()
@@ -418,19 +420,57 @@ fn validate_wire_generations(wire: &WireDeviceProgram) -> Result<(), crate::erro
                                     WireResourceAccess::Write | WireResourceAccess::ReadWrite
                                 )
                             {
-                                Some(())
+                                Some(other_kernel)
                             } else {
                                 None
                             }
                         },
                     )
                 })
-                .next()
-                .is_some();
-            if produced_elsewhere {
+                .next();
+            if let Some(producer_kernel) = producer_kernel {
+                let producer_launch = wire
+                    .launches
+                    .iter()
+                    .find(|launch| launch.kernel_index as usize == producer_kernel)
+                    .map(|launch| launch.id)
+                    .ok_or_else(|| {
+                        wire_invalid(format!(
+                            "buffer {} reads semantic value {value} generation {consumed} from a producer kernel with no launch (F2)",
+                            resource.buffer.id
+                        ))
+                    })?;
+                let consumer_launch = wire
+                    .launches
+                    .iter()
+                    .find(|launch| launch.kernel_index as usize == kernel_index)
+                    .map(|launch| launch.id)
+                    .ok_or_else(|| {
+                        wire_invalid(format!(
+                            "buffer {} reads semantic value {value} generation {consumed} from a consumer kernel with no launch (F2)",
+                            resource.buffer.id
+                        ))
+                    })?;
+                if producer_launch == consumer_launch {
+                    return Err(wire_invalid(format!(
+                        "buffer {} reads semantic value {value} generation {consumed} from a write in the same launch {}; the read must consume the prior generation (F2)",
+                        resource.buffer.id, producer_launch
+                    )));
+                }
+                if !wire.dependencies.iter().any(|edge| {
+                    edge.producer == producer_launch
+                        && edge.consumer == consumer_launch
+                        && edge.buffer == resource.buffer.id
+                        && edge.version == resource.version.version
+                }) {
+                    return Err(wire_invalid(format!(
+                        "buffer {} reads semantic value {value} generation {consumed} from launch {producer_launch}, but launch {consumer_launch} has no producer dependency edge (F3)",
+                        resource.buffer.id
+                    )));
+                }
                 continue;
             }
-            let init_defined = consumed <= 1
+            let init_defined = consumed == 0
                 && wire_buffer_init_policy(wire, resource.buffer.id).is_some_and(|policy| {
                     matches!(
                         policy,

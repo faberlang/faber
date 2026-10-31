@@ -1771,21 +1771,52 @@ fn dependency_ordered_launches(
         .into_iter()
         .filter(|edge| !excluded_buffers.contains(&edge.buffer))
         .filter(|edge| !is_loop_carried_edge(program, wiring, edge))
+        .filter(|edge| !write_follows_initial_read(program, wiring, edge))
         .collect::<Vec<_>>();
+    let mut ordering_edges: BTreeSet<(LaunchId, LaunchId)> = edges
+        .iter()
+        .map(|edge| (edge.producer, edge.consumer))
+        .collect();
+    // A later host call may overwrite a value an earlier call read even when
+    // no produced value connects the two launches. Preserve that call order in
+    // the serialized launch list; only real value flows enter F3 semantics.
+    for first in &program.launches {
+        let Some(first_function) = program
+            .kernels
+            .get(first.kernel_index)
+            .map(|kernel| kernel.function)
+        else {
+            continue;
+        };
+        for second in &program.launches {
+            if first.id == second.id {
+                continue;
+            }
+            let Some(second_function) = program
+                .kernels
+                .get(second.kernel_index)
+                .map(|kernel| kernel.function)
+            else {
+                continue;
+            };
+            if wiring.is_before(first_function, second_function)
+                && !wiring.is_before(second_function, first_function)
+            {
+                ordering_edges.insert((first.id, second.id));
+            }
+        }
+    }
     let mut indegree: BTreeMap<LaunchId, usize> = BTreeMap::new();
     let mut dependents: BTreeMap<LaunchId, Vec<LaunchId>> = BTreeMap::new();
     for launch in &program.launches {
         indegree.insert(launch.id, 0);
     }
-    for edge in &edges {
-        if edge.producer == edge.consumer {
+    for &(producer, consumer) in &ordering_edges {
+        if producer == consumer {
             continue;
         }
-        *indegree.entry(edge.consumer).or_insert(0) += 1;
-        dependents
-            .entry(edge.producer)
-            .or_default()
-            .push(edge.consumer);
+        *indegree.entry(consumer).or_insert(0) += 1;
+        dependents.entry(producer).or_default().push(consumer);
     }
     // Kahn's algorithm seeded in declaration order: independent launches keep
     // their declaration order, and any launch that depends on another is
@@ -1846,6 +1877,47 @@ fn is_loop_carried_edge(
         (Some(producer), Some(consumer)) => wiring.is_loop_carried(producer, consumer),
         _ => false,
     }
+}
+
+/// A write after a read defines a later generation; it cannot be that read's
+/// producer. This uses only non-opaque call-order pairs with a CFG
+/// reachability witness; opposing order evidence remains fail-closed.
+fn write_follows_initial_read(
+    program: &DeviceProgram,
+    wiring: &HostWiring,
+    edge: &super::DataFlowPair,
+) -> bool {
+    let function_of = |launch: LaunchId| {
+        program
+            .launches
+            .iter()
+            .find(|unit| unit.id == launch)
+            .and_then(|unit| program.kernels.get(unit.kernel_index))
+            .map(|kernel| kernel.function)
+    };
+    let (Some(writer), Some(reader)) = (function_of(edge.producer), function_of(edge.consumer))
+    else {
+        return false;
+    };
+    wiring.is_before(reader, writer) && !wiring.is_before(writer, reader)
+}
+
+/// Whether the first device access to `buffer` reads its caller-provided
+/// state. This is independent of later writes to the same storage.
+fn first_access_reads_buffer(program: &DeviceProgram, buffer: BufferId) -> bool {
+    for launch in &program.launches {
+        let Some(kernel) = program.kernels.get(launch.kernel_index) else {
+            continue;
+        };
+        if let Some(resource) = kernel
+            .resources
+            .iter()
+            .find(|resource| resource.buffer.id == buffer)
+        {
+            return resource.access == MirKernelResourceAccess::Read;
+        }
+    }
+    false
 }
 
 /// The independent allocation-lifetime axis (F5) of a unified buffer, decided
@@ -1991,7 +2063,8 @@ fn declared_result_rows(
 ///   carried edges are loop-carry facts — both excluded;
 /// - relations: the lossless primal/companion rows from the carrier (F4);
 /// - initializations: the independent axis facts (F5) — a trainable
-///   parameter is `HostProvided` (copied in exactly once at session creation),
+///   parameter or a value read before its first device write is
+///   `HostProvided`; a trainable parameter is copied once at session creation,
 ///   never zero-filled despite its `InOut` access.
 fn semantic_facts(
     program: &DeviceProgram,
@@ -2053,6 +2126,7 @@ fn semantic_facts(
         .into_iter()
         .filter(|pair| !param_buffer_ids.contains(&pair.buffer))
         .filter(|pair| !is_loop_carried_edge(program, wiring, pair))
+        .filter(|pair| !write_follows_initial_read(program, wiring, pair))
         .map(|pair| DependencyEdge {
             producer: pair.producer,
             consumer: pair.consumer,
@@ -2070,7 +2144,7 @@ fn semantic_facts(
     let initializations = buffers
         .iter()
         .map(|buffer| {
-            let policy = if buffer.param {
+            let policy = if buffer.param || first_access_reads_buffer(program, buffer.id) {
                 InitializationPolicy::HostProvided
             } else if buffer.readwrite {
                 InitializationPolicy::ZeroFill

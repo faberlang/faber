@@ -81,6 +81,8 @@ mod names_test;
 #[cfg(test)]
 mod numeric_test;
 #[cfg(test)]
+mod octeti_test;
+#[cfg(test)]
 mod option_test;
 #[cfg(test)]
 mod range_test;

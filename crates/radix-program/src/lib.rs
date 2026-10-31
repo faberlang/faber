@@ -84,6 +84,8 @@ pub mod modules;
 pub mod nucleum;
 pub mod paths;
 pub mod praefixum_imports;
+#[cfg(feature = "hir-python")]
+pub mod python;
 pub mod qualify;
 pub mod route_table;
 #[cfg(feature = "hir-rust")]
@@ -96,6 +98,13 @@ pub(crate) mod test_support;
 pub mod wasm;
 
 pub(crate) const MANIFEST_FILE: &str = "faber.toml";
+
+/// The file the entry unit of a Python package lands in (`python` assembly
+/// law; ungated so the product writer can name it in every build). The
+/// Python assembly refuses sibling modules whose sanitized identity writes
+/// this file: the writer emits the module set first and the entry last, so
+/// the entry would silently overwrite the sibling's module.
+pub const PYTHON_ENTRY_FILE: &str = "main.py";
 
 /// One loaded package source file.
 ///

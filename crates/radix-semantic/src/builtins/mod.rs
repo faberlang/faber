@@ -111,6 +111,11 @@ pub fn inject_hir_items(
     }
     erratum::inject_hir_item(items, resolver, types, interner);
     trapped::inject_hir_item(items, resolver, types, interner);
+    // Imported interface installation may register these identities so its
+    // private field/signature snapshots can be remapped. Registration alone is
+    // not a source-level use: injecting all five HIR items here leaks the
+    // compiler's frame preamble into otherwise unrelated modules (for example
+    // when an imported library keeps a private `channel` lease).
     if frame_types::program_needs_frame_types(program, interner, locale_pack) {
         frame_types::inject_hir_items(items, resolver, types, interner);
     }

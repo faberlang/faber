@@ -212,6 +212,11 @@ pub(crate) enum Elem {
     /// `f32`: the stored cell is a `float`, and its helpers are the f32 list
     /// family.
     Float32,
+    /// `i8`…`u64` (`trapping<W>`): the stored cell is the plain C width and
+    /// its helpers are the `i8`…`u64` list families. The element store rule
+    /// is the sized store: a value outside the width traps (the runner's
+    /// element slot policy), so a store is never a silent truncation.
+    Sized(IntWidth),
     /// `wrapping<W>`: the list stores the plain C width and its helpers are
     /// the `FABER_LIST_FAMILY`/`FABER_LIST_OPS` instantiations for that width.
     Modular(IntWidth),
@@ -236,12 +241,14 @@ impl Ord for Elem {
             Self::Bool => 2,
             Self::Float => 3,
             Self::Float32 => 4,
-            Self::Modular(_) => 5,
-            Self::Bits(_) => 6,
-            Self::Genus(_) => 7,
+            Self::Sized(_) => 5,
+            Self::Modular(_) => 6,
+            Self::Bits(_) => 7,
+            Self::Genus(_) => 8,
         };
         match tag(self).cmp(&tag(other)) {
             Ordering::Equal => match (self, other) {
+                (Self::Sized(left), Self::Sized(right)) => left.cmp(right),
                 (Self::Modular(left), Self::Modular(right)) => left.cmp(right),
                 (Self::Bits(left), Self::Bits(right)) => left.cmp(right),
                 (Self::Genus(left), Self::Genus(right)) => left.0.cmp(&right.0),
@@ -261,6 +268,7 @@ impl Elem {
             Elem::Bool => Ty::Bool,
             Elem::Float => Ty::Float,
             Elem::Float32 => Ty::Float32,
+            Elem::Sized(width) => Ty::Sized(width),
             Elem::Modular(width) => Ty::Modular(width),
             Elem::Bits(width) => Ty::Bits(width),
             Elem::Genus(def_id) => Ty::Genus(def_id),
@@ -423,7 +431,6 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         Type::Array(inner) | Type::BoundedArray { element: inner, .. } => {
             match classify(types, *inner)? {
                 Ty::Int => Ok(Ty::List(Elem::Int)),
-                Ty::Sized(_) => Err(unsupported("list of sized integers")),
                 Ty::Opt(_) => Err(unsupported("list of optionals")),
                 Ty::Text => Ok(Ty::List(Elem::Text)),
                 Ty::Bool => Ok(Ty::List(Elem::Bool)),
@@ -431,6 +438,9 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::Float32 => Ok(Ty::List(Elem::Float32)),
                 Ty::List(_) => Err(unsupported("nested list type")),
                 Ty::Genus(def_id) => Ok(Ty::List(Elem::Genus(def_id))),
+                // A sized element keeps its store rule: every element store
+                // is the range-checked sized store, never a widened element.
+                Ty::Sized(width) => Ok(Ty::List(Elem::Sized(width))),
                 Ty::Decimal => Err(unsupported("list of decimals")),
                 Ty::Modular(width) => Ok(Ty::List(Elem::Modular(width))),
                 Ty::Bits(width) => Ok(Ty::List(Elem::Bits(width))),

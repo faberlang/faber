@@ -45,13 +45,13 @@ pub fn reject_ranged_int_type(types: &TypeTable, target: Target) -> Result<(), C
     };
     Err(CodegenError {
         message: format!(
-            "the ranged store policy `{policy}<{width}, lo‥hi>` is not supported on the \
+            "the ranged store policy `{policy}<{width}, lo ‥ hi>` is not supported on the \
              {target:?} target yet: only the Faber source emitter, the MIR runner and the \
              Rust target accept it"
         ),
         args: vec![
             DiagnosticArg::new("issue", ISSUE),
-            DiagnosticArg::new("type", format!("{policy}<{width}, lo‥hi>")),
+            DiagnosticArg::new("type", format!("{policy}<{width}, lo ‥ hi>")),
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
     })
@@ -86,12 +86,12 @@ pub fn reject_ranged_list_type(types: &TypeTable, target: Target) -> Result<(), 
     }
     Err(CodegenError {
         message: format!(
-            "the list length range `list<T, size lo‥hi>` is not supported on the {target:?} target \
+            "the list length range `list<T, size lo ‥ hi>` is not supported on the {target:?} target \
              yet: only the Faber source emitter, the MIR runner and the Rust target accept it"
         ),
         args: vec![
             DiagnosticArg::new("issue", LIST_ISSUE),
-            DiagnosticArg::new("type", "list<T, size lo‥hi>"),
+            DiagnosticArg::new("type", "list<T, size lo ‥ hi>"),
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
     })

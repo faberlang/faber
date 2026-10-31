@@ -31,10 +31,10 @@
 
 use super::types::{FuncSig, Type, TypeId, TypeTable};
 use crate::file_interface::{
-    FileExportKind, FileInterface, FileInterfaceError, InterfaceConstValue,
-    InterfaceDeviceContract, InterfaceGenericParam, InterfaceLibraryIdentity, InterfaceMemberKind,
-    InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind, InterfaceStructExport,
-    InterfaceUnavailable, import_interface_callable_with_resolver,
+    FileExportKind, FileInterface, FileInterfaceError, InterfaceBuiltinNominal,
+    InterfaceConstValue, InterfaceDeviceContract, InterfaceGenericParam, InterfaceLibraryIdentity,
+    InterfaceMemberKind, InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind,
+    InterfaceStructExport, InterfaceUnavailable, import_interface_callable_with_resolver,
     import_interface_type_with_resolver,
 };
 use crate::locale::LocalePack;
@@ -1130,6 +1130,12 @@ impl Resolver {
         types: &mut TypeTable,
         locale_pack: Option<&LocalePack>,
     ) -> Result<Vec<FileInterfaceSkippedExport>, FileInterfaceError> {
+        // Imported interface snapshots can contain builtin frame nominals, but
+        // interface availability is not a source-level use. The analysis setup
+        // registers frame identities when the program uses frame syntax or
+        // imports `norma:db`; registering here would leak the unqualified
+        // status variants (notably `item`) into every consumer's scope and
+        // collide with ordinary user/import bindings.
         let mut imported_interfaces = FxHashMap::default();
         let mut skipped = Vec::new();
 
@@ -2089,17 +2095,20 @@ impl Resolver {
         self.file_interfaces.contains_key(&namespace)
     }
 
-    /// The stable provider/module identity of the interface installed under a
-    /// namespace binding, when one was attached. Package emission maps a
-    /// local module's `module_path` to the unit that defines its exports;
-    /// library interfaces (a different provider) and older artifacts carry
-    /// no identity, and callers fail closed.
+    /// The portable library identity of a namespace's file interface, when
+    /// the exporter recorded one (`norma:console` carries its provider package
+    /// and module path; a contract-installed interface carries none).
+    ///
+    /// The identity names the *provider*, not the consumer's binding, so it
+    /// stays stable under any import alias.
     #[must_use]
     pub fn namespace_file_identity(
         &self,
         namespace: LexSymbol,
     ) -> Option<&InterfaceLibraryIdentity> {
-        self.file_interfaces.get(&namespace)?.identity.as_ref()
+        self.file_interfaces
+            .get(&namespace)
+            .and_then(|interface| interface.identity.as_ref())
     }
 
     /// Record that a selective import binding names an imported type export.
@@ -3572,6 +3581,49 @@ impl Resolver {
         self.builtin_tuus_def_id
     }
 
+    /// Map a portable builtin frame nominal to this resolver's definition id.
+    ///
+    /// Returns `None` when the frame types are not registered in this
+    /// compilation, so a consumer that never uses frame syntax (and never
+    /// imports `norma:db`) skips the export instead of binding it to an
+    /// unrelated definition.
+    #[must_use]
+    pub fn builtin_nominal_def_id(&self, builtin: InterfaceBuiltinNominal) -> Option<DefId> {
+        match builtin {
+            InterfaceBuiltinNominal::Sermo => self.builtin_sermo_def_id(),
+            InterfaceBuiltinNominal::Scrinium => self.builtin_scrinium_def_id(),
+            InterfaceBuiltinNominal::Meus => self.builtin_meus_def_id(),
+            InterfaceBuiltinNominal::Tuus => self.builtin_tuus_def_id(),
+            InterfaceBuiltinNominal::Status => self.builtin_status_def_id(),
+        }
+    }
+
+    /// Recognize a compiler-owned frame nominal by definition id when
+    /// snapshotting an interface, so builtin frame declarations travel as
+    /// portable builtin identities instead of carrying a provider module
+    /// identity they do not have.
+    #[must_use]
+    pub fn builtin_nominal_for_def_id(
+        &self,
+        kind: InterfaceNominalKind,
+        def_id: DefId,
+    ) -> Option<InterfaceBuiltinNominal> {
+        let builtin = if Some(def_id) == self.builtin_sermo_def_id() {
+            InterfaceBuiltinNominal::Sermo
+        } else if Some(def_id) == self.builtin_scrinium_def_id() {
+            InterfaceBuiltinNominal::Scrinium
+        } else if Some(def_id) == self.builtin_meus_def_id() {
+            InterfaceBuiltinNominal::Meus
+        } else if Some(def_id) == self.builtin_tuus_def_id() {
+            InterfaceBuiltinNominal::Tuus
+        } else if Some(def_id) == self.builtin_status_def_id() {
+            InterfaceBuiltinNominal::Status
+        } else {
+            return None;
+        };
+        (builtin.kind() == kind).then_some(builtin)
+    }
+
     /// Builtin `trapped<R, T>` genus definition id (f9d8a611).
     #[must_use]
     pub fn builtin_trapped_def_id(&self) -> Option<DefId> {
@@ -4249,6 +4301,9 @@ impl Resolver {
             .map(|(ns, iface)| {
                 let unavailable = iface.unavailable;
                 let const_values = iface.const_values;
+                let const_members: FxHashSet<LexSymbol> = iface.const_members.into_iter().collect();
+                let canonical_exports: FxHashMap<LexSymbol, LexSymbol> =
+                    iface.canonical_exports.into_iter().collect();
                 let exports: FxHashMap<LexSymbol, ImportedFileExport> = iface
                     .exports
                     .into_iter()
@@ -4332,10 +4387,10 @@ impl Resolver {
                     ImportedFileInterface {
                         exports,
                         tensor_edge_policy_requirements: FxHashMap::default(),
-                        canonical_exports: FxHashMap::default(),
+                        canonical_exports,
                         strict_members: false,
                         identity: None,
-                        const_members: FxHashSet::default(),
+                        const_members,
                         const_values: const_values
                             .into_iter()
                             .map(|(member, value)| (member, interface_const_value_from_wire(value)))
@@ -4502,12 +4557,22 @@ impl Resolver {
                     .map(|(&member, value)| (member, interface_const_value_to_wire(value)))
                     .collect();
                 const_values.sort_by_key(|(member, _)| member.0);
+                let mut const_members: Vec<_> = imported.const_members.iter().copied().collect();
+                const_members.sort_by_key(|member| member.0);
+                let mut canonical_exports: Vec<_> = imported
+                    .canonical_exports
+                    .iter()
+                    .map(|(&canonical, &projected)| (canonical, projected))
+                    .collect();
+                canonical_exports.sort_by_key(|(canonical, _)| canonical.0);
                 (
                     ns,
                     FileInterfaceSnapshot {
                         exports,
                         unavailable,
                         const_values,
+                        const_members,
+                        canonical_exports,
                     },
                 )
             })

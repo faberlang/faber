@@ -4457,3 +4457,7 @@ help = "รูปแบบนี้ต้องอาศัยการอนุ
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "สไปก์ EVM ปฏิเสธ {shape} ({reason})"
 help = "ใช้เฉพาะส่วนย่อยสเกลาร์ evm_entry; เป้าหมายเชิงทดลองนี้ไม่มีพื้นผิวแพ็กเกจหรือการทำงาน"
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "ยังไม่มีการใช้งาน native resource lease บนเป้าหมายนี้"
+help = "รันขอบเขตของ resource ด้วย runner หรือ Rust ที่สร้างขึ้น"

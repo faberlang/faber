@@ -7,7 +7,7 @@
 //! and parameters are `l_` / `p_`), and nothing C reserves starts with one.
 
 use crate::error::unsupported;
-use crate::expr::Value;
+use crate::expr::{Operand, Value};
 use crate::names::Namer;
 use crate::ty::{Inner, Ty, classify, returns};
 use crate::{Emitter, Local};
@@ -17,7 +17,7 @@ use radix_codegen_shared::ident::sanitize_ident;
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::{
     DefId, HirConst, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind,
-    HirModule, HirParamMode, HirStatementKind,
+    HirLiteral, HirModule, HirParamMode, HirStatementKind,
 };
 use std::fmt::Write as _;
 
@@ -131,6 +131,27 @@ pub fn sanitize_export_name(export: &str) -> String {
     sanitize_ident(&format!("f_{export}"), "l_")
 }
 
+/// Whether a constant's value can initialize its file-scope `static`: only
+/// a value whose C text needs nothing `main` owns. A folded integer, and a
+/// text, boolean, float, decimal or none literal, are self-contained; every
+/// other value allocates or calls — a list, set, map or genus is an arena
+/// object, and a byte-buffer literal builds one — so it is assigned first in
+/// `main`, where the arena lives.
+pub(crate) fn file_scope_initializer(value: &Operand, expr: &HirExpression) -> bool {
+    value.constant.is_some()
+        || matches!(
+            &expr.kind,
+            HirExpressionKind::Literal(
+                HirLiteral::String(_)
+                    | HirLiteral::Ascii(_)
+                    | HirLiteral::Bool(_)
+                    | HirLiteral::Float(_)
+                    | HirLiteral::FloatText { .. }
+                    | HirLiteral::Nil
+            )
+        )
+}
+
 impl Emitter<'_> {
     /// Collect genera first (so their types classify and spell everywhere),
     /// then constants and every function and method signature, then write
@@ -230,9 +251,9 @@ impl Emitter<'_> {
         }
         for item in &hir.items {
             if let HirItemKind::Struct(_) = &item.kind {
-                items
-                    .constants
-                    .push_str(&self.class_constants(item.def_id)?);
+                let (declarations, initializers) = self.class_constants(item.def_id)?;
+                items.constants.push_str(&declarations);
+                items.initializers.push_str(&initializers);
             }
         }
         items.genus_order = order;
@@ -317,8 +338,7 @@ impl Emitter<'_> {
         self.need_class(class);
         let raw = self.names.resolve_symbol(constant.name);
         let name = self.items_scope.claim(&format!("k_{raw}"));
-        let literal = value.constant.is_some()
-            || matches!(constant.value.kind, HirExpressionKind::Literal(_));
+        let literal = file_scope_initializer(&value, &constant.value);
         let (declaration, initializer) = if literal {
             (
                 format!(

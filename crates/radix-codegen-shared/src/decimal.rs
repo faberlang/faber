@@ -50,6 +50,10 @@ pub fn decimal_expr_width(expr: &HirExpression, types: &TypeTable) -> Option<Num
 }
 
 /// The decimal width of an arithmetic operation over decimal operands.
+///
+/// `÷` over decimal operands is `/` (d11-6 ruling 15), so it is decimal
+/// arithmetic here too; an integer `÷` has a float result and no decimal
+/// operand, so it never matches.
 #[must_use]
 pub fn decimal_binop_width(
     op: HirBinOp,
@@ -59,7 +63,12 @@ pub fn decimal_binop_width(
 ) -> Option<NumericWidth> {
     if !matches!(
         op,
-        HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::Mod
+        HirBinOp::Add
+            | HirBinOp::Sub
+            | HirBinOp::Mul
+            | HirBinOp::Div
+            | HirBinOp::TrueDiv
+            | HirBinOp::Mod
     ) {
         return None;
     }
@@ -187,7 +196,7 @@ pub const STORED_SCALE: u32 = 8;
 /// stored value) is a stored `d64` carrier at scale 8, or an integer at
 /// scale 0 when it joins decimal arithmetic.
 pub enum ExactDecimal<'a> {
-    /// `lhs op rhs` with `op` one of `+ - * / %`.
+    /// `lhs op rhs` with `op` one of `+ - * / ÷ %`.
     Binary(HirBinOp, &'a HirExpression, &'a HirExpression),
     /// `-operand`.
     Neg(&'a HirExpression),
@@ -201,8 +210,12 @@ pub fn exact_decimal<'a>(expr: &'a HirExpression, types: &TypeTable) -> ExactDec
     if decimal_expr_width(expr, types).is_some() {
         match &expr.kind {
             HirExpressionKind::Binary(
-                op
-                @ (HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::Mod),
+                op @ (HirBinOp::Add
+                | HirBinOp::Sub
+                | HirBinOp::Mul
+                | HirBinOp::Div
+                | HirBinOp::TrueDiv
+                | HirBinOp::Mod),
                 lhs,
                 rhs,
             ) => return ExactDecimal::Binary(*op, lhs, rhs),

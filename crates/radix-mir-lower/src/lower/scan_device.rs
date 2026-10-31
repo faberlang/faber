@@ -96,12 +96,11 @@ impl FunctionBuilder<'_> {
             let mut axes = Vec::with_capacity(keys.len());
             for (key, domain) in keys.iter().zip(&group_domain.key_domains) {
                 let key_ty = MirType::semantic(key.ty?);
-                let (min, extent) = scan_device_key_domain(*domain)
-                    .ok_or_else(|| {
-                        self.errors
-                            .push(MirError::unsupported(key.span, "scan_group_domain_too_large_for_device"));
-                    })
-                    .ok()?;
+                let Some((min, extent)) = scan_device_key_domain(*domain) else {
+                    self.errors
+                        .push(MirError::unsupported(key.span, "scan_group_domain_too_large_for_device"));
+                    return None;
+                };
                 if extent == 0 {
                     self.errors
                         .push(MirError::unsupported(key.span, "scan_group_domain_empty_for_device"));
@@ -214,9 +213,8 @@ impl FunctionBuilder<'_> {
         let nested_synthetics = nested.take_synthetic_functions();
         let nested_environments = nested.take_closure_environments();
         let nested_metadata = nested.take_device_function_metadata();
-        let nested_error_count = nested.errors.len();
-        self.errors.extend(nested.errors);
-        if nested_error_count != 0 {
+        if !nested.errors.is_empty() {
+            self.errors.extend(nested.errors);
             return None;
         }
         self.synthetic_functions.push(MirFunction {
@@ -237,22 +235,8 @@ impl FunctionBuilder<'_> {
         self.synthetic_functions.extend(nested_synthetics);
         self.closure_environments.extend(nested_environments);
         self.device_function_metadata.extend(nested_metadata);
-        self.device_function_metadata.insert(
-            id,
-            MirDeviceFunctionMetadata {
-                identity: MirSyntheticFunctionIdentity {
-                    parent: self.parent_function_id,
-                    ordinal: id.0 - self.parent_function_id.0,
-                },
-                role: MirDeviceRole::Kernel,
-                shader_stage: MirKernelShaderStage::Compute,
-                visibility: MirFunctionVisibility::Private,
-                origin: MirFunctionOrigin::SyntheticKernelClosure,
-                lane_domain_local: None,
-                refused_backends: Default::default(),
-                tier: radix_mir::device::KernelTier::Default,
-            },
-        );
+        self.device_function_metadata
+            .insert(id, scan_closure_metadata(self.parent_function_id, id));
         Some((id, captures))
     }
 
@@ -300,9 +284,8 @@ impl FunctionBuilder<'_> {
         let nested_synthetics = nested.take_synthetic_functions();
         let nested_environments = nested.take_closure_environments();
         let nested_metadata = nested.take_device_function_metadata();
-        let nested_error_count = nested.errors.len();
-        self.errors.extend(nested.errors);
-        if nested_error_count != 0 {
+        if !nested.errors.is_empty() {
+            self.errors.extend(nested.errors);
             return None;
         }
         self.synthetic_functions.push(MirFunction {
@@ -323,22 +306,8 @@ impl FunctionBuilder<'_> {
         self.synthetic_functions.extend(nested_synthetics);
         self.closure_environments.extend(nested_environments);
         self.device_function_metadata.extend(nested_metadata);
-        self.device_function_metadata.insert(
-            id,
-            MirDeviceFunctionMetadata {
-                identity: MirSyntheticFunctionIdentity {
-                    parent: self.parent_function_id,
-                    ordinal: id.0 - self.parent_function_id.0,
-                },
-                role: MirDeviceRole::Kernel,
-                shader_stage: MirKernelShaderStage::Compute,
-                visibility: MirFunctionVisibility::Private,
-                origin: MirFunctionOrigin::SyntheticKernelClosure,
-                lane_domain_local: None,
-                refused_backends: Default::default(),
-                tier: radix_mir::device::KernelTier::Default,
-            },
-        );
+        self.device_function_metadata
+            .insert(id, scan_closure_metadata(self.parent_function_id, id));
         Some(id)
     }
 }
@@ -375,6 +344,19 @@ fn scan_synthetic_function_id(builder: &FunctionBuilder<'_>) -> Option<MirFuncti
         .ok()?
         .checked_add(1)?;
     Some(MirFunctionId(builder.parent_function_id.0.checked_add(offset)?))
+}
+
+fn scan_closure_metadata(parent: MirFunctionId, id: MirFunctionId) -> MirDeviceFunctionMetadata {
+    MirDeviceFunctionMetadata {
+        identity: MirSyntheticFunctionIdentity { parent, ordinal: id.0 - parent.0 },
+        role: MirDeviceRole::Kernel,
+        shader_stage: MirKernelShaderStage::Compute,
+        visibility: MirFunctionVisibility::Private,
+        origin: MirFunctionOrigin::SyntheticKernelClosure,
+        lane_domain_local: None,
+        refused_backends: Default::default(),
+        tier: radix_mir::device::KernelTier::Default,
+    }
 }
 
 fn scan_device_term_type(body: &HirBlock) -> Option<MirType> {

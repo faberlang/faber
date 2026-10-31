@@ -4442,3 +4442,7 @@ help = "該構造的借用判定需要區域推斷；請回報以便區域引擎
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "EVM 試驗拒絕 {shape}（{reason}）"
 help = "只使用有界的純量 evm_entry 子集；這個實驗性目標沒有套件或執行面。"
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "此目標尚未實作原生資源租約"
+help = "用 runner 或產生的 Rust 執行資源作用域"
