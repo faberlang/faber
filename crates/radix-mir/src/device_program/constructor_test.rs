@@ -1292,6 +1292,132 @@ fn build_in_place_update(
     .map(|(program, semantics, _)| (program, semantics))
 }
 
+/// A reader writes an unrelated result, then a later writer replaces its
+/// input. The writer is declared first so only host call order can put the
+/// read before the overwrite; no data-flow edge connects the two launches.
+fn independent_reuse_functions(types: &mut TypeTable, interner: &mut Interner) -> Vec<MirFunction> {
+    let r4 = rank1_tensor_ty(types, 4);
+    let vacuum = vacuum_ty(types);
+    let writer = device_function(
+        1,
+        interner,
+        "writer",
+        &[(0, "replacement", r4), (1, "next", r4)],
+        &[0],
+        vec![collection_statement(
+            MirCollectionOp::TensorAdd,
+            &[0, 0],
+            1,
+            r4,
+        )],
+        Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+        Vec::new(),
+        r4,
+        true,
+    );
+    let reader = device_function(
+        2,
+        interner,
+        "reader",
+        &[(0, "old", r4), (1, "stage", r4)],
+        &[0],
+        vec![collection_statement(
+            MirCollectionOp::TensorAdd,
+            &[0, 0],
+            1,
+            r4,
+        )],
+        Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+        Vec::new(),
+        r4,
+        true,
+    );
+    let main = device_function(
+        3,
+        interner,
+        "main",
+        &[(20, "old", r4), (21, "replacement", r4), (22, "stage", r4)],
+        &[],
+        vec![host_call_into(2, &[20], 22), host_call_into(1, &[21], 20)],
+        None,
+        Vec::new(),
+        vacuum,
+        false,
+    );
+    vec![writer, reader, main]
+}
+
+fn build_independent_reuse()
+-> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let functions = independent_reuse_functions(&mut types, &mut interner);
+    let validated = validated(&types, functions);
+    build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .map(|(program, semantics, _)| (program, semantics))
+}
+
+/// A host read remains ahead of a later overwrite even when no generated
+/// value edge connects the two calls.
+#[test]
+fn sequential_buffer_reuse_orders_independent_calls_before_overwrite() {
+    let (program, semantics) =
+        build_independent_reuse().expect("independent calls preserve their host order");
+    assert_eq!(
+        program
+            .launches
+            .iter()
+            .map(|launch| (launch.id.0, launch.kernel_index))
+            .collect::<Vec<_>>(),
+        vec![(2, 1), (1, 0)],
+        "reader runs before the writer despite the reversed declaration order"
+    );
+    assert!(
+        semantics.dependencies.is_empty(),
+        "call ordering does not invent a value dependency"
+    );
+    assert_eq!(
+        semantics.roots,
+        vec![
+            crate::device_program::LaunchId(2),
+            crate::device_program::LaunchId(1),
+        ],
+        "independent roots retain the ordered launch sequence"
+    );
+    let reader = program
+        .kernels
+        .iter()
+        .find(|kernel| kernel.function == MirFunctionId(2))
+        .expect("reader kernel");
+    let old = reader
+        .resources
+        .iter()
+        .find(|resource| resource.access == MirKernelResourceAccess::Read)
+        .expect("reader consumes old")
+        .buffer
+        .id;
+    assert_eq!(
+        semantics
+            .initializations
+            .iter()
+            .find(|fact| fact.buffer == old)
+            .map(|fact| fact.policy),
+        Some(crate::device_semantics::InitializationPolicy::HostProvided),
+        "the initial read is uploaded before the later write"
+    );
+    program
+        .validate_with_semantics(&semantics)
+        .expect("the ordered roots and their initialization validate together");
+}
+
 /// `fwd(w, y)` then `upd(y, w)` in a host loop: `fwd` reads the `w` that `upd`
 /// wrote one iteration earlier. That edge is the loop carry, so the launch
 /// sequence is the call order (`fwd` before `upd`), although `upd` is declared
@@ -1325,15 +1451,108 @@ fn an_in_place_update_in_a_host_loop_is_a_loop_carry_not_a_cycle() {
         .expect("the loop-carried program passes the shared semantic gate");
 }
 
-/// The same two calls run once, with no loop, carry nothing: the `w` edge is
-/// not a loop carry and the cycle still fails closed.
+/// `fwd(w, y)` then `upd(y, w)` is an ordinary sequential reuse: `fwd` consumes
+/// the caller's initial `w`, then `upd` overwrites it. Only the `y` generation
+/// produced by `fwd` orders the second launch.
 #[test]
-fn the_same_calls_outside_a_loop_still_fail_as_a_cycle() {
-    let error = build_in_place_update(false).expect_err("straight-line code has no carry");
-    assert!(
-        error.to_string().contains("contains a cycle"),
-        "named refusal: {error}"
+fn sequential_buffer_reuse_preserves_initial_generation_and_call_order() {
+    let (program, semantics) =
+        build_in_place_update(false).expect("a later write does not precede the initial read");
+    let fwd = program
+        .kernels
+        .iter()
+        .find(|kernel| kernel.function == MirFunctionId(2))
+        .expect("fwd kernel");
+    let old = fwd
+        .resources
+        .iter()
+        .find(|resource| resource.access == MirKernelResourceAccess::Read)
+        .expect("fwd reads old")
+        .buffer
+        .id;
+    let stage = fwd
+        .resources
+        .iter()
+        .find(|resource| resource.access == MirKernelResourceAccess::Write)
+        .expect("fwd writes stage")
+        .buffer
+        .id;
+
+    assert_eq!(
+        program
+            .launches
+            .iter()
+            .map(|launch| (launch.id.0, launch.kernel_index))
+            .collect::<Vec<_>>(),
+        vec![(2, 1), (1, 0)],
+        "host call order puts fwd before upd"
     );
+    assert_eq!(
+        semantics
+            .dependencies
+            .iter()
+            .map(|edge| (edge.producer, edge.consumer, edge.buffer))
+            .collect::<Vec<_>>(),
+        vec![(
+            crate::device_program::LaunchId(2),
+            crate::device_program::LaunchId(1),
+            stage,
+        )],
+        "the stage generation orders upd; the later old write is not a producer of fwd's input"
+    );
+    assert_eq!(
+        semantics
+            .initializations
+            .iter()
+            .find(|fact| fact.buffer == old)
+            .map(|fact| fact.policy),
+        Some(crate::device_semantics::InitializationPolicy::HostProvided),
+        "old starts from its caller-provided value"
+    );
+    assert_eq!(
+        semantics
+            .initializations
+            .iter()
+            .find(|fact| fact.buffer == stage)
+            .map(|fact| fact.policy),
+        Some(crate::device_semantics::InitializationPolicy::KernelInitialized),
+        "stage is first defined by fwd"
+    );
+    let old_value = semantics
+        .bindings
+        .iter()
+        .find(|binding| binding.buffer == old)
+        .expect("old value binding")
+        .value;
+    let stage_value = semantics
+        .bindings
+        .iter()
+        .find(|binding| binding.buffer == stage)
+        .expect("stage value binding")
+        .value;
+    assert_eq!(
+        semantics
+            .generations
+            .iter()
+            .filter(|generation| generation.value == old_value)
+            .map(|generation| (generation.generation, generation.produced_by))
+            .collect::<Vec<_>>(),
+        vec![(1, crate::device_program::LaunchId(1))],
+        "upd produces old generation 1 after fwd consumes its initial generation"
+    );
+    assert_eq!(
+        semantics
+            .generations
+            .iter()
+            .filter(|generation| generation.value == stage_value)
+            .map(|generation| (generation.generation, generation.produced_by))
+            .collect::<Vec<_>>(),
+        vec![(1, crate::device_program::LaunchId(2))],
+        "fwd produces the stage generation consumed by upd"
+    );
+    program
+        .validate_with_semantics(&semantics)
+        .expect("initialization, generations and dependencies validate together");
 }
 
 // ── DPSC-U4a gap 2 + 4 fixtures: a minimal training program (forward loss,

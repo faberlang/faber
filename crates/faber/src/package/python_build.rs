@@ -23,8 +23,9 @@ use super::faber_emission_seams;
 
 const PYTHON_TARGET: radix::module::codegen::Target = radix::module::codegen::Target::HirPython;
 
-/// The entry file every Python package writes.
-const ENTRY_FILE: &str = "main.py";
+/// The entry file every Python package writes: the compiler's assembly
+/// constant (it refuses sibling modules whose identity writes this file).
+const ENTRY_FILE: &str = radix::program::PYTHON_ENTRY_FILE;
 
 /// Write the package's Python module set and return the entry path.
 ///
@@ -164,7 +165,9 @@ fn write_python_file(
 ///
 /// The record — not the directory listing — names what may go: a `.py` the
 /// record does not list (a user's file in a shared `--out-dir`) is never
-/// touched, and a record this build cannot read cleans nothing.
+/// touched, a record this build cannot read cleans nothing, and a recorded
+/// name cleanup cannot confine to the output root (absolute, `..`, or
+/// symlinked out of it) deletes nothing.
 fn remove_previously_owned_python_files(
     output_dir: &Path,
     owned: &BTreeSet<String>,
@@ -172,19 +175,25 @@ fn remove_previously_owned_python_files(
     let Some(previous) = read_owned_record(output_dir) else {
         return Ok(());
     };
+    // Confinement is judged on the canonical filesystem, so a symlinked
+    // output root (macOS `/tmp`) compares exactly against the candidate
+    // paths below.
+    let Ok(root) = fs::canonicalize(output_dir) else {
+        return Ok(());
+    };
     let mut emptied_dirs: Vec<PathBuf> = Vec::new();
     for file in previous {
         if owned.contains(&file) {
             continue;
         }
-        // WHY: the record is this build's own output; the relative-`.py`
-        // guard keeps a hand-edited record from naming anything outside the
-        // emitted module set's shape.
-        if file.starts_with('/') || file.contains("..") || !file.ends_with(".py") || file.is_empty()
-        {
+        // WHY: the record is this build's own output, so a recorded name
+        // may delete only what [`confined_owned_file`] can confine to the
+        // output root — a hand-edited record naming anything else (a
+        // `C:\victim.py`, a `link/victim.py` under a planted parent
+        // symlink) deletes nothing.
+        let Some(path) = confined_owned_file(&root, output_dir, &file) else {
             continue;
-        }
-        let path = output_dir.join(&file);
+        };
         if !path.is_file() {
             continue;
         }
@@ -209,7 +218,7 @@ fn remove_previously_owned_python_files(
     emptied_dirs.sort_by(|a, b| b.components().cmp(a.components()));
     emptied_dirs.dedup();
     for dir in emptied_dirs {
-        if dir == output_dir {
+        if dir == root {
             continue;
         }
         // A directory that still holds files is simply kept.
@@ -235,6 +244,28 @@ fn remove_previously_owned_python_files(
         }
     }
     Ok(())
+}
+
+/// Resolve one recorded file to the path cleanup may delete: a plain
+/// relative `.py` name — every component `Normal`, no backslash — whose
+/// canonical location stays inside the canonical output root. Anything
+/// else a hand-edited record might name (an absolute path, a `..` walk, a
+/// Windows drive such as `C:\victim.py`, or a segment such as `link/`
+/// that symlinks out of the root) is not this build's output and deletes
+/// nothing.
+fn confined_owned_file(root: &Path, output_dir: &Path, file: &str) -> Option<PathBuf> {
+    if file.is_empty() || !file.ends_with(".py") || file.contains('\\') {
+        return None;
+    }
+    if !Path::new(file)
+        .components()
+        .all(|component| matches!(component, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let canonical = fs::canonicalize(output_dir.join(file)).ok()?;
+    canonical.strip_prefix(root).ok()?;
+    Some(canonical)
 }
 
 /// The owned-file record's path inside the output directory:

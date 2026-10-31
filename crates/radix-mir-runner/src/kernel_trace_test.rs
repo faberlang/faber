@@ -1,3 +1,5 @@
+//! Regression coverage for kernel-call capture and first-divergence comparison.
+
 use super::kernel_dispatch::KernelDispatcher;
 use super::kernel_trace::{
     Comparison, Divergence, DivergenceDetail, ElementMatch, KernelTraceRecord, ReductionExtent,
@@ -294,6 +296,23 @@ fn a_carried_reduction_bound_widens_only_that_tensor() {
         match_elements(&want, &TraceElement::Float(5000.2), Some(&extent)),
         ElementMatch::Differs
     );
+}
+
+#[test]
+fn reduction_bound_does_not_overflow_combined_partition_counts() {
+    for (partials, partial_len, expected) in [
+        (u64::MAX, 3, 2048.0),
+        (3, u64::MAX, 2048.0),
+        (u64::MAX, u64::MAX, 4096.0),
+    ] {
+        let extent = ReductionExtent {
+            partials,
+            partial_len,
+            sum_abs: 1.0,
+            unit_roundoff: 2.0_f64.powi(-53),
+        };
+        assert_eq!(extent.bound(), expected, "{extent:?}");
+    }
 }
 
 #[test]

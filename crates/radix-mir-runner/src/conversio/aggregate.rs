@@ -652,7 +652,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             let converted = match input.get(&key).cloned() {
                 Some(Value::Nil) if optional.contains(&name) => Value::Nil,
                 Some(field_value) => {
-                    match self.convert_to_struct_field(field_value, ty, struct_defaults, span) {
+                    let converted = self.convert_struct_field_value(
+                        field_value,
+                        ty,
+                        struct_defaults,
+                        span,
+                        missing_policy,
+                    );
+                    match converted {
                         Ok(value) => value,
                         Err(_) => {
                             return self.recover_or_fail(
@@ -666,17 +673,18 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 None if optional.contains(&name) => self
                     .eval_struct_default(def_id, name, struct_defaults, span)?
                     .unwrap_or(Value::Nil),
-                None => match self.missing_struct_field_default(ty, missing_policy) {
-                    Some(default) => self
-                        .eval_struct_default(def_id, name, struct_defaults, span)?
-                        .unwrap_or(default),
-                    None => {
-                        return self.recover_or_fail(
-                            recovery,
-                            span,
-                            "valor to genus conversion failed",
-                        );
-                    }
+                None => match self.eval_struct_default(def_id, name, struct_defaults, span)? {
+                    Some(default) => default,
+                    None => match self.missing_struct_field_default(ty, missing_policy) {
+                        Some(default) => default,
+                        None => {
+                            return self.recover_or_fail(
+                                recovery,
+                                span,
+                                "valor to genus conversion failed",
+                            );
+                        }
+                    },
                 },
             };
             out.insert(name, converted);
@@ -734,16 +742,17 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 None if optional.contains(&name) => self
                     .eval_struct_default(def_id, name, struct_defaults, span)?
                     .unwrap_or(Value::Nil),
-                None => match self.missing_struct_field_default(ty, missing_policy) {
-                    Some(default) => self
-                        .eval_struct_default(def_id, name, struct_defaults, span)?
-                        .unwrap_or(default),
-                    None => {
-                        return Err(RunnerError::conversion(
-                            span,
-                            "valor to genus conversion failed",
-                        ));
-                    }
+                None => match self.eval_struct_default(def_id, name, struct_defaults, span)? {
+                    Some(default) => default,
+                    None => match self.missing_struct_field_default(ty, missing_policy) {
+                        Some(default) => default,
+                        None => {
+                            return Err(RunnerError::conversion(
+                                span,
+                                "valor to genus conversion failed",
+                            ));
+                        }
+                    },
                 },
             };
             out.insert(name, converted);
@@ -768,6 +777,39 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         self.convert_to_target(value, target, target, &[], None, struct_defaults, span)
+    }
+
+    /// One field of a genus being built from a dynamic-source map. A
+    /// JSON-origin map (the `Json` missing-field policy) keeps dynamic
+    /// extraction at the field boundary: the field value is a fragment of a
+    /// JSON document, so a nested genus, `lista`, or `tabula` must keep the
+    /// JSON-origin policy at every depth, and a scalar must extract exactly
+    /// (a numeric `textus` payload, a `bivalens`, or a fractional `fractus`
+    /// never coerces into a number slot) instead of taking the static
+    /// conversion rows, which parse and truncate. A `valor`-origin map keeps
+    /// the static field conversion: `valor ↦ genus` documents zero-init for
+    /// defaultable fields and its scalars already extract through the dynamic
+    /// rows when the source is dynamic (`conversio.rs`).
+    fn convert_struct_field_value(
+        &mut self,
+        value: Value,
+        target: TypeId,
+        struct_defaults: &[MirStructFieldDefaults],
+        span: Span,
+        missing_policy: MissingFieldPolicy,
+    ) -> Result<Value, RunnerError> {
+        match missing_policy {
+            MissingFieldPolicy::Json => self.extract_dynamic_value_for_type(
+                value,
+                target,
+                struct_defaults,
+                span,
+                missing_policy,
+            ),
+            MissingFieldPolicy::Valor => {
+                self.convert_to_struct_field(value, target, struct_defaults, span)
+            }
+        }
     }
 
     pub(crate) fn extract_dynamic_value_for_type(
