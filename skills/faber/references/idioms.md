@@ -265,7 +265,7 @@ kind = "keyword"
 category = "control-flow"
 canonical = true
 summary = "Cartesian walk of two ranges with two binders."
-syntax = "for range <a>‥<b>, <c>‥<d> let <i>, <j> { }"
+syntax = "for range <a> ‥ <b>, <c> ‥ <d> let <i>, <j> { }"
 related = ["ex", "de", "apud"]
 locale = "en"
 +++

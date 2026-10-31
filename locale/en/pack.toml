@@ -1381,7 +1381,7 @@ help = "write `{bare}`, not `{form}`; a width marker is its own type"
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "a range needs both ends"
-help = "write both ends, such as 0 ‥ 8 or 0 … 7, with ∞ or -∞ for no bound on a side"
+help = "write both ends with spaces: `0 ‥ 8` or `0 … 7`; ∞ or -∞ for an open end"
 
 [diagnostics.PARSE040.issues.iuncta_arity_exceeded]
 message = "iuncta arity {count} exceeds maximum of 16; use a class instead"

@@ -344,6 +344,8 @@ complete type, and the bindings are never re-exports.
 
 ## Types
 
+The formatter always pads both `‥` and `…` with spaces in type positions, just as it does in expressions. Tight type-range input remains valid and is normalized on output.
+
 Primitives:
 
 - `string`, `ascii`, `int`, `float`, `bool`

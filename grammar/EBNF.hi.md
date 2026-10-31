@@ -1875,7 +1875,9 @@ second argument after the width: `saturatus<u32, 0 ‥ 8>` (en
 `मॉड्यूल<u32, 0 ‥ 8>` (en `wrapping<u32, 0 ‥ 8>`) reduces modulo the range's
 length, offset by its low end, so `10` stored in `wrapping<u32, 0 ‥ 8>` is `2`.
 The range is its own type-argument slot (`range_argument`), told apart from a
-type or a `size` argument by the range glyph after its first bound.
+type or a `size` argument by the range glyph after its first bound. Canonical
+formatting pads `‥` and `…` with spaces on both sides in type positions; the
+parser continues to accept the earlier tight spelling.
 
 - **The width stays explicit.** The representation, the ABI and the kernel index
   envelope are the width's; the range refines inside it and must fit it. Both
