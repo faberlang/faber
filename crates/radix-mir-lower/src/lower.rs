@@ -5589,7 +5589,7 @@ impl<'a> FunctionBuilder<'a> {
     /// Whether a MIR storage type owns a native resource (a channel lease)
     /// that lexical-scope cleanup must release.
     fn mir_type_bears_resource(&self, ty: MirType) -> bool {
-        self.type_id_bears_resource(ty.semantic_id(), 0)
+        self.type_id_bears_resource(ty.semantic_id(), 0, &mut FxHashSet::default())
     }
 
     /// Recursive core of [`Self::mir_type_bears_resource`]: struct fields
@@ -5598,11 +5598,20 @@ impl<'a> FunctionBuilder<'a> {
     /// cleanup classification. Type parameters fail open (their instantiation
     /// is not statically known here), as do references, which borrow rather
     /// than own. Fail open past the depth guard for pathological nesting.
-    fn type_id_bears_resource(&self, ty: TypeId, depth: usize) -> bool {
+    ///
+    /// A recursive nominal revisits its own semantic node down its fields;
+    /// the visited set cuts those revisits because the first visit already
+    /// explored every field path through that node. Without the cut the
+    /// branching walk over a recursive carrier is exponential in the depth
+    /// guard, not merely deep (corpus/recursio/expressio-arbor hung here).
+    fn type_id_bears_resource(&self, ty: TypeId, depth: usize, visiting: &mut FxHashSet<TypeId>) -> bool {
         if depth > 24 {
             return false;
         }
-        match self.normalized_type(ty) {
+        if !visiting.insert(ty) {
+            return false;
+        }
+        let bears = match self.normalized_type(ty) {
             Type::Struct(def) => {
                 if Some(*def) == self.context.sermo_def
                     || Some(*def) == self.context.meus_def
@@ -5616,7 +5625,7 @@ impl<'a> FunctionBuilder<'a> {
                     .is_some_and(|fields| {
                         fields
                             .values()
-                            .any(|field| self.type_id_bears_resource(field.semantic_id(), depth + 1))
+                            .any(|field| self.type_id_bears_resource(field.semantic_id(), depth + 1, visiting))
                     })
             }
             Type::Enum(def) => self.context.enum_variants.get(def).is_some_and(|variants| {
@@ -5627,7 +5636,7 @@ impl<'a> FunctionBuilder<'a> {
                         .is_some_and(|fields| {
                             fields
                                 .values()
-                                .any(|field| self.type_id_bears_resource(field.semantic_id(), depth + 1))
+                                .any(|field| self.type_id_bears_resource(field.semantic_id(), depth + 1, visiting))
                         })
                 })
             }),
@@ -5644,7 +5653,7 @@ impl<'a> FunctionBuilder<'a> {
                 // argument itself carries the classification. Releasing a
                 // carrier that ignored its argument is a run-time no-op.
                 args.iter().any(|arg| match arg {
-                    radix_types::AppliedArg::Type(arg) => self.type_id_bears_resource(*arg, depth + 1),
+                    radix_types::AppliedArg::Type(arg) => self.type_id_bears_resource(*arg, depth + 1, visiting),
                     radix_types::AppliedArg::Size(_) => false,
                 })
             }
@@ -5662,21 +5671,25 @@ impl<'a> FunctionBuilder<'a> {
             | Type::Tensor(element, _)
             | Type::Vector(element, _)
             | Type::Matrix(element, _)
-            | Type::Sparsa(element, _) => self.type_id_bears_resource(*element, depth + 1),
+            | Type::Sparsa(element, _) => self.type_id_bears_resource(*element, depth + 1, visiting),
             Type::Map(key, value) | Type::Ledger(key, value) => {
-                self.type_id_bears_resource(*key, depth + 1) || self.type_id_bears_resource(*value, depth + 1)
+                self.type_id_bears_resource(*key, depth + 1, visiting)
+                    || self.type_id_bears_resource(*value, depth + 1, visiting)
             }
             Type::PromissumFailable(value, alternate) | Type::AsyncCursor(value, alternate) => {
-                self.type_id_bears_resource(*value, depth + 1) || self.type_id_bears_resource(*alternate, depth + 1)
+                self.type_id_bears_resource(*value, depth + 1, visiting)
+                    || self.type_id_bears_resource(*alternate, depth + 1, visiting)
             }
             Type::Tuple(members) | Type::Union(members) | Type::Intersection(members) => members
                 .iter()
-                .any(|member| self.type_id_bears_resource(*member, depth + 1)),
+                .any(|member| self.type_id_bears_resource(*member, depth + 1, visiting)),
             Type::Record(fields) => fields
                 .values()
-                .any(|field| self.type_id_bears_resource(*field, depth + 1)),
+                .any(|field| self.type_id_bears_resource(*field, depth + 1, visiting)),
             _ => false,
-        }
+        };
+        visiting.remove(&ty);
+        bears
     }
 
     pub fn fresh_block(&mut self, span: Span) -> MirBlockId {
