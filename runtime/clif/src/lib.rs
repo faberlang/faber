@@ -2999,12 +2999,21 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
         },
         TAG_LIST => {
             let list = unsafe { list_ref(bits as *const List) };
-            let items = list
-                .items
-                .iter()
-                .map(|&(tag, bits)| box_open_element(arena, tag, bits))
-                .collect();
-            (TAG_LIST, list_new_from(arena, items) as i64)
+            // EDGE: a whole byte list keeps its payload. The leaf opener
+            // reads a `lista<b8>` box back as one byte argument (the runner's
+            // whole-opener rule), and display renders `b8` patterns inside a
+            // list either way, so re-boxing each byte would only lose the
+            // byte shape the opener needs.
+            if list.items.iter().all(|&(tag, _)| tag == TAG_BITS) {
+                (TAG_LIST, bits)
+            } else {
+                let items = list
+                    .items
+                    .iter()
+                    .map(|&(tag, bits)| box_open_element(arena, tag, bits))
+                    .collect();
+                (TAG_LIST, list_new_from(arena, items) as i64)
+            }
         }
         TAG_MAP => {
             let map = unsafe { &*(bits as *const Map) };

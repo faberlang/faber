@@ -1053,7 +1053,7 @@ pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) ->
     use radix_mir::{MirConstant, MirOperand, MirStatementKind};
 
     let mut routes: Vec<String> = Vec::new();
-    for function in validated.program().functions {
+    for function in &validated.program().functions {
         for block in &function.blocks {
             for statement in &block.statements {
                 let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
