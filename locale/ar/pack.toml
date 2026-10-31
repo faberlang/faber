@@ -2680,6 +2680,10 @@ help = "استدع functio أو closure"
 message = "callee غير قابل للاستدعاء"
 help = "استدع functio أو closure أو قيمة قابلة للاستدعاء"
 
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "namespace الوحدة غير قابل للاستدعاء"
+help = "انسب إلى الأعضاء عبر ربط الاستيراد (`m.f(...)`) أو استورد العضو مباشرةً (`{importa} {ex} \"./util\" {fixum} f`)"
+
 [diagnostics.SEM013]
 message = "عدد arguments غير صحيح"
 help = "اضبط عدد arguments"

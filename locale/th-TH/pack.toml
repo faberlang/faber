@@ -2692,6 +2692,10 @@ help = "เรียกฟังก์ชันหรือ closure"
 message = "callee เรียกใช้ไม่ได้"
 help = "เรียกฟังก์ชัน, closure หรือค่าที่เรียกใช้ได้"
 
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "namespace ของ module เรียกใช้ไม่ได้"
+help = "เข้าถึงสมาชิกผ่านตัวผูก import (`m.f(...)`) หรือ import สมาชิกโดยตรง (`{importa} {ex} \"./util\" {fixum} f`)"
+
 [diagnostics.SEM013]
 message = "จำนวนอาร์กิวเมนต์ไม่ถูกต้อง"
 help = "ปรับจำนวนอาร์กิวเมนต์"

@@ -3517,6 +3517,10 @@ help = "call a function or closure"
 message = "callee is not callable"
 help = "call a function, closure, or callable value"
 
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "moduli spatium nominum vocari non potest"
+help = "membra per nominationem moduli adhibe (`m.f(...)`), vel membrum directe importa (`{importa} {ex} \"./util\" {fixum} f`)"
+
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' (a callable on the left) was retired"
 help = "'⇇' now copies the values of its right side into the existing tensor storage on its left; call the function directly instead"

@@ -2680,6 +2680,10 @@ help = "gọi một hàm hoặc closure"
 message = "callee không thể gọi được"
 help = "gọi một hàm, closure hoặc giá trị callable"
 
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "namespace của module không thể gọi được"
+help = "truy cập thành viên qua liên kết import (`m.f(...)`) hoặc import thành viên trực tiếp (`{importa} {ex} \"./util\" {fixum} f`)"
+
 [diagnostics.SEM013]
 message = "sai arity"
 help = "điều chỉnh số lượng đối số"

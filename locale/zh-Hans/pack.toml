@@ -2724,6 +2724,10 @@ help = "调用 function 或 closure"
 message = "callee 不可调用"
 help = "调用 function、closure 或可调用值"
 
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "module 命名空间不可调用"
+help = "通过 import 绑定访问成员 (`m.f(...)`)，或直接导入成员 (`{importa} {ex} \"./util\" {fixum} f`)"
+
 [diagnostics.SEM013]
 message = "参数数量错误"
 help = "调整参数数量"
