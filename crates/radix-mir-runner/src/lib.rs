@@ -2035,7 +2035,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// at its `cede` keeps its whole state (locals, temps, caches) for its
     /// next resumption. The teardown release must not run here — it takes
     /// every slot, and the resumed generator would read uninitialized locals
-    /// (`lazy-sync` D6.6). Abandoned cursors still release: the parked frame
+    ///. Abandoned cursors still release: the parked frame
     /// drops with the cursor's last reference and its slots drop with it.
     fn park_frame(&mut self) -> Option<Frame> {
         let frame = self.frames.pop();
