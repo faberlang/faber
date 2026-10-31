@@ -92,6 +92,20 @@ mod ts_runtime;
 #[cfg(feature = "hir-rust")]
 #[cfg(test)]
 pub(crate) use binding::verify_library_binding_shapes;
+
+/// Canonical host triple for a supported native (arch, os) pair: the name a
+/// native lane embeds its runtime archive under (`llvm-host` and `clif`).
+/// Native host builds only; there is no cross-compilation support table.
+pub(crate) fn host_target_triple(arch: &str, os: &str) -> Option<String> {
+    match (arch, os) {
+        ("aarch64", "macos") => Some("aarch64-apple-darwin".to_owned()),
+        ("x86_64", "macos") => Some("x86_64-apple-darwin".to_owned()),
+        ("aarch64", "linux") => Some("aarch64-unknown-linux-gnu".to_owned()),
+        ("x86_64", "linux") => Some("x86_64-unknown-linux-gnu".to_owned()),
+        _ => None,
+    }
+}
+
 pub use binding::{load_target_bindings, verify_library_bindings};
 #[cfg(feature = "hir-rust")]
 pub(crate) use cargo::{
