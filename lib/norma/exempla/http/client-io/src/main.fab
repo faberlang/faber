@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # Live client I/O against a local fixture server (H5 run proof).
 # The fixture is started by the invoking shell; argv[0] is the origin.
 # `faber check` compiles the verb calls. A rust package build currently
@@ -9,17 +8,18 @@ locale = "en"
 # require package `faber-runtime`; live `faber/runtime/rust` is `faber`).
 
 import from "norma:http/client" client
+
 import from "norma:http/headers" headers
+
 import from "norma:http/response" response
+
 import from "norma:process" process
 
 fn origin() → string {
     let list<string> args ← process.argv()
     if args.length() ≻ 0 {
         let string ∪ none first ← args.get(0)
-        if first not is none {
-            return first ↦ string
-        }
+        if first not is none then return first ↦ string
     }
     return "http://127.0.0.1:18765"
 }
@@ -30,19 +30,16 @@ main {
     if not client.is_absolute(parsed) {
         panic "client-io: fixture origin is not an absolute URL"
     }
-
     let response.Response got ← client.get(base + "/get")
     print "get-status"
     print got.status
     print "get-body"
     print got.body
-
     let response.Response posted ← client.post(base + "/post", "hello")
     print "post-status"
     print posted.status
     print "post-body"
     print posted.body
-
     mut headers.Headers marked ← headers.empty()
     if marked.append("x-test", "yes") {
     }
@@ -59,14 +56,12 @@ main {
         print "patch-echo"
         print echo ↦ string
     }
-
     let client.Client pooled ← client.session()
     let response.Response first ← client.get_on(pooled, base + "/one")
     let response.Response second ← client.get_on(pooled, base + "/two")
     print "agent-status"
     print first.status
     print second.status
-
     let client.Receive stream ← client.open("GET", base + "/sse", headers.empty(), "")
     print "open-status"
     print stream.status

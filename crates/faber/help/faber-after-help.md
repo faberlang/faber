@@ -82,7 +82,7 @@ Common flows:
     or no kernel lowers; E_NO_DEVICE_PROGRAM).
     See `faber targets` (metal-text/llvm-text rows).
 
-  Native host executables (llvm-host-parity, Stage 9):
+  Native host executables (llvm-host-parity):
     faber build --target llvm-host <input>             # native executable
 
     `llvm-host` is a distinct target name (no alias). Build = shared

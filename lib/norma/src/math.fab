@@ -38,7 +38,7 @@ fn TAU() → float {
 # Why: Clamp x to the closed interval [lo, hi] via maximus/minimus.
 @ public
 fn clamp(float x, float lo, float hi) → float {
-    return (x.maximum(lo)).minimum(hi)
+    return x.maximum(lo).minimum(hi)
 }
 
 # -------------------------------------------------------------------------
@@ -134,7 +134,7 @@ fn bit_xor(int a, int b) → int {
 # Why: Perfectum twin of `¬` — bitwise complement of integer numerus a.
 @ public
 fn bit_not(int a) → int {
-    return ¬a
+    return ¬ a
 }
 
 # -------------------------------------------------------------------------
@@ -167,18 +167,17 @@ fn shift_right(int a, int b) → int {
 @ public
 fn sin(float x) → float {
     if not is_finite(x) then return nan
-
     let float a ← x.abs()
     if a ≤ 0.7853981633974483 then return sin_series(x)
-
     let AngleReduction reduced ← reduce_half_pi(a)
     mut float v ← cos_series(reduced.angle)
-    if reduced.quadrant % 2 ≡ 0 then v ← sin_series(reduced.angle)
-
-    if reduced.quadrant ≥ 2 then v ← -v
-
+    if reduced.quadrant % 2 ≡ 0 {
+        v ← sin_series(reduced.angle)
+    }
+    if reduced.quadrant ≥ 2 {
+        v ← -v
+    }
     if x ≺ 0.0 then return -v
-
     return v
 }
 
@@ -186,16 +185,14 @@ fn sin(float x) → float {
 @ public
 fn cos(float x) → float {
     if not is_finite(x) then return nan
-
     let float a ← x.abs()
     if a ≤ 0.7853981633974483 then return cos_series(x)
-
     let AngleReduction reduced ← reduce_half_pi(a)
     mut float v ← sin_series(reduced.angle)
-    if reduced.quadrant % 2 ≡ 0 then v ← cos_series(reduced.angle)
-
+    if reduced.quadrant % 2 ≡ 0 {
+        v ← cos_series(reduced.angle)
+    }
     if reduced.quadrant ≡ 1 or reduced.quadrant ≡ 2 then return -v
-
     return v
 }
 
@@ -203,18 +200,16 @@ fn cos(float x) → float {
 @ public
 fn tan(float x) → float {
     if not is_finite(x) then return nan
-
     let float a ← x.abs()
     if a ≤ 0.7853981633974483 then return sin_series(x) / cos_series(x)
-
     let AngleReduction reduced ← reduce_half_pi(a)
     let float s ← sin_series(reduced.angle)
     let float c ← cos_series(reduced.angle)
     mut float v ← s / c
-    if reduced.quadrant % 2 ≡ 1 then v ← -c / s
-
+    if reduced.quadrant % 2 ≡ 1 {
+        v ← -c / s
+    }
     if x ≺ 0.0 then return -v
-
     return v
 }
 
@@ -222,14 +217,11 @@ fn tan(float x) → float {
 @ public
 fn exp(float x) → float {
     if is_nan(x) then return x
-
     if x ≻ 709.782712893384 then return ∞
-
     if x ≺ -745.1332191019412 then return 0.0
-
     let int k ← (x * 1.4426950408889634).round()
     let float kf ← k ↦ float
-    let float r ← (x - kf * LN2_HI()) - kf * LN2_LO()
+    let float r ← x - kf * LN2_HI() - kf * LN2_LO()
     return scale2(exp_series(r), k)
 }
 
@@ -238,13 +230,9 @@ fn exp(float x) → float {
 @ public
 fn ln(float x) → float {
     if is_nan(x) then return x
-
     if x ≺ 0.0 then return nan
-
     if x ≡ 0.0 then return -∞
-
     if x ≡ ∞ then return ∞
-
     mut float m ← x
     mut int e ← 0
     if biased_exponent(m) ≡ 0 {
@@ -272,13 +260,9 @@ fn log10(float x) → float {
 @ public
 fn sqrt(float x) → float {
     if is_nan(x) then return x
-
     if x ≺ 0.0 then return nan
-
     if x ≡ 0.0 then return x
-
     if x ≡ ∞ then return x
-
     mut float m ← x
     mut int e ← 0
     if biased_exponent(m) ≡ 0 {
@@ -323,13 +307,13 @@ fn LN2_LO() → float {
 @ private
 fn bits(float x) → u64 {
     let f64 wide ← x ↦ f64
-    return wide ↦ b64 ↦ u64
+    return (wide ↦ b64) ↦ u64
 }
 
 # Why: Biased exponent field (0 = zero/subnormal, 2047 = ∞/NaN).
 @ private
 fn biased_exponent(float x) → int {
-    let u64 field ← (bits(x) ⇒ 52) ∧ (2047 ∷ u64)
+    let u64 field ← bits(x) ⇒ 52 ∧ 2047 ∷ u64
     # The 11-bit mask keeps field below 2048, so the default never applies.
     return field ↦ int ⊥ 0
 }
@@ -337,8 +321,8 @@ fn biased_exponent(float x) → int {
 # Why: NaN test on the bit fields — independent of each lane's NaN comparison.
 @ private
 fn is_nan(float x) → bool {
-    let u64 fraction ← bits(x) ∧ (4503599627370495 ∷ u64)
-    return biased_exponent(x) ≡ 2047 and fraction ≢ (0 ∷ u64)
+    let u64 fraction ← bits(x) ∧ 4503599627370495 ∷ u64
+    return biased_exponent(x) ≡ 2047 and fraction ≢ 0 ∷ u64
 }
 
 # Why: Finite test on the exponent field (excludes ±∞ and NaN).
@@ -350,9 +334,9 @@ fn is_finite(float x) → bool {
 # Why: Replace the exponent of normal x with 0 — mantissa in [1, 2).
 @ private
 fn unit_mantissa(float x) → float {
-    let u64 fraction ← bits(x) ∧ (4503599627370495 ∷ u64)
-    let u64 unit ← fraction ∨ (4607182418800017408 ∷ u64)
-    let f64 wide ← unit ↦ b64 ↦ f64
+    let u64 fraction ← bits(x) ∧ 4503599627370495 ∷ u64
+    let u64 unit ← fraction ∨ 4607182418800017408 ∷ u64
+    let f64 wide ← (unit ↦ b64) ↦ f64
     return wide
 }
 
@@ -408,7 +392,7 @@ fn two_over_pi() → list<int> {
 @ private
 fn reduce_half_pi(float a) → AngleReduction {
     let int mask ← 16777215
-    let u64 fraction ← bits(a) ∧ (4503599627370495 ∷ u64)
+    let u64 fraction ← bits(a) ∧ 4503599627370495 ∷ u64
     # fraction is masked to 52 bits, so the default never applies.
     let int mantissa ← (fraction ↦ int ⊥ 0) + 4503599627370496
     let int e ← biased_exponent(a) - 1075
@@ -418,20 +402,16 @@ fn reduce_half_pi(float a) → AngleReduction {
     # a = (mantissa · 2^s) · 2^(24q); split mantissa · 2^s into 24-bit limbs.
     # The top limb is nonzero only when s > 19 (shift counts stay below 64).
     mut int top ← 0
-    if s ≻ 19 then top ← mantissa ⇒ (72 - s)
-
-    let list<int> limbs ← [
-        (mantissa ∧ ((1 ⇐ (24 - s)) - 1)) ⇐ s,
-        (mantissa ⇒ (24 - s)) ∧ mask,
-        (mantissa ⇒ (48 - s)) ∧ mask,
-        top
-    ]
+    if s ≻ 19 {
+        top ← mantissa ⇒ 72 - s
+    }
+    let list<int> limbs ← [(mantissa ∧ (1 ⇐ 24 - s) - 1) ⇐ s, mantissa ⇒ 24 - s ∧ mask, mantissa ⇒ 48 - s ∧ mask, top]
     let list<int> table ← two_over_pi()
 
     # acc[l] holds the coefficient of 2^(−24l); l = 0 is the integer part.
     mut list<int> acc ← [0, 0, 0, 0, 0, 0, 0, 0]
-    for range 0‥4 let j {
-        for range 0‥8 let l {
+    for range 0 ‥ 4 let j {
+        for range 0 ‥ 8 let l {
             let int i ← l - 1 + q + j
             if i ≥ 0 and i ≺ table.length() {
                 acc[l] ← acc[l] + limbs[j] * table[i]
@@ -448,23 +428,23 @@ fn reduce_half_pi(float a) → AngleReduction {
     # Round to the nearest quadrant; take the fraction as ±(distance) in [0, ½].
     mut int quadrant ← acc[0] ∧ 7
     let bool upper ← acc[1] ≥ 8388608
-    if upper then quadrant ← quadrant + 1
-
+    if upper {
+        quadrant ← quadrant + 1
+    }
     mut float f ← 0.0
     l ← 7
     while l ≻ 0 {
         mut int limb ← acc[l]
-        if upper then limb ← mask - limb
-
+        if upper {
+            limb ← mask - limb
+        }
         f ← (f + (limb ↦ float)) * 0.000000059604644775390625
         l ← l - 1
     }
-    if upper then f ← -f
-
-    return AngleReduction {
-        quadrant = quadrant ∧ 3,
-        angle = f * 1.5707963267948966
+    if upper {
+        f ← -f
     }
+    return AngleReduction { quadrant = quadrant ∧ 3, angle = f * 1.5707963267948966 }
 }
 
 # -------------------------------------------------------------------------
@@ -479,7 +459,7 @@ fn sin_series(float x) → float {
     let float x2 ← x * x
     mut float n ← 1.0
     while n ≺ 12.0 {
-        term ← (term * (-x2)) / ((2.0 * n) * (2.0 * n + 1.0))
+        term ← term * -x2 / (2.0 * n * (2.0 * n + 1.0))
         sum ← sum + term
         n ← n + 1.0
     }
@@ -494,7 +474,7 @@ fn cos_series(float x) → float {
     let float x2 ← x * x
     mut float n ← 1.0
     while n ≺ 12.0 {
-        term ← (term * (-x2)) / ((2.0 * n - 1.0) * (2.0 * n))
+        term ← term * -x2 / ((2.0 * n - 1.0) * (2.0 * n))
         sum ← sum + term
         n ← n + 1.0
     }
@@ -508,7 +488,7 @@ fn exp_series(float x) → float {
     mut float sum ← 1.0
     mut float n ← 1.0
     while n ≺ 20.0 {
-        term ← (term * x) / n
+        term ← term * x / n
         sum ← sum + term
         n ← n + 1.0
     }
