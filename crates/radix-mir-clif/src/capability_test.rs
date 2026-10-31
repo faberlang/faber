@@ -796,6 +796,30 @@ fn sermo_void_materialization_is_capable() {
 }
 
 #[test]
+fn sermo_release_storage_marker_is_capable_without_an_abi_row() {
+    let mut types = TypeTable::new();
+    let handle = sermo_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            vacuum,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    assert_eq!(classify_with_types(&program, &types), Lowerability::Capable);
+}
+
+#[test]
 fn sermo_instant_materialization_is_capable() {
     let mut types = TypeTable::new();
     let handle = sermo_handle(&mut types);

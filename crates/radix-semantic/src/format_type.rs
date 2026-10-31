@@ -35,7 +35,7 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
             format_capacity(*capacity, types, interner)
         ),
         Type::RangedArray { element, min, max } => format!(
-            "lista<{}, {min}…{}>",
+            "lista<{}, {min} … {}>",
             format_faber_type(*element, types, interner, resolve_def),
             max.map_or_else(|| "∞".to_owned(), |max| max.to_string())
         ),
@@ -163,7 +163,7 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
             width,
             lo,
             hi,
-        } => format!("{}<{}, {lo}…{hi}>", policy.latin(), width.faber_marker()),
+        } => format!("{}<{}, {lo} … {hi}>", policy.latin(), width.faber_marker()),
         Type::PolicyFloat(policy, width) => {
             let word = match policy {
                 radix_types::FloatPolicy::Trapping => "exactus",

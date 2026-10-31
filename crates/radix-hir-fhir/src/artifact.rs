@@ -90,6 +90,17 @@ pub struct FileInterfaceSnapshot {
     /// consumer-visible member spelling (schema v52). A constant absent here
     /// did not fold and stays non-constant for a consumer.
     pub const_values: Vec<(Symbol, ConstValueWire)>,
+    /// Export members that are constants (schema v63), sorted. A constant
+    /// export rides [`FileExportSnapshot::Type`] with its value type, so this
+    /// set is what distinguishes a constant from a type export: without it a
+    /// loaded unit cannot answer "is this export a constant" the way the
+    /// direct surface does.
+    pub const_members: Vec<Symbol>,
+    /// Canonical export name to consumer-visible (projected) `exports` key
+    /// (schema v63), sorted. A locale-projected library interface keys its
+    /// exports by surface spellings; canonical names (selective imports,
+    /// canonical const lookups) resolve through this map.
+    pub canonical_exports: Vec<(Symbol, Symbol)>,
 }
 
 /// Serializable folded constant value of a file-interface export.
@@ -748,7 +759,13 @@ pub struct FunctionProvenanceTableWire {
 /// shared-field ordinal against its union definition so FHIR can retain those
 /// member comments; schema-v61 artifacts fail closed because the serialized
 /// owner-kind enum gained a variant.
-pub const SCHEMA_VERSION: u32 = 62;
+/// Version 63 adds `const_members` and `canonical_exports` to the file
+/// interface snapshot: the resolver facts the Go selective-import seam reads
+/// (`namespace_file_const`, canonical-to-projected export resolution). Without
+/// them a loaded unit misclassifies a selectively imported constant as a type
+/// member and cannot resolve a canonical library member name at all;
+/// schema-v62 artifacts fail closed because the snapshot struct gained fields.
+pub const SCHEMA_VERSION: u32 = 63;
 
 /// Portable boundary where a retained runtime shape equality is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

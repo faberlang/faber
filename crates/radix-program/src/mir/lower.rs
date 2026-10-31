@@ -1545,30 +1545,55 @@ pub(super) fn lower_package_units<'a>(
     };
     let mut planning_program = merged.validated.program().clone();
     let mut planning_environments = merged.closure_environments.clone();
+    let mut planning_reserved_ids =
+        template_metadata_function_ids(generic_templates.iter(), &merged.device_function_metadata);
+    let mut future_library_templates = Vec::new();
+    let mut future_library_generic_params = Vec::new();
     for unit in &pending {
         let mut program = unit.lowered.validated.program().clone();
         let mut environments = unit.lowered.closure_environments.clone();
-        append_shifted_parts(
-            &mut planning_program,
-            &mut planning_environments,
-            &mut program,
-            &mut environments,
-            &entry_path,
-        )?;
-    }
-    let mut future_library_templates = Vec::new();
-    let mut future_library_generic_params = Vec::new();
-    for library in &library_parts {
-        let mut program = library.program.clone();
-        let mut environments = library.environments.clone();
+        let incoming_ids = template_metadata_function_ids(
+            unit.lowered.generic_templates.iter(),
+            &unit.lowered.device_function_metadata,
+        );
         let offset = append_shifted_parts(
             &mut planning_program,
             &mut planning_environments,
             &mut program,
             &mut environments,
+            &planning_reserved_ids,
+            &incoming_ids,
             &entry_path,
         )?;
+        planning_reserved_ids.extend(shift_package_function_ids(
+            &incoming_ids,
+            offset,
+            &entry_path,
+        )?);
+    }
+    for library in &library_parts {
+        let mut program = library.program.clone();
+        let mut environments = library.environments.clone();
+        let incoming_ids = template_metadata_function_ids(
+            library.templates.iter(),
+            &library.device_function_metadata,
+        );
+        let offset = append_shifted_parts(
+            &mut planning_program,
+            &mut planning_environments,
+            &mut program,
+            &mut environments,
+            &planning_reserved_ids,
+            &incoming_ids,
+            &entry_path,
+        )?;
+        planning_reserved_ids.extend(shift_package_function_ids(
+            &incoming_ids,
+            offset,
+            &entry_path,
+        )?);
         let mut templates = library.templates.clone();
+        shift_templates(&mut templates, offset);
         // A template body that names a function of its own library (a
         // synthetic failure-conversion helper behind `⇥`) cannot be
         // instantiated before that library is appended: the instance would
@@ -1581,7 +1606,6 @@ pub(super) fn lower_package_units<'a>(
                 .functions
                 .is_empty()
         });
-        shift_templates(&mut templates, offset);
         future_library_templates.extend(templates);
         future_library_generic_params.extend(library.generic_params.clone());
     }
@@ -1590,14 +1614,6 @@ pub(super) fn lower_package_units<'a>(
             lowered,
             dispatch_function: unit_dispatch,
         } = unit;
-        let offset = MirProgram::allocate_function_id(&merged.validated.program().functions)
-            .map_err(|_| {
-                vec![function_id_overflow_diag(
-                    &entry_path,
-                    "package MIR function id space is exhausted",
-                )]
-            })?
-            .0;
         record_template_display_tokens(
             &mut template_tokens,
             &lowered.generic_templates,
@@ -1607,12 +1623,13 @@ pub(super) fn lower_package_units<'a>(
         available_templates.extend(future_library_templates.iter().cloned());
         let mut available_generic_params = generic_params.clone();
         available_generic_params.extend(future_library_generic_params.iter().cloned());
-        let (next, mut incoming) = append_shifted_program(
+        let (next, mut incoming, offset) = append_shifted_program(
             merged,
             lowered,
             &entry_path,
             &extra_validation,
             &available_templates,
+            &generic_templates,
             &available_generic_params,
             &imported_device_index,
             &consumer_device_roles,
@@ -1633,6 +1650,7 @@ pub(super) fn lower_package_units<'a>(
             library,
             &entry_path,
             &extra_validation,
+            &generic_templates,
             &generic_templates,
             &generic_params,
             &imported_device_index,
@@ -3807,11 +3825,12 @@ fn append_shifted_program<'merged>(
     diagnostic_path: &Path,
     extra: &RemappedValidation,
     prior_templates: &[MirFunction],
+    offset_templates: &[MirFunction],
     prior_generic_params: &[(DefId, Vec<radix_mir_lower::lower::MirGenericParam>)],
     imported_devices: &radix_mir_lower::lower::ImportedDeviceIndex,
     consumer_device_roles: &HashMap<DefId, radix_mir::MirDeviceRole>,
     consumer_launch_entries: &HashSet<DefId>,
-) -> Result<(LoweredMirUnit<'merged>, LibraryMirParts), Vec<Diagnostic>> {
+) -> Result<(LoweredMirUnit<'merged>, LibraryMirParts, u32), Vec<Diagnostic>> {
     let (program, incoming_context) = incoming.validated.into_parts();
     let parts = LibraryMirParts {
         program,
@@ -3822,18 +3841,19 @@ fn append_shifted_program<'merged>(
         device_function_metadata: incoming.device_function_metadata,
         display_tokens: incoming_context.display_tokens,
     };
-    let (merged, parts, _) = append_shifted_library_parts(
+    let (merged, parts, offset) = append_shifted_library_parts(
         merged,
         parts,
         diagnostic_path,
         extra,
         prior_templates,
+        offset_templates,
         prior_generic_params,
         imported_devices,
         consumer_device_roles,
         consumer_launch_entries,
     )?;
-    Ok((merged, parts))
+    Ok((merged, parts, offset))
 }
 
 fn append_shifted_library_parts<'a>(
@@ -3842,17 +3862,24 @@ fn append_shifted_library_parts<'a>(
     diagnostic_path: &Path,
     extra: &RemappedValidation,
     prior_templates: &[MirFunction],
+    offset_templates: &[MirFunction],
     prior_generic_params: &[(DefId, Vec<radix_mir_lower::lower::MirGenericParam>)],
     imported_devices: &radix_mir_lower::lower::ImportedDeviceIndex,
     consumer_device_roles: &HashMap<DefId, radix_mir::MirDeviceRole>,
     consumer_launch_entries: &HashSet<DefId>,
 ) -> Result<(LoweredMirUnit<'a>, LibraryMirParts, u32), Vec<Diagnostic>> {
     let (mut merged_program, mut context) = merged.validated.into_parts();
+    let reserved_ids =
+        template_metadata_function_ids(offset_templates.iter(), &merged.device_function_metadata);
+    let incoming_ids =
+        template_metadata_function_ids(library.templates.iter(), &library.device_function_metadata);
     let offset = append_shifted_parts(
         &mut merged_program,
         &mut merged.closure_environments,
         &mut library.program,
         &mut library.environments,
+        &reserved_ids,
+        &incoming_ids,
         diagnostic_path,
     )?;
     merge_shifted_device_function_metadata(
@@ -3913,6 +3940,58 @@ fn append_shifted_library_parts<'a>(
     Ok((merged, library, offset))
 }
 
+fn template_metadata_function_ids<'a>(
+    templates: impl Iterator<Item = &'a MirFunction>,
+    metadata: &MirDeviceFunctionMetadataMap,
+) -> Vec<MirFunctionId> {
+    let mut ids = templates.map(|template| template.id).collect::<Vec<_>>();
+    ids.extend(metadata.keys().copied());
+    ids.extend(metadata.values().map(|row| row.identity.parent));
+    ids
+}
+
+fn shift_package_function_ids(
+    ids: &[MirFunctionId],
+    offset: u32,
+    path: &Path,
+) -> Result<Vec<MirFunctionId>, Vec<Diagnostic>> {
+    ids.iter()
+        .map(|id| {
+            id.0.checked_add(offset).map(MirFunctionId).ok_or_else(|| {
+                vec![function_id_overflow_diag(
+                    path,
+                    "package MIR append would overflow an id",
+                )]
+            })
+        })
+        .collect()
+}
+
+/// The append offset shares one ID space across program functions, generic
+/// templates, and their device-metadata rows. A template is not in
+/// `program.functions`, but its MIR ID still indexes
+/// `MirDeviceFunctionMetadataMap` and the generic-instantiation tables.
+fn append_function_id_offset(
+    merged_program: &MirProgram,
+    reserved_ids: &[MirFunctionId],
+    diagnostic_path: &Path,
+) -> Result<u32, Vec<Diagnostic>> {
+    let maximum = merged_program
+        .functions
+        .iter()
+        .map(|function| function.id.0)
+        .chain(reserved_ids.iter().map(|id| id.0))
+        .max();
+    maximum.map_or(Ok(0), |maximum| {
+        maximum.checked_add(1).ok_or_else(|| {
+            vec![function_id_overflow_diag(
+                diagnostic_path,
+                "package MIR function id space is exhausted",
+            )]
+        })
+    })
+}
+
 /// Append owned program parts (functions + closure environments) into the
 /// merged program, shifting function and closure ids past the merged prefix.
 pub(super) fn append_shifted_parts(
@@ -3920,17 +3999,18 @@ pub(super) fn append_shifted_parts(
     merged_closure_environments: &mut Vec<MirClosureEnvironment>,
     program: &mut MirProgram,
     closure_environments: &mut Vec<MirClosureEnvironment>,
+    reserved_function_ids: &[MirFunctionId],
+    incoming_function_ids: &[MirFunctionId],
     diagnostic_path: &Path,
 ) -> Result<u32, Vec<Diagnostic>> {
-    let offset = MirProgram::allocate_function_id(&merged_program.functions)
-        .map_err(|_| {
-            vec![function_id_overflow_diag(
-                diagnostic_path,
-                "package MIR function id space is exhausted",
-            )]
-        })?
-        .0;
-    ensure_shift_fits(program, closure_environments, offset, diagnostic_path)?;
+    let offset = append_function_id_offset(merged_program, reserved_function_ids, diagnostic_path)?;
+    ensure_shift_fits(
+        program,
+        closure_environments,
+        incoming_function_ids,
+        offset,
+        diagnostic_path,
+    )?;
     shift_program_ids(program, closure_environments, offset);
     // Closure environments are collected on the Vec and folded into a fresh
     // ValidatedMir token after all merges complete (rebuild_merged_validated).
@@ -3959,10 +4039,16 @@ fn remap_closure_environment_symbols(
 fn ensure_shift_fits(
     program: &MirProgram,
     closure_environments: &[MirClosureEnvironment],
+    additional_function_ids: &[MirFunctionId],
     offset: u32,
     path: &Path,
 ) -> Result<(), Vec<Diagnostic>> {
-    let max_function_id = program.functions.iter().map(|function| function.id.0).max();
+    let max_function_id = program
+        .functions
+        .iter()
+        .map(|function| function.id.0)
+        .chain(additional_function_ids.iter().map(|id| id.0))
+        .max();
     let max_environment_id = closure_environments
         .iter()
         .map(|environment| environment.id.0)

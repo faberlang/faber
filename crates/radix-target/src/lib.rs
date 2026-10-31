@@ -121,6 +121,20 @@ pub enum Target {
     MirFmirBinary,
 }
 
+/// The package-MIR artifact route a runner-artifact target prepares
+/// through.
+///
+/// The runner artifact family (`scena`, `fmir-text`, `fmir`) writes its
+/// package image from the prepared package MIR; the two fmir image
+/// spellings prepare it the same way, so one route serves both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageMirArtifactRoute {
+    /// The `scena` route: package-MIR prepare under parsed CLI planning.
+    Scena,
+    /// The fmir-text runtime route shared by `fmir-text` and `fmir`.
+    FmirText,
+}
+
 /// Output mode controlling access modifiers and entry-point emission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputMode {
@@ -355,13 +369,55 @@ impl Target {
         matches!(self, Self::MirMetal)
     }
 
+    /// Whether this target's package compile runs through the interpreted
+    /// merged consumer instead of the plan-driven package compiler. The
+    /// package planner has no artifact plan for `metal-text`, so its package
+    /// lanes join the imported concrete device registrations into the
+    /// entry-role map through the merged consumer before the probe; callers
+    /// route on this instead of naming the backend.
+    #[must_use]
+    pub fn compiles_package_through_merged_consumer(self) -> bool {
+        matches!(self, Self::MirMetal)
+    }
+
+    /// The package-MIR artifact route this target's package build prepares
+    /// through, or `None` for every target the plan-driven package compiler
+    /// owns. The runner artifact family (`scena`, `fmir-text`, `fmir`) writes
+    /// its image from the prepared package MIR, so its lanes compile through
+    /// these routes, not the planner; callers route on the returned route
+    /// instead of naming the backends.
+    #[must_use]
+    pub fn package_mir_artifact_route(self) -> Option<PackageMirArtifactRoute> {
+        match self {
+            Self::MirScena => Some(PackageMirArtifactRoute::Scena),
+            Self::MirFmir | Self::MirFmirBinary => Some(PackageMirArtifactRoute::FmirText),
+            _ => None,
+        }
+    }
+
+    /// Whether this target is one of the Faber execution paths that consume
+    /// host-owned runtime values. Shared by the ranged-value and resource
+    /// capability checks so callers do not duplicate backend variant lists.
+    fn is_faber_execution_target(self) -> bool {
+        matches!(self, Self::HirFaber | Self::HirRust | Self::MirStepper)
+    }
+
+    /// Whether this target supports the channel resource identity operation.
+    /// Source generation and the runner need the same typed resource contract;
+    /// the intermediate FHIR/FMIR paths preserve it for later lowering.
+    #[must_use]
+    pub fn supports_resource_identity(self) -> bool {
+        self.is_faber_execution_target()
+            || matches!(self, Self::HirFhir | Self::MirFmir | Self::MirFmirBinary)
+    }
+
     /// Whether this target applies a ranged store policy
     /// (`saturating|trapping|wrapping<W, lo‥hi>`, need) at the store.
     /// Every other target would read the cell as its bare width and silently
     /// drop the range, so it is refused by name before an emitter runs.
     #[must_use]
     pub fn lowers_ranged_int(self) -> bool {
-        matches!(self, Self::HirFaber | Self::HirRust | Self::MirStepper)
+        self.is_faber_execution_target()
     }
 
     /// Whether this target applies a list length range (`list<T, size lo‥hi>`,
@@ -370,7 +426,7 @@ impl Target {
     /// range, so it is refused by name before an emitter runs.
     #[must_use]
     pub fn lowers_ranged_list(self) -> bool {
-        matches!(self, Self::HirFaber | Self::HirRust | Self::MirStepper)
+        self.is_faber_execution_target()
     }
 
     /// Feature that enables this target when it is feature-gated.

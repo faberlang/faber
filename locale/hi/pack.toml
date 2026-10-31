@@ -4441,3 +4441,7 @@ help = "इस रचना के उधार निर्णयों के 
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "EVM स्पाइक {shape} ({reason}) मना करता है"
 help = "केवल सीमित अदिश evm_entry उपसमुच्चय का उपयोग करें; इस प्रयोगात्मक लक्ष्य का कोई पैकेज या निष्पादन पहलू नहीं है।"
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "इस लक्ष्य पर native resource lease का कार्यान्वयन नहीं है"
+help = "resource scope को runner या उत्पन्न Rust से चलाएँ"

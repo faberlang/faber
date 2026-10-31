@@ -72,6 +72,7 @@ fn resource(
     version: &WireBufferVersion,
     binding: u32,
     access: WireResourceAccess,
+    generation: u32,
     initialization: WireInitializationPolicy,
 ) -> WireDeviceResource {
     WireDeviceResource {
@@ -79,7 +80,7 @@ fn resource(
         version: version.clone(),
         binding: WireBinding { group: 0, binding },
         access,
-        generation: 1,
+        generation,
         initialization,
     }
 }
@@ -218,6 +219,7 @@ pub(super) fn eight_rank_program() -> WireDeviceProgram {
                 &v_w,
                 0,
                 WireResourceAccess::Read,
+                0,
                 WireInitializationPolicy::HostProvided,
             ),
             resource(
@@ -225,6 +227,7 @@ pub(super) fn eight_rank_program() -> WireDeviceProgram {
                 &v_x,
                 1,
                 WireResourceAccess::Read,
+                0,
                 WireInitializationPolicy::HostProvided,
             ),
             resource(
@@ -232,6 +235,7 @@ pub(super) fn eight_rank_program() -> WireDeviceProgram {
                 &v_h,
                 2,
                 WireResourceAccess::Write,
+                1,
                 WireInitializationPolicy::KernelInitialized,
             ),
         ],
@@ -248,6 +252,7 @@ pub(super) fn eight_rank_program() -> WireDeviceProgram {
                     &v_w,
                     0,
                     WireResourceAccess::Read,
+                    0,
                     WireInitializationPolicy::HostProvided,
                 ),
                 resource(
@@ -255,6 +260,7 @@ pub(super) fn eight_rank_program() -> WireDeviceProgram {
                     &v_h,
                     1,
                     WireResourceAccess::Read,
+                    1,
                     WireInitializationPolicy::KernelInitialized,
                 ),
                 resource(
@@ -262,6 +268,7 @@ pub(super) fn eight_rank_program() -> WireDeviceProgram {
                     &v_h,
                     2,
                     WireResourceAccess::Write,
+                    1,
                     WireInitializationPolicy::KernelInitialized,
                 ),
             ],
@@ -276,6 +283,7 @@ pub(super) fn eight_rank_program() -> WireDeviceProgram {
                 &v_w,
                 0,
                 WireResourceAccess::Read,
+                0,
                 WireInitializationPolicy::HostProvided,
             ),
             resource(
@@ -283,6 +291,7 @@ pub(super) fn eight_rank_program() -> WireDeviceProgram {
                 &v_h,
                 1,
                 WireResourceAccess::Read,
+                1,
                 WireInitializationPolicy::KernelInitialized,
             ),
             resource(
@@ -290,6 +299,7 @@ pub(super) fn eight_rank_program() -> WireDeviceProgram {
                 &v_y,
                 2,
                 WireResourceAccess::Write,
+                1,
                 WireInitializationPolicy::KernelInitialized,
             ),
         ],
@@ -425,6 +435,7 @@ pub(super) fn one_partition_program() -> WireDeviceProgram {
                         &v_w,
                         0,
                         WireResourceAccess::Read,
+                        0,
                         WireInitializationPolicy::HostProvided,
                     ),
                     resource(
@@ -432,6 +443,7 @@ pub(super) fn one_partition_program() -> WireDeviceProgram {
                         &v_m,
                         1,
                         WireResourceAccess::Write,
+                        1,
                         WireInitializationPolicy::KernelInitialized,
                     ),
                 ],
@@ -445,6 +457,7 @@ pub(super) fn one_partition_program() -> WireDeviceProgram {
                         &v_m,
                         0,
                         WireResourceAccess::Read,
+                        1,
                         WireInitializationPolicy::KernelInitialized,
                     ),
                     resource(
@@ -452,6 +465,7 @@ pub(super) fn one_partition_program() -> WireDeviceProgram {
                         &v_o,
                         1,
                         WireResourceAccess::Write,
+                        1,
                         WireInitializationPolicy::KernelInitialized,
                     ),
                 ],

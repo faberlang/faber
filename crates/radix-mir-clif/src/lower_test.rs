@@ -402,6 +402,44 @@ fn sermo_lower_unit_materialization_emits_the_drain_call() {
 }
 
 #[test]
+fn sermo_lower_release_storage_marker_emits_no_runtime_call() {
+    let mut types = TypeTable::new();
+    let handle = sermo_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            None,
+            vacuum,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("storage marker lowers");
+    assert!(
+        !object
+            .bytes
+            .windows(b"release_storage".len())
+            .any(|window| { window == b"release_storage" })
+    );
+}
+
+#[test]
 fn sermo_lower_void_materialization_needs_no_destination() {
     // The unit conversation is consumed for effects, so the drain
     // statement carries no destination in the MIR the package lowering

@@ -17,6 +17,12 @@
       "phase": "build",
       "diagnostic_contains": "the clock leaf is not supported on the llvm-text target",
       "reason": "The llvm-host target serves no clock leaf yet: its leaf gate refuses a program that reaches a clock route by name, before any LLVM is emitted."
+    },
+    "python": {
+      "outcome": "known-fail",
+      "phase": "emit",
+      "diagnostic_contains": "package_target_assembly_pending",
+      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `clock/clock-conformance` proof is never lowered. Re-measure this row when the python package assembly lands."
     }
   }
 }

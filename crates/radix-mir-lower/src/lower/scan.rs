@@ -262,8 +262,12 @@ impl FunctionBuilder<'_> {
             .replace(FilumCapture { term_result: term_local, ty: term_ty });
         // Isolate the term's return from an enclosing reduction's return scope.
         let old_fold = self.reduction_fold.take();
-        self.breakables
-            .push(BreakableContext { perge_target: Some(yielded), rumpe_target: after, rumpe_used: false });
+        self.breakables.push(BreakableContext {
+            perge_target: Some(yielded),
+            rumpe_target: after,
+            rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
+        });
         self.visit_block(body);
         self.breakables.pop();
         self.filum_capture = old_capture;

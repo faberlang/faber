@@ -149,7 +149,7 @@ fn bytes_list_element(types: &radix_types::TypeTable, mut ty: TypeId) -> Option<
                     NumericWidth::U64 => (IntWidth::U64, 8),
                     _ => return None,
                 };
-                return Some((Elem::Modular(width), bytes));
+                return Some((Elem::Sized(width), bytes));
             }
             _ => return None,
         }
@@ -483,6 +483,43 @@ impl Emitter<'_> {
                 )
             }
             (Value::Set(elem), Ty::Set(slot)) if slot == elem => value,
+            // `lista<bN> ↦ lista<uN>` and back at one width: each element's
+            // pattern is kept and read as the other type (the same-width
+            // rows), so the target is a fresh list
+            // of the same cells, exactly the runner's element-wise copy. The
+            // C cells of `bN` and `uN` are the same unsigned width, so the
+            // items copy without a cast; every signed pairing stays refused
+            // by name rather than reinterpreted through a mismatched cell.
+            (Value::List(Elem::Bits(bits)), Ty::List(Elem::Sized(width)))
+                if crate::ty::int_width_of_bits(bits) == width =>
+            {
+                self.support
+                    .need(Helper::List(Elem::Sized(width), ListOp::Of));
+                Operand::new(
+                    format!(
+                        "faber_list_{}_of(faber_a, ({})->len, ({})->items)",
+                        self.elem_suffix(Elem::Sized(width))?,
+                        value.text,
+                        value.text
+                    ),
+                    Value::List(Elem::Sized(width)),
+                )
+            }
+            (Value::List(Elem::Sized(width)), Ty::List(Elem::Bits(bits)))
+                if crate::ty::int_width_of_bits(bits) == width =>
+            {
+                self.support
+                    .need(Helper::List(Elem::Bits(bits), ListOp::Of));
+                Operand::new(
+                    format!(
+                        "faber_list_{}_of(faber_a, ({})->len, ({})->items)",
+                        self.elem_suffix(Elem::Bits(bits))?,
+                        value.text,
+                        value.text
+                    ),
+                    Value::List(Elem::Bits(bits)),
+                )
+            }
             // `tabula ↦ lista<T>`: the target element class picks the keys
             // (`T` is the key class) or the values (`T` is the value class).
             (Value::Map(k, v), Ty::List(slot)) if slot == k => {

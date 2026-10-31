@@ -202,7 +202,9 @@ pub struct WireDeviceResource {
     pub access: WireResourceAccess,
     /// Explicit value generation (F2): a write slot produces this generation;
     /// a read slot consumes it; a read-write slot produces it and consumes
-    /// the previous one. Generation 0 (unset) is rejected.
+    /// the previous one. A read at generation 0 names the separately
+    /// initialized initial value; write and read-write slots must produce
+    /// generations 1 or greater.
     pub generation: u32,
     /// Independent initialization axis (F5): how the buffer's storage is
     /// brought to its first defined state — never derived from role/lifetime.

@@ -996,7 +996,7 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::Duplicate
                     | MirIntrinsic::SermoOpen
                     | MirIntrinsic::SermoSetOpener
-                    | MirIntrinsic::Sermo(MirSermoOp::DrainCursor)
+                    | MirIntrinsic::Sermo(MirSermoOp::DrainCursor | MirSermoOp::ReleaseStorage,)
             )
             || matches!(&call.intrinsic, MirIntrinsic::Collection(op) if Self::supported_collection(*op))
         {

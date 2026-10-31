@@ -681,7 +681,8 @@ pub use routes::run_package_mir_from_loaded;
 pub use routes::with_interpreted_bound_package_mir;
 #[allow(unused_imports)]
 pub use routes::{
-    PackageRunStats, build_package_mir_artifact, run_package_mir, run_package_mir_artifact,
+    PackageRunStats, build_package_mir_artifact, check_package_fmir_route,
+    check_package_scena_route, run_package_mir, run_package_mir_artifact,
     run_package_mir_with_selection, run_package_mir_with_selection_and_stats,
 };
 #[allow(unused_imports)] // FMIR stages consume this crate-visible image API.

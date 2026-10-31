@@ -275,7 +275,7 @@ use crate::semantic::{NumericWidth, Primitive, Type, TypeId};
 /// re-exported here for path stability (`crate::codegen::Target`,
 /// `crate::codegen::OutputMode`, `radix::Target`,
 /// `radix_module::codegen::Target`).
-pub use radix_target::{Leaf, OutputMode, Target};
+pub use radix_target::{Leaf, OutputMode, PackageMirArtifactRoute, Target};
 
 fn unavailable_target_error(target: Target) -> CodegenError {
     let feature = target.required_feature().unwrap_or("full-targets");
@@ -774,6 +774,7 @@ fn generate_go_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) ->
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
     r#gen.set_library_registry(analysis.libraries());
     r#gen.set_imported_constants(go_imported_constants(analysis, hir));
+    r#gen.set_imported_selective_bindings(go_selective_import_bindings(analysis, hir));
     r#gen.set_imported_generators(go_imported_generators(analysis, hir));
     r#gen.set_imported_failable_members(go_imported_failable_members(analysis, hir));
     register_go_cross_file_defids(&mut r#gen, hir, analysis.resolver(), analysis.libraries());
@@ -851,6 +852,170 @@ fn go_imported_constants(
     let mut reads = Reads { analysis, found: handroll::FxHashMap::default() };
     crate::hir::visit::walk_program(&mut reads, hir);
     reads.found
+}
+
+/// Go identities of selectively imported members, keyed by each item's
+/// caller-owned binding def.
+///
+/// Go has no per-value import form, so the backend emits a package-level
+/// declaration per member. This walk resolves every selective member against
+/// the file interface installed under the import path (the same keying the
+/// resolver's selective pass uses) and records the identity the Go backend
+/// can spell: a folded const, a console write shim, or a type member (whose
+/// Go references spell the underlying type, so no declaration is needed).
+/// A member with no record here is refused by name at emission.
+#[cfg(feature = "hir-go")]
+fn go_selective_import_bindings(
+    analysis: &dyn CodegenAnalysis,
+    hir: &HirModule,
+) -> handroll::FxHashMap<crate::hir::DefId, go::ImportedSelectiveBinding> {
+    use crate::file_interface::InterfaceConstValue;
+    use crate::hir::HirItemKind;
+    use go::{ImportedSelectiveBinding, StdioWriteShim};
+
+    let resolver = analysis.resolver();
+    let types = analysis.types();
+    let mut found = handroll::FxHashMap::default();
+    for item in &hir.items {
+        let HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if !import.selective || !resolver.namespace_has_file_interface(import.path) {
+            continue;
+        }
+        for import_item in &import.items {
+            let exported = import_item.name;
+            let canonical = resolver.imported_export_canonical_name(import.path, exported);
+            if let Some(sig) = resolver.namespace_file_function(import.path, exported) {
+                // WHY: the console write shims spell the console *library*
+                // module's bodies — the one member family the Go backend owns
+                // a stdout/stderr spelling for. The canonical name and the
+                // fixed signature alone never identify the provider: a local
+                // sibling module that happens to export `print(string) ⇥`
+                // would be silently replaced by the shim and its own body
+                // never run. Both the import path and the interface identity
+                // must name `norma:console` before a shim is installed;
+                // anything else falls through to the named refusal.
+                if !is_console_module(
+                    analysis.interner().resolve(import.path),
+                    resolver.namespace_file_identity(import.path),
+                ) {
+                    continue;
+                }
+                let shim = match analysis.interner().resolve(canonical) {
+                    "print" | "write_line" => StdioWriteShim::Line,
+                    "write_partial" => StdioWriteShim::Partial,
+                    "write_bytes" => StdioWriteShim::Bytes,
+                    _ => continue,
+                };
+                if !stdio_write_sig_matches(types, sig, shim) {
+                    continue;
+                }
+                found.insert(import_item.def_id, ImportedSelectiveBinding::StdioWrite(shim));
+            } else if let Some(ty) = resolver.namespace_file_const(import.path, exported) {
+                let Some(value) = resolver.namespace_file_const_value_canonical(import.path, canonical) else {
+                    continue;
+                };
+                let value = match value {
+                    InterfaceConstValue::Int(v) => go::ImportedConst::Int(*v),
+                    InterfaceConstValue::Float(v) => go::ImportedConst::Float(*v),
+                    InterfaceConstValue::Bool(v) => go::ImportedConst::Bool(*v),
+                    InterfaceConstValue::Text(v) => go::ImportedConst::Text(v.clone()),
+                    // A list const has no single-file identity on this target.
+                    InterfaceConstValue::List(_) => continue,
+                };
+                // TARGET: an unaliased const whose provider is a package
+                // module needs no consumer-side declaration: package
+                // assembly flattens the provider's own Go file into the same
+                // `package main`, and that file already declares the member
+                // under the binding's spelling. Re-declaring it here is a
+                // duplicate declaration `go build` rejects. An aliased
+                // binding, or an interface without the package identity (a
+                // contract install or the single-file driver path, where no
+                // provider file travels), keeps its own declaration.
+                if import_item.alias.is_none()
+                    && canonical == exported
+                    && matches!(
+                        resolver.namespace_file_identity(import.path),
+                        Some(identity) if identity.provider == "package"
+                    )
+                {
+                    found.insert(import_item.def_id, ImportedSelectiveBinding::ProviderConst);
+                } else {
+                    found.insert(import_item.def_id, ImportedSelectiveBinding::Const { value, ty });
+                }
+            } else if resolver
+                .namespace_file_type(import.path, exported)
+                .is_some()
+            {
+                // A type member carries no Go value to bind: every reference
+                // spells the underlying type through its TypeId.
+                found.insert(import_item.def_id, ImportedSelectiveBinding::TypeMember);
+            }
+        }
+    }
+    found
+}
+
+/// Whether an import edge names the console library module: the path spells
+/// `norma:console` (either separator form) and the interface identity agrees.
+///
+/// EDGE: the same module carries two documented identity shapes
+/// (`lib/norma/locale/*/pack.toml`): `provider = "norma"` on the driver path
+/// and `provider = "package", package = "norma"` on the package path. A
+/// local sibling module never matches: its path is relative (`./…`), and a
+/// project named `norma` still imports its own `console.fab` by a relative
+/// path, never by the library spelling.
+#[cfg(feature = "hir-go")]
+fn is_console_module(import_path: &str, identity: Option<&crate::file_interface::InterfaceLibraryIdentity>) -> bool {
+    let Some((provider, module)) = import_path.split_once([':', '/']) else {
+        return false;
+    };
+    if provider != "norma" || module != "console" {
+        return false;
+    }
+    matches!(
+        identity,
+        Some(identity)
+            if identity.module_path.as_slice() == ["console"]
+                && (identity.provider == "norma"
+                    || identity.package.as_deref() == Some("norma"))
+    )
+}
+
+/// Whether the interface signature of a console write member is the fixed
+/// shape its Go shim spells: one parameter (text, or a byte list), a void
+/// result, a declared alternate-exit channel, no generics or postures.
+#[cfg(feature = "hir-go")]
+fn stdio_write_sig_matches(
+    types: &radix_types::TypeTable,
+    sig: &radix_types::FuncSig,
+    shim: go::StdioWriteShim,
+) -> bool {
+    use radix_types::{BitsWidth, Primitive, Type};
+    if !sig.type_params.is_empty() || sig.is_async || sig.is_generator || sig.err.is_none() {
+        return false;
+    }
+    if !matches!(types.get(sig.ret), Type::Primitive(Primitive::Vacuum)) {
+        return false;
+    }
+    let [param] = sig.params.as_slice() else {
+        return false;
+    };
+    match types.get(param.ty) {
+        Type::Primitive(Primitive::Textus)
+            if matches!(shim, go::StdioWriteShim::Line | go::StdioWriteShim::Partial) =>
+        {
+            true
+        }
+        Type::Array(element)
+            if matches!(types.get(*element), Type::Bits(BitsWidth::B8))
+                && matches!(shim, go::StdioWriteShim::Bytes) =>
+        {
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Imported lazy generator callees called as `module.member(..)` in `hir`.
