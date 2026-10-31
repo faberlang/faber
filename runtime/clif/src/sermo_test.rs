@@ -12,7 +12,7 @@ use super::{
     __faber_clif_v1_sermo_set_opener_i64, __faber_clif_v1_sermo_set_opener_nil,
     __faber_clif_v1_sermo_set_opener_valor, CONVERSATIONS, Conversation, Opener, slot,
 };
-use faber_leaf::LeafErrorKind;
+use faber_leaf::{Arg, LeafErrorKind, Reply};
 
 fn open(route: &str) -> i64 {
     unsafe {
@@ -574,6 +574,240 @@ fn a_map_reply_materializes_as_open_data() {
         )
     };
     assert_eq!(status, 7, "the captured exit status crosses in the record");
+}
+
+#[test]
+fn a_nil_reply_crosses_as_the_nihil_element() {
+    // SQL NULL is a value, not an absence: the nil element is the none
+    // optional, the same payload the lowering's `null` constant crosses as,
+    // and the runtime renders it as the none token.
+    assert_eq!(
+        super::reply_element(crate::test_arena_ptr(), &Reply::Nil),
+        Some((crate::TAG_OPT, 0))
+    );
+    assert_eq!(crate::element_text(crate::TAG_OPT, 0), "none");
+}
+
+#[test]
+fn nil_list_items_and_map_values_keep_their_element() {
+    let arena = crate::test_arena_ptr();
+
+    // A list item: the nil item stays an element, the none box, matching
+    // the runner's `Value::Nil` item.
+    let list = Reply::List(vec![Reply::Int(7), Reply::Nil]);
+    let Some((crate::TAG_LIST, bits)) = super::reply_element(arena, &list) else {
+        panic!("a list reply crosses as a list");
+    };
+    let elements = super::list_elements(bits);
+    assert_eq!(elements.len(), 2, "a nil item is not dropped");
+    assert_eq!(elements[0].0, crate::TAG_OPT, "the integer item is boxed");
+    assert_eq!(
+        elements[1],
+        (crate::TAG_OPT, 0),
+        "the nil item is the none box"
+    );
+
+    // A map value (a db row cell): the entry is kept, its value the nihil
+    // element, matching the runner's `Value::Nil` entry.
+    let map = Reply::Map(vec![("value".to_owned(), Reply::Nil)]);
+    let Some((crate::TAG_MAP, bits)) = super::reply_element(arena, &map) else {
+        panic!("a map reply crosses as a map");
+    };
+    // SAFETY: `bits` is the live map this module just built and the export
+    // reads it read-only.
+    let boxed = unsafe {
+        crate::__faber_clif_v1_map_get_opt(
+            arena,
+            bits as *const crate::Map,
+            crate::TAG_TEXT,
+            text_handle(b"value"),
+        )
+    };
+    // SAFETY: `boxed` is the live box the export just built.
+    let value = unsafe { boxed.as_ref() }.expect("the nil value keeps its entry");
+    assert_eq!(
+        (value.tag, value.bits),
+        (crate::TAG_OPT, 0),
+        "the value is the nihil element"
+    );
+}
+
+#[test]
+fn a_nil_single_value_materializes_the_none_valor() {
+    // The runner's single-value materialization answers `nihil` for a NULL
+    // reply; the clif crossing is the null box, never a present wrapper
+    // around a none.
+    let handle = open("db:next");
+    assert!(handle > 0, "open returned {handle}");
+    {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot(&mut table, handle)
+            .expect("the handle names a slot")
+            .conversation
+            .served = Some(Ok(Reply::Nil));
+    }
+    let boxed = __faber_clif_v1_sermo_materialize_valor(crate::test_arena_ptr(), handle);
+    assert!(boxed.is_null(), "a nil single value is the none valor");
+    assert_eq!(
+        __faber_clif_v1_sermo_failed(crate::test_arena_ptr(), handle),
+        0,
+        "a served nil reply is not a fault"
+    );
+}
+
+#[test]
+fn a_db_null_column_and_the_row_end_cross_as_nihil() {
+    let (_temp, path) = temp_path("db-nil");
+    let database = |route: &str, args: Vec<Arg>| -> Reply {
+        match faber_leaf::db::serve(route, &args) {
+            Some(Ok(reply)) => reply,
+            other => panic!("{route} did not serve: {other:?}"),
+        }
+    };
+    // Setup runs on the leaf directly: the proof is about the reply
+    // crossing, and the three-argument write openers are the runner test's
+    // shape, not the clif opener surface.
+    let Reply::Int(handle) = database(
+        "db:open",
+        vec![Arg::Str(path.to_string_lossy().into_owned())],
+    ) else {
+        panic!("db:open replies a handle");
+    };
+    let execute = |sql: &str| {
+        database(
+            "db:execute",
+            vec![
+                Arg::Int(handle),
+                Arg::Str(sql.to_owned()),
+                Arg::List(Vec::new()),
+            ],
+        );
+    };
+    execute("CREATE TABLE item (a INTEGER, b TEXT)");
+    execute("INSERT INTO item VALUES (1, NULL)");
+    database(
+        "db:query",
+        vec![
+            Arg::Int(handle),
+            Arg::Str("SELECT a, b FROM item".to_owned()),
+            Arg::List(Vec::new()),
+        ],
+    );
+
+    // The row: the NULL `b` column keeps its cell and its `value` entry as
+    // the nihil element — the runner's `Value::Nil`, not a dropped entry
+    // that would shorten the row.
+    let row_call = open("db:next");
+    assert!(row_call > 0, "open returned {row_call}");
+    __faber_clif_v1_sermo_set_opener_i64(crate::test_arena_ptr(), row_call, handle);
+    let boxed = __faber_clif_v1_sermo_materialize_valor(crate::test_arena_ptr(), row_call);
+    // SAFETY: `boxed` is the live valor box the export just built.
+    let present = unsafe { boxed.as_ref() }.expect("a row reply is open data");
+    assert_eq!(present.tag, crate::TAG_MAP);
+    let row_map = present.bits as *const crate::Map;
+    // SAFETY: `row_map` is the live map the reply built.
+    unsafe {
+        assert_eq!(
+            crate::__faber_clif_v1_map_get(
+                crate::test_arena_ptr(),
+                row_map,
+                crate::TAG_TEXT,
+                text_handle(b"done")
+            ),
+            0,
+            "the first row is not done"
+        );
+        let row = crate::__faber_clif_v1_map_get(
+            crate::test_arena_ptr(),
+            row_map,
+            crate::TAG_TEXT,
+            text_handle(b"row"),
+        );
+        let cells = super::list_elements(row);
+        assert_eq!(cells.len(), 2, "the row keeps both columns");
+        let cell = (cells[1].1 as *const crate::Present)
+            .as_ref()
+            .expect("the cell crosses as a box");
+        assert_eq!(
+            cell.tag,
+            crate::TAG_MAP,
+            "the cell is the kind/value record"
+        );
+        let cell_map = cell.bits as *const crate::Map;
+        let kind = crate::__faber_clif_v1_map_get(
+            crate::test_arena_ptr(),
+            cell_map,
+            crate::TAG_TEXT,
+            text_handle(b"kind"),
+        );
+        // SAFETY: the kind is a live text handle the reply built.
+        assert_eq!(
+            super::super::text_bytes(kind as *const u8),
+            b"null".as_slice(),
+            "the NULL column reports the null kind"
+        );
+        let value = crate::__faber_clif_v1_map_get_opt(
+            crate::test_arena_ptr(),
+            cell_map,
+            crate::TAG_TEXT,
+            text_handle(b"value"),
+        );
+        let value = value
+            .as_ref()
+            .expect("the NULL column keeps its value entry");
+        assert_eq!(
+            (value.tag, value.bits),
+            (crate::TAG_OPT, 0),
+            "the NULL column is the nihil element"
+        );
+    }
+
+    // End of rows: `row` answers SQL NULL and keeps its entry — the entry
+    // the old no-element skip dropped.
+    let end_call = open("db:next");
+    assert!(end_call > 0, "open returned {end_call}");
+    __faber_clif_v1_sermo_set_opener_i64(crate::test_arena_ptr(), end_call, handle);
+    let boxed = __faber_clif_v1_sermo_materialize_valor(crate::test_arena_ptr(), end_call);
+    // SAFETY: `boxed` is the live valor box the export just built.
+    let present = unsafe { boxed.as_ref() }.expect("the row end is open data");
+    assert_eq!(present.tag, crate::TAG_MAP);
+    let end_map = present.bits as *const crate::Map;
+    // SAFETY: `end_map` is the live map the reply built.
+    unsafe {
+        assert_eq!(
+            crate::__faber_clif_v1_map_has(
+                crate::test_arena_ptr(),
+                end_map,
+                crate::TAG_TEXT,
+                text_handle(b"row")
+            ),
+            1,
+            "the row end keeps its entry"
+        );
+        assert_eq!(
+            crate::__faber_clif_v1_map_get(
+                crate::test_arena_ptr(),
+                end_map,
+                crate::TAG_TEXT,
+                text_handle(b"row")
+            ),
+            0,
+            "the row end is the nihil element"
+        );
+    }
+
+    // The handle opener is the one argument `db:close` reads, so the close
+    // crosses the conversation surface too.
+    let close = open("db:close");
+    assert!(close > 0, "open returned {close}");
+    __faber_clif_v1_sermo_set_opener_i64(crate::test_arena_ptr(), close, handle);
+    __faber_clif_v1_sermo_drain(crate::test_arena_ptr(), close);
+    assert_eq!(
+        __faber_clif_v1_sermo_failed(crate::test_arena_ptr(), close),
+        0
+    );
 }
 
 #[test]

@@ -714,14 +714,18 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
 
 /// The tagged element one reply crosses as inside open data.
 ///
-/// A `nihil` reply has no element (`None`): the runner's single-value
-/// materialization answers `nihil` when the stream carried no item.
+/// A `Unit` reply has no element (`None`): the runner's single-value
+/// materialization answers `nihil` when the stream carried no item, and its
+/// map materialization skips the entry. A `Nil` reply (SQL NULL) is a value,
+/// not an absence: it crosses as the none optional, `TAG_OPT` over a null
+/// payload, the shape every clif reader already answers as nihil.
 fn reply_element(arena: *const super::Arena, reply: &Reply) -> Option<(i32, i64)> {
     // The replies cross as tagged bit patterns; the pointer and float bits
     // reinterpreted as `i64` are the payload contract.
     #[allow(clippy::cast_possible_wrap)]
     match reply {
         Reply::Unit => None,
+        Reply::Nil => Some((super::TAG_OPT, 0)),
         Reply::Bool(value) => Some((super::TAG_BOOL, i64::from(*value))),
         Reply::Int(value) => Some((super::TAG_INT, *value)),
         Reply::Float(value) => Some((super::TAG_FLOAT, value.to_bits() as i64)),
@@ -736,11 +740,15 @@ fn reply_element(arena: *const super::Arena, reply: &Reply) -> Option<(i32, i64)
             let elements = items
                 .iter()
                 .filter_map(|item| {
-                    reply_element(arena, item).map(|(tag, bits)| {
-                        (
+                    Some(match reply_element(arena, item)? {
+                        // The nihil element already is the none box; boxing
+                        // it again would cross a present wrapper the
+                        // runner's `Value::Nil` item never carries.
+                        none @ (super::TAG_OPT, 0) => none,
+                        (tag, bits) => (
                             super::TAG_OPT,
                             arena.put(super::Present { tag, bits }) as i64,
-                        )
+                        ),
                     })
                 })
                 .collect::<Vec<(i32, i64)>>();
@@ -780,8 +788,9 @@ fn text_list(arena: *const super::Arena, texts: &[String]) -> *mut super::List {
 fn reply_map(arena: *const super::Arena, fields: &[(String, Reply)]) -> *mut super::Map {
     let map = super::__faber_clif_v1_map_new(arena, 0);
     for (key, value) in fields {
-        // A value with no element form (`nihil`) keeps no entry; no route in
-        // the leaf contract answers one.
+        // A `Unit` value has no element and keeps no entry, matching the
+        // runner's map materialization; a `Nil` value (SQL NULL) keeps its
+        // entry as the nihil element.
         let Some((tag, bits)) = reply_element(arena, value) else {
             continue;
         };
@@ -799,7 +808,8 @@ fn reply_map(arena: *const super::Arena, fields: &[(String, Reply)]) -> *mut sup
 /// The reply crosses as its tagged payload; a map reply (`solum:status`,
 /// `processus:captura`, the `processus:lege` carrier) is the runtime map
 /// boxed under the map tag, the shape the `valor ↦ tabula` unboxing reads. A
-/// leaf fault is recorded on the slot and answers the null (nihil) box.
+/// leaf fault is recorded on the slot and answers the null (nihil) box; a
+/// `Nil` reply (SQL NULL) crosses as the same none valor.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_materialize_valor(
     arena: *const super::Arena,
@@ -812,9 +822,14 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_valor(
         return std::ptr::null_mut();
     };
     match record(open, Conversation::reply) {
-        Ok(reply) => reply_element(arena, &reply).map_or(std::ptr::null_mut(), |(tag, bits)| {
-            arena.put(super::Present { tag, bits })
-        }),
+        Ok(reply) => match reply_element(arena, &reply) {
+            // The nihil element (SQL NULL) reads back as the none valor —
+            // the null box, the value the runner's single-value
+            // materialization answers. Boxing it would cross a present
+            // wrapper around a none.
+            Some((super::TAG_OPT, 0)) | None => std::ptr::null_mut(),
+            Some((tag, bits)) => arena.put(super::Present { tag, bits }),
+        },
         Err(_) => std::ptr::null_mut(),
     }
 }
