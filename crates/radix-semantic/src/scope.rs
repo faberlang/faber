@@ -4285,6 +4285,9 @@ impl Resolver {
             .map(|(ns, iface)| {
                 let unavailable = iface.unavailable;
                 let const_values = iface.const_values;
+                let const_members: FxHashSet<LexSymbol> = iface.const_members.into_iter().collect();
+                let canonical_exports: FxHashMap<LexSymbol, LexSymbol> =
+                    iface.canonical_exports.into_iter().collect();
                 let exports: FxHashMap<LexSymbol, ImportedFileExport> = iface
                     .exports
                     .into_iter()
@@ -4368,10 +4371,10 @@ impl Resolver {
                     ImportedFileInterface {
                         exports,
                         tensor_edge_policy_requirements: FxHashMap::default(),
-                        canonical_exports: FxHashMap::default(),
+                        canonical_exports,
                         strict_members: false,
                         identity: None,
-                        const_members: FxHashSet::default(),
+                        const_members,
                         const_values: const_values
                             .into_iter()
                             .map(|(member, value)| (member, interface_const_value_from_wire(value)))
@@ -4538,12 +4541,22 @@ impl Resolver {
                     .map(|(&member, value)| (member, interface_const_value_to_wire(value)))
                     .collect();
                 const_values.sort_by_key(|(member, _)| member.0);
+                let mut const_members: Vec<_> = imported.const_members.iter().copied().collect();
+                const_members.sort_by_key(|member| member.0);
+                let mut canonical_exports: Vec<_> = imported
+                    .canonical_exports
+                    .iter()
+                    .map(|(&canonical, &projected)| (canonical, projected))
+                    .collect();
+                canonical_exports.sort_by_key(|(canonical, _)| canonical.0);
                 (
                     ns,
                     FileInterfaceSnapshot {
                         exports,
                         unavailable,
                         const_values,
+                        const_members,
+                        canonical_exports,
                     },
                 )
             })

@@ -684,6 +684,8 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
                     exports: Vec::new(),
                     unavailable: Vec::new(),
                     const_values: Vec::new(),
+                    const_members: Vec::new(),
+                    canonical_exports: Vec::new(),
                 },
             ),
             (
@@ -692,6 +694,8 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
                     exports: Vec::new(),
                     unavailable: Vec::new(),
                     const_values: Vec::new(),
+                    const_members: Vec::new(),
+                    canonical_exports: Vec::new(),
                 },
             ),
         ];
@@ -749,6 +753,8 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
                 )],
                 unavailable: Vec::new(),
                 const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
             },
         )],
         ..Resolver::new().to_snapshot()
@@ -819,6 +825,8 @@ fn resolver_snapshot_round_trips_nondum_gates_for_functions_and_methods() {
                 ],
                 unavailable: vec![(function, gate())],
                 const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
             },
         )],
         ..Resolver::new().to_snapshot()
@@ -907,6 +915,8 @@ fn resolver_snapshot_round_trips_const_values() {
                     .collect(),
                 unavailable: Vec::new(),
                 const_values: values.clone(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
             },
         )],
         ..Resolver::new().to_snapshot()
@@ -927,6 +937,83 @@ fn resolver_snapshot_round_trips_const_values() {
     assert_eq!(
         resolver.to_snapshot().file_interfaces[0].1.const_values,
         values
+    );
+}
+
+/// A restored interface must keep two facts the FHIR wire snapshot started
+/// carrying in schema v63: which exports are constants (a const export rides
+/// a `Type` payload, so the set is the only const/type discriminator), and
+/// the canonical-to-projected export key map a locale-projected library
+/// interface resolves canonical member names through. Both are what the Go
+/// selective-import seam reads (`namespace_file_const`, canonical function
+/// lookup); losing either misclassifies or drops the binding.
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
+    use radix_hir_fhir::artifact::{FileExportSnapshot, FileInterfaceSnapshot, ResolverSnapshot};
+    use radix_types::{FuncSig, TypeId};
+
+    let namespace = LexSymbol(0);
+    let base = LexSymbol(1); // canonical const member, exported under its own name
+    let write_partial = LexSymbol(2); // canonical function member
+    let scribe = LexSymbol(3); // projected (surface) spelling of `write_partial`
+    let sig = FuncSig {
+        type_params: Vec::new(),
+        params: Vec::new(),
+        ret: TypeId(8),
+        err: None,
+        is_async: false,
+        is_generator: false,
+    };
+    let snapshot = ResolverSnapshot {
+        file_interfaces: vec![(
+            namespace,
+            FileInterfaceSnapshot {
+                exports: vec![
+                    (
+                        base,
+                        FileExportSnapshot::Type {
+                            ty: TypeId(8),
+                            def_id: None,
+                        },
+                    ),
+                    (scribe, FileExportSnapshot::Function(sig)),
+                ],
+                unavailable: Vec::new(),
+                const_values: Vec::new(),
+                const_members: vec![base],
+                canonical_exports: vec![(write_partial, scribe)],
+            },
+        )],
+        ..Resolver::new().to_snapshot()
+    };
+    let resolver = Resolver::from_snapshot(snapshot);
+
+    // The const member resolves as a const, not as a bare type export.
+    assert_eq!(
+        resolver.namespace_file_const(namespace, base),
+        Some(TypeId(8))
+    );
+    assert_eq!(resolver.namespace_file_const(namespace, scribe), None);
+    // The canonical function name resolves through its projected export key.
+    assert!(
+        resolver
+            .namespace_file_function(namespace, write_partial)
+            .is_some(),
+        "canonical member must resolve through the projected export key"
+    );
+    assert!(
+        resolver
+            .namespace_file_function(namespace, scribe)
+            .is_some()
+    );
+
+    // And the facts re-serialize: a second-generation artifact carries them too.
+    let again = resolver.to_snapshot();
+    assert_eq!(again.file_interfaces[0].1.const_members, vec![base]);
+    assert_eq!(
+        again.file_interfaces[0].1.canonical_exports,
+        vec![(write_partial, scribe)]
     );
 }
 
@@ -973,6 +1060,8 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
                 )],
                 unavailable: Vec::new(),
                 const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
             },
         )],
         ..Resolver::new().to_snapshot()
