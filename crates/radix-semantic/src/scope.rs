@@ -31,12 +31,11 @@
 
 use super::types::{FuncSig, Type, TypeId, TypeTable};
 use crate::file_interface::{
-    FileExportKind, FileInterface, FileInterfaceError, InterfaceBodyChannel,
-    InterfaceCanonicalBody, InterfaceConstValue, InterfaceDeviceContract, InterfaceDeviceRole,
-    InterfaceDeviceVisibility, InterfaceEligibilityContract, InterfaceEligibilityProof,
-    InterfaceGenericParam, InterfaceLibraryIdentity, InterfaceMemberKind, InterfaceMethodExport,
-    InterfaceNominalExport, InterfaceNominalKind, InterfaceStructExport, InterfaceUnavailable,
-    import_interface_callable_with_resolver, import_interface_type_with_resolver,
+    FileExportKind, FileInterface, FileInterfaceError, InterfaceBuiltinNominal,
+    InterfaceConstValue, InterfaceDeviceContract, InterfaceGenericParam, InterfaceLibraryIdentity,
+    InterfaceMemberKind, InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind,
+    InterfaceStructExport, InterfaceUnavailable, import_interface_callable_with_resolver,
+    import_interface_type_with_resolver,
 };
 use crate::locale::LocalePack;
 use crate::passes::visibility_annotation::VisibilityTier;
@@ -131,106 +130,6 @@ fn interface_member_kind_name(kind: InterfaceMemberKind) -> &'static str {
         InterfaceMemberKind::Method => "method",
         InterfaceMemberKind::Field => "field",
         InterfaceMemberKind::Variant => "variant",
-    }
-}
-
-#[cfg(feature = "hir-fhir")]
-fn interface_eligibility_to_wire(
-    contract: &InterfaceEligibilityContract,
-) -> radix_hir_fhir::EligibilityContractWire {
-    radix_hir_fhir::EligibilityContractWire {
-        proof: match contract.proof {
-            InterfaceEligibilityProof::ScalarF32V1 => {
-                radix_hir_fhir::EligibilityProofWire::ScalarF32V1
-            }
-        },
-        body: match &contract.body {
-            InterfaceBodyChannel::Source => radix_hir_fhir::DeviceBodyChannelWire::Source,
-            InterfaceBodyChannel::Missing => radix_hir_fhir::DeviceBodyChannelWire::Missing,
-            InterfaceBodyChannel::Canonical(body) => {
-                radix_hir_fhir::DeviceBodyChannelWire::Canonical {
-                    template: body.template.clone(),
-                    device_mode: body.device_mode,
-                }
-            }
-        },
-    }
-}
-
-#[cfg(feature = "hir-fhir")]
-fn interface_eligibility_from_wire(
-    contract: radix_hir_fhir::EligibilityContractWire,
-) -> InterfaceEligibilityContract {
-    InterfaceEligibilityContract {
-        proof: match contract.proof {
-            radix_hir_fhir::EligibilityProofWire::ScalarF32V1 => {
-                InterfaceEligibilityProof::ScalarF32V1
-            }
-        },
-        body: match contract.body {
-            radix_hir_fhir::DeviceBodyChannelWire::Source => InterfaceBodyChannel::Source,
-            radix_hir_fhir::DeviceBodyChannelWire::Missing => InterfaceBodyChannel::Missing,
-            radix_hir_fhir::DeviceBodyChannelWire::Canonical {
-                template,
-                device_mode,
-            } => {
-                InterfaceBodyChannel::Canonical(InterfaceCanonicalBody::new(template, device_mode))
-            }
-        },
-    }
-}
-
-#[cfg(feature = "hir-fhir")]
-fn interface_device_to_wire(
-    contract: &InterfaceDeviceContract,
-) -> radix_hir_fhir::DeviceContractWire {
-    use radix_hir_fhir::{
-        DeviceBodyChannelWire, DeviceContractWire, DeviceRoleWire, DeviceVisibilityWire,
-    };
-    DeviceContractWire {
-        role: match contract.role {
-            InterfaceDeviceRole::Kernel => DeviceRoleWire::Kernel,
-            InterfaceDeviceRole::Fragment => DeviceRoleWire::Fragment,
-        },
-        visibility: match contract.visibility {
-            InterfaceDeviceVisibility::Public => DeviceVisibilityWire::Public,
-            InterfaceDeviceVisibility::Private => DeviceVisibilityWire::Private,
-        },
-        body: match &contract.body {
-            InterfaceBodyChannel::Source => DeviceBodyChannelWire::Source,
-            InterfaceBodyChannel::Missing => DeviceBodyChannelWire::Missing,
-            InterfaceBodyChannel::Canonical(body) => DeviceBodyChannelWire::Canonical {
-                template: body.template.clone(),
-                device_mode: body.device_mode,
-            },
-        },
-    }
-}
-
-#[cfg(feature = "hir-fhir")]
-fn interface_device_from_wire(
-    contract: radix_hir_fhir::DeviceContractWire,
-) -> InterfaceDeviceContract {
-    use radix_hir_fhir::{DeviceBodyChannelWire, DeviceRoleWire, DeviceVisibilityWire};
-    InterfaceDeviceContract {
-        role: match contract.role {
-            DeviceRoleWire::Kernel => InterfaceDeviceRole::Kernel,
-            DeviceRoleWire::Fragment => InterfaceDeviceRole::Fragment,
-        },
-        visibility: match contract.visibility {
-            DeviceVisibilityWire::Public => InterfaceDeviceVisibility::Public,
-            DeviceVisibilityWire::Private => InterfaceDeviceVisibility::Private,
-        },
-        body: match contract.body {
-            DeviceBodyChannelWire::Source => InterfaceBodyChannel::Source,
-            DeviceBodyChannelWire::Missing => InterfaceBodyChannel::Missing,
-            DeviceBodyChannelWire::Canonical {
-                template,
-                device_mode,
-            } => {
-                InterfaceBodyChannel::Canonical(InterfaceCanonicalBody::new(template, device_mode))
-            }
-        },
     }
 }
 
@@ -450,9 +349,9 @@ pub struct ImportedFileInterface {
     /// consumer-visible member spelling).
     unavailable: FxHashMap<LexSymbol, Vec<InterfaceUnavailable>>,
     /// Device (`@ nucleum`) contracts of exported functions, keyed like
-    /// `exports`. Persisted by resolver snapshots with compiled-body policy.
+    /// `exports`. Semantic-only: the FHIR wire does not carry it, and a
+    /// resolver rebuilt from a snapshot has none.
     device_contracts: FxHashMap<LexSymbol, InterfaceDeviceContract>,
-    eligibility_contracts: FxHashMap<LexSymbol, InterfaceEligibilityContract>,
 }
 
 /// Remapped contract for a single imported file export.
@@ -1231,6 +1130,12 @@ impl Resolver {
         types: &mut TypeTable,
         locale_pack: Option<&LocalePack>,
     ) -> Result<Vec<FileInterfaceSkippedExport>, FileInterfaceError> {
+        // Imported interface snapshots can contain builtin frame nominals, but
+        // interface availability is not a source-level use. The analysis setup
+        // registers frame identities when the program uses frame syntax or
+        // imports `norma:db`; registering here would leak the unqualified
+        // status variants (notably `item`) into every consumer's scope and
+        // collide with ordinary user/import bindings.
         let mut imported_interfaces = FxHashMap::default();
         let mut skipped = Vec::new();
 
@@ -1351,7 +1256,6 @@ impl Resolver {
                     const_values: FxHashMap::default(),
                     unavailable: FxHashMap::default(),
                     device_contracts: FxHashMap::default(),
-                    eligibility_contracts: FxHashMap::default(),
                 },
             );
         }
@@ -1584,11 +1488,6 @@ impl Resolver {
                             imported.exports.insert(member, exported.clone());
                             if let Some(gates) = gates {
                                 imported.unavailable.insert(member, gates.clone());
-                            }
-                            if let Some(contract) = &callable.eligibility {
-                                imported
-                                    .eligibility_contracts
-                                    .insert(member, contract.clone());
                             }
                             if let Some(contract) = &callable.device {
                                 imported.device_contracts.insert(member, contract.clone());
@@ -2395,45 +2294,6 @@ impl Resolver {
         let interface = self.file_interfaces.get(&namespace)?;
         let key = Self::file_interface_export_key_for_canonical(interface, canonical)?;
         interface.device_contracts.get(&key)
-    }
-
-    /// Closed ordinary-callable proof for a canonical imported member.
-    #[must_use]
-    pub fn namespace_file_eligibility_contract_canonical(
-        &self,
-        namespace: LexSymbol,
-        canonical: LexSymbol,
-    ) -> Option<&InterfaceEligibilityContract> {
-        if self
-            .namespace_member_rejection_issue(namespace, canonical)
-            .is_some()
-        {
-            return None;
-        }
-        let interface = self.file_interfaces.get(&namespace)?;
-        let key = Self::file_interface_export_key_for_canonical(interface, canonical)?;
-        interface.eligibility_contracts.get(&key)
-    }
-
-    /// Imported compiled bodies whose producer mode differs from the consumer.
-    /// Source bodies are portable and impose no compilation-profile restriction.
-    #[must_use]
-    pub fn incompatible_device_body_modes(
-        &self,
-        expected: radix_types::DeviceMode,
-    ) -> Vec<(LexSymbol, LexSymbol, radix_types::DeviceMode)> {
-        let mut mismatches = Vec::new();
-        for (&namespace, interface) in &self.file_interfaces {
-            for (&member, contract) in &interface.device_contracts {
-                if let InterfaceBodyChannel::Canonical(body) = &contract.body
-                    && body.device_mode != expected
-                {
-                    mismatches.push((namespace, member, body.device_mode));
-                }
-            }
-        }
-        mismatches.sort_by_key(|(namespace, member, _)| (namespace.0, member.0));
-        mismatches
     }
 
     /// `@ nondum` gates of the imported function a post-HIR canonical member
@@ -3705,6 +3565,49 @@ impl Resolver {
         self.builtin_tuus_def_id
     }
 
+    /// Map a portable builtin frame nominal to this resolver's definition id.
+    ///
+    /// Returns `None` when the frame types are not registered in this
+    /// compilation, so a consumer that never uses frame syntax (and never
+    /// imports `norma:db`) skips the export instead of binding it to an
+    /// unrelated definition.
+    #[must_use]
+    pub fn builtin_nominal_def_id(&self, builtin: InterfaceBuiltinNominal) -> Option<DefId> {
+        match builtin {
+            InterfaceBuiltinNominal::Sermo => self.builtin_sermo_def_id(),
+            InterfaceBuiltinNominal::Scrinium => self.builtin_scrinium_def_id(),
+            InterfaceBuiltinNominal::Meus => self.builtin_meus_def_id(),
+            InterfaceBuiltinNominal::Tuus => self.builtin_tuus_def_id(),
+            InterfaceBuiltinNominal::Status => self.builtin_status_def_id(),
+        }
+    }
+
+    /// Recognize a compiler-owned frame nominal by definition id when
+    /// snapshotting an interface, so builtin frame declarations travel as
+    /// portable builtin identities instead of carrying a provider module
+    /// identity they do not have.
+    #[must_use]
+    pub fn builtin_nominal_for_def_id(
+        &self,
+        kind: InterfaceNominalKind,
+        def_id: DefId,
+    ) -> Option<InterfaceBuiltinNominal> {
+        let builtin = if Some(def_id) == self.builtin_sermo_def_id() {
+            InterfaceBuiltinNominal::Sermo
+        } else if Some(def_id) == self.builtin_scrinium_def_id() {
+            InterfaceBuiltinNominal::Scrinium
+        } else if Some(def_id) == self.builtin_meus_def_id() {
+            InterfaceBuiltinNominal::Meus
+        } else if Some(def_id) == self.builtin_tuus_def_id() {
+            InterfaceBuiltinNominal::Tuus
+        } else if Some(def_id) == self.builtin_status_def_id() {
+            InterfaceBuiltinNominal::Status
+        } else {
+            return None;
+        };
+        (builtin.kind() == kind).then_some(builtin)
+    }
+
     /// Builtin `trapped<R, T>` genus definition id (f9d8a611).
     #[must_use]
     pub fn builtin_trapped_def_id(&self) -> Option<DefId> {
@@ -4380,8 +4283,6 @@ impl Resolver {
             .file_interfaces
             .into_iter()
             .map(|(ns, iface)| {
-                let device_contracts = iface.device_contracts;
-                let eligibility_contracts = iface.eligibility_contracts;
                 let unavailable = iface.unavailable;
                 let const_values = iface.const_values;
                 let exports: FxHashMap<LexSymbol, ImportedFileExport> = iface
@@ -4487,18 +4388,7 @@ impl Resolver {
                                 )
                             })
                             .collect(),
-                        eligibility_contracts: eligibility_contracts
-                            .into_iter()
-                            .map(|(member, contract)| {
-                                (member, interface_eligibility_from_wire(contract))
-                            })
-                            .collect(),
-                        device_contracts: device_contracts
-                            .into_iter()
-                            .map(|(member, contract)| {
-                                (member, interface_device_from_wire(contract))
-                            })
-                            .collect(),
+                        device_contracts: FxHashMap::default(),
                     },
                 )
             })
@@ -4648,23 +4538,9 @@ impl Resolver {
                     .map(|(&member, value)| (member, interface_const_value_to_wire(value)))
                     .collect();
                 const_values.sort_by_key(|(member, _)| member.0);
-                let mut eligibility_contracts: Vec<_> = imported
-                    .eligibility_contracts
-                    .iter()
-                    .map(|(&member, contract)| (member, interface_eligibility_to_wire(contract)))
-                    .collect();
-                eligibility_contracts.sort_by_key(|(member, _)| member.0);
-                let mut device_contracts: Vec<_> = imported
-                    .device_contracts
-                    .iter()
-                    .map(|(&member, contract)| (member, interface_device_to_wire(contract)))
-                    .collect();
-                device_contracts.sort_by_key(|(member, _)| member.0);
                 (
                     ns,
                     FileInterfaceSnapshot {
-                        eligibility_contracts,
-                        device_contracts,
                         exports,
                         unavailable,
                         const_values,

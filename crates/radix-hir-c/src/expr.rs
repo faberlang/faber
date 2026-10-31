@@ -1133,7 +1133,8 @@ impl Emitter<'_> {
             HirBinOp::Add => "faber_dec_add",
             HirBinOp::Sub => "faber_dec_sub",
             HirBinOp::Mul => "faber_dec_mul",
-            HirBinOp::Div => "faber_dec_div",
+            // `÷` over decimals is `/` (d11-6 ruling 15).
+            HirBinOp::Div | HirBinOp::TrueDiv => "faber_dec_div",
             HirBinOp::Mod => "faber_dec_rem",
             HirBinOp::Lt
             | HirBinOp::Gt

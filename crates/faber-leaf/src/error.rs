@@ -80,6 +80,7 @@ pub struct LeafError {
     route: &'static str,
     path: String,
     text: String,
+    database: Option<Box<crate::db::DbFault>>,
 }
 
 /// Fs-leaf name kept so existing fs tests and docs stay stable.
@@ -88,6 +89,23 @@ pub type FsError = LeafError;
 pub type FsErrorKind = LeafErrorKind;
 
 impl LeafError {
+    /// Preserve database-specific identities and structured SQLite facts.
+    #[must_use]
+    pub fn database(fault: crate::db::DbFault) -> Self {
+        Self {
+            kind: LeafErrorKind::Io,
+            route: "db",
+            path: String::new(),
+            text: fault.to_string(),
+            database: Some(Box::new(fault)),
+        }
+    }
+
+    #[must_use]
+    pub fn database_fault(&self) -> Option<&crate::db::DbFault> {
+        self.database.as_deref()
+    }
+
     #[must_use]
     pub fn kind(&self) -> LeafErrorKind {
         self.kind
@@ -103,7 +121,8 @@ impl LeafError {
         &self.path
     }
 
-    /// The two facts a failure carries into Faber: kind word and path.
+    /// The two facts an ordinary I/O failure carries: kind word and path.
+    /// Database bridges use `database_fault` to preserve their richer facts.
     ///
     /// Platform text never crosses; it stays in `text` for the local frame.
     #[must_use]
@@ -114,6 +133,7 @@ impl LeafError {
     #[must_use]
     pub fn invalid_argument(route: &'static str, message: impl Into<String>) -> Self {
         Self {
+            database: None,
             kind: LeafErrorKind::InvalidArgument,
             route,
             path: String::new(),
@@ -124,6 +144,7 @@ impl LeafError {
     #[must_use]
     pub fn closed(route: &'static str, message: impl Into<String>) -> Self {
         Self {
+            database: None,
             kind: LeafErrorKind::Closed,
             route,
             path: String::new(),
@@ -134,6 +155,7 @@ impl LeafError {
     #[must_use]
     pub fn unavailable(route: &'static str, message: impl Into<String>) -> Self {
         Self {
+            database: None,
             kind: LeafErrorKind::Unavailable,
             route,
             path: String::new(),
@@ -144,6 +166,7 @@ impl LeafError {
     #[must_use]
     pub fn cancelled(route: &'static str) -> Self {
         Self {
+            database: None,
             kind: LeafErrorKind::Cancelled,
             route,
             path: String::new(),
@@ -154,6 +177,7 @@ impl LeafError {
     #[must_use]
     pub fn is_a_directory(route: &'static str, path: impl Into<String>) -> Self {
         Self {
+            database: None,
             kind: LeafErrorKind::IsADirectory,
             route,
             path: path.into(),
@@ -164,6 +188,7 @@ impl LeafError {
     #[must_use]
     pub fn not_a_directory(route: &'static str, path: impl Into<String>) -> Self {
         Self {
+            database: None,
             kind: LeafErrorKind::NotADirectory,
             route,
             path: path.into(),
@@ -190,6 +215,7 @@ impl LeafError {
             _ => LeafErrorKind::Io,
         };
         Self {
+            database: None,
             kind,
             route,
             path,

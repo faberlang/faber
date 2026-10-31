@@ -4434,3 +4434,7 @@ help = "dạng này cần suy luận vùng cho các quyết định mượn củ
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "bản thử nghiệm EVM từ chối {shape} ({reason})"
 help = "Chỉ dùng tập con vô hướng evm_entry đã giới hạn; đích thử nghiệm này không có bề mặt gói hay thực thi."
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "chưa cài đặt lease tài nguyên native cho đích này"
+help = "chạy phạm vi tài nguyên bằng runner hoặc Rust đã sinh"

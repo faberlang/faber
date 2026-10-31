@@ -945,6 +945,9 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         let expected_args = match op {
+            MirSermoOp::ReleaseStorage => 1,
+            MirSermoOp::ResourceId => 2,
+            MirSermoOp::ResourceIdFailed | MirSermoOp::ResourceIdError => 1,
             MirSermoOp::Send => 2,
             MirSermoOp::ViewMeus
             | MirSermoOp::ViewTuus
@@ -963,6 +966,43 @@ impl Validator<'_, '_> {
             .first()
             .and_then(|receiver| self.validate_operand(scope, receiver, span));
         match op {
+            MirSermoOp::ReleaseStorage => {
+                if !matches!(call.args.first(), Some(MirOperand::Temp(_)))
+                    && !matches!(call.args.first(), Some(MirOperand::Place(place)) if place.projections.is_empty())
+                {
+                    self.error(span, "sermo storage release requires an unprojected slot");
+                }
+                self.require_exact(
+                    call.return_ty,
+                    self.primitive(Primitive::Vacuum),
+                    span,
+                    "sermo storage release result is not vacuum",
+                );
+            }
+            MirSermoOp::ResourceId => {
+                self.require_exact(
+                    call.return_ty,
+                    self.primitive(Primitive::Numerus),
+                    span,
+                    "sermo resource id result is not numerus",
+                );
+            }
+            MirSermoOp::ResourceIdFailed => {
+                self.require_exact(
+                    call.return_ty,
+                    self.primitive(Primitive::Bivalens),
+                    span,
+                    "sermo resource id failed result is not bivalens",
+                );
+            }
+            MirSermoOp::ResourceIdError => {
+                self.require_exact(
+                    call.return_ty,
+                    self.primitive(Primitive::Textus),
+                    span,
+                    "sermo resource id error result is not textus",
+                );
+            }
             MirSermoOp::ViewMeus | MirSermoOp::ViewTuus => {
                 if !call.args.is_empty()
                     && !matches!(self.type_kind(call.return_ty), Type::Applied(_, _))

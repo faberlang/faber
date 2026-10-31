@@ -12,9 +12,6 @@ mod cursor;
 mod decimal;
 pub mod dense;
 mod device_block;
-mod eligibility;
-#[cfg(test)]
-mod eligibility_test;
 mod exact_int;
 mod filum_grid;
 #[cfg(test)]
@@ -447,7 +444,6 @@ struct PlaceAlias {
 }
 
 struct Frame {
-    eligibility: eligibility::EligibilityPermission,
     function: MirFunctionId,
     /// Slot-indexed by `MirLocalId` (dense per function; `None` = never
     /// written). A hash map here measured -5.4% cycles to remove on A2.
@@ -485,6 +481,29 @@ struct Frame {
     blocks: Vec<OpenBlock>,
 }
 
+impl Frame {
+    /// Drop storage-bearing values in the same order MIR lexical cleanup uses:
+    /// temps first, then locals, each in reverse declaration order. Database
+    /// prepared writers must release before their owning transactions, or a
+    /// transaction rollback can report `Busy` and leave the resource open.
+    fn release_storage_reverse(&mut self) {
+        // `MirOperand::Value` caches are implicit copies, not roots. Drop
+        // them before the storage slots so they cannot prolong a lease after
+        // its lexical owner is released.
+        self.values.clear();
+        for slot in self.temps.iter_mut().rev() {
+            if let Some(value) = slot.take() {
+                value.release_storage();
+            }
+        }
+        for slot in self.locals.iter_mut().rev() {
+            if let Some(value) = slot.take() {
+                value.release_storage();
+            }
+        }
+    }
+}
+
 /// One open handled block (U9-5): the delivery target of a queued kernel error.
 struct OpenBlock {
     /// Unique per dynamic entry, increasing; the owner tag of its launches.
@@ -492,7 +511,6 @@ struct OpenBlock {
     omnia: bool,
     handler: MirBlockId,
     error_place: MirPlace,
-    eligibility_depth: usize,
 }
 
 enum CallOutcome {
@@ -813,7 +831,6 @@ pub(crate) struct Runner<'a, H: Host + ?Sized> {
     /// How many traced kernel bodies are executing: a kernel called from a
     /// kernel is part of the outer call and is not a record of its own.
     kernel_trace_depth: usize,
-    inferred_trace_candidates: FxHashSet<MirFunctionId>,
     /// Next open-block id (see [`OpenBlock::id`]).
     next_block_id: u64,
     /// A delivered kernel error whose owner block is open in a caller frame;
@@ -897,7 +914,6 @@ impl<'a, H: Host + ?Sized> Runner<'a, H> {
             kernel_dispatcher: None,
             kernel_trace: None,
             kernel_trace_depth: 0,
-            inferred_trace_candidates: FxHashSet::default(),
             next_block_id: 1,
             carried_fault: None,
             next_conversation_id: 0,
@@ -1575,7 +1591,6 @@ pub fn run_function_with_kernel_dispatcher<H: Host + ?Sized>(
         RunnerKernelPolicy::Dispatch,
         Some(Rc::clone(dispatcher)),
         false,
-        &[],
     )?
     .result
 }
@@ -1604,7 +1619,6 @@ pub fn run_function_with_kernel_dispatcher_and_stats<H: Host + ?Sized>(
         RunnerKernelPolicy::Dispatch,
         Some(Rc::clone(dispatcher)),
         false,
-        &[],
     )
 }
 
@@ -1636,7 +1650,6 @@ pub fn run_function_with_limits_and_kernel_dispatcher<H: Host + ?Sized>(
         RunnerKernelPolicy::Dispatch,
         Some(Rc::clone(dispatcher)),
         false,
-        &[],
     )
 }
 
@@ -1659,7 +1672,6 @@ fn run_function_with_explicit_limits_and_stats<H: Host + ?Sized>(
         kernel_policy,
         None,
         false,
-        &[],
     )
 }
 
@@ -1683,7 +1695,6 @@ pub fn run_function_with_kernel_trace<H: Host + ?Sized>(
     host: &mut H,
     kernel_policy: RunnerKernelPolicy,
     dispatcher: Option<&kernel_dispatch::ResidencyHook>,
-    inferred_candidates: &[MirFunctionId],
 ) -> Result<RunnerRunOutcome, Vec<RunnerError>> {
     run_function_dispatching(
         validated,
@@ -1695,7 +1706,6 @@ pub fn run_function_with_kernel_trace<H: Host + ?Sized>(
         kernel_policy,
         dispatcher.map(Rc::clone),
         true,
-        inferred_candidates,
     )
 }
 
@@ -1710,7 +1720,6 @@ fn run_function_dispatching<H: Host + ?Sized>(
     kernel_policy: RunnerKernelPolicy,
     dispatcher: Option<kernel_dispatch::ResidencyHook>,
     trace_kernels: bool,
-    inferred_candidates: &[MirFunctionId],
 ) -> Result<RunnerRunOutcome, Vec<RunnerError>> {
     let context = validated.validation();
     let program = validated.program();
@@ -1738,9 +1747,6 @@ fn run_function_dispatching<H: Host + ?Sized>(
     runner.kernel_dispatcher = dispatcher;
     if trace_kernels {
         runner.kernel_trace = Some(Vec::new());
-        runner
-            .inferred_trace_candidates
-            .extend(inferred_candidates.iter().copied());
     }
     if collect_stats {
         runner.stats = Some(stats::StatsCollector::new(program, context, interner));
@@ -1996,13 +2002,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             }
             temps.resize(slots.temps.len(), None);
         }
-        let independent = self
-            .program
-            .indexed_function(&self.prepared.function_index, function_id)
-            .is_some_and(|function| function.is_async || function.is_generator);
-        let inherited = !independent && self.eligibility_active();
         Frame {
-            eligibility: eligibility::EligibilityPermission::new(inherited),
             function: function_id,
             locals,
             aliases: FxHashMap::default(),
@@ -2019,6 +2019,25 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     }
 
     fn pop_frame(&mut self) -> Option<Frame> {
+        let mut frame = self.frames.pop();
+        if let Some(frame) = frame.as_mut() {
+            frame.release_storage_reverse();
+        }
+        if let Some(frame) = frame.as_ref()
+            && let Some(stats) = self.stats.as_mut()
+        {
+            stats.leave_function(frame.function);
+        }
+        frame
+    }
+
+    /// Pop a frame that is being parked, not finished: a generator suspended
+    /// at its `cede` keeps its whole state (locals, temps, caches) for its
+    /// next resumption. The teardown release must not run here — it takes
+    /// every slot, and the resumed generator would read uninitialized locals.
+    /// Abandoned cursors still release: the parked frame
+    /// drops with the cursor's last reference and its slots drop with it.
+    fn park_frame(&mut self) -> Option<Frame> {
         let frame = self.frames.pop();
         if let Some(frame) = frame.as_ref()
             && let Some(stats) = self.stats.as_mut()
@@ -2079,13 +2098,16 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         Ok(())
     }
 
-    /// Explicit compute calls dispatch under `Dispatch`; ordinary synchronous
-    /// calls additionally require active eligibility permission and a guarded
-    /// claim from the dispatcher over their already evaluated arguments.
+    /// Whether a call to `function_id` goes to the kernel dispatcher: the run
+    /// is under [`RunnerKernelPolicy::Dispatch`] and either the callee carries
+    /// the compute shader stage or the run's dispatcher claims it.
+    ///
+    /// A dispatcher may carry a device kernel for a plain function (no shader
+    /// stage): the device image built it, so the dispatcher owns the fact and
+    /// the stage alone never decides.
     fn dispatches_kernel(
         &self,
         function_id: MirFunctionId,
-        args: &[Value],
         span: Span,
     ) -> Result<bool, RunnerError> {
         if self.kernel_policy != RunnerKernelPolicy::Dispatch {
@@ -2094,9 +2116,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let function = self.function_by_id(function_id, span)?;
         if function.shader_stage == Some(MirKernelShaderStage::Compute) {
             return Ok(true);
-        }
-        if function.is_async || function.is_generator || !self.eligibility_active() {
-            return Ok(false);
         }
         let Some(dispatcher) = self.kernel_dispatcher.as_ref() else {
             return Ok(false);
@@ -2108,7 +2127,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 "kernel dispatcher is busy during the dispatch claim probe",
             )
         })?;
-        Ok(dispatcher.claims_dispatch_for_call(function_id, args))
+        Ok(dispatcher.claims_dispatch(function_id))
     }
 
     /// Delivery point (the `ad` boundary): complete device work and surface
@@ -2301,17 +2320,38 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     };
                     self.return_error = None;
                     self.return_value = Some(value);
+                    // Capture mut-parameter writeback values before the frame
+                    // teardown clears its storage in reverse lexical order.
+                    let pending_writebacks = self
+                        .frames
+                        .last_mut()
+                        .map(|frame| std::mem::take(&mut frame.mut_writebacks))
+                        .unwrap_or_default();
+                    let mut writebacks = Vec::with_capacity(pending_writebacks.len());
+                    let mut writeback_error = None;
+                    for (caller, place, local) in pending_writebacks {
+                        let Some(value) = self
+                            .frames
+                            .last()
+                            .and_then(|frame| frame.locals.get(local.0 as usize))
+                            .cloned()
+                            .flatten()
+                        else {
+                            writeback_error = Some(RunnerError::internal(
+                                terminator.span,
+                                "mut write-back parameter cell is uninitialized",
+                            ));
+                            break;
+                        };
+                        writebacks.push((caller, place, value));
+                    }
+                    if let Some(error) = writeback_error {
+                        self.fail(error);
+                        continue;
+                    }
                     let returned = self.pop_frame();
-                    if let Some(mut frame) = returned {
-                        for (caller, place, local) in std::mem::take(&mut frame.mut_writebacks) {
-                            let Some(value) = frame.locals.get(local.0 as usize).cloned().flatten()
-                            else {
-                                self.fail(RunnerError::internal(
-                                    terminator.span,
-                                    "mut write-back parameter cell is uninitialized",
-                                ));
-                                break;
-                            };
+                    if let Some(frame) = returned {
+                        for (caller, place, value) in writebacks {
                             if let Err(error) =
                                 self.write_place_at(caller, &place, value, terminator.span)
                             {
@@ -2504,8 +2544,27 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 Ok(StatementOutcome::Continue)
             }
             MirStatementKind::RuntimeCall { destination, call } => {
-                if let radix_mir::MirIntrinsic::EligibilityScope(op) = &call.intrinsic {
-                    return self.execute_eligibility_scope(*op, statement.span);
+                if matches!(
+                    call.intrinsic,
+                    radix_mir::MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage)
+                ) {
+                    let base = match call.args.first() {
+                        Some(MirOperand::Place(place)) if place.projections.is_empty() => {
+                            place.base.clone()
+                        }
+                        Some(MirOperand::Temp(temp)) => MirPlaceBase::Temp(*temp),
+                        _ => {
+                            return Err(RunnerError::internal(
+                                statement.span,
+                                "release storage requires an unprojected local or temporary",
+                            ));
+                        }
+                    };
+                    self.release_storage_slot(base, statement.span)?;
+                    if let Some(destination) = destination {
+                        self.write_place(destination, Value::Unit, statement.span)?;
+                    }
+                    return Ok(StatementOutcome::Continue);
                 }
                 if let radix_mir::MirIntrinsic::DeviceBlock(op) = &call.intrinsic {
                     return self.execute_device_block(*op, call, statement.span);
@@ -2565,6 +2624,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         {
                             self.propagate_runtime_failure(error).map(|_| None)
                         }
+                        Err(error) if error.is_conversion_failure() => {
+                            self.propagate_runtime_failure(error).map(|_| None)
+                        }
                         Err(error) => Err(error),
                     },
                 };
@@ -2614,6 +2676,58 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    fn release_storage_slot(&mut self, base: MirPlaceBase, span: Span) -> Result<(), RunnerError> {
+        let (value, cache_keys) = {
+            let frame = self
+                .frames
+                .last_mut()
+                .ok_or_else(|| RunnerError::internal(span, "release storage without a frame"))?;
+            let value = match &base {
+                MirPlaceBase::Local(local) => frame.locals.get_mut(local.0 as usize),
+                MirPlaceBase::Temp(temp) => frame.temps.get_mut(temp.0 as usize),
+            }
+            .and_then(Option::take);
+            let cache_keys = value.as_ref().map_or_else(Vec::new, |value| {
+                frame
+                    .values
+                    .iter()
+                    .filter_map(|(id, candidate)| value.shares_storage(candidate).then_some(*id))
+                    .collect::<Vec<_>>()
+            });
+            (value, cache_keys)
+        };
+
+        {
+            let frame = self
+                .frames
+                .last_mut()
+                .ok_or_else(|| RunnerError::internal(span, "release storage without a frame"))?;
+            for id in cache_keys {
+                frame.values.remove(&id);
+            }
+        }
+        if let Some(value) = value {
+            value.release_storage();
+        }
+        let frame = self
+            .frames
+            .last_mut()
+            .ok_or_else(|| RunnerError::internal(span, "release storage without a frame"))?;
+        match base {
+            MirPlaceBase::Local(local) => write_slot(
+                &mut frame.locals,
+                local.0 as usize,
+                Value::Unit,
+                span,
+                "local",
+            )?,
+            MirPlaceBase::Temp(temp) => {
+                write_slot(&mut frame.temps, temp.0 as usize, Value::Unit, span, "temp")?
+            }
+        }
+        Ok(())
+    }
+
     fn propagate_runtime_failure(
         &mut self,
         error: RunnerError,
@@ -2630,7 +2744,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         // Every other failure keeps the text payload and its textus/ignotum
         // alternate exit.
         let fault = fault_record_args(&error);
-        let accepts_payload = if fault.is_some() {
+        let database_fault = database_fault_args(&error);
+        let accepts_payload = if fault.is_some() || database_fault.is_some() {
             matches!(
                 self.types.get(error_ty.semantic_id()),
                 Type::Primitive(Primitive::Textus | Primitive::Ignotum | Primitive::Valor)
@@ -2657,7 +2772,12 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         };
 
         self.return_value = None;
-        self.return_error = Some(failure_channel_value(&primitive, fault, error.message));
+        self.return_error = Some(failure_channel_value(
+            &primitive,
+            fault,
+            database_fault,
+            error.message,
+        ));
         self.pop_frame();
         Ok(StatementOutcome::FrameReturned)
     }
@@ -2720,6 +2840,19 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         args: &[MirOperand],
         span: Span,
     ) -> Result<CallOutcome, RunnerError> {
+        // d32b3558-3.4: a stepped generator walk settles through a TryCall
+        // whose callee operand still holds the cursor value (the temp is typed
+        // as the materialized lista but carries the lazy carrier). The settle
+        // is not a function call: it hands back the error the cursor raised
+        // (if any), or succeeds with unit so the walk ends normally.
+        if let MirCallee::Value(operand) = callee
+            && let Value::Cursor(cursor) = self.eval_operand(operand, span)?
+        {
+            return Ok(match cursor.take_raised() {
+                Some(raised) => CallOutcome::Err(raised),
+                None => CallOutcome::Ok(Value::Unit),
+            });
+        }
         let (func_id, closure_environment) = match callee {
             MirCallee::Closure(closure) => {
                 let Some(environment) = self
@@ -2745,12 +2878,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 )
             }
             MirCallee::Value(operand) => match self.eval_operand(operand, span)? {
-                Value::Cursor(cursor) => {
-                    return Ok(match cursor.take_raised() {
-                        Some(raised) => CallOutcome::Err(raised),
-                        None => CallOutcome::Ok(Value::Unit),
-                    });
-                }
                 Value::Function(id) => (id, None),
                 Value::Closure(function, environment_id, value) => {
                     let Some(environment) = self.context.closure_environments.get(&environment_id)
@@ -2778,9 +2905,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             _ => (self.resolve_callee(callee, span)?, None),
         };
         self.refuse_kernel_execution(func_id, span)?;
-        let explicit_dispatch = self.kernel_policy == RunnerKernelPolicy::Dispatch
-            && self.function_by_id(func_id, span)?.shader_stage
-                == Some(MirKernelShaderStage::Compute);
+        let dispatched = self.dispatches_kernel(func_id, span)?;
         let kernel_scope = self.kernel_trace_scope(func_id, span)?;
         let traced = kernel_scope && self.kernel_trace_depth == 0;
         // BO-M-3/052: avoid cloning the entire MirFunction; collect param locals only.
@@ -2788,7 +2913,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             .prepared
             .slot_types
             .get(&func_id)
-            .filter(|_| !explicit_dispatch)
+            .filter(|_| !dispatched)
         {
             Some(slots) => Rc::clone(&slots.params),
             None => self
@@ -2798,7 +2923,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 .map(|param| (param.local, param.mode))
                 // The lane id is a builtin of the device launch, never a call
                 // argument: a dispatched lane-form kernel is called without it.
-                .filter(|(_, mode)| !(explicit_dispatch && *mode == MirParamMode::Lane))
+                .filter(|(_, mode)| !(dispatched && *mode == MirParamMode::Lane))
                 .collect(),
         };
         let arg_values = args
@@ -2816,7 +2941,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 ));
             }
         }
-        let dispatched = self.dispatches_kernel(func_id, &arg_values, span)?;
         let trace_roles = traced.then(|| {
             param_modes
                 .iter()
@@ -2977,8 +3101,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             return Ok(false);
         }
         Ok(self.function_by_id(function_id, span)?.shader_stage
-            == Some(MirKernelShaderStage::Compute)
-            || (self.eligibility_active() && self.inferred_trace_candidates.contains(&function_id)))
+            == Some(MirKernelShaderStage::Compute))
     }
 
     /// Append the record of one completed kernel call: every tensor argument
@@ -4419,6 +4542,30 @@ fn fault_record_args(error: &RunnerError) -> Option<(String, String)> {
     ))
 }
 
+fn database_fault_args(error: &RunnerError) -> Option<Vec<(String, String)>> {
+    let kind = error.arg("db_kind")?;
+    let operation = error.arg("db_operation")?;
+    let mut facts = vec![
+        ("kind".to_owned(), kind.to_owned()),
+        ("operation".to_owned(), operation.to_owned()),
+    ];
+    for key in [
+        "source",
+        "row",
+        "column",
+        "expected",
+        "observed",
+        "primary_code",
+        "extended_code",
+        "message",
+    ] {
+        if let Some(value) = error.arg(&format!("db_{key}")) {
+            facts.push((key.to_owned(), value.to_owned()));
+        }
+    }
+    Some(facts)
+}
+
 /// Shape the alternate-exit payload for a runtime failure.
 ///
 /// Only an ignotum or valor channel receives the two-entry fault record;
@@ -4427,14 +4574,46 @@ fn fault_record_args(error: &RunnerError) -> Option<(String, String)> {
 fn failure_channel_value(
     channel: &Primitive,
     fault: Option<(String, String)>,
+    database_fault: Option<Vec<(String, String)>>,
     message: String,
 ) -> Value {
-    match (fault, channel) {
-        (Some((kind, path)), Primitive::Ignotum | Primitive::Valor) => {
+    match (database_fault, fault, channel) {
+        (Some(facts), _, Primitive::Ignotum | Primitive::Valor) => database_fault_value(&facts),
+        (Some(_), _, _) => Value::Str(message),
+        (_, Some((kind, path)), Primitive::Ignotum | Primitive::Valor) => {
             routes::fault_record_value(&kind, &path)
         }
-        _ => Value::Str(message),
+        (_, _, _) => Value::Str(message),
     }
+}
+
+fn database_fault_value(facts: &[(String, String)]) -> Value {
+    let mut fields = FxHashMap::default();
+    for key in [
+        "kind",
+        "operation",
+        "source",
+        "row",
+        "column",
+        "expected",
+        "observed",
+        "primary_code",
+        "extended_code",
+        "message",
+    ] {
+        fields.insert(MapKey::Str(key.to_owned()), Value::Nil);
+    }
+    for (key, value) in facts {
+        let item = match key.as_str() {
+            "row" | "primary_code" | "extended_code" => value
+                .parse::<i64>()
+                .map(Value::Int)
+                .unwrap_or_else(|_| Value::Str(value.clone())),
+            _ => Value::Str(value.clone()),
+        };
+        fields.insert(MapKey::Str(key.clone()), item);
+    }
+    Value::Map(Rc::new(RefCell::new(fields)))
 }
 
 /// Decode a lexer `ascii` literal payload through the one escape table.

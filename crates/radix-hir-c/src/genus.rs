@@ -87,6 +87,7 @@ impl Emitter<'_> {
             Elem::Bool => "bool".to_owned(),
             Elem::Float => "double".to_owned(),
             Elem::Float32 => "float".to_owned(),
+            Elem::Sized(width) => width.c_type().to_owned(),
             Elem::Modular(width) => width.c_type().to_owned(),
             Elem::Bits(width) => crate::ty::int_width_of_bits(width).c_type().to_owned(),
             Elem::Genus(def_id) => {
@@ -107,6 +108,7 @@ impl Emitter<'_> {
             Elem::Bool => "bool".to_owned(),
             Elem::Float => "f64".to_owned(),
             Elem::Float32 => "f32".to_owned(),
+            Elem::Sized(width) => width.marker().to_owned(),
             Elem::Modular(width) => width.marker().to_owned(),
             Elem::Bits(width) => width.faber_marker().to_owned(),
             Elem::Genus(def_id) => self
@@ -590,14 +592,17 @@ impl Emitter<'_> {
         ))
     }
 
-    /// Access-control annotations (`@ private`, `@ internal`) have no runtime
-    /// effect — the runner enforces nothing at run time — so the target
+    /// Access-control annotations (`@ private`, `@ internal`) and the
+    /// export-surface markers (`@ public`, `@ publica`) have no runtime
+    /// effect — the runner enforces nothing at run time, and the export
+    /// surface only decides what an importer may name — so the target
     /// ignores them; every other annotation can change meaning and is
-    /// rejected.
+    /// rejected. The en and la spellings both appear, because a braced
+    /// record keeps its authored family name.
     pub(crate) fn ignorable_annotation(&self, annotation: &radix_hir::HirAnnotation) -> bool {
         matches!(
             self.names.resolve_symbol(annotation.family),
-            "private" | "internal" | "privata" | "interna"
+            "private" | "internal" | "privata" | "interna" | "public" | "publica"
         )
     }
 

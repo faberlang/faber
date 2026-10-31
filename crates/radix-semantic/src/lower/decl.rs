@@ -57,8 +57,8 @@ use radix_syntax::{
 type ModifierLocal = (DefId, Symbol, Span);
 type ShaderLocal = (DefId, Symbol, Span, TypeId, bool);
 const ISSUE_CALLABLE_POSTURE_CONFLICT: &str = "callable_posture_conflict";
-/// A type declaration parameter carries an `implet` bound (bounds are for
-/// callables; D1.1).
+/// Type-declaration parameters cannot carry `implet` bounds; bounds are
+/// attached to callable generic parameters.
 const ISSUE_IMPLET_BOUND_ON_TYPE_DECLARATION: &str = "implet_bound_on_type_declaration";
 
 fn error_expr(lowerer: &mut Lowerer, span: Span) -> HirExpression {
@@ -154,7 +154,7 @@ impl Lowerer<'_> {
             .collect()
     }
 
-    /// Lower the `implet` bounds of one callable's generic row (D1.1).
+    /// Lower the `implet` bounds on one callable's generic row.
     ///
     /// Runs after the row is pushed so a bound may name any parameter of the
     /// row. A bounded parameter's constraint becomes
@@ -175,9 +175,10 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Bounds belong on callables only: a bound on a type declaration's
-    /// parameter would need checking at every construction and use, which
-    /// D1.1 does not rule. Reject it by name rather than drop it silently.
+    /// Bounds are supported on callables, where each contract can be checked
+    /// against the parameter during type checking. Type-declaration bounds
+    /// would need enforcement at every construction and use, so reject them
+    /// rather than drop them silently.
     fn reject_type_declaration_bounds(&mut self, params: &[TypeParam]) {
         for param in params {
             if let Some(bound) = param.bounds.first() {
@@ -250,7 +251,7 @@ impl Lowerer<'_> {
             None => self.lower_parameter_type(&param.ty),
         };
         // A list-typed value parameter keeps the whole-shape value reading in
-        // figuras; scalar value parameters do not (size-type Z3).
+        // figuras; scalar value parameters do not.
         if radix_types::is_integer_index_vector(self.types, ty) {
             self.figura_extent_admissible_locals.insert(def_id);
         }
@@ -484,9 +485,8 @@ impl Lowerer<'_> {
                 false,
             )
         });
-        // A top-level `=` constant (`const T X = e`) is the module constant
-        // (st1 R1/R3): it carries the statica marker and lowers through the
-        // compile-time initializer path.
+        // A top-level `=` constant is a module constant: retain its `statica`
+        // marker and lower its initializer through the compile-time path.
         let is_constant = decl.compile_time;
         let value = if let Some(init) = &decl.init {
             if is_constant {
@@ -657,7 +657,7 @@ impl Lowerer<'_> {
     }
 
     /// Derive the ordered concrete pair from one `@ conversio` function and
-    /// enroll it in the coherence registry (CTR-04).
+    /// enroll it in the coherence registry.
     ///
     /// Validation order: generic-row rejection, signature shape, purity,
     /// self-pair, orphan ownership, then registry enrollment (duplicate and
@@ -1022,8 +1022,8 @@ impl Lowerer<'_> {
 
         self.pop_type_params();
 
-        // CTR-03 retracted in-union conversion arms; a union lowers as pure
-        // shape and conversion rows enroll only from `@ conversio` functions.
+        // Union declarations lower only their shape; conversion rows enroll
+        // from annotated standalone functions.
         let enum_item = HirEnum {
             name: decl.name.name,
             type_params,
@@ -1279,10 +1279,9 @@ impl Lowerer<'_> {
                         alias: Some(alias.name),
                     }]
                 }
-                // EOT-2M (transitional repair for EOT-2S): the kernel glob
-                // is a namespace import surface; selective members are not
-                // kernel-glob bindings. Fail closed until resolved members
-                // lower as ordinary value locals.
+                // Kernel glob imports expose namespaces rather than individual
+                // members. Selective imports fail closed until resolved members
+                // can lower as ordinary value locals.
                 ImportKind::Selective { .. } => {
                     self.error("selective_import_kernel_glob_unsupported");
                     vec![]
@@ -1311,10 +1310,10 @@ impl Lowerer<'_> {
                         alias: Some(alias.name),
                     }]
                 }
-                // EOT-2M: selective members lower as ordered value bindings.
-                // `name` is the exported spelling (locale surface as spelled),
-                // `alias` the caller-owned local when one was spelled; the
-                // binding identity is the collect-defined local DefId.
+                // Selective members lower as ordered value bindings. `name`
+                // is the exported spelling, `alias` the caller-owned local
+                // when one was spelled, and the binding identity is the
+                // collect-defined local DefId.
                 ImportKind::Selective { members } => members
                     .iter()
                     .map(|member| {
@@ -1392,10 +1391,10 @@ fn command_argument_binding(
     })
 }
 
-/// Orphan-style ownership for one conversion pair (CTR-04): the declaring
-/// module must own at least one end. Ends with no nominal `DefId` are
-/// compiler-shipped carriers (primitives, builtins), not foreign types; a
-/// nominal end is foreign only when it arrived from an imported file interface.
+/// Orphan-style ownership for one conversion pair: the declaring module must
+/// own at least one end. Ends with no nominal `DefId` are compiler-shipped
+/// carriers (primitives, builtins), not foreign types; a nominal end is foreign
+/// only when it arrived from an imported file interface.
 pub(crate) fn conversion_pair_is_orphan(
     resolver: &crate::Resolver,
     types: &crate::TypeTable,
@@ -1411,8 +1410,8 @@ pub(crate) fn conversion_pair_is_orphan(
     foreign(source) && foreign(destination)
 }
 
-/// Purity gate for one `@ conversio` function body (CTR-04): a marked row is a
-/// pure re-presentation, so local mutation (assignment, conversion-directed
+/// Purity gate for one `@ conversio` function body: a marked row is a pure
+/// re-presentation, so local mutation (assignment, conversion-directed
 /// assignment, mutation of a mutable binding, increment/decrement) fails
 /// closed wherever it nests in the body. Returns the first offending span.
 fn check_conversio_purity(block: &HirBlock) -> Option<Span> {
