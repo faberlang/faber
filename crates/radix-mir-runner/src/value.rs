@@ -1,6 +1,7 @@
-//! Runner runtime value model and scalar/tensor operations.
+//! Runtime carriers and operations for the in-process MIR interpreter.
 //!
-//! `Value` is the interpreter-side mirror of MIR operands during stepping.
+//! Values retain shared container storage; display and numeric boundaries use
+//! declared type metadata when the carrier alone does not preserve it.
 
 #![allow(
     clippy::cast_lossless,
@@ -28,12 +29,10 @@ use crate::regex_program::RegexProgram;
 use crate::tensor_edge::{
     RunnerTensorEdgeDescriptor, TensorEdgeResolution, resolve_builtin, resolve_optional,
 };
-use handroll::Magnus;
-use handroll::{FxHashMap, FxHashSet};
+use handroll::{FxHashMap, FxHashSet, Magnus};
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span, Symbol};
-use radix_mir::MirClosureEnvironmentId;
-use radix_mir::{MirBinOp, MirFunctionId};
+use radix_mir::{MirBinOp, MirClosureEnvironmentId, MirFunctionId};
 use radix_runtime_contract::display::{display_bivalens, display_fractus, display_text_payload};
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_runtime_contract::instans::{Instans, InstansPraecisio};
@@ -42,6 +41,8 @@ use radix_types::{FloatPolicy, NumericWidth, Type, TypeId, TypeTable};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+
+// Display metadata
 
 /// Declaration order of each struct's instance fields, from MIR validation
 /// metadata; display renders struct fields in this order.
@@ -52,7 +53,7 @@ pub type StructFieldOrder = FxHashMap<DefId, Vec<Symbol>>;
 pub type FieldFloatWidths = FxHashMap<(DefId, Symbol), NumericWidth>;
 
 /// Construction-literal display name of each `genus` and `discretio` variant
-/// (`Pulsus`, `Nuntius.Pulsus`), from MIR validation metadata (D2.8).
+/// (`Pulsus`, `Nuntius.Pulsus`), from MIR validation metadata.
 pub type DisplayNames = FxHashMap<DefId, String>;
 
 /// Struct and variant fields whose declared type is (or holds, through
@@ -60,7 +61,7 @@ pub type DisplayNames = FxHashMap<DefId, String>;
 /// quotes such a value as a char (`'q'`); every other text, including every
 /// `ascii` / `ascii<N>`, quotes as text (`"q"`). The static type decides, never
 /// the value: a `'q'` literal reaches the runner as [`Value::Ascii`] whether
-/// its slot is a `littera`, an `ascii<1>` or an unbounded `ascii` (pr4).
+/// its slot is a `littera`, an `ascii<1>` or an unbounded `ascii`.
 pub type FieldCharSet = FxHashSet<(DefId, Symbol)>;
 
 /// Declared display shape of a tuple: one entry per element, in order. Only
@@ -85,7 +86,7 @@ pub type FieldTupleParts = FxHashMap<(DefId, Symbol), TupleParts>;
 
 /// Struct and variant fields whose declared type is (or holds, through
 /// collections and options) a raw-bits `bN`, keyed by `(def, field)`. A `bN`
-/// prints as hexadecimal at its full width (need, B12).
+/// prints as hexadecimal at its full width.
 pub type FieldBitsWidths = FxHashMap<(DefId, Symbol), radix_types::BitsWidth>;
 
 static NO_BITS_FIELDS: std::sync::LazyLock<FieldBitsWidths> =
@@ -241,19 +242,21 @@ impl<'a> FieldOrder<'a> {
     }
 }
 
+// Runtime carriers and shared storage
+
 /// Runtime value carried by the MIR runner.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Int(i64),
     /// Unsigned integer magnitude (`numerus<u64>`); never sign-encoded.
     UInt(u64),
-    /// Unbounded `inf` integer (inf-delivery rulings 44, 46): the oracle
-    /// carrier. **Canonical form**: a `Magnus` holds only a value outside
-    /// `[i64::MIN, u64::MAX]`; every value the 64-bit carriers can hold stays
-    /// `Int`/`UInt` (see `crate::inf::from_magnus`), so a map key, an equality
+    /// Unbounded `inf` integer: the oracle carrier. **Canonical form**: a
+    /// `Magnus` holds only a value outside `[i64::MIN, u64::MAX]`; every value
+    /// the 64-bit carriers can hold stays `Int`/`UInt` (see
+    /// `crate::inf::from_magnus`), so a map key, an equality
     /// or a display never has two spellings of one integer.
     Magnus(Rc<Magnus>),
-    /// Exact decimal intermediate (D11.7): `carrier × 10^-scale`. A stored
+    /// Exact decimal intermediate: `carrier × 10^-scale`. A stored
     /// `d64` is `Int` at scale 8; only a value that is not one (a product of
     /// scale 16, an out-of-range sum) is `Dec`, until a slot stores it.
     Dec(i128, u32),
@@ -262,7 +265,7 @@ pub enum Value {
     Str(String),
     /// One-byte `ascii<1>` (`'x'`, `s[i]`). Not a heap `String`.
     Ascii(u8),
-    /// One Unicode scalar, `littera` (D10.2): text iteration and cursors. An
+    /// One Unicode scalar, `littera`: text iteration and cursors. An
     /// ASCII scalar may also arrive as [`Value::Ascii`] (a `'x'` literal or
     /// `ascii[i]`); equality, order, display, and keys join the two by
     /// scalar value.
@@ -272,7 +275,7 @@ pub enum Value {
     Octeti(Vec<u8>),
     Instans(Instans),
     Regex(Rc<RegexProgram>),
-    /// One successful regex match (RD-3: internal only, no source spelling).
+    /// One successful regex match (internal only, no source spelling).
     Match(Rc<MatchValue>),
     Sermo(Rc<RefCell<SermoValue>>),
     Function(MirFunctionId),
@@ -292,7 +295,7 @@ pub enum Value {
     /// Register-class matrix: row-major flat cells matching `MatrixCell { row, column }`.
     Matrix(Rc<RefCell<MatrixValue>>),
     Map(Rc<RefCell<FxHashMap<MapKey, Value>>>),
-    /// Insertion-ordered `tabulae<K, V>` (L2d.1); see [`LedgerValue`].
+    /// Insertion-ordered `tabulae<K, V>`; see [`LedgerValue`].
     Ledger(Rc<RefCell<LedgerValue>>),
     Set(Rc<RefCell<FxHashSet<MapKey>>>),
     /// Anonymous record: unordered fields plus the order they were written
@@ -305,8 +308,8 @@ pub enum Value {
     /// (`MirIntrinsic::Gradient`). Carries the handle-key into the gradient
     /// storage map on the runner; never a numeric value.
     GradientHandle(u64),
-    /// Suspended `fiunt`/`fient` generator read by a stepped `itera ex` walk
-    /// (D6.6); never observed outside that walk's `length`/index reads.
+    /// Suspended `fiunt`/`fient` generator read by a stepped `itera ex` walk;
+    /// never observed outside that walk's `length`/index reads.
     Cursor(crate::cursor::GeneratorCursor),
 }
 
@@ -560,20 +563,7 @@ impl TensorValue {
     /// common seam for ordinary views and lazy shifted-edge reads.
     #[must_use]
     pub fn physical_offset_for_coordinates(&self, coordinates: &[usize]) -> Option<usize> {
-        if coordinates.len() != self.shape.len() || self.strides.len() != self.shape.len() {
-            return None;
-        }
-        let mut physical = self.offset;
-        for ((coordinate, dimension), stride) in
-            coordinates.iter().zip(&self.shape).zip(&self.strides)
-        {
-            if *coordinate >= usize::try_from(*dimension).ok()? {
-                return None;
-            }
-            physical =
-                physical.checked_add(isize::try_from(*coordinate).ok()?.checked_mul(*stride)?)?;
-        }
-        usize::try_from(physical).ok()
+        Self::physical_offset_in_layout(coordinates, &self.shape, &self.strides, self.offset)
     }
 
     /// Convert a flat logical index into its row-major logical coordinate.
@@ -684,7 +674,7 @@ impl TensorValue {
         }
 
         let mut target_strides = vec![0_isize; target_rank];
-        let mut target_axis_for_source = vec![0; source_rank];
+        let mut target_to_source = vec![None; target_rank];
         let mut first_target_axis = 0;
         let mut remaining_stretches = minimum_stretches;
         for source_axis in 0..source_rank {
@@ -706,7 +696,7 @@ impl TensorValue {
                 }
             }
             let (target_axis, stretch) = selected?;
-            target_axis_for_source[source_axis] = target_axis;
+            target_to_source[target_axis] = Some(source_axis);
             target_strides[target_axis] = if stretch == 0 {
                 self.strides[source_axis]
             } else {
@@ -714,10 +704,6 @@ impl TensorValue {
             };
             remaining_stretches -= stretch;
             first_target_axis = target_axis + 1;
-        }
-        let mut target_to_source = vec![None; target_rank];
-        for (source_axis, target_axis) in target_axis_for_source.iter().copied().enumerate() {
-            target_to_source[target_axis] = Some(source_axis);
         }
         let mut view = self.logical_view(target_shape, target_strides, self.offset)?;
         view.push_edge_view(
@@ -754,10 +740,10 @@ impl TensorValue {
         Self::try_contiguous_typed(self.data.clone_storage(), self.shape.clone())
     }
 
-    /// [`Self::value_at`] for an index the checker proved inside the tensor
-    ///: a dense row-major tensor reads its slot without the
-    /// logical-extent comparison. `None` only when the host copy is
-    /// unavailable (or a wrong proof named a slot outside the storage).
+    /// [`Self::value_at`] for an index the checker proved inside the tensor:
+    /// a dense row-major tensor reads its slot without the logical-extent
+    /// comparison. `None` only when the host copy is unavailable (or a wrong
+    /// proof named a slot outside the storage).
     #[must_use]
     pub fn value_at_proven(&self, logical_index: usize) -> Option<Value> {
         if self.is_dense_row_major() {
@@ -781,14 +767,7 @@ impl TensorValue {
 
     #[must_use]
     pub fn value_at_coordinates(&self, coordinates: &[usize]) -> Option<Value> {
-        if coordinates.len() != self.shape.len()
-            || coordinates
-                .iter()
-                .zip(&self.shape)
-                .any(|(coordinate, extent)| {
-                    !usize::try_from(*extent).is_ok_and(|extent| *coordinate < extent)
-                })
-        {
+        if !coordinate_fits(coordinates, &self.shape) {
             return None;
         }
         if self.edge_ops.is_empty() {
@@ -804,9 +783,6 @@ impl TensorValue {
                     output_shape,
                     inverse,
                 } => {
-                    if !coordinate_fits(&mapped, output_shape) {
-                        return None;
-                    }
                     mapped = inverse_view_coordinate(&mapped, input_shape, output_shape, inverse)?;
                 }
                 TensorEdgeOp::Shift {
@@ -895,7 +871,6 @@ impl TensorValue {
         self.take_residency_error().unwrap_or_else(fallback)
     }
 
-    #[allow(clippy::must_use_candidate)] // mutates through interior cells; the result is optional to read
     pub fn set_value_at(&self, logical_index: usize, value: Value) -> Option<()> {
         if !self.edge_ops.is_empty() {
             return None;
@@ -1093,7 +1068,13 @@ pub(crate) fn inverse_view_coordinate(
             let mut coordinate = vec![0; input_shape.len()];
             for (target_axis, source_axis) in target_to_source.iter().enumerate() {
                 if let Some(source_axis) = source_axis {
-                    coordinate[*source_axis] = output_coordinate[target_axis];
+                    let extent = *input_shape.get(*source_axis)?;
+                    // A stretched singleton always reads its sole source cell.
+                    coordinate[*source_axis] = if extent == 1 {
+                        0
+                    } else {
+                        output_coordinate[target_axis]
+                    };
                 }
             }
             coordinate_fits(&coordinate, input_shape).then_some(coordinate)
@@ -1159,7 +1140,7 @@ pub struct GradientStorage {
     pub shape: Vec<i64>,
 }
 
-/// Small register matrix carried by the CPU runner (Stage matrix subset).
+/// Small register matrix carried by the CPU runner.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatrixValue {
     pub rows: u8,
@@ -1203,12 +1184,12 @@ pub enum MapKey {
     /// `map<K ∪ none, V>` (reads back as [`Value::Nil`]); a `unit` value keys
     /// to the same slot, since no collection type holds both.
     Unit,
-    /// Composite `iuncta` key (D3.2): hashable when every part is.
+    /// Composite `iuncta` key: hashable when every part is.
     Tuple(Vec<MapKey>),
     /// A `class` / `genus` value key: its definition plus fields sorted by
     /// symbol, so equal instances compare independently of allocation.
     Struct(DefId, Vec<(Symbol, MapKey)>),
-    /// A `discretio` variant key (GAPS #32): the variant's `DefId` plus its
+    /// A `discretio` variant key: the variant's `DefId` plus its
     /// payload fields as `(name, key)` pairs, sorted by symbol so hashing is
     /// order-stable.
     Enum(DefId, Vec<(Symbol, MapKey)>),
@@ -1401,11 +1382,13 @@ impl PartialEq for LedgerValue {
     }
 }
 
+// Copy and value conversion
+
 impl Value {
-    /// A store of a register-class value owns its storage (operator ruling
-    /// 7b25889f R1): vectors and matrices are silent values, so `b ← a`
-    /// copies and a later lane write through one binding never reaches
-    /// another. Tensors and every heap container keep their reference store.
+    /// A store of a register-class value owns its storage: vectors and
+    /// matrices are silent values, so `b ← a` copies and a later lane write
+    /// through one binding never reaches another. Tensors and every heap
+    /// container keep their reference store.
     /// A vector's lanes are numeric scalars, so the deep duplicate is the
     /// whole copy.
     #[must_use]
@@ -1416,7 +1399,7 @@ impl Value {
         }
     }
 
-    /// Deep duplicate for the `copy` access marker (D-6): every container,
+    /// Deep duplicate for the `copy` access marker: every container,
     /// genus, and record cell reachable from `self` is rebuilt, so no storage
     /// is shared with the source. Sharing *within* the copied graph (two
     /// fields naming one list, or a cycle) is preserved through a memo keyed
@@ -1578,8 +1561,7 @@ impl Value {
     }
 
     /// Width-aware display: f32-declared floats render at f32 precision
-    /// (9007e12c3 carried the declared width into arithmetic; the display
-    /// path follows), everything else renders as before.
+    /// instead of exposing the widened f64 carrier.
     pub fn display_typed(
         &self,
         interner: &Interner,
@@ -1759,6 +1741,8 @@ impl Value {
     }
 }
 
+// Composite display
+
 /// Render an interval carrier as its construction literal: `[start, end,
 /// Bool(inclusive)]` prints `2‥9` (exclusive) or `2…9` (inclusive), and a
 /// trailing step adds ` per 2`. Each part renders through the scalar display
@@ -1860,7 +1844,7 @@ fn display_matrix(
 
 /// A printed set is list-shaped (`[3, 7]`, `["x"]`): every element is rendered
 /// exactly as a list element is, so the display tokens of the printing
-/// function apply the same way. A set has no defined order (D19.2/D19.6), so
+/// function apply the same way. A set has no defined order, so
 /// nothing sorts: the snapshot is shuffled under the test-only seed like a
 /// printed `tabula`, and no golden can quietly pin the runner's hash order.
 fn display_set(
@@ -1883,15 +1867,7 @@ pub(crate) fn display_set_keys(
     span: Span,
     float_width: Option<NumericWidth>,
 ) -> Result<String, RunnerError> {
-    let values: Vec<Value> = keys
-        .iter()
-        .map(|key| match key {
-            // A list prints its none element through the none token; the
-            // key's plain unit value would print as nothing.
-            MapKey::Unit => Value::Nil,
-            other => other.to_value(),
-        })
-        .collect();
+    let values: Vec<Value> = keys.iter().map(|key| key.to_value()).collect();
     display_list(&values, interner, order, span, float_width)
 }
 
@@ -1916,16 +1892,14 @@ fn display_tabula_map(
     span: Span,
     float_width: Option<NumericWidth>,
 ) -> Result<String, RunnerError> {
-    // D19.2/D19.6: tabula order is unspecified; shuffle the snapshot under
-    // the test-only seed so a `print tabula` golden cannot quietly pin the
-    // runner's FxHashMap order.
+    // Map order is unspecified; shuffle the snapshot under the test-only
+    // seed so a `print tabula` golden cannot quietly pin the runner's hash order.
     let mut rows: Vec<(&MapKey, &Value)> = entries.iter().collect();
     if order.dynamic {
-        // A `valor`/`json` object is not an ordinary `tabula`: its display
-        // order is fixed as sorted keys (byte order, the order a
-        // `BTreeMap<String, _>` gives; stepper-valor-representation.md), so
-        // no shuffle applies.
-        rows.sort_by_key(|row| display_sort_key(row.0));
+        // A `valor`/`json` object has a fixed display order: string keys sort
+        // by their own bytes, other keys by their document form. No shuffle
+        // applies.
+        rows.sort_by_key(|row| row.0.document_key());
     } else {
         crate::shuffle::shuffle_unordered(&mut rows);
     }
@@ -1970,16 +1944,6 @@ fn render_map_rows(
         parts.push(format!("{key_str}: {val_str}"));
     }
     Ok(format!("{{{}}}", parts.join(", ")))
-}
-
-/// The key text a `valor`/`json` object display sorts by: a string key is its
-/// own bytes; any other key (not reachable from a json literal) its document
-/// form, so the order stays total and deterministic.
-fn display_sort_key(key: &MapKey) -> String {
-    match key {
-        MapKey::Str(text) => text.clone(),
-        other => other.document_key(),
-    }
 }
 
 fn display_tabula_struct(
@@ -2034,9 +1998,9 @@ fn ordered_field_rows<'a>(
 }
 
 /// Render named fields as `{"name": value, ...}` in `declared` order: an
-/// anonymous record (which has no construction-literal name, so D2.8 does not
-/// apply) or any value shown through a dynamic `valor`/`json` carrier. `owner`
-/// is the struct whose per-field declared float width applies.
+/// anonymous record (which has no construction-literal name) or any value
+/// shown through a dynamic `valor`/`json` carrier. `owner` is the struct whose
+/// per-field declared float width applies.
 fn display_json_object(
     fields: &FxHashMap<Symbol, Value>,
     declared: &[Symbol],
@@ -2062,7 +2026,7 @@ fn display_json_object(
 }
 
 /// Render a `genus` value or `discretio` variant as its construction literal
-/// (D2.8): `Name { field = value, ... }` in declaration order, text, char and
+/// as `Name { field = value, ... }` in declaration order, text, char and
 /// ascii values quoted. With no fields a genus prints `Name {}` and a variant
 /// (`variant`) prints its bare qualified name. `owner` is the struct whose
 /// per-field declared float width applies.
@@ -2154,7 +2118,7 @@ fn display_element(
         Value::Str(text) => Ok(format!("{text:?}")),
         // An ascii-carried value is a `littera` only when its static type says
         // so (a `'q'` literal reaches the runner as `Ascii` whichever slot it
-        // fills); otherwise it is text, however short (D10.5).
+        // fills); otherwise it is text, however short.
         Value::Ascii(byte) if order.char_text => Ok(format!("{:?}", char::from(*byte))),
         Value::Ascii(byte) => Ok(format!("{:?}", char::from(*byte).to_string())),
         Value::Char(ch) => Ok(format!("{ch:?}")),
@@ -2172,7 +2136,7 @@ fn display_char(ch: char) -> String {
 }
 
 /// Render an integer carrier at its declared width: a `d64` carrier prints as
-/// its shortest decimal (D2.6: `4.2`, `12`, never the raw `420000000`);
+/// its shortest decimal (`4.2`, `12`, never the raw `420000000`);
 /// every other integer prints as itself.
 pub fn display_int_at_width(value: i64, width: Option<NumericWidth>) -> String {
     match width.and_then(NumericWidth::decimal_scale) {
@@ -2203,9 +2167,12 @@ pub fn display_float_at_width(value: f64, width: Option<NumericWidth>) -> String
     }
 }
 
-/// Exact `& | ^ ⇐ ⇒` on integer carriers (rulings 9, 10, 19b): infinite
-/// two's-complement bit operations and unmasked shifts. The result is checked
-/// against the exact 64-bit range only; the store applies the slot's policy.
+// Integer and raw-bits operations
+
+/// Exact `& | ^ ⇐ ⇒` on integer carriers: infinite two's-complement bit
+/// operations and unmasked shifts. Bounded results are checked against the
+/// exact 64-bit range; `inf` uses the unbounded carrier. The store applies
+/// the slot's policy.
 pub fn int_bitwise_binop(
     left: Value,
     right: Value,
@@ -2313,7 +2280,7 @@ pub(crate) fn bits_binop(
     Ok(Value::UInt(pattern))
 }
 
-/// Width authority for `wrapping<W>` execution (D11.8): the ring Z/2^W whose
+/// Width authority for `wrapping<W>` execution: the ring Z/2^W whose
 /// representatives are `[lo, hi]` of the width, so unsigned words hold
 /// `0..=2^W-1` and signed words hold `-2^(W-1)..=2^(W-1)-1`. Arithmetic runs
 /// on exact `i128` representatives and every result reduces into the ring.
@@ -2434,10 +2401,11 @@ pub fn modular_word_numeric_binop(
     let right = modular_operand(right, span, "modulus operand mismatch")?;
     let by_zero = || modular_division_by_zero(span);
     let value = match op {
-        // Representatives fit 64 bits, so sums and products fit i128 exactly
-        // and reduction is exact.
+        // Representatives fit 64 bits, so sums and differences fit i128 exactly.
         MirBinOp::Add => left + right,
         MirBinOp::Sub => left - right,
+        // Wrapping the i128 product preserves the low bits needed by every
+        // admitted word width (at most 64 bits).
         MirBinOp::Mul => left.wrapping_mul(right),
         MirBinOp::Div => floor_div_rem(left, right).ok_or_else(by_zero)?.0,
         MirBinOp::Mod => floor_div_rem(left, right).ok_or_else(by_zero)?.1,
@@ -2478,7 +2446,7 @@ pub fn modular_word_bitwise_binop(
 ) -> Result<Value, RunnerError> {
     let left = modular_operand(left, span, "modulus bitwise operand mismatch")?;
     let right = modular_operand(right, span, "modulus bitwise operand mismatch")?;
-    // Shifts are pure math (ruling 10): the count is not masked. A left shift
+    // Shifts are pure math: the count is not masked. A left shift
     // by the word's width or more shifts every bit out; a right shift is
     // arithmetic on the representative (`⇒` floors), so it saturates at the
     // sign bit.
@@ -2527,19 +2495,12 @@ pub fn modular_word_compare_values(
     Ok(Value::Bool(result))
 }
 
-// INVARIANT: the runner is Faber's target-neutral numeric authority. Integer
-// overflow is therefore decided by the declared `numerus<W>` width, not by host
-// i64 bounds. These helpers compute in i128 and range-check against `W` so a
-// `numerus<u8>` add of 200 + 100 fails here exactly as `u8::checked_add` would
-// fail in Rust codegen — independent of any target backend. Faber requires
-// same-width operands, so the result width governs both sides.
-//
-// Scope: integer widths only. Float width fidelity (f32 vs f64 rounding) is a
-// separate gap. The signed `(Int, Int)` carrier cannot encode `numerus<u64>`
-// magnitudes above i64::MAX — those results fail closed here (`check_int_width`
-// rejects them) instead of wrapping; the unsigned carrier path
-// (`check_uint_width`, used for `Value::UInt` operands) keeps upper-half
-// magnitudes exact.
+// Integer store-width checks
+
+// INVARIANT: integer overflow here is decided by the declared width, not by
+// host i64 bounds. The signed path computes in i128 but fails closed if the
+// result cannot fit its i64 carrier; the unsigned path keeps upper-half u64
+// magnitudes exact. Scalar float rounding is handled separately.
 
 /// Clamp an exact i128 result into `W`. The carrier follows the width like
 /// `modular_word_result`: `UInt` at `u64`, `Int` below it.
@@ -2572,12 +2533,11 @@ pub fn int_width_range(width: NumericWidth) -> (i128, i128) {
         NumericWidth::U16 => (0, u16::MAX as i128),
         NumericWidth::U32 => (0, u32::MAX as i128),
         NumericWidth::U64 => (0, u64::MAX as i128),
-        // Floats are not range-checked here; their width is a separate fidelity gap.
+        // Float rounding does not use integer range checks.
         NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32 | NumericWidth::F64 => {
             (i64::MIN as i128, i64::MAX as i128)
         }
-        // decimal-widths D1: scaled-integer carriers fit their integer domain
-        // (d64 = i64×10⁻⁸); D4 owns runner arithmetic.
+        // A d64 scaled-integer carrier fits the i64 domain (i64×10⁻⁸).
         NumericWidth::D64 => (i64::MIN as i128, i64::MAX as i128),
         // `inf` has no bound: an `inf` operation never range-checks through
         // this i128 window (it computes on `Magnus`, `crate::inf`); the row
@@ -2588,7 +2548,7 @@ pub fn int_width_range(width: NumericWidth) -> (i128, i128) {
 }
 
 /// True when `value` is finite and its truncation toward zero lies in the
-/// integer range of `width` (`↦` float-to-integer is a check, D1.11).
+/// integer range of `width` (`↦` float-to-integer is a check).
 #[must_use]
 pub fn float_truncation_fits_width(value: f64, width: NumericWidth) -> bool {
     if !value.is_finite() {
@@ -2603,7 +2563,7 @@ pub fn float_truncation_fits_width(value: f64, width: NumericWidth) -> bool {
 
 /// Truncate a float carrier into the declared `numerus<W>` width, with Rust
 /// `as` semantics (clamping). Callers own the range check: `fractus ↦ numerus`
-/// only reaches this after `float_truncation_fits_width` (D1.11, D11.8); no
+/// only reaches this after `float_truncation_fits_width`; no
 /// `∷` path reaches it, since a float-to-integer ascription is a compile error.
 #[must_use]
 pub fn float_to_numerus_width(value: f64, width: NumericWidth) -> Value {
@@ -2629,11 +2589,9 @@ pub fn float_to_numerus_width(value: f64, width: NumericWidth) -> Value {
     }
 }
 
-// S07-12: the runner carries no local decimal carrier math. The scale factor
-// and the pure round-half-even quotient are `radix_codegen_shared::decimal`'s
-// — the one copy every tier (literal folding, emitted runtime code, this
-// runner) computes through. Re-exported here so `conversio` and the decimal
-// tests keep their `crate::value` import paths.
+// Decimal scale factors and round-half-even quotients share the implementation
+// used by literal folding and emitted runtime code. Re-exported here so
+// `conversio` and the decimal tests keep their `crate::value` import paths.
 pub(crate) use radix_codegen_shared::decimal::decimal_scale_factor;
 pub(crate) use radix_codegen_shared::decimal::round_half_even_quotient;
 
@@ -2715,7 +2673,7 @@ pub fn width_checked_mul(
     )
 }
 
-/// Floor division (ruling 14). A zero divisor reports `numerus division
+/// Floor division. A zero divisor reports `numerus division
 /// failed`; `MIN / -1` is the exact quotient and is range-checked like any
 /// other result.
 pub fn width_checked_div(
@@ -2846,13 +2804,15 @@ pub fn uint_width_checked_rem(
     check_uint_width((a % b) as u128, width, span, "numerus division failed")
 }
 
+// Scalar arithmetic and ordering
+
 /// Declared numeric width of `ty`, seeing a policy-float cell as the bare
-/// float of its width (D2: the cell adds no behavior of its own to evaluation,
-/// display or arithmetic; only a `trapping` store checks it, `store.rs`).
+/// float of its width: the cell adds no behavior of its own to evaluation,
+/// display or arithmetic; only a `trapping` store checks it (`store.rs`).
 ///
 /// This wraps [`radix_types::effective_width`] rather than extending it: that
 /// function also answers the type checker's widening predicates, where a bare
-/// float must not read as widening into a cell (D4).
+/// float must not read as widening into a cell.
 pub(crate) fn effective_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
     match types.get(ty) {
         Type::PolicyFloat(_, width) => Some(*width),
@@ -2873,7 +2833,7 @@ pub(crate) fn policy_float_cell(
     }
 }
 
-/// D1: whether storing `value` into a `trapping<width>` cell traps. NaN and
+/// Whether storing `value` into a `trapping<width>` cell traps. NaN and
 /// both infinities trap. Bare `f16` and `bf16` slots round at the store via
 /// [`round_float_at_slot`], so a trapping store traps exactly when the
 /// slot-rounded value is infinite. Nothing clamps.
@@ -2910,7 +2870,7 @@ pub(crate) fn round_float(value: f64, width: NumericWidth) -> f64 {
     }
 }
 
-/// Round a float at a store/conversion slot of `width` (ruling 26(d)): f16
+/// Round a float at a store/conversion slot of `width`: f16
 /// and bf16 round to their own formats, nearest-even, +/-inf past the finite
 /// range; f32 through binary32; f64 and non-float widths unchanged.
 pub(crate) fn round_float_at_slot(value: f64, width: NumericWidth) -> f64 {
@@ -2934,8 +2894,8 @@ fn float_binop(
     round_float(float_op(left, right), width)
 }
 
-/// Numeric binary dispatch. Integer operands compute exactly (d11-6 ruling
-/// 17a): the result must lie in the single 64-bit range, and the store into a
+/// Numeric binary dispatch. Bounded integer operands compute exactly within
+/// `[i64::MIN, u64::MAX]`; `inf` uses the unbounded carrier. The store into a
 /// slot applies the slot's policy. Scalar float operands and results are
 /// rounded at the declared width before and after the operation.
 pub fn numeric_binop(
@@ -2986,7 +2946,7 @@ pub fn add_values(
 /// runner scalars (floats by IEEE 754 totalOrder).
 pub(crate) fn compare_sort_values(left: &Value, right: &Value) -> std::cmp::Ordering {
     match (left, right) {
-        // `inf` (ruling 37): exact order against any integer carrier.
+        // `inf` has exact order against any integer carrier.
         (Value::Magnus(_), Value::Int(_) | Value::UInt(_) | Value::Magnus(_))
         | (Value::Int(_) | Value::UInt(_), Value::Magnus(_)) => {
             crate::exact_int::cmp_numeric(left, right).unwrap_or(std::cmp::Ordering::Equal)
@@ -3010,7 +2970,7 @@ pub(crate) fn compare_sort_values(left: &Value, right: &Value) -> std::cmp::Orde
                 a.cmp(&(*b as u64))
             }
         }
-        // IEEE 754 totalOrder (operator ruling 2026-09-24): -NaN < -∞ < … <
+        // IEEE 754 totalOrder: -NaN < -∞ < … <
         // -0.0 < +0.0 < … < +∞ < +NaN, so NaN never scrambles a float sort.
         (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
@@ -3019,12 +2979,12 @@ pub(crate) fn compare_sort_values(left: &Value, right: &Value) -> std::cmp::Orde
     }
 }
 
-/// Three-way compare through the ordering contract (D1.4).
+/// Three-way compare through the ordering contract.
 ///
-/// Integers by value, `fractus` by IEEE 754 totalOrder (operator default
-/// F2), text by Unicode code point (D1.6), `instans` by point in time, and
-/// tuples lexicographically. `None` for any other operand pair: a genus
-/// witness calls its own `compare` and never reaches this helper.
+/// Integers by value, `fractus` by IEEE 754 totalOrder, text by Unicode code
+/// point, `instans` by point in time, and tuples lexicographically. `None` for
+/// any other operand pair: a genus witness calls its own `compare` and never
+/// reaches this helper.
 pub(crate) fn contract_compare_values(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
     match (left, right) {
         (
@@ -3047,7 +3007,7 @@ pub(crate) fn contract_compare_values(left: &Value, right: &Value) -> Option<std
     }
 }
 
-/// IEEE 754-2019 `minimum` (operator ruling 2026-09-24): NaN in either
+/// IEEE 754-2019 `minimum`: NaN in either
 /// operand propagates, and -0.0 orders below +0.0.
 #[allow(clippy::float_cmp)] // IEEE ordering needs exact equality for the signed-zero tie
 pub(crate) fn ieee_minimum(a: f64, b: f64) -> f64 {
@@ -3060,7 +3020,7 @@ pub(crate) fn ieee_minimum(a: f64, b: f64) -> f64 {
     }
 }
 
-/// IEEE 754-2019 `maximum` (operator ruling 2026-09-24): NaN in either
+/// IEEE 754-2019 `maximum`: NaN in either
 /// operand propagates, and +0.0 orders above -0.0.
 #[allow(clippy::float_cmp)] // IEEE ordering needs exact equality for the signed-zero tie
 pub(crate) fn ieee_maximum(a: f64, b: f64) -> f64 {
@@ -3079,12 +3039,12 @@ pub fn compare_values(
     op: MirBinOp,
     span: Span,
 ) -> Result<Value, RunnerError> {
-    // IEEE 754 (operator ruling 2026-09-24): float pairs yield `None` when
+    // IEEE 754: float pairs yield `None` when
     // either side is NaN, and every ordered predicate is then false — NaN
     // flows through comparisons, it never traps.
     let ordering = match (&left, &right) {
-        // Integer and float operands compare their exact mathematical values
-        // (ruling 22): an integer above 2^53 is never rounded to a float.
+        // Integer and float operands compare their exact mathematical values:
+        // an integer above 2^53 is never rounded to a float.
         (
             Value::Int(_) | Value::UInt(_) | Value::Magnus(_) | Value::Float(_),
             Value::Int(_) | Value::UInt(_) | Value::Magnus(_) | Value::Float(_),
@@ -3119,7 +3079,7 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
             .is_some_and(|ord| ord == std::cmp::Ordering::Equal),
         // Mixed carriers compare by numeric value: a non-negative `Int` and a
         // `UInt` with the same magnitude are the same Faber integer.
-        // Integer and float operands compare their exact values (ruling 22);
+        // Integer and float operands compare their exact values;
         // NaN equals nothing. Fuzzy `≈` is a collection Approximate call and
         // does not use this exact-value helper.
         (
@@ -3143,7 +3103,7 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
             let mut chars = b.chars();
             chars.next() == Some(*a) && chars.next().is_none()
         }
-        // A ledger's insertion order is part of its value (L2e.1): entries
+        // A ledger's insertion order is part of its value: entries
         // compare slot-by-slot through [`LedgerValue::eq`]. `Rc::ptr_eq`
         // short-circuits the same cell before either side is borrowed, so a
         // shared ledger is never borrowed twice here.
@@ -3162,6 +3122,8 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
         _ => left == right,
     }
 }
+
+// Text, interpolation, and interval indices
 
 /// One-byte `ascii<1>` from a Unicode scalar. Non-ASCII fails closed.
 pub fn ascii1_from_scalar(ch: char, span: Span) -> Result<Value, RunnerError> {
@@ -3201,7 +3163,7 @@ pub(crate) fn proven_position(index: &Value) -> Option<usize> {
 
 /// Text of a value a `textus` consumer accepts. A scalar bracket projection
 /// (`s[i]`) carries the compact one-byte `Value::Ascii` because MIR places have
-/// no static type for the runner to widen by (F-44); every `Str`-only consumer
+/// no static type for the runner to widen by; every `Str`-only consumer
 /// reads its text through here so both carriers mean the same text.
 #[must_use]
 pub fn as_text_str(value: Value) -> Option<String> {
