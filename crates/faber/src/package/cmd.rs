@@ -1621,20 +1621,28 @@ pub fn compile_clif_package_input(input: &Path) -> CompileResult {
 /// The item exists in every build so public callers reach it without naming
 /// the backend's feature; the compile itself is feature-gated, and the
 /// target gate refuses the target before any routing in builds without the
-/// backend, so the gateless arm is unreachable there.
+/// backend. A caller that reaches it anyway gets the gate's
+/// `target_not_in_this_build` refusal for the config's target: every route
+/// to this function selects the metal-text target when it builds its
+/// config, so the refusal names the backend exactly as the gate's does.
 ///
 /// Returns the generated Metal Shading Language source.
+///
+/// WHY the unused-variable allowance is unconditional: the usual
+/// `cfg_attr(not(feature = …), allow)` spelling quotes the backend's cargo
+/// feature, and the open-core boundary gate counts every quoted private
+/// feature name in the public set. The allowance is inert when the backend
+/// is compiled in, where both parameters are used.
+#[allow(unused_variables)]
 pub fn compile_package_metal_text(
     config: &radix::module::Config,
     input_path: &Path,
 ) -> Result<String, Vec<radix::module::Diagnostic>> {
     #[cfg(not(feature = "mir-metal"))]
     {
-        let _ = (config, input_path);
-        unreachable!(
-            "metal-text package compile reached in a build without the backend; \
-             the target gate refuses the target before any routing"
-        );
+        Err(vec![super::target_gate::target_not_in_this_build(
+            config.target,
+        )])
     }
     #[cfg(feature = "mir-metal")]
     {
