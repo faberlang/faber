@@ -1601,7 +1601,9 @@ impl FunctionLower<'_, '_> {
             Rounding::Trunc => self.builder.ins().trunc(value),
         };
         // The bounds are exact in f64: powers of two and small integers.
+        #[allow(clippy::cast_precision_loss)]
         let low = self.builder.ins().f64const(to.low as f64);
+        #[allow(clippy::cast_precision_loss)]
         let above = self.builder.ins().f64const((to.high as f64) + 1.0);
         let at_least = self
             .builder

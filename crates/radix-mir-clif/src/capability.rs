@@ -193,7 +193,7 @@ pub(crate) fn is_mut_union(types: &TypeTable, param: &MirParam) -> bool {
 
 /// MIR range counters currently land in i64 locals after every increment.
 /// Conservatively decline a function with a backward edge, an inclusive comparison and
-/// i64::MAX: the sentinel after the inclusive endpoint cannot fit that local.
+/// `i64::MAX`: the sentinel after the inclusive endpoint cannot fit that local.
 /// This is structural, not a source-file or span heuristic; dynamic edges remain
 /// a separate lowering limitation.
 pub(crate) fn has_i64_edge_loop(function: &MirFunction) -> bool {
@@ -1068,7 +1068,7 @@ pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) ->
                 };
                 let route =
                     radix_lexer::textus_literal::decode_textus_literal(interner.resolve(*symbol));
-                if !routes.iter().any(|existing| *existing == route) {
+                if !routes.contains(&route) {
                     routes.push(route);
                 }
             }

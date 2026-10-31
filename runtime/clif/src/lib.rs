@@ -469,13 +469,14 @@ unsafe fn list_mut<'a>(handle: *mut List) -> &'a mut List {
     unsafe { &mut *handle }
 }
 
-fn list_new_from(arena: *const Arena, items: Vec<(i32, i64)>) -> *mut List {
+fn list_new_from(arena: *const Arena, items: &[(i32, i64)]) -> *mut List {
     arena.put(List {
-        items: ArenaBuf::from_slice(arena, &items),
+        items: ArenaBuf::from_slice(arena, items),
     })
 }
 
 /// Display one element; text elements are quoted as the runner quotes them.
+#[allow(clippy::cast_possible_truncation)] // the f32 display narrows on purpose
 fn element_text(tag: i32, bits: i64) -> String {
     let float = f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes()));
     match tag {
@@ -574,7 +575,7 @@ fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
                 .iter()
                 .map(|&(tag, bits)| (tag, duplicate(arena, tag, bits)))
                 .collect();
-            list_new_from(arena, items) as i64
+            list_new_from(arena, &items) as i64
         }
         TAG_STRUCT => {
             let source = unsafe { &*(bits as *const Record) };
@@ -662,6 +663,7 @@ fn map_index_capacity(count: usize) -> Option<usize> {
         .map(|capacity| capacity.max(8))
 }
 
+#[allow(clippy::cast_possible_truncation)] // the masked slot index fits usize on supported hosts
 fn map_index_build(arena: *const Arena, map: &mut Map) {
     map.indexed_len = map
         .entries
@@ -687,6 +689,7 @@ fn map_index_build(arena: *const Arena, map: &mut Map) {
     map.index_mask = capacity - 1;
 }
 
+#[allow(clippy::cast_possible_truncation)] // as map_index_build
 fn map_index_insert(arena: *const Arena, map: &mut Map, position: usize) {
     let (tag, bits, _, _) = map.entries[position];
     let Some(hash) = map_key_hash(tag, bits) else {
@@ -720,6 +723,7 @@ fn map_index_insert(arena: *const Arena, map: &mut Map, position: usize) {
     map.slots[slot] = position + 1;
 }
 
+#[allow(clippy::cast_possible_truncation)] // as map_index_build
 fn map_find(map: &Map, tag: i32, bits: i64) -> Option<usize> {
     if let Some(hash) = map_key_hash(tag, bits).filter(|_| !map.slots.is_empty()) {
         let mut slot = hash as usize & map.index_mask;
@@ -878,12 +882,12 @@ pub unsafe extern "C" fn __faber_clif_v1_map_keys(
     arena: *const Arena,
     map: *const Map,
 ) -> *mut List {
-    let items = unsafe { &*map }
+    let items: Vec<(i32, i64)> = unsafe { &*map }
         .entries
         .iter()
         .map(|&(tag, bits, _, _)| (tag, bits))
         .collect();
-    list_new_from(arena, items)
+    list_new_from(arena, &items)
 }
 
 /// Values as a new list.
@@ -896,12 +900,12 @@ pub unsafe extern "C" fn __faber_clif_v1_map_values(
     arena: *const Arena,
     map: *const Map,
 ) -> *mut List {
-    let items = unsafe { &*map }
+    let items: Vec<(i32, i64)> = unsafe { &*map }
         .entries
         .iter()
         .map(|&(_, _, tag, bits)| (tag, bits))
         .collect();
-    list_new_from(arena, items)
+    list_new_from(arena, &items)
 }
 
 /// Print one map or set line.
@@ -948,16 +952,14 @@ pub extern "C" fn __faber_clif_v1_opt_some(
 /// `handle` is null or a present optional.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_opt_bits(
-    _arena: *const Arena,
+    arena: *const Arena,
     handle: *const Present,
 ) -> i64 {
-    match unsafe { handle.as_ref() } {
-        Some(present) => present.bits,
-        None => unsafe {
-            let message = text_new(_arena, b"unwrap of nihil");
-            __faber_clif_v1_abort_text(_arena, message)
-        },
-    }
+    let Some(present) = (unsafe { handle.as_ref() }) else {
+        let message = text_new(arena, b"unwrap of nihil");
+        unsafe { __faber_clif_v1_abort_text(arena, message) }
+    };
+    present.bits
 }
 
 /// Payload bits, or `fallback` when none.
@@ -1141,7 +1143,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_from_record(
 /// New empty list.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_list_new(arena: *const Arena) -> *mut List {
-    list_new_from(arena, Vec::new())
+    list_new_from(arena, &[])
 }
 
 /// Append one element.
@@ -1251,6 +1253,9 @@ pub unsafe extern "C" fn __faber_clif_v1_list_set(
     }
 }
 
+/// The runner's float equality is the exact `==` on the reconstructed bits
+/// (signed zero ties compare equal), not an epsilon compare.
+#[allow(clippy::float_cmp)]
 fn element_equal(tag: i32, left: i64, right: i64) -> bool {
     match tag {
         tag if is_float_tag(tag) => {
@@ -1340,7 +1345,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_reversed(
 ) -> *mut List {
     let mut items = unsafe { list_ref(list) }.items.as_slice().to_vec();
     items.reverse();
-    list_new_from(arena, items)
+    list_new_from(arena, &items)
 }
 
 fn element_order(tag: i32, left: i64, right: i64) -> std::cmp::Ordering {
@@ -1403,7 +1408,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sorted(
 ) -> *mut List {
     let mut items = unsafe { list_ref(list) }.items.as_slice().to_vec();
     items.sort_by(|a, b| element_order(a.0, a.1, b.1));
-    list_new_from(arena, items)
+    list_new_from(arena, &items)
 }
 
 /// A new copy ordered stably by a parallel list of keys; a length mismatch
@@ -1425,7 +1430,8 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sorted_by_keys(
     }
     let mut order: Vec<usize> = (0..items.len()).collect();
     order.sort_by(|&a, &b| element_order(keys[a].0, keys[a].1, keys[b].1));
-    list_new_from(arena, order.into_iter().map(|at| items[at]).collect())
+    let ordered: Vec<(i32, i64)> = order.into_iter().map(|at| items[at]).collect();
+    list_new_from(arena, &ordered)
 }
 
 /// Print one list line.
@@ -1596,11 +1602,11 @@ pub unsafe extern "C" fn __faber_clif_v1_text_chars(
     arena: *const Arena,
     text: *const u8,
 ) -> *mut List {
-    let items = text_str(unsafe { text_bytes(text) })
+    let items: Vec<(i32, i64)> = text_str(unsafe { text_bytes(text) })
         .chars()
         .map(|ch| (TAG_CHAR, char_text(arena, ch) as i64))
         .collect();
-    list_new_from(arena, items)
+    list_new_from(arena, &items)
 }
 
 /// `f32` to the nearest `f16` pattern, ties to even.
@@ -1869,7 +1875,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_appended(
 ) -> *mut List {
     let mut items = unsafe { list_ref(list) }.items.as_slice().to_vec();
     items.push((tag, bits));
-    list_new_from(arena, items)
+    list_new_from(arena, &items)
 }
 
 fn clamp_range(start: i64, end: i64, length: usize) -> (usize, usize) {
@@ -1892,7 +1898,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_slice(
 ) -> *mut List {
     let items = &unsafe { list_ref(list) }.items;
     let (start, end) = clamp_range(start, end, items.len());
-    list_new_from(arena, items[start..end].to_vec())
+    list_new_from(arena, &items[start..end])
 }
 
 /// A new text of the clamped character range `start..end`.
@@ -1934,7 +1940,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_window(
         1 => (length.saturating_sub(count), length),
         _ => (count.min(length), length),
     };
-    list_new_from(arena, items[start..end].to_vec())
+    list_new_from(arena, &items[start..end])
 }
 
 fn present_box(arena: *const Arena, item: Option<(i32, i64)>) -> *const Present {
@@ -2045,11 +2051,11 @@ pub unsafe extern "C" fn __faber_clif_v1_text_split(
 ) -> *mut List {
     let text = text_str(unsafe { text_bytes(handle) });
     let delimiter = text_str(unsafe { text_bytes(delimiter) });
-    let items = text
+    let items: Vec<(i32, i64)> = text
         .split(&*delimiter)
         .map(|part| (TAG_TEXT, text_new(arena, part.as_bytes()) as i64))
         .collect();
-    list_new_from(arena, items)
+    list_new_from(arena, &items)
 }
 
 /// A text with every occurrence of `from` replaced by `to`.
@@ -2123,7 +2129,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_extremum(
     mode: i32,
 ) -> *mut List {
     let float_bound = f64::from_bits(u64::from_ne_bytes(bound.to_ne_bytes()));
-    let items = unsafe { list_ref(list) }
+    let items: Vec<(i32, i64)> = unsafe { list_ref(list) }
         .items
         .iter()
         .map(|&(tag, bits)| {
@@ -2145,7 +2151,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_extremum(
             (tag, picked)
         })
         .collect();
-    list_new_from(arena, items)
+    list_new_from(arena, &items)
 }
 
 /// Abort with a text message, the runner's `abort: <message>` (D5).
@@ -2526,11 +2532,11 @@ pub unsafe extern "C" fn __faber_clif_v1_list_retag(
 ) -> *mut List {
     list_new_from(
         arena,
-        unsafe { list_ref(list) }
+        &unsafe { list_ref(list) }
             .items
             .iter()
             .map(|&(_, bits)| (tag, bits))
-            .collect(),
+            .collect::<Vec<(i32, i64)>>(),
     )
 }
 
@@ -2539,6 +2545,11 @@ pub unsafe extern "C" fn __faber_clif_v1_list_retag(
 /// # Safety
 ///
 /// `list` is a live runtime list.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)] // the scalar crosses as its raw bit pattern
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_list_read_scalar(
     _arena: *const Arena,
@@ -2579,6 +2590,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_read_scalar(
 
 /// A scalar written as bytes in the byte order of a flag; see the generator's
 /// `SCALAR_BYTES`.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // the scalar crosses as its raw bit pattern
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_scalar_bytes(
     arena: *const Arena,
@@ -2599,10 +2611,10 @@ pub extern "C" fn __faber_clif_v1_scalar_bytes(
     };
     list_new_from(
         arena,
-        bytes
+        &bytes
             .into_iter()
             .map(|byte| (TAG_BITS, i64::from(byte)))
-            .collect(),
+            .collect::<Vec<(i32, i64)>>(),
     )
 }
 
@@ -2619,7 +2631,7 @@ unsafe fn interval_parts(handle: *const List) -> (i64, i64, bool) {
 fn interval_list(arena: *const Arena, start: i64, end: i64, inclusive: bool) -> *mut List {
     list_new_from(
         arena,
-        vec![
+        &[
             (TAG_INT, start),
             (TAG_INT, end),
             (TAG_BOOL, i64::from(inclusive)),
@@ -2729,12 +2741,12 @@ pub unsafe extern "C" fn __faber_clif_v1_interval_materialize(
     interval: *const List,
 ) -> *mut List {
     let (start, end, inclusive) = unsafe { interval_parts(interval) };
-    let items = if inclusive {
+    let items: Vec<(i32, i64)> = if inclusive {
         (start..=end).map(|value| (TAG_INT, value)).collect()
     } else {
         (start..end).map(|value| (TAG_INT, value)).collect()
     };
-    list_new_from(arena, items)
+    list_new_from(arena, &items)
 }
 
 /// A copy of the range of a text (in characters) an interval names; a range
@@ -2780,7 +2792,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_range(
     let items = &unsafe { list_ref(list) }.items;
     let (start, end) = (i128::from(start), i128::from(end) + i128::from(inclusive));
     match window_inside(start, end, items.len()) {
-        Some((start, end)) => list_new_from(arena, items[start..end].to_vec()),
+        Some((start, end)) => list_new_from(arena, &items[start..end]),
         None => exact_trap(&trap_text::list_window_outside(start, end, items.len())),
     }
 }
@@ -2791,6 +2803,11 @@ pub unsafe extern "C" fn __faber_clif_v1_list_range(
 /// # Safety
 ///
 /// `list` is a live runtime list.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)] // the regrouped elements cross as their raw bit patterns
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_list_rewidth(
     arena: *const Arena,
@@ -2819,7 +2836,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_rewidth(
         return std::ptr::null_mut();
     }
     let raw_tag = TAG_BITS + i32::try_from(to.trailing_zeros()).unwrap_or(0);
-    let out = bytes
+    let out: Vec<(i32, i64)> = bytes
         .chunks_exact(to)
         .map(|chunk| {
             let mut pattern = 0_u64;
@@ -2840,7 +2857,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_rewidth(
             }
         })
         .collect();
-    list_new_from(arena, out)
+    list_new_from(arena, &out)
 }
 
 /// A non-negative integer as fixed-width, zero-padded, lowercase digits in
@@ -2888,7 +2905,13 @@ pub unsafe extern "C" fn __faber_clif_v1_text_encode(
             source.chars().map(|ch| i64::from(u32::from(ch))).collect(),
         ),
     };
-    list_new_from(arena, units.into_iter().map(|unit| (tag, unit)).collect())
+    list_new_from(
+        arena,
+        &units
+            .into_iter()
+            .map(|unit| (tag, unit))
+            .collect::<Vec<(i32, i64)>>(),
+    )
 }
 
 /// A list of unit patterns to text; null when the list does not decode.
@@ -3007,12 +3030,12 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
             if list.items.iter().all(|&(tag, _)| tag == TAG_BITS) {
                 (TAG_LIST, bits)
             } else {
-                let items = list
+                let items: Vec<(i32, i64)> = list
                     .items
                     .iter()
                     .map(|&(tag, bits)| box_open_element(arena, tag, bits))
                     .collect();
-                (TAG_LIST, list_new_from(arena, items) as i64)
+                (TAG_LIST, list_new_from(arena, &items) as i64)
             }
         }
         TAG_MAP => {

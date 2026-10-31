@@ -2,9 +2,9 @@
   "targets": {
     "clif": {
       "outcome": "known-fail",
-      "phase": "emit",
+      "phase": "build",
       "diagnostic_contains": "clif-subset",
-      "reason": "The clif package emitter declines this case at emit: the MIR capability classifier reports the `clif-subset` issue before any code is generated, so the fs leaf (`solum`) is never lowered and neither fault is measured. The `solum` leaf is declared for clif and served through the shared conversation runtime (the stdio rows prove that port); the missing piece is the clif lowering subset for the MIR shapes this proof imports, which lands as its own change. Re-measure this row when that subset widens."
+      "reason": "The clif package builder declines this case during lowering: the fs leaf is declared for clif and served through the shared conversation runtime, but the wrapper reads its open-data reply through a text-keyed index on a `valor` place (norma:value `map_lookup`), and the clif lowering has no native read for an open-data map element, so the shape is refused by name (`clif-subset`, shape `index of a non-list`). Re-measure this row when open-data map indexing lowers on clif."
     },
     "c": {
       "outcome": "known-fail",

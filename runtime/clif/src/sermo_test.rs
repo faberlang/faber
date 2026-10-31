@@ -371,7 +371,7 @@ fn boxed_opener(tag: i32, bits: i64) -> *const crate::Present {
 
 /// A boxed opener payload holding a list of tagged elements.
 fn boxed_list(elements: &[(i32, i64)]) -> *const crate::Present {
-    let list = crate::list_new_from(crate::test_arena_ptr(), elements.to_vec());
+    let list = crate::list_new_from(crate::test_arena_ptr(), elements);
     boxed_opener(crate::TAG_LIST, ptr_bits(list))
 }
 

@@ -279,11 +279,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         }
         // The CLIF host subset carries fixed-width vectors as tagged lists;
         // vector stores duplicate them, and lane projections use list access.
-        Type::Vector(element, _) => {
-            rep_of(table, MirType::semantic(*element))?;
-            Ok(Rep::List)
-        }
-        Type::Array(element) | Type::BoundedArray { element, .. } | Type::Cursor(element) => {
+        Type::Vector(element, _)
+        | Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::Cursor(element) => {
             rep_of(table, MirType::semantic(*element))?;
             Ok(Rep::List)
         }
@@ -1122,7 +1121,7 @@ impl FunctionLower<'_, '_> {
                 );
                 self.call_runtime(&abi::RECORD_GET, &[current, position])?
             }
-            _ => {
+            MirProjection::MatrixCell { .. } => {
                 return Err(Decline::new(format!(
                     "place projection {projection:?} read"
                 )));
@@ -1470,7 +1469,7 @@ impl FunctionLower<'_, '_> {
             } => Ok(self.capture_slot(*environment, *source)?.1),
             // A cell is typed with its content.
             MirProjection::SharedCell => Ok(ty),
-            _ => Err(Decline::new(format!(
+            MirProjection::MatrixCell { .. } => Err(Decline::new(format!(
                 "place projection {projection:?} type"
             ))),
         }
@@ -4966,8 +4965,6 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         argument: &MirOperand,
     ) -> Lowered<()> {
-        let types = self.state.input.types;
-        let target = resolve(types, conversion.target_ty.semantic_id()).clone();
         // The reply kinds the runtime materializes, chosen by target type.
         enum Reply {
             Drain,
@@ -4980,6 +4977,8 @@ impl FunctionLower<'_, '_> {
             Valor,
             Instant,
         }
+        let types = self.state.input.types;
+        let target = resolve(types, conversion.target_ty.semantic_id()).clone();
         let reply = match &target {
             Type::Primitive(Primitive::Vacuum) => Reply::Drain,
             Type::Primitive(Primitive::Numerus) => Reply::Int,
@@ -5001,7 +5000,7 @@ impl FunctionLower<'_, '_> {
         // The fault crossing runs after the materialization; a channel no
         // crossing can serve declines the whole conversion before any code.
         let crossing = conversion.recovery.is_none();
-        if crossing && !matches!(self.error_rep, None | Some(Rep::Opt) | Some(Rep::Text)) {
+        if crossing && !matches!(self.error_rep, None | Some(Rep::Opt | Rep::Text)) {
             return Err(Decline::new("sermo fault channel"));
         }
         // A unit conversation is consumed for effects and has no result

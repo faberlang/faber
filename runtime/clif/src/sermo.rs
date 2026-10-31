@@ -422,8 +422,7 @@ fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
             let bytes = items
                 .iter()
                 .map(|(tag, bits)| match *tag {
-                    super::TAG_BITS => u8::try_from(*bits).ok(),
-                    super::TAG_INT => u8::try_from(*bits).ok(),
+                    super::TAG_BITS | super::TAG_INT => u8::try_from(*bits).ok(),
                     _ => None,
                 })
                 .collect::<Option<Vec<u8>>>();
@@ -610,7 +609,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_i8(
     let Some(open) = slot(&mut table, handle) else {
         return fallback;
     };
-    match record(open, |conversation| conversation.bool()) {
+    match record(open, Conversation::bool) {
         Ok(value) => i8::from(value),
         Err(_) => fallback,
     }
@@ -677,10 +676,10 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
     };
     super::list_new_from(
         arena,
-        bytes
+        &bytes
             .iter()
             .map(|byte| (super::TAG_BITS, i64::from(*byte)))
-            .collect(),
+            .collect::<Vec<(i32, i64)>>(),
     )
 }
 
@@ -701,7 +700,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
     };
     super::list_new_from(
         arena,
-        texts
+        &texts
             .iter()
             .map(|text| {
                 (
@@ -709,7 +708,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
                     super::text_new(arena, text.as_bytes()) as i64,
                 )
             })
-            .collect(),
+            .collect::<Vec<(i32, i64)>>(),
     )
 }
 
@@ -718,6 +717,9 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
 /// A `nihil` reply has no element (`None`): the runner's single-value
 /// materialization answers `nihil` when the stream carried no item.
 fn reply_element(arena: *const super::Arena, reply: &Reply) -> Option<(i32, i64)> {
+    // The replies cross as tagged bit patterns; the pointer and float bits
+    // reinterpreted as `i64` are the payload contract.
+    #[allow(clippy::cast_possible_wrap)]
     match reply {
         Reply::Unit => None,
         Reply::Bool(value) => Some((super::TAG_BOOL, i64::from(*value))),
@@ -741,10 +743,10 @@ fn reply_element(arena: *const super::Arena, reply: &Reply) -> Option<(i32, i64)
                         )
                     })
                 })
-                .collect();
+                .collect::<Vec<(i32, i64)>>();
             Some((
                 super::TAG_LIST,
-                super::list_new_from(arena, elements) as i64,
+                super::list_new_from(arena, &elements) as i64,
             ))
         }
     }
@@ -753,17 +755,17 @@ fn reply_element(arena: *const super::Arena, reply: &Reply) -> Option<(i32, i64)
 fn byte_list(arena: *const super::Arena, bytes: &[u8]) -> *mut super::List {
     super::list_new_from(
         arena,
-        bytes
+        &bytes
             .iter()
             .map(|byte| (super::TAG_BITS, i64::from(*byte)))
-            .collect(),
+            .collect::<Vec<(i32, i64)>>(),
     )
 }
 
 fn text_list(arena: *const super::Arena, texts: &[String]) -> *mut super::List {
     super::list_new_from(
         arena,
-        texts
+        &texts
             .iter()
             .map(|text| {
                 (
@@ -771,7 +773,7 @@ fn text_list(arena: *const super::Arena, texts: &[String]) -> *mut super::List {
                     super::text_new(arena, text.as_bytes()) as i64,
                 )
             })
-            .collect(),
+            .collect::<Vec<(i32, i64)>>(),
     )
 }
 
@@ -786,8 +788,8 @@ fn reply_map(arena: *const super::Arena, fields: &[(String, Reply)]) -> *mut sup
         let key_text = super::text_new(arena, key.as_bytes());
         // SAFETY: `map` is a live map this module just created.
         unsafe {
-            super::__faber_clif_v1_map_set(arena, map, super::TAG_TEXT, key_text as i64, tag, bits)
-        };
+            super::__faber_clif_v1_map_set(arena, map, super::TAG_TEXT, key_text as i64, tag, bits);
+        }
     }
     map
 }
@@ -810,11 +812,32 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_valor(
         return std::ptr::null_mut();
     };
     match record(open, Conversation::reply) {
-        Ok(reply) => reply_element(arena, &reply)
-            .map(|(tag, bits)| arena.put(super::Present { tag, bits }))
-            .unwrap_or(std::ptr::null_mut()),
+        Ok(reply) => reply_element(arena, &reply).map_or(std::ptr::null_mut(), |(tag, bits)| {
+            arena.put(super::Present { tag, bits })
+        }),
         Err(_) => std::ptr::null_mut(),
     }
+}
+
+/// A runtime map of `text -> text` entries, the fault record's carrier.
+fn text_map(arena: *const super::Arena, entries: &[(&str, &str)]) -> *mut super::Map {
+    let map = super::__faber_clif_v1_map_new(arena, 0);
+    for (key, value) in entries {
+        let key_text = super::text_new(arena, key.as_bytes());
+        let value_text = super::text_new(arena, value.as_bytes());
+        // SAFETY: `map` is a live map this module just created.
+        unsafe {
+            super::__faber_clif_v1_map_set(
+                arena,
+                map,
+                super::TAG_TEXT,
+                key_text as i64,
+                super::TAG_TEXT,
+                value_text as i64,
+            );
+        }
+    }
+    map
 }
 
 /// The recorded fault of conversation `handle` as the two-entry `kind`/`path`
@@ -833,33 +856,10 @@ pub extern "C" fn __faber_clif_v1_sermo_fault_record(
     let Some(fault) = slot(&mut table, handle).and_then(|open| open.fault.clone()) else {
         return std::ptr::null_mut();
     };
-    let kind = super::text_new(arena, fault.kind_name().as_bytes());
-    let path = super::text_new(arena, fault.path().as_bytes());
-    let key_kind = super::text_new(arena, b"kind");
-    let key_path = super::text_new(arena, b"path");
-    let map = super::__faber_clif_v1_map_new(arena, 0);
-    // SAFETY: `map` is a live map this module just created.
-    unsafe {
-        super::__faber_clif_v1_map_set(
-            arena,
-            map,
-            super::TAG_TEXT,
-            key_kind as i64,
-            super::TAG_TEXT,
-            kind as i64,
-        )
-    };
-    // SAFETY: as above.
-    unsafe {
-        super::__faber_clif_v1_map_set(
-            arena,
-            map,
-            super::TAG_TEXT,
-            key_path as i64,
-            super::TAG_TEXT,
-            path as i64,
-        )
-    };
+    let map = text_map(
+        arena,
+        &[("kind", fault.kind_name()), ("path", fault.path())],
+    );
     arena.put(super::Present {
         tag: super::TAG_MAP,
         bits: map as i64,
