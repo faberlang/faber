@@ -1,10 +1,10 @@
 //! Native effect leaves shared by the interpreter (`faber run`) and generated
 //! Rust (`faber build`).
 //!
-//! Nine leaves, one route prefix each: `fs` (`solum:`), `stdio` (`consolum:`),
+//! Ten leaves, one route prefix each: `fs` (`solum:`), `stdio` (`consolum:`),
 //! `process` (`processus:`), `clock` (`tempus:`), `entropy` (`aleator:`),
 //! `tcp` (`caelum:`), `http` (`http:`), `machine` (`machina:`), and
-//! `websocket` (`websocket:`).
+//! `websocket` (`websocket:`), and SQLite (`db:`; runner and Rust).
 //!
 //! `LEAVES` is the single registration, and both `is_route` and `serve` read
 //! it, so a leaf cannot be answerable for one and missing from the other.
@@ -14,6 +14,7 @@ mod sha256;
 mod value;
 
 pub mod clock;
+pub mod db;
 pub mod entropy;
 pub mod fs;
 pub mod http;
@@ -34,6 +35,7 @@ type LeafServe = fn(&str, &[Arg]) -> Option<Result<Reply, LeafError>>;
 
 /// Every shared leaf, in dispatch order.
 const LEAVES: &[(LeafIsRoute, LeafServe)] = &[
+    (db::is_route, db::serve),
     (fs::is_route, fs::serve),
     (stdio::is_route, stdio::serve),
     (process::is_route, process::serve),
@@ -75,4 +77,5 @@ pub fn reset_execution_state() {
     http::reset_handles();
     machine::reset_previous();
     websocket::reset_handles();
+    db::reset_handles();
 }

@@ -430,6 +430,10 @@ fn diagnostic_name(kind: MirDiagnosticKind) -> &'static str {
 
 fn sermo_name(op: &MirSermoOp) -> &'static str {
     match op {
+        MirSermoOp::ReleaseStorage => "release_storage",
+        MirSermoOp::ResourceId => "resource_id",
+        MirSermoOp::ResourceIdFailed => "resource_id_failed",
+        MirSermoOp::ResourceIdError => "resource_id_error",
         MirSermoOp::ViewMeus => "view_meus",
         MirSermoOp::ViewTuus => "view_tuus",
         MirSermoOp::Send => "send",

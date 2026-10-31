@@ -1603,6 +1603,9 @@ impl FunctionBuilder<'_> {
                 "meus" => radix_mir::MirSermoOp::ViewMeus,
                 "tuus" => radix_mir::MirSermoOp::ViewTuus,
                 "close" if args.is_empty() => return self.lower_sermo_close(receiver, expr),
+                "resource_id" if args.len() == 1 => {
+                    return self.lower_sermo_resource_id(receiver, &args[0], expr);
+                }
                 _ => return None,
             }
         } else if Some(receiver_def) == self.context.meus_def {
@@ -1845,6 +1848,47 @@ impl FunctionBuilder<'_> {
         self.fail_with_textus(message, span);
         self.switch_to(ok_id);
         Some(closed)
+    }
+
+    /// `lease.resource_id(kind)`: the authenticated native resource id behind
+    /// a channel lease, failing through the innermost alternate exit with the
+    /// lookup's message when the lease is closed or the capability kind is
+    /// unrelated (the caller's fault mapping turns that into `Closed` /
+    /// `Admission`). The Rust emitter runs the same lookup as a failable
+    /// `faber::frame::sermo_resource_id` call.
+    fn lower_sermo_resource_id(
+        &mut self,
+        receiver: &HirExpression,
+        kind: &HirCallArg,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let span = expr.span;
+        let sermo = self.lower_expr_value(receiver)?;
+        let mut args = vec![sermo.clone()];
+        args.extend(self.lower_hir_call_args(std::slice::from_ref(kind))?);
+        let id_ty = self.expr_ty(expr)?;
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let sermo_op = |op| MirIntrinsic::Sermo(op);
+        let id = self.runtime_call_value(sermo_op(radix_mir::MirSermoOp::ResourceId), args, id_ty, span);
+        let failed = self.runtime_call_value(
+            sermo_op(radix_mir::MirSermoOp::ResourceIdFailed),
+            vec![sermo.clone()],
+            bivalens,
+            span,
+        );
+        let fail_id = self.fresh_block(span);
+        let ok_id = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: failed, then_block: fail_id, else_block: ok_id },
+            span,
+        );
+        self.switch_to(fail_id);
+        let message =
+            self.runtime_call_value(sermo_op(radix_mir::MirSermoOp::ResourceIdError), vec![sermo], textus, span);
+        self.fail_with_textus(message, span);
+        self.switch_to(ok_id);
+        Some(id)
     }
 
     fn lower_atomic_method(

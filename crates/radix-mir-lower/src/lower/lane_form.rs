@@ -493,6 +493,7 @@ impl FunctionBuilder<'_> {
             perge_target: Some(done_id),
             rumpe_target: done_id,
             rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
         });
         self.visit_block(body);
         self.breakables.pop();
