@@ -1,5 +1,5 @@
 //! Captured tensor elements and scalar returns from kernel calls, and the comparator that finds
-//! the first divergence between two runs of one program (the C3 comparator).
+//! the first divergence between two runs of one program.
 //!
 //! A run captures one [`KernelTraceRecord`] per source-level kernel call: a
 //! call, from non-kernel code, to a compute-stage function. The reference run
@@ -15,8 +15,8 @@ use crate::{RunnerError, kernel_dispatch};
 use radix_lexer::Span;
 use std::fmt;
 
-/// Absolute float tolerance of a conforming kernel result (the repo kernel
-/// tolerance policy, `numeric-model.md` row 17).
+/// Absolute float tolerance of a conforming kernel result, per the kernel
+/// tolerance policy in `numeric-model.md`.
 pub const FLOAT_ATOL: f64 = 1e-6;
 
 /// Relative float tolerance of a conforming kernel result, measured against
@@ -68,7 +68,9 @@ impl ReductionExtent {
     /// a reordered sum and the exactly rounded one.
     #[must_use]
     pub fn bound(&self) -> f64 {
-        let terms = self.partial_len.saturating_sub(1) + self.partials.saturating_sub(1);
+        // Each count fits u64, but their combined addition count may not.
+        let terms = u128::from(self.partial_len.saturating_sub(1))
+            + u128::from(self.partials.saturating_sub(1));
         terms as f64 * self.unit_roundoff * self.sum_abs
     }
 }
@@ -410,27 +412,24 @@ pub fn compare_traces(reference: &[KernelTraceRecord], device: &[KernelTraceReco
     let mut conforming_elements = 0;
     for (position, (want, got)) in reference.iter().zip(device).enumerate() {
         let call = position + 1;
-        let diverge = |detail| {
-            Some(Divergence {
-                call,
-                physical_stages: got.physical_stages,
-                entry: want.entry.clone(),
-                detail,
-            })
-        };
-        let divergence = if want.entry == got.entry {
-            compare_record(want, got, &mut conforming_elements).and_then(diverge)
+        let detail = if want.entry == got.entry {
+            compare_record(want, got, &mut conforming_elements)
         } else {
-            diverge(DivergenceDetail::Entry {
+            Some(DivergenceDetail::Entry {
                 reference: want.entry.clone(),
                 device: got.entry.clone(),
             })
         };
-        if divergence.is_some() {
+        if let Some(detail) = detail {
             return Comparison {
                 calls_compared: call,
                 conforming_elements,
-                divergence,
+                divergence: Some(Divergence {
+                    call,
+                    physical_stages: got.physical_stages,
+                    entry: want.entry.clone(),
+                    detail,
+                }),
             };
         }
     }
