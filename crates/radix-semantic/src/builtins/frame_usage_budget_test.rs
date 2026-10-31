@@ -140,6 +140,99 @@ fn frame_type_annotation_registers_builtins_without_a_frame_member_call() {
 }
 
 #[test]
+fn registered_frame_identities_do_not_inject_an_unused_frame_preamble() {
+    let mut parsed = radix_parser::parse(radix_lexer::lex("print(1)\n"));
+    assert!(
+        parsed.errors.is_empty(),
+        "parse errors: {:?}",
+        parsed.errors
+    );
+    let program = parsed.program.take().expect("program");
+    let mut types = crate::TypeTable::new();
+    let mut resolver = crate::Resolver::new();
+    let mut interner = parsed.interner;
+
+    // Imported interfaces can register frame identities for remapping private
+    // channel fields, without making those types a source-level dependency.
+    super::register(&mut resolver, &mut types, &mut interner);
+    let frame_defs = [
+        super::scrinium_def_id(&resolver),
+        super::status_def_id(&resolver),
+        super::sermo_def_id(&resolver),
+        super::meus_def_id(&resolver),
+        super::tuus_def_id(&resolver),
+    ];
+    let mut items = Vec::new();
+
+    crate::builtins::inject_hir_items(
+        &mut items,
+        &program,
+        &mut resolver,
+        &mut types,
+        &mut interner,
+        None,
+    );
+
+    assert!(
+        frame_defs
+            .into_iter()
+            .flatten()
+            .all(|def_id| items.iter().all(|item| item.def_id != def_id)),
+        "interface-only frame registration must not inject frame HIR items"
+    );
+}
+
+#[test]
+fn norma_db_import_registers_frame_types_for_resource_ownership() {
+    let mut parsed = radix_parser::parse(radix_lexer::lex("importa ex \"norma:db\" db\n"));
+    assert!(
+        parsed.errors.is_empty(),
+        "parse errors: {:?}",
+        parsed.errors
+    );
+    let program = parsed.program.take().expect("program");
+    assert_eq!(
+        program.statements.iter().find_map(|stmt| match &stmt.kind {
+            radix_syntax::StmtKind::Import(import) => Some(parsed.interner.resolve(import.path)),
+            _ => None,
+        }),
+        Some("norma:db"),
+        "the source import should be visible to the frame-use scanner"
+    );
+    assert!(
+        program_needs_frame_types(&program, &parsed.interner, None),
+        "the database API owns private frame leases even when source does not name `channel`"
+    );
+}
+
+#[test]
+fn status_variant_names_do_not_claim_import_bindings() {
+    let mut types = crate::TypeTable::new();
+    let mut resolver = crate::Resolver::new();
+    let mut interner = Interner::new();
+    let item = interner.intern("item");
+    let import_def = resolver.fresh_def_id();
+    resolver
+        .define(crate::Symbol {
+            def_id: import_def,
+            name: item,
+            kind: crate::SymbolKind::Module,
+            ty: None,
+            mutable: false,
+            span: Span::default(),
+        })
+        .expect("module alias");
+
+    super::register(&mut resolver, &mut types, &mut interner);
+
+    assert_eq!(
+        resolver.lookup(item),
+        Some(import_def),
+        "the built-in `status.item` variant must not shadow an imported module"
+    );
+}
+
+#[test]
 fn builtin_frame_symbols_are_defined_without_debug_assertions() {
     let mut types = crate::TypeTable::new();
     let mut resolver = crate::Resolver::new();

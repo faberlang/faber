@@ -804,6 +804,11 @@ fn file_interface_extracts_and_reimports_class_with_channel_field() {
     let mut consumer_types = TypeTable::new();
     let mut consumer_interner = Interner::new();
     let mut consumer_resolver = Resolver::new();
+    crate::builtins::frame_types::register(
+        &mut consumer_resolver,
+        &mut consumer_types,
+        &mut consumer_interner,
+    );
     let skipped = consumer_resolver
         .set_file_interfaces_from_snapshots(
             &BTreeMap::from([("provider".to_owned(), interface)]),
