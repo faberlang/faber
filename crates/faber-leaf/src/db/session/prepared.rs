@@ -194,11 +194,15 @@ fn prepared_connection_loop(
         };
         match route.as_str() {
             ROUTE_PREPARE => reply(prepare_connection(connection, &args, &mut prepared, ledger)),
-            ROUTE_PREPARED_EXECUTE | ROUTE_PREPARED_RETURNING_ID => reply(
-                prepared_execute_connection(&route, &args, &mut prepared, ledger),
-            ),
+            ROUTE_PREPARED_EXECUTE | ROUTE_PREPARED_RETURNING_ID => reply(prepared_execute_inner(
+                &route,
+                &args,
+                0,
+                &mut prepared,
+                ledger,
+            )),
             ROUTE_PREPARED_CLOSE => {
-                let result = prepared_close_connection(&args, &mut prepared, ledger);
+                let result = prepared_close_inner(&args, 0, &mut prepared, ledger);
                 let empty = prepared.is_empty();
                 reply(result);
                 if empty {
@@ -289,8 +293,7 @@ pub(super) fn transaction_loop(
                 ledger,
             )),
             ROUTE_PREPARED_EXECUTE | ROUTE_PREPARED_RETURNING_ID => {
-                let result =
-                    prepared_execute_transaction(&route, &args, token, &mut prepared, ledger);
+                let result = prepared_execute_inner(&route, &args, token, &mut prepared, ledger);
                 if route == ROUTE_PREPARED_RETURNING_ID && result.is_err() {
                     drop(prepared);
                     let rollback_ok = transaction.rollback().is_ok();
@@ -300,12 +303,9 @@ pub(super) fn transaction_loop(
                 }
                 reply(result);
             }
-            ROUTE_PREPARED_CLOSE => reply(prepared_close_transaction(
-                token,
-                &args,
-                &mut prepared,
-                ledger,
-            )),
+            ROUTE_PREPARED_CLOSE => {
+                reply(prepared_close_inner(&args, token, &mut prepared, ledger))
+            }
             ROUTE_EXECUTE | ROUTE_QUERY | ROUTE_NEXT | ROUTE_BEGIN => {
                 reply(Err(fault_error(DbFault::busy(
                     route.as_str(),
@@ -443,25 +443,6 @@ fn prepare_sql(args: &[Arg], owner: i64, route: &str) -> Result<String, LeafErro
         return Err(fault_error(DbFault::bind(route, "SQL must be a string")));
     };
     Ok(sql.clone())
-}
-
-fn prepared_execute_connection(
-    route: &str,
-    args: &[Arg],
-    prepared: &mut HashMap<i64, PreparedStatement<'_>>,
-    ledger: &TokenLedger,
-) -> Result<Reply, LeafError> {
-    prepared_execute_inner(route, args, 0, prepared, ledger)
-}
-
-fn prepared_execute_transaction(
-    route: &str,
-    args: &[Arg],
-    owner: i64,
-    prepared: &mut HashMap<i64, PreparedStatement<'_>>,
-    ledger: &TokenLedger,
-) -> Result<Reply, LeafError> {
-    prepared_execute_inner(route, args, owner, prepared, ledger)
 }
 
 fn prepared_execute_inner(
@@ -610,21 +591,6 @@ fn prepared_returning_id(
     result
 }
 
-fn prepared_close_connection(
-    args: &[Arg],
-    prepared: &mut HashMap<i64, PreparedStatement<'_>>,
-    ledger: &mut TokenLedger,
-) -> Result<Reply, LeafError> {
-    prepared_close_inner(args, 0, prepared, ledger)
-}
-fn prepared_close_transaction(
-    owner: i64,
-    args: &[Arg],
-    prepared: &mut HashMap<i64, PreparedStatement<'_>>,
-    ledger: &mut TokenLedger,
-) -> Result<Reply, LeafError> {
-    prepared_close_inner(args, owner, prepared, ledger)
-}
 fn prepared_close_inner(
     args: &[Arg],
     owner: i64,
