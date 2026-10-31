@@ -1195,6 +1195,7 @@ fn print_device_advice(
         }
     }
     if !failures.is_empty() {
+        super::device::attach_dependency_cycle_locations(&mut failures, input_path);
         exit_does_not_lower(&failures, input_path, mode, locale_pack);
     }
     // A library's modules lower one by one and may share kernels.
