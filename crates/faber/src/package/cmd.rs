@@ -880,11 +880,14 @@ pub type CheckTargetRefusalStep =
 /// as in `faber build`), and after analysis passes the target-refusal step
 /// runs the compilation a build or emit for T would run. Without the flag a
 /// manifest-declared `[build] target` is still refusal-checked, so plain
-/// check cannot pass a package its own manifest forbids; a defaulted target
-/// (no flag, no declaration) keeps plain check analysis-only. The refusal
-/// step itself arrives as `refusal_step`: the command layer owns printing and
-/// exiting, so it hands the hook in and the driver calls it after analysis
-/// passes and before `ok`.
+/// check cannot pass a package its own manifest forbids — except on a
+/// library (`kind = "lib"`), whose declaration names the lane its consumers
+/// link it under rather than an artifact build of the library, so plain
+/// check on a library stays analysis-only under its declared target; a
+/// defaulted target (no flag, no declaration) keeps plain check
+/// analysis-only. The refusal step itself arrives as `refusal_step`: the
+/// command layer owns printing and exiting, so it hands the hook in and the
+/// driver calls it after analysis passes and before `ok`.
 pub fn cmd_check_package(
     command: radix::services::CheckCommand,
     complexity_budget: Option<u32>,
@@ -915,13 +918,34 @@ pub fn cmd_check_package(
     // The refusal step needs a target in play: the CLI flag, or a target the
     // manifest actually declares (a defaulted implicit target never triggers
     // compilation, so plain check on a declaration-less manifest stays
-    // analysis-only).
+    // analysis-only). A library's declaration is exempt: `faber build`
+    // produces no fmir/scena image from a package with no entry unit (the
+    // entry-unit refusal is about the image shape, not the library's code),
+    // and the library routes build does have (the rust rlib, the fhir
+    // package) pass whatever passes analysis — so for a library the declared
+    // target stays what analysis runs under, and plain check keeps the
+    // verdict `faber check <lib>` always gave (the `scripta/check-compile`
+    // contract of the green libraries). An explicit `--target` keeps the
+    // full refusal surface and agrees with `faber build --target T` for the
+    // same input, library or not.
     let refusal_target = match check_target {
         Some(target) => Some(target),
-        None => match super::manifest_declared_build_target(&input_path) {
-            Ok(declared) => declared,
-            Err(diag) => fail_with_diagnostic(&diag),
-        },
+        None => {
+            let declared = match super::manifest_declared_build_target(&input_path) {
+                Ok(declared) => declared,
+                Err(diag) => fail_with_diagnostic(&diag),
+            };
+            match declared {
+                Some(target) => {
+                    let library = match super::manifest_declares_library(&input_path) {
+                        Ok(library) => library,
+                        Err(diag) => fail_with_diagnostic(&diag),
+                    };
+                    if library { None } else { Some(target) }
+                }
+                None => None,
+            }
+        }
     };
     if let Some(target) = refusal_target
         && !super::target_gate::target_compiled_in(target)

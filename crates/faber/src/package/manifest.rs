@@ -399,6 +399,22 @@ pub fn manifest_declared_build_target(input: &Path) -> Result<Option<Target>, Bo
     }
 }
 
+/// Whether the manifest governing an input path declares a library package
+/// (`[build] kind = "lib"`): a package with no entry unit of its own, whose
+/// `[build] target` names the lane its consumers link it under rather than
+/// an artifact build of the library itself. `Ok(false)` when no manifest is
+/// discoverable.
+///
+/// # Errors
+/// Fails when a discoverable manifest exists but cannot be read, so callers
+/// fail closed exactly as they do for the declared target.
+pub fn manifest_declares_library(input: &Path) -> Result<bool, Box<Diagnostic>> {
+    let Some((manifest, _)) = input_manifest(input)? else {
+        return Ok(false);
+    };
+    Ok(manifest.build.kind == "lib")
+}
+
 /// Resolve the manifest `[check]` section for an input path.
 ///
 /// `None` when no package layout is discoverable, no manifest exists, or

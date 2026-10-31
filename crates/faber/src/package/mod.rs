@@ -140,7 +140,7 @@ pub(crate) use manifest::manifest_locale;
 pub(crate) use manifest::validate_manifest;
 pub use manifest::{
     DeviceChoice, FaberManifest, ManifestProduct, ManifestProductEmit, ManifestProductKind,
-    ManifestProductShaders, manifest_declared_build_target,
+    ManifestProductShaders, manifest_declared_build_target, manifest_declares_library,
     manifest_package_build_target as manifest_build_target_for_input, read_manifest,
     resolve_format_width, resolve_safe_kernels,
 };

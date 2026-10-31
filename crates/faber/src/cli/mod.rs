@@ -36,8 +36,9 @@ sources in those packages fail until the pin matches the source locale.
 `--target T` checks against compilation target T with the same refusal logic
 `faber build --target T` uses: what passes here cannot be refused later by a
 build for the same target. Without the flag, a package whose manifest declares
-`[build] target` is checked against that target; with neither, check runs
-semantic analysis only.
+`[build] target` is checked against that target (a library's declaration
+governs its analysis lane only, never an artifact build of the library); with
+neither, check runs semantic analysis only.
 ";
 
 const FORMAT_LONG_ABOUT: &str = "\

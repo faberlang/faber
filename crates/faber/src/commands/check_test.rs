@@ -562,6 +562,101 @@ entry = "main.fab"
 }
 
 #[test]
+fn plain_check_on_a_library_declaring_fmir_keeps_the_library_contract() {
+    let root = tempfile::tempdir().expect("create fixture root");
+    let package = root.path().join("gradi");
+    std::fs::create_dir_all(package.join("src")).expect("create library source");
+    std::fs::write(
+        package.join("faber.toml"),
+        r#"
+[package]
+name = "gradi"
+version = "1.0.0"
+edition = "2026"
+
+[library]
+provider = "gradi"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+target = "fmir"
+targets = ["fmir"]
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write manifest");
+    std::fs::write(
+        package.join("src/nn.fab"),
+        "@ public\nfn scale(int x, int y) → int {\n    return x + y\n}\n",
+    )
+    .expect("write source");
+    let binary = super::format_test::faber_binary();
+
+    // The `scripta/check-compile` contract of the green libraries: plain
+    // `faber check <lib-root>` exits 0. A library has no entry unit and no
+    // artifact build of its own; its declared `[build] target` names the lane
+    // its consumers link it under, so plain check stays analysis-only under
+    // it instead of demanding the fmir image `faber build -t fmir` cannot
+    // produce from a library.
+    let plain = Command::new(&binary)
+        .args(["check"])
+        .arg(&package)
+        .output()
+        .expect("run plain faber check on the library");
+    let stderr = String::from_utf8_lossy(&plain.stderr);
+    assert!(
+        plain.status.success(),
+        "plain check on a library declaring target = \"fmir\" must keep working:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("ok: {}", package.display())),
+        "a green library checks ok under its declared target:\n{stderr}"
+    );
+
+    // An explicit `--target fmir` keeps the refusal surface and agrees with
+    // `faber build --target fmir` for the same library: both refuse at the
+    // image route's entry-unit gate, with the same diagnostic.
+    let entry_unit = "package MIR run requires exactly one entry unit";
+    let checked = Command::new(&binary)
+        .args(["check", "--target", "fmir"])
+        .arg(&package)
+        .output()
+        .expect("run faber check --target fmir on the library");
+    assert_eq!(
+        checked.status.code(),
+        Some(1),
+        "check --target fmir reports the image-route refusal:\n{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&checked.stderr).contains(entry_unit),
+        "the refusal is the entry-unit gate build hits:\n{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let built = Command::new(&binary)
+        .args(["build", "--target", "fmir"])
+        .arg(&package)
+        .output()
+        .expect("run faber build --target fmir on the library");
+    assert_eq!(
+        built.status.code(),
+        Some(1),
+        "faber build --target fmir on a library refuses at the image route:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&built.stderr).contains(entry_unit),
+        "check refuses exactly what build refuses for the same input:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+}
+
+#[test]
 fn check_target_needs_a_path_not_stdin() {
     let binary = super::format_test::faber_binary();
     let mut child = Command::new(&binary)
