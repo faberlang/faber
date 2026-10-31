@@ -5635,6 +5635,22 @@ help = "opt LLVM iuxta llvm-as aut in PATH instrue, deinde iterum aedifica"
 message = "clang {path} nectere non potuit: {detail}"
 help = "vide ut clang operetur et archivum runtime cum hoc compilatore congruat; detail est exitus ipsius clang"
 
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "aedificatio pacti C compilatorem C (`cc`, `gcc` aut `clang`) in PATH poscit, et nullus inventus est"
+help = "GCC aut Clang institue, aut cura ut `cc`, `gcc` aut `clang` in PATH sit, deinde iterum aedifica"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "runtime C insitum parare non potuit: {detail}"
+help = "hic faber binarius caput runtime C insitum habet; defectum ut vitium packaging refertur"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "{step} cum '{compiler}' defecit: {detail}"
+help = "compilator C unitatem emissam reppulit; detail est exitus ipsius compilatoris"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "{step} cum '{compiler}' defecit: {detail}"
+help = "compilator C binarium nectere non potuit; detail est exitus ipsius nectentis"
+
 # Advice rows (info severity, never an error): "serialized by the backend".
 # `faber check --device D [--partitions N]` names each kernel D runs
 # serialized; `kernel`, `entry`, `device`, `partitions` and `reason` are args.

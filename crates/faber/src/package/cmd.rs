@@ -841,13 +841,17 @@ pub fn use_package_compiler(target: Target, path: &std::path::Path, force_packag
         ) {
             return true;
         }
-        // A lone file that imports a sibling module is package-shaped for the
-        // native `clif` lanes: a single-file object carries no linked sibling
-        // code, so the imported call would decline as CODEGEN001
-        // `external definition call`. The package-MIR emitter links the import
-        // graph, the same route `faber run` already interprets such files
-        // through. Files without such imports keep the single-file route.
-        if target == Target::MirClif && super::manifestless_file_declares_non_kernel_import(path) {
+        // A lone file that imports a sibling module is package-shaped for
+        // the native `clif` and `c` lanes: a single-file object or
+        // translation unit carries no linked sibling code, so the imported
+        // call would decline as CODEGEN001 (`external definition call` for
+        // clif, `import (library modules)` for c). The package emitters link
+        // the import graph, the same route `faber run` already interprets
+        // such files through. Files without such imports keep the
+        // single-file route.
+        if matches!(target, Target::MirClif | Target::HirC)
+            && super::manifestless_file_declares_non_kernel_import(path)
+        {
             return true;
         }
     }

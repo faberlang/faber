@@ -22,11 +22,13 @@ use std::process::Command;
 const COMPILERS: [&str; 3] = ["cc", "gcc", "clang"];
 
 /// A built C program: its binary path.
+#[derive(Debug)]
 pub(crate) struct CProgram {
     pub(crate) binary: PathBuf,
 }
 
 /// Why a C program did not build.
+#[derive(Debug)]
 pub(crate) enum CBuildFailure {
     /// The package did not compile; its diagnostics were already collected.
     Compilation(Vec<Diagnostic>),
@@ -55,10 +57,7 @@ impl CBuildFailure {
 }
 
 fn issue(message: impl Into<String>, issue: &str) -> Box<Diagnostic> {
-    Box::new(
-        crate::package_diagnostic_error(message)
-            .with_arg("issue", issue),
-    )
+    Box::new(crate::package_diagnostic_error(message).with_arg("issue", issue))
 }
 
 /// The first C compiler on PATH, or the named refusal.
@@ -79,21 +78,28 @@ fn find_compiler() -> Result<PathBuf, Box<Diagnostic>> {
 /// embedded runtime sources.
 fn runtime_include_dir() -> Result<PathBuf, Box<Diagnostic>> {
     let root = crate::package::embedded_runtime::embedded_runtime_root().ok_or_else(|| {
-        issue(
-            "the embedded C runtime could not be materialized",
-            "c_runtime_unavailable",
+        Box::new(
+            crate::package_diagnostic_error(
+                "the embedded C runtime could not be materialized: no embedded runtime root",
+            )
+            .with_arg("issue", "c_runtime_unavailable")
+            .with_arg("detail", "no embedded runtime root"),
         )
     })?;
     let include = root.join("runtime").join("c");
     if include.is_dir() {
         Ok(include)
     } else {
-        Err(issue(
-            format!(
-                "the embedded C runtime has no header directory at {}",
+        Err(Box::new(
+            crate::package_diagnostic_error(format!(
+                "the embedded C runtime could not be materialized: no header directory at {}",
                 include.display()
+            ))
+            .with_arg("issue", "c_runtime_unavailable")
+            .with_arg(
+                "detail",
+                format!("no header directory at {}", include.display()),
             ),
-            "c_runtime_unavailable",
         ))
     }
 }
@@ -109,19 +115,33 @@ fn run_compiler(
         .args(args)
         .output()
         .map_err(|error| {
-            issue(
-                format!("cannot run the C compiler '{}': {error}", compiler.display()),
-                step_issue,
+            Box::new(
+                crate::package_diagnostic_error(format!(
+                    "cannot run the C compiler '{}': {error}",
+                    compiler.display()
+                ))
+                .with_arg("issue", step_issue)
+                .with_arg("step", step)
+                .with_arg("compiler", compiler.display().to_string())
+                .with_arg("detail", error.to_string()),
             )
         })?;
     if !output.status.success() {
-        return Err(issue(
-            format!(
+        return Err(Box::new(
+            crate::package_diagnostic_error(format!(
                 "{step} with '{}' failed: {}",
                 compiler.display(),
                 String::from_utf8_lossy(&output.stderr).trim_end()
+            ))
+            .with_arg("issue", step_issue)
+            .with_arg("step", step)
+            .with_arg("compiler", compiler.display().to_string())
+            .with_arg(
+                "detail",
+                String::from_utf8_lossy(&output.stderr)
+                    .trim_end()
+                    .to_string(),
             ),
-            step_issue,
         ));
     }
     Ok(())
@@ -201,3 +221,7 @@ pub(crate) fn build_c_program(
     run_compiler(&compiler, &args, "linking", "c_link_failed").map_err(tool)?;
     Ok(CProgram { binary })
 }
+
+#[cfg(test)]
+#[path = "c_build_test.rs"]
+mod tests;

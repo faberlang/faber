@@ -773,14 +773,7 @@ impl Emitter<'_> {
             return Err(unsupported("method called without a receiver"));
         }
         self.emit_call(
-            &name,
-            &params,
-            &pointees,
-            &omissions,
-            ret,
-            err,
-            receiver,
-            args,
+            &name, &params, &pointees, &omissions, ret, err, receiver, args,
         )
     }
 
@@ -808,9 +801,11 @@ impl Emitter<'_> {
                     return Err(unsupported("imported function with an optional parameter"));
                 }
                 let class = match param.mode {
-                    radix_types::SemanticParamMode::Ref | radix_types::SemanticParamMode::MutRef => {
-                        crate::ty::classify_ref(self.types, param.ty)?
-                            .ok_or_else(|| unsupported("borrowed parameter without a scalar class"))?
+                    radix_types::SemanticParamMode::Ref
+                    | radix_types::SemanticParamMode::MutRef => {
+                        crate::ty::classify_ref(self.types, param.ty)?.ok_or_else(|| {
+                            unsupported("borrowed parameter without a scalar class")
+                        })?
                     }
                     _ => classify(self.types, param.ty)?,
                 };
@@ -854,14 +849,7 @@ impl Emitter<'_> {
             self.used_imports.push(used);
         }
         self.emit_call(
-            &c_name,
-            &params,
-            &pointees,
-            &omissions,
-            ret,
-            None,
-            None,
-            args,
+            &c_name, &params, &pointees, &omissions, ret, None, None, args,
         )
     }
 

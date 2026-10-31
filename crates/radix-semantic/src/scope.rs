@@ -2099,10 +2099,7 @@ impl Resolver {
         &self,
         namespace: LexSymbol,
     ) -> Option<&InterfaceLibraryIdentity> {
-        self.file_interfaces
-            .get(&namespace)?
-            .identity
-            .as_ref()
+        self.file_interfaces.get(&namespace)?.identity.as_ref()
     }
 
     /// Record that a selective import binding names an imported type export.

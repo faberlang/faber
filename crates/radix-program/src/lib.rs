@@ -90,10 +90,10 @@ pub mod route_table;
 pub mod rust_target;
 pub mod source_files;
 pub mod test_source_filter;
-#[cfg(feature = "mir-wasm")]
-pub mod wasm;
 #[cfg(test)]
 pub(crate) mod test_support;
+#[cfg(feature = "mir-wasm")]
+pub mod wasm;
 
 pub(crate) const MANIFEST_FILE: &str = "faber.toml";
 
@@ -162,3 +162,7 @@ pub(crate) fn package_diagnostic_error(
 #[cfg(test)]
 #[path = "bounded_param_pkg001_test.rs"]
 mod bounded_param_pkg001_test;
+
+#[cfg(all(test, feature = "hir-c"))]
+#[path = "c_test.rs"]
+mod c_test;

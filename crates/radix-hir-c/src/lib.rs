@@ -283,7 +283,10 @@ impl Codegen for CCodegen<'_> {
 /// each member names. Order is first use, without duplicates.
 #[must_use]
 pub fn namespace_function_uses(hir: &HirModule) -> Vec<(DefId, radix_lexer::Symbol)> {
-    use radix_hir::{HirExpressionKind, visit::{HirVisitor, walk_program}};
+    use radix_hir::{
+        HirExpressionKind,
+        visit::{HirVisitor, walk_program},
+    };
     #[derive(Default)]
     struct Reads {
         uses: Vec<(DefId, radix_lexer::Symbol)>,

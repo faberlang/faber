@@ -96,9 +96,8 @@ pub fn build_package_c_from_graph(
     {
         return Err(package.diagnostics.clone());
     }
-    plan_or_reject(package, radix_module::codegen::Target::HirC).map_err(|diagnostic| {
-        vec![diagnostic]
-    })?;
+    plan_or_reject(package, radix_module::codegen::Target::HirC)
+        .map_err(|diagnostic| vec![diagnostic])?;
     let plans = unit_plans(package)?;
 
     // Package-wide arena decision: translation units must agree on the arena
@@ -189,12 +188,14 @@ fn unit_plans(package: &AnalyzedProgram) -> Result<Plans, Vec<Diagnostic>> {
                 .find(|candidate| package.nodes[*candidate].module_segments == identity.module_path)
                 .cloned()
             else {
-                return Err(vec![crate::package_diagnostic_error(format!(
-                    "the interface for `{}` names no unit of this package",
-                    identity.module_path.join("/")
-                ))
-                .with_file(unit.path.display().to_string())
-                .with_arg("issue", "package_c_export_home_missing")]);
+                return Err(vec![
+                    crate::package_diagnostic_error(format!(
+                        "the interface for `{}` names no unit of this package",
+                        identity.module_path.join("/")
+                    ))
+                    .with_file(unit.path.display().to_string())
+                    .with_arg("issue", "package_c_export_home_missing"),
+                ]);
             };
             let export_name = unit.analysis.interner.resolve(member).to_owned();
             let c_name = sanitize_export_name(&export_name);
@@ -316,11 +317,11 @@ fn write_unit_set(
         });
     }
     let entry_path = entry_path.ok_or_else(|| {
-        vec![crate::package_diagnostic_error(
-            "package C build requires exactly one entry unit",
-        )
-        .with_file(package.spec.entry.display().to_string())
-        .with_arg("issue", "package_c_entry_missing")]
+        vec![
+            crate::package_diagnostic_error("package C build requires exactly one entry unit")
+                .with_file(package.spec.entry.display().to_string())
+                .with_arg("issue", "package_c_entry_missing"),
+        ]
     })?;
     remove_stale_units(&options.output_dir, &units)?;
     Ok(CPackageBuild {

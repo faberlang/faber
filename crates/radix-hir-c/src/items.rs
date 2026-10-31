@@ -95,13 +95,7 @@ impl Items {
     pub(crate) fn prototypes(&self, called: &FxHashSet<DefId>) -> String {
         let mut out = String::new();
         for function in &self.functions {
-            writeln!(
-                out,
-                "{}{};",
-                storage(called, function),
-                function.prototype
-            )
-            .ok();
+            writeln!(out, "{}{};", storage(called, function), function.prototype).ok();
         }
         out
     }
@@ -110,13 +104,7 @@ impl Items {
     pub(crate) fn definitions(&self, called: &FxHashSet<DefId>) -> String {
         let mut out = String::new();
         for function in &self.functions {
-            writeln!(
-                out,
-                "{}{}",
-                storage(called, function),
-                function.definition
-            )
-            .ok();
+            writeln!(out, "{}{}", storage(called, function), function.definition).ok();
         }
         out
     }

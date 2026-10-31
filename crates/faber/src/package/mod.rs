@@ -34,6 +34,8 @@ mod binding_manifest;
 #[cfg(feature = "hir-rust")]
 mod binding_probe;
 mod build_recipe;
+#[cfg(feature = "hir-c")]
+mod c_build;
 #[cfg(feature = "hir-rust")]
 mod cargo;
 #[cfg(feature = "mir-clif")]
@@ -47,8 +49,6 @@ mod device;
 mod dispatch;
 mod embedded_locale;
 pub(crate) mod embedded_runtime;
-#[cfg(feature = "hir-c")]
-mod c_build;
 #[cfg(feature = "hir-fhir")]
 mod fhir;
 #[cfg(feature = "hir-go")]

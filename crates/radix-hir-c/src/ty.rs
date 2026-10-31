@@ -543,9 +543,7 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         Ty::Genus(_) => true,
         Ty::Opt(inner) => mentions_genus(inner.ty()),
         Ty::List(elem) | Ty::Set(elem) => matches!(elem, Elem::Genus(_)),
-        Ty::Map(key, value) => {
-            matches!(key, Elem::Genus(_)) || matches!(value, Elem::Genus(_))
-        }
+        Ty::Map(key, value) => matches!(key, Elem::Genus(_)) || matches!(value, Elem::Genus(_)),
         Ty::Int
         | Ty::Decimal
         | Ty::Sized(_)
