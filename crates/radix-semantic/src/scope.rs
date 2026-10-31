@@ -2089,6 +2089,22 @@ impl Resolver {
         self.file_interfaces.contains_key(&namespace)
     }
 
+    /// The stable provider/module identity of the interface installed under a
+    /// namespace binding, when one was attached. Package emission maps a
+    /// local module's `module_path` to the unit that defines its exports;
+    /// library interfaces (a different provider) and older artifacts carry
+    /// no identity, and callers fail closed.
+    #[must_use]
+    pub fn namespace_file_identity(
+        &self,
+        namespace: LexSymbol,
+    ) -> Option<&InterfaceLibraryIdentity> {
+        self.file_interfaces
+            .get(&namespace)?
+            .identity
+            .as_ref()
+    }
+
     /// Record that a selective import binding names an imported type export.
     pub fn bind_selective_type_import(
         &mut self,

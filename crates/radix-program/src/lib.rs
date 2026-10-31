@@ -58,6 +58,8 @@ mod mir_canonicalize;
 
 pub mod analyze;
 pub mod artifact_plan;
+#[cfg(feature = "hir-c")]
+pub mod c;
 #[cfg(feature = "hir-rust")]
 pub mod codegen;
 pub mod discovery;
@@ -90,7 +92,6 @@ pub mod source_files;
 pub mod test_source_filter;
 #[cfg(feature = "mir-wasm")]
 pub mod wasm;
-
 #[cfg(test)]
 pub(crate) mod test_support;
 

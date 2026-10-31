@@ -487,6 +487,20 @@ impl Emitter<'_> {
         method: radix_lexer::Symbol,
         args: &[radix_hir::HirCallArg],
     ) -> Result<Operand, CodegenError> {
+        // A namespace member call crosses units: the receiver is a bare
+        // import binding and the member names a fact the package assembly
+        // resolved. Classified before the receiver's type, which a module
+        // binding does not spell.
+        if let HirExpressionKind::Path(binding) = receiver.kind {
+            if let Some(import) = self.imported_functions.get(&(binding, method)) {
+                return self.invoke_imported(import.clone(), args);
+            }
+            if self.module_bindings.contains(&binding) {
+                return Err(unsupported(
+                    "member of an imported module that is not a plain function",
+                ));
+            }
+        }
         let class = receiver.ty.map(|ty| classify(self.types, ty)).transpose()?;
         if let Some(Ty::Genus(_)) = class {
             let receiver = self.expr(receiver)?;
@@ -758,6 +772,114 @@ impl Emitter<'_> {
         if receiver.is_some() != function.receiver.is_some() {
             return Err(unsupported("method called without a receiver"));
         }
+        self.emit_call(
+            &name,
+            &params,
+            &pointees,
+            &omissions,
+            ret,
+            err,
+            receiver,
+            args,
+        )
+    }
+
+    /// A call to a namespace function another unit defines. The fact carries
+    /// the C symbol both sides agreed on and the signature in this unit's
+    /// type space; anything this subset cannot call across units refuses by
+    /// name, never writes a wrong call.
+    fn invoke_imported(
+        &mut self,
+        import: crate::CImportedFunction,
+        args: &[radix_hir::HirCallArg],
+    ) -> Result<Operand, CodegenError> {
+        if let Some(reason) = import.unsupported_reason {
+            return Err(unsupported(reason));
+        }
+        if import.err.is_some() {
+            return Err(unsupported("imported function with an error channel"));
+        }
+        let mut params = Vec::with_capacity(import.params.len());
+        let pointees = import
+            .params
+            .iter()
+            .map(|param| {
+                if param.optional {
+                    return Err(unsupported("imported function with an optional parameter"));
+                }
+                let class = match param.mode {
+                    radix_types::SemanticParamMode::Ref | radix_types::SemanticParamMode::MutRef => {
+                        crate::ty::classify_ref(self.types, param.ty)?
+                            .ok_or_else(|| unsupported("borrowed parameter without a scalar class"))?
+                    }
+                    _ => classify(self.types, param.ty)?,
+                };
+                if crate::ty::mentions_genus(class) {
+                    return Err(unsupported(
+                        "imported function with a genus-typed parameter",
+                    ));
+                }
+                self.need_class(class);
+                params.push(class);
+                Ok(matches!(
+                    param.mode,
+                    radix_types::SemanticParamMode::Ref | radix_types::SemanticParamMode::MutRef
+                ))
+            })
+            .collect::<Result<Vec<bool>, CodegenError>>()?;
+        let ret = import
+            .ret
+            .map(|ty| crate::ty::returns(self.types, ty))
+            .transpose()?
+            .flatten();
+        if let Some(class) = ret {
+            if crate::ty::mentions_genus(class) {
+                return Err(unsupported("imported function with a genus-typed return"));
+            }
+            self.need_class(class);
+        }
+        let omissions = vec![Omission::Required; params.len()];
+        let used = crate::UsedImport {
+            c_name: import.c_name.clone(),
+            params: params
+                .iter()
+                .copied()
+                .zip(pointees.iter().copied())
+                .collect(),
+            ret,
+        };
+        // The prototype travels with the first use; a second call reuses it.
+        let c_name = import.c_name.clone();
+        if self.used_import_names.insert(c_name.clone()) {
+            self.used_imports.push(used);
+        }
+        self.emit_call(
+            &c_name,
+            &params,
+            &pointees,
+            &omissions,
+            ret,
+            None,
+            None,
+            args,
+        )
+    }
+
+    /// The call text both routes share: arguments checked and narrowed to
+    /// their parameters, the arena first when the package or program takes
+    /// one, an error channel last when the callee declares one.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_call(
+        &mut self,
+        name: &str,
+        params: &[Ty],
+        pointees: &[bool],
+        omissions: &[Omission],
+        ret: Option<Ty>,
+        err: Option<Ty>,
+        receiver: Option<Operand>,
+        args: &[radix_hir::HirCallArg],
+    ) -> Result<Operand, CodegenError> {
         if args.len() > params.len() {
             return Err(unsupported("call with omitted or extra arguments"));
         }

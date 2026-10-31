@@ -500,6 +500,36 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         }
     }
 
+    // Package C builds write one translation unit per module under
+    // target/faber/c and produce a native binary with the host C compiler
+    // (GCC or Clang) against the embedded header-only runtime. Output must
+    // match the runner: the C target's own law.
+    if is_package && target == Target::HirC {
+        #[cfg(not(feature = "hir-c"))]
+        super::target_gate::exit_target_not_in_this_build(target);
+        #[cfg(feature = "hir-c")]
+        {
+            let layout = match discover_build_layout(&input_path, &command.out_dir) {
+                Ok(l) => l,
+                Err(d) => fail_with_diagnostic(&d),
+            };
+            match super::c_build::build_c_program(
+                &config,
+                &input_path,
+                &layout,
+                command.release,
+                locale_pack.as_ref(),
+                command.diagnostic_mode,
+            ) {
+                Ok(program) => {
+                    println!("{}", program.binary.display());
+                    return;
+                }
+                Err(failure) => failure.exit(locale_pack.as_ref(), command.diagnostic_mode),
+            }
+        }
+    }
+
     let result = if is_package {
         package_compile_result(&config, &input_path, target)
     } else {
