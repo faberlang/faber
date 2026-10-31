@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # Same core leaf routes as the runner/Go combined conformance package.
 
 main {
@@ -9,14 +8,12 @@ main {
     let int before ← call 'tempus:monotonicum' ↦ int
     let int after ← call 'tempus:monotonicum' ↦ int
     assert after ≥ before
-
     let void _ ← call 'aleator:semina' (7) ↦ void
     let int first ← call 'aleator:sortire' ([1, 9]) ↦ int
     let void _ ← call 'aleator:semina' (7) ↦ void
     let int replay ← call 'aleator:sortire' ([1, 9]) ↦ int
     assert replay ≡ first
     let void _ ← call 'aleator:octetos' (16) ↦ void
-
     let int pid ← call 'processus:identitas' ↦ int
     assert pid ≻ 0
     let string output ← call 'processus:exsequi' ("printf proba-ok") ↦ string

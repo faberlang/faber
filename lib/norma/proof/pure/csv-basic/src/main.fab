@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # Pure-module proof for norma:csv, settled rows only (corpus coverage E20).
 # Quoting and the trailing-newline phantom row wait for the RFC 4180 fix
 # (ruling Q-NM2) and are deliberately not asserted here.

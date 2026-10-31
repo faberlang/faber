@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # csv.fab — naive comma / Faber-literal-\n CSV wire helpers (native Faber leaf)
 #
 # Public import: importa ex "norma:csv" privata csv
@@ -14,10 +13,8 @@ import from "norma:text" text
 @ private
 fn normalize_row(string row) → string {
     if row.length() ≡ 0 then return row
-
     let string last ← row.slice(row.length() - 1, row.length()) ⊥ ""
     if last ≡ "\r" then return row.slice(0, row.length() - 1) ⊥ ""
-
     return row
 }
 
@@ -26,7 +23,6 @@ fn normalize_row(string row) → string {
 @ public
 fn parse(string wire) → list<list<string>> {
     if wire.length() ≡ 0 then return empty
-
     let list<string> rows ← wire.split("\n")
     mut list<list<string>> map ← []
     for from rows let row {

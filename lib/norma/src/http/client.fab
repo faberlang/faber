@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # http/client.fab — HTTP client verbs
 #
 # Public import: import from "norma:http/client" client
@@ -26,7 +25,9 @@ locale = "en"
 #   receive — one chunk (receive_n bounds the read)
 
 import from "norma:http/headers" headers
+
 import from "norma:http/response" response
+
 import from "norma:fault" fault
 
 # A bare leaf `call ↦ T` failure crosses as the record (`valor`); this
@@ -61,7 +62,7 @@ class Client {
 class Receive {
     mut int reader = 0
     mut int status = 0
-    mut headers.Headers headers = headers.Headers { }
+    mut headers.Headers headers = headers.Headers {}
 
     fn next() → Chunk ⇥ fault.IoFault {
         return receive(self)
@@ -90,7 +91,7 @@ class Chunk {
 
 @ public
 fn empty() → Client {
-    return Client { }
+    return Client {}
 }
 
 @ public
@@ -112,29 +113,23 @@ fn session_timeout(int timeout_ms) → Client {
 @ public
 fn split(string url) → Url {
     let int sep ← find_scheme_sep(url)
-    if sep ≺ 0 then return Url { }
+    if sep ≺ 0 then return Url {}
     let string scheme ← ascii_lower(url.slice(0, sep) ⊥ "")
-    if not is_scheme(scheme) then return Url { }
+    if not is_scheme(scheme) then return Url {}
     let string rest ← url.slice(sep + 3, url.length()) ⊥ ""
     let int auth_end ← authority_end(rest)
-    if auth_end ≺ 0 then return Url { }
+    if auth_end ≺ 0 then return Url {}
     let string authority ← rest.slice(0, auth_end) ⊥ ""
     let string remainder ← rest.slice(auth_end, rest.length()) ⊥ ""
     let string hostport ← strip_userinfo(authority)
     let string host ← ascii_lower(host_of(hostport))
-    if host.length() ≡ 0 then return Url { }
-    if not is_host(host) then return Url { }
+    if host.length() ≡ 0 then return Url {}
+    if not is_host(host) then return Url {}
     let int ∪ none port ← port_of(hostport, scheme)
-    if port is none then return Url { }
+    if port is none then return Url {}
     let string path ← remainder_path(remainder)
     let string query ← remainder_query(remainder)
-    return Url {
-        scheme = scheme,
-        host = host,
-        port = port ↦ int,
-        path = path,
-        query = query
-    }
+    return Url { scheme = scheme, host = host, port = port ↦ int, path = path, query = query }
 }
 
 @ public
@@ -145,18 +140,14 @@ fn is_absolute(Url url) → bool {
 # Host header value: omit the port when it is the scheme default.
 @ public
 fn host_header(Url url) → string {
-    if is_default_port(url.scheme, url.port) {
-        return host_literal(url.host)
-    }
+    if is_default_port(url.scheme, url.port) then return host_literal(url.host)
     return "§:§"(host_literal(url.host), url.port ↦ string)
 }
 
 # Origin-form request target (`/path` or `/path?query`).
 @ public
 fn request_target(Url url) → string {
-    if url.query.length() ≡ 0 {
-        return url.path
-    }
+    if url.query.length() ≡ 0 then return url.path
     return "§?§"(url.path, url.query)
 }
 
@@ -328,9 +319,7 @@ fn no_body(string route, int agent, string url, headers.Headers headers) → res
     if headers.length() ≻ 0 {
         args.append(headers_carrier(headers) ↦ value)
     }
-    if route ≡ "http:get" {
-        return response_of(call 'http:get' (args) ↦ value)
-    }
+    if route ≡ "http:get" then return response_of(call 'http:get' (args) ↦ value)
     return response_of(call 'http:delete' (args) ↦ value)
 }
 
@@ -345,12 +334,8 @@ fn with_body(string route, int agent, string url, headers.Headers headers, strin
         args.append(headers_carrier(headers) ↦ value)
     }
     args.append(body ↦ value)
-    if route ≡ "http:post" {
-        return response_of(call 'http:post' (args) ↦ value)
-    }
-    if route ≡ "http:put" {
-        return response_of(call 'http:put' (args) ↦ value)
-    }
+    if route ≡ "http:post" then return response_of(call 'http:post' (args) ↦ value)
+    if route ≡ "http:put" then return response_of(call 'http:put' (args) ↦ value)
     return response_of(call 'http:patch' (args) ↦ value)
 }
 
@@ -372,11 +357,7 @@ fn receive_of(value raw) → Receive {
     # defaulting a reader or status.
     do {
         let map<string, value> fields ↤ raw
-        return Receive {
-            reader = fields["reader"] ↦ int,
-            status = fields["status"] ↦ int,
-            headers = headers_from_carrier(fields["headers"])
-        }
+        return Receive { reader = fields["reader"] ↦ int, status = fields["status"] ↦ int, headers = headers_from_carrier(fields["headers"]) }
     }
     catch err {
         panic "norma:http/client: malformed stream response: §"(err)
@@ -392,20 +373,14 @@ fn dispatch_generic(string route, int agent, string method, string url, headers.
     args.append(url ↦ value)
     args.append(headers_carrier(headers) ↦ value)
     args.append(body ↦ value)
-    if route ≡ "http:request_open" {
-        return call 'http:request_open' (args) ↦ value
-    }
+    if route ≡ "http:request_open" then return call 'http:request_open' (args) ↦ value
     return call 'http:request' (args) ↦ value
 }
 
 fn response_of(value raw) → response.Response {
     do {
         let map<string, value> fields ↤ raw
-        return response.of(
-            fields["status"] ↦ int,
-            headers_from_carrier(fields["headers"]),
-            body_text(fields["body"])
-        )
+        return response.of(fields["status"] ↦ int, headers_from_carrier(fields["headers"]), body_text(fields["body"]))
     }
     catch err {
         panic "norma:http/client: malformed response carrier: §"(err)
@@ -415,10 +390,7 @@ fn response_of(value raw) → response.Response {
 fn chunk_of(value raw) → Chunk {
     do {
         let map<string, value> fields ↤ raw
-        return Chunk {
-            text = body_text(fields["bytes"]),
-            done = fields["done"] ↦ bool
-        }
+        return Chunk { text = body_text(fields["bytes"]), done = fields["done"] ↦ bool }
     }
     catch err {
         panic "norma:http/client.receive: malformed http:read response: §"(err)
@@ -478,9 +450,7 @@ fn body_text(value raw) → string {
 fn find_scheme_sep(string url) → int {
     mut int i ← 0
     while i + 2 ≺ url.length() {
-        if (url.slice(i, i + 3) ⊥ "") ≡ "://" {
-            return i
-        }
+        if (url.slice(i, i + 3) ⊥ "") ≡ "://" then return i
         i ← i + 1
     }
     return -1
@@ -492,9 +462,7 @@ fn is_scheme(string scheme) → bool {
     mut int i ← 1
     while i ≺ scheme.length() {
         let string c ← scheme.slice(i, i + 1) ⊥ ""
-        if not is_alpha(c) and not is_digit(c) and c ≢ "+" and c ≢ "-" and c ≢ "." {
-            return false
-        }
+        if not is_alpha(c) and not is_digit(c) and c ≢ "+" and c ≢ "-" and c ≢ "." then return false
         i ← i + 1
     }
     return true
@@ -512,9 +480,7 @@ fn authority_end(string rest) → int {
         elif c ≡ "]" {
             v6 ← false
         }
-        elif not v6 and (c ≡ "/" or c ≡ "?" or c ≡ "#") {
-            return i
-        }
+        elif not v6 and (c ≡ "/" or c ≡ "?" or c ≡ "#") then return i
         i ← i + 1
     }
     return rest.length()
@@ -546,18 +512,14 @@ fn host_of(string hostport) → string {
     if (hostport.slice(0, 1) ⊥ "") ≡ "[" {
         mut int i ← 1
         while i ≺ hostport.length() {
-            if (hostport.slice(i, i + 1) ⊥ "") ≡ "]" {
-                return hostport.slice(1, i) ⊥ ""
-            }
+            if (hostport.slice(i, i + 1) ⊥ "") ≡ "]" then return hostport.slice(1, i) ⊥ ""
             i ← i + 1
         }
         return ""
     }
     mut int i ← 0
     while i ≺ hostport.length() {
-        if (hostport.slice(i, i + 1) ⊥ "") ≡ ":" {
-            return hostport.slice(0, i) ⊥ ""
-        }
+        if (hostport.slice(i, i + 1) ⊥ "") ≡ ":" then return hostport.slice(0, i) ⊥ ""
         i ← i + 1
     }
     return hostport
@@ -578,9 +540,7 @@ fn port_of(string hostport, string scheme) → int ∪ none {
             i ← i + 1
         }
         if not closed then return null
-        if i ≡ hostport.length() {
-            return default_port(scheme)
-        }
+        if i ≡ hostport.length() then return default_port(scheme)
         if (hostport.slice(i, i + 1) ⊥ "") ≢ ":" then return null
         digits ← hostport.slice(i + 1, hostport.length()) ⊥ ""
     }
@@ -594,9 +554,7 @@ fn port_of(string hostport, string scheme) → int ∪ none {
             }
             i ← i + 1
         }
-        if colon ≺ 0 {
-            return default_port(scheme)
-        }
+        if colon ≺ 0 then return default_port(scheme)
         digits ← hostport.slice(colon + 1, hostport.length()) ⊥ ""
     }
     if digits.length() ≡ 0 then return null
@@ -631,9 +589,7 @@ fn is_host(string host) → bool {
     mut int i ← 0
     while i ≺ host.length() {
         let string c ← host.slice(i, i + 1) ⊥ ""
-        if c ≡ " " or c ≡ "/" or c ≡ "?" or c ≡ "#" or c ≡ "@" or c ≡ "[" or c ≡ "]" {
-            return false
-        }
+        if c ≡ " " or c ≡ "/" or c ≡ "?" or c ≡ "#" or c ≡ "@" or c ≡ "[" or c ≡ "]" then return false
         i ← i + 1
     }
     return true
@@ -642,9 +598,7 @@ fn is_host(string host) → bool {
 fn host_literal(string host) → string {
     mut int i ← 0
     while i ≺ host.length() {
-        if (host.slice(i, i + 1) ⊥ "") ≡ ":" {
-            return "[§]"(host)
-        }
+        if (host.slice(i, i + 1) ⊥ "") ≡ ":" then return "[§]"(host)
         i ← i + 1
     }
     return host
@@ -671,16 +625,12 @@ fn remainder_query(string remainder) → string {
     mut int i ← 0
     while i ≺ remainder.length() {
         let string c ← remainder.slice(i, i + 1) ⊥ ""
-        if c ≡ "#" {
-            return ""
-        }
+        if c ≡ "#" then return ""
         if c ≡ "?" {
             let int start ← i + 1
             mut int j ← start
             while j ≺ remainder.length() {
-                if (remainder.slice(j, j + 1) ⊥ "") ≡ "#" {
-                    return remainder.slice(start, j) ⊥ ""
-                }
+                if (remainder.slice(j, j + 1) ⊥ "") ≡ "#" then return remainder.slice(start, j) ⊥ ""
                 j ← j + 1
             }
             return remainder.slice(start, remainder.length()) ⊥ ""
@@ -705,9 +655,7 @@ fn lower_char(string c) → string {
     let string lower ← "abcdefghijklmnopqrstuvwxyz"
     mut int i ← 0
     while i ≺ 26 {
-        if (upper.slice(i, i + 1) ⊥ "") ≡ c {
-            return lower.slice(i, i + 1) ⊥ ""
-        }
+        if (upper.slice(i, i + 1) ⊥ "") ≡ c then return lower.slice(i, i + 1) ⊥ ""
         i ← i + 1
     }
     return c
