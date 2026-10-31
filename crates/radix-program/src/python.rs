@@ -18,7 +18,7 @@
 //! `python_modules` plus the entry code from `compile_package_result`
 //! directly.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use radix_hir_python::PythonCodegen;
@@ -146,12 +146,19 @@ fn failable_facts(analysis: &AnalyzedModule) -> radix_hir_python::FailableFacts 
 /// The per-unit name catalog only knows local declarations, so references
 /// into sibling modules (`decl.mk`, a `decl.Mensura` annotation) resolve
 /// through registrations instead: the namespace binding's own definition
-/// spells the binding, and file-interface type exports keep their canonical
-/// member spelling, mirroring the Go registration at the same boundary.
+/// spells the binding, and the file interface's type exports keep their
+/// member spelling qualified through the binding (`shapes.Circle`) — both
+/// the standalone module file and the merged stream resolve the member
+/// through the binding (the module attribute on its own file, the namespace
+/// object the merge writes). This mirrors the Go registration at the same
+/// boundary.
 fn register_python_imports(r#gen: &mut PythonCodegen<'_>, analysis: &AnalyzedModule) {
     let resolver = &analysis.resolver;
     let interner = &analysis.interner;
     let libraries = &analysis.libraries;
+    // Defs a spelled import already registered with a qualified spelling; the
+    // bindingless walk below must not clobber them with the bare member name.
+    let mut registered: HashSet<radix_module::hir::DefId> = HashSet::new();
     for item in &analysis.hir.items {
         let radix_module::hir::HirItemKind::Import(import) = &item.kind else {
             continue;
@@ -172,7 +179,15 @@ fn register_python_imports(r#gen: &mut PythonCodegen<'_>, analysis: &AnalyzedMod
                     continue;
                 }
                 let canonical = resolver.imported_export_canonical_name(binding, export.member);
-                r#gen.register_imported_def(export.def_id, interner.resolve(canonical).to_owned());
+                r#gen.register_imported_def(
+                    export.def_id,
+                    format!(
+                        "{}.{}",
+                        interner.resolve(binding),
+                        interner.resolve(canonical)
+                    ),
+                );
+                registered.insert(export.def_id);
             }
         }
     }
@@ -182,6 +197,9 @@ fn register_python_imports(r#gen: &mut PythonCodegen<'_>, analysis: &AnalyzedMod
     for namespace in resolver.file_interface_namespaces() {
         for export in resolver.imported_file_type_exports(namespace) {
             if libraries.items.contains_key(&export.def_id) {
+                continue;
+            }
+            if registered.contains(&export.def_id) {
                 continue;
             }
             let canonical = resolver.imported_export_canonical_name(namespace, export.member);
