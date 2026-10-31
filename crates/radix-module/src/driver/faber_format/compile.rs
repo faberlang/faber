@@ -11,7 +11,8 @@
 use crate::codegen::{CodegenError, Target};
 use crate::driver::source_inventory::{LostConstruct, lost as lost_constructs, parse_inventory};
 use crate::driver::{
-    AnalyzeRequest, AnalyzedModule, Session, adjust_diagnostic_lines_for_body, analyze_source, peel_raw_source,
+    AnalyzeRequest, AnalyzedModule, PackageKernelTemplateAdmissions, Session, adjust_diagnostic_lines_for_body,
+    analyze_source_with_kernel_template_admissions, peel_raw_source,
 };
 use crate::locale::{KeywordSurface, LocalePack, latin_locale_pack};
 use crate::program::compile::prepare_program_module_for_name;
@@ -25,6 +26,7 @@ use radix_hir::{
 use radix_syntax::TypeFormLevel;
 use radix_types::{AppliedArg, BitsWidth, Primitive, Type, TypeId};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// Output and diagnostics from one Faber HIR re-emission invocation.
 #[derive(Debug)]
@@ -53,11 +55,14 @@ impl FaberReemitResult {
 /// keyword surface and for revalidation of the emitted body.
 #[must_use]
 pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str, source: &str) -> FaberReemitResult {
-    // Path-shaped names enter the program/discovery helper; in-memory names
-    // keep empty contracts. Module analysis itself never walks the filesystem.
+    // Path-shaped names enter program discovery and may carry package export
+    // context; in-memory names keep empty contracts. Analysis still covers
+    // only this source module.
     let prepared = match prepare_program_module_for_name(name, source, source_session) {
         Ok(prepared) => prepared,
-        Err(diagnostic) => return FaberReemitResult { output: None, diagnostics: vec![*diagnostic] },
+        Err(diagnostic) => {
+            return FaberReemitResult { output: None, diagnostics: vec![*diagnostic] };
+        }
     };
     let mut session = prepared.session;
     // Re-emit prints the author's text: constant expressions stay unfolded
@@ -68,14 +73,18 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
     // block-level body keeps no authored copy, so evaluating here would print
     // its literal value in place of the author's body.
     session.config.target = Target::HirFaber;
-    let mut analysis = match analyze_source(
+    let admissions = package_kernel_template_admissions(&session, name, source);
+    let mut analysis = match analyze_source_with_kernel_template_admissions(
         &session,
         name,
         source,
         AnalyzeRequest { cli_program: None, contract: prepared.contract },
+        &admissions,
     ) {
         Ok(analysis) => analysis,
-        Err(diagnostics) => return FaberReemitResult { output: None, diagnostics },
+        Err(diagnostics) => {
+            return FaberReemitResult { output: None, diagnostics };
+        }
     };
 
     // Reconcile finalized HIR witnesses before the emitter indexes authored
@@ -137,6 +146,36 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
             FaberReemitResult { output: None, diagnostics: analysis.diagnostics }
         }
     }
+}
+
+/// Carry a package module's own exported declarations into format analysis.
+///
+/// Package analysis supplies this same export surface before its per-module
+/// orphan check. A path outside a manifest-backed package, or malformed
+/// source from which no surface can be recovered, keeps the empty fail-closed
+/// admission used by ordinary single-module analysis.
+fn package_kernel_template_admissions(session: &Session, name: &str, source: &str) -> PackageKernelTemplateAdmissions {
+    let path = Path::new(name);
+    if !path.is_file() || crate::program::find_package_root_with_session(session, path).is_none() {
+        return PackageKernelTemplateAdmissions::default();
+    }
+
+    let Ok(peeled) = peel_raw_source(name, source) else {
+        return PackageKernelTemplateAdmissions::default();
+    };
+    let mut diagnostics = Vec::new();
+    let mut locale_candidates = Vec::new();
+    let Ok(parsed) = super::super::parse_frontend_source_deferring_locale(
+        session,
+        name,
+        &peeled,
+        &mut diagnostics,
+        &mut locale_candidates,
+    ) else {
+        return PackageKernelTemplateAdmissions::default();
+    };
+    let exports = crate::program::program_export_surface(&parsed.program, &parsed.interner);
+    PackageKernelTemplateAdmissions::from_export_surface(&exports)
 }
 
 /// Collect the reader-visible spellings of imported contracts appearing in
@@ -316,11 +355,13 @@ pub(crate) fn revalidate_emitted_output(
             None,
         ))
     })?;
-    let reanalysis = analyze_source(
+    let admissions = package_kernel_template_admissions(&prepared.session, name, emitted);
+    let reanalysis = analyze_source_with_kernel_template_admissions(
         &prepared.session,
         name,
         emitted,
         AnalyzeRequest { cli_program: None, contract: prepared.contract },
+        &admissions,
     );
     let mut reanalysis = match reanalysis {
         Ok(reanalysis) if reanalysis.diagnostics.iter().any(Diagnostic::is_error) => {
@@ -662,7 +703,9 @@ fn type_slot_key(slot: &HirTypeSlot) -> String {
         HirTypeSlot::Return => "return".to_owned(),
         HirTypeSlot::Error => "error".to_owned(),
         HirTypeSlot::Field(ordinal) => format!("field:{ordinal}"),
-        HirTypeSlot::AnnotationField { annotation, field } => format!("annotation-field:{annotation}:{field}"),
+        HirTypeSlot::AnnotationField { annotation, field } => {
+            format!("annotation-field:{annotation}:{field}")
+        }
         HirTypeSlot::ClosureParameter(ordinal) => format!("closure-parameter:{ordinal}"),
         HirTypeSlot::TupleTypeArgument(ordinal) => format!("tuple-type-argument:{ordinal}"),
         HirTypeSlot::AscriptionTarget => "ascription-target".to_owned(),
@@ -741,7 +784,9 @@ fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String 
         .args
         .iter()
         .map(|arg| match arg {
-            HirTypeFormArg::Type(child) => format!("type({})", type_form_signature(analysis, child)),
+            HirTypeFormArg::Type(child) => {
+                format!("type({})", type_form_signature(analysis, child))
+            }
             HirTypeFormArg::Size(index) => format!(
                 "size({})",
                 crate::semantic::format_figura(*index, &analysis.types, &analysis.interner)
@@ -872,16 +917,22 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
         ),
         Type::Atomic(element) => format!("atomic<{}>", canonical_type_shape(analysis, *element, active)),
         Type::Intervallum(bound, _) => format!("intervallum<{}>", canonical_type_shape(analysis, *bound, active)),
-        Type::SizedNumeric(primitive, width) => format!("sized-numeric:{primitive:?}:{}", width.faber_marker()),
+        Type::SizedNumeric(primitive, width) => {
+            format!("sized-numeric:{primitive:?}:{}", width.faber_marker())
+        }
         Type::ModularWord(width) => format!("modular-word:{}", width.faber_marker()),
         Type::RangedInt { policy, width, lo, hi } => {
             format!("ranged-int:{}:{}:{lo}:{hi}", policy.word(), width.faber_marker())
         }
         Type::Bits(width) => format!("bits:{}", width.faber_marker()),
         Type::SaturatingWord(width) => format!("saturating-word:{}", width.faber_marker()),
-        Type::PolicyFloat(policy, width) => format!("policy-float:{}:{}", policy.word(), width.faber_marker()),
+        Type::PolicyFloat(policy, width) => {
+            format!("policy-float:{}:{}", policy.word(), width.faber_marker())
+        }
         Type::SizedInstans(precision) => format!("sized-instans:{precision:?}"),
-        Type::Option(inner) => format!("option<{}>", canonical_type_shape(analysis, *inner, active)),
+        Type::Option(inner) => {
+            format!("option<{}>", canonical_type_shape(analysis, *inner, active))
+        }
         Type::Ref(mutability, inner) => {
             format!("ref:{mutability:?}<{}>", canonical_type_shape(analysis, *inner, active))
         }
