@@ -216,9 +216,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         }
         if self.frames.len() > depth {
             // WHY: the run loop stopped with the generator parked after a
-            // yielding statement — the frame goes back into the cursor.
+            // yielding statement — the frame goes back into the cursor. Park,
+            // do not tear down: its slots are the generator's live state.
             let frame = self
-                .pop_frame()
+                .park_frame()
                 .ok_or_else(|| RunnerError::internal(span, "suspended generator frame missing"))?;
             let item = self
                 .yielded

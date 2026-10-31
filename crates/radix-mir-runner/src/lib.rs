@@ -2031,6 +2031,22 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         frame
     }
 
+    /// Pop a frame that is being parked, not finished: a generator suspended
+    /// at its `cede` keeps its whole state (locals, temps, caches) for its
+    /// next resumption. The teardown release must not run here — it takes
+    /// every slot, and the resumed generator would read uninitialized locals
+    /// (`lazy-sync` D6.6). Abandoned cursors still release: the parked frame
+    /// drops with the cursor's last reference and its slots drop with it.
+    fn park_frame(&mut self) -> Option<Frame> {
+        let frame = self.frames.pop();
+        if let Some(frame) = frame.as_ref()
+            && let Some(stats) = self.stats.as_mut()
+        {
+            stats.leave_function(frame.function);
+        }
+        frame
+    }
+
     /// Keep a returned frame's slot buffers for the next call.
     fn recycle_frame(&mut self, frame: Frame) {
         const SLOT_POOL_LIMIT: usize = 64;
