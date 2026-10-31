@@ -179,34 +179,40 @@ fn worker_resource_admission_rejects_before_native_allocation() {
     let original = handle(&state, 1);
     allocate(&mut state, original, 16);
     let before = state.snapshot();
-    assert!(
-        dispatch(
-            &mut state,
-            RequestId(2),
-            Message::Allocate {
-                partition: 7,
-                handle: original,
-                bytes: 16,
-                alignment: 16
-            }
-        )
-        .is_err()
+    let duplicate = dispatch(
+        &mut state,
+        RequestId(2),
+        Message::Allocate {
+            partition: 7,
+            handle: original,
+            bytes: 16,
+            alignment: 16,
+        },
+    )
+    .expect_err("repeated resource handle");
+    assert_eq!(duplicate.protocol, Some(wire::ProtocolError::Duplicate));
+    assert_eq!(
+        duplicate.fault_code(FaultCode::Execution),
+        FaultCode::Malformed
     );
     assert_eq!(state.snapshot().allocation_calls, before.allocation_calls);
     assert_eq!(state.snapshot().resource_bytes, before.resource_bytes);
     let too_big = handle(&state, 2);
-    assert!(
-        dispatch(
-            &mut state,
-            RequestId(3),
-            Message::Allocate {
-                partition: 7,
-                handle: too_big,
-                bytes: 2048,
-                alignment: 16
-            }
-        )
-        .is_err()
+    let over_budget = dispatch(
+        &mut state,
+        RequestId(3),
+        Message::Allocate {
+            partition: 7,
+            handle: too_big,
+            bytes: 2048,
+            alignment: 16,
+        },
+    )
+    .expect_err("allocation exceeds worker budget");
+    assert_eq!(over_budget.protocol, Some(wire::ProtocolError::Budget));
+    assert_eq!(
+        over_budget.fault_code(FaultCode::Execution),
+        FaultCode::Budget
     );
     assert_eq!(state.snapshot().allocation_calls, before.allocation_calls);
     assert_eq!(
@@ -370,7 +376,7 @@ fn worker_batch_runs_two_three_thread_partitions_concurrently_without_state_lock
     let completed = executor
         .join()
         .unwrap()
-        .map_err(|error| error.message)
+        .map_err(|error| error.error.message)
         .unwrap();
     assert!(
         !timeout.timed_out(),
@@ -624,4 +630,200 @@ fn worker_bidirectional_tls_halos_can_write_disjoint_ranges_of_leased_inputs() {
             .unwrap(),
         vec![11; 4]
     );
+}
+
+#[test]
+fn worker_channel_reports_typed_stale_handle_faults_and_cleans_up() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../radix-device-cluster/tests/fixtures");
+    let identity_files = |name: &str| IdentityFiles {
+        certificate: fixtures.join(format!("{name}.cert.der")),
+        key: fixtures.join(format!("{name}.key.der")),
+        ca: fixtures.join("ca.cert.der"),
+    };
+    let listener = wire::Listener::loopback(0).unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut config = state().config.clone();
+    config.endpoint = address.to_string();
+    config.identity = identity_files("worker");
+    let worker_certificate = Digest::of(&std::fs::read(&config.identity.certificate).unwrap());
+    let coordinator_files = identity_files("coordinator");
+    let coordinator_certificate =
+        Digest::of(&std::fs::read(&coordinator_files.certificate).unwrap());
+    config.members = vec![
+        MemberConfig {
+            worker: WorkerId(0),
+            incarnation: Incarnation([0; 16]),
+            endpoint: String::new(),
+            certificate_sha256: coordinator_certificate,
+        },
+        MemberConfig {
+            worker: WorkerId(1),
+            incarnation: config.incarnation,
+            endpoint: address.to_string(),
+            certificate_sha256: worker_certificate,
+        },
+    ];
+    let server_tls = config.server_tls().unwrap();
+    let server_config = config.clone();
+    let state = Arc::new(Mutex::new(WorkerState::new(config.clone()).unwrap()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let build = Digest::of(b"worker-stale-handle-protocol-test");
+    std::thread::scope(|scope| {
+        let server = scope.spawn(|| {
+            let channel = listener
+                .accept(&server_tls, wire::Limits::default(), Duration::from_secs(2))
+                .unwrap();
+            serve_channel(channel, server_config, build, state.clone(), stop.clone()).unwrap();
+        });
+        let client_tls = wire::TlsClientConfig::new(
+            coordinator_files.credentials().unwrap(),
+            [worker_certificate],
+        )
+        .unwrap();
+        let mut channel = Channel::connect(
+            address,
+            "localhost",
+            &client_tls,
+            wire::Limits::default(),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let coordinator = config.member_identity(WorkerId(0), Incarnation([0; 16]));
+        let worker = config.identity();
+        channel
+            .authorize(PeerAuthorization {
+                job: config.job,
+                session: config.session,
+                identity: worker,
+                certificate: worker_certificate,
+                capabilities: config.admission(worker, build).unwrap(),
+            })
+            .unwrap();
+        let send = |channel: &mut Channel, request, message| {
+            channel
+                .send(&response(&config, RequestId(request), message))
+                .unwrap();
+            channel.receive().unwrap().message
+        };
+        assert!(matches!(
+            send(
+                &mut channel,
+                1,
+                Message::Admit(config.admission(coordinator, build).unwrap())
+            ),
+            Message::Admitted(_)
+        ));
+        let wrong_incarnation = RemoteHandle {
+            worker: WorkerId(1),
+            incarnation: Incarnation([9; 16]),
+            id: 41,
+            generation: 1,
+        };
+        assert!(matches!(
+            send(
+                &mut channel,
+                2,
+                Message::Allocate {
+                    partition: 7,
+                    handle: wrong_incarnation,
+                    bytes: 16,
+                    alignment: 16,
+                }
+            ),
+            Message::Fault {
+                code: FaultCode::StaleHandle,
+                logical_call: None,
+                lane: None,
+            }
+        ));
+        let handle = RemoteHandle {
+            worker: WorkerId(1),
+            incarnation: config.incarnation,
+            id: 42,
+            generation: 1,
+        };
+        assert!(matches!(
+            send(
+                &mut channel,
+                3,
+                Message::Allocate {
+                    partition: 7,
+                    handle,
+                    bytes: 16,
+                    alignment: 16,
+                }
+            ),
+            Message::Allocated { handle: allocated } if allocated == handle
+        ));
+        assert!(matches!(
+            send(
+                &mut channel,
+                4,
+                Message::Read {
+                    handle: RemoteHandle {
+                        generation: 2,
+                        ..handle
+                    },
+                    offset: 0,
+                    bytes: 1,
+                    version: Version(0),
+                    after: CompletionId(0),
+                }
+            ),
+            Message::Fault {
+                code: FaultCode::StaleHandle,
+                logical_call: None,
+                lane: None,
+            }
+        ));
+        assert!(matches!(
+            send(&mut channel, 5, Message::Release { handle }),
+            Message::Released { handle: released } if released == handle
+        ));
+        assert!(matches!(
+            send(
+                &mut channel,
+                6,
+                Message::Read {
+                    handle,
+                    offset: 0,
+                    bytes: 1,
+                    version: Version(0),
+                    after: CompletionId(0),
+                }
+            ),
+            Message::Fault {
+                code: FaultCode::StaleHandle,
+                logical_call: None,
+                lane: None,
+            }
+        ));
+        assert!(matches!(
+            send(&mut channel, 7, Message::Inspect),
+            Message::Stats(stats) if stats.resource_bytes == 0
+        ));
+        let pending_cleanup = RemoteHandle { id: 43, ..handle };
+        assert!(matches!(
+            send(
+                &mut channel,
+                8,
+                Message::Allocate {
+                    partition: 7,
+                    handle: pending_cleanup,
+                    bytes: 16,
+                    alignment: 16,
+                }
+            ),
+            Message::Allocated { handle: allocated } if allocated == pending_cleanup
+        ));
+        assert!(matches!(
+            send(&mut channel, 9, Message::Close),
+            Message::Closed
+        ));
+        server.join().unwrap();
+    });
+    let locked = state.lock().unwrap();
+    assert!(locked.closed);
+    assert_eq!(locked.resources.used_bytes(), 0);
 }

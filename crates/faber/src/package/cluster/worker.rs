@@ -25,6 +25,83 @@ use wire::{
     RemoteHandle, RequestId, Version,
 };
 
+#[derive(Debug)]
+struct WorkerError {
+    message: String,
+    protocol: Option<wire::ProtocolError>,
+}
+
+impl WorkerError {
+    fn message(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            protocol: None,
+        }
+    }
+
+    fn fault_code(&self, fallback: FaultCode) -> FaultCode {
+        self.protocol.map_or(fallback, protocol_fault_code)
+    }
+
+    fn with_protocol(message: impl Into<String>, protocol: wire::ProtocolError) -> Self {
+        Self {
+            message: message.into(),
+            protocol: Some(protocol),
+        }
+    }
+
+    fn resource(error: wire::ProtocolError) -> Self {
+        Self::with_protocol(format!("worker resource: {error:?}"), error)
+    }
+}
+
+impl From<String> for WorkerError {
+    fn from(message: String) -> Self {
+        Self::message(message)
+    }
+}
+
+impl From<&str> for WorkerError {
+    fn from(message: &str) -> Self {
+        Self::message(message)
+    }
+}
+
+impl From<wire::ProtocolError> for WorkerError {
+    fn from(error: wire::ProtocolError) -> Self {
+        Self {
+            message: format!("worker protocol: {error:?}"),
+            protocol: Some(error),
+        }
+    }
+}
+
+impl std::fmt::Display for WorkerError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+fn protocol_fault_code(error: wire::ProtocolError) -> FaultCode {
+    match error {
+        wire::ProtocolError::Range
+        | wire::ProtocolError::Duplicate
+        | wire::ProtocolError::Malformed => FaultCode::Malformed,
+        wire::ProtocolError::Version
+        | wire::ProtocolError::Build
+        | wire::ProtocolError::Device
+        | wire::ProtocolError::Capability
+        | wire::ProtocolError::Identity
+        | wire::ProtocolError::Session
+        | wire::ProtocolError::NotAdmitted => FaultCode::Admission,
+        wire::ProtocolError::Budget => FaultCode::Budget,
+        wire::ProtocolError::StaleHandle => FaultCode::StaleHandle,
+        wire::ProtocolError::Digest | wire::ProtocolError::NotPrepared => FaultCode::Artifact,
+        wire::ProtocolError::Dependency => FaultCode::Dependency,
+        wire::ProtocolError::Closed => FaultCode::Cancelled,
+    }
+}
+
 fn binding_version_range(binding: &wire::BufferBinding) -> Result<(u64, u64), String> {
     match (binding.writable, binding.write_bytes) {
         (false, None) => Ok((binding.byte_offset, binding.byte_len)),
@@ -290,10 +367,10 @@ impl WorkerState {
         handle: RemoteHandle,
         offset: u64,
         bytes: u64,
-    ) -> Result<&Allocation, String> {
+    ) -> Result<&Allocation, WorkerError> {
         self.resources
             .get(handle, offset, bytes)
-            .map_err(|error| format!("worker resource: {error:?}"))
+            .map_err(WorkerError::resource)
     }
     fn write(
         &mut self,
@@ -301,10 +378,10 @@ impl WorkerState {
         offset: u64,
         version: Version,
         data: &[u8],
-    ) -> Result<(), String> {
+    ) -> Result<(), WorkerError> {
         let len = u64::try_from(data.len()).map_err(|_| "write length overflows")?;
         if self.overlaps_read_lease(handle, offset, len)? {
-            return Err("written byte range overlaps an outgoing peer read lease".to_owned());
+            return Err("written byte range overlaps an outgoing peer read lease".into());
         }
         let allocation = self.allocation(handle, offset, len)?;
         let end = offset
@@ -315,9 +392,7 @@ impl WorkerState {
             .iter()
             .any(|span| span.start < end && span.end > offset && span.version.0 > version.0)
         {
-            return Err(
-                "write would roll a resident byte range back to an older version".to_owned(),
-            );
+            return Err("write would roll a resident byte range back to an older version".into());
         }
         let (partition, native) = (allocation.partition, allocation.native.clone());
         self.runtime(partition)?
@@ -325,7 +400,7 @@ impl WorkerState {
             .map_err(|error| format!("worker write: {error:?}"))?;
         self.resources
             .get_mut(handle, offset, len)
-            .map_err(|error| format!("worker resource: {error:?}"))?
+            .map_err(WorkerError::resource)?
             .set_version(offset, len, version)?;
         self.stats.write_bytes = self.stats.write_bytes.saturating_add(len);
         Ok(())
@@ -349,7 +424,7 @@ impl WorkerState {
         offset: u64,
         bytes: u64,
         version: Version,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, WorkerError> {
         let allocation = self.allocation(handle, offset, bytes)?;
         allocation.require_version(offset, bytes, version)?;
         let (partition, native) = (allocation.partition, allocation.native.clone());
@@ -396,7 +471,7 @@ impl WorkerState {
         Ok(())
     }
 
-    fn prepare_launch(&mut self, launch: &wire::Launch) -> Result<LaunchTask, String> {
+    fn prepare_launch(&mut self, launch: &wire::Launch) -> Result<LaunchTask, WorkerError> {
         self.wait_for(&launch.waits)?;
         self.reserve_completion(launch.completion)?;
         let prepared = self
@@ -417,7 +492,7 @@ impl WorkerState {
             .contains_key(&(launch.partition, entry.clone()))
             && self.entry_completed.len() >= wire::MAX_COLLECTION_ITEMS
         {
-            return Err("worker entry statistics budget exhausted".to_owned());
+            return Err("worker entry statistics budget exhausted".into());
         }
         self.entry_completed
             .entry((launch.partition, entry.clone()))
@@ -428,32 +503,32 @@ impl WorkerState {
             .checked_add(launch.scalars.len())
             .ok_or_else(|| "launch binding count overflows".to_owned())?;
         if count == 0 || count > wire::MAX_COLLECTION_ITEMS {
-            return Err("invalid launch argument count".to_owned());
+            return Err("invalid launch argument count".into());
         }
         let mut bound: BTreeMap<u32, DeviceHandle> = BTreeMap::new();
         let mut slots = BTreeSet::new();
         for binding in &launch.bindings {
             if !slots.insert(binding.slot) {
-                return Err("duplicate launch slot".to_owned());
+                return Err("duplicate launch slot".into());
             }
             let allocation =
                 self.allocation(binding.handle, binding.byte_offset, binding.byte_len)?;
             if allocation.partition != launch.partition {
-                return Err("launch binding belongs to another private partition".to_owned());
+                return Err("launch binding belongs to another private partition".into());
             }
             let (offset, bytes) = binding_version_range(binding)?;
             if binding.writable && self.overlaps_read_lease(binding.handle, offset, bytes)? {
-                return Err("verified write range overlaps an outgoing peer read lease".to_owned());
+                return Err("verified write range overlaps an outgoing peer read lease".into());
             }
             if binding.writable && binding.write_version.0 < binding.version.0 {
-                return Err("written buffer version moves backward".to_owned());
+                return Err("written buffer version moves backward".into());
             }
             allocation.require_version(offset, bytes, binding.version)?;
             bound.insert(binding.slot, allocation.native.clone());
         }
         for scalar in &launch.scalars {
             if !slots.insert(scalar.slot) {
-                return Err("duplicate launch slot".to_owned());
+                return Err("duplicate launch slot".into());
             }
         }
         if slots
@@ -461,12 +536,9 @@ impl WorkerState {
             .copied()
             .ne(0..u32::try_from(count).map_err(|_| "too many bindings")?)
         {
-            return Err("launch slots have a gap".to_owned());
+            return Err("launch slots have a gap".into());
         }
-        launch
-            .window
-            .validate()
-            .map_err(|error| error.to_string())?;
+        launch.window.validate().map_err(WorkerError::from)?;
         let runtime = self
             .runtimes
             .remove(&launch.partition)
@@ -480,16 +552,16 @@ impl WorkerState {
         })
     }
 
-    fn commit_launch(&mut self, launch: &wire::Launch, entry: String) -> Result<(), String> {
+    fn commit_launch(&mut self, launch: &wire::Launch, entry: String) -> Result<(), WorkerError> {
         for binding in launch.bindings.iter().filter(|binding| binding.writable) {
             let next = binding.write_version;
             if next.0 < binding.version.0 {
-                return Err("written buffer version moves backward".to_owned());
+                return Err("written buffer version moves backward".into());
             }
             let (offset, bytes) = binding_version_range(binding)?;
             self.resources
                 .get_mut(binding.handle, offset, bytes)
-                .map_err(|error| format!("worker resource: {error:?}"))?
+                .map_err(WorkerError::resource)?
                 .set_version(offset, bytes, next)?;
         }
         self.complete(launch.completion)?;
@@ -576,13 +648,13 @@ impl WorkerState {
         stats
     }
 
-    fn transfer_local(&mut self, transfer: &wire::PeerRange) -> Result<(), String> {
+    fn transfer_local(&mut self, transfer: &wire::PeerRange) -> Result<(), WorkerError> {
         self.wait_for(&[transfer.produced])?;
         self.wait_for(&transfer.consumers)?;
         if self.used_completions.contains(&transfer.completion)
             || self.completed.contains(&transfer.completion)
         {
-            return Err("duplicate local transfer completion".to_owned());
+            return Err("duplicate local transfer completion".into());
         }
         self.allocation(transfer.source, transfer.source_byte_offset, transfer.bytes)?
             .require_version(
@@ -597,7 +669,7 @@ impl WorkerState {
         )?;
         // Copies between private stores cannot alias. Refuse an overlapping in-place move.
         if transfer.source == transfer.destination {
-            return Err("local transfer requires distinct private allocations".to_owned());
+            return Err("local transfer requires distinct private allocations".into());
         }
         self.reserve_completion(transfer.completion)?;
         let mut consumed = 0;
@@ -616,7 +688,8 @@ impl WorkerState {
             consumed += bytes;
             self.stats.local_transfer_bytes = self.stats.local_transfer_bytes.saturating_add(bytes);
         }
-        self.complete(transfer.completion)
+        self.complete(transfer.completion)?;
+        Ok(())
     }
 
     fn close(&mut self) {
@@ -637,9 +710,9 @@ fn dispatch(
     state: &mut WorkerState,
     request: RequestId,
     message: Message,
-) -> Result<Vec<Message>, String> {
+) -> Result<Vec<Message>, WorkerError> {
     if state.closed {
-        return Err("worker session is closed".to_owned());
+        return Err("worker session is closed".into());
     }
     match message {
         Message::Prepare(spec) => {
@@ -647,7 +720,7 @@ fn dispatch(
                 || state.prepared.contains_key(&spec.id)
                 || state.uploads.len() + state.prepared.len() >= wire::MAX_COLLECTION_ITEMS
             {
-                return Err("artifact id repeated or table exhausted".to_owned());
+                return Err("artifact id repeated or table exhausted".into());
             }
             let bytes = spec.bytes;
             let assembler = ArtifactAssembler::new(spec.clone(), &wire::Limits::default())
@@ -695,7 +768,7 @@ fn dispatch(
             alignment,
         } => {
             if alignment > radix_device_core::runtime::BUFFER_BINDING_ALIGNMENT_BYTES as u32 {
-                return Err("requested alignment exceeds CPU buffer ABI".to_owned());
+                return Err("requested alignment exceeds CPU buffer ABI".into());
             }
             let runtime = state
                 .runtimes
@@ -720,7 +793,10 @@ fn dispatch(
                     })
                 })
                 .map_err(|error| {
-                    native_error.unwrap_or_else(|| format!("worker resource allocate: {error:?}"))
+                    native_error.map_or_else(
+                        || WorkerError::resource(error),
+                        |message| WorkerError::with_protocol(message, error),
+                    )
                 })?;
             state.stats.peak_resource_bytes = state
                 .stats
@@ -809,12 +885,12 @@ fn dispatch(
         }
         Message::Release { handle } => {
             if state.leased.iter().any(|lease| lease.handle == handle) {
-                return Err("buffer is leased to an outgoing peer transfer".to_owned());
+                return Err("buffer is leased to an outgoing peer transfer".into());
             }
             if let Some(allocation) = state
                 .resources
                 .release(handle)
-                .map_err(|error| format!("worker release: {error:?}"))?
+                .map_err(WorkerError::resource)?
             {
                 state
                     .runtime(allocation.partition)?
@@ -832,20 +908,18 @@ fn dispatch(
             last,
         } => {
             if state.completed.contains(&transfer) {
-                return Err("peer transfer already completed".to_owned());
+                return Err("peer transfer already completed".into());
             }
             if let Some(upload) = state.peer_uploads.get(&transfer) {
                 if upload.destination != destination
                     || upload.version != version
                     || upload.next_offset != offset
                 {
-                    return Err(
-                        "peer chunk changed identity, version or contiguous offset".to_owned()
-                    );
+                    return Err("peer chunk changed identity, version or contiguous offset".into());
                 }
             } else {
                 if state.peer_uploads.len() >= wire::MAX_COLLECTION_ITEMS {
-                    return Err("peer upload table exhausted".to_owned());
+                    return Err("peer upload table exhausted".into());
                 }
                 state.reserve_completion(transfer)?;
             }
@@ -886,7 +960,7 @@ fn dispatch(
             Ok(vec![Message::Retired { through }])
         }
         Message::Inspect => Ok(vec![Message::Stats(state.snapshot())]),
-        _ => Err("message is not a worker operation".to_owned()),
+        _ => Err("message is not a worker operation".into()),
     }
 }
 
@@ -955,7 +1029,7 @@ impl LaunchTask {
 
 struct BatchFailure {
     logical_call: Option<u64>,
-    message: String,
+    error: WorkerError,
 }
 
 /// One concurrent task per private partition; later work on a partition remains FIFO.
@@ -981,7 +1055,7 @@ fn execute_batch(
             if locked.closed {
                 return Err(BatchFailure {
                     logical_call: None,
-                    message: "worker session closed during batch".to_owned(),
+                    error: WorkerError::message("worker session closed during batch"),
                 });
             }
             for queue in queues.values_mut() {
@@ -996,7 +1070,7 @@ fn execute_batch(
                         }
                         return Err(BatchFailure {
                             logical_call: Some(launch.logical_call),
-                            message,
+                            error: message,
                         });
                     }
                 }
@@ -1025,7 +1099,7 @@ fn execute_batch(
         for outcome in outcomes {
             let (index, task, result) = outcome.map_err(|_| BatchFailure {
                 logical_call: None,
-                message: "private executor thread failed".to_owned(),
+                error: WorkerError::message("private executor thread failed"),
             })?;
             let LaunchTask {
                 launch,
@@ -1040,15 +1114,16 @@ fn execute_batch(
         if locked.closed {
             return Err(BatchFailure {
                 logical_call: None,
-                message: "worker session closed during execution".to_owned(),
+                error: WorkerError::message("worker session closed during execution"),
             });
         }
         for (index, launch, entry, result) in returned {
             result
+                .map_err(WorkerError::from)
                 .and_then(|()| locked.commit_launch(&launch, entry))
-                .map_err(|message| BatchFailure {
+                .map_err(|error| BatchFailure {
                     logical_call: Some(launch.logical_call),
-                    message,
+                    error,
                 })?;
             completed.insert(index, launch.completion);
         }
@@ -1056,7 +1131,7 @@ fn execute_batch(
     if completed.len() != count {
         return Err(BatchFailure {
             logical_call: None,
-            message: "incomplete private batch".to_owned(),
+            error: WorkerError::message("incomplete private batch"),
         });
     }
     Ok(completed.into_values().collect())
@@ -1110,11 +1185,11 @@ impl LocalWorker {
         };
         let result = envelope
             .validate(&wire::Limits::default())
-            .map_err(|error| error.to_string())
+            .map_err(WorkerError::from)
             .and_then(|()| match envelope.message {
                 Message::SubmitBatch { launches } => {
                     let completed =
-                        execute_batch(&self.state, launches).map_err(|error| error.message)?;
+                        execute_batch(&self.state, launches).map_err(|error| error.error)?;
                     let mut responses = vec![Message::Accepted { request }];
                     responses.extend(
                         completed
@@ -1144,7 +1219,7 @@ impl LocalWorker {
                 .unwrap_or_else(PoisonError::into_inner)
                 .close();
         }
-        result
+        result.map_err(|error| error.to_string())
     }
 }
 impl Drop for LocalWorker {
@@ -1223,14 +1298,14 @@ fn snapshot_transfer(
     state: &Arc<Mutex<WorkerState>>,
     config: &ClusterWorkerConfig,
     transfer: &wire::PeerRange,
-) -> Result<(Vec<u8>, TransferLease), String> {
+) -> Result<(Vec<u8>, TransferLease), WorkerError> {
     if !config.members.iter().any(|member| {
         member.worker == transfer.destination.worker
             && member.incarnation == transfer.destination.incarnation
             && member.worker.0 != 0
             && member.worker != config.worker
     }) {
-        return Err("peer destination has no current remote membership".to_owned());
+        return Err("peer destination has no current remote membership".into());
     }
     let mut locked = state.lock().unwrap_or_else(PoisonError::into_inner);
     locked.wait_for(&[transfer.produced])?;
@@ -1239,7 +1314,7 @@ fn snapshot_transfer(
         || locked.used_completions.contains(&transfer.completion)
         || locked.completed.contains(&transfer.completion)
     {
-        return Err("peer transfer completion repeated or session closed".to_owned());
+        return Err("peer transfer completion repeated or session closed".into());
     }
     let total = locked
         .inflight_snapshot_bytes
@@ -1249,7 +1324,7 @@ fn snapshot_transfer(
         || total > wire::Limits::default().max_inflight_bytes
         || locked.leased.len() >= wire::Limits::default().max_inflight_commands as usize
     {
-        return Err("peer snapshot budget exhausted".to_owned());
+        return Err("peer snapshot budget exhausted".into());
     }
     locked.reserve_completion(transfer.completion)?;
     let data = locked.read(
@@ -1280,9 +1355,10 @@ fn transfer_to_peer(
     config: &ClusterWorkerConfig,
     build: Digest,
     transfer: &wire::PeerRange,
-) -> Result<(), String> {
+) -> Result<(), WorkerError> {
     let (data, lease) = snapshot_transfer(state, config, transfer)?;
-    let result = send_snapshot_to_peer(state, config, build, transfer, &data);
+    let result =
+        send_snapshot_to_peer(state, config, build, transfer, &data).map_err(WorkerError::from);
     drop(lease);
     result
 }
@@ -1405,7 +1481,7 @@ fn dispatch_ready(
     request: RequestId,
     message: Message,
     timeout: Duration,
-) -> Result<Vec<Message>, String> {
+) -> Result<Vec<Message>, WorkerError> {
     let deadline = std::time::Instant::now()
         .checked_add(timeout)
         .ok_or("worker operation deadline overflow")?;
@@ -1444,7 +1520,7 @@ fn dispatch_ready(
             return dispatch(&mut locked, request, message);
         }
         if locked.closed || std::time::Instant::now() >= deadline {
-            return Err("private partition operation deadline".to_owned());
+            return Err("private partition operation deadline".into());
         }
         drop(locked);
         std::thread::sleep(Duration::from_millis(1));
@@ -1528,7 +1604,7 @@ fn serve_channel(
                                 &config,
                                 request,
                                 Message::Fault {
-                                    code: FaultCode::Execution,
+                                    code: error.error.fault_code(FaultCode::Execution),
                                     logical_call: error.logical_call,
                                     lane: None,
                                 },
@@ -1536,18 +1612,34 @@ fn serve_channel(
                             .map_err(|error| error.to_string())?;
                         state.lock().unwrap_or_else(PoisonError::into_inner).close();
                         stop.store(true, Ordering::Release);
-                        return Err(error.message);
+                        return Err(error.error.to_string());
                     }
                 }
             }
             Message::BeginTransfer(transfer) => {
                 if transfer.destination.worker == config.worker {
-                    let messages = dispatch_ready(
+                    let messages = match dispatch_ready(
                         &state,
                         request,
                         Message::Transfer(transfer),
                         Duration::from_millis(config.timeout_ms),
-                    )?;
+                    ) {
+                        Ok(messages) => messages,
+                        Err(error) => {
+                            channel
+                                .send(&response(
+                                    &config,
+                                    request,
+                                    Message::Fault {
+                                        code: error.fault_code(FaultCode::Dependency),
+                                        logical_call: None,
+                                        lane: None,
+                                    },
+                                ))
+                                .map_err(|error| error.to_string())?;
+                            return Err(error.to_string());
+                        }
+                    };
                     channel
                         .send(&response(&config, request, Message::Accepted { request }))
                         .map_err(|error| error.to_string())?;
@@ -1557,7 +1649,23 @@ fn serve_channel(
                             .map_err(|error| error.to_string())?;
                     }
                 } else {
-                    let (snapshot, lease) = snapshot_transfer(&state, &config, &transfer)?;
+                    let (snapshot, lease) = match snapshot_transfer(&state, &config, &transfer) {
+                        Ok(snapshot) => snapshot,
+                        Err(error) => {
+                            channel
+                                .send(&response(
+                                    &config,
+                                    request,
+                                    Message::Fault {
+                                        code: error.fault_code(FaultCode::Dependency),
+                                        logical_call: None,
+                                        lane: None,
+                                    },
+                                ))
+                                .map_err(|error| error.to_string())?;
+                            return Err(error.to_string());
+                        }
+                    };
                     channel
                         .send(&response(&config, request, Message::Accepted { request }))
                         .map_err(|error| error.to_string())?;
@@ -1610,7 +1718,7 @@ fn serve_channel(
                     Err(error) => {
                         eprintln!("worker peer transfer refused: {error}");
                         Message::Fault {
-                            code: FaultCode::Dependency,
+                            code: error.fault_code(FaultCode::Dependency),
                             logical_call: None,
                             lane: None,
                         }
@@ -1637,7 +1745,7 @@ fn serve_channel(
                     Err(error) => {
                         eprintln!("worker operation refused: {error}");
                         vec![Message::Fault {
-                            code: fault_code,
+                            code: error.fault_code(fault_code),
                             logical_call: None,
                             lane: None,
                         }]
