@@ -213,7 +213,7 @@ fn compile_package_rust_targets_plan_go_and_python() {
     // non-HIR package targets through the same plan gates the dispatcher
     // applies (unsupported targets are rejected; Go and TypeScript dispatch to
     // product seams, python assembles compiler-side, and haskell declines by
-    // name through the plan gate).
+    // name through the plan gate, proven by its own test below).
     let dir = temp_dir("plan-gates");
     fs::create_dir_all(dir.join("src")).expect("create src");
     fs::write(
@@ -274,30 +274,55 @@ entry = "main.fab"
         ));
         assert_eq!(compiled.python_modules, [] as [(String, String); 0]);
     }
+}
 
-    #[cfg(feature = "hir-haskell")]
-    {
-        // The haskell target declines a package by name, like swift, sexp,
-        // llvm and c: imports are rejected by name today, so sibling units
-        // cannot assemble.
-        let declined = compile_package(
-            &Config::default().with_target(Target::HirHaskell),
-            &dir,
-            &test_seams(),
-        );
-        assert!(
-            declined
-                .diagnostics
-                .iter()
-                .any(|diag| diag.issue() == Some("package_target_unsupported")),
-            "expected haskell package_target_unsupported, got {:?}",
-            declined
-                .diagnostics
-                .iter()
-                .map(|diag| diag.issue())
-                .collect::<Vec<_>>()
-        );
-    }
+#[cfg(feature = "hir-haskell")]
+#[test]
+fn compile_package_haskell_declines_by_name() {
+    // The haskell target declines a package by name, like swift, sexp,
+    // llvm and c: imports are rejected by name today
+    // (`haskell_target_import_identity_missing`), so sibling units cannot
+    // assemble. The plan-gate rejection names the target and that cause —
+    // never the removed `package_target_assembly_pending`.
+    let dir = temp_dir("haskell-declines");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "haskell-declines"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(dir.join("src/main.fab"), "main { }\n").expect("write entry");
+
+    let declined = compile_package(
+        &Config::default().with_target(Target::HirHaskell),
+        &dir,
+        &test_seams(),
+    );
+    assert!(
+        declined.diagnostics.iter().any(|diag| {
+            diag.issue() == Some("package_target_unsupported")
+                && diag
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "target" && arg.value == "haskell")
+                && diag
+                    .message
+                    .contains("haskell_target_import_identity_missing")
+        }),
+        "expected haskell to decline by name through the plan gate, got {:?}",
+        declined
+            .diagnostics
+            .iter()
+            .map(|diag| (diag.code, diag.issue(), &diag.message))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]

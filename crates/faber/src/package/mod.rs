@@ -62,13 +62,13 @@ mod llvm_host;
 mod locale;
 mod manifest;
 pub mod mir;
-#[cfg(feature = "hir-python")]
-mod python_build;
 #[cfg(test)]
 // WHY: packed-projection seam has no production caller yet; exercised by packed_projection_test.rs
 mod packed_projection;
 #[cfg(feature = "hir-ts")]
 mod product;
+#[cfg(feature = "hir-python")]
+mod python_build;
 #[cfg(feature = "hir-rust")]
 mod runtime_dependency;
 #[cfg(any(feature = "hir-rust", feature = "hir-go", feature = "hir-ts"))]

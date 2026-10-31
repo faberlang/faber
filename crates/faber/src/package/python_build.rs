@@ -39,11 +39,8 @@ pub(crate) fn build_python_program(
     locale_pack: Option<&radix::module::locale::LocalePack>,
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> Result<PathBuf, Vec<Diagnostic>> {
-    let result = radix::program::emit::compile_package_result(
-        config,
-        input,
-        &faber_emission_seams(),
-    );
+    let result =
+        radix::program::emit::compile_package_result(config, input, &faber_emission_seams());
     crate::postprocess::print_diagnostics(
         &result.compile_result.diagnostics,
         diagnostic_mode,
@@ -55,17 +52,25 @@ pub(crate) fn build_python_program(
     let entry_code = match output {
         radix::module::Output::Python(python) => python.code,
         _ => {
-            return Err(vec![crate::package_diagnostic_error(
-                "python package compilation produced no Python output",
-            )
-            .with_file(input.display().to_string())
-            .with_arg("issue", "package_python_emit_failed")
-            .with_arg("target", "python")]);
+            return Err(vec![
+                crate::package_diagnostic_error(
+                    "python package compilation produced no Python output",
+                )
+                .with_file(input.display().to_string())
+                .with_arg("issue", "package_python_emit_failed")
+                .with_arg("target", "python"),
+            ]);
         }
     };
     let output_dir = python_output_dir(layout, out_dir);
-    write_python_module_set(&output_dir, &entry_code, &result.python_modules, format, linter)
-        .map_err(|diag| vec![diag])?;
+    write_python_module_set(
+        &output_dir,
+        &entry_code,
+        &result.python_modules,
+        format,
+        linter,
+    )
+    .map_err(|diag| vec![diag])?;
     Ok(output_dir.join(ENTRY_FILE))
 }
 
@@ -128,7 +133,12 @@ fn write_python_module_set(
 
 /// One emitted Python file, through the shared postprocess seam (a no-op for
 /// Python until a formatter or linter joins the target).
-fn write_python_file(path: &Path, code: &str, format: bool, linter: bool) -> Result<(), Diagnostic> {
+fn write_python_file(
+    path: &Path,
+    code: &str,
+    format: bool,
+    linter: bool,
+) -> Result<(), Diagnostic> {
     let code = crate::postprocess::postprocess_code(code.to_owned(), PYTHON_TARGET, format, linter);
     fs::write(path, code).map_err(|err| {
         crate::package_diagnostic_error(format!("failed to write '{}': {err}", path.display()))

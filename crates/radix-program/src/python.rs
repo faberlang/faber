@@ -23,8 +23,8 @@ use std::path::Path;
 
 use radix_hir_python::PythonCodegen;
 
-use radix_module::driver::AnalyzedModule;
 use radix_module::codegen::Codegen as _;
+use radix_module::driver::AnalyzedModule;
 
 use crate::analyze::{AnalyzedProgram, AnalyzedProgramNode};
 use crate::emit::{PackageCompileResult, compile_failure};

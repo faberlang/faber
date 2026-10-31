@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use radix_module::codegen::Target;
 use radix_module::driver::Config;
 
-use crate::emit::{PackageCompileResult, EmissionSeams, compile_package_result};
+use crate::emit::{EmissionSeams, PackageCompileResult, compile_package_result};
 use crate::test_support::test_analysis_seams;
 
 #[cfg(feature = "hir-go")]
@@ -16,7 +16,10 @@ fn never_go(_: &crate::analyze::AnalyzedProgram, _: &std::path::Path) -> Package
 }
 
 #[cfg(feature = "hir-ts")]
-fn never_ts(_: &crate::analyze::AnalyzedProgram, _: &std::path::Path) -> radix_module::CompileResult {
+fn never_ts(
+    _: &crate::analyze::AnalyzedProgram,
+    _: &std::path::Path,
+) -> radix_module::CompileResult {
     unreachable!()
 }
 
@@ -73,12 +76,20 @@ fn debug_probe_python_units() {
         &test_seams(),
     );
     for diag in &result.compile_result.diagnostics {
-        eprintln!("diag: {} [{:?}] {:?}", diag.message, diag.code, diag.issue());
+        eprintln!(
+            "diag: {} [{:?}] {:?}",
+            diag.message,
+            diag.code,
+            diag.issue()
+        );
     }
-    eprintln!("entry:\n{}", match &result.compile_result.output {
-        Some(radix_module::Output::Python(out)) => out.code.clone(),
-        _ => "<none>".to_owned(),
-    });
+    eprintln!(
+        "entry:\n{}",
+        match &result.compile_result.output {
+            Some(radix_module::Output::Python(out)) => out.code.clone(),
+            _ => "<none>".to_owned(),
+        }
+    );
     for (file, code) in &result.python_modules {
         eprintln!("== {file} ==\n{code}");
     }

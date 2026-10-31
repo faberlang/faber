@@ -93,11 +93,11 @@ pub mod test_source_filter;
 #[cfg(feature = "mir-wasm")]
 pub mod wasm;
 
-#[cfg(test)]
-pub(crate) mod test_support;
 #[cfg(all(test, feature = "hir-python"))]
 #[path = "python_debug_probe_test.rs"]
 mod python_debug_probe;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 pub(crate) const MANIFEST_FILE: &str = "faber.toml";
 
