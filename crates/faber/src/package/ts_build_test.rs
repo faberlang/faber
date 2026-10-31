@@ -2,6 +2,11 @@ use super::*;
 
 use radix::module::driver::Config;
 
+#[test]
+fn manifestless_runs_use_process_scoped_scratch_roots() {
+    assert_ne!(super::run_scratch_root(1), super::run_scratch_root(2));
+}
+
 fn tool_available(tool: &str) -> bool {
     super::super::ts_recipe::find_tool(tool, std::env::var_os("PATH").as_deref()).is_some()
 }
