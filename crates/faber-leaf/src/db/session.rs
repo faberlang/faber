@@ -1,4 +1,21 @@
-//! Persistent SQLite owner and query decoding.
+//! Lexical SQLite execution and incremental query decoding on a connection owner.
+//!
+//! `registry` moves a configured `Connection` and bounded command receiver into `run_session`.
+//! This worker publishes its thread identity, installs the user-SQL authorizer, and enters the
+//! idle/transaction/prepared modes coordinated by `prepared`. `ledger` tracks live tokens; it
+//! does not hold SQLite objects. Rows borrow a statement which borrows the connection, so query
+//! processing stays in a nested receive loop rather than storing self-referential resources.
+//!
+//! Execute accepts SQL plus a parameter list and returns a changed-row count. Readonly query
+//! open returns ordered column metadata, then `next` returns ordered typed cells one row at a
+//! time. Duplicate labels and invalid UTF-8 text fail admission; no lossy text replacement occurs.
+//! Parameter conversion rejects non-finite reals and non-SQL carriers before provider execution.
+//! Active queries refuse conflicting operations instead of silently replacing their cursor.
+//!
+//! Callbacks execute on this owner and may block it; panics are not caught. Cancellation is
+//! checked before each received request. Normal mode exit drops borrowed SQLite values before
+//! leaving their scope, then detaches ended sessions and drains outstanding queued callbacks.
+//! The facade in `crate::db` owns argument-count checks and synchronous/asynchronous admission.
 
 mod ledger;
 mod prepared;
@@ -17,16 +34,23 @@ use rusqlite::{Connection, Rows, Statement, params_from_iter};
 use std::collections::BTreeSet;
 use std::sync::mpsc::Receiver;
 
+/// Outcome after the nested query loop releases its statement and rows.
 pub(super) enum QueryAction {
+    /// Opening/stepping failed; return to idle without a retained end-of-query marker.
     Idle,
+    /// End of rows was observed successfully; idle can keep returning `done = true`.
     Exhausted,
+    /// End the owner; `Some` is a close callback still owed success, `None` is shutdown/disconnect.
     Exit(Option<ReplyCallback>),
 }
 
 /// The next request a session loop should execute.
 pub(super) struct Incoming {
+    /// Facade-recognized route name; the current mode still decides whether it is allowed.
     pub(super) route: String,
+    /// Full positional arguments, including connection identity at index zero.
     pub(super) args: Vec<Arg>,
+    /// Callback responsibility transferred from the receive queue to the current mode.
     pub(super) reply: ReplyCallback,
 }
 
@@ -36,7 +60,9 @@ pub(super) struct Incoming {
 /// `sqlite3_interrupt` aborts only statements that already started, so a
 /// session cancelled while its owner is busy must observe the flag before
 /// every statement: a queued commit is answered with a cancellation error
-/// instead of running.
+/// instead of running. The check is not atomic with a returned request starting in SQLite.
+/// `None` means shutdown or channel disconnection; cancelled requests are answered with a generic
+/// `Cancelled` error and skipped while waiting for the next command.
 pub(super) fn next_request(
     commands: &Receiver<SessionCommand>,
     state: &SessionState,
@@ -55,6 +81,11 @@ pub(super) fn next_request(
     }
 }
 
+/// Own a connection until close, shutdown, disconnect, or unrecoverable transaction exit.
+///
+/// Must run on its dedicated worker with the matching registry handle/state/receiver. Replies
+/// and queued-error callbacks run here without isolation. The connection is consumed, token
+/// history is local, and no SQLite object escapes this call.
 pub(crate) fn run_session(
     handle: i64,
     state: &SessionState,
@@ -106,13 +137,19 @@ pub(crate) fn run_session(
     super::registry::drain_unanswered(commands, state);
 }
 
+/// Focused probe for checking that token teardown retains no closed-resource history.
 #[cfg(test)]
 pub(crate) use prepared::churn_active_count as token_ledger_churn_active_count;
+/// Test-only preparation/recompilation instrumentation from retained-statement execution.
 #[cfg(test)]
 pub(crate) use prepared::{
     prepare_call_count, reprepare_call_count, reset_prepare_calls, reset_reprepare_calls,
 };
 
+/// Run one unretained statement, rejecting returned columns before any stepping occurs.
+///
+/// Receives the facade's three-position execute opener. Returns a saturated `rows_changed` map;
+/// shape/parameter errors are `Bind` and provider errors retain the database path and SQLite facts.
 pub(super) fn execute(
     connection: &Connection,
     path: &str,
@@ -144,6 +181,11 @@ pub(super) fn execute(
     Ok(prepared::rows_changed(changed))
 }
 
+/// Validate a readonly query and enter its nested receive loop, owning the initial callback.
+///
+/// Initial success reports column metadata, not a first row. Every early error answers `reply`
+/// before returning `Idle`. On success, the call remains active until rows end, stepping fails,
+/// or close/shutdown releases the cursor; `QueryAction` tells the enclosing idle loop what remains.
 pub(super) fn open_query(
     connection: &mut Connection,
     path: &str,
@@ -194,6 +236,10 @@ pub(super) fn open_query(
     run_query(path, statement, &values, columns, reply, commands, state)
 }
 
+/// Hold the statement/rows borrow across commands, advancing only on `db:next`.
+///
+/// Metadata success precedes row stepping, so later provider/admission errors belong to the next
+/// callback. Close returns its callback outward so the connection can be dropped by the owner.
 fn run_query(
     path: &str,
     mut statement: Statement<'_>,
@@ -203,7 +249,6 @@ fn run_query(
     commands: &Receiver<SessionCommand>,
     state: &SessionState,
 ) -> QueryAction {
-    let published_columns = columns;
     let mut rows =
         match user_sql::with_user_scope(|| statement.query(params_from_iter(values.iter()))) {
             Ok(rows) => rows,
@@ -216,7 +261,9 @@ fn run_query(
                 return QueryAction::Idle;
             }
         };
-    reply(Ok(query_metadata_reply(&published_columns)));
+    // Publish metadata separately so consumers can establish their schema before accepting any
+    // row. The cursor remains borrowed here, and only subsequent `next` commands step it.
+    reply(Ok(query_metadata_reply(columns)));
     let mut ordinal = 0_i64;
     loop {
         let Some(Incoming { route, args, reply }) = next_request(commands, state) else {
@@ -230,7 +277,7 @@ fn run_query(
                     reply(Err(error));
                     continue;
                 }
-                match next_query_row(&mut rows, &mut ordinal, &published_columns, path) {
+                match next_query_row(&mut rows, &mut ordinal, path) {
                     Ok(Some(row)) => reply(Ok(next_reply(false, row))),
                     Ok(None) => {
                         drop(rows);
@@ -246,6 +293,8 @@ fn run_query(
                     }
                 }
             }
+            // A second operation would compete with the live Rows borrow and could invalidate
+            // the consumer's cursor. Preserve it and refuse the conflicting request instead.
             ROUTE_EXECUTE
             | ROUTE_QUERY
             | ROUTE_BEGIN
@@ -268,10 +317,10 @@ fn run_query(
     }
 }
 
+/// Step once; `None` is EOF, and the zero-based ordinal advances only after successful decoding.
 fn next_query_row(
     rows: &mut Rows<'_>,
     ordinal: &mut i64,
-    published_columns: &[String],
     path: &str,
 ) -> Result<Option<Reply>, LeafError> {
     let Some(row) = user_sql::next(rows)
@@ -279,32 +328,12 @@ fn next_query_row(
     else {
         return Ok(None);
     };
-    let observed_columns = row
-        .as_ref()
-        .column_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    if observed_columns != published_columns {
-        let mut fault = DbFault::admission(
-            ROUTE_NEXT,
-            Some(*ordinal),
-            None,
-            &format!(
-                "{} columns matching published metadata",
-                published_columns.len()
-            ),
-            &format!("{} columns: {observed_columns:?}", observed_columns.len()),
-            format!("query row shape changed after metadata was published for {path}"),
-        );
-        fault.source = Some(path.to_owned());
-        return Err(fault_error(fault));
-    }
     let reply = row_reply(row, *ordinal, path)?;
     *ordinal += 1;
     Ok(Some(reply))
 }
 
+/// Clone SQL and parameters from the three-position opener; facade validation owns the handle.
 fn query_arguments(route: &str, args: &[Arg]) -> Result<(String, Vec<Arg>), LeafError> {
     if args.len() != 3 {
         return Err(fault_error(DbFault::bind(
@@ -324,6 +353,10 @@ fn query_arguments(route: &str, args: &[Arg]) -> Result<(String, Vec<Arg>), Leaf
     Ok((sql.clone(), params.clone()))
 }
 
+/// Convert positional SQL parameters in order, preserving null, integer, real, text, and blob.
+///
+/// Empty lists bind no parameters. Non-finite floats, booleans, and collection carriers return
+/// `Bind` before SQLite runs. Parameter-count/name validation remains with rusqlite.
 pub(super) fn bind_values(route: &str, params: Vec<Arg>) -> Result<Vec<Value>, LeafError> {
     params
         .into_iter()
@@ -344,6 +377,10 @@ pub(super) fn bind_values(route: &str, params: Vec<Arg>) -> Result<Vec<Value>, L
         .collect()
 }
 
+/// Capture result labels in ordinal order and reject exact duplicate strings.
+///
+/// No case folding or renaming is applied: schema admission above this wire sees the SQL labels
+/// as written by SQLite. Duplicate-label faults have a column but no row because no row was read.
 fn column_metadata(statement: &Statement<'_>, path: &str) -> Result<Vec<String>, LeafError> {
     let names = statement
         .column_names()
@@ -368,16 +405,17 @@ fn column_metadata(statement: &Statement<'_>, path: &str) -> Result<Vec<String>,
     Ok(names)
 }
 
-fn query_metadata_reply(columns: &[String]) -> Reply {
+/// Encode ordered names and zero-based ordinals, saturating ordinals above `i64::MAX`.
+fn query_metadata_reply(columns: Vec<String>) -> Reply {
     Reply::Map(vec![(
         "columns".to_owned(),
         Reply::List(
             columns
-                .iter()
+                .into_iter()
                 .enumerate()
                 .map(|(index, name)| {
                     Reply::Map(vec![
-                        ("name".to_owned(), Reply::Str(name.clone())),
+                        ("name".to_owned(), Reply::Str(name)),
                         (
                             "ordinal".to_owned(),
                             Reply::Int(i64::try_from(index).unwrap_or(i64::MAX)),
@@ -388,12 +426,18 @@ fn query_metadata_reply(columns: &[String]) -> Reply {
         ),
     )])
 }
+
+/// Pack a cursor response; callers supply nil when done, otherwise an ordered cell list.
+///
+/// This constructor preserves both inputs without checking that they form a consistent pair.
 pub(super) fn next_reply(done: bool, row: Reply) -> Reply {
     Reply::Map(vec![
         ("done".to_owned(), Reply::Bool(done)),
         ("row".to_owned(), row),
     ])
 }
+
+/// Decode each SQLite cell in column order, preserving the provider storage class in its tag.
 fn row_reply(row: &rusqlite::Row<'_>, ordinal: i64, path: &str) -> Result<Reply, LeafError> {
     let column_count = row.as_ref().column_count();
     let mut cells = Vec::with_capacity(column_count);
@@ -406,6 +450,11 @@ fn row_reply(row: &rusqlite::Row<'_>, ordinal: i64, path: &str) -> Result<Reply,
     }
     Ok(Reply::List(cells))
 }
+
+/// Copy a provider cell into a `kind`/`value` map, with SQL NULL encoded as `null` plus nil.
+///
+/// Invalid UTF-8 text returns `Admission` with source, zero-based row ordinal, and column label.
+/// Reals are copied as supplied by SQLite; the finite-value restriction applies to input binding.
 fn cell_reply(
     value: ValueRef<'_>,
     ordinal: i64,
