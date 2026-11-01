@@ -92,6 +92,13 @@ pub fn cmd_format(command: &FormatCommand) {
     let mut tally = RewriteTally::new(RewriteVerb::FORMAT);
 
     for path in &files {
+        // Each file resolves its own library home: several inputs may sit
+        // under different manifests whose `[paths] library_home` values
+        // disagree, and the process-wide setting installed by dispatch (the
+        // first input's) must not decide a later file's imports. Format is a
+        // gated command, so a file whose manifest selects no home keeps the
+        // embedded Norma home a single-input run would use.
+        faber_cli::library::reconfigure_library_home_for_input(path, true);
         let source = match fs::read_to_string(path) {
             Ok(source) => source,
             Err(err) => {

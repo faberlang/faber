@@ -1988,11 +1988,13 @@ fn backward_primal_metadata(analysis: &AnalyzedModule, air_program: &crate::air:
             continue;
         }
 
-        // Collect differentiable tensor params dynamically.
+        // Collect differentiable tensor params dynamically. The filter is
+        // the shared companion-ABI predicate, the one the semantic signature
+        // and the AIR transform lay gradient slots out with.
         let mut selected_input_types = Vec::new();
         let mut selected_param_sources = Vec::new();
         for param in &hir_function.params {
-            if crate::semantic::tensor_type_directed::is_tensor_type(param.ty, &analysis.types) {
+            if crate::semantic::companion_abi::differentiates(param.ty, &analysis.types) {
                 selected_input_types.push(param.ty);
                 selected_param_sources.push(param.def_id);
             }
