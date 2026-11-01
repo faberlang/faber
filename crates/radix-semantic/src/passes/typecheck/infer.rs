@@ -1,32 +1,36 @@
-//! Inference-variable unification and substitution resolution.
+//! Checker-local type constraints, structural unification, and substitution resolution.
 //!
-//! This file is the checker-local inference engine. `Type::Infer` nodes live in
-//! the shared [`TypeTable`], but their meaning is completed by the
-//! `TypeChecker` substitution map here. Any code that needs the current meaning
-//! of a type must resolve through `TypeChecker::resolve_inferred_type`, not by inspecting
-//! the table entry alone.
+//! HIR checking supplies `TypeId`s from the shared `TypeTable`, spans for diagnostics,
+//! and the checker's collected nominal/alias metadata. This module returns arena-local
+//! types, interns reconstructed compound types, binds monomorphic and marker holes in
+//! `substitutions`, and accumulates union-hole members separately in `union_members`.
+//! Index equality and shape witnesses use `index_infer`, `tensor_index`, and the current
+//! call/return boundary context; they are not encoded as type substitutions.
 //!
-//! ERROR RECOVERY
-//! ==============
-//! Unification reports hard type errors and returns the table-local error type
-//! when compatibility fails. The checker then keeps walking the HIR so one bad
-//! expression does not hide unrelated diagnostics. Unresolved inference
-//! variables are diagnosed later by finalization as missing annotations.
+//! Resolution follows outer aliases and substitutions only. Compound children remain
+//! partial until `finalize.rs` canonicalizes checked HIR and diagnoses unsolved holes.
+//! Union holes deliberately remain open during checking: a snapshot of their members
+//! would lose later constraints. All IDs and side tables must come from the same analysis;
+//! the bind paths use occurs checks to reject recursive type references they can reach.
 //!
-//! INVARIANTS
-//! ==========
-//! - `InferVar` IDs are scoped to one `TypeChecker` run.
-//! - Substitutions may point at aliases or other inferred types; resolving must
-//!   chase both substitution and alias chains.
-//! - The occurs check prevents recursive inference substitutions from creating
-//!   an infinite semantic type.
+//! Assignment is directional, joins accept either assignability direction, and most
+//! container arguments are invariant. Nominal conformance is checked at the assignment
+//! entry point, not during invariant recursion. Expression/store coercions live in
+//! `expr.rs` and `store.rs`; a successful type relation here does not insert HIR conversions.
+//!
+//! Failures append structured diagnostics and generally return the checker error type;
+//! recursive reconstruction can instead retain error-typed children, and some index
+//! failures recover with the actual index. There is no rollback of prior constraints.
+//! Callers must consult diagnostics rather than treat a non-error outer type as proof of
+//! success. Resolution path-compresses substitutions even through `&self`. No file or
+//! process I/O is performed here.
 
 use super::index_infer::ISSUE_INCOMPATIBLE_TENSOR_INDEX;
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
 
-/// Whether unification is a symmetric inference join or a directional assignment.
+/// Compatibility policy for outer types and recursive structural positions.
 #[derive(Copy, Clone)]
 enum UnifyPolicy {
     /// Accept widening in either direction (`is_assignable(a, b) || is_assignable(b, a)`).
@@ -35,21 +39,23 @@ enum UnifyPolicy {
     Assign,
     /// A type-argument position: the two sides must be the same type, with
     /// only inference holes free to bind. A container of one element type is
-    /// never a container of another (ruling 21 row 25, ruling 51 A7), because
-    /// both names would share one storage and the store policy belongs to the
-    /// destination cell, not to the alias that happens to write through it.
+    /// never a container of another: both names would share storage, and the store
+    /// policy belongs to the destination cell, not the alias used to write through it.
     Invariant,
 }
 
 impl TypeChecker<'_> {
-    /// Return whether `var` occurs inside `ty` after current substitutions.
+    /// Test whether `var` is reachable through `ty`'s resolved type children.
     ///
-    /// This is the guard that keeps `T = lista<T>`-style inference cycles out of
-    /// the type table. It walks structural type shapes because compound entries
-    /// are allocated in the shared arena rather than expanded inline.
+    /// Both tokens must refer to this checker's inference/arena state. Monomorphic,
+    /// union, and marker holes are recognized by identity; structural children include
+    /// function results, alternate exits, and `OneOf` type constraints. Index arguments
+    /// and a union hole's separately accumulated members are not traversed here.
     ///
-    /// BO-S-6: memoize by `(var, resolved TypeId)`. Cache is cleared on each
-    /// successful bind so substitution growth cannot stale a negative result.
+    /// The result is memoized by `(var, resolved type)`. Successful substitution binds
+    /// clear that cache so a formerly absent occurrence can be found after binding.
+    /// This query emits no diagnostics and does not bind a variable, although resolving
+    /// substitutions can path-compress the map.
     pub fn occurs_in(&mut self, var: InferVar, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         if let Some(&cached) = self.occurs_cache.get(&(var, resolved)) {
@@ -60,6 +66,10 @@ impl TypeChecker<'_> {
         result
     }
 
+    /// Inspect one resolved type, delegating child traversal to the memoized occurs check.
+    ///
+    /// Nominal declarations are leaves: only type children stored in the arena entry are
+    /// followed, not fields looked up through declaration metadata or index expressions.
     fn occurs_in_uncached(&mut self, var: InferVar, resolved: TypeId) -> bool {
         if let Some(found) = self.infer_var_of(resolved) {
             return found == var;
@@ -126,15 +136,16 @@ impl TypeChecker<'_> {
         children.into_iter().any(|child| self.occurs_in(var, child))
     }
 
-    /// Bind an inference variable to a resolved type or merge with its old binding.
+    /// Bind an unbound monomorphic variable, or join an existing binding with `ty`.
     ///
-    /// Existing substitutions are joined rather than overwritten so multiple
-    /// constraints on the same inferred type converge through the normal
-    /// compatibility rules.
+    /// The caller must supply a monomorphic variable from this run; union holes take the
+    /// accumulation path instead. New bindings resolve `ty`, reject an occurs cycle with
+    /// a `TypeMismatch` carrying `issue` at `span`, and clear the occurs cache before
+    /// insertion. Existing bindings are unified with join policy, not overwritten.
     ///
-    /// U-02: union-hole variables never reach this path. `unify_with_policy`
-    /// routes `Type::InferUnion` through the accumulation arms before the
-    /// monomorphic bind path, so `var` here is always a monomorphic `Type::Infer`.
+    /// Returns the resolved/newly joined type, or a recovery type after a diagnostic.
+    /// Earlier bindings are retained on failure; even a compound return may contain
+    /// error children, so diagnostics remain authoritative.
     pub(crate) fn bind_infer_with_diagnostic(
         &mut self,
         var: InferVar,
@@ -158,7 +169,11 @@ impl TypeChecker<'_> {
         resolved
     }
 
-    /// Bind `numerus<_>` / twins to a same-family witness (exact marker, P6).
+    /// Bind a family-specific marker hole using an exact, same-family witness.
+    ///
+    /// A witness from another family reports `issue` and returns the error type.
+    /// Existing bindings must be equal, not merely assignable; this keeps a numeric
+    /// policy or precision marker from widening while inference is gathering constraints.
     fn bind_marker_hole(
         &mut self,
         var: InferVar,
@@ -183,6 +198,11 @@ impl TypeChecker<'_> {
             .unwrap_or(witness)
     }
 
+    /// Resolve a witness and retain only forms admitted by the requested marker family.
+    ///
+    /// Admits modular words, saturating integer/float cells, instant precisions, and an
+    /// open marker hole of the same family. `None` means no witness, with no diagnostic;
+    /// successful concrete cases may intern their canonical carrier in the type arena.
     fn materialize_marker_witness(
         &mut self,
         family: MarkerFamily,
@@ -216,11 +236,16 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Bind an inference variable for equality without assignability widening.
+    /// Bind a variable for equality, refusing assignable-but-distinct types.
     ///
-    /// WHY: [`Self::bind_infer`] merges via [`Self::unify_join`], which accepts
-    /// assignable-but-distinct pairs (`ascii`/`textus`, `numerus`/`fractus`, …).
-    /// Equality must keep deliberate type annotations intact.
+    /// `var` must be a bindable monomorphic or marker variable in this checker, never a
+    /// union accumulator. A new binding resolves `ty` and checks for an occurs cycle;
+    /// an existing binding is compared through `TypeTable::equals` without replacement.
+    /// Unlike join binding, this cannot widen an authored annotation.
+    ///
+    /// A mismatch or occurs cycle appends `TypeMismatch` with `issue` at `span` and
+    /// leaves the binding unchanged. There is no result flag: callers needing one must
+    /// inspect diagnostics. Successful new bindings invalidate the occurs cache.
     pub fn bind_infer_exact_issue(
         &mut self,
         var: InferVar,
@@ -247,16 +272,17 @@ impl TypeChecker<'_> {
         self.substitutions.borrow_mut().insert(var, resolved);
     }
 
-    /// Merge two table-local types symmetrically (inference join).
+    /// Join two partial arena-local types using compatibility in either direction.
     ///
-    /// This is the **symmetric** variant used when joining two partial types
-    /// during inference (collection element types, map key/value types,
-    /// closure parameter types, function return types, etc.). It accepts
-    /// both directions of the widening rules so that inference succeeds
-    /// regardless of argument order.
+    /// Resolves aliases and binds inference holes while reconstructing supported compound
+    /// shapes. The fallback accepts either assignability direction; most container
+    /// arguments still recurse invariantly, and union holes accumulate rather than close.
+    /// This is not a general least-upper-bound or union constructor, nor is it a store
+    /// conversion. Directional source-to-slot checks use `unify_assign_issue` instead.
     ///
-    /// For **directional assignment** (source must be assignable to
-    /// destination), use [`Self::unify_assign_issue`] instead.
+    /// Incompatibility appends a diagnostic using `issue` and `span`. The result may be
+    /// the error type or a compound containing error children; earlier constraints are
+    /// not rolled back. Inputs and the result belong to this checker's type arena.
     pub fn unify_join(
         &mut self,
         a: TypeId,
@@ -267,6 +293,18 @@ impl TypeChecker<'_> {
         self.unify_with_policy(a, b, span, issue, UnifyPolicy::Join)
     }
 
+    /// Check source type `a` against destination `b`, binding partial types as needed.
+    ///
+    /// Inputs belong to this checker's arena. The outer assignment first checks `sermo`
+    /// routing and declared nominal conformance, then applies directional unification.
+    /// That outer conformance rule is not inherited by invariant container arguments.
+    /// A typed integer entering a float slot selects the explicit-conversion diagnostic
+    /// instead of the supplied `issue`; other failures normally use `issue` at `span`.
+    ///
+    /// Returns the accepted/reconstructed type, which can still be an open hole, or a
+    /// recovery type on failure. Diagnostics are authoritative: compound results can
+    /// contain error children. Constraints already recorded are not rolled back, and
+    /// no expression, store, or runtime conversion is inserted here.
     pub fn unify_assign_issue(
         &mut self,
         a: TypeId,
@@ -296,8 +334,10 @@ impl TypeChecker<'_> {
         self.unify_with_policy(a, b, span, issue, UnifyPolicy::Assign)
     }
 
-    /// d11-6 ruling 16: a typed integer stored into a float slot. The issue's
-    /// help points at the explicit `↦` conversion.
+    /// Recognize a typed non-decimal plain integer flowing into a plain float slot.
+    ///
+    /// Resolves outer aliases/substitutions, but does not strip access or optional
+    /// wrappers. Policy words and policy floats are not included in this predicate.
     pub(super) fn is_integer_into_float(&self, a: TypeId, b: TypeId) -> bool {
         let from = self.peel_nominal_aliases(a);
         let to = self.peel_nominal_aliases(b);
@@ -310,14 +350,13 @@ impl TypeChecker<'_> {
         ) && !matches!(self.types.get(from), Type::SizedNumeric(_, w) if w.is_decimal())
     }
 
-    /// The contract-accepted destination type for `a → b`, if any.
+    /// Return the alias-peeled destination when outer assignment accepts conformance.
     ///
-    /// Covers bare nominal subsumption (Concrete→Interface through `implet`),
-    /// the `(_, Intersection)` slot decomposition (every constituent holds),
-    /// and union destinations member-by-member so a concrete value flows into
-    /// a `⇥` interface-channel union. Joins and inference binding never
-    /// consult this. There is no genus-to-genus subsumption: class
-    /// inheritance was removed (DECISIONS D8.1).
+    /// Bare structures match only the same nominal definition; interfaces require a
+    /// recorded `implet` clause. Union destinations accept any member, intersections
+    /// require every member, with ordinary assignability also considered per member.
+    /// `None` leaves checking to structural unification. This neither binds inference
+    /// holes nor establishes conformance inside parameterized types.
     fn conformance_destination(&self, a: TypeId, b: TypeId) -> Option<TypeId> {
         let from = self.peel_nominal_aliases(a);
         let to = self.peel_nominal_aliases(b);
@@ -327,8 +366,10 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// Peel alias wrappers (and inference substitutions) down to the payload
-    /// type without touching structural wrappers.
+    /// Resolve outer substitutions and aliases without removing structural wrappers.
+    ///
+    /// The returned ID is local to this arena; optional, access, and applied-type
+    /// wrappers remain for the consumer to interpret. No missing type is synthesized.
     pub(super) fn peel_nominal_aliases(&self, ty: TypeId) -> TypeId {
         let mut resolved = self.resolve_inferred_type(ty);
         loop {
@@ -339,7 +380,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether `from` flows into `to` through declared `implet` contracts.
+    /// Test nominal identity or recorded interface implementation at the destination.
+    ///
+    /// Union/intersection members combine this test with ordinary assignability. The
+    /// top-level caller supplies alias-peeled types; this recursive helper does not
+    /// independently normalize every destination member or solve inference holes.
     fn accepts_via_conformance(&self, from: TypeId, to: TypeId) -> bool {
         match self.types.get(to) {
             // Slot law: a union destination accepts when any member accepts.
@@ -364,17 +409,19 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether `from` declares `iface` in its `implet` clause.
+    /// Query collected interface IDs for a nominal definition; absent metadata is `false`.
     fn struct_implements(&self, from: DefId, iface: DefId) -> bool {
         self.implemented_interfaces
             .get(&from)
             .is_some_and(|interfaces| interfaces.contains(&iface))
     }
 
-    /// Unify assignment on carrier payloads, ignoring access-marker wrappers.
+    /// Assign `a` to `b` after stripping their outer access-marker wrappers.
     ///
-    /// `ref`/`mut`/`own` are type facts, not a different payload shape. Own-bind
-    /// legality (MU-3) is enforced in typecheck plus bind-site moves in borrow.
+    /// Resolve both arena-local types before peeling, then use `unify_assign_issue` for
+    /// payload compatibility and diagnostic recovery. This checks payload shape only:
+    /// ownership, binding, and borrow legality must be checked at their respective sites.
+    /// It may bind holes, intern types, or append diagnostics, but does not rewrite HIR.
     pub fn unify_carrier_assign(
         &mut self,
         a: TypeId,
@@ -393,10 +440,10 @@ impl TypeChecker<'_> {
         self.unify_assign_issue(a, b, span, issue)
     }
 
-    /// Concrete bounded ASCII capacities widen only from a smaller buffer to
-    /// a larger one. Unknown/index-parameter capacities fail closed here;
-    /// equality is handled by the `TypeTable` index relation before this
-    /// helper is needed.
+    /// Accept concrete bounded ASCII capacities only in nondecreasing order.
+    ///
+    /// Resolves both arena-local index IDs; unknown/index-parameter terms return
+    /// `false`, leaving equality-shaped inference to the index unifier.
     fn is_bounded_ascii_capacity_assignable(
         &mut self,
         from: crate::IndexId,
@@ -410,11 +457,19 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Recognize a resolved literal capacity of one, the implicit scalar-to-ASCII case.
     fn bounded_ascii_capacity_is_one(&mut self, capacity: crate::IndexId) -> bool {
         let capacity = self.resolve_index(capacity);
         matches!(self.types.get_index(capacity), IndexExpr::Literal(1))
     }
 
+    /// Recursively relate two partial types under the requested compatibility policy.
+    ///
+    /// Outer aliases normalize before holes bind. Union accumulators precede ordinary
+    /// variables so they cannot accidentally become monomorphic substitutions. Compound
+    /// cases explicitly choose their child policy; index/shape relations are delegated
+    /// to their own solver and may record boundary obligations. Failure is diagnostic,
+    /// not transactional: a later rejected child does not undo earlier successful binds.
     fn unify_with_policy(
         &mut self,
         a: TypeId,
@@ -429,7 +484,7 @@ impl TypeChecker<'_> {
             return left;
         }
 
-        // U-02: union-hole accumulation arms run before the monomorphic bind
+        // Union-hole accumulation arms run before the monomorphic bind
         // path. A `∪` hole (`Type::InferUnion`) never binds through
         // `substitutions`; direct flows into the slot accumulate members and
         // the hole itself is returned so later flows keep accumulating.
@@ -447,8 +502,9 @@ impl TypeChecker<'_> {
             return self.bind_infer_with_diagnostic(var, left, span, issue);
         }
 
-        // WHY: `Type::Param` is not special-cased here. Call sites rewrite params
-        // to fresh infers in `generic.rs` before assignment-shaped checks run.
+        // Generic parameters must be substituted with fresh inference holes in
+        // `generic.rs` before assignment checks; binding declaration params here
+        // would accidentally share constraints between independent instantiations.
 
         let left_ty = self.types.get(left).clone();
         let right_ty = self.types.get(right).clone();
@@ -598,7 +654,8 @@ impl TypeChecker<'_> {
                 };
                 return self.types.intern(Type::Applied(base_a, args));
             }
-            // F-010: structural unify for Vector, Matrix, Sparsa, Atomic, Intervallum.
+            // Register carriers need both invariant elements and related shape indices;
+            // plain arena assignability cannot bind holes inside either component.
             (Type::Vector(ea, wa), Type::Vector(eb, wb)) => {
                 let elem = self.unify_with_policy(ea, eb, span, issue, UnifyPolicy::Invariant);
                 let Ok(width) = super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span)
@@ -623,7 +680,7 @@ impl TypeChecker<'_> {
                 };
                 return self.types.sparsa_with_shape(elem, shape);
             }
-            // D17: the one-byte bounded carrier produced by a char literal or
+            // The one-byte bounded carrier produced by a char literal or
             // scalar index may flow into bare unbounded ascii. The reverse
             // direction remains explicit-only.
             (Type::BoundedAscii { capacity }, Type::Primitive(Primitive::Ascii))
@@ -770,7 +827,9 @@ impl TypeChecker<'_> {
     /// member that is not an inference hole is first paired with the source
     /// member of the same `TypeId`. Only the members left over, which is where
     /// the call-site holes (`T ∩ Contract` → `Infer ∩ Contract`) bind, are
-    /// paired in their remaining list order.
+    /// paired in their remaining list order. Unequal counts or a rejected pair emit
+    /// diagnostics and return the error type; prior successful binds remain. An empty
+    /// pair of lists interns an empty intersection rather than failing here.
     fn unify_intersection_members(
         &mut self,
         from: Vec<TypeId>,
@@ -811,8 +870,12 @@ impl TypeChecker<'_> {
         self.types.intern(Type::Intersection(members))
     }
 
-    /// Bind the inference holes of a destination intersection from `source`,
-    /// and check the nominal members as ordinary assignment destinations.
+    /// Bind destination intersection holes from `source` and assign to nominal members.
+    ///
+    /// The caller has found at least one direct monomorphic hole among `members`. Each
+    /// hole receives the whole source type; other members use ordinary assignment and
+    /// conformance. Returns the interned intersection, or the error type after a failed
+    /// member check. Binds performed before a later failure remain in place.
     fn unify_into_destination_intersection(
         &mut self,
         source: TypeId,
@@ -836,12 +899,16 @@ impl TypeChecker<'_> {
         self.types.intern(Type::Intersection(unified))
     }
 
-    /// Unify paired arguments of two same-base `Type::Applied` entries.
+    /// Relate paired arguments of two same-base `Type::Applied` entries.
     ///
-    /// The caller has already checked base identity and equal argument
-    /// counts. Size slots keep boundary provenance through
-    /// [`Self::unify_size_at_boundary`]. Returns `None` after emitting
-    /// `issue` when the paired argument kinds differ.
+    /// The caller has checked base identity and equal lengths. Type arguments use the
+    /// supplied policy (currently invariant); size arguments first use call/return
+    /// boundary provenance, then ordinary index unification. A size mismatch can emit
+    /// an index diagnostic while retaining the actual index as recovery.
+    ///
+    /// Returns `None` after a kind mismatch diagnostic using `issue`. `Some`, including
+    /// an empty vector for an argument-free application, is not proof of no diagnostics:
+    /// type children can be error-typed, and earlier constraints are not rolled back.
     fn unify_applied_args(
         &mut self,
         args_a: Vec<radix_types::AppliedArg>,
@@ -881,9 +948,14 @@ impl TypeChecker<'_> {
         Some(args)
     }
 
-    /// Compare a nominal size argument at a call/return boundary. Unlike a
-    /// tensor axis, this witness is already a scalar index term, so keep its
-    /// actual provenance instead of fabricating an axis read from the record.
+    /// Relate nominal size terms at an active call or function-return boundary.
+    ///
+    /// `None` means neither boundary is active; the caller must use ordinary index
+    /// equality. Otherwise resolves the actual term, substitutes runtime parameters in
+    /// the expected term, and tries index unification. Equal static dimensions become
+    /// a literal; unequal static dimensions emit an incompatible-index diagnostic and
+    /// recover with `Some(actual)`. Non-static residual relations are recorded as shape
+    /// obligations with the actual term's provenance, not a fabricated tensor-axis read.
     fn unify_size_at_boundary(
         &mut self,
         actual: crate::IndexId,
@@ -924,6 +996,13 @@ impl TypeChecker<'_> {
         Some(actual)
     }
 
+    /// Rebuild a function type with invariant parameter, return, and alternate-exit types.
+    ///
+    /// Arity, async/generator posture, parameter mode, optionality, and `sponte` must
+    /// match. Alternate exits must either both exist or both be absent. Mismatches emit
+    /// the caller's issue (arity mismatches use `ArityMismatch`); some result failures
+    /// remain error children of the rebuilt function. Generic descriptors are copied
+    /// from `sig_a`, not unified here. This is not a function-subtyping variance rule.
     fn unify_function_signatures(
         &mut self,
         sig_a: &FuncSig,
@@ -948,7 +1027,7 @@ impl TypeChecker<'_> {
                 self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
                 return self.error_type;
             }
-            // Function types are invariant (ruling 21 row 25, ruling 51 A7):
+            // Function types are invariant:
             // a parameter or result of another type is another function type.
             let param_ty =
                 self.unify_with_policy(param_b.ty, param_a.ty, span, issue, UnifyPolicy::Invariant);
@@ -983,17 +1062,19 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// Return whether a type still names an inference variable after resolution.
+    /// Test whether the supplied arena entry is directly a monomorphic inference hole.
     ///
-    /// Deliberately monomorphic-only: `∪` holes ([`Type::InferUnion`]) are
-    /// inference variables too, but call sites that use `is_infer` to route
-    /// an unresolved slot into the monomorphic bind/join path must not see
-    /// them (U-02 accumulation arms in `unify_with_policy` handle those).
+    /// This does not resolve aliases or substitutions: callers wanting the current
+    /// representative must call `resolve_inferred_type` first. Union and marker holes
+    /// return `false`, so they cannot enter a monomorphic-only path accidentally.
     pub fn is_infer(&self, ty: TypeId) -> bool {
         self.infer_var_of(ty).is_some()
     }
 
-    /// Extract the inference variable token from a table entry if present.
+    /// Extract a monomorphic variable from a direct `Type::Infer` arena entry.
+    ///
+    /// `None` means a different outer type, not necessarily a fully solved type. No
+    /// aliases/substitutions are followed; the token is meaningful only in this run.
     pub fn infer_var_of(&self, ty: TypeId) -> Option<InferVar> {
         match self.types.get(ty) {
             Type::Infer(var) => Some(*var),
@@ -1001,12 +1082,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Extract the union-hole variable token if the table entry is a `∪` hole.
+    /// Extract a union accumulator token from a direct `Type::InferUnion` arena entry.
     ///
-    /// Distinct from [`Self::infer_var_of`]: union holes accumulate member
-    /// types and are never bound through `substitutions`, so they must not
-    /// take the monomorphic bind path in `unify_with_policy` or the equality
-    /// checks.
+    /// Does not resolve aliases/substitutions. `None` includes monomorphic and marker
+    /// holes as well as concrete types. The returned token indexes `union_members`, not
+    /// the monomorphic substitution map, and is local to this analysis.
     pub fn infer_union_var_of(&self, ty: TypeId) -> Option<InferVar> {
         match self.types.get(ty) {
             Type::InferUnion(var) => Some(*var),
@@ -1014,21 +1094,17 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Resolve checker-local substitutions and semantic aliases to a usable type.
+    /// Follow outer aliases and checker-local substitutions to their current representative.
     ///
-    /// `TypeId` itself is only an arena index. For inferred or aliased types, the
-    /// current semantic meaning is the fixed point reached by following the
-    /// checker substitution map and `Type::Alias` entries.
+    /// The input and result belong to this checker's arena. Bound monomorphic and marker
+    /// holes are chased and path-compressed through interior mutability even under
+    /// `&self`; alias entries themselves are never rewritten. Unbound holes are returned
+    /// unchanged. Structural children and applied alias bodies are not normalized here.
     ///
-    /// Union holes ([`Type::InferUnion`]) are **not** collapsed here: they are
-    /// never present in `substitutions` (U-02 accumulates members instead of
-    /// binding), and resolving them to their current member set would hide the
-    /// open hole from later `unify_with_policy` accumulation arms. Finalization
-    /// owns the solve.
-    ///
-    /// BO-S-2: path-compress intermediate `InferVar` substitutions so repeated
-    /// reads are amortized O(α(n)). Alias chains live in the shared table and
-    /// are followed but not rewritten.
+    /// Union holes stay open: their separately accumulated members are solved only by
+    /// finalization. Callers must not mistake this outer resolution for canonicalization
+    /// of a fully checked type. The loop assumes acyclic alias/substitution chains;
+    /// it has no independent cycle diagnostic or iteration limit.
     pub fn resolve_inferred_type(&self, ty: TypeId) -> TypeId {
         let mut current = ty;
         let mut path: Vec<InferVar> = Vec::new();
@@ -1065,22 +1141,18 @@ impl TypeChecker<'_> {
         representative
     }
 
-    /// Expand an applied generic type alias (`X<int>`) into its substituted
-    /// body so unification sees the resolved shape.
+    /// Expand a generic alias application so unification sees its substituted body.
     ///
-    /// The resolve pass lowers `type X<T> = T` into `Type::Alias(def, body)`;
-    /// a use `X<int>` becomes `Type::Applied(Type::Alias(def, body), [int])`.
-    /// The alias's own type params are recorded in `alias_type_params` during
-    /// item collection; here the args are substituted for the param names in
-    /// the body (mirroring generic call-site substitution). An imported alias
-    /// application whose base is the imported body — a register carrier whose
-    /// width/shape expressions are placeholders (free declaration params, or
-    /// the index holes a generic signature substitution already wrote) —
-    /// expands by filling the carrier's shape slots with the applied size
-    /// args in order; see [`Self::rebuild_carrier_with_size_args`] for the
-    /// arity/type-kind guard. Other applied types (structs, enums,
-    /// interfaces) are returned unchanged — generic nominal application is
-    /// invariant and must not be peeled here.
+    /// Local aliases use declaration parameter names in `alias_type_params` to
+    /// substitute type and size arguments. A register-carrier base takes the imported
+    /// alias route through `rebuild_carrier_with_size_args` instead; that route replaces
+    /// shape slots using the applied size arguments, not nominal type arguments.
+    ///
+    /// Unsupported bases, missing alias metadata, or unmatched arity leave the original
+    /// ID unchanged without diagnostics. Nominal struct/enum/interface applications
+    /// remain invariant and are not expanded. Successful expansion can intern types and
+    /// substitute generic parameters; chained alias applications are normalized
+    /// recursively rather than left wrapped around the resulting carrier.
     fn normalize_applied_alias(&mut self, ty: TypeId) -> TypeId {
         let Type::Applied(base, args) = self.types.get(ty).clone() else {
             return ty;
@@ -1089,7 +1161,7 @@ impl TypeChecker<'_> {
         // Imported alias applications carry the alias body (a register
         // carrier with free index params) as the base — the interface route
         // stores no `Type::Alias` wrapper — so they expand by binding the
-        // applied size args onto the base's free params (S0-G2).
+        // applied size args onto the base's free params.
         if matches!(
             self.types.get(base_resolved),
             Type::Vector(_, _) | Type::Matrix(_, _) | Type::Tensor(_, _) | Type::Sparsa(_, _)
@@ -1137,36 +1209,27 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Value-level carrier of `ty` for operator, method, conversion, and
-    /// assignment dispatch (S0-G2 alias value transparency).
+    /// Expose a transparent alias's carrier for value-level dispatch.
     ///
-    /// A transparent alias is value-transparent: applied alias uses expand to
-    /// their substituted builtin carrier so glyph operands, intrinsic method
-    /// receivers, `↦` shape arms, and builtin↔alias assignment see the
-    /// register shape the alias declares. Local applications expand through
-    /// the declaration param names recorded at collection; imported
-    /// applications and generic-signature applications (whose base is the
-    /// alias body with placeholder widths) expand by shape-slot filling —
-    /// see [`Self::normalize_applied_alias`] for that guard.
-    ///
-    /// Applied *nominal* genera (`Type::Applied(Type::Struct.., ..)` and
-    /// friends) never expand here: their application is invariant, and
-    /// transparency is for aliases, not nominals.
+    /// Resolves outer arena-local aliases/substitutions, then expands supported applied
+    /// aliases for operators, intrinsic receivers, conversions, and assignment. Ordinary
+    /// nominal applications and unsupported alias applications remain unchanged; access
+    /// and optional wrappers are not stripped. May intern substituted carrier types, but
+    /// does not diagnose an unexpandable application or rewrite any HIR node.
     pub(crate) fn value_carrier_type(&mut self, ty: TypeId) -> TypeId {
         let resolved = self.resolve_inferred_type(ty);
         self.normalize_applied_alias(resolved)
     }
 
-    /// Rebuild a register carrier with the applied size args in its shape
-    /// slots (S0-G2 imported/signature alias expansion).
+    /// Fill an imported/signature alias carrier's shape slots from applied size arguments.
     ///
-    /// The base's own width/shape expressions are placeholders at this point —
-    /// free declaration params on an imported alias body, or the fresh index
-    /// holes a generic signature substitution already wrote in — so the
-    /// applied arguments are the authoritative slot values: a vector base
-    /// takes one size arg, a matrix base two, a tensor/sparsa base one per
-    /// declared dimension. Returns `None` (stays unexpanded) when any
-    /// argument is a type or the arity does not fill the base's slots.
+    /// The caller treats the base shape as placeholders and the supplied arguments as
+    /// authoritative; this helper checks only carrier kind, argument kind, and arity.
+    /// A vector takes one size arg, a matrix two, a sparse carrier one, and a tensor any
+    /// nonempty list. The existing shape is replaced, not compared for equal rank.
+    /// Returns `None` for other bases, type arguments, or unaccepted arities without a
+    /// diagnostic. Successful results preserve the element type and intern a new carrier
+    /// (and a tuple index for non-vector shapes) in this checker's arena.
     fn rebuild_carrier_with_size_args(
         &mut self,
         base: TypeId,
@@ -1205,10 +1268,14 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Allocate a fresh inference variable in the shared type table.
+    /// Allocate an unbound monomorphic hole and record it as checker-synthesized.
     ///
-    /// The returned `TypeId` can be stored on HIR nodes immediately, but it is
-    /// only final when `substitutions` later resolves its `InferVar`.
+    /// Interns `Type::Infer` in this arena and records `infer_ids`, which also lets
+    /// finalization distinguish internal holes from authored annotation holes. HIR may
+    /// use the ID immediately, but later constraints must bind it or finalization can
+    /// diagnose a missing annotation. The caller must keep `next_infer` collision-free
+    /// and below exhaustion; the counter uses ordinary `u32` increment, not a checked
+    /// allocation/error protocol.
     pub fn fresh_infer(&mut self) -> TypeId {
         let var = InferVar(self.next_infer);
         self.next_infer += 1;
@@ -1217,31 +1284,32 @@ impl TypeChecker<'_> {
         id
     }
 
-    /// Canonical `TypeId` of the `Type::InferUnion(var)` hole.
+    /// Intern the arena-local type for an existing union accumulator token.
     ///
-    /// Interning is value-based, so this is the same table entry HIR lowering
-    /// produced for the source `∪` annotation.
+    /// Value-based interning reuses the same entry as lowering when `var` names an
+    /// authored hole. This does not allocate a token, add members, or solve the hole;
+    /// the caller must supply a token from this analysis.
     pub(crate) fn union_hole_type_id(&mut self, var: InferVar) -> TypeId {
         self.types.intern(Type::InferUnion(var))
     }
 
-    /// Allocate a fresh `Type::InferUnion` hole for checker-synthesized union
-    /// slots (UT: the `capta` trap result).
+    /// Reserve an unbound union-hole token for synthesized constraints such as `capta`.
     ///
-    /// Same allocation space as [`Self::fresh_infer`] (checker-side counter,
-    /// disjoint from lowering's def-id-space holes), so the trap hole never
-    /// collides with a source-authored `∪` annotation hole.
+    /// Uses the same `next_infer` counter as `fresh_infer`, but does not intern a type
+    /// or record `infer_ids` or members. Call `union_hole_type_id` to obtain its type.
+    /// The caller must maintain the counter's collision-free allocation range and avoid
+    /// `u32` exhaustion; no checked overflow diagnostic is provided here.
     pub(crate) fn fresh_union_hole(&mut self) -> InferVar {
         let var = InferVar(self.next_infer);
         self.next_infer += 1;
         var
     }
 
-    /// Sink type for an active `capta` trap hole (UT).
+    /// Mark alternate-exit flow toward the active trap and return its union-hole type.
     ///
-    /// Marks that an alternate-exit payload is flowing toward the trap (the
-    /// T ≡ E guard input) and returns the hole itself: flows into it route
-    /// through the U-02 accumulation arms, never a new unify insertion point.
+    /// The caller supplies the active trap token and restores `trap_error_flow` when
+    /// leaving that context. This sets the flag even before members are accumulated;
+    /// subsequent ordinary unification contributes the actual payload type.
     pub(crate) fn trap_sink_type(&mut self, var: InferVar) -> TypeId {
         self.trap_error_flow = true;
         self.union_hole_type_id(var)
@@ -1264,7 +1332,9 @@ impl TypeChecker<'_> {
     /// itself would form a recursive semantic type when finalize builds the
     /// `Union`, so the flow is rejected with a type mismatch instead.
     ///
-    /// Returns `true` when the member was stored.
+    /// Returns `true` when the member was accepted (including an existing duplicate).
+    /// An error-type member returns `false` without another diagnostic; a detected
+    /// cycle returns `false` after emitting `issue` at `span`.
     fn push_union_member_guarded(
         &mut self,
         var: InferVar,
@@ -1283,14 +1353,14 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Contribute a type-pattern member to an open inference hole.
+    /// Contribute a pattern member to an open expected type rather than assign a value.
     ///
-    /// Type-patterns are a producer of constraints rather than a use-site
-    /// assignment. When the expected type is a monomorphic source hole, route
-    /// it through a fresh `InferUnion` hole and bind the source variable to
-    /// that hole. Existing union accumulation and finalization then remain the
-    /// only solver and normalization paths. A concrete expected type returns
-    /// `false` so the caller keeps its ordinary pattern-membership check.
+    /// A monomorphic expected hole is first bound to a fresh union hole; an existing
+    /// union hole receives the member directly. Returns `true` when the constraint path
+    /// handled the expected type, including diagnostic recovery, not just on success.
+    /// Returns `false` for a concrete expectation so the caller can check membership.
+    /// Mutates substitutions/member sets and can append `issue` at `span`; previous
+    /// constraints are retained if a later contribution fails.
     pub(crate) fn constrain_type_pattern(
         &mut self,
         expected: TypeId,
@@ -1318,18 +1388,19 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Merge a resolved incoming type into a `∪` hole and return the hole.
+    /// Add the resolved incoming type to `var` and return its still-open hole type.
     ///
-    /// U-02 accumulation semantics (per binding / per type node):
-    /// - a concrete type flowing into the slot contributes one member;
-    /// - an explicit `Union` contributes each of its members (flatten);
-    /// - another `∪` hole contributes its accumulated member set (copy);
-    /// - a monomorphic `_` hole contributes its current resolution when bound,
-    ///   or is kept as a pending member so finalize resolves it later;
-    /// - the occurs check rejects recursive members.
+    /// The caller supplies a union token from this run. A concrete type contributes one
+    /// member, an explicit union contributes its members, and another union hole copies
+    /// its current member snapshot (no persistent link is installed). An unresolved
+    /// monomorphic hole is retained as a pending member for finalization to resolve.
+    /// Repeated members are deduplicated by structural equality.
     ///
-    /// The hole itself stays open (never bound through `substitutions`), so
-    /// later direct flows keep accumulating into the same slot.
+    /// An incoming error type returns the checker error type without a new diagnostic.
+    /// A detected occurs cycle reports `issue` at `span` and also returns the error type;
+    /// previous contributions are not rolled back. Copying an empty source hole succeeds
+    /// without adding members and does not close either hole. Finalization decides the
+    /// meaning of an empty or single-member accumulated set.
     pub(crate) fn accumulate_into_union_hole(
         &mut self,
         var: InferVar,
@@ -1392,4 +1463,5 @@ impl TypeChecker<'_> {
     }
 }
 
+/// Diagnostic directing typed integer-to-float assignment to an explicit conversion.
 const INTEGER_TO_FLOAT_REQUIRES_CONVERSIO: &str = "integer_to_float_requires_conversio";
