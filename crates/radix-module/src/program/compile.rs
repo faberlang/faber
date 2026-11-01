@@ -1270,8 +1270,9 @@ fn apply_tensor_edge_policy_requirements(interface: &mut FileInterface, provider
 ///
 /// Returns [`crate::driver::CarriedProviderUnit::Unit`] on successful contract discovery and driver
 /// analysis, retaining HIR, types, interner, resolver, tensor facts, diagnostics, and nested
-/// carriage together. Shared ownership permits consumers to reuse those arenas for emission. This
-/// function itself is not a target-path memo: callers cache its result when reuse is required.
+/// carriage together. Shared ownership permits consumers to reuse those arenas for emission. The
+/// run-scoped memo distinguishes canonical path, effective reader-pack id, and raw-versus-peeled
+/// source form, so callers with different analysis inputs do not reuse one another's result.
 ///
 /// Discovery or analysis failure returns [`crate::driver::CarriedProviderUnit::Failed`] with a
 /// summary message, not consumer diagnostics or a partial analyzed unit. Consumers must refuse
@@ -1284,23 +1285,73 @@ pub fn provider_unit_for_target(
     target_path: &Path,
     target_source: &str,
 ) -> crate::driver::CarriedProviderUnit {
-    // One analysis per target file per driver run: the package-analysis
-    // carriage and the program-layer contract walk both land here, and one
-    // file reached as `src/x` and `src/./x` must share a single entry.
-    // Canonicalize collapses spelling and symlink variance; the lexical
-    // fallback still merges `.` spellings for a target that vanished between
-    // resolution and analysis.
-    let key = std::fs::canonicalize(target_path).unwrap_or_else(|_| lexical_normalized_path(target_path));
+    provider_unit_for_target_with_form(session, target_path, target_source, ProviderSourceForm::Raw)
+}
+
+/// Analyze an interface body already peeled from its raw source file.
+///
+/// The body has no source frontmatter; its effective reader therefore comes from the provider's
+/// package fallback or the calling session. It shares the provider analysis memo with raw inputs
+/// only when path, reader-pack id, and source form all match.
+#[must_use]
+pub fn provider_unit_for_peeled_target(
+    session: &crate::driver::Session,
+    target_path: &Path,
+    target_source: &str,
+) -> crate::driver::CarriedProviderUnit {
+    provider_unit_for_target_with_form(session, target_path, target_source, ProviderSourceForm::Peeled)
+}
+
+/// Provenance of the source string used to analyze a provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ProviderSourceForm {
+    Raw,
+    Peeled,
+}
+
+fn provider_unit_for_target_with_form(
+    session: &crate::driver::Session,
+    target_path: &Path,
+    target_source: &str,
+    source_form: ProviderSourceForm,
+) -> crate::driver::CarriedProviderUnit {
+    // Effective provider reader selection follows the same precedence as preparation: a valid
+    // provider frontmatter declaration wins, otherwise the package/session fallback applies.
+    let config = provider_analysis_config(session, target_path);
+    let reader_pack = frontmatter_locale_pack_from_source(&config, &target_path.display().to_string(), target_source)
+        .ok()
+        .flatten()
+        .or_else(|| config.locale_pack.clone())
+        .or_else(|| crate::driver::default_code_pack(&config).ok());
+    let pack_key = reader_pack.map(|pack| pack.metadata.id);
+    let path_key = std::fs::canonicalize(target_path).unwrap_or_else(|_| lexical_normalized_path(target_path));
+    let key = (pack_key, source_form, path_key);
     if let Some(carried) = session.memos.provider_units.borrow().get(&key) {
         return carried.clone();
     }
-    let carried = provider_unit_for_target_inner(session, target_path, target_source);
+    let carried = provider_unit_for_target_inner(session, target_path, target_source, config);
     session
         .memos
         .provider_units
         .borrow_mut()
         .insert(key, carried.clone());
     carried
+}
+
+/// Derive the base provider config shared by memo-key selection and actual analysis.
+fn provider_analysis_config(session: &crate::driver::Session, target_path: &Path) -> crate::driver::Config {
+    let mut config = session.config.clone().with_bodyless_functions();
+    // The provider's own reader surface wins over the importing session's
+    // pack selection (chain steps 1–2 of `import_target_locale_pack`): the
+    // session pack rides only as the non-explicit fallback, never as an
+    // explicit override that would mask a declared provider locale.
+    config.locale_pack_explicit = false;
+    // A package locale is a fallback rather than an explicit choice: it prevents a provider
+    // inheriting the consumer's reader surface while leaving provider frontmatter authoritative.
+    if let Some(pack) = package_reader_locale_pack(session, target_path) {
+        config = config.with_locale_pack(pack);
+    }
+    config
 }
 
 /// Lexically normalized path for memo keys: drops `.` components and duplicate
@@ -1316,26 +1367,12 @@ fn provider_unit_for_target_inner(
     session: &crate::driver::Session,
     target_path: &Path,
     target_source: &str,
+    config: crate::driver::Config,
 ) -> crate::driver::CarriedProviderUnit {
     use crate::driver::CarriedProviderUnit;
 
-    // Derives from the importing session's config: provider analysis shares
-    // the run's locale policy, including the caller's language-pack root and
-    // product loader, instead of rediscovering a workspace root that the
-    // session may explicitly lack. The target, warning and praefixum policies
-    // ride along too, so carried emission facts match the analysis facts of
-    // the run that asked for them.
-    let mut config = session.config.clone().with_bodyless_functions();
-    // The provider's own reader surface wins over the importing session's
-    // pack selection (chain steps 1–2 of `import_target_locale_pack`): the
-    // session pack rides only as the non-explicit fallback, never as an
-    // explicit override that would mask a declared provider locale.
-    config.locale_pack_explicit = false;
-    // A package locale is a fallback rather than an explicit choice: it prevents a provider
-    // inheriting the consumer's reader surface while leaving provider frontmatter authoritative.
-    if let Some(pack) = package_reader_locale_pack(session, target_path) {
-        config = config.with_locale_pack(pack);
-    }
+    // The config was derived before memo lookup so its effective reader identity
+    // exactly matches the reader used by this analysis.
     // Per-provider re-wrap: the provider's analysis session carries its own
     // contract config but shares the driver run's memo identity, so the
     // provider's contract walk reuses the run's parse-once cells.

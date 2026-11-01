@@ -15,6 +15,68 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[test]
+fn provider_unit_memo_separates_reader_packs_for_same_path() {
+    let (temp, root) = temp_dir("provider-reader-memo");
+    let path = root.join("reader.fab");
+    let source = "函数 salve() { }\n";
+    fs::write(&path, source).expect("write provider source");
+
+    let english = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("load English reader pack");
+    let chinese = crate::locale::LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "zh-Hans"
+fallback = ["la"]
+
+[keywords]
+functio = "函数"
+
+[llm]
+system_prompt_snippet = "test reader"
+exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
+"#,
+    )
+    .expect("build Chinese reader pack");
+    let session = crate::driver::Session::new(crate::driver::Config::default().with_resolved_locale_pack(english));
+    let chinese_session = session.re_wrap(crate::driver::Config::default().with_resolved_locale_pack(chinese));
+
+    let english_result = super::provider_unit_for_target(&session, &path, source);
+    assert!(
+        matches!(english_result, crate::driver::CarriedProviderUnit::Failed { .. }),
+        "Chinese keyword source should fail under the English reader"
+    );
+    let chinese_result = super::provider_unit_for_target(&chinese_session, &path, source);
+    assert!(
+        matches!(chinese_result, crate::driver::CarriedProviderUnit::Unit(_)),
+        "same source should analyze under its Chinese reader, not reuse the English failure"
+    );
+    drop(temp);
+}
+
+#[test]
+fn provider_unit_memo_separates_raw_and_peeled_sources() {
+    let (_temp, root) = temp_dir("provider-source-form-memo");
+    let path = root.join("reader.fab");
+    let raw_source = "+++\nlocale = \"la\"\n+++\nfunctio salve() { }\n";
+    let peeled_source = "functio salve() { }\n";
+    fs::write(&path, raw_source).expect("write provider source");
+    let latin = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
+        .expect("load Latin reader pack");
+    let session = crate::driver::Session::new(crate::driver::Config::default().with_resolved_locale_pack(latin));
+
+    let raw_result = super::provider_unit_for_target(&session, &path, raw_source);
+    assert!(matches!(raw_result, crate::driver::CarriedProviderUnit::Unit(_)));
+    let peeled_result = super::provider_unit_for_peeled_target(&session, &path, peeled_source);
+    assert!(matches!(peeled_result, crate::driver::CarriedProviderUnit::Unit(_)));
+    assert_eq!(
+        session.memos.provider_units.borrow().len(),
+        2,
+        "raw and peeled source forms must occupy separate memo entries even with one reader pack"
+    );
+}
+
+#[test]
 fn parse_reader_locale_accepts_toml_whitespace_and_inline_comment() {
     assert_eq!(
         reader_locale_from_manifest("[locale]\nlocale = \"en\" # package locale\n").as_deref(),
