@@ -52,12 +52,23 @@ impl BackwardCompanionAbi {
             .copied()
             .filter(|ty| differentiates(*ty, types))
             .collect();
+        let (residual, upstream) = Self::residual_and_upstream(ret, types);
         Self {
             primal_params: params.to_vec(),
             gradient_slots,
-            residual: types.primitive(Primitive::Vacuum),
-            upstream: ret,
+            residual,
+            upstream,
         }
+    }
+
+    /// The companion's residual bundle type (the vacuum primitive) and
+    /// upstream cotangent type (the primal's return type), without laying
+    /// the parameter or gradient-slot lists out: callers that read only
+    /// these two scalars take this instead of [`Self::describe`] and
+    /// allocate nothing.
+    #[must_use]
+    pub fn residual_and_upstream(ret: TypeId, types: &TypeTable) -> (TypeId, TypeId) {
+        (types.primitive(Primitive::Vacuum), ret)
     }
 }
 
