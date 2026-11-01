@@ -251,9 +251,9 @@ fn rendered_table_contains_capability_rows_under_full_build() {
         "rust must declare every native effect leaf:\n{table}"
     );
     assert!(
-        table
-            .lines()
-            .any(|line| line.starts_with("clif ") && line.contains("leaves=fs,stdio,process,clock ")),
+        table.lines().any(
+            |line| line.starts_with("clif ") && line.contains("leaves=fs,stdio,process,clock ")
+        ),
         "clif must declare exactly the fs, stdio, process and clock leaves it lowers:\n{table}"
     );
     // Capability truth under the default build: device-runtime is compiled,
