@@ -78,7 +78,7 @@ impl Lowerer<'_> {
     /// normalizes nullable unions, and applies AST modifiers in parser order
     /// without resolving type compatibility. Bind declarations and other
     /// ordinary type positions keep the scalar-marker rejection; parameter
-    /// positions use [`Self::lower_parameter_type`] so scalar `ref`/`mut`
+    /// positions use `Self::lower_parameter_type` so scalar `ref`/`mut`
     /// markers can describe the parameter ABI.
     pub fn lower_type(&mut self, ty: &TypeExpr) -> TypeId {
         self.lower_type_with_context(ty, false, false)
@@ -98,7 +98,7 @@ impl Lowerer<'_> {
     /// Performs exactly one recursive lowering with the same positional
     /// context as the presentation-free entries (parameter slots allow scalar
     /// `ref`/`mut`; signature slots reject holes), returns the same `TypeId`
-    /// the caller stores today, and pushes the completed [`HirTypeForm`] onto
+    /// the caller stores today, and pushes the completed `HirTypeForm` onto
     /// the presentation sidecar keyed by `site`. Internal and synthesized
     /// types keep using the presentation-free lowering entries.
     pub fn lower_authored_type(

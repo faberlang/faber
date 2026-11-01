@@ -3713,7 +3713,7 @@ impl Resolver {
     ///
     /// Variant identity is scoped by the parent (`parent::variant`): the symbol
     /// record is stored in the resolver symbol table and linked through
-    /// [`Self::register_variant_parent`], but the bare name is NOT entered into
+    /// `Self::register_variant_parent`, but the bare name is NOT entered into
     /// any scope frame. Two unions in one module may therefore declare the same
     /// variant name without colliding. Same-parent duplicates still fail
     /// (per-union uniqueness), which keeps SEM005 at the collection site.
@@ -4211,7 +4211,7 @@ impl Resolver {
 
     /// Return whether `rumpe` may target an enclosing breakable scope.
     ///
-    /// Loops and breakable blocks both qualify; `perge` still requires [`in_loop`].
+    /// Loops and breakable blocks both qualify; `perge` still requires `in_loop`.
     #[must_use]
     pub fn in_breakable(&self) -> bool {
         let mut scope_id = Some(self.current_scope);
@@ -4304,6 +4304,13 @@ impl Resolver {
                 let const_members: FxHashSet<LexSymbol> = iface.const_members.into_iter().collect();
                 let canonical_exports: FxHashMap<LexSymbol, LexSymbol> =
                     iface.canonical_exports.into_iter().collect();
+                let identity = iface.identity.map(|identity| {
+                    crate::file_interface::InterfaceLibraryIdentity {
+                        provider: identity.provider,
+                        package: identity.package,
+                        module_path: identity.module_path,
+                    }
+                });
                 let exports: FxHashMap<LexSymbol, ImportedFileExport> = iface
                     .exports
                     .into_iter()
@@ -4389,7 +4396,7 @@ impl Resolver {
                         tensor_edge_policy_requirements: FxHashMap::default(),
                         canonical_exports,
                         strict_members: false,
-                        identity: None,
+                        identity,
                         const_members,
                         const_values: const_values
                             .into_iter()
@@ -4565,6 +4572,13 @@ impl Resolver {
                     .map(|(&canonical, &projected)| (canonical, projected))
                     .collect();
                 canonical_exports.sort_by_key(|(canonical, _)| canonical.0);
+                let identity = imported.identity.as_ref().map(|identity| {
+                    radix_hir_fhir::InterfaceLibraryIdentityWire {
+                        provider: identity.provider.clone(),
+                        package: identity.package.clone(),
+                        module_path: identity.module_path.clone(),
+                    }
+                });
                 (
                     ns,
                     FileInterfaceSnapshot {
@@ -4573,6 +4587,7 @@ impl Resolver {
                         const_values,
                         const_members,
                         canonical_exports,
+                        identity,
                     },
                 )
             })
