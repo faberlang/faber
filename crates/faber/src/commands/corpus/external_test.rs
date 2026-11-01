@@ -20,6 +20,7 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
             outcome,
             phase: phase.map(str::to_owned),
             failure_kind: None,
+            observed_exit: None,
             args: None,
             diagnostic_contains: Some("fragment".to_owned()),
             reason: None,
@@ -38,6 +39,101 @@ fn exited(code: i32, stderr: &str) -> Output {
         stdout: Vec::new(),
         stderr: stderr.as_bytes().to_vec(),
     }
+}
+
+fn run_output(code: i32, stdout: &str, stderr: &str) -> Output {
+    Output {
+        status: ExitStatus::from_raw(code << 8),
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+    }
+}
+
+#[test]
+fn known_exit_mismatch_pins_require_observed_exit_and_diagnostic() {
+    let dir = tempfile::tempdir().expect("temporary golden directory");
+    let stdout = dir.path().join("stdout.golden");
+    std::fs::write(&stdout, b"before\n").expect("write stdout golden");
+    let mut pinned = case(Outcome::KnownFail, Some("run"));
+    pinned.target.failure_kind = Some("exit-mismatch".to_owned());
+    pinned.target.observed_exit = Some(1);
+    pinned.expect = Some(Expected {
+        exit: 66,
+        exit_nonzero: false,
+        stdout: Some(stdout),
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: Some("error: unhandled error".to_owned()),
+        check_only: false,
+    });
+
+    assert_eq!(
+        super::super::judge_known_run_kind(
+            &pinned,
+            &run_output(1, "before\n", "error: unhandled error\n")
+        ),
+        Some(("expected-fail", None))
+    );
+
+    let (status, reason) = super::super::judge_known_run_kind(
+        &pinned,
+        &run_output(2, "before\n", "error: unhandled error\n"),
+    )
+    .expect("exit-mismatch pin is judged");
+    assert_eq!(status, "fail");
+    assert!(
+        reason
+            .expect("reason")
+            .contains("known observed exit changed")
+    );
+
+    let (status, reason) =
+        super::super::judge_known_run_kind(&pinned, &run_output(1, "before\n", "different trap\n"))
+            .expect("exit-mismatch pin is judged");
+    assert_eq!(status, "fail");
+    assert_eq!(reason.as_deref(), Some("stderr diagnostic mismatch"));
+}
+
+#[test]
+fn sanitizer_stderr_never_holds_known_run_pin() {
+    let dir = tempfile::tempdir().expect("temporary golden directory");
+    let stdout = dir.path().join("stdout.golden");
+    std::fs::write(&stdout, b"before\n").expect("write stdout golden");
+    let mut pinned = case(Outcome::KnownFail, Some("run"));
+    pinned.target.failure_kind = Some("exit-mismatch".to_owned());
+    pinned.target.observed_exit = Some(1);
+    pinned.expect = Some(Expected {
+        exit: 66,
+        exit_nonzero: false,
+        stdout: Some(stdout),
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: Some("error: unhandled error".to_owned()),
+        check_only: false,
+    });
+
+    for marker in [
+        "runtime error: signed integer overflow",
+        "ERROR: AddressSanitizer: heap-use-after-free",
+        "AddressSanitizer:DEADLYSIGNAL",
+    ] {
+        let stderr = format!("error: unhandled error\n{marker}\n");
+        let (status, reason) =
+            super::super::judge_known_run_kind(&pinned, &run_output(1, "before\n", &stderr))
+                .expect("exit-mismatch pin is judged");
+        assert_eq!(status, "fail", "{marker}");
+        assert_eq!(reason.as_deref(), Some("sanitizer report on stderr"));
+    }
+
+    let mut diagnostic_pin = case(Outcome::KnownFail, Some("run"));
+    diagnostic_pin.target.diagnostic_contains = Some("expected trap".to_owned());
+    let (status, reason) = super::super::judge_known_run_kind(
+        &diagnostic_pin,
+        &run_output(1, "", "expected trap\nruntime error: UB\n"),
+    )
+    .expect("diagnostic run pin rejects sanitizer output too");
+    assert_eq!(status, "fail");
+    assert_eq!(reason.as_deref(), Some("sanitizer report on stderr"));
 }
 
 #[test]
