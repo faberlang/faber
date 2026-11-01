@@ -1217,7 +1217,7 @@ fn lower_checked_package(
 ) {
     let mut diagnostics = Vec::new();
     for unit in lowering_units(config, input_path) {
-        if let Err(errors) = super::mir::with_check_lowered_package_mir(config, &unit, |_| ()) {
+        if let Err(errors) = super::mir::with_check_lowered_package_mir(config, &unit.path, |_| ()) {
             diagnostics.extend(errors);
         }
     }
@@ -1313,7 +1313,7 @@ fn print_device_advice(
     let mut placement = Vec::new();
     let mut failures = Vec::new();
     for unit in lowering_units(config, input_path) {
-        match super::mir::with_check_lowered_package_mir(config, &unit, |lowered| {
+        match super::mir::with_check_lowered_package_mir(config, &unit.path, |lowered| {
             let rows = super::device::split_advice(lowered, device, partitions)?;
             let syncs = super::device::span_audit(lowered, device, partitions)?;
             let table = super::device::placement_table(lowered, device, partitions)?;
@@ -1324,11 +1324,16 @@ fn print_device_advice(
                 audit.extend(syncs);
                 placement.extend(table);
             }
-            Ok(Err(errors)) | Err(errors) => failures.extend(errors),
+            Ok(Err(mut errors)) | Err(mut errors) => {
+                // Each failure locates against its own unit's entry file,
+                // never the CLI input: a manifest or directory is not
+                // source text, and reading it as one fabricates locations.
+                super::device::attach_dependency_cycle_locations(&mut errors, &unit.entry);
+                failures.extend(errors);
+            }
         }
     }
     if !failures.is_empty() {
-        super::device::attach_dependency_cycle_locations(&mut failures, input_path);
         exit_does_not_lower(&failures, input_path, mode, locale_pack);
     }
     // A library's modules lower one by one and may share kernels.
@@ -1485,17 +1490,35 @@ fn print_device_advice(
 ) {
 }
 
+/// One lowering unit of a `check` input: the path the package-MIR driver
+/// lowers, and the file a failure of this unit is located against.
+#[cfg(feature = "runner")]
+struct LoweringUnit {
+    path: PathBuf,
+    entry: PathBuf,
+}
+
 /// What `check --lower` hands to the package-MIR driver: the input itself,
 /// or, for a package directory/manifest with no entry unit, each of its
 /// modules.
+///
+/// `entry` is the file the unit's cycle diagnostics are located against
+/// (the MIR names no file, so the attachment reads entry source text): for
+/// a single-file unit the file itself, for a package unit the analyzed
+/// entry node's source — never the manifest or directory the CLI was
+/// handed, which is not source text at all.
 #[cfg(feature = "runner")]
-fn lowering_units(config: &radix::module::Config, input_path: &Path) -> Vec<PathBuf> {
+fn lowering_units(config: &radix::module::Config, input_path: &Path) -> Vec<LoweringUnit> {
+    let input_unit = || LoweringUnit {
+        path: input_path.to_path_buf(),
+        entry: input_path.to_path_buf(),
+    };
     if input_path.is_file()
         && input_path
             .file_name()
             .is_none_or(|name| name != MANIFEST_FILE)
     {
-        return vec![input_path.to_path_buf()];
+        return vec![input_unit()];
     }
     match radix::program::analyze::analyze_package(
         config,
@@ -1505,9 +1528,27 @@ fn lowering_units(config: &radix::module::Config, input_path: &Path) -> Vec<Path
         Ok(package) if !package.nodes.values().any(|node| node.is_entry) => package
             .nodes
             .values()
-            .map(|node| node.path.clone())
+            .map(|node| LoweringUnit {
+                path: node.path.clone(),
+                entry: node.path.clone(),
+            })
             .collect(),
-        _ => vec![input_path.to_path_buf()],
+        Ok(package) => {
+            // An entry package lowers from the input form (the manifest),
+            // but its entry function sits in the marked entry node's file —
+            // the one the driver's `prepared.entry_path` names.
+            let entry = package
+                .nodes
+                .values()
+                .find(|node| node.is_entry)
+                .map(|node| node.path.clone())
+                .unwrap_or_else(|| input_path.to_path_buf());
+            vec![LoweringUnit {
+                path: input_path.to_path_buf(),
+                entry,
+            }]
+        }
+        _ => vec![input_unit()],
     }
 }
 

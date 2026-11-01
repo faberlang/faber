@@ -10,6 +10,10 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[path = "support/temp.rs"]
+mod temp;
+use temp::TempDir;
+
 fn acceptance(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../acceptance")
@@ -172,4 +176,63 @@ fn a_check_without_a_spanned_cuda_device_prints_no_placement_table() {
         assert_eq!(code, Some(0), "{stderr}");
         assert!(!stderr.contains("placement ("), "{stderr}");
     }
+}
+
+/// A failed `check --device` over a manifest input names the entry file of
+/// the failing package in the rendered diagnostic, never the manifest: the
+/// package-MIR driver attaches the dependency-cycle locations against the
+/// entry file, and a second attachment against the CLI input would read the
+/// manifest as entry source text and fabricate `faber.toml:line` locations
+/// over the correct ones. The manifest here is padded past the entry's
+/// body spans — the exact shape in which a fabricated attachment fits and
+/// overwrites the driver's location.
+#[test]
+fn a_manifest_check_locates_a_dependency_cycle_in_the_entry_file_not_the_manifest() {
+    let package = TempDir::new("device-advice", "manifest-cycle");
+    std::fs::create_dir_all(package.join("src")).expect("src dir");
+    // Long enough that any entry-body span "fits" inside the manifest text:
+    // a fabricated attachment must not pass its own bounds check.
+    let mut manifest = String::from(
+        "[package]\nname = \"manifest-cycle\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n\n[locale]\nlocale = \"en\"\n",
+    );
+    for index in 0..80 {
+        manifest.push_str(&format!("# filler line {index} past every entry span\n"));
+    }
+    std::fs::write(package.join("faber.toml"), manifest).expect("manifest");
+    std::fs::write(package.join("src").join("main.fab"), format!(
+        "@ kernel\n@ public\nfn react(tensor<f32, [4]> old, mut tensor<f32, [4]> stage) \u{2192} void {{\n    for from old at [i] thread lane let value {{\n        stage[[i]] \u{2190} value + 1.0\n    }}\n}}\n\n@ kernel\n@ public\nfn finish(tensor<f32, [4]> stage, mut tensor<f32, [4]> old) \u{2192} void {{\n    for from stage at [i] thread lane let value {{\n        old[[i]] \u{2190} value * 2.0\n    }}\n}}\n\nmain {{\n    mut tensor<f32, [4]> old \u{2190} [1.0, 2.0, 3.0, 4.0] \u{21a6} tensor<f32, [4]>\n    mut tensor<f32, [4]> stage \u{2190} tf32[4] {{}}\n    react(old, mut stage)\n    finish(stage, mut old)\n    react(old, mut stage)\n    print old.flatten()\n}}\n"
+    )).expect("entry");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("check")
+        .arg("--device")
+        .arg("cpu")
+        .arg(package.join("faber.toml"))
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn faber check");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_ne!(
+        output.status.code(),
+        Some(0),
+        "a device dependency cycle fails the check:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("device_dependency_cycle"),
+        "the failure names its issue:\n{stderr}"
+    );
+    let file_lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("file: "))
+        .collect();
+    assert!(
+        file_lines
+            .iter()
+            .all(|line| line.contains("probe.fab") || line.contains("main.fab")),
+        "the cycle is located in the entry file, never the manifest:\n{stderr}"
+    );
+    assert!(
+        !file_lines.is_empty(),
+        "the cycle diagnostic carries its entry location:\n{stderr}"
+    );
 }
