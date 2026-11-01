@@ -1,12 +1,21 @@
-//! Faber is one thread: a host call blocks the program until it returns.
-//! Thread-cancel recovery is the bug we are not copying. The read runs on a
-//! worker thread, the call waits at most `deadline_ms`, and a straggler is
-//! never cancelled: it keeps running and lands in the previous slot when it
-//! finishes.
+//! Deadline-aware host telemetry for `machina:specimen`, with a cached interval snapshot.
 //!
-//! Serves Latin `machina:specimen`: one host snapshot. This cut reports
-//! memory, per-core CPU and the process table. A deadline of 0 means never
-//! wait: answer from the previous slot without spawning a read.
+//! One nonnegative integer deadline in milliseconds enters `serve`; a map containing `stale`,
+//! `age_ms`, `cores`, `memory`, and `procs` leaves it. CPU values are interval nanoseconds, not
+//! lifetime counters or percentages; memory values are current byte counts. Raw counters and the
+//! last rendered interval live together in a process-global previous-sample slot.
+//!
+//! Positive deadlines start a worker and bound the channel wait, not total scheduling or syscall
+//! time. A timeout replays the previous render while an uncancelled read may update it later.
+//! Zero only replays the cache and starts no read. Generations reject older late arrivals; normal
+//! fresh-sample differencing assumes sequential callers and a baseline timestamp no later than the
+//! new sample. Resetting the cache neither cancels nor joins workers, so execution boundaries must
+//! account for outstanding reads before clearing it.
+//!
+//! Native collection is macOS-only and reads memory, Mach CPU counters, and best-effort process
+//! rows. Unsupported hosts and required-query failures return `LeafError` when received in time;
+//! timed-out worker errors are discarded. There is no diagnostic rendering or process mutation.
+//! `lib.rs` owns registration and reset orchestration; `value.rs` owns the reply carrier.
 
 #[cfg(test)]
 #[path = "machine_test.rs"]
@@ -18,15 +27,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+/// The single host-snapshot route; unsupported names must remain unclaimed.
 const ROUTE: &str = "machina:specimen";
 
 /// Route names this leaf serves. Must match the `serve` match arms below.
 pub(crate) const ROUTES: &[&str] = &[ROUTE];
 
-/// Process-table cap for one snapshot; the sampler keeps the busiest rows.
+/// Maximum process rows in a rendered snapshot: 64.
+///
+/// Rows are ordered by descending interval CPU time, then ascending pid on ties. The raw baseline
+/// retains all collected rows, so truncation does not discard counters needed by the next sample.
 pub const MAX_PROCS: usize = 64;
 
-/// One core's finite-width CPU state counters from one host sample.
+/// One named core's cumulative finite-width state counters and scheduling-tick rate.
+/// Names, not positions, match cores across samples; rollover is differenced per state.
 struct CoreTicks {
     name: String,
     user_ticks: u32,
@@ -36,7 +50,8 @@ struct CoreTicks {
     tick_hz: u64,
 }
 
-/// One process row's absolute CPU and resident-memory figures.
+/// One process row's cumulative CPU nanoseconds and current resident bytes.
+/// Matching uses only pid, not a process start identity; a reused pid can share an old baseline.
 struct ProcTicks {
     pid: i64,
     command: String,
@@ -44,12 +59,20 @@ struct ProcTicks {
     mem_bytes: u64,
 }
 
-/// One worker-thread host read, stamped when it completed.
+/// Raw counters and memory values from one worker read, before interval rendering.
+///
+/// Native collection stamps `taken_at` after memory queries and before CPU/process queries; it is
+/// an ordering/age marker, not an atomic sample timestamp or a read-completion guarantee.
 pub(crate) struct Collected {
+    /// Monotonic age marker used to reject a later baseline for a late read.
     taken_at: Instant,
+    /// Host-order CPU counters; an empty vector supplies no CPU interval information.
     cores: Vec<CoreTicks>,
+    /// Wired, active, and compressed memory converted to bytes by the native collector.
     used_bytes: u64,
+    /// Physical memory bytes reported by the host query.
     total_bytes: u64,
+    /// All readable process rows; inaccessible or vanished processes may be absent.
     procs: Vec<ProcTicks>,
 }
 
@@ -60,7 +83,7 @@ struct IntervalCore {
     total_ns: i64,
 }
 
-/// One process row's CPU and memory across the sampling interval.
+/// One process row's interval CPU nanoseconds and current, not differenced, resident bytes.
 struct IntervalProc {
     pid: i64,
     command: String,
@@ -87,6 +110,7 @@ struct Previous {
     rendered: Rendered,
 }
 
+/// `None` means no cached sample; replay then returns empty rows and zero memory.
 static PREVIOUS: Mutex<Option<Previous>> = Mutex::new(None);
 
 /// Test-only stand-in for the host read, so a test can drive the reader
@@ -96,10 +120,11 @@ static COLLECT_OVERRIDE: Mutex<
     Option<std::sync::Arc<dyn Fn() -> Result<Collected, LeafError> + Send + Sync>>,
 > = Mutex::new(None);
 
-/// Monotonic issue counter for reads, so slot writes are ordered by issue and
-/// not by `taken_at` (which is stamped when a read completes).
+/// Issue counter used to reject older cache writes, independently of the age marker taken during
+/// collection. The timely-result path still requires ordered baselines when taking the old slot.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
+/// Recover a poisoned cache lock so one failed caller does not disable later sampling.
 fn slot() -> MutexGuard<'static, Option<Previous>> {
     match PREVIOUS.lock() {
         Ok(guard) => guard,
@@ -107,11 +132,17 @@ fn slot() -> MutexGuard<'static, Option<Previous>> {
     }
 }
 
-/// Drop the previous sample. Test isolation and execution boundaries only.
+/// Clear the raw baseline and cached render without collecting a new sample.
+///
+/// The next cache-only call returns stale, empty data with age zero. The issue counter is not
+/// reset, and outstanding workers are neither cancelled nor joined: they can repopulate the
+/// slot afterward. Coordinate this with execution boundaries and other sampler users.
 pub fn reset_previous() {
     *slot() = None;
 }
 
+/// Replace the worker's host collector for deterministic tests; `None` restores native reads.
+/// Tests must serialize access and finish their workers before removing an override.
 #[cfg(test)]
 pub(crate) fn set_collect_override(
     f: Option<std::sync::Arc<dyn Fn() -> Result<Collected, LeafError> + Send + Sync>>,
@@ -128,7 +159,31 @@ pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
 }
 
-/// Answer a `machina:*` route. `None` means the route is not this leaf.
+/// Sample or replay `machina:specimen`; unknown routes return `None` without reading the host.
+///
+/// Requires exactly one nonnegative integer `deadline_ms`. Zero starts no worker; a positive
+/// value waits for a collection result, then either returns fresh data or replays the cache.
+/// Fresh replies have `stale: false` and `age_ms: 0`; replay has `stale: true` and the elapsed
+/// milliseconds since the cached age marker. With no cache, replay has age zero, zero memory,
+/// and empty core/process lists. Age and unsigned host quantities clamp at `i64::MAX`.
+///
+/// The reply map has `cores` rows `{name, busy_ns, total_ns}`, a `memory` map
+/// `{used_bytes, total_bytes}`, and `procs` rows `{pid, command, cpu_ns, mem_bytes}`. Missing
+/// baselines yield zero CPU intervals. Processes sort by descending CPU interval then pid and
+/// are capped at `MAX_PROCS`; cores preserve host order. A stale reply reuses the already rendered
+/// interval rather than subtracting counters a second time.
+///
+/// # Errors
+///
+/// Known routes return `Some(Err(_))` for invalid deadline arguments or a host collection error
+/// received before the wait expires. Native collection on non-macOS hosts is unavailable. Timeout
+/// itself is successful stale data; a later worker failure is not reported to this caller.
+///
+/// # Panics
+///
+/// Starting a reader or late-result watcher can panic if the OS cannot create a thread. Overlapping
+/// fresh calls can violate the timestamp ordering asserted by interval rendering in debug builds;
+/// callers should serialize fresh sampling.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
         "machina:specimen" => sample(args),
@@ -137,6 +192,8 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     Some(result)
 }
 
+/// Separate cache-only reads from worker reads, then retain timed-out receivers for late success.
+/// A disconnected channel takes the same stale fallback as a timeout.
 fn sample(args: &[Arg]) -> Result<Reply, LeafError> {
     let deadline_ms = match args {
         [Arg::Int(ms)] => *ms,
@@ -164,8 +221,8 @@ fn sample(args: &[Arg]) -> Result<Reply, LeafError> {
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let (tx, rx) = std::sync::mpsc::channel::<Result<Collected, LeafError>>();
     std::thread::spawn(move || {
-        // WHY: the receiver may already be gone (deadline expired); a failed
-        // send drops the late value without cancelling the read.
+        // The timeout path hands the receiver to a watcher instead of cancelling this worker.
+        // If no receiver survives, dropping the send result also drops the unobserved sample.
         let _sent = tx.send(read_host());
     });
     let wait = Duration::from_millis(u64::try_from(deadline_ms).unwrap_or(u64::MAX));
@@ -173,8 +230,8 @@ fn sample(args: &[Arg]) -> Result<Reply, LeafError> {
         Ok(Ok(fresh)) => Ok(store_and_render(generation, fresh)),
         Ok(Err(error)) => Err(error),
         Err(_timeout) => {
-            // The earlier read is never cancelled: it keeps running and owns
-            // the receiver, so its late value becomes the next previous slot.
+            // A separate watcher owns the receiver after this call returns; the collector keeps
+            // running. Only a successful late read is a candidate to replace the cache.
             std::thread::spawn(move || {
                 if let Ok(Ok(late)) = rx.recv() {
                     store_late(generation, late);
@@ -185,6 +242,9 @@ fn sample(args: &[Arg]) -> Result<Reply, LeafError> {
     }
 }
 
+/// Consume the previous baseline for a timely success and publish its render after unlocking.
+/// Unlike `store_late`, taking the baseline here assumes fresh calls do not overlap; this is not
+/// an atomic compare-and-replace of the sample used for differencing.
 fn store_and_render(generation: u64, fresh: Collected) -> Reply {
     let old = slot().take();
     let rendered = render_intervals(old.as_ref(), &fresh);
@@ -227,6 +287,8 @@ fn store_late(generation: u64, collected: Collected) {
     *guard = Some(make_previous(generation, collected, Some(rendered)));
 }
 
+/// Keep raw counters for the next difference and the completed interval for cache replay.
+/// `None` renders without a baseline, producing zero CPU intervals rather than lifetime usage.
 fn make_previous(generation: u64, collected: Collected, rendered: Option<Rendered>) -> Previous {
     let rendered = rendered.unwrap_or_else(|| render_intervals(None, &collected));
     Previous {
@@ -238,6 +300,7 @@ fn make_previous(generation: u64, collected: Collected, rendered: Option<Rendere
     }
 }
 
+/// Construct a memory-only sample at the current age marker for portable worker tests.
 #[cfg(test)]
 pub(crate) fn collected_for_test(used_bytes: u64) -> Collected {
     Collected {
@@ -249,6 +312,8 @@ pub(crate) fn collected_for_test(used_bytes: u64) -> Collected {
     }
 }
 
+/// Difference CPU counters while retaining current memory, clamping unsigned reply values.
+/// `old`, when present, must not be stamped later than `fresh`.
 fn render_intervals(old: Option<&Previous>, fresh: &Collected) -> Rendered {
     Rendered {
         cores: interval_cores(old, fresh),
@@ -258,6 +323,8 @@ fn render_intervals(old: Option<&Previous>, fresh: &Collected) -> Rendered {
     }
 }
 
+/// Match by core name, preserving fresh order and zeroing intervals with no matching baseline.
+/// Busy time includes user, system, and nice states; total additionally includes idle time.
 fn interval_cores(old: Option<&Previous>, fresh: &Collected) -> Vec<IntervalCore> {
     debug_assert!(old.is_none_or(|previous| previous.taken_at <= fresh.taken_at));
     fresh
@@ -295,6 +362,8 @@ fn interval_cores(old: Option<&Previous>, fresh: &Collected) -> Vec<IntervalCore
         .collect()
 }
 
+/// Difference CPU by pid, clamp counter decreases to zero, then rank and truncate the rows.
+/// Only current processes are emitted. Pid reuse is not distinguished from continued execution.
 fn interval_procs(old: Option<&Previous>, fresh: &Collected) -> Vec<IntervalProc> {
     debug_assert!(old.is_none_or(|previous| previous.taken_at <= fresh.taken_at));
     let mut rows = fresh
@@ -329,6 +398,7 @@ fn interval_procs(old: Option<&Previous>, fresh: &Collected) -> Vec<IntervalProc
     rows
 }
 
+/// Replay a stored interval without modifying its baseline; no cache is stale empty data.
 fn previous_reply() -> Reply {
     match slot().as_ref() {
         Some(previous) => {
@@ -350,6 +420,7 @@ fn previous_reply() -> Reply {
     }
 }
 
+/// Assemble the route's fixed field names; list order comes from the rendered snapshot.
 fn snapshot_reply(rendered: &Rendered, stale: bool, age_ms: i64) -> Reply {
     Reply::Map(vec![
         ("stale".to_owned(), Reply::Bool(stale)),
@@ -372,6 +443,7 @@ fn snapshot_reply(rendered: &Rendered, stale: bool, age_ms: i64) -> Reply {
     ])
 }
 
+/// Encode one named CPU interval in nanoseconds, without calculating a percentage.
 fn core_reply(core: &IntervalCore) -> Reply {
     Reply::Map(vec![
         ("name".to_owned(), Reply::Str(core.name.clone())),
@@ -380,6 +452,7 @@ fn core_reply(core: &IntervalCore) -> Reply {
     ])
 }
 
+/// Encode one ranked process interval with its current resident byte count.
 fn proc_reply(proc_row: &IntervalProc) -> Reply {
     Reply::Map(vec![
         ("pid".to_owned(), Reply::Int(proc_row.pid)),
@@ -408,6 +481,8 @@ fn read_host() -> Result<Collected, LeafError> {
     collect()
 }
 
+/// Gather required memory/CPU data and best-effort processes; these queries are not atomic.
+/// Failure of a required query aborts this read rather than caching a partial snapshot.
 #[cfg(target_os = "macos")]
 fn collect() -> Result<Collected, LeafError> {
     let total_bytes = total_memory()?;
@@ -421,9 +496,8 @@ fn collect() -> Result<Collected, LeafError> {
     })
 }
 
-/// Mach absolute-time tick-to-nanosecond ratio. A failed or degenerate query
-/// degrades to 1:1, which keeps the process table in the snapshot at a wrong
-/// scale instead of failing the read.
+/// Mach absolute-time tick-to-nanosecond ratio. A failed query or zero denominator falls back to
+/// 1:1, retaining the process table at a potentially wrong scale instead of failing the read.
 #[cfg(target_os = "macos")]
 #[allow(deprecated)]
 fn mach_timebase() -> (u32, u32) {
@@ -442,6 +516,8 @@ fn mach_timebase() -> (u32, u32) {
     }
 }
 
+/// Apply the native timebase ratio with integer truncation; a zero denominator returns zero.
+/// The multiplication is unchecked, so callers must keep the intermediate product within `u64`.
 #[cfg(target_os = "macos")]
 fn scale_mach_ticks(ticks: u64, numer: u32, denom: u32) -> u64 {
     if denom == 0 {
@@ -451,6 +527,11 @@ fn scale_mach_ticks(ticks: u64, numer: u32, denom: u32) -> u64 {
     }
 }
 
+/// Enumerate libproc pids with bounded buffer-growth retries and read each row independently.
+/// A listing failure yields no rows; a short per-pid read skips that process. CPU totals are scaled
+/// with the Mach timebase, names are decoded lossily, and resident memory is retained in bytes.
+/// The assumption that these libproc CPU totals use Mach ticks is not verified; the tests only
+/// pin the scaling arithmetic.
 #[cfg(target_os = "macos")]
 fn collect_procs() -> Result<Vec<ProcTicks>, LeafError> {
     // `PROC_ALL_PIDS` is defined by libproc.h but is not exported by libc.
@@ -559,8 +640,9 @@ fn ticks_to_ns(ticks: u64, hz: u64) -> u64 {
         .unwrap_or(0)
 }
 
-// WHY: libc deprecates `mach_host_self` in favour of the `mach2` crate; adding
-// a dependency is outside this leaf's cut, and the call is the same Mach port.
+/// Copy validated Mach CPU-load records, then release the kernel-allocated array on all paths.
+/// A malformed array or failed query is an unavailable-host error, not an empty success.
+// The deprecated libc binding still provides the Mach host port required by this API.
 #[cfg(target_os = "macos")]
 #[allow(deprecated)]
 fn collect_cores() -> Result<Vec<CoreTicks>, LeafError> {
@@ -659,6 +741,7 @@ fn collect_cores() -> Result<Vec<CoreTicks>, LeafError> {
     cores
 }
 
+/// Query physical memory bytes with `HW_MEMSIZE`; propagate a failed sysctl as unavailable.
 #[cfg(target_os = "macos")]
 fn total_memory() -> Result<u64, LeafError> {
     let mut mib = [libc::CTL_HW, libc::HW_MEMSIZE];
@@ -698,8 +781,9 @@ unsafe extern "C" {
     ) -> libc::kern_return_t;
 }
 
-// WHY: libc deprecates `mach_host_self` in favour of the `mach2` crate; adding
-// a dependency is outside this leaf's cut, and the call is the same Mach port.
+/// Count active, wired, and compressed pages as used, excluding inactive/free/speculative pages.
+/// Both VM statistics and page-size queries are required; page-to-byte multiplication saturates.
+// The deprecated libc binding still provides the Mach host port required by this API.
 #[cfg(target_os = "macos")]
 #[allow(deprecated)]
 fn used_memory() -> Result<u64, LeafError> {
@@ -742,6 +826,7 @@ fn used_memory() -> Result<u64, LeafError> {
     Ok(pages.saturating_mul(u64::try_from(page_size).unwrap_or(u64::MAX)))
 }
 
+/// Refuse native collection on unsupported hosts; cache-only calls do not reach this function.
 #[cfg(not(target_os = "macos"))]
 fn collect() -> Result<Collected, LeafError> {
     Err(LeafError::unavailable(
