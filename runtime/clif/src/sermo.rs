@@ -26,6 +26,39 @@ use faber_leaf::{self as leaf, Arg, LeafError, LeafErrorKind, Reply};
 /// the MIR runner's `Host::exit` do: it never replies, it ends the process.
 const EXIT_ROUTE: &str = "processus:exi";
 
+/// The builtin echo route. It is not a leaf either; the MIR runner answers it
+/// as its tier-2 builtin (the opener as one item) and the Rust runtime's
+/// builtin dispatch does the same in-process, so the conversation does too.
+const ECHO_ROUTE: &str = "runtime:echo";
+
+/// Whether the conversation itself serves `route` in-process, without a leaf.
+fn is_builtin_route(route: &str) -> bool {
+    route == EXIT_ROUTE || route == ECHO_ROUTE
+}
+
+/// The reply one echo opener value crosses as.
+///
+/// The runner's builtin answers the opener itself as the one item, so the
+/// reply keeps the argument's shape; a map's string rows cross as string
+/// replies. A conversation opened and never given an opener has no item.
+fn echo_reply(arg: &Arg) -> Reply {
+    match arg {
+        Arg::Nil => Reply::Nil,
+        Arg::Str(value) => Reply::Str(value.clone()),
+        Arg::Int(value) => Reply::Int(*value),
+        Arg::Float(value) => Reply::Float(*value),
+        Arg::Bool(value) => Reply::Bool(*value),
+        Arg::Bytes(value) => Reply::Bytes(value.clone()),
+        Arg::Strs(value) => Reply::Strs(value.clone()),
+        Arg::Map(rows) => Reply::Map(
+            rows.iter()
+                .map(|(name, value)| (name.clone(), Reply::Str(value.clone())))
+                .collect(),
+        ),
+        Arg::List(items) => Reply::List(items.iter().map(echo_reply).collect()),
+    }
+}
+
 /// A run-time opener value.
 ///
 /// The scalar subset a leaf slot reads, plus the two list shapes the Norma
@@ -288,10 +321,11 @@ impl Conversation {
 
     /// Serve the route once.
     ///
-    /// The terminal exit route is the one builtin: the Rust runtime's
+    /// The terminal exit route is the process-ending builtin: the Rust runtime's
     /// builtin dispatch and the runner's `Host::exit` end the process there,
     /// so the conversation does too — flush the buffered output first, then
-    /// exit under the opener's code. A non-`numerus` opener fails closed.
+    /// exit under the opener's code. A non-`numerus` opener fails closed. The
+    /// echo route is the other builtin: it answers in-process as well.
     fn open_reply(&self) -> Result<Reply, Fault> {
         if self.route == EXIT_ROUTE {
             return match self.opener.as_slice() {
@@ -303,11 +337,26 @@ impl Conversation {
                 _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, EXIT_ROUTE)),
             };
         }
+        if let Some(reply) = self.open_builtin() {
+            return Ok(reply);
+        }
         match leaf::serve(&self.route, &self.opener) {
             Some(Ok(reply)) => Ok(reply),
             Some(Err(error)) => Err(Fault::from_leaf(&error)),
             None => Err(Fault::closed(LeafErrorKind::Unavailable, &self.route)),
         }
+    }
+
+    /// Serve one of the in-process builtins, `None` when the route is not one.
+    ///
+    /// The echo route answers the opener itself as the one item, exactly as
+    /// the MIR runner's tier-2 builtin and the Rust runtime's builtin dispatch
+    /// do.
+    fn open_builtin(&self) -> Option<Reply> {
+        if self.route == ECHO_ROUTE {
+            return Some(self.opener.first().map_or(Reply::Unit, echo_reply));
+        }
+        None
     }
 }
 
@@ -473,7 +522,7 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open(
     let Ok(route) = std::str::from_utf8(bytes) else {
         return 0;
     };
-    if !leaf::is_route(route) && route != EXIT_ROUTE {
+    if !leaf::is_route(route) && !is_builtin_route(route) {
         return 0;
     }
     let mut table = CONVERSATIONS

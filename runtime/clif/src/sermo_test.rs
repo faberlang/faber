@@ -247,6 +247,58 @@ fn drain_serves_a_unit_route_and_clears_the_fault() {
     );
 }
 
+#[test]
+fn the_echo_route_opens_and_answers_the_opener_as_one_item() {
+    const ROUTE: &str = "runtime:echo";
+
+    // The builtin is served in-process, so the open gate admits it.
+    let handle = open(ROUTE);
+    assert!(handle > 0, "open returned {handle}");
+    let boxed = boxed_opener(crate::TAG_TEXT, text_handle(b"salve"));
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), handle, boxed) };
+    assert_eq!(
+        opener_of(handle),
+        [faber_leaf::Arg::Str("salve".to_owned())]
+    );
+
+    // The vacuum materialization drains the echoed item with no fault.
+    __faber_clif_v1_sermo_drain(crate::test_arena_ptr(), handle);
+    assert_eq!(
+        __faber_clif_v1_sermo_failed(crate::test_arena_ptr(), handle),
+        0
+    );
+
+    // A textus materialization reads the opener back (the conversio
+    // contract): the echoed item is the opener itself.
+    let echoed = __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), handle);
+    assert_eq!(
+        unsafe { super::super::text_bytes(echoed) },
+        b"salve".as_slice()
+    );
+    assert_eq!(
+        __faber_clif_v1_sermo_failed(crate::test_arena_ptr(), handle),
+        0
+    );
+}
+
+#[test]
+fn echo_keeps_the_opener_shapes_across_the_reply() {
+    assert_eq!(
+        Conversation::open("runtime:echo")
+            .with_opener(&[Opener::Nil])
+            .materialize()
+            .map(|reply| reply.clone()),
+        Ok(Reply::Nil),
+        "a nihil opener echoes as the nil reply"
+    );
+    let mut conversation = Conversation::open("runtime:echo").with_opener(&[Opener::Int(7)]);
+    assert_eq!(conversation.int(), Ok(7));
+
+    // A conversation opened and never given an opener has no item to echo.
+    let mut silent = Conversation::open("runtime:echo");
+    assert_eq!(silent.unit(), Ok(()));
+}
+
 fn assert_fault_exports_match_leaf(handle: i64, error: &faber_leaf::LeafError) {
     let (kind, path) = error.facts();
     assert_eq!(
