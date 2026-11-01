@@ -47,7 +47,6 @@ pub trait HirExpressionLoweringVisitor {
     /// Select the hook for `expr` without eagerly visiting its children.
     ///
     /// Conversion routes take priority over interval clamps and intrinsic conversions;
-
     /// coalescing has its own hook so recovery evaluation need not be eager. Unhandled
     /// HIR variants reach `visit_unsupported_expr`. Returns the hook's operand/absence
     /// unchanged, including intentional divergence and any change of the CFG frontier.
@@ -213,7 +212,6 @@ pub trait HirExpressionLoweringVisitor {
     /// `type_args` is empty when no explicit type arguments are carried. `conversion` names
     /// the conversion arm for propagating a call's error to the enclosing function's error
     /// channel, not a conversion of its success result. `None` supplies no call-site arm;
-
     /// the builder can still consult registered error conversions. Failable calls may split
     /// the CFG rather than emit an ordinary call statement.
     fn visit_call_expr(
@@ -368,7 +366,6 @@ pub trait HirExpressionLoweringVisitor {
     /// Lower an assertion, with an optional authored failure message.
     ///
     /// `message == None` omits the message operand, leaving default reporting to the runtime;
-
     /// it is not a missing type fact.
     fn visit_adfirma_expr(
         &mut self,
@@ -446,7 +443,6 @@ pub trait HirExpressionLoweringVisitor {
     /// Lower a block's statements and optional tail into its expression result.
     ///
     /// The builder uses unit for vacuum blocks and a shared destination for other results;
-
     /// a missing tail is not a value for a non-vacuum result.
     fn visit_block_expr(&mut self, block: &HirBlock, expr: &HirExpression) -> Option<MirOperand>;
 
@@ -507,7 +503,6 @@ pub trait HirExpressionLoweringVisitor {
     /// Lower coordinated iteration over the ordered source and binder lists.
     ///
     /// The lists must retain the arity and identities established by semantic analysis;
-
     /// the hook owns source evaluation, iteration control, and coordinate binding.
     fn visit_itera_lockstep_expr(
         &mut self,
@@ -534,7 +529,6 @@ pub trait HirExpressionLoweringVisitor {
     ///
     /// `group` supplies grouping when present; `filum` is the lane binder when parallel
     /// permission is carried. `binding` and `body` describe an explicit term computation;
-
     /// absence uses the reduction's implicit form. `identity` carries an explicit identity
     /// when present. Device grid/declared forms and sequential folds are selected by the builder.
     fn visit_reduction_expr(
@@ -578,7 +572,6 @@ pub trait HirExpressionLoweringVisitor {
     /// Lower a capture boundary that packages a body's normal or alternate result.
     ///
     /// The builder's trap stack and capture depth determine which failures are captured;
-
     /// this is not a catch for runtime panics.
     fn visit_trap_expr(&mut self, body: &HirBlock, expr: &HirExpression) -> Option<MirOperand>;
 
@@ -614,7 +607,6 @@ pub trait HirExpressionLoweringVisitor {
     ///
     /// `ret_ty == None` requests the lowerer's inferred closure result type. `err_ty == None`
     /// means no declared alternate exit. Parameters and body must share the analyzed IDs;
-
     /// new functions and environment metadata accumulate in the builder alongside the operand.
     fn visit_clausura_expr(
         &mut self,

@@ -1,9 +1,15 @@
-//! Nucleum fragment package metadata: body artifacts, cache keys, import
-//! fail-closed, and post-composition symbol omission.
+//! Package-level nucleum metadata collection and canonical MIR sidecar writing.
 //!
-//! The FHIR envelope stays the existing unit-HIR interchange. Fragment bodies
-//! travel as a canonical MIR sidecar (`nucleum-fragments.bin`) next to
-//! `package.fhirpkg` (goal OQ2).
+//! Coherent analyzed modules supply device declarations, call facts, and export names. The module
+//! driver owns the metadata schema, body encoding, and graph checks; this layer merges per-module
+//! records, lowers fragment-bearing modules, and writes `nucleum-fragments.bin` beside the FHIR
+//! envelope assembled in `fhir.rs`. Collection validates importable bodies and acyclicity, not the
+//! presence of canonical MIR bytes: attachment is a separate step.
+//!
+//! Module keys here are basenames, with a display-path fallback, rather than package-relative paths.
+//! Metadata passed to attachment must use the same keys. Collection and lowering return diagnostics;
+//! attachment may leave earlier bodies installed on failure. Only the sidecar writer performs file
+//! I/O; it overwrites the destination and does not create the output directory or run target tools.
 
 use crate::analyze::{AnalyzedProgram, AnalyzedProgramNode};
 use radix_module::diagnostics::{Diagnostic, DiagnosticPhase};
@@ -13,7 +19,9 @@ use radix_module::hir::package::{
 };
 use std::path::{Path, PathBuf};
 
-/// Sidecar file written beside `package.fhirpkg`.
+/// Fixed filename joined to the caller's artifact directory by `write_nucleum_sidecar`.
+///
+/// The file contains encoded nucleum metadata and attached bodies, not the FHIR package envelope.
 pub const NUCLEUM_FRAGMENT_ARTIFACT_FILE: &str = "nucleum-fragments.bin";
 
 /// Relative path key for a unit: its file name when present, otherwise the
@@ -28,13 +36,19 @@ fn node_relative_path(node: &AnalyzedProgramNode) -> String {
 
 /// Collect and validate nucleum metadata for an analyzed package.
 ///
-/// Signature-only fragments fail closed. The concrete fragment call graph
-/// must be acyclic after import resolution.
+/// Each node must contain matching HIR, resolver, type arena, and interner from analysis. Records
+/// use the node's basename as their module key and are merged in metadata order; basename
+/// uniqueness is not checked here. Empty packages return empty metadata. No bodies are lowered or
+/// files read here; success does not establish that canonical MIR bytes have been attached.
+///
+/// Importable device declarations must have HIR or MIR bodies, and the recorded concrete device
+/// call graph must be acyclic. These checks run both while collecting nodes and after merging.
 ///
 /// # Errors
 ///
-/// Returns a package diagnostic when a fragment is signature-only or the
-/// call graph is cyclic.
+/// Returns the first collection or merged-validation failure as an analysis-phase `PKG001`
+/// diagnostic, including the underlying issue and reason. Node failures name the node path;
+/// merged failures name the package root.
 pub fn metadata_for_program(
     program: &AnalyzedProgram,
 ) -> Result<NucleumProgramMetadata, Diagnostic> {
@@ -55,7 +69,13 @@ pub fn metadata_for_program(
 
 /// Export names that remain in target symbol tables after composition.
 ///
-/// Nucleum fragments are omitted; ordinary exports and `Entry` kernels stay.
+/// Returns sorted, deduplicated export spellings after removing the metadata's composed-only
+/// device names (fragments and non-launch helpers). Filtering compares bare names, not module
+/// identities. An empty vector means no names survived.
+///
+/// Metadata errors are discarded here: on collection failure no names are omitted.
+/// Callers requiring validated metadata must call `metadata_for_program` first rather than treating
+/// this convenience query as an admission check. The analyzed program is not changed.
 #[must_use]
 pub fn target_symbol_exports(program: &AnalyzedProgram) -> Vec<String> {
     let omitted = metadata_for_program(program)
@@ -72,12 +92,20 @@ pub fn target_symbol_exports(program: &AnalyzedProgram) -> Vec<String> {
     names
 }
 
-/// Attach canonical MIR bodies to metadata for every unit that exports a fragment.
+/// Lower fragment-bearing modules and attach canonical MIR bodies to matching metadata records.
+///
+/// `metadata` and `nodes` must describe the same analyzed modules and use the basename keys chosen
+/// by `metadata_for_program`. All records matching a lowered module may receive bodies, not just
+/// its fragments. The lowerer supplies validated MIR; the metadata layer selects and serializes
+/// individual functions. The nodes are borrowed mutably but this implementation does not replace
+/// their analyses. With no fragment records, this is a no-op, not a check of other device bodies.
 ///
 /// # Errors
 ///
-/// Returns lowering diagnostics when a fragment unit cannot produce MIR, or a
-/// package diagnostic when the canonical MIR bytes are still missing.
+/// Stops at the first module that cannot lower, returning its lowering failures as analysis-phase
+/// package diagnostics. After attachment, missing canonical fragment bytes produce a package
+/// diagnostic. Earlier metadata updates are not rolled back. This check is fragment-scoped; it is
+/// not the metadata layer's complete importable-device-body integrity gate.
 pub fn attach_canonical_mir(
     metadata: &mut NucleumProgramMetadata,
     nodes: &mut std::collections::BTreeMap<crate::analyze::ModuleId, AnalyzedProgramNode>,
@@ -118,11 +146,16 @@ pub fn attach_canonical_mir(
         .map_err(|error| vec![nucleum_diagnostic(Path::new("nucleum-fragments"), &error)])
 }
 
-/// Write the nucleum sidecar next to the FHIR package artifact.
+/// Encode metadata and overwrite the sidecar in `artifact_root`, returning its joined path.
+///
+/// The directory must already exist. Encoding serializes the supplied state without validating
+/// bodies or acyclicity; callers must collect, validate, and attach first. The write is not atomic with
+/// the FHIR envelope write and does not remove an existing envelope on failure.
 ///
 /// # Errors
 ///
-/// Returns a package diagnostic when the sidecar cannot be encoded or written.
+/// Returns a one-element vector containing a package diagnostic on encoding or filesystem failure.
+/// A failed write may have truncated the destination; no cleanup or retry occurs.
 pub fn write_nucleum_sidecar(
     artifact_root: &Path,
     metadata: &NucleumProgramMetadata,
@@ -141,6 +174,7 @@ pub fn write_nucleum_sidecar(
     Ok(path)
 }
 
+/// Preserve structured metadata issues while attributing them to the package import boundary.
 fn nucleum_diagnostic(path: &Path, error: &NucleumPackageError) -> Diagnostic {
     crate::package_diagnostic_error(error.to_string())
         .with_phase(DiagnosticPhase::Analysis)
