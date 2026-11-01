@@ -27,8 +27,8 @@ use crate::{
 ///
 /// **Fail-closed (N3.2):** an op that has no recipe under the resolved
 /// contract is a [`PlanMappingError`], never a silent
-/// [`CollectionKernelPlan::Elementwise`] floor. Elementwise kernels are
-/// decided by the function-level scan ([`kernel_plan_for_function`]) from
+/// `CollectionKernelPlan::Elementwise` floor. Elementwise kernels are
+/// decided by the function-level scan (`kernel_plan_for_function`) from
 /// the body's complete op set; this op-level mapping admits recipe ops only
 /// — an elementwise op under a recipe contract is a dispatch/op mismatch and
 /// fails closed here too.
@@ -69,7 +69,7 @@ pub fn plan_for_collection_op(
 /// carries, or `None` for a kernel whose op set is elementwise-only (no
 /// recipe).
 ///
-/// The emitters use this to cross-check a [`DeviceProgram`] kernel's **carried**
+/// The emitters use this to cross-check a `DeviceProgram` kernel's **carried**
 /// plan against the MIR function it was built from: a carried recipe that
 /// disagrees with the function's typed op facts fails closed (A3) instead of
 /// emitting a body that contradicts the declared plan.
@@ -84,7 +84,7 @@ pub fn plan_for_collection_op(
 ///
 /// `TensorTranspose` is a recipe op (S5-U1); the S6-P1 transformer recipes
 /// (`TensorSumAxis` / `TensorSoftmax` / `TensorLayerNorm`) resolve through
-/// [`CollectionKernelPlan::from_transformer_op`] (no `CollectionOpContract`
+/// `CollectionKernelPlan::from_transformer_op` (no `CollectionOpContract`
 /// variant exists for them). A body whose complete op set MIXES distinct
 /// recipes cannot carry one plan and fails here with a typed diagnostic —
 /// the decomposition pass

@@ -9,14 +9,14 @@
 //! Single-launch coverage is deliberately bounded: elementwise, gather, and unbatched row softmax
 //! use output element counts; lane grids use their named source; transpose uses the first read
 //! resource; tree reductions use plan partials; single-lane bodies use one lane; matmul uses the
-//! call's tile grid. [`launch_stages_for_call`] adds two-stage whole-grid reduction and three-stage
-//! scan. Other plans return [`GEOMETRY_PLAN_NOT_COVERED`] instead of guessed dimensions.
+//! call's tile grid. `launch_stages_for_call` adds two-stage whole-grid reduction and three-stage
+//! scan. Other plans return `GEOMETRY_PLAN_NOT_COVERED` instead of guessed dimensions.
 //!
 //! Callers supply an already admitted, internally consistent plan and correctly ordered resources.
 //! The common single-launch checks enforce resource count, any declared rank, nonzero extents,
 //! and checked element products, but do not compare declared literal axes or all operand/output
 //! relationships. Scan has its own checks. Geometry derivation is not complete call validation or
-//! a target-specific hardware-limit check. Errors are returned as structured [`GeometryError`]
+//! a target-specific hardware-limit check. Errors are returned as structured `GeometryError`
 //! values without emitting diagnostics or doing I/O.
 //!
 //! [`generic_1d_workgroup`] owns generic block sizing, and the ABI owns per-axis ceiling division;
@@ -116,12 +116,12 @@ impl GeometryError {
 /// Plan-specific domains follow the module's coverage list. Matmul expects its two operand shapes
 /// first; generic output selection uses the first non-read resource. `unit.launch` is not used as
 /// a runtime override. The caller must establish all remaining call/plan relationships, including
-/// buffer sizes and output-shape correctness. Use [`launch_stages_for_call`] for reductions/scans
+/// buffer sizes and output-shape correctness. Use `launch_stages_for_call` for reductions/scans
 /// requiring companion launches; a tree-reduction geometry only covers its partial-producing pass.
 ///
 /// # Errors
 ///
-/// Returns [`GeometryError`] for shape-count or declared-rank mismatch, zero extents, overflowing
+/// Returns `GeometryError` for shape-count or declared-rank mismatch, zero extents, overflowing
 /// products/grids, missing domain resources, unsupported plans (including `GridReduce` and `Scan`
 /// in this single-launch API), or a covered plan's incompatible operand/index-width facts.
 /// Common shape checks run before plan selection, so a malformed shape can mask an unsupported
@@ -912,7 +912,7 @@ pub struct ScanLayout {
 /// length, absent/wrong-rank source, overflowing source count, too many source elements, an output
 /// shape unlike the source, zero workgroup/capacity/group count/element width, or scratch-byte
 /// overflow. It does not check target allocation limits or narrow stage grids; the latter belongs
-/// to [`launch_stages_for_call`].
+/// to `launch_stages_for_call`.
 pub fn scan_layout_for_call(
     unit: &KernelUnit,
     shapes: &[Vec<u64>],
