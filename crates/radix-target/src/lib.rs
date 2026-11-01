@@ -97,7 +97,7 @@ pub enum Target {
     MirLlvm,
 
     /// Native host product route (`llvm-host`), sharing module LLVM text generation with
-    /// [`Target::MirLlvm`]. Product build/run orchestration supplies the executable.
+    /// the `llvm-text` target. Product build/run orchestration supplies the executable.
     MirLlvmHost,
 
     /// Cranelift host-native output (`clif`), including object and JIT driver paths.
