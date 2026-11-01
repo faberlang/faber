@@ -1,4 +1,34 @@
-//! Backend-neutral launch descriptors and executor-plan extensions.
+//! Backend-neutral launch descriptors, the recipe-family tag, and the
+//! additive executor-plan sections.
+//!
+//! Everything here is a typed projection of a built [`DeviceProgram`]:
+//! [`launch_descriptors`] turns each kernel into the host-facing launch
+//! facts (entry, recipe family, workgroup/dispatch grid, typed buffer slots,
+//! shared-memory footprint, per-output domains); [`executor_plan_extension`]
+//! and [`executor_plan_extension_v2`] build the additive sections that carry
+//! library-body selections and runtime allocation/view bindings beside the
+//! frozen device-program shape; the speculative-verification records
+//! validate one decode-verification block's admission and result
+//! fail-closed.
+//!
+//! Boundary: input is a [`DeviceProgram`] (or one [`KernelUnit`]) plus, for
+//! the v2 section, caller-supplied allocation/view/binding facts; output is
+//! inert typed data. Nothing here reads or emits kernel text: backends lower
+//! these descriptors to their own syntax, and hosts bind buffers from the
+//! typed slots, never by parsing emitted source.
+//!
+//! Failure policy: the descriptor producers are total — a descriptor exists
+//! for every kernel — while every validator (`validate_for_kernel_count`,
+//! [`ExecutorPlanV2Facts::validate_for_program`], the verification
+//! `admit`/`validate`/`admit_result` family) fails closed with typed errors
+//! before a consumer interprets any field; an unknown section version is
+//! rejected before any selection field is read.
+//!
+//! The executor-plan sections are versioned on their own, independently of
+//! the FMIR device-program wire (`WIRE_DEVICE_PROGRAM_VERSION` in
+//! `radix-mir-fmir`), so adding a section does not bump the program wire;
+//! consumers of the sections live in the `faber` device package section and
+//! in the wire mirrors under `radix-mir-fmir`.
 
 use crate::abi::{MirKernelResourceAccess, PackedStorageLayout};
 use crate::device_plan_compiler::LibraryOperation;
@@ -27,38 +57,38 @@ pub enum RecipeKind {
     TiledMatMul,
     /// Tree-reduction recipe.
     TreeReduction,
-    /// Rank-2 transpose recipe (S5-U1).
+    /// Rank-2 transpose recipe.
     Transpose,
-    /// Axis-reduction recipe (S6-P1): row-wise reduction over the declared
+    /// Axis-reduction recipe: row-wise reduction over the declared
     /// axis (the transformer `TensorSumAxis` op).
     AxisReduction,
-    /// Row-wise softmax recipe (S6-P1).
+    /// Row-wise softmax recipe.
     RowSoftmax,
-    /// Layer-normalization recipe (S6-P1).
+    /// Layer-normalization recipe.
     LayerNormalization,
-    /// Row-gather recipe (GI3-1).
+    /// Row-gather recipe.
     Gather,
-    /// Root-mean-square-normalization recipe (GI3-1).
+    /// Root-mean-square-normalization recipe.
     RmsNormalization,
-    /// Rotary-position-embedding recipe (GI3-1).
+    /// Rotary-position-embedding recipe.
     Rope,
-    /// Causal masked-row softmax recipe (GI3-1).
+    /// Causal masked-row softmax recipe.
     CausalMaskedSoftmax,
-    /// Packed quantized GEMM recipe (R-PACK-01A).
+    /// Packed quantized GEMM recipe.
     QuantizedMatMul,
-    /// Grouped packed GEMM recipe (R-PACK-01A).
+    /// Grouped packed GEMM recipe.
     GroupedMatMul,
-    /// M3 head-batched attention recipe.
+    /// Head-batched attention recipe.
     BatchedAttention,
-    /// SSM conv1d recipe (R-PACK-01A).
+    /// SSM conv1d recipe.
     SsmConv1d,
-    /// SSM linear-recurrence scan recipe (R-PACK-01A).
+    /// SSM linear-recurrence scan recipe.
     SsmScan,
-    /// Lane-form kernel (gpu-reset C4): one thread per lane of the domain.
+    /// Lane-form kernel: one thread per lane of the domain.
     LaneGrid,
-    /// Single-lane kernel (gpu-reset A2 rung 3): one thread.
+    /// Single-lane kernel: one thread.
     SingleLane,
-    /// Whole-grid reduction (gpu-reset C4-8): two launches through a
+    /// Whole-grid reduction: two launches through a
     /// dispatcher-owned partials scratch.
     GridReduce,
     /// Ordered three-stage prefix collective.
@@ -66,14 +96,19 @@ pub enum RecipeKind {
 }
 
 impl RecipeKind {
+    /// Collapse a plan variant to its family tag.
+    ///
+    /// This is the one place a kernel's family is decided; backends and
+    /// hosts switch on the returned tag for launch semantics (grid coverage,
+    /// shared-memory presence) instead of re-matching plan variants.
     pub(super) fn from_plan(plan: &CollectionKernelPlan) -> Self {
         match plan {
             CollectionKernelPlan::Elementwise => Self::Elementwise,
             CollectionKernelPlan::TiledMatMul(_) => Self::TiledMatMul,
-            // SFR-5: the declared distributed sum's floor IS the tree recipe —
-            // a backend with no native collective arm selects the tree-reduction
-            // launch semantics here; native arms (SFR-6/7) match the plan variant
-            // before consulting this tag.
+            // The declared distributed sum's default floor IS the tree
+            // recipe: a backend with no native collective arm selects the
+            // tree-reduction launch semantics here; native arms match the
+            // plan variant itself before consulting this tag.
             CollectionKernelPlan::TreeReduction(_) | CollectionKernelPlan::DistributedSum(_) => {
                 Self::TreeReduction
             }
@@ -102,15 +137,17 @@ impl RecipeKind {
 // STATIC EXECUTOR-PLAN BINDS
 // ---------------------------------------------------------------------------
 
-/// Version of the additive executor-plan bind extension frozen by M0.
+/// Schema version of the additive executor-plan bind section (v1).
 ///
-/// This extension carries library selection facts beside the existing
-/// `DeviceProgram` shape. It is intentionally not a WIRE-v8 schema change:
-/// callers that do not consume the extension continue to use the generated
-/// kernel entry and its existing resource/launch facts.
+/// This section carries library selection facts beside the existing
+/// `DeviceProgram` shape. It is deliberately versioned on its own rather
+/// than as a device-program wire change: callers that do not consume the
+/// section continue to use the generated kernel entry and its existing
+/// resource/launch facts.
 pub const EXECUTOR_PLAN_BIND_ABI_VERSION: u16 = 1;
 
-/// Uniform name for the packed GGML type id (M5-U2 / M6-U1 seam).
+/// Uniform name for the packed GGML type id, shared by every emitter that
+/// consumes a packed region.
 pub const PACKED_LAYOUT_GGML_TYPE_ID_UNIFORM: &str = "packed_layout_ggml_type_id";
 /// Uniform name for packed block bytes.
 pub const PACKED_BLOCK_BYTES_UNIFORM: &str = "packed_block_bytes";
@@ -125,10 +162,12 @@ pub const QUANTIZED_GEMM_ENTRY: &str = "quantized_gemm";
 /// Library entry for a packed GEMV body (M = 1 decode).
 pub const QUANTIZED_GEMV_ENTRY: &str = "quantized_gemv";
 
-/// CTO ruling `f083c057`: batched is the numeric baseline for decode
-/// projections; M=1 GEMV selection stays off until PB-3 root-causes the
-/// numeric divergence and proves identity. The GEMV bodies remain in the
-/// tree; re-enabling is this one flag.
+/// Whether decode projections (row count `M = 1`) dispatch the GEMV body.
+///
+/// Batched GEMM is the numeric baseline for decode projections; the `M = 1`
+/// GEMV path diverged from that baseline numerically, so selection stays
+/// off until the divergence is root-caused and bitwise identity is proven.
+/// The GEMV bodies remain in the tree; re-enabling is this one flag.
 pub const DECODE_GEMV_SELECTION_ENABLED: bool = false;
 
 /// Target-neutral layout family for a library body bind.
@@ -140,9 +179,13 @@ pub enum BindLayout {
     RowMajor,
     /// A non-contiguous view described by the carried strides.
     Strided,
-    /// `RoPE` consecutive-pair layout.
+    /// `RoPE` consecutive-pair layout: elements `2i` and `2i+1` of a row
+    /// form one rotated pair. `rotated_width` is the per-row count of
+    /// rotated elements.
     RopeConsecutivePair { rotated_width: u64 },
-    /// `RoPE` rotate-half layout.
+    /// `RoPE` rotate-half layout: the first and second halves of a row's
+    /// rotated segment are swapped and negated. `rotated_width` is the
+    /// per-row count of rotated elements.
     RopeRotateHalf { rotated_width: u64 },
 }
 
@@ -164,6 +207,11 @@ pub struct BindDescriptor {
 }
 
 impl BindDescriptor {
+    /// Build a descriptor with dense row-major strides for the given dims:
+    /// innermost stride 1, each outer stride the product of the inner
+    /// extents, saturating rather than overflowing. The layout family is
+    /// the caller's decision — the strides are row-major even when the
+    /// logical layout is a `RoPE` pairing over the same extents.
     fn row_major(dims: Vec<u64>, grid: MirKernelWorkgroupCount, layout: BindLayout) -> Self {
         let mut strides = vec![1u64; dims.len()];
         for axis in (0..dims.len()).rev().skip(1) {
@@ -177,7 +225,10 @@ impl BindDescriptor {
         }
     }
 
-    /// Whether this descriptor has structurally coherent rank and extents.
+    /// Whether this descriptor has structurally coherent rank and extents:
+    /// non-empty matching-rank dims and strides, all positive, over a
+    /// non-degenerate grid. Structural only — it cannot see whether the
+    /// extents match any real buffer.
     #[must_use]
     pub fn is_well_formed(&self) -> bool {
         !self.dims.is_empty()
@@ -286,7 +337,8 @@ pub struct LibrarySelection {
     /// Index into [`DeviceProgram`]`::kernels` or the compiled schedule.
     pub kernel_index: usize,
     /// The logical body selected by the executor. `None` retains the
-    /// generated-kernel fallback for a recipe not yet owned by library v0.
+    /// generated-kernel fallback for a recipe that no host library body
+    /// covers yet.
     pub library_entry: Option<String>,
     /// The logical signature of the selected body.
     pub logical_signature: LogicalSignature,
@@ -306,9 +358,12 @@ pub struct LibrarySelection {
     pub provenance: PlanProvenance,
 }
 
-/// M0-frozen additive executor-plan section for library calls. This section is
-/// versioned independently of WIRE v8; an unknown version fails closed before
-/// any selection field is interpreted.
+/// The additive executor-plan section for library calls (schema v1).
+///
+/// The section is carried beside the device program and versioned on its
+/// own, independently of the program wire; a consumer must admit the
+/// section version (see [`Self::validate_for_kernel_count`]) before
+/// interpreting any selection field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutorPlanExtension {
     /// Section schema version.
@@ -319,10 +374,13 @@ pub struct ExecutorPlanExtension {
 
 impl ExecutorPlanExtension {
     /// Validate the section against the program kernel count before a consumer
-    /// interprets any library selection.
+    /// interprets any library selection: the version must be the v1 schema,
+    /// there is exactly one selection per kernel in order, every bind is
+    /// well-formed, and no signature or provenance field is empty.
     ///
     /// # Errors
-    /// Returns a `String` detail when the section disagrees with the kernel count.
+    /// Returns a `String` detail when the section disagrees with the kernel
+    /// count, version, ordering, or per-selection shape.
     pub fn validate_for_kernel_count(&self, kernel_count: usize) -> Result<(), String> {
         if self.abi_version != EXECUTOR_PLAN_BIND_ABI_VERSION {
             return Err(format!(
@@ -435,6 +493,10 @@ impl VerificationPlanShape {
     /// Return the stable identity of this static plan shape.
     #[must_use]
     pub fn static_identity(&self) -> VerificationPlanIdentity {
+        // The preimage is domain-separated and ordered (schema tag, section
+        // version, rank, each dimension, vocab, layout spelling) so equal
+        // identities mean equal facts; the length prefix keeps the tag from
+        // aligning with dimension bytes.
         let mut bytes = Vec::new();
         push_verification_identity_bytes(&mut bytes, b"radix-mir:verification-plan:v1");
         push_verification_identity_u64(
@@ -617,9 +679,15 @@ impl VerificationBlockAdmission {
     pub fn validate(&self) -> Result<(), VerificationAdmissionError> {
         admit_executor_plan_verification_version(self.abi_version)?;
         self.plan.validate()?;
+        // Verification is only defined on top of committed context: a zero
+        // prefix would be indistinguishable from the original prefill, so a
+        // caller could re-run prefill under a verification identity.
         if self.prefix_before == 0 {
             return Err(VerificationAdmissionError::FreshPrefillMasquerade);
         }
+        // `k` is an explicit declaration, never a length inferred from a
+        // sequence: the count must be cross-checked against it, and every
+        // candidate must name a real token in the admitted vocabulary.
         if self.query_rows == 0 {
             return Err(VerificationAdmissionError::InvalidQueryRows);
         }
@@ -745,11 +813,14 @@ pub fn admit_executor_plan_verification_version(
     Ok(())
 }
 
+/// Append a length-prefixed byte string to an identity preimage, so two
+/// different fact sequences can never hash to the same bytes by alignment.
 fn push_verification_identity_bytes(output: &mut Vec<u8>, bytes: &[u8]) {
     output.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
     output.extend_from_slice(bytes);
 }
 
+/// Append a raw little-endian `u64` to an identity preimage.
 fn push_verification_identity_u64(output: &mut Vec<u8>, value: u64) {
     output.extend_from_slice(&value.to_le_bytes());
 }
@@ -761,9 +832,9 @@ fn push_verification_identity_u64(output: &mut Vec<u8>, value: u64) {
 /// The scalar data type of an allocation or typed source.
 ///
 /// This is an alias of the existing uniform type vocabulary so the producer
-/// and the v1 constant surface cannot disagree about byte widths. The KV
-/// campaign's integrated route uses `F32`; `F16` remains an explicit type,
-/// not an implicit narrowing.
+/// and the constant surface cannot disagree about byte widths. The
+/// integrated KV-cache route allocates `F32`; `F16` remains an explicit
+/// type, never an implicit narrowing.
 pub type AllocationDType = UniformType;
 /// Short alias used by consumers that call the field simply `dtype`.
 pub type DType = AllocationDType;
@@ -1058,6 +1129,9 @@ impl ExecutorPlanV2Facts {
     /// # Errors
     /// Returns `ExecutorPlanV2Error` when a dynamic fact contradicts the program.
     pub fn validate_for_program(&self, program: &DeviceProgram) -> Result<(), ExecutorPlanV2Error> {
+        // Order matters: allocations are indexed first because views and
+        // bindings are both checked against them, and views come before the
+        // bindings that must sit on a declared view base.
         let allocations = collect_allocation_facts(&self.allocations)?;
 
         validate_view_facts(&self.views, &allocations)?;
@@ -1151,12 +1225,20 @@ impl ExecutorPlanV2Facts {
             has_runtime_source |= launch_binding.runtime_source.is_runtime();
         }
         if !has_runtime_source {
+            // A v2 section with no tagged runtime source is an accidental
+            // static plan: it belongs in the v1 shape, where constants cannot
+            // be mistaken for invocation-state cursors.
             return Err(ExecutorPlanV2Error::MissingRuntimeSource);
         }
         Ok(())
     }
 }
 
+/// Index the allocation facts by buffer id for the view and binding checks.
+///
+/// Rejects a repeated id (one physical allocation per buffer identity), a
+/// zero capacity, and a lifetime that disagrees with the buffer identity's
+/// own lifetime — the repeated facts must stay consistent with the program's.
 fn collect_allocation_facts(
     allocations: &[AllocationFact],
 ) -> Result<
@@ -1185,6 +1267,8 @@ fn collect_allocation_facts(
     Ok(by_id)
 }
 
+/// Check every view against the allocation it names: unknown allocation or
+/// malformed/overflowing span facts fail closed before any binding is read.
 fn validate_view_facts(
     views: &[ViewFact],
     allocations: &std::collections::BTreeMap<crate::device_program::BufferId, &AllocationFact>,
@@ -1201,6 +1285,14 @@ fn validate_view_facts(
     Ok(())
 }
 
+/// Check one view's span arithmetic against its allocation.
+///
+/// Requires a matching nonzero rank for dims and strides, all-positive
+/// extents, and a nonzero maximum span; then verifies in bytes that the
+/// declared `maximum_span` covers everything the logical dims/strides can
+/// address, and that the static base plus span still fits the allocation
+/// capacity. Every multiply and add is checked — overflow makes the view
+/// invalid, it never wraps into a passing one.
 fn validate_view_span(
     view: &ViewFact,
     allocation: &AllocationFact,
@@ -1274,6 +1366,14 @@ fn validate_view_span(
     Ok(())
 }
 
+/// Whether a launch binding's byte range sits exactly on a declared view.
+///
+/// Some view of the same allocation must declare this binding's byte
+/// offset as its static base (in bytes), and the bound `view_span` must lie
+/// between what that view's logical indexing minimally addresses and the
+/// view's declared `maximum_span`: the binding may not under-expose the
+/// view's addressable elements, nor exceed its declared bound. `None`
+/// means the range floats inside the allocation without a matching view.
 fn view_base_bytes_for_binding(
     views: &[ViewFact],
     allocation: &AllocationFact,
@@ -1389,7 +1489,7 @@ pub fn executor_plan_extension_v2(
 ///
 /// A program fact snapshot of a [`DeviceResource`]: the binding indices, the
 /// versioned shape, and the slot access. Hosts bind buffers from these typed
-/// facts — never by parsing emitted MSL/LLVM/PTX (A3).
+/// facts — never by parsing emitted MSL/LLVM/PTX.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchBufferSlot {
     /// Target-neutral binding indices.
@@ -1406,17 +1506,18 @@ pub struct LaunchBufferSlot {
 
 /// Backend-neutral typed launch descriptor for one device-program kernel.
 ///
-/// The host-facing launch facts (S1-4 consumes them): the logical entry name,
-/// the recipe family, the workgroup/dispatch/workgroup-count plan, the typed
-/// buffer slots, and the shared-memory footprint. Every field is a program
-/// fact; nothing is inferred from emitted text (A3).
+/// The host-facing launch facts — what a host consumes to launch a kernel:
+/// the logical entry name, the recipe family, the workgroup / dispatch /
+/// workgroup-count plan, the typed buffer slots, and the shared-memory
+/// footprint. Every field is a program fact; nothing is inferred from
+/// emitted text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelLaunchDescriptor {
     /// Index into [`DeviceProgram`]`::kernels`.
     pub kernel_index: usize,
     /// Target-neutral logical entry name (backends map it to their syntax).
     pub entry: String,
-    /// M2 library-v0 bind descriptor. The descriptor is carried separately
+    /// Library-body bind descriptor. The descriptor is carried separately
     /// from the entry so one body can serve multiple concrete shapes.
     pub bind: BindDescriptor,
     /// Recipe family tag.
@@ -1431,10 +1532,9 @@ pub struct KernelLaunchDescriptor {
     pub slots: Vec<LaunchBufferSlot>,
     /// Shared-memory footprint in bytes (0 for elementwise kernels).
     pub shared_memory_bytes: u64,
-    /// Per-output bounds/index domains (DDCP1-U3, contract §Per-output
-    /// bounds): each Write/ReadWrite slot's own extent. Heterogeneous
-    /// outputs each carry their own derived domain — hosts dispatch per
-    /// output, never under one guessed shared extent.
+    /// Per-output bounds/index domains: each Write/ReadWrite slot's own
+    /// extent. Heterogeneous outputs each carry their own derived domain —
+    /// hosts dispatch per output, never under one guessed shared extent.
     pub output_domains: Vec<PerOutputDomain>,
 }
 
@@ -1469,7 +1569,7 @@ pub fn launch_descriptors(program: &DeviceProgram) -> Vec<KernelLaunchDescriptor
         .collect()
 }
 
-/// Derive the M2 library-v0 bind facts for one carried kernel.
+/// Derive the library-body bind facts for one carried kernel.
 ///
 /// This is the only planner-side projection needed by the additive executor
 /// extension. It preserves the existing `KernelUnit` and `DeviceProgram`
@@ -1478,6 +1578,10 @@ pub fn launch_descriptors(program: &DeviceProgram) -> Vec<KernelLaunchDescriptor
 /// strides, layout, and grid as a sidecar fact.
 #[must_use]
 pub fn bind_descriptor_for_kernel(kernel: &KernelUnit) -> BindDescriptor {
+    // The primary bind tracks the kernel's output: the first slot it writes,
+    // falling back to the first resource for a kernel that only reads (its
+    // consumed input is the interesting extent), and to 1 for a kernel with
+    // no storage resources at all.
     let output_extent = kernel
         .resources
         .iter()
@@ -1500,8 +1604,12 @@ pub fn bind_descriptor_for_kernel(kernel: &KernelUnit) -> BindDescriptor {
     BindDescriptor::row_major(dims, kernel.launch.workgroup_count, layout)
 }
 
-/// Build the additive M0 executor-plan section without changing the existing
-/// device-program or FMIR wire shape.
+/// Build the additive v1 executor-plan section without changing the existing
+/// device-program or FMIR wire shape: one selection per kernel, in program
+/// order, each carrying its library entry (when a body covers the recipe),
+/// the named view binds, the packed-quantization uniforms, and provenance.
+/// The `offsets` table mirrors the binds one-for-one so a consumer can
+/// resolve either without a second derivation.
 #[must_use]
 pub fn executor_plan_extension(program: &DeviceProgram) -> ExecutorPlanExtension {
     ExecutorPlanExtension {
@@ -1543,6 +1651,14 @@ pub fn executor_plan_extension(program: &DeviceProgram) -> ExecutorPlanExtension
     }
 }
 
+/// The logical dims and layout family a plan's primary output bind carries.
+///
+/// Recipe-specific reshaping of the output extent: row recipes split the
+/// extent by their row width when it divides evenly (flat otherwise),
+/// matmul-like recipes use their logical result dims, attention uses its
+/// per-kind dims under a strided layout, and every other plan — including
+/// the distributed sum, whose broadcast result is a flat partial-slot
+/// write like the tree floor — is the flat output extent (at least 1).
 fn bind_dimensions(plan: &CollectionKernelPlan, output_extent: u64) -> (Vec<u64>, BindLayout) {
     match plan {
         CollectionKernelPlan::RmsNormalization(plan) => {
@@ -1604,7 +1720,7 @@ fn bind_dimensions(plan: &CollectionKernelPlan, output_extent: u64) -> (Vec<u64>
         | CollectionKernelPlan::Gather(_)
         | CollectionKernelPlan::SsmConv1d(_)
         | CollectionKernelPlan::SsmScan(_)
-        // SFR-5: the declared distributed sum's broadcast result is a flat
+        // The declared distributed sum's broadcast result is a flat
         // partial-slot write — same bind shape as the tree floor.
         | CollectionKernelPlan::LaneGrid { .. }
         | CollectionKernelPlan::SingleLane
@@ -1614,6 +1730,10 @@ fn bind_dimensions(plan: &CollectionKernelPlan, output_extent: u64) -> (Vec<u64>
     }
 }
 
+/// The logical signature of a kernel: the recipe family name plus positional
+/// `inputN`/`outputN` view names derived from the resource list's access
+/// order. Names are stable because resource order is the kernel's declared
+/// order.
 fn logical_signature_for_kernel(kernel: &KernelUnit, recipe: RecipeKind) -> LogicalSignature {
     let inputs = kernel
         .resources
@@ -1646,6 +1766,13 @@ fn logical_signature_for_kernel(kernel: &KernelUnit, recipe: RecipeKind) -> Logi
     }
 }
 
+/// One named bind per resource, in resource order.
+///
+/// The resource at binding index 1 of a packed plan is the packed weight
+/// slot: it binds the packed region's byte length as a flat byte view,
+/// because its contents are opaque blocks rather than typed elements. Every
+/// other resource shares the primary bind descriptor's dims and strides and
+/// starts at offset 0.
 fn library_binds_for_kernel(kernel: &KernelUnit, bind: &BindDescriptor) -> Vec<LibraryBind> {
     let packed = packed_region_for_plan(&kernel.plan);
     kernel
@@ -1670,6 +1797,13 @@ fn library_binds_for_kernel(kernel: &KernelUnit, bind: &BindDescriptor) -> Vec<L
         .collect()
 }
 
+/// The host library body this kernel dispatches to, if any.
+///
+/// A packed (quantized) plan always dispatches a quantized entry — GEMV for
+/// a decode extent when GEMV selection is enabled, GEMM otherwise. Beyond
+/// that, only a small closed set has host library bodies: the row
+/// normalization / embedding recipes, the softmaxes, and the fused
+/// elementwise library operations. `None` keeps the generated kernel.
 pub(super) fn library_entry_for_kernel(kernel: &KernelUnit, recipe: RecipeKind) -> Option<String> {
     if let Some(packed) = packed_region_for_plan(&kernel.plan) {
         return Some(quantized_compute_entry(packed.decode_extent).to_owned());
@@ -1688,6 +1822,8 @@ pub(super) fn library_entry_for_kernel(kernel: &KernelUnit, recipe: RecipeKind) 
     Some(entry.to_owned())
 }
 
+/// The quantized entry for a packed body: GEMV only for a decode extent of
+/// one row, and only while GEMV selection is enabled; GEMM otherwise.
 fn quantized_compute_entry(decode_extent: u64) -> &'static str {
     if DECODE_GEMV_SELECTION_ENABLED && decode_extent == 1 {
         QUANTIZED_GEMV_ENTRY
@@ -1696,12 +1832,28 @@ fn quantized_compute_entry(decode_extent: u64) -> &'static str {
     }
 }
 
+/// The packed-region facts of a plan whose weights are block-quantized: the
+/// block layout, the packed byte length, and the leading extent that decides
+/// decode (GEMV) versus batched (GEMM) dispatch.
 struct PackedRegionFacts {
+    /// Block layout of the packed region.
     layout: PackedStorageLayout,
+    /// Byte length of the packed region.
     packed_bytes: u64,
+    /// Leading extent of the computation: the row count for a quantized
+    /// matmul, the sequence length for a packed attention projection.
     decode_extent: u64,
 }
 
+/// The packed region of a plan, when its weights are block-quantized.
+///
+/// A quantized matmul packs its `K × N` weight matrix. A batched-attention
+/// projection packs its `hidden × N` weight when the plan declares a packed
+/// layout; the attention kinds that are not weight projections (scores,
+/// softmax, context) have no packed region, and neither does any other
+/// plan. A `None` from `packed_bytes_for_elements` (an extent the layout
+/// cannot express) likewise yields no region, so no consumer sees a
+/// half-described packed body.
 fn packed_region_for_plan(plan: &CollectionKernelPlan) -> Option<PackedRegionFacts> {
     match plan {
         CollectionKernelPlan::QuantizedMatMul(plan) => Some(PackedRegionFacts {
@@ -1730,6 +1882,9 @@ fn packed_region_for_plan(plan: &CollectionKernelPlan) -> Option<PackedRegionFac
     }
 }
 
+/// The uniform set a packed body needs: the layout's GGML type id and block
+/// facts, the packed byte length (clamped rather than wrapped if it exceeds
+/// a `u32`), and the decode-GEMV selector. Empty for an unpacked plan.
 fn packed_decode_uniforms_for_kernel(kernel: &KernelUnit) -> Vec<UniformBinding> {
     let Some(packed) = packed_region_for_plan(&kernel.plan) else {
         return Vec::new();
@@ -1764,6 +1919,9 @@ fn packed_decode_uniforms_for_kernel(kernel: &KernelUnit) -> Vec<UniformBinding>
     ]
 }
 
+/// The backend capability a packed dispatch requires: the `metal` backend
+/// must admit the quantized entry the plan selects. Empty for an unpacked
+/// plan.
 fn packed_backend_requirements_for_kernel(kernel: &KernelUnit) -> Vec<BackendRequirement> {
     let Some(packed) = packed_region_for_plan(&kernel.plan) else {
         return Vec::new();
@@ -1774,6 +1932,8 @@ fn packed_backend_requirements_for_kernel(kernel: &KernelUnit) -> Vec<BackendReq
     }]
 }
 
+/// Project one resource into its host-facing launch slot (identity and
+/// shape facts only; the access lives in the slot's role).
 fn launch_buffer_slot(resource: &DeviceResource) -> LaunchBufferSlot {
     LaunchBufferSlot {
         binding: resource.binding,
@@ -1784,10 +1944,9 @@ fn launch_buffer_slot(resource: &DeviceResource) -> LaunchBufferSlot {
     }
 }
 
-/// The per-output bounds/index domain of one kernel output slot
-/// (DDCP1-U3, contract §Per-output bounds rule 1): every output has its
-/// OWN extent — never inferred from the shared dispatch and never taken
-/// from another output's shape.
+/// The per-output bounds/index domain of one kernel output slot: every
+/// output has its OWN extent — never inferred from the shared dispatch and
+/// never taken from another output's shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PerOutputDomain {
     /// The output slot's target-neutral binding indices.
@@ -1796,11 +1955,11 @@ pub struct PerOutputDomain {
     pub element_count: u64,
 }
 
-/// Derive each kernel output's own bounds/index domain (DDCP1-U3).
+/// Derive each kernel output's own bounds/index domain.
 ///
 /// Output slots are the kernel's `Write` and `ReadWrite` resources — each one
 /// gets its own extent from its bound version's element count. The derivation
-/// is a pure function over carried program facts (A3: never text).
+/// is a pure function over carried program facts, never over emitted text.
 #[must_use]
 pub fn per_output_domains(kernel: &KernelUnit) -> Vec<PerOutputDomain> {
     kernel
@@ -1824,8 +1983,7 @@ pub fn per_output_domains(kernel: &KernelUnit) -> Vec<PerOutputDomain> {
         .collect()
 }
 
-/// Validate per-output bounds/index domains fail-closed (DDCP1-U3, contract
-/// §Per-output bounds rules 1–3).
+/// Validate per-output bounds/index domains fail-closed.
 ///
 /// Every kernel output must be covered by the kernel's dispatched lanes —
 /// no shared dispatch extent may under-fill a heterogeneous or single
@@ -1862,14 +2020,14 @@ pub fn validate_per_output_domains(program: &DeviceProgram) -> Result<(), Device
 
 /// The output coverage of the shared dispatch: workgroup count ×
 /// workgroup size across all three axes — one lane per element for the
-/// per-element launches. The PGC-R5 row-reduction family is the one
-/// collective 1D exception: one `ROW_REDUCTION_WORKGROUP_X`-lane workgroup
-/// owns one FULL row (the `RowReduction` contract's law), so the write
-/// coverage is workgroups × row width, not lanes — the per-thread
-/// under-coverage oracle does not apply (a workgroup writes a whole row,
-/// not one element; the tiled-matmul over-cover class is the precedent).
-/// Keyed on the contract-minted launch shape for the three row-reduction
-/// plans; an under-rowed launch still under-fills and fails closed.
+/// per-element launches. The row-reduction family is the one collective 1D
+/// exception: one `ROW_REDUCTION_WORKGROUP_X`-lane workgroup owns one FULL
+/// row (the row-reduction contract's law), so the write coverage is
+/// workgroups × row width, not lanes — the per-thread under-coverage
+/// oracle does not apply (a workgroup writes a whole row, not one element;
+/// the tiled-matmul over-cover class is the precedent). Keyed on the
+/// contract-minted launch shape for the three row-reduction plans; an
+/// under-rowed launch still under-fills and fails closed.
 fn dispatched_lanes(kernel: &KernelUnit) -> u64 {
     let launch = &kernel.launch;
     let lanes = launch.workgroup_count.x
@@ -1920,14 +2078,14 @@ pub(super) fn plan_shared_memory_bytes(plan: &CollectionKernelPlan) -> u64 {
     match plan {
         CollectionKernelPlan::Elementwise
         | CollectionKernelPlan::Transpose(_)
-        // S6-P1: the transformer recipes declare no shared-memory layout —
+        // The transformer row recipes declare no shared-memory layout —
         // each row is one thread's serial pass (max → exp → row sum →
         // divide), so the launch descriptor reports a zero workgroup-memory
         // footprint.
         | CollectionKernelPlan::AxisReduction(_)
         | CollectionKernelPlan::RowSoftmax(_)
         | CollectionKernelPlan::LayerNormalization(_)
-        // GI3-1: the inference recipes are likewise row-wise serial passes
+        // The inference recipes are likewise row-wise serial passes
         // with no shared-memory layout.
         | CollectionKernelPlan::Gather(_)
         | CollectionKernelPlan::RmsNormalization(_)
@@ -1947,11 +2105,13 @@ pub(super) fn plan_shared_memory_bytes(plan: &CollectionKernelPlan) -> u64 {
             ..
         } => u64::from(*workgroup) * u64::from(partial_layout.element_bytes()),
         CollectionKernelPlan::Scan { workgroup, partial_layout, .. } =>
+            // Two partial arrays of `workgroup` slots: the scan's first
+            // stage produces both chunk-local prefixes and summaries.
             2 * u64::from(*workgroup) * u64::from(partial_layout.element_bytes()),
         CollectionKernelPlan::TreeReduction(plan) => {
             shared_memory_layout_bytes(&plan.shared_memory)
         }
-        // SFR-5: the declared distributed sum carries the same tree floor
+        // The declared distributed sum carries the same tree-floor
         // shared-memory layout — one slot per workgroup lane.
         CollectionKernelPlan::DistributedSum(plan) => {
             shared_memory_layout_bytes(&plan.shared_memory)
@@ -1963,6 +2123,8 @@ pub(super) fn plan_shared_memory_bytes(plan: &CollectionKernelPlan) -> u64 {
     }
 }
 
+/// Byte size of one shared-memory layout: slot count × element byte width,
+/// saturating rather than overflowing so a footprint can never wrap small.
 fn shared_memory_layout_bytes(layout: &SharedMemoryLayout) -> u64 {
     u64::from(layout.slot_count)
         .saturating_mul(u64::try_from(layout.element_byte_width).unwrap_or(u64::MAX))
