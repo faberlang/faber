@@ -6,7 +6,7 @@ use crate::value::MatrixValue;
 use crate::{MapKey, Runner, RunnerError, Value};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
-use radix_lexer::{Interner, Span};
+use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::{
     MirConstant, MirConversion, MirConversionFlavor, MirNamedOperand, MirOperand, MirProgram,
     MirStructFieldDefaults, MirType, MirValidationContext,
@@ -653,6 +653,133 @@ fn matrix_to_tensor_of_mismatched_literal_shape_fails_without_recovery() {
     assert!(
         result.is_err(),
         "a 2x2 matrix must not become a five-cell rank-1 tensor: {result:?}"
+    );
+}
+
+/// The runner metadata for a one-field genus whose declared field type is
+/// `field_ty`, so a JSON document `{"ratio": …}` decodes into that field.
+/// Callers intern `ratio` and intern the genus before the context borrows
+/// the type table.
+fn single_field_genus<'a>(
+    types: &'a TypeTable,
+    ratio: Symbol,
+    def: DefId,
+    field_ty: TypeId,
+) -> MirValidationContext<'a> {
+    let mut context = MirValidationContext::new(types);
+    context.struct_fields.insert(
+        def,
+        [(ratio, MirType::semantic(field_ty))].into_iter().collect(),
+    );
+    context
+}
+
+/// 16777217 is not a binary32 value: the static `↦ f32` slot rounds it to
+/// 2^24, and a dynamic decode must land on the same cell.
+fn f32_slot_value() -> f64 {
+    f64::from(16777217.0_f64 as f32)
+}
+
+#[test]
+fn json_genus_f32_field_rounds_exactly_as_the_static_path() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let ratio = interner.intern("ratio");
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f64_ty = types.primitive(Primitive::Fractus);
+    let json = types.primitive(Primitive::Json);
+    let genus = types.intern(Type::Struct(DefId(71)));
+    let context = single_field_genus(&types, ratio, DefId(71), f32_ty);
+
+    for (label, payload) in [
+        ("float payload", Value::Float(16777217.0)),
+        ("integer payload", Value::Int(16777217)),
+    ] {
+        let converted = convert_genus(
+            &types,
+            &context,
+            &interner,
+            json,
+            genus,
+            json_object(&[("ratio", payload)]),
+        )
+        .unwrap_or_else(|error| panic!("{label}: json to genus conversion failed: {error:?}"));
+        let Value::Struct(_, fields) = converted else {
+            panic!("{label}: expected a genus value");
+        };
+        let Some(Value::Float(stored)) = fields.borrow().get(&ratio).cloned() else {
+            panic!("{label}: expected the f32 field");
+        };
+        assert_eq!(stored, f32_slot_value(), "{label}: the f32 slot must round");
+
+        // Widening read-back: the rounded binary32 cell widens to f64
+        // unchanged, so the decode — not the read — did the rounding.
+        let widened = convert_register(&types, &context, f32_ty, f64_ty, Value::Float(stored))
+            .expect("f32 widens into f64");
+        assert_eq!(widened, Value::Float(f32_slot_value()));
+    }
+}
+
+#[test]
+fn valor_to_sized_fractus_rounds_exactly_as_the_static_path() {
+    let mut types = TypeTable::new();
+    let valor = types.primitive(Primitive::Valor);
+    let f64_ty = types.primitive(Primitive::Fractus);
+    let f16_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
+    let bf16_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::BF16);
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let context = MirValidationContext::new(&types);
+
+    // The dynamic row and the static `↦ fractus<W>` row must land on the
+    // same cell for every payload and every float width.
+    for width in [f16_ty, bf16_ty, f32_ty] {
+        for (label, payload) in [
+            ("integer payload", Value::Int(16777217)),
+            ("float payload", Value::Float(16777217.0)),
+            ("exact payload", Value::Float(1.25)),
+        ] {
+            let static_row = convert_register(&types, &context, f64_ty, width, payload.clone())
+                .unwrap_or_else(|error| panic!("{label}: static ↦ fractus failed: {error:?}"));
+            let dynamic_row = convert_register(&types, &context, valor, width, payload)
+                .unwrap_or_else(|error| panic!("{label}: valor ↦ fractus failed: {error:?}"));
+            assert_eq!(dynamic_row, static_row, "{label}");
+        }
+    }
+
+    // Grounding: 16777217 rounds to 2^24 at the f32 slot, never to itself.
+    let converted = convert_register(&types, &context, valor, f32_ty, Value::Int(16777217))
+        .expect("valor to f32");
+    assert_eq!(converted, Value::Float(f32_slot_value()));
+    assert_ne!(converted, Value::Float(16777217.0));
+}
+
+#[test]
+fn json_genus_alias_field_decodes_as_its_target() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let ratio = interner.intern("ratio");
+    let fractus = types.primitive(Primitive::Fractus);
+    let alias = types.intern(Type::Alias(DefId(9_100), fractus));
+    let json = types.primitive(Primitive::Json);
+    let genus = types.intern(Type::Struct(DefId(72)));
+    let context = single_field_genus(&types, ratio, DefId(72), alias);
+
+    let converted = convert_genus(
+        &types,
+        &context,
+        &interner,
+        json,
+        genus,
+        json_object(&[("ratio", Value::Float(1.5))]),
+    )
+    .expect("an alias field decodes as its target type");
+    let Value::Struct(_, fields) = converted else {
+        panic!("expected a genus value");
+    };
+    assert!(
+        matches!(fields.borrow().get(&ratio), Some(Value::Float(1.5))),
+        "alias field: {:?}",
+        fields.borrow().get(&ratio)
     );
 }
 

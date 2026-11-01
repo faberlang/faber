@@ -756,9 +756,6 @@ struct FunctionLower<'f, 'a> {
 }
 
 fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowered<()> {
-    if crate::capability::has_i64_edge_loop(function) {
-        return Err(Decline::new("inclusive loop with i64-max operand"));
-    }
     let signature = state.signature_for(function)?;
     let func_id = *state
         .functions

@@ -820,6 +820,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
         missing_policy: MissingFieldPolicy,
     ) -> Result<Value, RunnerError> {
+        // An alias target decodes as the type it names, the same resolution
+        // the static `↦` path applies before it reads its target row.
+        let target = self.resolve_conversion_target(target);
         match self.types.get(target) {
             Type::Primitive(Primitive::Nihil) => match value {
                 Value::Nil => Ok(Value::Nil),
@@ -866,15 +869,19 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     "valor to numerus conversion failed",
                 )),
             },
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
-                match value {
-                    Value::Float(value) => Ok(Value::Float(value)),
-                    Value::Int(value) => Ok(Value::Float(value as f64)),
-                    _ => Err(RunnerError::conversion(
-                        span,
-                        "valor to fractus conversion failed",
-                    )),
-                }
+            // The unsized fractus rides the f64 carrier; a sized fractus
+            // rounds at the slot exactly as the static `↦ fractus<W>` rows
+            // do, so a decoded f32 field holds a binary32 value.
+            Type::Primitive(Primitive::Fractus) => match value {
+                Value::Float(value) => Ok(Value::Float(value)),
+                Value::Int(value) => Ok(Value::Float(value as f64)),
+                _ => Err(RunnerError::conversion(
+                    span,
+                    "valor to fractus conversion failed",
+                )),
+            },
+            Type::SizedNumeric(Primitive::Fractus, width) => {
+                super::scalar::extract_fractus_at_width(value, *width, span)
             }
             Type::Primitive(Primitive::Textus) => match value {
                 Value::Str(value) => Ok(Value::Str(value)),
