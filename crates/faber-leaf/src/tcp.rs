@@ -1,11 +1,20 @@
-//! Blocking TCP/TLS leaf. Serves Latin `caelum:*` routes.
+//! Blocking TCP listeners and plain/rustls streams for `caelum:*`.
 //!
-//! Handles live in this crate. Norma `Socket` / `Listener` carry only the id.
-//! rustls is the TLS stack (A2 / Q4). No async runtime.
+//! Positional `Arg` values open resources or address this module's process-global integer handle
+//! table. Norma socket/listener values carry only ids; the table owns the OS resources and TLS
+//! state. Replies contain ids, bytes, endpoint records, or unit; host failures become `LeafError`.
+//! TLS setup constructs state here, but successful open/accept does not prove handshake completion.
 //!
-//! WHY: no blocking socket call runs while the handle table lock is held;
-//! listeners are cloned out of the table and streams are taken out and put
-//! back around each call.
+//! Accept clones a listener before blocking; reads and writes remove a stream and restore it after
+//! success or error. This keeps unrelated I/O off the table lock, but concurrent use of that id
+//! sees it as closed. Close/reset do not cancel in-flight I/O or prevent reinsertion, so callers
+//! must quiesce users at execution boundaries. TLS close still flushes while holding the lock.
+//!
+//! Connected streams have 60-second read/write timeouts, not an end-to-end deadline. DNS/connect
+//! and listener accept have no explicit deadline. TLS clients use bundled Web PKI roots without
+//! client authentication; TLS listeners read PEM certificate/key files and request no client cert.
+//! `lib.rs` owns registration and execution resets; HTTP and WebSocket framing live in their own
+//! modules rather than sharing this table. TLS setup can install a process-wide crypto provider.
 
 #[cfg(test)]
 #[path = "tcp_test.rs"]
@@ -22,20 +31,31 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Allocate ids independently of table resets; relaxed ordering suffices under the table mutex.
 static NEXT_ID: AtomicI64 = AtomicI64::new(1);
+/// Lazy table of owned resources; absence also represents a temporarily borrowed stream.
 static HANDLES: Mutex<Option<HashMap<i64, Handle>>> = Mutex::new(None);
 
+/// Distinguish listeners from connected streams before any route performs stream I/O.
 enum Handle {
+    /// Blocking plaintext listener; accepted streams receive independent ids.
     Listener(TcpListener),
+    /// Listener whose accepted TCP streams acquire server-side TLS state.
     TlsListener {
+        /// Listening socket, cloned out before accept.
         listener: TcpListener,
+        /// Parsed certificate/key configuration shared by all accepted connections.
         config: Arc<ServerConfig>,
     },
+    /// Connected plaintext stream.
     Stream(TcpStream),
+    /// Outgoing TLS connection; the handshake may still be pending on first I/O.
     TlsClient(rustls::StreamOwned<ClientConnection, TcpStream>),
+    /// Accepted TLS connection with the same deferred-handshake behavior.
     TlsServer(rustls::StreamOwned<ServerConnection, TcpStream>),
 }
 
+/// Lazily initialize the table and recover poisoned ownership state for subsequent callers.
 fn with_handles<T>(f: impl FnOnce(&mut HashMap<i64, Handle>) -> T) -> T {
     let mut guard = match HANDLES.lock() {
         Ok(guard) => guard,
@@ -44,6 +64,7 @@ fn with_handles<T>(f: impl FnOnce(&mut HashMap<i64, Handle>) -> T) -> T {
     f(guard.get_or_insert_with(HashMap::new))
 }
 
+/// Publish an owned resource under a new id; ids have meaning only in this module.
 fn insert_handle(handle: Handle) -> i64 {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     with_handles(|map| {
@@ -52,7 +73,11 @@ fn insert_handle(handle: Handle) -> i64 {
     id
 }
 
-/// Drop every socket so a later program does not inherit listeners.
+/// Drop every resource currently in the table, leaving the id counter unchanged.
+///
+/// This closes stored listeners and streams without reporting teardown failures. It does not
+/// cancel an accept using a cloned listener or I/O using a temporarily removed stream; those
+/// operations may publish handles afterward. Call only at a boundary where users are quiescent.
 pub fn reset_handles() {
     with_handles(HashMap::clear);
 }
@@ -81,7 +106,36 @@ pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
 }
 
-/// Answer a `caelum:*` route. `None` means the route is not this leaf.
+/// Dispatch a TCP/TLS operation, or return `None` for an unknown route without effects.
+///
+/// `ausculta(port, cert?, key?)` binds all IPv4 interfaces and returns a listener id; port zero
+/// requests an ephemeral port. Both optional text paths enable TLS, neither selects plaintext,
+/// and only one is invalid. Non-text optional slots count as absent. `necte(host, port, secure?)`
+/// opens a stream, requiring port 1 through 65535; boolean true or a nonzero integer enables TLS.
+/// Other secure-slot values select plaintext. `accipe(listener_id)` returns a new stream id.
+///
+/// `hauri(id, limit?)` returns a single possibly short byte read, with empty bytes for EOF.
+/// Missing, non-integer, or nonpositive limits select 65536 bytes; positive limits have no policy
+/// ceiling. `funde(id, bytes)` writes all bytes and flushes before returning unit. `claude(id)`
+/// removes a resource and succeeds even when absent. `portus(listener_id)` returns its bound port;
+/// `remotus(id)` and `locus(id)` return `{host, port}` maps for connected streams, with numeric IP
+/// text and the remote or local port. Indexed arguments ignore unused trailing slots.
+///
+/// Async-spelled aliases use the same blocking handlers and canonical route names in errors.
+/// Stream reads/writes temporarily make the id absent: serialize operations on a single stream,
+/// including close/reset, rather than using absence as a cancellation mechanism.
+///
+/// # Errors
+///
+/// Known routes return `Some(Err(_))` for missing/wrong required arguments, invalid ports,
+/// resource-kind mismatches, unknown ids except on close, malformed PEM/TLS setup, or OS I/O
+/// failures. TLS authentication errors can surface on first read/write. A failed write can have
+/// emitted a prefix; read/write errors restore the handle. Close suppresses shutdown/flush errors.
+///
+/// # Panics
+///
+/// Positive read limits are used for allocation without an upper bound. A limit beyond vector
+/// capacity can panic; allocation failure can terminate the process.
 #[must_use]
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
@@ -99,6 +153,7 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     Some(result)
 }
 
+/// Require an integer at this position without enforcing total arity or range.
 fn expect_int(
     route: &'static str,
     args: &[Arg],
@@ -118,6 +173,7 @@ fn expect_int(
     }
 }
 
+/// Borrow a required text argument; range and content checks belong to its handler.
 fn expect_str<'a>(
     route: &'static str,
     args: &'a [Arg],
@@ -137,6 +193,7 @@ fn expect_str<'a>(
     }
 }
 
+/// Treat missing and non-text optional slots alike as absent; no type error is produced.
 fn optional_str(args: &[Arg], index: usize) -> Option<&str> {
     match args.get(index) {
         Some(Arg::Str(value)) => Some(value.as_str()),
@@ -144,6 +201,7 @@ fn optional_str(args: &[Arg], index: usize) -> Option<&str> {
     }
 }
 
+/// Accept booleans or integer truthiness; every other optional value defaults to false.
 fn optional_bool(args: &[Arg], index: usize) -> bool {
     match args.get(index) {
         Some(Arg::Bool(value)) => *value,
@@ -152,6 +210,8 @@ fn optional_bool(args: &[Arg], index: usize) -> bool {
     }
 }
 
+/// Bind first, then build optional TLS configuration; later errors drop the unregistered socket.
+/// Port zero is accepted here so callers can query an OS-selected port through `portus`.
 fn listen(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:ausculta";
     let port = expect_int(ROUTE, args, 0, "port")?;
@@ -181,6 +241,8 @@ fn listen(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Int(insert_handle(handle)))
 }
 
+/// Connect TCP and configure I/O timeouts before publishing plain or pending TLS state.
+/// TLS configuration uses the supplied host as the server name; no eager handshake is performed.
 fn connect(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:necte";
     let host = expect_str(ROUTE, args, 0, "host")?;
@@ -206,6 +268,8 @@ fn connect(args: &[Arg]) -> Result<Reply, LeafError> {
     ))))
 }
 
+/// Clone listener ownership before waiting so another resource can progress concurrently.
+/// Closing the table's listener cannot interrupt this cloned socket's blocking accept.
 fn accept(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:accipe";
     let id = expect_int(ROUTE, args, 0, "id")?;
@@ -246,14 +310,21 @@ fn accept(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Int(insert_handle(child)))
 }
 
+/// Listener state detached from the table lock for a single blocking accept.
 enum PendingAccept {
+    /// A cloned plaintext listener.
     Plain(TcpListener),
+    /// A cloned listener plus configuration for the accepted stream.
     Tls {
+        /// Clone whose lifetime can exceed the original table entry.
         listener: TcpListener,
+        /// Shared server credentials; cloning does not reread PEM files.
         config: Arc<ServerConfig>,
     },
 }
 
+/// Perform one read rather than filling the requested capacity; preserve the handle on I/O error.
+/// The optional limit has no upper bound and falls back to 65536 for all nonpositive/wrong shapes.
 fn read_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:hauri";
     let id = expect_int(ROUTE, args, 0, "id")?;
@@ -285,7 +356,8 @@ fn read_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
 }
 
 /// Remove a stream for the duration of one blocking call. A listener goes back
-/// into the table and is reported as such.
+/// into the table and is reported as such. The caller must restore a successful result with
+/// `put_handle`; while absent, other routes cannot distinguish in-flight I/O from a closed id.
 fn take_stream(id: i64, route: &'static str) -> Result<Handle, LeafError> {
     with_handles(|map| match map.remove(&id) {
         Some(handle @ (Handle::Stream(_) | Handle::TlsClient(_) | Handle::TlsServer(_))) => {
@@ -299,13 +371,17 @@ fn take_stream(id: i64, route: &'static str) -> Result<Handle, LeafError> {
     })
 }
 
-/// Return a stream to the table after a blocking call, whatever its outcome.
+/// Return a stream after ordinary success or error, not after panic unwinding.
+/// Reinsertion is unconditional: a concurrent close/reset while the stream was absent is not
+/// remembered. Callers must therefore serialize resource teardown against stream operations.
 fn put_handle(id: i64, handle: Handle) {
     with_handles(|map| {
         map.insert(id, handle);
     });
 }
 
+/// Require binary data, write it completely, then flush; errors may follow partial transmission.
+/// Restoring the stream preserves TLS state as well as the underlying socket on failure.
 fn write_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:funde";
     let id = expect_int(ROUTE, args, 0, "id")?;
@@ -332,6 +408,9 @@ fn write_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
         .map_err(|err| LeafError::from_io(ROUTE, "", &err))
 }
 
+/// Idempotently remove a resource and perform best-effort teardown.
+/// Plain streams receive shutdown-both; TLS streams only flush before drop, not an explicit
+/// TLS close-notify. Those TLS flushes occur under the table lock and can block other lookups.
 fn close(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:claude";
     let id = expect_int(ROUTE, args, 0, "id")?;
@@ -356,6 +435,7 @@ fn close(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Unit)
 }
 
+/// Query only a listener's local port, including an ephemeral port selected at bind.
 fn port(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:portus";
     let id = expect_int(ROUTE, args, 0, "id")?;
@@ -369,14 +449,17 @@ fn port(args: &[Arg]) -> Result<Reply, LeafError> {
     })
 }
 
+/// Return the connected peer endpoint, not a listener's bind address.
 fn remote(args: &[Arg]) -> Result<Reply, LeafError> {
     endpoint_of(args, "caelum:remotus", true)
 }
 
+/// Return the connected stream's local endpoint, including its ephemeral source port.
 fn local(args: &[Arg]) -> Result<Reply, LeafError> {
     endpoint_of(args, "caelum:locus", false)
 }
 
+/// Inspect the underlying TCP socket for both plain and TLS streams; listeners are invalid.
 fn endpoint_of(args: &[Arg], route: &'static str, remote: bool) -> Result<Reply, LeafError> {
     let id = expect_int(route, args, 0, "id")?;
     with_handles(|map| {
@@ -395,6 +478,7 @@ fn endpoint_of(args: &[Arg], route: &'static str, remote: bool) -> Result<Reply,
     })
 }
 
+/// Select peer versus local socket address without name resolution.
 fn pick_addr(stream: &TcpStream, remote: bool) -> std::io::Result<std::net::SocketAddr> {
     if remote {
         stream.peer_addr()
@@ -403,8 +487,8 @@ fn pick_addr(stream: &TcpStream, remote: bool) -> std::io::Result<std::net::Sock
     }
 }
 
-// WHY: a stalled peer must fail the call after the timeout instead of
-// blocking the leaf caller forever.
+/// Bound individual stream read/write waits to 60 seconds, without changing connect/accept.
+/// These socket timeouts are not a deadline for a whole multi-call write or TLS handshake.
 fn configure_stream(stream: &TcpStream, addr: &str, route: &'static str) -> Result<(), LeafError> {
     stream
         .set_read_timeout(Some(Duration::from_secs(60)))
@@ -414,12 +498,14 @@ fn configure_stream(stream: &TcpStream, addr: &str, route: &'static str) -> Resu
         .map_err(|err| LeafError::from_io(route, addr, &err))
 }
 
+/// Attempt process-wide crypto-provider installation, retaining an already installed provider.
 fn install_ring() {
     // WHY: installing the process-wide crypto provider is idempotent; an error
     // only means another caller installed one first.
     drop(rustls::crypto::ring::default_provider().install_default());
 }
 
+/// Use bundled Web PKI trust roots and no client certificate; OS roots are not loaded here.
 fn client_config() -> Arc<ClientConfig> {
     install_ring();
     let mut roots = RootCertStore::empty();
@@ -431,6 +517,9 @@ fn client_config() -> Arc<ClientConfig> {
     )
 }
 
+/// Read PEM credentials and construct a server config without client authentication.
+/// File errors preserve the relevant path; PEM errors are invalid arguments, while rustls config
+/// rejection is unavailable. The config owns parsed bytes and does not keep either file open.
 fn server_config(cert_path: &str, key_path: &str) -> Result<Arc<ServerConfig>, LeafError> {
     const ROUTE: &str = "caelum:ausculta";
     install_ring();
