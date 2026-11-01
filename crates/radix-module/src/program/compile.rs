@@ -806,7 +806,7 @@ fn cached_import_target(
             return ImportTargetLookup::Unresolved;
         };
         let candidate = parent.join(import_path);
-        let probe_key = (pack_key.cloned(), candidate.with_extension("fab"));
+        let probe_key = (pack_key.cloned(), lexical_normalized_path(&candidate.with_extension("fab")));
         if let Some(lookup) = serve(
             session
                 .memos
@@ -828,7 +828,7 @@ fn cached_import_target(
             };
         }
     };
-    let raw_key = (pack_key.cloned(), target_path.clone());
+    let raw_key = (pack_key.cloned(), lexical_normalized_path(&target_path));
     if let Some(lookup) = serve(session.memos.import_targets.borrow().get(&raw_key).cloned()) {
         return lookup;
     }
@@ -844,8 +844,7 @@ fn cached_import_target(
         return ImportTargetLookup::Unresolved;
     };
     let target_pack = import_target_locale_pack(session, &target_path, &target_source, code_pack);
-    let Some((target_program, target_interner)) =
-        parse_program_for_namespace_exports(&target_path.display().to_string(), &target_source, target_pack.as_ref())
+    let Some(parsed_target) = namespace_parse_for_file(session, &target_path, &target_source, target_pack.as_ref())
     else {
         // Fail-closed parse-failure propagation: the library has content but
         // no parseable program. Memoize the failure under both path keys so a
@@ -860,16 +859,18 @@ fn cached_import_target(
         }
         return ImportTargetLookup::Unparsable(target_path);
     };
-    let exports = program_export_surface(&target_program, &target_interner);
-    let declarations = program_declaration_surface(&target_program, &target_interner);
+    let target_program = &parsed_target.program;
+    let target_interner = &parsed_target.interner;
+    let exports = program_export_surface(target_program, target_interner);
+    let declarations = program_declaration_surface(target_program, target_interner);
     let module_identity = import_target_identity(import_path, None);
     let interface = file_interface_for_program_with_access_markers(
-        &target_program,
-        &target_interner,
+        target_program,
+        target_interner,
         module_identity.as_ref(),
         session.config.preserve_imported_param_access_markers,
     );
-    let region_name = super::default_import::program_region_name(&target_program, &target_interner);
+    let region_name = super::default_import::program_region_name(target_program, target_interner);
     let cached = CachedImportTarget {
         exports,
         declarations,
@@ -1069,6 +1070,39 @@ fn apply_tensor_edge_policy_requirements(interface: &mut FileInterface, provider
 /// this same entry instead of forking the provider analysis config.
 #[must_use]
 pub fn provider_unit_for_target(
+    session: &crate::driver::Session,
+    target_path: &Path,
+    target_source: &str,
+) -> crate::driver::CarriedProviderUnit {
+    // One analysis per target file per driver run: the package-analysis
+    // carriage and the program-layer contract walk both land here, and one
+    // file reached as `src/x` and `src/./x` must share a single entry.
+    // Canonicalize collapses spelling and symlink variance; the lexical
+    // fallback still merges `.` spellings for a target that vanished between
+    // resolution and analysis.
+    let key = std::fs::canonicalize(target_path).unwrap_or_else(|_| lexical_normalized_path(target_path));
+    if let Some(carried) = session.memos.provider_units.borrow().get(&key) {
+        return carried.clone();
+    }
+    let carried = provider_unit_for_target_inner(session, target_path, target_source);
+    session
+        .memos
+        .provider_units
+        .borrow_mut()
+        .insert(key, carried.clone());
+    carried
+}
+
+/// Lexically normalized path for memo keys: drops `.` components and duplicate
+/// separators so one file has one key under every spelling. Keeps `..` and
+/// the leading root; only a real canonicalization can resolve those.
+fn lexical_normalized_path(path: &Path) -> PathBuf {
+    path.components()
+        .filter(|component| !matches!(component, std::path::Component::CurDir))
+        .collect()
+}
+
+fn provider_unit_for_target_inner(
     session: &crate::driver::Session,
     target_path: &Path,
     target_source: &str,
@@ -1401,12 +1435,11 @@ fn collect_transitive_same_package_interfaces(
         return;
     };
     let pack = import_target_locale_pack(session, from_file, &source, None);
-    let pack_ref = pack.as_ref();
-    let Some((program, interner)) =
-        parse_program_for_namespace_exports(&from_file.display().to_string(), &source, pack_ref)
-    else {
+    let Some(parsed) = namespace_parse_for_file(session, from_file, &source, pack.as_ref()) else {
         return;
     };
+    let (program, interner) = (&parsed.program, &parsed.interner);
+    let pack_ref = pack.as_ref();
     for stmt in &program.statements {
         let StmtKind::Import(decl) = &stmt.kind else {
             continue;
@@ -1435,7 +1468,7 @@ fn collect_transitive_same_package_interfaces(
         if !path_allowed {
             continue;
         }
-        let Some(binding) = import_binding(&interner, &decl.kind) else {
+        let Some(binding) = import_binding(interner, &decl.kind) else {
             continue;
         };
         // An unparsable transitive target contributes no interface here; the
@@ -2914,6 +2947,38 @@ fn nominal_snapshot_qualified(
         identity: qualifier_identity,
         kind_guessed: !nominal_kinds.contains_key(name),
     })
+}
+
+/// Shared, read-only namespace-scan parse (see [`namespace_parse_for_file`]).
+pub(crate) struct NamespaceParseCell {
+    pub(crate) program: Program,
+    pub(crate) interner: crate::lexer::Interner,
+}
+
+/// Parse-once cell for namespace-export scans: import-target discovery and
+/// the transitive interface walk parse the same files, so both share one
+/// parse per file per driver run. Keyed by the file's effective reader pack
+/// (its own declaration, else the consumer fallback) and normalized path —
+/// the pack rides the key because an undeclared target inherits the
+/// consumer's pack.
+pub(crate) fn namespace_parse_for_file(
+    session: &crate::driver::Session,
+    path: &Path,
+    source: &str,
+    code_pack: ReaderPackRef<'_>,
+) -> Option<std::rc::Rc<NamespaceParseCell>> {
+    let key = (code_pack.map(|pack| pack.metadata.id.clone()), lexical_normalized_path(path));
+    if let Some(hit) = session.memos.namespace_parses.borrow().get(&key) {
+        return hit.clone();
+    }
+    let parsed = parse_program_for_namespace_exports(&path.display().to_string(), source, code_pack)
+        .map(|(program, interner)| std::rc::Rc::new(NamespaceParseCell { program, interner }));
+    session
+        .memos
+        .namespace_parses
+        .borrow_mut()
+        .insert(key, parsed.clone());
+    parsed
 }
 
 fn parse_program_for_namespace_exports(
