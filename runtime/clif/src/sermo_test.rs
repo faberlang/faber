@@ -401,6 +401,21 @@ fn sleep_with_a_zero_duration_replies_unit() {
 }
 
 #[test]
+fn database_routes_are_served_by_the_shared_leaf_registry() {
+    let (_temp, path) = temp_path("database");
+    let path = path.to_string_lossy().into_owned();
+    assert!(faber_leaf::is_route("db:open"));
+    assert!(faber_leaf::is_route("db:close"));
+
+    let mut open = Conversation::open("db:open").with_opener(&[Opener::Str(path)]);
+    let handle = open.int().expect("the shared Db leaf opens a session");
+    assert!(handle > 0, "database handle {handle}");
+
+    let mut close = Conversation::open("db:close").with_opener(&[Opener::Int(handle)]);
+    close.unit().expect("the shared Db leaf closes the session");
+}
+
+#[test]
 fn missing_file_fault_carries_kind_and_path() {
     const PATH: &str = "/nonexistent/faber-clif-sermo/fault-kind";
 

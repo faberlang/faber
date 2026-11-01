@@ -20,10 +20,10 @@ use std::sync::Mutex;
 
 use faber_leaf::{self as leaf, Arg, LeafError, LeafErrorKind, Reply};
 
-/// The terminal builtin exit route. It is not a leaf (`Leaf::from_route`
-/// returns `None`), so the leaf registry never owns it; the conversation
-/// serves it in-process exactly as the Rust runtime's builtin dispatch and
-/// the MIR runner's `Host::exit` do: it never replies, it ends the process.
+/// The terminal builtin exit route. The shared `faber_leaf` registry does not
+/// claim it (`leaf::is_route` returns false), so the conversation serves it
+/// in-process exactly as the Rust runtime's builtin dispatch and the MIR
+/// runner's `Host::exit` do: it never replies, it ends the process.
 const EXIT_ROUTE: &str = "processus:exi";
 
 /// The builtin echo route. It is not a leaf either; the MIR runner answers it
