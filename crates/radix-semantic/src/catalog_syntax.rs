@@ -1,8 +1,26 @@
-//! Lexer and parser diagnostic catalog entries.
+//! Stable lexer/parser diagnostic codes and direct English message/help rendering.
 //!
-//! This module owns syntax-phase code mappings and structured message/help
-//! rendering. The parent catalog owns shared reader fallback helpers, and
-//! `catalog_semantic` owns analysis-phase mappings.
+//! Inputs are typed `LexErrorKind` or `ParseErrorKind` values and named `DiagnosticArg` facts
+//! from the front end. Outputs are static code/default-help pairs or optional owned text.
+//! This module neither tokenizes nor parses source and needs no source buffer, interner, AST,
+//! HIR, or semantic side tables. It does not validate the producer's argument schema.
+//!
+//! Code assignments are explicit and independent of enum order. The inventories below feed
+//! [`crate::all_diagnostic_specs`] for locale-pack validation and must include new kinds.
+//! Direct rendering uses the first exact argument-name match, treats empty strings as present,
+//! and interpolates values without escaping. Missing required facts or unsupported issues
+//! generally yield `None`, not an error or diagnostic; documented generic fallbacks are local
+//! to individual helpers. Message and help lookups are independent and do not merge spec help.
+//! There are no deliberate panic paths, mutations of caller state, file accesses, process
+//! launches, or diagnostic emissions; text-producing calls only construct strings in memory.
+//!
+//! `catalog` owns shared argument lookup/quoting, and `catalog_semantic` owns analysis mappings.
+//! Localized templates and keyword bindings belong to reader packs and the `locale` renderer;
+//! calling these English helpers does not select a pack. Diagnostic conversion in
+//! `radix-module/src/diagnostics/convert.rs` attaches stable codes and typed phase kinds, while
+//! the neighbouring `render.rs` owns terminal output. Neither automatically installs this
+//! module's direct-rendered prose. In particular, a parser-carried typed lexer failure follows
+//! the lexer conversion path rather than being reconstructed from a parser argument string.
 
 use super::catalog::{DiagnosticSpec, arg_value, quote_arg};
 use radix_diagnostics::DiagnosticArg;
@@ -11,6 +29,10 @@ use radix_parser::ParseErrorKind;
 
 // SYNTAX KINDS
 
+/// Lexer categories enumerated by `all_diagnostic_specs` for locale-pack validation.
+///
+/// Keep each `LexErrorKind` exactly once; order is catalog enumeration order, not code numbering
+/// or the order in which lexing discovers failures. This slice is not an error-recovery policy.
 pub(crate) const LEX_ERROR_KINDS: &[LexErrorKind] = &[
     LexErrorKind::UnterminatedString,
     LexErrorKind::NumberInvalid,
@@ -20,6 +42,10 @@ pub(crate) const LEX_ERROR_KINDS: &[LexErrorKind] = &[
     LexErrorKind::InlineComment,
 ];
 
+/// Parser categories enumerated by `all_diagnostic_specs`, including the lexer bridge category.
+///
+/// Keep each `ParseErrorKind` exactly once so pack validation sees its spec. Including `LexError`
+/// exposes `PARSE000`; it does not replace the typed lexer identity retained during conversion.
 pub(crate) const PARSE_ERROR_KINDS: &[ParseErrorKind] = &[
     ParseErrorKind::LexError,
     ParseErrorKind::Expected,
@@ -58,11 +84,14 @@ pub(crate) const PARSE_ERROR_KINDS: &[ParseErrorKind] = &[
 
 // STABLE CODES
 
-/// Return the stable diagnostic spec for a lexer error kind.
+/// Look up the stable `LEX` code and generic English help for any lexer error category.
 ///
-/// Lexer codes are intentionally compact because lexing has a small error
-/// surface. Add new codes at the end of the `LEX` range rather than reusing or
-/// renumbering existing meanings.
+/// The returned [`DiagnosticSpec`] borrows static strings and requires no issue arguments or
+/// source context. Every current lexer row supplies help. This lookup does not allocate,
+/// construct a diagnostic, render a message, or invoke [`lex_message`].
+///
+/// Preserve existing assignments and gaps when extending the compact lexer range rather than
+/// deriving numbers from enum order or reusing a retired code's meaning.
 #[must_use]
 pub fn lex_spec(kind: LexErrorKind) -> DiagnosticSpec {
     match kind {
@@ -93,12 +122,19 @@ pub fn lex_spec(kind: LexErrorKind) -> DiagnosticSpec {
     }
 }
 
-/// Return the stable diagnostic spec for a parser error kind.
+/// Look up the stable `PARSE` code and optional generic English help for any parser category.
 ///
-/// Parser codes are grouped by grammar area to make reports scannable and to
-/// leave room for new syntax diagnostics without changing existing IDs:
-/// generic token errors, declarations, statements, expressions, types, and
-/// import and declaration forms each occupy their own range.
+/// The returned [`DiagnosticSpec`] borrows static strings and does not allocate. `help: None`
+/// means the row has no generic recommendation, not that the parser error is unrecognized.
+/// Issue-aware text is available independently through [`parse_message`] and [`parse_help`];
+/// neither is invoked by this lookup.
+///
+/// `ParseErrorKind::LexError` maps to the bridge code `PARSE000`. Diagnostic conversion with
+/// a retained typed lexer kind instead uses [`lex_spec`], preserving its `LEX` identity.
+///
+/// Parser codes are grouped by grammar area with intentional gaps: token errors, declarations,
+/// statements, expressions, types, and imports. Preserve existing assignments when adding rows;
+/// a code is neither an enum index nor a guarantee that parsing recovered successfully.
 #[must_use]
 pub fn parse_spec(kind: ParseErrorKind) -> DiagnosticSpec {
     match kind {
@@ -241,6 +277,16 @@ pub fn parse_spec(kind: ParseErrorKind) -> DiagnosticSpec {
 
 // ISSUE RENDERING
 
+/// Render direct English message text for a lexer category and its named diagnostic facts.
+///
+/// Delimiter, number, unexpected-character, and comment-syntax cases select on `issue`.
+/// Unexpected-character text also requires `char`, and the homoglyph issue requires
+/// `suggestion`. Escape and inline-comment categories render without any arguments.
+///
+/// `Some` owns a message, not a complete diagnostic. `None` means the issue is missing or
+/// unrecognized, or a selected arm lacks a required fact. Empty values count as present and
+/// the first duplicate name wins; interpolation adds no escaping. There is no locale-pack
+/// lookup, diagnostic emission, or fallback to [`lex_spec`]'s generic help.
 #[must_use]
 pub fn lex_message(kind: LexErrorKind, args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue");
@@ -309,13 +355,30 @@ pub fn lex_message(kind: LexErrorKind, args: &[DiagnosticArg]) -> Option<String>
     }
 }
 
-/// Quoted keyword spelling for a message: an explicit arg of that name when an
-/// emit site supplies one, else the Latin keyword. A pack renders the keyword
-/// from its own binding, so emit sites do not pass the literal.
+/// Quote a supplied keyword argument, or the Latin spelling when that argument is absent.
+///
+/// Empty supplied values remain empty inside quotes. This helper performs no locale lookup;
+/// the pack renderer resolves keyword bindings separately from these direct English messages.
 fn keyword_or_latin(args: &[DiagnosticArg], keyword: &str) -> String {
     quote_arg(args, keyword).unwrap_or_else(|| format!("'{keyword}'"))
 }
 
+/// Render optional direct English message text from a parser category and named facts.
+///
+/// Supply the kind and facts from the same parser finding. Many categories require a recognized
+/// `issue` and its interpolation arguments; others return category-level text without facts.
+/// Argument lookup uses the first exact name match and accepts empty strings without escaping.
+/// Declaration messages use Latin keywords when an explicit keyword argument is absent; this
+/// is not locale selection.
+///
+/// `None` means no message is provided for this input, including missing required facts. The
+/// lexer bridge and parameter-invalid categories always return `None`. A typed lexer bridge
+/// belongs to the lexer conversion/rendering path, not string-based reconstruction here.
+///
+/// The `Expected` category may fall back to an `expected` argument for absent or unrecognized
+/// issues; a recognized arm missing a required fact returns `None` directly. Statement and
+/// pattern categories use generic arguments only when `issue` is absent. This function does
+/// not construct a diagnostic, consult a locale pack, or invoke [`parse_help`].
 #[must_use]
 pub fn parse_message(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<String> {
     match kind {
@@ -380,6 +443,17 @@ pub fn parse_message(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<Str
     }
 }
 
+/// Render optional direct English remediation independently of [`parse_message`].
+///
+/// Supply the kind and named facts from the same parser finding. `Some` owns help for a
+/// supported category/issue; `None` means no help arm or a missing required fact, not that the
+/// finding is invalid. The first duplicate name wins, empty values count as present, and
+/// interpolated values are not escaped. Some declaration keywords fall back to Latin, not to
+/// a selected reader locale.
+///
+/// This lookup does not merge [`parse_spec`]'s generic help, render a message, emit diagnostics,
+/// or consult a locale pack. In particular, message availability does not imply help
+/// availability, and an unknown statement/pattern issue does not use the issue-less fallback.
 #[must_use]
 pub fn parse_help(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<String> {
     match kind {
@@ -435,17 +509,27 @@ pub fn parse_help(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<String
 
 // PARAMETERS
 
+/// Leave direct parameter-invalid messages absent for every payload.
+///
+/// This category currently has no issue rendering here; arguments are deliberately unused.
 fn invalid_parameter_message(_args: &[DiagnosticArg]) -> Option<String> {
     None
 }
 
+/// Leave direct parameter-invalid help absent; this does not consult the spec's generic advice.
 fn invalid_parameter_help(_args: &[DiagnosticArg]) -> Option<String> {
     None
 }
 
 // STATEMENTS
 
+/// Prefer an issue-specific statement message over the issue-less `statement` description.
+///
+/// An unknown supplied issue returns `None`, even when `statement` is available. Without an
+/// issue, `ad` gets its expression-position explanation; other statement values are quoted.
 fn invalid_statement_message(args: &[DiagnosticArg]) -> Option<String> {
+    // An issue identifies a specific refusal; generic statement text must not obscure it,
+    // even when this catalog does not recognize the issue yet.
     if let Some(issue) = arg_value(args, "issue") {
         return statement_issue_message(issue);
     }
@@ -457,6 +541,9 @@ fn invalid_statement_message(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Explain recognized `discerne` subject-list errors without attempting parser recovery.
+///
+/// Unknown issues return `None`; the caller decides whether generic context is applicable.
 fn statement_issue_message(issue: &str) -> Option<String> {
     match issue {
         "discerne_subject_comma_retired" => Some(
@@ -469,6 +556,9 @@ fn statement_issue_message(issue: &str) -> Option<String> {
     }
 }
 
+/// Use statement-issue remediation, or `replacement` only when no issue was supplied.
+///
+/// Unknown issues and missing replacement facts return `None`; replacement text is not quoted.
 fn invalid_statement_help(args: &[DiagnosticArg]) -> Option<String> {
     if let Some(issue) = arg_value(args, "issue") {
         return statement_issue_help(issue);
@@ -477,6 +567,9 @@ fn invalid_statement_help(args: &[DiagnosticArg]) -> Option<String> {
     Some(format!("use {replacement}"))
 }
 
+/// Recommend the subject separator or a named subject for recognized `discerne` issues.
+///
+/// Unknown issues have no recommendation rather than receiving a generic replacement.
 fn statement_issue_help(issue: &str) -> Option<String> {
     match issue {
         "discerne_subject_comma_retired" => {
@@ -491,7 +584,12 @@ fn statement_issue_help(issue: &str) -> Option<String> {
 
 // PATTERNS
 
+/// Prefer a pattern issue; only issue-less findings use `wildcard` and `identifier` context.
+///
+/// The wildcard is quoted, the identifier description is not. Both are required for the
+/// generic message, and an unknown issue does not fall through to that generic message.
 fn invalid_pattern_message(args: &[DiagnosticArg]) -> Option<String> {
+    // Keep issue-specific failures separate from the issue-less expected-pattern description.
     if let Some(issue) = arg_value(args, "issue") {
         return pattern_issue_message(issue);
     }
@@ -501,6 +599,7 @@ fn invalid_pattern_message(args: &[DiagnosticArg]) -> Option<String> {
     })
 }
 
+/// Explain the recognized retired pattern-separator issue; other issues return `None`.
 fn pattern_issue_message(issue: &str) -> Option<String> {
     match issue {
         "discerne_pattern_comma_retired" => {
@@ -510,6 +609,9 @@ fn pattern_issue_message(issue: &str) -> Option<String> {
     }
 }
 
+/// Render issue-specific pattern advice or require both `wildcard` and `identifier` facts.
+///
+/// Generic advice is available only when `issue` is absent, not when an unknown one is present.
 fn invalid_pattern_help(args: &[DiagnosticArg]) -> Option<String> {
     if let Some(issue) = arg_value(args, "issue") {
         return pattern_issue_help(issue);
@@ -521,6 +623,7 @@ fn invalid_pattern_help(args: &[DiagnosticArg]) -> Option<String> {
     ))
 }
 
+/// Recommend the current arm-pattern separator for the recognized issue only.
 fn pattern_issue_help(issue: &str) -> Option<String> {
     match issue {
         "discerne_pattern_comma_retired" => {
@@ -532,6 +635,9 @@ fn pattern_issue_help(issue: &str) -> Option<String> {
 
 // TYPE PARAMETERS
 
+/// Explain type/size parameter ordering when `issue` names that error and `size_param` is present.
+///
+/// The size-parameter spelling is producer-supplied; missing facts or other issues return `None`.
 fn invalid_type_parameter_message(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
@@ -545,6 +651,9 @@ fn invalid_type_parameter_message(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Use the producer's `size_param` spelling in ordering advice for the matching issue.
+///
+/// Missing facts or unrelated issues leave help absent rather than choosing a locale spelling.
 fn invalid_type_parameter_help(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
@@ -560,6 +669,10 @@ fn invalid_type_parameter_help(args: &[DiagnosticArg]) -> Option<String> {
 
 // EXPECTED TOKENS
 
+/// Render a recognized expected-token issue, otherwise use the opaque `expected` description.
+///
+/// A recognized arm's missing interpolation fact returns `None` immediately. Only an absent or
+/// unrecognized issue reaches the generic description; this is not token pretty-printing.
 fn expected_message(args: &[DiagnosticArg]) -> Option<String> {
     if let Some(issue) = arg_value(args, "issue") {
         match issue {
@@ -690,10 +803,16 @@ fn expected_message(args: &[DiagnosticArg]) -> Option<String> {
         }
     }
 
+    // Unknown issues can still carry a useful expected-token description. Recognized arms
+    // with incomplete facts have already returned None rather than losing their context.
     let expected = arg_value(args, "expected")?;
     Some(format!("expected {expected}"))
 }
 
+/// Dispatch expected-token advice by issue, using generic `expected` help when appropriate.
+///
+/// Unknown issues can reach the fallback through the issue helpers. Recognized arms that lack
+/// a required fact return `None` instead, preserving the difference from an unknown issue.
 fn expected_help(args: &[DiagnosticArg]) -> Option<String> {
     if let Some(issue) = arg_value(args, "issue") {
         return expected_help_issue(issue, args);
@@ -701,6 +820,9 @@ fn expected_help(args: &[DiagnosticArg]) -> Option<String> {
     expected_help_fallback(args)
 }
 
+/// Handle control-flow and binding expectations before delegating the remaining issue cases.
+///
+/// This is the first part of one help lookup, not a second diagnostic or parser-recovery pass.
 fn expected_help_issue(issue: &str, args: &[DiagnosticArg]) -> Option<String> {
     match issue {
         "secus_si_else_if" => return Some("replace secus si with sin".to_owned()),
@@ -723,6 +845,10 @@ fn expected_help_issue(issue: &str, args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Complete expected-token help for patterns, tests, type forms, and expression delimiters.
+///
+/// Unknown issues fall back to `expected`; missing facts in a recognized arm do not. Splitting
+/// the match keeps the dispatch readable without changing this precedence.
 fn expected_help_issue_late(issue: &str, args: &[DiagnosticArg]) -> Option<String> {
     match issue {
         "duplicate_rest_pattern" => {
@@ -800,6 +926,9 @@ fn expected_help_issue_late(issue: &str, args: &[DiagnosticArg]) -> Option<Strin
     expected_help_fallback(args)
 }
 
+/// Treat `expected` as a ready-to-display grammar description, not a token to quote or resolve.
+///
+/// Absence returns `None`; an empty supplied description is still interpolated.
 fn expected_help_fallback(args: &[DiagnosticArg]) -> Option<String> {
     let expected = arg_value(args, "expected")?;
     Some(format!("provide {expected} in this grammar position"))
@@ -807,6 +936,10 @@ fn expected_help_fallback(args: &[DiagnosticArg]) -> Option<String> {
 
 // UNEXPECTED TOKENS
 
+/// Render recognized unexpected-token issues, including JSON and removed-surface refusals.
+///
+/// The issue selects the text; removed allocator/inheritance forms additionally need `keyword`.
+/// Missing required facts or unknown issues return `None`, with no generic token description.
 fn unexpected_message(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
@@ -841,6 +974,10 @@ fn unexpected_message(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Suggest repairs for recognized unexpected-token issues without changing parser state.
+///
+/// Removed allocator advice requires `keyword`; missing facts and unknown issues return `None`.
+/// These are recommendations for existing refusals, not additional acceptance checks.
 fn unexpected_help(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
@@ -879,6 +1016,10 @@ fn unexpected_help(args: &[DiagnosticArg]) -> Option<String> {
 
 // ANNOTATIONS
 
+/// Render annotation issues using the producer's annotation, context, or removed lane name.
+///
+/// Each recognized arm requires only its displayed facts; unknown issues or missing required
+/// facts return `None`. Reader-locale validity has already been decided by the parser.
 fn invalid_annotation_message(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
@@ -913,6 +1054,10 @@ fn invalid_annotation_message(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Suggest repairs for known annotation issues without loading an annotation schema.
+///
+/// Required `annotation` or `expected` spellings come from the producer; absent facts return
+/// `None`. Message and help arms require different facts and must be queried independently.
 fn invalid_annotation_help(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
@@ -940,6 +1085,10 @@ fn invalid_annotation_help(args: &[DiagnosticArg]) -> Option<String> {
 
 // TYPES
 
+/// Explain recognized type-spelling, sugar, range, and value-in-type-position issues.
+///
+/// Displayed spellings come from named arguments, not a type table or interner. Missing
+/// required facts and unrecognized issues leave the message absent.
 fn invalid_type_message(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
@@ -977,6 +1126,10 @@ fn invalid_type_message(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Recommend repairs for recognized type issues using producer-supplied spellings.
+///
+/// The wrong-locale case has generic advice when `expected` is absent. Other interpolating
+/// cases require their facts; unknown issues return `None` rather than a guessed type spelling.
 fn invalid_type_help(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
@@ -1030,6 +1183,10 @@ fn invalid_type_help(args: &[DiagnosticArg]) -> Option<String> {
 
 // EXPRESSIONS
 
+/// Explain recognized expression-form refusals without inspecting or lowering an expression.
+///
+/// Most cases need only `issue`; the retired-null-value case also requires `replacement`.
+/// Unknown issues or missing required facts return `None`.
 fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
@@ -1079,6 +1236,10 @@ fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Provide repair advice for known expression-form issues independently of their messages.
+///
+/// Compact closure bodies use `fac_body` when supplied and `fac { ... }` otherwise; the retired
+/// null-value case requires `replacement`. Unknown issues leave help absent.
 fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
@@ -1138,6 +1299,10 @@ fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
 
 // IMPORTS
 
+/// Describe recognized import-record, visibility, name-inference, and target-binding issues.
+///
+/// The parser supplies displayed field/path/target facts. Missing required facts or unknown
+/// issues return `None`; this helper does not resolve imports or query target availability.
 fn invalid_import_message(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
@@ -1175,6 +1340,10 @@ fn invalid_import_message(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Recommend import repairs, requiring only the facts used by the selected issue's help.
+///
+/// An unknown target uses `suggestion` when supplied and generic target-list advice otherwise.
+/// Missing other required facts or unknown issues return `None`; no import or target is loaded.
 fn invalid_import_help(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
