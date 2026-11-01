@@ -3,14 +3,14 @@
 //! Owns the compiler-relevant projection of the package manifest: package
 //! identity, source paths, library identity, build target, locale,
 //! dependencies, and per-target build tables, plus the helpers that map a
-//! `[build] target` spelling to a compiler [`Target`] and reject unknown
+//! `[build] target` spelling to a compiler `Target` and reject unknown
 //! `[target.<key>]` tables. Product-only sections (`[device]`, `[product]`,
 //! `[format]`, `[dispatch]`) deliberately stay in faber's product view: this
 //! projection tolerates them as unknown tables instead of re-declaring
 //! product types, so both views parse the same file in one pass; faber
 //! re-parses the file with `deny_unknown_fields` for its stricter surface.
 //!
-//! Boundary: [`read_manifest`] takes a manifest path on disk and returns the
+//! Boundary: `read_manifest` takes a manifest path on disk and returns the
 //! deserialized struct; the mapping helpers take already-parsed values. The
 //! declared sub-tables use `deny_unknown_fields`, so a misspelled field
 //! inside a compiler table fails closed here, while the root struct does
@@ -21,7 +21,7 @@
 //! target and library facts.
 //!
 //! Failures are structured diagnostics carrying the manifest path and an
-//! `issue` argument. The only I/O is [`read_manifest`] reading one file;
+//! `issue` argument. The only I/O is `read_manifest` reading one file;
 //! nothing here runs tools or mutates shared state.
 
 use std::collections::BTreeMap;

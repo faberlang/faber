@@ -1,24 +1,32 @@
-//! Operator and assignment rules for HIR typechecking.
+//! Operator admission, result typing, and assignment checking for resolved HIR.
 //!
-//! The expression dispatcher delegates here when surface syntax has policy that
-//! is narrower than general assignment compatibility: arithmetic, text
-//! concatenation, equality, ordering, coalescing, boolean logic, bit operations,
-//! and assignment forms. These helpers both infer operand types and enforce the
-//! language's operator contracts.
+//! `expr.rs` delegates unary, binary, membership, and assignment expressions here;
+//! `stmt.rs` delegates postfix updates. This module chooses operator-specific
+//! operand expectations and result types. Its child modules own list, queue/stack,
+//! tensor/register lifting, and aggregate comparison details. General inference
+//! lives in `infer.rs`, place validation in `access.rs`, store policy in `store.rs`,
+//! integer range arithmetic in `integer_range.rs`, and conversion routing in `convert.rs`.
 //!
-//! ERROR STRATEGY
-//! ==============
-//! Unknown operands may be unified with the strongest type implied by an
-//! operator, such as `numerus` for arithmetic or `bivalens` for logical
-//! negation. Concrete mismatches produce diagnostics and return the checker
-//! error type where the result cannot be trusted.
+//! Inputs are mutable HIR operands plus optional expected types from the enclosing
+//! expression. All `TypeId`s and `IndexId`s must belong to the checker's type table;
+//! HIR/definition IDs, symbols, resolver entries, and binding facts must belong to
+//! the same analysis. Most helpers resolve substitutions before dispatch, but the
+//! shape classifiers explicitly require callers to resolve inference first.
 //!
-//! NULLABILITY
-//! ===========
-//! `nihil` comparisons are intentionally accepted without forcing both sides to
-//! the same concrete type. Coalescing follows optional/`nihil` policy locally so
-//! it can return either an optional type or the fallback's concrete type without
-//! changing the global assignability relation.
+//! Results are table-local types, not a proof of successful analysis. Checking can
+//! annotate or rewrite operand HIR, bind inference variables, intern types/indices,
+//! constrain shapes, invalidate flow facts, and record store-index, tensor-edge,
+//! or enum-ordering facts. Membership may rewrite the operator itself. The outer
+//! expression dispatcher installs the enclosing expression's type; `finalize.rs`
+//! later resolves remaining inference throughout HIR before downstream analyses.
+//!
+//! Invalid source accumulates structured diagnostics without aborting traversal.
+//! Some paths return `error_type`; others retain a boolean or destination type to
+//! limit cascades. Callers must inspect diagnostics rather than treating a non-error
+//! type as acceptance. Unsupported glyph shapes are rejected, not treated as scalar
+//! arithmetic. Binary dispatch assumes unresolved membership has been intercepted
+//! by `check_membership` and panics if that internal ordering is violated.
+//! These routines perform no filesystem I/O, launch no processes, and execute no program.
 
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
@@ -30,6 +38,7 @@ mod lista_lift;
 mod queue_stack_lift;
 mod tensor_lift;
 
+// Catalog issues for scalar comparison admission and conversion-assignment rejection.
 const INSTANS_ORDERING_OPERANDS_REQUIRED: &str = "instans_ordering_operands_required";
 const NUMERIC_VALUE_EQUALITY_OPERANDS_REQUIRED: &str = "numeric_value_equality_operands_required";
 const ISSUE_CONVERSIO_ASSIGN_ROUTE_UNSUPPORTED: &str = "conversio_assign_route_unsupported";
@@ -37,15 +46,23 @@ const ISSUE_CONVERSIO_ASSIGN_INFERENCE_HOLE_DESTINATION: &str =
     "conversio_assign_inference_hole_destination";
 
 impl TypeChecker<'_> {
+    /// Test the checker error sentinel after following substitutions and aliases.
     fn is_error(&self, ty: TypeId) -> bool {
         self.resolve_inferred_type(ty) == self.error_type
     }
 
-    /// Check numeric operands and return the widened numeric join type.
+    /// Validate a comparison-style numeric pair and return its broad primitive category.
     ///
-    /// This helper remains for comparison-like joins that intentionally compare
-    /// numeric values after widening. Arithmetic uses
-    /// [`Self::numeric_arithmetic_bin`] so explicit scalar widths are preserved.
+    /// Both IDs must belong to this checker. Unresolved monomorphic operands are
+    /// constrained to `numerus`. Compatible numeric families return `fractus` if
+    /// one operand is floating-point, otherwise `numerus`; explicit widths and
+    /// decimal scales are not preserved in this result. This is an admission
+    /// helper, not a lossless representation-selection algorithm for lowering.
+    /// Scalar arithmetic uses `numeric_arithmetic_bin` instead.
+    ///
+    /// Existing error types propagate silently. Non-numeric operands, mixed overflow
+    /// families, or unequal policy-float widths append an invalid-operand diagnostic
+    /// and return `error_type`. Binding inference can also append diagnostics.
     pub fn numeric_bin(&mut self, lhs: TypeId, rhs: TypeId, span: radix_lexer::Span) -> TypeId {
         let lhs_resolved = self.resolve_inferred_type(lhs);
         let rhs_resolved = self.resolve_inferred_type(rhs);
@@ -83,8 +100,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Scalar `+ - * / %`: range-typed for trapping integers and integer
-    /// constants, family rules for everything else.
+    /// Choose the scalar result of already-checked `+ - * / %` operands.
+    ///
+    /// Trapping-float origin agreement is checked before range arithmetic so a bare
+    /// intermediate value cannot bypass its originating cell's family restriction.
+    /// A float-origin join or integer range result takes precedence over the
+    /// numeric-family fallback. `expected` is contextual guidance, not an assignment
+    /// check; failures append diagnostics and normally yield `error_type`.
     fn scalar_arithmetic(
         &mut self,
         op: HirBinOp,
@@ -108,6 +130,17 @@ impl TypeChecker<'_> {
         self.numeric_arithmetic_bin(lhs_ty, rhs_ty, lhs.span)
     }
 
+    /// Select a numeric arithmetic result when no expression-range rule applies.
+    ///
+    /// Resolve both table-local operands, bind one monomorphic hole to its numeric
+    /// peer, or default two such holes to `numerus`. Host arithmetic forbids implicit
+    /// integer/decimal/float crossings and permits lossless width widening for plain
+    /// peers. Device arithmetic skips that widening path. Otherwise primitive, width,
+    /// and overflow family must agree; result selection preserves an explicit
+    /// representation or returns the value type underlying a ranged/trapping cell.
+    ///
+    /// Propagates existing error types; appends an operand or family diagnostic and
+    /// returns `error_type` on incompatibility. May bind inference and intern types.
     pub(super) fn numeric_arithmetic_bin(
         &mut self,
         lhs: TypeId,
@@ -161,7 +194,8 @@ impl TypeChecker<'_> {
         };
 
         if !self.current_device_function {
-            // d11-6 ruling 16: integer, decimal and float never mix implicitly.
+            // A shared storage primitive does not authorize mixing integer,
+            // decimal, and float values.
             if lhs_shape.prim != rhs_shape.prim
                 || lhs_shape.width.is_decimal() != rhs_shape.width.is_decimal()
             {
@@ -175,7 +209,7 @@ impl TypeChecker<'_> {
                 && rhs_shape.family == IntFamily::Plain
                 && lhs_shape.width != rhs_shape.width
             {
-                // Floats and decimals join by the lossless lattice (ruling 1).
+                // Plain numeric peers may widen when the width lattice preserves their values.
                 if NumericWidth::is_widening_assignable(lhs_shape.width, rhs_shape.width) {
                     return rhs_resolved;
                 }
@@ -185,8 +219,8 @@ impl TypeChecker<'_> {
             }
         }
         if lhs_shape.prim != rhs_shape.prim || lhs_shape.width != rhs_shape.width {
-            // D4: a typed mix of a float cell with another float (a bare
-            // float, the other cell, another width) names the cell family.
+            // Prefer the policy-cell diagnostic when a width mismatch involves a float cell;
+            // callers must not mistake that case for ordinary plain-float widening.
             let issue = if lhs_shape.prim == rhs_shape.prim && either_policy(lhs_shape, rhs_shape) {
                 POLICY_FLOAT_FAMILY_MISMATCH
             } else {
@@ -204,12 +238,17 @@ impl TypeChecker<'_> {
         self.preferred_numeric_result_ty(lhs_resolved, rhs_resolved, lhs_shape)
     }
 
-    /// Check the C5 elementwise queue/stack arithmetic law.
+    /// Handle queue/stack `+ - * /` pairing or scalar broadcast.
     ///
-    /// `None` means neither operand is a queue or stack, so the scalar/list
-    /// caller continues with its existing arithmetic rule. `Some` means a
-    /// queue/stack pair or scalar broadcast was handled, including a
-    /// deliberate error for mixed container kinds.
+    /// Callers must use an operator supported by `lista_operator_spelling`. Two
+    /// containers must have the same kind and numeric element shape; `*` and `/`
+    /// between containers are rejected in favor of their product glyphs. A scalar
+    /// peer must match the element's primitive, width, and overflow family. Paired
+    /// capacities use the smaller known bound, while broadcast keeps the bound.
+    ///
+    /// `None` means neither operand is a queue or stack. `Some(error_type)` means
+    /// this rule owns the pair but rejected it with a diagnostic; callers must not
+    /// try scalar arithmetic after that result.
     fn check_queue_stack_arithmetic_bin(
         &mut self,
         op: HirBinOp,
@@ -298,6 +337,10 @@ impl TypeChecker<'_> {
         Some(self.queue_stack_result(kind, element, capacity))
     }
 
+    /// Extract queue/stack kind, element, and optional capacity through aliases.
+    ///
+    /// Resolves checker substitutions first. `None` means the outer type is neither
+    /// kind; `capacity == None` in a returned shape means an unbounded container.
     fn queue_stack_arithmetic_shape(&mut self, ty: TypeId) -> Option<QueueStackArithmeticShape> {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved).clone() {
@@ -326,11 +369,17 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Test for a numeric element without binding holes or resolving substitutions.
     fn is_numeric_queue_stack_element(&self, ty: TypeId) -> bool {
         self.numeric_shape(ty).is_some()
     }
 
-    // WHY: outer Option = combinability, inner = derived capacity
+    /// Derive the bound for positional pairing, interning a literal minimum if needed.
+    ///
+    /// An input `None` is unbounded. `Some(None)` is an unbounded result;
+    /// `Some(Some(bound))` is a bounded result. Outer `None` rejects unequal bounds
+    /// that are not both literals: this helper does not synthesize a symbolic minimum.
+    /// Equal symbolic bounds are retained without requiring literal evaluation.
     #[allow(clippy::option_option)]
     fn queue_stack_min_capacity(
         &mut self,
@@ -354,11 +403,16 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Recognize a resolved numeric scalar without inferring an unknown operand.
     fn is_numeric_scalar(&mut self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         !self.is_infer(resolved) && self.numeric_shape(resolved).is_some()
     }
 
+    /// Compare primitive, width, and overflow policy, ignoring alias identity and ranges.
+    ///
+    /// Callers must resolve substitutions first; unrecognized numeric shapes return
+    /// `false` rather than binding inference variables.
     fn numeric_shapes_match(&self, lhs: TypeId, rhs: TypeId) -> bool {
         let Some(lhs) = self.numeric_shape(lhs) else {
             return false;
@@ -369,6 +423,13 @@ impl TypeChecker<'_> {
         lhs.prim == rhs.prim && lhs.width == rhs.width && lhs.family == rhs.family
     }
 
+    /// Classify scalar representation and overflow family without inferring a type.
+    ///
+    /// Accepts table-local types, peels access markers and aliases, and treats bare
+    /// `numerus`/`fractus` as `i64`/`f64`. Ranged integers contribute their width and
+    /// policy, not their interval. Decimal widths retain the `Numerus` primitive.
+    /// `None` means no recognized numeric carrier, including an unresolved inference
+    /// variable. Callers must resolve substitutions before asking for its shape.
     pub(super) fn numeric_shape(&self, ty: TypeId) -> Option<NumericShape> {
         let (_, ty) = self.types.peel_access_marker(ty);
         match self.types.get(ty) {
@@ -420,15 +481,20 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Select a value representation after callers establish numeric compatibility.
+    ///
+    /// Prefer a directly represented trapping float's bare width, then an explicit
+    /// sized/policy operand (left before right), then a ranged integer's base type.
+    /// Otherwise use the primitive default described by `shape`. This does not
+    /// validate the operands or reapply a destination cell's range.
     fn preferred_numeric_result_ty(
         &mut self,
         lhs: TypeId,
         rhs: TypeId,
         shape: NumericShape,
     ) -> TypeId {
-        // N7e D4: arithmetic over `trapping<W>` operands is the bare float
-        // `W`, an expression's value rather than a slot's; the cell it came
-        // from is tracked by `trapping_float_origin` and checked at the store.
+        // Arithmetic yields a value, not a destination slot: keep the bare float width.
+        // `trapping_float_origin` tracks its cell provenance for later store checks.
         if let Some(Type::PolicyFloat(radix_types::FloatPolicy::Trapping, width)) = [lhs, rhs]
             .into_iter()
             .map(|ty| self.types.get(ty).clone())
@@ -468,6 +534,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Constrain scalar logical operands to `bivalens` and always return that type.
+    ///
+    /// Existing error operands suppress secondary diagnostics. Other non-boolean
+    /// operands are diagnosed, but the boolean result is retained for recovery.
     fn bool_bin(&mut self, lhs: TypeId, rhs: TypeId, span: radix_lexer::Span) -> TypeId {
         let lhs_resolved = self.resolve_inferred_type(lhs);
         let rhs_resolved = self.resolve_inferred_type(rhs);
@@ -488,12 +558,13 @@ impl TypeChecker<'_> {
         self.bool_type()
     }
 
-    /// Check numeric ordering operands and choose their lossless comparison join.
+    /// Validate scalar numeric ordering and select its broad comparison category.
     ///
-    /// Decimal carriers are scaled integers, so a raw comparison is meaningful
-    /// only after decimal widths join at `d64`. Decimal/integer ordering uses
-    /// the same scaled `d64` join; decimal/fractus is accepted too (ruling 22:
-    /// cross-family ordering compares exact values).
+    /// Delegates family admission to `numeric_bin`. If that succeeds with an integer
+    /// result and either original operand is decimal, return `d64` instead. A float
+    /// peer keeps the `fractus` result. This helper neither rewrites operands nor
+    /// establishes a lossless runtime conversion; callers discard the returned type
+    /// and retain its diagnostics. Existing errors propagate as `error_type`.
     fn numeric_ordering_bin(
         &mut self,
         lhs: TypeId,
@@ -507,8 +578,8 @@ impl TypeChecker<'_> {
         let decimal_lhs = lhs_shape.is_some_and(|shape| shape.width.is_decimal());
         let decimal_rhs = rhs_shape.is_some_and(|shape| shape.width.is_decimal());
 
-        // d11-6 ruling 22: ordering accepts every cross-family pair
-        // (integer, d64, float); the comparison is on exact values.
+        // Ordering is not a store: numeric category crossings use comparison admission,
+        // while incompatible overflow policies still fail in the shared helper.
         let joined = self.numeric_bin(lhs, rhs, span);
         if joined == self.error_type || joined == self.fractus_type() {
             return joined;
@@ -521,13 +592,12 @@ impl TypeChecker<'_> {
         joined
     }
 
-    /// Allow cross-precision `instans` operands for ordering and `≅`/`≇`.
+    /// Admit two `instans` operands without requiring identical precision markers.
     ///
-    /// WHY: operands need not unify to one precision marker in the type table,
-    /// so this only checks that both sides are `instans` and returns the
-    /// resolved rhs type; the caller discards it (ordering yields `bivalens`,
-    /// and `≅`/`≇` compare at the coarser precision like ordering). Exact
-    /// `≡`/`≢` use [`Self::exact_equality_types`] instead.
+    /// Monomorphic holes are constrained to bare `instans`. Existing errors propagate;
+    /// other types are diagnosed and return `error_type`. On success the pre-binding,
+    /// resolved right-hand type is returned, not a precision join. Current callers
+    /// ignore that value and produce a boolean comparison result.
     fn instans_join(&mut self, lhs: TypeId, rhs: TypeId, span: radix_lexer::Span) -> TypeId {
         let lhs_resolved = self.resolve_inferred_type(lhs);
         let rhs_resolved = self.resolve_inferred_type(rhs);
@@ -550,11 +620,12 @@ impl TypeChecker<'_> {
         rhs_resolved
     }
 
-    /// A `wrapping` or `saturating` integer word beside an untyped integer
-    /// constant or a plain (trapping) integer: an ordering or `≅`/`≇`
-    /// comparison stores nothing and compares exact values (rulings 12, 22).
-    /// A wrapping operand is already a reduced value and a saturating operand a
-    /// plain value, so no join type is needed.
+    /// Recognize host comparisons of a modular/saturating integer value with a
+    /// plain integer or integer constant, bypassing the same-family numeric join.
+    ///
+    /// The word side must not itself be an untyped constant. This predicate only
+    /// classifies already-checked operands; it does not convert or store values.
+    /// Device functions never take this exemption.
     fn word_value_comparison(
         &self,
         lhs: &HirExpression,
@@ -582,9 +653,11 @@ impl TypeChecker<'_> {
         (is_word(lf) && !lc && other_ok(rf, rc)) || (is_word(rf) && !rc && other_ok(lf, lc))
     }
 
-    /// A float cell beside an untyped numeric constant in an ordering or a
-    /// value comparison: the comparison stores nothing and compares exact
-    /// values, and a written constant stands beside any number (N7e D4).
+    /// Recognize a policy-float operand beside a written numeric literal on the host.
+    ///
+    /// Value comparisons store nothing, so the literal may be compared without
+    /// requiring a typed peer from the same policy family. This does not admit two
+    /// arbitrary typed float families, and device functions never take this exemption.
     fn policy_float_constant_comparison(
         &self,
         lhs: &HirExpression,
@@ -602,34 +675,19 @@ impl TypeChecker<'_> {
         (is_cell(lhs_ty) && is_numeric_literal(rhs)) || (is_cell(rhs_ty) && is_numeric_literal(lhs))
     }
 
-    /// Enforce the numeric-equality admission law for `≅`/`≇` and `≈`/`≉`.
+    /// Validate the scalar value-equality type pair used by `≅`/`≇` and `≈`/`≉`.
     ///
-    /// THE ≅/≈ ADMISSION LAW (contract record, E1 equality-tier-respelling)
-    /// ====================================================================
-    /// `≅`/`≇` are promoted-exact: the operand widths join through
-    /// [`Self::numeric_bin`]'s comparison-join contract (`ops.rs:44-46`), then
-    /// the lowerings compare exactly at the joined representation. `≈`/`≉`
-    /// apply the `math.isclose` default in that same joined representation
-    /// (OQ3 settled default: `2^53 ≈ 2^53+1` verdicts verum). `≡` stays
-    /// fail-closed — mixed widths are rejected by
-    /// [`Self::exact_equality_types`].
+    /// Existing errors and structurally equal types return without further checks;
+    /// that equal-type case also admits non-numeric pairs. Callers checking fuzzy
+    /// operators must separately reject non-numeric operands before using this helper.
+    /// Unequal types must both be numeric and pass `numeric_bin`'s overflow-family
+    /// checks. Width differences and integer/decimal/float crossings alone are not
+    /// rejected here.
     ///
-    /// LOSSLESS-JOIN REQUIREMENT: the join must never wrap-identify distinct
-    /// values. Named acceptance rows — the runner is the semantics of record
-    /// (`values_equal`, `crates/radix-mir-runner/src/value.rs:982-1018`; the
-    /// operator need ruling is BINDING): `−1 ∷ int<i64> ≅
-    /// 18446744073709551615 ∷ int<u64>` and the cross-width
-    /// `9007199254740993 ∷ int<i64> ≅ 9007199254740992 ∷ int<u64>` both
-    /// verdict **falsum** on every surface that can compile a mixed-width
-    /// `≅`. The int↔fractus f64 join stays accepted (lossy at 2^53 is the
-    /// operator-accepted bound, so `2^53+1 ≅ 2^52×2` verdicts verum).
-    ///
-    /// WHY: exact `≡` rejects cross-width numeric pairs; both relaxed levels
-    /// reuse the same widening policy as arithmetic/ordering (`numeric_bin`),
-    /// then compare at the joined type in their respective lowerings.
-    ///
-    /// d11-6 ruling 22 (supersedes GT-2): `≅`/`≇`/`≈`/`≉` and ordering accept
-    /// every cross-family pair (integer, `d64`, float); `≡`/`≢` stay exact-type.
+    /// Appends diagnostics on rejection; unequal unresolved operands are not inferred
+    /// from their peer. Returns no joined type and does not convert operands or
+    /// specify a runtime tolerance: comparison execution belongs to lowering and its
+    /// consumer, not this admission check.
     pub fn numeric_value_equality_types(
         &mut self,
         lhs: TypeId,
@@ -649,15 +707,21 @@ impl TypeChecker<'_> {
             self.invalid_operand_types(NUMERIC_VALUE_EQUALITY_OPERANDS_REQUIRED, span);
             return;
         }
-        // d11-6 ruling 22: `≅`/`≇`/`≈`/`≉` accept every cross-family pair.
+        // Unequal numeric types use comparison admission rather than exact-type binding.
         self.numeric_bin(lhs, rhs, span);
     }
 
-    /// Enforce exact-type match for `≡`, `≢`, `est`, and `non est`.
+    /// Require structural type equality, not widening assignability, for an exact pair.
     ///
-    /// WHY: assignability may widen across representations; equality must not
-    /// erase deliberate annotations (`ascii`, sized numerics, precision-tagged
-    /// `instans`, …). Authors widen explicitly with `↦` before comparing.
+    /// Both IDs must belong to this checker. Existing errors suppress a new mismatch.
+    /// A monomorphic inference variable on either side is bound using the exact-bind
+    /// path; otherwise unequal types append `equality_exact_types_required` with
+    /// `TypeMismatch`. This returns no success flag: callers inspect diagnostics.
+    ///
+    /// Operand-sensitive exceptions such as `nihil`, numeric constants, field reads,
+    /// and value-side access markers belong to the expression-level caller. Without
+    /// those exceptions, preserving annotations avoids silently widening `ascii`,
+    /// sized numerics, or precision-tagged `instans` before comparison.
     pub fn exact_equality_types(&mut self, lhs: TypeId, rhs: TypeId, span: radix_lexer::Span) {
         let lhs_resolved = self.resolve_inferred_type(lhs);
         let rhs_resolved = self.resolve_inferred_type(rhs);
@@ -712,6 +776,7 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Peel a `ref` view only for field-read equality; direct reference values keep it.
     fn equality_field_read_carrier(&mut self, expr: &HirExpression, ty: TypeId) -> TypeId {
         if !matches!(expr.kind, HirExpressionKind::Field(_, _)) {
             return ty;
@@ -724,6 +789,12 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Validate same-width, same-policy integer operands after specialized bit rules.
+    ///
+    /// Two monomorphic holes default to `numerus`; a single hole takes its integer
+    /// peer. Existing errors propagate. Non-integers, width mismatches, or family
+    /// mismatches append diagnostics and return `error_type`. This classifier also
+    /// includes decimal `Numerus` shapes; operator-specific filtering is elsewhere.
     fn integer_bin(&mut self, lhs: TypeId, rhs: TypeId, span: radix_lexer::Span) -> TypeId {
         let lhs_resolved = self.resolve_inferred_type(lhs);
         let rhs_resolved = self.resolve_inferred_type(rhs);
@@ -774,32 +845,40 @@ impl TypeChecker<'_> {
         self.preferred_numeric_result_ty(lhs_resolved, rhs_resolved, lhs_shape)
     }
 
+    /// Return `numeric_shape` only for the `Numerus` primitive, including decimals.
+    ///
+    /// `None` means a float or an unrecognized carrier. Like `numeric_shape`, this
+    /// requires callers to resolve inference first and does not bind unknowns.
     pub(super) fn integer_shape(&self, ty: TypeId) -> Option<NumericShape> {
         let shape = self.numeric_shape(ty)?;
         (shape.prim == Primitive::Numerus).then_some(shape)
     }
 
-    /// Choose a shared result type for branch, match, and coalescing flows.
+    /// Choose a shared type for control-flow and aggregate joins, not a store.
     ///
-    /// The direction matters: if one side can be assigned to the other, the
-    /// destination type is preserved. Numeric peers use normal arithmetic
-    /// widening. All other incompatible flows are reported as type mismatches.
+    /// Both IDs belong to this checker. Open union holes accumulate members through
+    /// `unify_join` and stay open until finalization. Otherwise preserve an optional
+    /// operand that accepts its peer, then prefer the right assignable destination
+    /// before trying the left. Two tensors may unify shapes structurally even when
+    /// their shape IDs differ. Host integer peers next try an interval hull; other
+    /// numeric peers use `numeric_bin`, not the arithmetic result rule.
+    ///
+    /// May bind inference, constrain shapes, and intern a result. Incompatible joins
+    /// append a mismatch and return `error_type`; existing error/escape behavior in
+    /// assignability can instead preserve an operand type, so diagnostics remain the
+    /// authority for success.
     pub fn common_type(&mut self, a: TypeId, b: TypeId, span: radix_lexer::Span) -> TypeId {
         let left = self.resolve_inferred_type(a);
         let right = self.resolve_inferred_type(b);
 
-        // U-04: union-hole join. When either side of a branch/array/match join
-        // is a `∪` hole, the join is an accumulation: the other side
-        // contributes a member and the hole stays open (finalize solves it).
-        // Monomorphic and concrete expectations never widen — the body below
-        // is byte-for-byte today's behavior.
+        // Open union holes accumulate peers instead of binding to the first branch.
+        // Preserve the hole so finalization can solve it after all contributions.
         if self.infer_union_var_of(left).is_some() || self.infer_union_var_of(right).is_some() {
             return self.unify_join(a, b, span, COMMON_TYPE_MISMATCH);
         }
 
-        // F-009: Option preservation — when one side is Option<T> and the other
-        // side (T or nihil) can be lifted into it, the join must produce
-        // Option<T>, not unwrap to T.
+        // Test optional lifting before general assignment direction, otherwise a
+        // branch join could lose the absence admitted by one of its operands.
         if let Type::Option(_) = self.types.get(left)
             && self.types.is_assignable(right, left)
         {
@@ -830,7 +909,7 @@ impl TypeChecker<'_> {
         if !self.current_device_function
             && let Some(joined) = self.integer_hull_type(left, right, span)
         {
-            // d11-6 ruling 21: the smallest integer type holding both branches.
+            // A branch join must hold either interval, rather than the arithmetic result range.
             return joined;
         }
         if self.is_numeric(left) && self.is_numeric(right) {
@@ -840,7 +919,13 @@ impl TypeChecker<'_> {
         self.error_type
     }
 
-    /// Check postfix increment/decrement (`place ↑` / `place ↓`).
+    /// Check the writable place and integer category for postfix `↑`/`↓`.
+    ///
+    /// Both directions use the same check; `_op` is intentionally unused. Invalidates
+    /// the target's flow facts and annotates it through `check_lvalue`. Non-integers
+    /// and decimal widths append an operand diagnostic at `span`; lvalue errors may
+    /// also be recorded. This does not calculate an updated value or prove absence of
+    /// runtime overflow, and has no return type because it checks a statement.
     pub fn check_inc_dec(
         &mut self,
         _op: radix_hir::HirIncDecOp,
@@ -863,7 +948,23 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Check simple assignment and constrain the value from the target context.
+    /// Check `target ← value` using the receiving place's type as store context.
+    ///
+    /// The resolved HIR operands and checker facts must describe the same analysis.
+    /// Place validation belongs to `check_lvalue`; range and acquisition checks use
+    /// `check_store_expr`. The ordinary path restores a saved bare-binding flow fact
+    /// while checking the value, then records the store-index proof and invalidates
+    /// the target again. A shader path accepts an `f32` three-vector into a bare-path
+    /// four-vector target without normal carrier unification.
+    ///
+    /// Tracks unresolved shifted tensor views on bare bindings, clears stale view
+    /// facts for other values, and rejects storing unresolved views into projections.
+    /// Own-view destinations also check acquisition of the right-hand side.
+    ///
+    /// Returns the destination type even after many store/type diagnostics; an invalid
+    /// target or unresolved projected edge view returns `error_type`. The value is
+    /// still checked when the target is invalid or copy acquisition is refused.
+    /// This checks a store but does not execute one.
     pub fn check_assign(
         &mut self,
         target: &mut HirExpression,
@@ -943,8 +1044,11 @@ impl TypeChecker<'_> {
         target_ty
     }
 
-    /// The store position of `target ← value`: the receiving place's name and,
-    /// for a local whose type was inferred, where the type came from.
+    /// Build assignment diagnostic context from the receiving place.
+    ///
+    /// Bare bindings contribute their name and optional inferred-type source;
+    /// fields contribute their field name. Missing metadata and other projections
+    /// leave those details absent rather than inventing a source or display name.
     fn assignment_store_site(&self, target: &HirExpression) -> StoreSite {
         let site = StoreSite::new(radix_hir::HirStoreKind::Assignment);
         match &target.kind {
@@ -960,17 +1064,22 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Check conversion-directed assignment (`target ↤ value`, U+21A4).
+    /// Check conversion-directed assignment (`target ↤ source`) against a place type.
     ///
-    /// The left side goes through the ordinary lvalue rules: mutable place
-    /// with a resolved static type, no inference from the right value. The
-    /// right side is checked through the **same conversion registry** as an
-    /// explicit `value ↦ TargetType` ([`Self::check_conversio`], the
-    /// `convert.rs` deny-list + allow-list) using the place's resolved type as
-    /// the destination. Inline `⊥` default is typed before the store and must
-    /// satisfy the same target-type rule as explicit `↦` recovery. The result
-    /// type is the destination type (the stored value's type), matching
-    /// ordinary assignment.
+    /// Validate the place and invalidate its flow facts before checking the source.
+    /// The destination must have no hole detected by `destination_type_has_inference_hole`;
+    /// it is not inferred from the source. Delegate conversion admission to `check_conversio`
+    /// using that destination. `params` are conversion-policy symbols from this
+    /// analysis's interner; an empty slice supplies no policy arguments. `recovery`
+    /// is an inline conversion-failure fallback, or `None` when absent, and is passed
+    /// through to the conversion checker.
+    ///
+    /// Returns `error_type` for an invalid target, a detected destination hole, or an
+    /// otherwise successful enum (`Ordo`) conversion route, since assignment HIR
+    /// cannot carry that route. Other conversion diagnostics can accompany the
+    /// returned destination type. Invalid-target/copy-refusal paths still check the
+    /// source but do not visit recovery here. Registered conversion routes are not
+    /// rejected by this local route gate.
     pub fn check_conversio_assign(
         &mut self,
         target: &mut HirExpression,
@@ -1015,8 +1124,7 @@ impl TypeChecker<'_> {
         // `↤` carries no conversion row to its backends yet: an `ordo` row
         // fails closed here instead of reaching emission unrouted. Write
         // `target ← source ↦ T` instead.
-        // A registered `@ conversio` row keeps its pre-D9.3 `↤` typecheck
-        // admission (CTR-02 channel composition).
+        // This route gate does not reject registered conversion functions.
         if matches!(route, Some(radix_hir::HirConversioRoute::Ordo { .. }))
             && result_ty != self.error_type
         {
@@ -1026,17 +1134,22 @@ impl TypeChecker<'_> {
         target_ty
     }
 
-    /// Whether a destination type still contains an unresolved inference hole.
+    /// Probe conversion destinations for unresolved monomorphic type variables.
     ///
-    /// The destination of a `↤` must be a concrete conversion target. A bare
-    /// top-level `Infer` is covered by [`Self::is_infer`]; this walks the
-    /// container shapes so `lista<_>` / `tabula<_, _>` element holes are
-    /// caught too.
+    /// Walks the explicitly handled containers, references, aliases, tuples, unions,
+    /// and applied type arguments with a visited set. It does not inspect size/index
+    /// arguments, union inference holes, marker holes, or unlisted type variants.
+    /// Thus `false` is this probe's result, not proof that every kind of inference
+    /// state in an arbitrary type graph is resolved.
     fn destination_type_has_inference_hole(&self, ty: TypeId) -> bool {
         let mut seen = FxHashSet::default();
         self.destination_type_has_inference_hole_inner(ty, &mut seen)
     }
 
+    /// Walk supported type edges once per resolved `TypeId` to avoid revisiting cycles.
+    ///
+    /// `seen` belongs to one destination probe. Revisiting an ID contributes no new
+    /// hole; only an encountered `Type::Infer` returns `true` directly.
     fn destination_type_has_inference_hole_inner(
         &self,
         ty: TypeId,
@@ -1085,6 +1198,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Recognize the local shader assignment exception for a bare-path `f32` four-vector.
+    ///
+    /// Despite the name, this predicate tests shader context and type, not whether
+    /// the path denotes a particular output definition.
     fn is_shader_vec3_to_vec4_output_target(
         &self,
         target: &HirExpression,
@@ -1095,6 +1212,10 @@ impl TypeChecker<'_> {
             && self.is_f32_vector_width(target_ty, 4)
     }
 
+    /// Match a direct vector carrier with the interned `f32` element and literal width.
+    ///
+    /// Resolves aliases/substitutions on the outer type but does not peel access
+    /// markers or evaluate symbolic widths. Missing `f32` in the table returns `false`.
     fn is_f32_vector_width(&self, ty: TypeId, width: u64) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         let Some(f32_id) = self
@@ -1109,12 +1230,19 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Check unary operators and return the operator result type.
+    /// Check a unary expression's operand and return its result type.
     ///
-    /// `Neg` and `BitNot` preserve the operand's width, so the expected type
-    /// propagates to the operand to let bare literals infer the correct width
-    /// (e.g., `-1.0` in an `f32` context). `Not` returns `bivalens` regardless
-    /// of context, so its operand is checked without an expected type.
+    /// `expected == None` supplies no contextual hint. Negation and bit complement
+    /// filter and propagate numeric expectations, while logical `Not` does not.
+    /// Integer range, bit-word, list, and tensor/register rules run before the scalar
+    /// fallback where applicable. The minimum signed-64 literal is checked by its
+    /// full negated value rather than rejecting its positive magnitude.
+    ///
+    /// Annotates/rewrites the operand through expression checking, may bind inference,
+    /// and appends operand diagnostics. Invalid scalar logical operands retain a
+    /// boolean type; erroneous numeric operands usually yield `error_type`, but the
+    /// scalar negation fallback can retain the operand type after diagnosing it.
+    /// No arithmetic is executed here, and a returned type alone is not acceptance.
     pub fn check_unary(
         &mut self,
         op: radix_hir::HirUnOp,
@@ -1224,12 +1352,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Check the operands of `+ - * / %`.
+    /// Check `+ - * / % ÷` operands with exact host integer constants where possible.
     ///
-    /// Integer constants are untyped exact values (d11-6 ruling 12): beside a
-    /// trapping integer they are not shaped to its width. Float, word and
-    /// hole peers keep the peer-shaping rule. Device functions keep the
-    /// pre-range shaping unchanged.
+    /// A trapping-integer peer does not force an exact integer constant to its width.
+    /// Float, word, bit-word, and inference peers may supply literal context instead.
+    /// Device functions use the peer-shaped path. `expected` is an optional enclosing
+    /// hint; this returns operand types and annotations, not a validated result pair.
     fn check_arithmetic_operands(
         &mut self,
         lhs: &mut HirExpression,
@@ -1267,6 +1395,13 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Shape numeric literals from a typed peer or enclosing expectation.
+    ///
+    /// A lone non-literal is checked first so its type can guide the literal even
+    /// when it is written on the right. Two literals use the left result to guide
+    /// the right. This is typechecking order, not runtime evaluation order; two
+    /// non-literals are checked left-to-right. Bit-word literal shaping takes
+    /// precedence over generic numeric context.
     fn check_arithmetic_operands_legacy(
         &mut self,
         lhs: &mut HirExpression,
@@ -1311,11 +1446,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// F9 ruling 30: in a comparison an untyped constant beside a decimal
-    /// operand joins the decimal family by exact value, so `d ≅ 4.2` compares
-    /// decimal 4.2 and `d < 0.123456789` is `decimal_literal_out_of_range`.
-    /// `None` when `expr` is not a constant or `peer` is not a decimal; the
-    /// caller then checks `expr` as before.
+    /// Check a comparison constant against a decimal peer's exact decimal context.
+    ///
+    /// `None` means device context, a non-constant expression, or a non-decimal peer;
+    /// no expression check is performed in those cases. `Some` carries the checked
+    /// type, including recovery types accompanied by diagnostics such as decimal
+    /// literal overflow. May recheck an already annotated operand to apply context.
     pub(super) fn check_constant_beside_decimal(
         &mut self,
         expr: &mut HirExpression,
@@ -1331,6 +1467,12 @@ impl TypeChecker<'_> {
         Some(self.check_expr_with_expected(expr, Some(peer)))
     }
 
+    /// Filter an enclosing type hint for a numeric literal's family.
+    ///
+    /// `None` means no expectation, not a numeric literal, or no compatible numeric
+    /// shape. Accepted hints are stripped of aliases/access markers; written fractional
+    /// digits may take decimal context even though their initial family is `Fractus`.
+    /// This does not check literal range or bind inference.
     pub(super) fn literal_numeric_expected(
         &self,
         expr: &HirExpression,
@@ -1343,6 +1485,10 @@ impl TypeChecker<'_> {
             .map(|_| self.numeric_expected_type(expected))
     }
 
+    /// Derive a compatible numeric literal hint from an already-checked peer.
+    ///
+    /// Uses the same family test and carrier stripping as `literal_numeric_expected`.
+    /// `None` means the peer cannot supply context, not an operand error.
     pub(super) fn literal_numeric_expected_from_peer(
         &self,
         expr: &HirExpression,
@@ -1355,6 +1501,10 @@ impl TypeChecker<'_> {
             .map(|_| self.numeric_expected_type(peer))
     }
 
+    /// Strip access markers and alias chains to the value type used for literal context.
+    ///
+    /// The caller must resolve substitutions first and decide whether the result is
+    /// numeric; this function returns other carriers unchanged and binds no holes.
     pub(super) fn numeric_expected_type(&self, ty: TypeId) -> TypeId {
         // Numeric shape discovery accepts access-marked places, but literal
         // slot inference (for example, `expected_decimal_slot_type`) needs the
@@ -1367,12 +1517,24 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Check binary operators and return the expression result type.
+    /// Check binary operands, select an operator result, and adopt a lifted element hint.
     ///
-    /// This is where call/access-independent control-flow values are shaped:
-    /// comparisons become `bivalens`, arithmetic preserves exact numeric widths,
-    /// text `+` requires both operands to be cord text, and coalescing encodes the local
-    /// optional/`nihil` result contract.
+    /// All IDs and any expected type belong to this analysis. `expected == None`
+    /// supplies no context; `Some` guides literal checking and final lifted-element
+    /// adoption, not a blanket assignment check. Specialized bit, collection, tensor,
+    /// and text paths precede scalar fallback. Operand checking may rewrite HIR and
+    /// update inference, shape, and comparison facts; the caller records this result
+    /// on the enclosing expression.
+    ///
+    /// Appends diagnostics and returns a recovery type on invalid input. Comparisons
+    /// and logical operations can return booleans despite errors, while lifted forms
+    /// can return aggregate result types rather than scalar booleans. Ordering with
+    /// an `ignotum` carrier preserves `ignotum`.
+    ///
+    /// # Panics
+    ///
+    /// Panics for `Between` or `NotBetween`: the expression dispatcher must send
+    /// unresolved membership to `check_membership` before this function.
     pub fn check_binary(
         &mut self,
         op: HirBinOp,
@@ -1384,6 +1546,12 @@ impl TypeChecker<'_> {
         self.adopt_expected_lift_element(result, expected)
     }
 
+    /// Dispatch a binary operator before applying the enclosing lifted-element hint.
+    ///
+    /// Specialized aggregate handlers return `None` only when they do not own the
+    /// pair. A handled error must stop fallback, otherwise an unsupported aggregate
+    /// operation could be silently accepted as scalar arithmetic. Operand expectations
+    /// are chosen before result admission; they are not implicit stores.
     fn check_binary_unadopted(
         &mut self,
         op: HirBinOp,
@@ -1424,7 +1592,8 @@ impl TypeChecker<'_> {
                 } else if let Some(result) =
                     self.check_addita_plus(HirBinOp::Add, lhs_ty, rhs_ty, lhs.span)
                 {
-                    // Numeric tensor/vector/matrix `+` is the live `addita` / `.added()` op.
+                    // Equal-shape aggregate addition must precede scalar lifting so
+                    // it constrains both complete operand shapes.
                     result
                 } else if let Some(result) =
                     self.check_tensor_lift_arith(HirBinOp::Add, lhs, rhs, lhs_ty, rhs_ty)
@@ -1450,8 +1619,8 @@ impl TypeChecker<'_> {
                 } else if let Some(result) =
                     self.check_addita_plus(HirBinOp::Sub, lhs_ty, rhs_ty, lhs.span)
                 {
-                    // Numeric tensor/vector/matrix `-` is the live `subtracta` / `.subtract()` op.
-                    // Same-shape / tensor-broadcast contract as `+` — no extra broadcast.
+                    // Paired aggregates use the same equal-shape gate as addition;
+                    // scalar broadcasting is considered only by the next handler.
                     result
                 } else if let Some(result) =
                     self.check_tensor_lift_arith(HirBinOp::Sub, lhs, rhs, lhs_ty, rhs_ty)
@@ -1584,11 +1753,9 @@ impl TypeChecker<'_> {
                     self.integer_bin(lhs_ty, rhs_ty, lhs.span)
                 }
             }
-            // TENSOR-GLYPHS-1B rank rules: the glyph products dispatch on the
-            // built-in static-shape families. Operand shapes that are not
-            // statically known (shape-generic widths, inference holes) fail
-            // closed — the library-generic overload surface is deferred to
-            // Phase 2 and must never silently pass as scalar arithmetic.
+            // Product glyphs have their own rank/element contracts. They must not
+            // fall through to scalar arithmetic when a carrier or shape is unsupported;
+            // each product checker owns its admitted symbolic-shape exceptions.
             HirBinOp::Dot => self.check_glyph_dot(op, lhs, rhs),
             HirBinOp::Cross => self.check_glyph_cross(op, lhs, rhs),
             HirBinOp::TensorProduct => self.check_glyph_tensor_product(op, lhs, rhs),
@@ -1596,10 +1763,16 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Operands and admission law of `≅`, `≇`, `≈`, `≉`.
+    /// Check operands and admission for promoted-exact `≅`/`≇` or fuzzy `≈`/`≉`.
     ///
-    /// A written constant beside a decimal peer joins the decimal family by
-    /// exact value before the aggregate and value-comparison rules run.
+    /// Decimal constants receive peer context before aggregate and scalar checks.
+    /// List/tensor results and supported aggregate fuzzy comparisons take precedence.
+    /// Only promoted-exact forms accept cross-precision `instans` here. Fuzzy scalar
+    /// forms must reject concrete non-numeric peers explicitly because the shared
+    /// equality helper otherwise admits any structurally equal pair.
+    ///
+    /// A scalar result is `bivalens` even when admission emits diagnostics; delegated
+    /// lifting can instead return an aggregate boolean type or `error_type`.
     fn check_approximate_equality_binary(
         &mut self,
         op: HirBinOp,
@@ -1660,10 +1833,13 @@ impl TypeChecker<'_> {
         self.bool_type()
     }
 
-    /// Operands and admission law of `≡`/`≢`, `est`/`non est`.
+    /// Check exact equality and identity operands with expression-sensitive exceptions.
     ///
-    /// `nihil` peers and written-constant exemptions skip the exact-type
-    /// rule; every other pair compares its carrier exactly.
+    /// Bit-word and eligible tensor comparisons run first. Scalar `nihil`, numeric
+    /// constant, policy-float literal, and supported word-pair exceptions bypass the
+    /// exact-type gate; remaining pairs compare their adjusted field/value carriers.
+    /// Returns `bivalens` after scalar diagnostics rather than poisoning the enclosing
+    /// condition. Delegated aggregate handlers may return their own recovery type.
     fn check_equality_binary(
         &mut self,
         op: HirBinOp,
@@ -1698,11 +1874,13 @@ impl TypeChecker<'_> {
         self.bool_type()
     }
 
-    /// Operands and comparison join of `<`, `>`, `≤`, `≥`.
+    /// Check ordering operands through collection, contract, text, and numeric rules.
     ///
-    /// Collection, tensor, contract, and text orderings each have their own
-    /// adapter; the scalar remainder compares exact numeric values through
-    /// [`Self::numeric_ordering_bin`].
+    /// An outer `ignotum` carrier returns `ignotum` before specialized admission.
+    /// Bit/list/tensor handlers may return their own result; contract ordering can
+    /// rewrite operands, and enum ordering records discriminants by left operand ID.
+    /// Scalar `instans`, text, word, and literal exemptions precede `numeric_ordering_bin`.
+    /// The final scalar result is boolean even after diagnostics.
     fn check_ordering_binary(
         &mut self,
         op: HirBinOp,
@@ -1735,13 +1913,12 @@ impl TypeChecker<'_> {
             return result;
         }
         if let Some(result) = self.check_contract_ordering(op, lhs, rhs, lhs_ty, rhs_ty) {
-            // D1.4: genus/parameter glyphs call `compare`; tuples
-            // order lexicographically.
+            // Contract and tuple ordering need their own operand adaptation before
+            // scalar numeric admission can run.
             return result;
         }
         if let Some(result) = self.check_ordo_order_compare(lhs, lhs_ty, rhs_ty) {
-            // Operator ruling 2026-10-15: two values of one
-            // `ordo` order by their declared discriminants.
+            // Enum order uses declared discriminants rather than declaration positions.
             return result;
         }
         if self.is_instans(lhs_ty) && self.is_instans(rhs_ty) {
@@ -1751,16 +1928,14 @@ impl TypeChecker<'_> {
             || (self.is_ascii(lhs_ty) || self.is_bounded_ascii(lhs_ty))
                 && (self.is_ascii(rhs_ty) || self.is_bounded_ascii(rhs_ty))
         {
-            // D1.6: whole-string text order is Unicode code-point order; bounded cords
-            // use the same law as their unbounded carrier.
+            // Bounded text keeps its carrier's ordering law; no numeric join is needed.
         } else if self.scalar_ordered_text_bin(lhs, rhs, lhs_ty, rhs_ty, lhs.span) {
-            // Single-scalar Unicode order (Seam B); not lexicographic cord compare.
+            // Scalar Unicode ordering is distinct from lexicographic whole-text ordering.
         } else if self.word_pair(lhs, rhs) {
             // Both sides are values of one `saturating` word, computed
             // exactly: they compare by value.
         } else if self.word_value_comparison(lhs, lhs_ty, rhs, rhs_ty) {
-            // A `wrapping`/`saturating` word beside a constant or a
-            // plain integer: exact values (rulings 12, 22).
+            // This comparison does not store back into the word's overflow family.
         } else if self.policy_float_constant_comparison(lhs, lhs_ty, rhs, rhs_ty) {
             // A float cell beside a written constant: exact values.
         } else {
@@ -1769,15 +1944,15 @@ impl TypeChecker<'_> {
         self.bool_type()
     }
 
-    /// Admission law for `≺ ≻ ≤ ≥` over two values of one `ordo` enum.
+    /// Record integer discriminants for ordering two values of the same `ordo` enum.
     ///
-    /// Operator ruling 2026-10-15: two values of the same
-    /// `ordo` order by their declared discriminants, not by declaration
-    /// position. The resolved rows are recorded on the analyzed unit keyed by
-    /// the comparison's left-operand id, mirroring how `tensor_edge_policies`
-    /// is filled; lowering converts both operands to those integers. A
-    /// different enum on either side, or a string-valued `ordo` with no
-    /// numeric discriminants, keeps the ordinary mismatch path.
+    /// `None` leaves ordinary ordering admission in charge when definitions differ,
+    /// metadata is absent, or a member is string-valued. Missing explicit values use
+    /// the preceding value plus one with wrapping `i64` arithmetic, starting at zero.
+    /// On success, records variant/value rows in `tensor_edge_policies.ordo_order`
+    /// under the left operand's analysis-local `HirId` and returns `Some(bivalens)`.
+    /// Lowering uses these rows rather than declaration positions. An empty metadata
+    /// list records empty rows; this helper does not reject it.
     fn check_ordo_order_compare(
         &mut self,
         lhs: &HirExpression,
@@ -1807,9 +1982,19 @@ impl TypeChecker<'_> {
         Some(self.bool_type())
     }
 
-    /// `·` inner product: contracts the inner dimension(s). vec·vec → scalar;
-    /// matrix·matrix and the two matvec forms keep the pinned rank-1 result;
-    /// rank-2 tensor·tensor contracts through the matmul shape contract.
+    /// Check `·` for vector inner products, matrix products, and tensor matmul.
+    ///
+    /// Equal-width vectors return their shared numeric element. Literal matrix
+    /// products return `[lhs_rows, rhs_columns]`; matrix/vector and vector/matrix
+    /// products return vectors of the surviving dimension. Matrix/matrix also admits
+    /// two-axis symbolic shapes whose inner index expressions compare equal.
+    ///
+    /// Tensor pairs allocate a result shape hole and delegate rank, contraction,
+    /// and batch rules to `tensor_index.rs`, including rank-two by rank-one promotion.
+    /// That delegated checker may report errors while this helper still returns the
+    /// fresh tensor type. Other local admission failures diagnose the glyph and
+    /// return `error_type`. Elements normally require numeric structural equality;
+    /// tensor matmul additionally accepts the directed BF16/F32 pair.
     fn check_glyph_dot(
         &mut self,
         op: HirBinOp,
@@ -1845,12 +2030,10 @@ impl TypeChecker<'_> {
                 else {
                     return self.error_type;
                 };
-                // WHY: rank-2 receiver × rank-1 tensor is the GEMV promotion
-                // arm. It routes through the same matmul contract as the
-                // `matmul` intrinsic; the contract promotes the RHS to [K, 1]
-                // for dispatch and demotes the result back to rank 1. Whole
-                // shapes, rank-1 receivers, and higher ranks still fail closed
-                // with the contract diagnostics.
+                // The glyph wrapper shares matmul shape checks but also admits a
+                // rank-two receiver with a rank-one RHS: promote [K] to [K, 1]
+                // for contraction and expose [M] as the result. Batched shapes and
+                // unsupported ranks remain the delegated checker's responsibility.
                 let (result, result_shape) =
                     super::tensor_index::tensor_with_fresh_shape_hole(self, elem);
                 super::tensor_index::constrain_glyph_matmul_result_shape(
@@ -1871,12 +2054,9 @@ impl TypeChecker<'_> {
                     crate::literal_matrix_shape(lhs_shape, self.types),
                     crate::literal_matrix_shape(rhs_shape, self.types),
                 ) else {
-                    // S0-G7: glyph-static but parametric operands
-                    // (`matrix<f32, [R, K]> · matrix<f32, [K, C]>` in a
-                    // size-generic body) check symbolically instead of
-                    // demanding literal shapes: the inner dimensions must be
-                    // the same index term, and the result keeps the operand
-                    // outer dimensions.
+                    // A symbolic matrix product need not know literal dimensions:
+                    // equal inner index expressions suffice, and the outer terms
+                    // can be carried unchanged into the result shape.
                     if let (Some((lhs_rows, lhs_k)), Some((rhs_k, rhs_cols))) = (
                         self.matrix_shape_dims(lhs_shape),
                         self.matrix_shape_dims(rhs_shape),
@@ -1943,7 +2123,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// `×` cross product: 3-vectors only (width-3 pin), same shape result.
+    /// Check `×` for equal numeric element types and two concrete width-three vectors.
+    ///
+    /// Returns the resolved left vector type. Different widths, equal widths other
+    /// than three, unsupported carriers, and element mismatches have distinct glyph
+    /// diagnostics and return `error_type`. No tensor or symbolic-width fallback runs.
     fn check_glyph_cross(
         &mut self,
         op: HirBinOp,
@@ -1979,8 +2163,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// `⊗` outer product: vector⊗vector → matrix (rank sum). Kronecker on
-    /// matrices/tensors is deferred to Phase 2 and fails closed here.
+    /// Check vector `⊗` vector and construct a matrix with the two operand widths.
+    ///
+    /// Numeric elements must be structurally equal. Concrete widths use the literal
+    /// matrix constructor; otherwise both index terms must be literal or parameter
+    /// nodes for a symbolic shape. Unsupported widths or non-vector pairs append a
+    /// glyph diagnostic and return `error_type`; matrix/tensor Kronecker products are
+    /// not implemented by this rule.
     fn check_glyph_tensor_product(
         &mut self,
         op: HirBinOp,
@@ -2004,9 +2193,8 @@ impl TypeChecker<'_> {
             if let (Some(lhs_n), Some(rhs_m)) = (lhs_lit, rhs_lit) {
                 return self.glyph_matrix_type(elem, lhs_n, rhs_m);
             }
-            // S0-G8: glyph-static but parametric widths keep the outer
-            // product symbolic — `vector<f32, size N> ⊗ vector<f32, size 1>` is
-            // `matrix<f32, [N, 1]>` instead of demanding literals.
+            // An outer product contracts nothing, so literal/parameter width terms
+            // can be carried directly into a symbolic two-axis result.
             if let Some(shape) = self.glyph_symbolic_outer_shape(lhs_width, rhs_width) {
                 return self.types.matrix_with_shape(elem, shape);
             }
@@ -2018,10 +2206,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Numeric `+`/`-` on tensor / vector / matrix require equal shapes.
+    /// Dispatch equal-shape aggregate `+`/`-` before scalar lifting.
     ///
-    /// Tensor glyphs do not inherit the unretired methods' broadcast contract.
-    /// `None` leaves scalar arithmetic and scalar lifting to their own paths.
+    /// Resolves aliases/substitutions and peels access markers. Two tensors constrain
+    /// their shapes; two vectors or matrices require equal complete operand types.
+    /// `None` means no matching carrier pair, leaving scalar/aggregate lifting to the
+    /// caller. `Some(error_type)` means this path rejected its pair, with diagnostics.
+    /// There is no implicit broadcasting between these paired aggregates.
     fn check_addita_plus(
         &mut self,
         op: HirBinOp,
@@ -2069,6 +2260,12 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Compute a numeric tensor `+`/`-` element, then constrain operand shapes equal.
+    ///
+    /// Element range arithmetic precedes shape equality so the result describes
+    /// computed values, not a store back to the original element width. Returns a
+    /// new tensor using the resolved left shape. Non-numeric elements, element-rule
+    /// errors, or newly emitted shape diagnostics return `error_type`.
     fn check_tensor_addita_plus(
         &mut self,
         op: HirBinOp,
@@ -2084,9 +2281,8 @@ impl TypeChecker<'_> {
             self.invalid_operand_types(TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED, span);
             return self.error_type;
         }
-        // The element takes the scalar range rule for `op` (operator ruling
-        // 2026-10-15): `tu8 + tu8` is `tu16`, `tu8 - tu8` is `ti16`, and the
-        // width applies only at the store.
+        // Compute the element's value range without an implicit store to its old width:
+        // two u8 elements can require u16 for addition or i16 for subtraction.
         let elem = self.lift_range_element(op, (lhs_elem, None), (rhs_elem, None), span);
         if self.is_error(elem) {
             return self.error_type;
@@ -2100,6 +2296,13 @@ impl TypeChecker<'_> {
         self.types.intern(Type::Tensor(elem, shape))
     }
 
+    /// Apply `+`/`-` range arithmetic to structurally equal vector/matrix operands.
+    ///
+    /// `non_numeric_issue` selects the caller's element diagnostic; otherwise unequal
+    /// complete types use the argument-mismatch issue. An unchanged element reuses
+    /// the left type. A changed element rebuilds the register with its original extent;
+    /// if register extraction unexpectedly fails, the left type is retained. This
+    /// helper returns `error_type` after element or operand admission errors.
     #[allow(clippy::too_many_arguments)]
     fn check_same_shape_addita_plus(
         &mut self,
@@ -2121,8 +2324,7 @@ impl TypeChecker<'_> {
             self.invalid_operand_types(ARGUMENT_TYPE_MISMATCH, span);
             return self.error_type;
         }
-        // The element takes the scalar range rule for `op` and the width
-        // applies only at the store (operator ruling 2026-10-15).
+        // A register operation computes values; only a later store applies the old width.
         let elem = self.lift_range_element(op, (lhs_elem, None), (rhs_elem, None), span);
         if self.is_error(elem) {
             return self.error_type;
@@ -2136,7 +2338,14 @@ impl TypeChecker<'_> {
         self.register_result(&register, elem)
     }
 
-    /// `⊙`/`⊘` Hadamard arithmetic: identical built-in shapes produce the identical shape.
+    /// Check `⊙`/`⊘` with paired aggregate shapes, never scalar broadcasting.
+    ///
+    /// Vectors/matrices require equal numeric element types and equal concrete
+    /// shapes, returning the left carrier. Tensors join compatible numeric elements
+    /// and unify shape indices through a fresh result hole. Lists and queues/stacks
+    /// delegate their element/capacity rules. Local rejections append diagnostics and
+    /// return `error_type`; successful shape construction still requires the outer
+    /// checker to inspect diagnostics from constraints.
     fn check_glyph_hadamard(
         &mut self,
         op: HirBinOp,
@@ -2248,8 +2457,12 @@ impl TypeChecker<'_> {
         self.error_type
     }
 
-    /// Check both glyph operands and resolve; `None` carries an already
-    /// reported error so the caller returns `error_type`.
+    /// Check glyph operands and expose value carriers with access markers removed.
+    ///
+    /// Applied aliases expand through `value_carrier_type`. `None` means an operand
+    /// already has an error type or a monomorphic hole remains; the latter appends an
+    /// unsupported-operand diagnostic. Does not itself prove concrete ranks, shapes,
+    /// or numeric elements, which each product rule checks separately.
     fn glyph_operand_types(
         &mut self,
         op: HirBinOp,
@@ -2261,11 +2474,9 @@ impl TypeChecker<'_> {
         if self.is_error(lhs_ty) || self.is_error(rhs_ty) {
             return None;
         }
-        // S0-G2: glyph operands are value-transparent through applied aliases
-        // — `Vector<3> ⊗ Vector<2>` dispatches on the builtin carriers. The
-        // declared `copy`/`mut`/`own` access marker on a carrier (`varia
-        // tensor<f32, [2, 2]> acc ← copy w`) is an acquisition fact, not part
-        // of the value shape, so peel it like the call and access paths do.
+        // Applied aliases describe the same value shape as their expanded carrier.
+        // Acquisition markers also do not change a product's rank or element shape,
+        // so remove them only after expanding the carrier.
         let lhs_resolved = self.value_carrier_type(lhs_ty);
         let rhs_resolved = self.value_carrier_type(rhs_ty);
         let (_, lhs_resolved) = self.types.peel_access_marker(lhs_resolved);
@@ -2277,9 +2488,12 @@ impl TypeChecker<'_> {
         Some((lhs_resolved, rhs_resolved))
     }
 
-    /// Require numeric elements for tensor matmul, admitting only the packed
-    /// BF16-weight × F32-input combination. The result of that bounded arm is
-    /// F32; every other mixed pair remains fail-closed.
+    /// Choose tensor matmul's numeric element, with a directed BF16/F32 exception.
+    ///
+    /// Both elements must be tensor-numeric. For `Dot` only, effective BF16 on the
+    /// left and F32 on the right return the right element ID, without checking packed
+    /// storage here. All other pairs use strict structural element equality.
+    /// `None` means rejection with a numeric-element or element-mismatch diagnostic.
     fn glyph_matmul_numeric_element(
         &mut self,
         op: HirBinOp,
@@ -2310,7 +2524,10 @@ impl TypeChecker<'_> {
         self.glyph_numeric_element(op, lhs_elem, rhs_elem, span)
     }
 
-    /// Require numeric, strictly equal elements for a glyph product.
+    /// Return the left element if both are tensor-numeric and structurally equal.
+    ///
+    /// `None` means a numeric-element or element-mismatch diagnostic was appended.
+    /// This does not bind unknown elements or apply scalar widening.
     fn glyph_numeric_element(
         &mut self,
         op: HirBinOp,
@@ -2331,9 +2548,12 @@ impl TypeChecker<'_> {
         Some(lhs_elem)
     }
 
-    /// Element of a tensor `⊙`/`⊘` (F9): numeric elements of one family join
-    /// (identical elements stay); a family crossing is the glyph's element
-    /// mismatch. Vector and matrix `⊙` keep the strict rule above.
+    /// Choose tensor Hadamard elements while keeping vector/matrix rules strict.
+    ///
+    /// Tensor-numeric identical elements are reused. Other peers must share a numeric
+    /// primitive and decimal/non-decimal category before `lift_join_element` chooses
+    /// a value type. `None` means rejection with a local glyph diagnostic or an error
+    /// from the lifted numeric join. Overflow-family checks remain with that join.
     fn glyph_tensor_element(
         &mut self,
         op: HirBinOp,
@@ -2362,7 +2582,11 @@ impl TypeChecker<'_> {
         (!self.is_error(joined)).then_some(joined)
     }
 
-    /// Both vector widths as literals; non-static widths fail closed.
+    /// Extract both vector widths as compile-time values representable by `u8`.
+    ///
+    /// Uses `literal_vector_width`, which can evaluate supported constant expressions.
+    /// `None` appends a static-shape diagnostic if either extraction fails, including
+    /// symbolic/runtime widths or values outside the representable range.
     fn glyph_vector_widths(
         &mut self,
         op: HirBinOp,
@@ -2380,7 +2604,10 @@ impl TypeChecker<'_> {
         Some((lhs_n, rhs_n))
     }
 
-    /// Result of `⊙`: the operand shape when both shapes are identical.
+    /// Reuse an operand type for equal Hadamard shapes or diagnose their mismatch.
+    ///
+    /// The caller supplies a previously checked shape comparison; `false` appends the
+    /// glyph-specific shape issue and returns `error_type`.
     fn glyph_same_shape_result(
         &mut self,
         op: HirBinOp,
@@ -2396,6 +2623,9 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Intern a vector result with a literal width in the checker's index arena.
+    ///
+    /// The caller has already established element admissibility and dimension rules.
     fn glyph_vector_type(&mut self, elem: TypeId, width: u8) -> TypeId {
         let width = self
             .types
@@ -2403,9 +2633,11 @@ impl TypeChecker<'_> {
         self.types.vector_with_width(elem, width)
     }
 
-    /// Symbolic `⊗` result shape `[lhs, rhs]` when both widths are
-    /// glyph-static terms (literal or param); anything less static stays a
-    /// genuine `glyph_static_shape_required` rejection from the caller.
+    /// Build `[lhs_width, rhs_width]` for a symbolic outer product.
+    ///
+    /// Both indices must be direct literal or parameter nodes. `None` emits no
+    /// diagnostic and leaves static-shape rejection to the caller; this path does not
+    /// accept affine terms merely because other width helpers can evaluate them.
     fn glyph_symbolic_outer_shape(
         &mut self,
         lhs_width: crate::IndexId,
@@ -2424,7 +2656,10 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// The two raw dimension terms of a matrix shape, literal or parametric.
+    /// Extract two raw dimension IDs from an exactly two-element index tuple.
+    ///
+    /// `None` means another shape form or arity. No dimension evaluation, inference
+    /// resolution, or literal/parameter restriction is performed here.
     fn matrix_shape_dims(
         &self,
         index_id: radix_types::IndexId,
@@ -2438,6 +2673,10 @@ impl TypeChecker<'_> {
         Some((*rows, *columns))
     }
 
+    /// Intern a matrix result with literal rows/columns in the shared index arena.
+    ///
+    /// The caller has already checked element and contraction rules; this only
+    /// constructs the result carrier and its two-axis tuple.
     fn glyph_matrix_type(&mut self, elem: TypeId, rows: u8, columns: u8) -> TypeId {
         let rows = self.types.intern_index(IndexExpr::Literal(u64::from(rows)));
         let columns = self
@@ -2449,6 +2688,9 @@ impl TypeChecker<'_> {
         self.types.matrix_with_shape(elem, shape)
     }
 
+    /// Append an invalid-operand issue with the glyph spelling as the `op` argument.
+    ///
+    /// Uses `?` for a non-glyph operator; callers normally pass a product glyph.
     fn glyph_invalid_operand(
         &mut self,
         op: HirBinOp,
@@ -2462,6 +2704,13 @@ impl TypeChecker<'_> {
         );
     }
 
+    /// Check bitwise/shift operands before bit-word and integer-range admission.
+    ///
+    /// Host integer constants remain exact where possible, while typed peers can
+    /// shape literals. Bit-word peers shape non-shift literals to their bit width;
+    /// a bit-word shift count instead remains an integer, not another bit word.
+    /// Device functions use the ordinary literal/peer path. `expected` is optional
+    /// context, and the returned pair can carry diagnostics or error types.
     fn check_integer_operands(
         &mut self,
         op: HirBinOp,
@@ -2533,6 +2782,17 @@ impl TypeChecker<'_> {
         (lhs_ty, rhs_ty)
     }
 
+    /// Check optional defaulting without confusing absence with call failure.
+    ///
+    /// A direct failable call with non-optional, non-`nihil` success is diagnosed
+    /// before tensor or scalar defaulting; coalescing does not handle its alternate-exit channel.
+    /// Tensor coalescing delegates to the lifting rules. For `Option<T>`, an optional
+    /// fallback keeps `Option<T>`, `nihil` keeps it optional, and a concrete fallback
+    /// checked against `T` produces `T`. A `nihil` left side takes the fallback type;
+    /// other pairs use `common_type_with_consts`.
+    ///
+    /// Diagnostics can accompany a retained result type, including a fallback mismatch.
+    /// The right side is checked for types even though runtime defaulting is conditional.
     fn check_coalesce(&mut self, lhs: &mut HirExpression, rhs: &mut HirExpression) -> TypeId {
         let failable_before = self.failable_calls_checked;
         let lhs_ty = self.check_expr(lhs);
@@ -2599,15 +2859,14 @@ impl TypeChecker<'_> {
 }
 
 impl TypeChecker<'_> {
-    /// The unified membership operator (`∈` / `∉`).
+    /// Resolve `∈`/`∉` from the right operand's static carrier.
     ///
-    /// The parser cannot tell a range from a collection, so it records the
-    /// placeholder `Between` / `NotBetween`. The right operand's static type
-    /// decides: an `intervallum` retargets the node in place to `InRange` /
-    /// `NotInRange` and takes the range rule (numeric left, element unified
-    /// with the bound); every other right operand keeps the collection variant
-    /// and takes [`Self::check_membership_rhs`]. The recorded operator is the
-    /// resolved one, which is what MIR, AIR and every emitter read.
+    /// The caller supplies `Between` or `NotBetween` and mutable resolved-HIR operands.
+    /// Both operands are checked first. An `intervallum` rewrites the operator in place
+    /// to `InRange`/`NotInRange` and uses range admission; other carriers keep the
+    /// collection operator and use `check_membership_rhs`. This prevents lowering
+    /// from having to guess whether membership means range or collection containment.
+    /// Always returns `bivalens`, including after operand diagnostics.
     pub(super) fn check_membership(
         &mut self,
         op: &mut HirBinOp,
@@ -2628,22 +2887,24 @@ impl TypeChecker<'_> {
         self.bool_type()
     }
 
-    /// The right-operand rule of the collection form of membership.
+    /// Validate collection membership against a known element or key type.
     ///
-    /// After peeling aliases and access markers the right operand must be a
-    /// `lista` (bounded or not), a `copia` or a `tabula` (membership by key).
-    /// A `textus` / `ascii` right operand (bounded or not) is rejected with
-    /// `membership_over_text`: membership never applies to text (operator
-    /// ruling OD-1), the text method does. Every other resolved type is
-    /// rejected with `membership_requires_collection`. Both carry the right
-    /// operand's type as `found`.
+    /// IDs and spans belong to this analysis. After resolving aliases/substitutions
+    /// and peeling an access marker, lists (including bounded/ranged forms), sets,
+    /// maps, and ledgers are admitted. Maps and ledgers test keys, not values. The
+    /// left type is assignment-unified with that element/key and diagnosed at the
+    /// left span on mismatch.
     ///
-    /// A right operand that is not resolved enough to test membership against
-    /// (an inference variable, union hole, marker hole, error type, or a
-    /// container whose element or key type is still unresolved, such as `[]`)
-    /// is reported once as `membership_operand_unresolved` at the right
-    /// operand, before the left operand can bind the hole: nothing guesses a
-    /// type for it and nothing unresolved reaches lowering.
+    /// Probe the right carrier or its immediate element/key before unification so a
+    /// left operand cannot supply the missing type of an empty collection. Inference,
+    /// union, and marker holes are diagnosed as unresolved; an outer error type also
+    /// counts as unresolved, but an error element/key is left to earlier diagnostics.
+    /// This probe is not a recursive search for holes in nested types.
+    ///
+    /// Text carriers (bounded or not) use `membership_over_text`; other unsupported
+    /// carriers use `membership_requires_collection`. Right-side rejections append a
+    /// `TypeMismatch` issue with the original right type as `found`. No success flag
+    /// is returned and no source expression is rewritten by this helper.
     pub(super) fn check_membership_rhs(
         &mut self,
         lhs_ty: TypeId,
@@ -2685,8 +2946,7 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::Textus | Primitive::Ascii)
             | Type::BoundedTextus { .. }
             | Type::BoundedAscii { .. } => {
-                // OD-1: no membership operator over text; the text method is
-                // the one spelling for substring containment.
+                // Text containment uses a method, not collection membership.
                 self.reject_membership_operand(MEMBERSHIP_OVER_TEXT, rhs_ty, rhs_span);
             }
             _ => self.reject_membership_operand(MEMBERSHIP_REQUIRES_COLLECTION, rhs_ty, rhs_span),
@@ -2722,6 +2982,10 @@ impl TypeChecker<'_> {
     }
 }
 
+/// Recognize written integer/floating literals, including repeated unary negation.
+///
+/// Does not evaluate constant expressions or treat an ascription, conversion, path,
+/// or other wrapper as a literal. Used for contextual typing, not constant folding.
 pub(super) fn is_numeric_literal(expr: &HirExpression) -> bool {
     match &expr.kind {
         HirExpressionKind::Literal(
@@ -2736,27 +3000,40 @@ pub(super) fn is_numeric_literal(expr: &HirExpression) -> bool {
     }
 }
 
+// Scalar and lifted paths share these issue keys to report the same failed contract.
 const NUMERIC_OPERANDS_REQUIRED: &str = "numeric_operands_required";
 const TENSOR_MULTIPLY_REQUIRES_GLYPH: &str = "tensor_multiply_requires_glyph";
+/// Diagnostic issue for scalar arithmetic peers that cannot share the required representation.
+///
+/// Shared by operand inference and arithmetic admission; the spelling is a catalog
+/// key, not rendered prose. More specific family diagnostics can take precedence.
 pub(super) const NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL: &str =
     "numeric_arithmetic_operands_identical";
+/// Diagnostic issue for an incompatible modular-word peer when no higher-priority family applies.
 pub(super) const MODULAR_WORD_FAMILY_MISMATCH: &str = "modular_word_family_mismatch";
+/// Diagnostic issue selected for incompatible peers involving a saturating integer word.
 pub(super) const SATURATING_WORD_FAMILY_MISMATCH: &str = "saturating_word_family_mismatch";
-/// A typed mix of a `trapping<W>` or `saturating<W>` float cell with a bare
-/// float, the other cell, or another width (N7e D4).
+/// Diagnostic issue for incompatible policy-float widths, families, or value origins.
+///
+/// Policy-float involvement takes precedence over integer-family mismatch issues.
 pub(super) const POLICY_FLOAT_FAMILY_MISMATCH: &str = "policy_float_family_mismatch";
-/// A method call on a float cell: the cell's math surface is not built yet
-/// (N7e D3, interim fail-closed).
+/// Diagnostic issue for unsupported math methods on policy-float cells.
+///
+/// Shared with intrinsic admission so missing cell-specific math is rejected
+/// instead of silently using a bare floating-point method.
 pub(super) const POLICY_FLOAT_MATH_NOT_BUILT: &str = "policy_float_math_not_built";
 
+/// Test whether either already-classified operand is a policy-float cell.
 fn either_policy(lhs: NumericShape, rhs: NumericShape) -> bool {
     [lhs, rhs]
         .iter()
         .any(|shape| matches!(shape.family, IntFamily::Policy(_)))
 }
 
-/// Mixed integer families name the saturating family when it is involved,
-/// otherwise the modular family (both require an explicit `↦`).
+/// Choose a family-mismatch catalog key, preferring policy floats, then saturating words.
+///
+/// Missing shapes contribute no family. With no recognized priority family this
+/// returns the modular issue, so callers must already have established a mismatch.
 fn family_mismatch_issue(lhs: Option<NumericShape>, rhs: Option<NumericShape>) -> &'static str {
     if [lhs, rhs]
         .into_iter()
@@ -2775,8 +3052,8 @@ fn family_mismatch_issue(lhs: Option<NumericShape>, rhs: Option<NumericShape>) -
         MODULAR_WORD_FAMILY_MISMATCH
     }
 }
-// TENSOR-GLYPHS-1B rank-rule diagnostics. Each carries `op` (the glyph
-// spelling) so renderers and tests identify the operator without prose.
+// Glyph admission issues carry `op` so diagnostics identify the rejected product
+// independently of localized prose. Other constants below name scalar/store issues.
 const GLYPH_OPERANDS_UNSUPPORTED: &str = "glyph_operands_unsupported";
 /// `⊙`/`⊘` with an aggregate on one side and a scalar on the other.
 const GLYPH_SCALAR_OPERAND: &str = "glyph_scalar_operand";
@@ -2812,32 +3089,49 @@ const MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
     "matrix_arithmetic_numeric_element_required";
 const ARGUMENT_TYPE_MISMATCH: &str = "argument_type_mismatch";
 
+/// Scalar numeric representation used by operator admission, not a value interval.
+///
+/// Produced by `numeric_shape` from a table-local type. Alias identity, access
+/// posture, and ranged-cell bounds are deliberately absent; callers needing those
+/// facts must retain the original type. Equal shapes need not be identical types.
 #[derive(Clone, Copy)]
 pub(super) struct NumericShape {
+    /// Numeric primitive category; decimals use `Numerus` and floats use `Fractus`.
     pub(super) prim: Primitive,
+    /// Concrete representation width, including signedness or decimal scale.
     pub(super) width: NumericWidth,
+    /// Integer overflow family or explicit floating-point cell policy.
     pub(super) family: IntFamily,
 }
 
-/// Overflow policy family of a numeric shape: trap, wrap, or clamp for an
-/// integer (D11.1), or the policy of a `trapping<W>` / `saturating<W>` float
-/// cell (N7e D5). A cell is never `Plain`, so every range rule that is keyed
-/// on the plain family leaves it alone.
+/// Arithmetic-family discriminator for numeric carriers, including floating-point cells.
+///
+/// This groups operator-compatible representations; it does not itself apply a
+/// store policy. Explicit float cells never classify as `Plain`, keeping integer
+/// range rules and ordinary float widening from absorbing their cell semantics.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum IntFamily {
+    /// Ordinary numerics, including bare floats, decimals, and trapping integer cells.
     Plain,
+    /// Wrapping integer words or ranged integers with wrapping policy.
     Modular,
+    /// Saturating integer words or ranged integers with saturating policy.
     Saturating,
+    /// An explicit policy-float cell; the payload distinguishes its store policy.
     Policy(radix_types::FloatPolicy),
 }
 
+/// Container identity retained by positional arithmetic; queues and stacks never mix.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum QueueStackArithmeticKind {
+    /// Queue carrier, bounded or unbounded.
     Queue,
+    /// Stack carrier, bounded or unbounded.
     Stack,
 }
 
 impl QueueStackArithmeticKind {
+    /// Stable container label used as a named diagnostic argument, not localized prose.
     fn spelling(self) -> &'static str {
         match self {
             Self::Queue => "queue",
@@ -2846,13 +3140,24 @@ impl QueueStackArithmeticKind {
     }
 }
 
+/// Queue/stack carrier facts needed before pairing or broadcasting operands.
 #[derive(Clone, Copy)]
 struct QueueStackArithmeticShape {
+    /// Container kind to preserve in the result.
     kind: QueueStackArithmeticKind,
+    /// Element type in the checker's shared type table, not necessarily numeric yet.
     element: TypeId,
+    /// Maximum capacity in the shared index arena; `None` means unbounded.
     capacity: Option<radix_types::IndexId>,
 }
 
+/// Return the operator label used by collection-law diagnostics.
+///
+/// # Panics
+///
+/// Panics unless `op` is collection arithmetic (`+ - * / % ÷ ⊙ ⊘`), ordering,
+/// promoted-exact equality (`≅`/`≇`), or binary boolean logic. Callers must select
+/// this helper only for those dispatch paths; fuzzy and exact equality are absent.
 fn lista_operator_spelling(op: HirBinOp) -> &'static str {
     match op {
         HirBinOp::Add => "+",
@@ -2875,8 +3180,10 @@ fn lista_operator_spelling(op: HirBinOp) -> &'static str {
     }
 }
 
-/// Whether a written literal of `family` takes a numeric slot or peer of
-/// `shape` (F9 ruling 30: digit text joins a decimal by exact value).
+/// Test whether a numeric literal's family may take a peer/slot shape.
+///
+/// Written fractional digits may join a decimal by exact value; an already
+/// binary floating literal cannot use that exception. This does not check range.
 fn literal_joins_shape(expr: &HirExpression, family: Primitive, shape: &NumericShape) -> bool {
     shape.prim == family || (shape.width.is_decimal() && is_decimal_text_literal(expr))
 }
@@ -2890,6 +3197,12 @@ fn is_decimal_text_literal(expr: &HirExpression) -> bool {
     }
 }
 
+/// Classify written numeric literals for peer/context propagation.
+///
+/// Integers and big integers yield `Numerus`; binary floats and digit-preserving
+/// `FloatText` yield `Fractus`. Unary negation inherits its operand's family.
+/// `None` means another expression shape, even a constant-valued expression;
+/// decimal suitability is checked separately by `literal_joins_shape`.
 pub(super) fn numeric_literal_family(expr: &HirExpression) -> Option<Primitive> {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::BigInt(_)) => {
