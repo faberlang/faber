@@ -27,7 +27,7 @@ use crate::layout::MirTensorStorageLayout;
 /// graph for one semantic program + declared placement facts.
 ///
 /// Returns the partition list (ascending by partition id) and the execution
-/// graph. The caller wraps them in a [`DistributedExecutionPlan`] together
+/// graph. The caller wraps them in a `DistributedExecutionPlan` together
 /// with the declared placement records (constraints/objectives ride the plan,
 /// not the derivation input).
 ///
