@@ -1,20 +1,30 @@
-//! The ordering contract (DECISIONS D1.4; names D1.5; defaults F1, F2).
+//! The ordering contract: recognition, built-in conformance, glyph dispatch.
 //!
 //! Norma declares `implendum Orderable<T> { functio compare(T other) → numerus }`
 //! under `@ radix contract "ordering"`. This module owns what the compiler
 //! adds on top of an ordinary contract:
 //!
-//! - **Recognition**: the contract is found by its mark, locally or through an
-//!   imported file interface, and its shape is checked once.
+//! - **Recognition**: the contract is found by its mark, locally (registered
+//!   from `collect.rs` while items are collected) or through an imported
+//!   file interface (registered from the import walk), and its shape is
+//!   checked once.
 //! - **Built-in conformance**: `numerus`, `fractus`, `textus`, `instans` and
 //!   tuples of conforming types satisfy `T implet Orderable<T>` without user
-//!   code ([`radix_types::ordering`]).
+//!   code ([`radix_types::ordering`]); the classification itself lives there
+//!   so the semantic pass and every backend read the same answer.
 //! - **Glyph dispatch**: on a genus that `implet Orderable<Self>`, and on a
 //!   type parameter bounded by `Orderable<T>`, `a ≺ b` is rewritten to
 //!   `a.compare(b) ≺ 0` (likewise `≻ ≤ ≥`), so the glyphs and `compare`
-//!   cannot disagree. No other operator is overloadable (D1.8).
+//!   cannot disagree.
 //! - **Tuples** order lexicographically when every element conforms; the
 //!   glyph stays a binary node and each backend expands it.
+//!
+//! Failure policy: a misshapen or duplicated ordering contract is a
+//! collection-time error; a glyph over contract-ordered operands of
+//! different types reports a mismatch and still yields `bivalens`.
+//! `check_contract_ordering` returns `None` for every other pair, so built-in
+//! scalars keep their own rules in `ops.rs` (bare `fractus` glyphs stay IEEE
+//! total-order) and the dispatcher's scalar path is untouched.
 
 use radix_hir::{
     DefId, HirAnnotation, HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirId,
@@ -38,7 +48,9 @@ const ISSUE_ORDERING_CONTRACT_DUPLICATE: &str = "radix_contract_duplicate";
 const ISSUE_ORDERING_OPERAND_MISMATCH: &str = "ordering_operands_differ";
 
 impl TypeChecker<'_> {
-    /// Record a local implendum carrying `@ radix contract "ordering"`.
+    /// Record a local implendum carrying `@ radix contract "..."`. The
+    /// closing and sinking roles delegate to their own modules; only the
+    /// ordering role is claimed here, after its shape is checked.
     pub(super) fn register_local_contract_role(
         &mut self,
         def_id: DefId,
@@ -69,7 +81,9 @@ impl TypeChecker<'_> {
         self.claim_ordering_contract(def_id, span);
     }
 
-    /// Record an imported implendum whose file interface names the role.
+    /// Record an imported implendum whose file interface names the role. The
+    /// ordering claim carries no span: the definition lives in another file,
+    /// so a duplicate-contract error here cannot point at source text.
     pub(super) fn register_imported_contract_role(&mut self, def_id: DefId) {
         self.register_imported_closing_contract(def_id);
         self.register_imported_sinking_contract(def_id);
@@ -101,6 +115,9 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Record the unit's ordering contract. The first implendum wins; a
+    /// second, different one is an error, so glyph dispatch and every
+    /// backend see a single `compare`.
     fn claim_ordering_contract(&mut self, def_id: DefId, span: radix_lexer::Span) {
         match self.types.ordering_contract {
             Some(existing) if existing != def_id => {
@@ -132,10 +149,18 @@ impl TypeChecker<'_> {
                 Type::Primitive(radix_types::Primitive::Numerus)
             )
         });
+        // `err_ty.is_none()`: `compare` may not declare a failure channel —
+        // the ordering glyphs are total, so a failable `compare` is a
+        // misshapen contract, not a partial order.
         names_compare && takes_t && returns_numerus && method.err_ty.is_none()
     }
 
-    /// How `ty` conforms to the ordering contract, if it does.
+    /// How `ty` conforms to the ordering contract, if it does: a built-in
+    /// scalar kind, a genus that implements the contract over itself, a type
+    /// parameter bounded by it, or a tuple of conforming kinds. `None` when
+    /// the unit declares no ordering contract or `ty` does not conform. The
+    /// classification is [`ordering_kind`]; the closures here answer the two
+    /// nominal cases from the collected conformance tables.
     pub(super) fn ordering_kind_of(&self, ty: TypeId) -> Option<OrderingKind> {
         let ty = self.resolve_inferred_type(ty);
         let contract = self.types.ordering_contract;
@@ -169,9 +194,9 @@ impl TypeChecker<'_> {
         ordering_kind(self.types, ty, &genus_conforms, &param_conforms)
     }
 
-    /// Built-in conformance (D1.4): a built-in or tuple witness satisfies
+    /// Built-in conformance: a built-in or tuple witness satisfies
     /// `Orderable<W>` without an `implet` clause. Genus and parameter
-    /// witnesses keep the nominal rule (D1.3).
+    /// witnesses keep the nominal rule: they must declare the conformance.
     pub(super) fn builtin_satisfies_contract(
         &self,
         witness: TypeId,
@@ -205,7 +230,7 @@ impl TypeChecker<'_> {
     /// Check `≺ ≻ ≤ ≥` whose operands order through the contract: a
     /// conforming genus, a bounded type parameter, or a tuple. Returns `None`
     /// for every other operand pair (built-in scalars keep their own rules,
-    /// so bare `fractus` glyphs stay IEEE, operator default F2).
+    /// so bare `fractus` glyphs stay IEEE total-order).
     pub(super) fn check_contract_ordering(
         &mut self,
         op: HirBinOp,
@@ -235,7 +260,12 @@ impl TypeChecker<'_> {
         Some(self.bool_type())
     }
 
-    /// `a OP b` → `a.compare(b) OP 0`, with the method call typed `numerus`.
+    /// Rewrite `a OP b` in place into `a.compare(b) OP 0`, with the method
+    /// call typed `numerus`. The synthesized nodes take fresh HIR ids above
+    /// every id already allocated in the module, the receiver and the
+    /// argument keep their original spans, and the glyph node itself stays —
+    /// it now compares the `numerus` result against zero, so the glyphs and
+    /// `compare` cannot disagree.
     fn rewrite_glyph_to_compare(
         &mut self,
         op: HirBinOp,
@@ -275,6 +305,9 @@ impl TypeChecker<'_> {
             op,
             HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq
         ));
+        // The four ordering glyphs are the only callers; the assert above
+        // stops a future caller from silently comparing a non-ordering result
+        // against zero.
     }
 
     /// The ordering contract's method name as the unit interned it.
@@ -284,7 +317,9 @@ impl TypeChecker<'_> {
         methods.keys().copied().next()
     }
 
-    /// A fresh expression id above every id in the module being checked.
+    /// A fresh expression id above every id in the module being checked, for
+    /// checks that synthesize HIR nodes: a later walk can never collide with
+    /// an id that was already lowered.
     pub(super) fn fresh_hir_id(&mut self) -> HirId {
         let id = HirId(self.next_hir_id);
         self.next_hir_id += 1;

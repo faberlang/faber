@@ -12,20 +12,38 @@
 //! leaves type compatibility, exhaustiveness, reachability, and most target
 //! legality to the semantic/typecheck passes that have the full HIR graph.
 //!
+//! BOUNDARY
+//! =========
+//! In: one resolved `Program`, the `Resolver` and `Interner` produced by the
+//! collect/resolve passes, the shared `TypeTable`, and three optional side
+//! inputs (a validated CLI contract, a reader locale pack, and annotation
+//! contract metadata). Out: a `LoweredProgram` — the `HirModule` plus the
+//! `HirPresentation` sidecar — and the recoverable `LowerError` list.
+//! Lowering only constructs data: it opens no files and launches no tools,
+//! though it does intern types and symbols and may register synthesized
+//! symbols in the borrowed resolver.
+//!
 //! ERROR STRATEGY
 //! ==============
 //! Lowering reports structural problems and continues whenever possible. Invalid
 //! expressions become `HirExpressionKind::Error`, lowering-created bindings receive
 //! synthetic `DefId`s, and every produced node keeps the best source span known
 //! at that point. This lets later diagnostics report more than the first
-//! lowering issue without guessing about source locations.
+//! lowering issue without guessing about source locations. The pipeline
+//! consumer (the analysis coordinator in this crate) still stops before
+//! typecheck when lowering produced any error.
 //!
 //! INVARIANTS
 //! ==========
 //! - Top-level declarations lower into `HirModule::items`; executable
 //!   top-level statements lower into an explicit or implicit entry block.
 //! - Resolver-owned names keep their resolver `DefId`; lowering-created locals,
-//!   catch bindings, pattern bindings, and CLI bindings receive synthetic ids.
+//!   catch bindings, pattern bindings, and CLI bindings receive synthetic ids
+//!   from a dedicated range starting at `HIR_SYNTHETIC_DEF_ID_BASE`, so they
+//!   never collide with resolver ids.
+//! - `HirId`s, presentation source anchors, and `DefId`s are three separate
+//!   namespaces; an anchor names a comment-attachment boundary, never a
+//!   semantic node.
 //! - The lowerer scope stack only tracks function/block-local names. Module and
 //!   item lookup stays with the resolver.
 //! - HIR construction preserves AST spans, falling back to the current lowering
@@ -37,11 +55,14 @@
 //! focused sibling modules because each owns a different compiler contract:
 //! declarations build item-level HIR, statements normalize executable flow,
 //! expressions preserve evaluation shape, patterns bind names, and types map
-//! parsed type syntax into the semantic type table.
+//! parsed type syntax into the semantic type table. The phases after this
+//! module are typecheck and the post-typecheck analyses under `passes`; the
+//! presentation sidecar is consumed by the Faber re-emitter.
 
 /// Lowered HIR for one source unit.
 #[derive(Debug)]
 pub struct LoweredProgram {
+    /// The lowered module: items, the entry block, and entry metadata.
     pub hir: HirModule,
 
     /// Presentation sidecar produced by the same lowering pass: source
@@ -51,13 +72,21 @@ pub struct LoweredProgram {
     pub presentation: HirPresentation,
 }
 
+/// Annotation lowering: parsed `@` metadata into `HirAnnotation` records.
 pub mod annotation;
+/// Declaration lowering: top-level declarations into `HirItem`s.
 pub(crate) mod decl;
+/// Expression lowering: parser expressions into HIR expression nodes.
 mod expr;
+/// Compile-time initializer and `insere` file-embed lowering.
 mod insere;
+/// Shared literal mapping for expression and pattern lowering.
 mod literal;
+/// Pattern lowering for `discerne` arms and binding-sensitive forms.
 mod pattern;
+/// Statement lowering: executable statements into HIR flow.
 mod stmt;
+/// Type-syntax lowering into interned semantic types.
 mod types;
 
 /// One in-progress authored form node while an authored site lowers.
@@ -68,7 +97,11 @@ mod types;
 /// symbol path beside the semantic `DefId`.
 #[derive(Default)]
 pub(super) struct TypeFormFrame {
+    /// Child forms in lowering order; they become the completed form's
+    /// arguments.
     args: Vec<HirTypeFormArg>,
+    /// The resolved definition and authored symbol path when the node spelled
+    /// a nominal or alias path; `None` for structural type syntax.
     named: Option<(radix_types::DefId, Vec<Symbol>)>,
     /// The authored path of an imported alias that has no definition of its own.
     imported_alias: Option<Vec<Symbol>>,
@@ -97,9 +130,9 @@ use radix_syntax::{
 /// Map a type-position access marker onto the HIR parameter-mode fact.
 ///
 /// The type-position marker set (de/in/own/copy) is the source of truth for
-/// parameter mode after MU-5. `own`/`copy` are value-transfer markers whose
-/// fine distinction lives on the marked type; the HIR param mode collapses
-/// both to `Owned` (owned-by-callee), matching the legacy default.
+/// parameter mode. `own`/`copy` are value-transfer markers whose fine
+/// distinction lives on the marked type; the HIR param mode collapses both
+/// to `Owned` (owned-by-callee), the same mode an unmarked parameter takes.
 pub(super) fn type_mode_hir_param_mode(mode: TypeMode) -> HirParamMode {
     match mode {
         TypeMode::De => HirParamMode::De,
@@ -166,7 +199,7 @@ pub struct Lowerer<'a> {
 
     /// Authored type-form capture stack. Empty when no authored site is being
     /// lowered; every node inside a capture pushes one frame and completes it
-    /// into a [`HirTypeForm`] when its lowering ends.
+    /// into a [`radix_hir::HirTypeForm`] when its lowering ends.
     form_frames: Vec<TypeFormFrame>,
 
     /// Next synthetic definition id for bindings that did not exist in resolver output.
@@ -191,14 +224,15 @@ pub struct Lowerer<'a> {
 
     /// Locals whose names stay admissible in extent positions: declared-size
     /// bindings (`const size H ← h` / `const size N = 3`) are size terms, and
-    /// declared integer-list bindings keep the whole-shape value reading
-    /// (conversions track). Other value bindings are refused there (size-type
-    /// Z3: the bare `tf32[2, n]` annotation crossing).
+    /// integer-list bindings (locals and value parameters) keep the
+    /// whole-shape value reading. Every other value binding is refused there:
+    /// a bare `tf32[2, n]` annotation is an invisible int-to-size crossing,
+    /// and refusing it keeps a store and its size witness on the same page.
     figura_extent_admissible_locals: FxHashSet<radix_hir::DefId>,
 
     /// Figura recursion inside a tuple/width extent position. Bare value
-    /// names are refused only here; a root-position name keeps the
-    /// whole-shape list reading (conversions track).
+    /// names are refused only at this depth; a root-position name keeps the
+    /// whole-shape list reading.
     figura_extent_nesting: u32,
 
     /// Figura recursion under a spelled `size` lift. The lift is the spelled
@@ -206,9 +240,9 @@ pub struct Lowerer<'a> {
     figura_lift_nesting: u32,
 
     /// Type lowering inside a callable signature (parameters, return,
-    /// alternate exit). There the Z3 annotation refusal stands down: the
-    /// signature-position crossing is the signature law's diagnostic, whose
-    /// did-you-mean points at the `<size N>` slot, not at a store lift.
+    /// alternate exit). There the bare-value-name extent refusal stands down:
+    /// the signature-position crossing is the signature law's diagnostic,
+    /// whose did-you-mean points at the `<size N>` slot, not at a store lift.
     signature_type_nesting: u32,
 
     /// Lexical generic-parameter names visible while lowering signatures.
@@ -246,8 +280,8 @@ pub struct Lowerer<'a> {
 
     /// Nesting depth of compile-time initializer trees being lowered (a
     /// module constant, a `=` local, or a genus field default). `insere` is
-    /// legal only while this is non-zero (st1 R5); a `praefixum` body inherits
-    /// the depth of the initializer that owns it.
+    /// legal only while this is non-zero; a `praefixum` body inherits the
+    /// depth of the initializer that owns it.
     compile_time_depth: u32,
 }
 
@@ -269,7 +303,14 @@ pub struct LowerError {
 }
 
 impl<'a> Lowerer<'a> {
-    /// Create a lowerer that attaches resolved annotation-contract applications to HIR.
+    /// Create a fresh lowerer for one program.
+    ///
+    /// Every optional input may be `None`: plain sources lower without a CLI
+    /// contract, a reader pack, or annotation contracts, and a missing CLI
+    /// contract leaves the entry argument type the portable `textus[]`
+    /// shape. The lowerer starts with empty scope stacks, id counters at
+    /// their bases, and no recorded diagnostics; it is built for a single
+    /// program.
     pub fn new_with_contracts(
         resolver: &'a mut Resolver,
         types: &'a mut TypeTable,
@@ -347,7 +388,8 @@ impl<'a> Lowerer<'a> {
     /// Preserve a qualified variant spelling that would otherwise disappear
     /// when lowering the reference to its resolved `DefId`: a module-qualified
     /// path (`ns.Variant`, `ns.Type.Variant`) or a local parent-qualified one
-    /// (`Color.rubrum`). The formatter must re-emit what was written (D8.9).
+    /// (`Color.rubrum`). The formatter must re-emit the spelling that was
+    /// written, so the authored form survives a lower/re-emit round trip.
     pub(super) fn record_variant_path(&mut self, def_id: radix_hir::DefId, path: &[Symbol]) {
         if path.len() < 2 {
             return;
@@ -390,11 +432,14 @@ impl<'a> Lowerer<'a> {
         self.type_param_scopes.pop();
     }
 
+    /// True when `name` is a body-visible `typus` (type) generic parameter.
     pub(super) fn is_lexical_type_param(&self, name: Symbol) -> bool {
         self.lexical_generic_param_kind(name)
             .is_some_and(|kind| kind == GenericParamKind::Typus)
     }
 
+    /// The declared kind (`typus` or `magnitudo`) of a body-visible generic
+    /// parameter name, or `None` when the name is not a lexical generic.
     pub(super) fn lexical_generic_param_kind(&self, name: Symbol) -> Option<GenericParamKind> {
         self.lexical_type_param(name).map(|(_, kind)| kind)
     }
@@ -626,12 +671,12 @@ impl<'a> Lowerer<'a> {
         HirSourceAnchorId(id)
     }
 
-    /// Record the file's `regio` declaration and its module doc (D7.7).
+    /// Record the file's `regio` declaration and its module doc.
     ///
     /// The declaration's leading trivia is registered like any other owner so
     /// re-emission keeps every comment; the doc is only the comment block
-    /// directly above the declaration (D7.6) — a block separated from it by a
-    /// blank line is a note, not documentation.
+    /// directly above the declaration — a block separated from it by a blank
+    /// line is a note, not documentation.
     fn lower_region(&mut self, program: &Program) {
         let Some(region) = &program.region else {
             return;
@@ -790,20 +835,27 @@ impl<'a> Lowerer<'a> {
             .unwrap_or_else(|| self.next_def_id())
     }
 
+    /// Enter a new function/block-local scope; names bound until the matching
+    /// `pop_scope` shadow the same names in outer scopes.
     pub(super) fn push_scope(&mut self) {
         self.local_scopes.push(FxHashMap::default());
     }
 
+    /// Leave the innermost local scope, dropping the names it bound.
     pub(super) fn pop_scope(&mut self) {
         self.local_scopes.pop();
     }
 
+    /// Bind `name` to `def_id` in the innermost open scope. Binding with no
+    /// scope open is a no-op; callers push a scope first.
     pub(super) fn bind_local(&mut self, name: Symbol, def_id: radix_hir::DefId) {
         if let Some(scope) = self.local_scopes.last_mut() {
             scope.insert(name, def_id);
         }
     }
 
+    /// Resolve a name innermost local scope first, then through the resolver.
+    /// `None` when neither knows the name.
     pub(super) fn lookup_name(&self, name: Symbol) -> Option<radix_hir::DefId> {
         for scope in self.local_scopes.iter().rev() {
             if let Some(def_id) = scope.get(&name) {
@@ -813,6 +865,15 @@ impl<'a> Lowerer<'a> {
         self.resolver.lookup(name)
     }
 
+    /// Pre-resolve kernel glob imports (`importa ex "faber:*" ...`).
+    ///
+    /// Every module of the compiled-in kernel manifest receives one stable
+    /// synthetic `DefId` per (alias, module) pair before any statement
+    /// lowers, so the synthesized import items and later
+    /// `alias.modulum.member` references share one identity. Only named
+    /// imports qualify; the alias is recorded separately so a reference
+    /// through it to a module the manifest does not carry can fail closed
+    /// with a precise unknown-module diagnostic.
     fn collect_kernel_glob_imports(&mut self, program: &Program) {
         for stmt in &program.statements {
             let StmtKind::Import(decl) = &stmt.kind else {
@@ -839,6 +900,10 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// The type of the entry's synthesized argument local.
+    ///
+    /// A mounted CLI contract yields its validated surface record; without
+    /// one the entry receives the portable `textus[]` argv shape.
     pub(super) fn incipit_args_type(&mut self) -> TypeId {
         if let Some(cli) = self.cli_program {
             return self.cli_surface_record(
@@ -928,7 +993,8 @@ impl<'a> Lowerer<'a> {
         self.error_with_args(vec![DiagnosticArg::new("issue", issue)]);
     }
 
-    /// Record a recoverable lowering diagnostic with explicit named facts.
+    /// Record a recoverable lowering diagnostic with explicit named facts at
+    /// the current lowering span.
     fn error_with_args(&mut self, args: Vec<DiagnosticArg>) {
         self.errors.push(LowerError {
             kind: SemanticErrorKind::LoweringError,
@@ -989,6 +1055,12 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Flatten one `probandum` suite and its nested suites into test items.
+    ///
+    /// Setup blocks inherited by this suite run for its own cases in source
+    /// order; only `omnia` hooks also flow into nested suites. Modifiers
+    /// accumulate down the nesting chain, and the suite path grows by one
+    /// segment per level, so each case item records where it came from.
     fn lower_probandum_items(
         &mut self,
         suite: &ProbandumDecl,
@@ -1035,6 +1107,14 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Lower one test case into a zero-argument HIR function.
+    ///
+    /// Inherited setup blocks are spliced before the case body and teardown
+    /// blocks after it, so typecheck and codegen see an ordinary function;
+    /// `HirTestMetadata` carries the selection facts (name, suite path,
+    /// modifiers) the test harness reads later. The merged body keeps the
+    /// authored body's structural end so the presentation block-end count
+    /// stays in parity.
     fn lower_proba_item(
         &mut self,
         case: &ProbaCase,
@@ -1111,6 +1191,7 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Map every test modifier onto its HIR twin, one for one.
     fn lower_test_modifiers(modifiers: &[ProbaModifier]) -> Vec<HirTestModifier> {
         modifiers.iter().map(Self::lower_test_modifier).collect()
     }
@@ -1174,6 +1255,7 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Forwarder for sibling modules: expression lowering lives in `expr`.
     fn lower_expr(&mut self, expr: &radix_syntax::Expr) -> HirExpression {
         expr::lower_expr(self, expr)
     }
@@ -1187,16 +1269,32 @@ impl<'a> Lowerer<'a> {
 /// `annotation_contracts` carries annotation-contract metadata. All three are
 /// optional — plain sources lower with `None` for each.
 pub struct LowerRequest<'a> {
+    /// Parsed program whose names the resolver has already resolved.
     pub program: &'a Program,
+    /// Resolver state from the collect/resolve passes; the authority for
+    /// item-level names and variant facts.
     pub resolver: &'a mut Resolver,
+    /// Shared semantic type table lowered types are interned into.
     pub types: &'a mut TypeTable,
+    /// Symbol interner shared with the front end.
     pub interner: &'a mut Interner,
+    /// Validated CLI contract, when the entry point is a runnable CLI.
     pub cli_program: Option<&'a CliProgram>,
+    /// Active reader pack for type-position source spelling bindings.
     pub locale_pack: Option<&'a LocalePack>,
+    /// Resolved annotation-contract applications from the contract pass.
     pub annotation_contracts: Option<&'a AnnotationContractMetadata>,
 }
 
-/// Lower resolved AST to HIR.
+/// Lower one resolved program into HIR plus the presentation sidecar.
+///
+/// Builds a `Lowerer` for the run, lowers the program, drains the
+/// accumulated diagnostics, and finally prunes local variant-path records
+/// whose variant is also referenced bare. Lowering never aborts on bad
+/// input: structural problems come back in the error list while the HIR
+/// keeps recoverable shapes, and the caller decides whether an error is
+/// fatal (the analysis coordinator in this crate stops before typecheck on
+/// the first one).
 #[must_use]
 pub fn lower(request: LowerRequest<'_>) -> (LoweredProgram, Vec<LowerError>) {
     let LowerRequest {
@@ -1230,7 +1328,7 @@ pub fn lower(request: LowerRequest<'_>) -> (LoweredProgram, Vec<LowerError>) {
 /// re-emitter writes one spelling for all of a variant's references. When a
 /// source mixes `Color.rubrum` and bare `rubrum`, dropping the qualified
 /// records re-emits every site bare — the same variant, so the same program
-/// (D8.9) — instead of qualifying sites that were written bare.
+/// — instead of qualifying sites that were written bare.
 fn prune_mixed_local_variant_paths(
     hir: &radix_hir::HirModule,
     presentation: &mut HirPresentation,
@@ -1239,6 +1337,8 @@ fn prune_mixed_local_variant_paths(
     use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern};
     use radix_hir::{HirExpressionKind, HirPattern};
 
+    /// Counts HIR references to the tracked variant set: path expressions,
+    /// variant patterns, and type-test candidates.
     struct VariantReferenceCounter<'a> {
         tracked: &'a FxHashSet<radix_hir::DefId>,
         counts: FxHashMap<radix_hir::DefId, usize>,
@@ -1337,11 +1437,12 @@ fn lowering_issue_args_from_message(message: &str) -> Vec<DiagnosticArg> {
     }
 }
 
+/// Wrap a lone issue name as the only diagnostic fact.
 fn issue_args(issue: &'static str) -> Vec<DiagnosticArg> {
     vec![DiagnosticArg::new("issue", issue)]
 }
 
-/// The comment block directly above an anchor (D7.6): trailing `#` lines of
+/// The comment block directly above an anchor: trailing `#` lines of
 /// `trivia` with no blank line between them and the anchor, in source order.
 ///
 /// Each comment line ends with its own newline token, so two newlines in a

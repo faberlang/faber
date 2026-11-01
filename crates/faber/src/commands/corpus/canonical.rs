@@ -1,4 +1,32 @@
-//! Canonical generated Rust: formatted members and one batched Clippy check.
+//! The `canonical` lane: generated Rust is held to a formatting and lint bar.
+//!
+//! "Canonical" names the quality bar for emitted Rust. For every case the
+//! lane emits the program with `faber emit -t rust --format`, requires the
+//! generated source to survive `rustfmt --check` unchanged, then compiles
+//! and lints all cases together in one `cargo clippy` run with
+//! `clippy::pedantic` enabled (minus an allowlist of lints that generated
+//! code can legitimately trip). It never runs the programs; the lane that
+//! builds and executes them is `rust.rs`.
+//!
+//! Layout: each surviving case becomes one member crate `canonical_case_NNNN`
+//! under `<suite>/target/corpus/canonical`, depending on the runtime crate
+//! configured by `[targets.canonical] runtime`; a single workspace manifest
+//! batches the members so one Cargo invocation lints them all.
+//! `write_if_changed` keeps an unchanged member's mtime, so reruns stay
+//! Cargo cache hits.
+//!
+//! Judging mirrors the phase a pin names: `emit` from the emit output's
+//! diagnostics, `format` from rustfmt's diagnostics, `build` from the
+//! member's Clippy error diagnostics (a known-fail matched by its
+//! `diagnostic_contains` fragment). Anything else — a failed emit, unclean
+//! formatting, an error diagnostic, a member with no artifact — is the
+//! case's `fail` row.
+//!
+//! Failure policy and output follow the shared corpus contract (see the
+//! parent module): JSON-lines rows on stdout, the summary last, exit 1
+//! unless every case passed or reproduced its pinned failure. A workspace
+//! that cannot be written exits `CANT_CREATE` immediately; a case that ends
+//! with no recorded row is an internal inconsistency (`SOFTWARE`).
 
 use super::{Case, Judged, Outcome, SUITE_STEP_TIMEOUT, ms, run_bounded, summary_status};
 use serde_json::{Value, json};
@@ -8,15 +36,36 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::Instant;
 
+/// A case that reached the lint step: everything the deferred verdict needs.
+/// The member name is the key that maps Cargo's per-target messages back to
+/// the case, and the timings are those the lint row still owes.
 struct Job<'a> {
+    /// The case's position in `cases`; its row's slot in `rows`.
     index: usize,
     case: &'a Case,
+    /// The member crate's name (`canonical_case_NNNN`); Cargo reports the
+    /// member's diagnostics and artifacts under this name.
     name: String,
+    /// Milliseconds the emit phase took.
     emit_ms: f64,
+    /// Milliseconds the rustfmt check took.
     format_ms: f64,
+    /// When this case started, for the row's total.
     started: Instant,
 }
 
+/// Run the canonical lane over `cases`: emit each case, rustfmt-check it,
+/// batch the survivors into one workspace and lint them, then print every
+/// row and the summary.
+///
+/// `suite` is the suite root (the workspace lives under its
+/// `target/corpus/canonical`), `runtime` the Rust runtime crate the members
+/// depend on, and `faber` this binary, invoked for the emits.
+///
+/// Effects: writes the workspace, spawns `faber emit`, `rustfmt` and one
+/// `cargo clippy`. Exits the process when done (0 only for a passing run)
+/// and earlier, with `CANT_CREATE` or `SOFTWARE`, when the workspace cannot
+/// be written or a case ends without a verdict.
 pub(super) fn execute(
     cases: &[Case],
     suite: &Path,
@@ -73,6 +122,9 @@ pub(super) fn execute(
             }
         };
         if case.target.phase.as_deref() == Some("emit") {
+            // Pinned at the emit phase: judged from the emit alone, and never
+            // becomes a member — the formatting and lint bars do not apply to
+            // a case whose tested behavior is the compiler's answer.
             let (status, reason) = judge_emit(case, outcome, &emitted);
             rows[index] = Some(row(
                 case,
@@ -109,9 +161,17 @@ pub(super) fn execute(
         let source = member.join("src/main.rs");
         let manifest = member.join("Cargo.toml");
         let mut code = String::from_utf8_lossy(&emitted.stdout).into_owned();
+        // A library-shaped case emits items with no entry function; rustfmt
+        // and Clippy still need a crate that compiles as a binary, so the
+        // lane adds the empty `main` the program never had.
         if !code.contains("fn main") {
             code.push_str("\nfn main() {}\n");
         }
+        // The runtime dependency is feature-minimal by default: the lane
+        // scans the emitted source for the API families that need `regex`
+        // or `tokio` and opts the member into exactly those, so a member is
+        // not penalized (in build time or lint surface) for features it
+        // never uses.
         let runtime_value = toml::Value::String(runtime.display().to_string());
         let needs_regex = code.contains("faber::Regex");
         let needs_tokio = code.contains("tokio::") || code.contains("block_on_tokio");
@@ -208,6 +268,9 @@ pub(super) fn execute(
     let mut diagnostics: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     let mut artifacts = BTreeSet::new();
     if !members.is_empty() {
+        // One workspace manifest for every member, rewritten only when the
+        // member list changed so Cargo's fingerprint of the workspace (and
+        // thus its freshness cache) survives an unchanged rerun.
         let manifest = workspace.join("Cargo.toml");
         let members_text = members
             .iter()
@@ -217,6 +280,16 @@ pub(super) fn execute(
         write_if_changed(&manifest, root_text.as_bytes()).unwrap_or_else(|error| {
             super::fail_cant_create(&format!("cannot write canonical workspace: {error}"))
         });
+        // One batched invocation for the whole suite, bounded by the
+        // suite-step timeout rather than a case bound. `--keep-going` so one
+        // broken member cannot hide the others' verdicts; JSON message
+        // format so each diagnostic and artifact can be attributed to its
+        // member by target name. `clippy::pedantic` is the bar; the three
+        // allows waive lints that describe shapes generated code can take
+        // rather than defects in it — a loop body that never repeats, an
+        // operand repeated verbatim, a float literal near a known
+        // mathematical constant — for the whole lane at once instead of
+        // case by case.
         let argv = vec![
             "cargo".to_owned(),
             "clippy".to_owned(),
@@ -247,6 +320,10 @@ pub(super) fn execute(
             Ok(output) => {
                 lint_ms = ms(linting);
                 lint_exit = output.status.code();
+                // Attribute each JSON message to its member by target name:
+                // artifacts prove a member built (the "unexpected pass" and
+                // "no artifact" verdicts key on it), rendered messages carry
+                // the level and text the per-case judging matches against.
                 for line in String::from_utf8_lossy(&output.stdout).lines() {
                     let Ok(message) = serde_json::from_str::<Value>(line) else {
                         continue;
@@ -274,10 +351,16 @@ pub(super) fn execute(
                     }
                 }
                 if !output.status.success() {
+                    // The parsed messages above already carry the per-member
+                    // verdicts; Cargo's own prose summary is for the human
+                    // stream, which is stderr.
                     eprint!("{}", String::from_utf8_lossy(&output.stderr));
                 }
             }
             Err(error) => {
+                // The batched step failed for everyone at once (could not
+                // start, or overran the suite-step bound): each owed member
+                // gets its own fail row naming the shared cause.
                 for job in &jobs {
                     rows[job.index] = Some(row(
                         job.case,
@@ -298,6 +381,9 @@ pub(super) fn execute(
         if rows[job.index].is_some() {
             continue;
         }
+        // Only error-level diagnostics fail the bar; warnings are counted
+        // for the row but never fail it, so a warning cannot mask a real
+        // error in the same member.
         let messages = diagnostics.get(&job.name);
         let errors = messages
             .into_iter()
@@ -311,6 +397,9 @@ pub(super) fn execute(
             .filter(|(level, _)| level == "warning")
             .count();
         let diagnostic = errors.join("\n");
+        // A build-phase known-fail is confirmed only when the member's error
+        // diagnostics contain the pinned fragment; an artifact despite the
+        // pin means the expectation went stale and the case fails instead.
         let expects_build_failure = matches!(job.case.target.outcome, Outcome::KnownFail)
             && job.case.target.phase.as_deref() == Some("build");
         let expected_build_failure = expects_build_failure
@@ -367,6 +456,8 @@ pub(super) fn execute(
             ))
         };
         if value["status"] == "expected-fail" {
+            // A rejects pin reproduced as expected keeps its own label in
+            // the printed row rather than the shared expected-fail one.
             value["status"] = json!(cases[index].relabel_expected_fail("expected-fail"));
         }
         match value["status"].as_str() {
@@ -432,6 +523,15 @@ fn judge_format(case: &Case, output: &Output) -> Option<(&'static str, Option<St
     })
 }
 
+/// Judge a case pinned at the emit phase, for either outcome.
+///
+/// A known-fail must be refused with the pinned fragment: an emit that
+/// succeeds is a stale pin, and a refusal whose diagnostics lost the fragment
+/// is a changed one. A pass may even expect a refused emit (a nonzero exit
+/// with `diagnostic_contains`, validated at load): it passes only when the
+/// exit matches the oracle and the fragment names the refusal. Both streams
+/// are searched for diagnostics and fragments: the emitter prints refusals
+/// on stderr, while stdout carries the emitted program on success.
 fn judge_emit(case: &Case, outcome: Judged, emitted: &Output) -> (&'static str, Option<String>) {
     let diagnostics = format!(
         "{}{}",
@@ -482,6 +582,10 @@ fn judge_emit(case: &Case, outcome: Judged, emitted: &Output) -> (&'static str, 
     }
 }
 
+/// Write `bytes` to `path` only when they differ from what is already
+/// there. An unchanged file keeps its mtime, so a rerun over an unchanged
+/// suite stays a Cargo cache hit instead of rebuilding every member; a
+/// changed one is simply rewritten.
 fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     match fs::read(path) {
         Ok(old) if old == bytes => Ok(()),
@@ -489,6 +593,9 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
+/// One canonical case row: the verdict with the phase that produced it, the
+/// command the case ran itself (when there was one — the batched lint step
+/// belongs to the suite, not the case), its exit, and the per-phase timings.
 #[allow(clippy::too_many_arguments)]
 fn row(
     case: &Case,

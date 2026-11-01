@@ -335,15 +335,12 @@ enum TypeLaw {
 
 /// Read-only derived capability queries over one coherent analysis snapshot.
 ///
-/// Every authority is borrowed, not copied: [`radix_types::TypeTable`] strict
-/// identity and index expressions, HIR nominal declarations,
-/// [`AccessFactTable`] events, [`FunctionFactTable`] rows, optional
-/// [`RegionFacts`], optional provenance rows, and a caller-supplied
-/// visibility-tier view. The only owned state is memoized derived answers
-/// and lazily built lookup indexes over the borrowed authorities — never a
-/// second mutable authority. Memoizing is sound because an answer is a pure
-/// function of the authorities, which are immutable for the lifetime of the
-/// borrow.
+/// Every authority is borrowed, not copied: `TypeTable` strict identity and
+/// `IndexExpr`, HIR nominal declarations, [`AccessFactTable`] events,
+/// [`FunctionFactTable`] rows, optional [`RegionFacts`], and a caller-supplied
+/// visibility-tier view. The only owned state is memoized derived answers and
+/// lazily built lookup indexes over the borrowed authorities — never a second
+/// mutable authority.
 ///
 /// Fail-closed laws, binding on every query family:
 ///
@@ -414,7 +411,7 @@ impl<'a> DerivedCapabilityQueries<'a> {
         }
     }
 
-    /// Build the query layer from one coherent [`crate::AnalyzedApplication`].
+    /// Build the query layer from one coherent `AnalyzedApplication`.
     ///
     /// The application's provenance table is attached automatically. Region
     /// facts and visibility tiers are absent by default; the corresponding

@@ -1,47 +1,46 @@
-//! AST name resolution and type-alias lowering for the semantic front end.
+//! AST name resolution and declaration-type preparation before HIR lowering.
 //!
-//! `resolve` is the second AST-phase semantic pass. It runs after
-//! [collect](super::collect) has populated the resolver with top-level
-//! declaration identities and before HIR lowering tries to encode semantic
-//! identities into lowered nodes. This pass validates lexical availability of
-//! names and types, creates nested scopes for local bindings, checks
-//! return/loop-control placement, and resolves type aliases into the shared
-//! [`TypeTable`].
+//! After [`super::collect`] reserves top-level definitions, this module walks the parsed
+//! program to check lexical names, distinguish type and value positions, introduce local
+//! scopes, and check return/break/continue placement. It also lowers alias bodies, named
+//! generic defaults, and schema column types. Expression typing, assignability, pattern
+//! compatibility/exhaustiveness, and target admission belong to lowering and later analyses.
 //!
-//! BOUNDARY
-//! ========
-//! The pass is deliberately pre-HIR and non-inferential. It can prove that a
-//! name exists and that a type name refers to a type-like symbol, but it does
-//! not assign expression types, validate assignability, run borrow checks, or
-//! decide target-specific warning policy. Those responsibilities belong to HIR
-//! lowering, typecheck, and later analysis passes.
+//! # Boundary and ordering
 //!
-//! INVARIANTS
-//! ==========
-//! - Global declarations already exist in the resolver when this pass starts.
-//! - Scopes are entered around functions, blocks, loops, matches, and module-ish
-//!   declaration bodies so lookup follows lexical containment.
-//! - Variable declarations resolve their annotation and initializer before the
-//!   declared binding enters the current scope; parameter and pattern bindings
-//!   enter the scope that owns the body they make available.
-//! - `redde`, `rumpe`, and `perge` placement is checked from the scope stack.
-//! - Type aliases are the only AST type expressions lowered here; their
-//!   resulting `TypeId`s are stored on resolver symbols for later HIR/typecheck
-//!   use.
+//! [`resolve`] borrows the AST and interner without changing them. The caller supplies the
+//! matching resolver and type arena, with collected declarations, required builtins, and
+//! any imported interfaces already installed. Symbols, node IDs, definition IDs, and type
+//! IDs are meaningful only with those companion inputs; the current scope must be global.
+//! Collection errors may already exist: missing metadata is diagnosed or skipped where
+//! recovery is possible, not repaired by inventing declarations.
 //!
-//! TYPE-ALIAS FIXPOINT
-//! ===================
-//! Aliases can reference earlier or later aliases, so this file lowers them
-//! with a small fixed-point loop. An alias whose dependency is not yet typed is
-//! deferred; an iteration with no progress reports the remaining aliases as a
-//! circular dependency. This keeps cycle handling local to the one pre-HIR type
-//! lowering responsibility resolve owns.
+//! Generic kind rows and selective import bindings are installed before walking statements.
+//! Alias bodies then reach a fixed point, followed by generic defaults and schema columns,
+//! so those consumers can use aliases declared anywhere in the module. Nested scope entry
+//! and exit are balanced on normal return, but exited scopes and allocated symbols remain
+//! in the resolver. HIR lowering builds its own local environments; this scope tree is not
+//! a promise that every AST-local definition ID becomes the corresponding HIR-local ID.
 //!
-//! ERROR STRATEGY
-//! ==============
-//! Resolution accumulates hard semantic errors and lets the driver stop before
-//! HIR lowering. Warning/error policy for target-sensitive analysis is handled
-//! by the later HIR passes and driver.
+//! Outputs live in the supplied tables: alias/import symbol types, generic kind/default
+//! descriptors, ordered schema metadata, tuple labels, closed-set member names for
+//! diagnostics, namespace-use marks, and node-keyed builtin-shadow decisions. A successful
+//! return means these checks found no errors, not that expressions are fully typed or that
+//! every type hole is solved. An unavailable import interface deliberately retains an
+//! `ignotum` value fallback; it is not proof that the imported member exists.
+//!
+//! # Failure policy and next phase
+//!
+//! Diagnostics accumulate as structured [`SemanticError`] values. Mutation is not rolled
+//! back on error: invalid aliases may carry `vacuum` recovery types, invalid schema columns
+//! carry `Type::Error`, and unresolved cycles can leave alias types absent. These partial
+//! tables must not be treated as successful analysis. This pass performs no filesystem,
+//! database, or process I/O; even diagnostic suggestions only mutate an in-memory cache.
+//!
+//! [`crate::analyze_with_cli`] owns the stop policy: identity-breaking errors stop before
+//! [`crate::lower`], while use-site-only errors can accompany lowering to collect more
+//! diagnostics. Remaining errors stop typecheck and later analyses. See `scope.rs` for
+//! lookup/control-context rules and `lower/types.rs` for the HIR-side type lowerer.
 
 use crate::instans_precision::InstansPrecisionError;
 use crate::numeric_width::WidthLowerIssue;
@@ -61,6 +60,8 @@ use radix_syntax::{
 use radix_types::AppliedArg;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
+// Diagnostic issue keys are machine-readable identities, not rendered messages. Keep
+// phase-specific error kinds and named arguments at the reporting sites below.
 const ISSUE_DUPLICATE_DEFINITION: &str = "duplicate_definition";
 const ISSUE_EMPTY_QUALIFIED_TYPE_PATH: &str = "empty_qualified_type_path";
 const ISSUE_EMPTY_UNION_TYPE: &str = "empty_union_type";
@@ -113,7 +114,7 @@ const ISSUE_VARIANT_AMBIGUOUS: &str = "variant_ambiguous";
 const ISSUE_DISCERNE_LITERAL_ARM_NOT_IN_CLOSED_SET: &str = "discerne_literal_arm_not_in_closed_set";
 const ISSUE_DISCERNE_ARM_NOT_MEMBER: &str = "discerne_arm_not_member";
 const ISSUE_UNION_ONLY_NIHIL: &str = "union_only_nihil";
-/// `x est V` where `V` names a value, not a type (DECISIONS D23.1).
+/// `x est V` where `V` names a value rather than a type-test target.
 const ISSUE_EST_VALUE_RHS: &str = "est_value_rhs";
 const ISSUE_UNKNOWN_TYPE_LOWERING: &str = "unknown_type_lowering_error";
 const ISSUE_NAME_NOT_VALUE: &str = "name_not_value";
@@ -130,17 +131,38 @@ const ISSUE_VECTOR_INCOMPLETE: &str = "vector_incomplete";
 const ISSUE_VECTOR_MISSING_WIDTH: &str = "vector_missing_width";
 const ISSUE_VECTOR_WIDTH_SINGLE_DIM: &str = "vector_width_single_dim";
 
-/// Resolve AST-level names and type aliases after declaration collection.
+/// Check AST names and control contexts, then prepare declaration types and metadata.
 ///
-/// The resulting resolver contains the lexical scope tree and any type-alias
-/// `TypeId`s needed by lowering/typecheck. Errors are accumulated so a single
-/// source file can report several undefined names, invalid control-flow forms,
-/// or alias cycles in one compiler run.
+/// Supply the resolver populated by [`super::collect`], in its global scope, together with
+/// the same program's interner and type arena. Install required builtins and imported
+/// interfaces before calling: this function never loads dependencies itself. It tolerates
+/// partial collection state for diagnostic recovery, but does not replace collection errors.
+///
+/// On `Ok(())`, this traversal found no name, binding, control-placement, or declaration-type
+/// errors. Alias symbol types and named generic/schema metadata refer to `types`; builtin
+/// shadow decisions are keyed by this AST's node IDs. Ordinary expression types are not
+/// inferred here, and absent import interfaces are not verified. Scope nesting is restored
+/// to the entry scope on normal return; allocated scope/symbol records remain available.
+///
+/// Both success and failure mutate `resolver` and may intern types and indices in `types`.
+/// There is no rollback. In particular, recovery sentinels in failed declaration types do
+/// not authorize passing the partial result to a backend. The caller owns diagnostic
+/// aggregation and the decision whether to continue into HIR lowering.
 ///
 /// # Errors
 ///
-/// Returns undefined-name, duplicate-binding, and alias-cycle errors as a list
-/// of [`SemanticError`]s.
+/// Returns a nonempty list of structured [`SemanticError`] values for undefined or
+/// wrong-namespace names, duplicate bindings, invalid return/break/continue placement,
+/// invalid size/type arguments, missing imported exports, alias cycles, or schema errors.
+/// Independent checks continue where possible, so more than one diagnostic may describe
+/// related invalid syntax. An uninstalled selective-import interface uses `ignotum`
+/// without producing a missing-member diagnostic.
+///
+/// # Panics
+///
+/// Assumes parser-shaped qualified type paths (at least two segments), valid handles for
+/// the supplied interner/type arena, and sufficient resolver ID space. Violating these
+/// assumptions can panic in slicing, arena access, or resolver allocation.
 pub fn resolve(
     program: &Program,
     resolver: &mut Resolver,
@@ -150,9 +172,9 @@ pub fn resolve(
     let mut errors = Vec::new();
     let mut aliases = Vec::new();
 
-    // Bind ordered parameter kinds to declaration identities before any named
-    // application is lowered. This is the resolver/HIR identity seam; source
-    // spelling is never consulted for kind selection.
+    // Named applications need declaration-ordered kinds before bodies/defaults lower.
+    // Keying the row by definition identity lets HIR lowering reuse it without
+    // confusing declarations that happen to share a spelling.
     for stmt in &program.statements {
         let (name, params) = match &stmt.kind {
             StmtKind::TypeAlias(decl) => (&decl.name, &decl.type_params),
@@ -183,8 +205,8 @@ pub fn resolve(
         }
     }
 
-    // Selective bindings resolve first: a binding that names an imported
-    // type (D22.5) must be visible to the type positions resolved below.
+    // An imported type must be recognizable in annotations before statement
+    // traversal, even when the selective import appears later in the source.
     resolve_selective_imports(program, resolver, interner, types, &mut errors);
     for stmt in &program.statements {
         resolve_stmt(resolver, interner, stmt, &mut errors);
@@ -201,6 +223,15 @@ pub fn resolve(
     }
 }
 
+/// Resolve one statement in the current lexical environment, accumulating errors.
+///
+/// Collected top-level declaration names are reused; parameter, pattern, and
+/// statement-local bindings are allocated during the walk.
+/// An ordinary local initializer sees the previous environment, but a parser-generated
+/// conversion-assignment initializer needs its own binding as an assignment target.
+/// Function parameters enter in order, before their defaults, so earlier parameters
+/// and the current parameter are visible to that default. This walk does not assign
+/// expression types or validate function return/alternate-exit signatures completely.
 fn resolve_stmt(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -212,8 +243,8 @@ fn resolve_stmt(
         StmtKind::SizeDecl(decl) => {
             // A lifted size is immutable and snapshots its source expression
             // before its own name enters scope. A size is a natural, so a
-            // negative literal fails the lift store at compile time; runtime
-            // negatives are checked at the store in MIR (size-type Z1).
+            // negative literal fails the lift store at compile time. This
+            // check does not establish the sign of a computed runtime value.
             resolve_expr(resolver, interner, &decl.init, errors);
             if let radix_syntax::ExprKind::Unary(unary) = &decl.init.kind
                 && unary.op == radix_syntax::UnOp::Neg
@@ -476,6 +507,8 @@ fn resolve_stmt(
                 }
                 resolve_expr(resolver, interner, source, errors);
             }
+            // Sources use the outer environment: iteration bindings must not
+            // make a same-named source resolve to the value being introduced.
             resolver.enter_scope(ScopeKind::Loop);
             for ident in &stmt.apud {
                 define_symbol(
@@ -532,6 +565,8 @@ fn resolve_stmt(
             resolver.enter_scope(fac_scope_kind(stmt));
             resolve_block(resolver, interner, &stmt.body, errors);
             resolver.exit_scope();
+            // Neither the handler nor the repeat condition inherits body-local
+            // bindings or this body's break/continue context.
             if let Some(catch) = &stmt.catch {
                 resolve_catch_binding(resolver, interner, catch, errors);
             }
@@ -669,8 +704,12 @@ fn resolve_stmt(
 /// const value type lands on the caller-owned immutable local `DefId`
 /// collected for the binding. The exported spelling resolves through the
 /// interface's locale/canonical projection; the local alias is caller text
-/// and is never translated. Without an installed interface the binding stays
-/// untyped, matching namespace imports of unresolved libraries.
+/// and is never translated. Imported type members are recorded separately from
+/// value symbol types. With no installed interface, every collected member
+/// receives `ignotum`; no export-existence check is possible in that case.
+/// Target-qualified imports are skipped here, and missing collected bindings
+/// are left for collection diagnostics. Function availability gates are copied
+/// to the local binding alongside the signature.
 fn resolve_selective_imports(
     program: &Program,
     resolver: &mut Resolver,
@@ -740,6 +779,10 @@ fn resolve_selective_imports(
     }
 }
 
+/// Resolve a statement sequence in a fresh block, restoring the enclosing scope.
+///
+/// Statements share this block's sequentially introduced bindings. Exiting removes
+/// lexical visibility, not the resolver's allocated scope or symbol records.
 fn resolve_block(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -755,7 +798,8 @@ fn resolve_block(
 
 /// Scope kind for a `fac` body: `fac … dum` repeats, so it is a loop; a
 /// plain `fac` block (with or without `cape`) is breakable only, so `rumpe`
-/// stops there and `perge` passes through to the enclosing loop (ruling R3).
+/// stops there and `perge` passes through to the enclosing loop. The resolver's
+/// context search stops at a function boundary in either case.
 fn fac_scope_kind(stmt: &radix_syntax::FacStmt) -> ScopeKind {
     if stmt.while_.is_some() {
         ScopeKind::Loop
@@ -785,6 +829,10 @@ fn resolve_catch_binding(
     resolver.exit_scope();
 }
 
+/// Give both braced and single-statement branch bodies a private lexical scope.
+///
+/// This matches the block introduced for an `ergo` body during HIR lowering, so
+/// shadowing and duplicate checks do not depend on the authored body form.
 fn resolve_if_body(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -804,6 +852,10 @@ fn resolve_if_body(
     }
 }
 
+/// Resolve a condition outside its branch scopes, then each branch and handler.
+///
+/// Block bodies and handlers isolate their locals; a handler owns its error
+/// binding. A bare else statement follows `resolve_secus_clause`'s scope choice.
 fn resolve_si_stmt(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -820,6 +872,10 @@ fn resolve_si_stmt(
     }
 }
 
+/// Resolve a test group under a module scope, recursively including nested groups.
+///
+/// Each setup and test body is resolved as its own block, not as a function. Setup
+/// bindings therefore do not become lexical declarations in the test-case blocks.
 fn resolve_probandum(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -839,6 +895,11 @@ fn resolve_probandum(
     resolver.exit_scope();
 }
 
+/// Dispatch an else clause while preserving the scope of its actual AST form.
+///
+/// Blocks create a scope and chained conditions use `resolve_si_stmt`. A bare
+/// statement is resolved directly in the current scope; no extra block is added
+/// here. Any attached handler is resolved afterwards in an independent scope.
 fn resolve_secus_clause(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -918,7 +979,7 @@ fn resolve_elige_case_value(
     resolve_expr(resolver, interner, value, errors);
 }
 
-/// Collect the identifier segments of a right-leaning member chain
+/// Collect the identifier segments of a nested member chain
 /// (`a.b.c` → `[a, b, c]`). Returns `None` when any step is not a plain
 /// identifier (index, call, and optional-chain steps are not variant paths).
 fn member_segments(member: &radix_syntax::MemberExpr) -> Option<Vec<radix_lexer::Symbol>> {
@@ -942,6 +1003,11 @@ fn member_segments(member: &radix_syntax::MemberExpr) -> Option<Vec<radix_lexer:
     Some(segments)
 }
 
+/// Resolve subjects before creating the match and per-arm binding scopes.
+///
+/// Member sets are diagnostic hints derived before arm bindings can shadow subject
+/// names. Each arm owns its bindings; the default has no pattern bindings. Subject
+/// and pattern type compatibility is deferred to HIR lowering/typecheck.
 fn resolve_discerne(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -969,6 +1035,10 @@ fn resolve_discerne(
     resolver.exit_scope();
 }
 
+/// Report an open-set literal pattern where `discerne` expects closed-set matching.
+///
+/// The structured issue identifies the literal-pattern category without embedding
+/// localized prose; boolean and absent literals are handled separately by the caller.
 fn push_closed_set_refusal(span: radix_lexer::Span, errors: &mut Vec<SemanticError>) {
     errors.push(
         SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
@@ -979,8 +1049,11 @@ fn push_closed_set_refusal(span: radix_lexer::Span, errors: &mut Vec<SemanticErr
 
 /// Parent definition of the closed set one arm pattern names a member of.
 ///
-/// Only a pattern that already resolves to a variant (bare or through its
-/// enum/union parent) identifies a set; a misspelled name identifies nothing.
+/// Bare names must resolve unambiguously to a variant. For a path, an existing
+/// enum parent is enough even if the terminal spelling is wrong; otherwise the
+/// terminal name is tried as a bare variant. The first informative alternative
+/// supplies the parent for an `Or` pattern. This is diagnostic context, not a
+/// proof that the pattern belongs to the subject's eventual analyzed type.
 fn pattern_member_parent(
     resolver: &Resolver,
     pattern: &Pattern,
@@ -1019,8 +1092,8 @@ fn pattern_member_parent(
 ///
 /// Resolution runs before value types are known. A binding whose annotation
 /// names a union or an enum/discretio carries its members on the resolver (see
-/// [`Resolver::subject_member_set`]); otherwise the set is read from the
-/// variants the arms of that position already name. A position with neither
+/// [`Resolver::subject_member_set`]); otherwise the set comes from the first
+/// variant parent inferable from that position's arm patterns. A position with neither
 /// source has no known set and yields an empty list.
 fn discerne_member_sets(
     resolver: &Resolver,
@@ -1086,7 +1159,7 @@ fn with_member_suggestion(
 
 /// An arm name that is not a member of the matched set.
 ///
-/// `discerne` iterates a closed set, so a bare arm name is a member or an
+/// `discerne` discriminates a closed set, so a bare arm name is a member or an
 /// error; it never binds. `_` and the default arm are the only catch-alls.
 fn arm_not_member_error(
     interner: &Interner,
@@ -1116,6 +1189,13 @@ fn elige_case_not_member_error(
     with_member_suggestion(error, interner, ident, members)
 }
 
+/// Check one arm pattern and introduce only its explicit value bindings.
+///
+/// `members` supplies diagnostic spellings; an empty slice means no known set, not
+/// an empty subject type. Bare member names never become implicit catch-all locals.
+/// Type patterns only contribute their optional binding here; their type syntax is
+/// left to lowering. Alternative patterns isolate noncanonical bindings in child
+/// scopes so duplicate checks do not mistake equivalent alternatives for redeclarations.
 fn resolve_pattern(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -1128,7 +1208,7 @@ fn resolve_pattern(
         // `discerne` matches a closed set (union members, enum variants). The
         // two-valued `bivalens` literals and the absent literal discriminate a
         // closed set; any other literal is a value test over an open set and
-        // belongs to `elige` (operator ruling 2026-10-02). `elige` has its own
+        // belongs to `elige`. `elige` has its own
         // statement and never reaches this resolver arm.
         Pattern::Literal(literal, span) => {
             if !matches!(
@@ -1275,7 +1355,7 @@ fn resolve_variant_path_without_enum_parent(
         }
         QualifiedVariantPathLookup::NotQualified => {
             // A two-segment path naming an imported type (`geo.Circle`) is a
-            // type pattern, not a variant reference (BUG-82852379): skip the
+            // type pattern, not a variant reference: skip the
             // bare-variant resolution exactly as an authored type pattern
             // resolves. A namespace member that is not a type keeps the
             // bare-variant resolution, so unknown members still fail closed.
@@ -1325,6 +1405,11 @@ fn report_non_variant_suffix(
     }
 }
 
+/// Introduce an optional whole-value alias or explicit payload bindings.
+///
+/// `None` introduces no names. A whole-value alias is immutable; payload bindings
+/// share their written mutability, using a local alias rather than the field name
+/// when present. Payload field existence and shape are not checked here.
 fn resolve_pattern_bind(
     resolver: &mut Resolver,
     bind: Option<&PatternBind>,
@@ -1377,6 +1462,12 @@ fn is_enum_iteration_source(resolver: &Resolver, expr: &Expr) -> bool {
         .is_some_and(|symbol| symbol.kind == SymbolKind::Enum)
 }
 
+/// Walk value expressions, recording lexical failures and builtin-shadow decisions.
+///
+/// Member suffixes generally need receiver types and are deferred to typecheck;
+/// known enum paths and strict imported surfaces are checked here. Closure/static
+/// initializer bodies create function contexts, while collection-body bindings are
+/// scoped after their sources. AST nodes are not rewritten by this traversal.
 fn resolve_expr(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -1409,7 +1500,7 @@ fn resolve_expr(
             // Type-kind names (structs, enums, interfaces, type aliases, type
             // params, schemas) must not be accepted in expression position.
             // A size param (`magnitudo`) is the one exception: it names a
-            // read-only int value (size-type Z1 force).
+            // read-only integer value as well as a compile-time index term.
             if let Some(symbol) = resolver.get_symbol(def_id)
                 && !symbol.kind.is_value_name()
                 && symbol.kind != SymbolKind::IndexParam
@@ -1423,7 +1514,7 @@ fn resolve_expr(
         ExprKind::Literal(_) | ExprKind::Ego(_) | ExprKind::Insere(_) => {}
         // A value-literal keyword is the fallback when no same-named value
         // binding is live; a binding in scope wins and lowering emits its
-        // name load. Functions never shadow (they stay callable as `f()`).
+        // name load. Function-kind bindings stay callable but do not shadow.
         ExprKind::KeywordLiteral(keyword) => {
             record_shadowed_marker(resolver, expr.id, keyword.ident.name);
         }
@@ -1438,14 +1529,9 @@ fn resolve_expr(
             resolve_expr(resolver, interner, &expr.else_, errors);
         }
         ExprKind::Call(expr) => {
-            // WHY: V-5 — the callee is an ordinary expression position. The
-            // marker is only a fallback when no same-named value binding is
-            // live, so resolving it here keeps calls consistent with every
-            // other position (`arg`, receiver, index base, and chain base).
-            //
-            // em1: a call position is the one place a function named like the
-            // marker still wins — `vacua()` calls the function, while the
-            // bare `vacua` beside it stays the marker.
+            // A parser-claimed marker is only a fallback when no value binding
+            // wins. A call also admits a same-named function: `vacua()` can call
+            // that function while a bare `vacua` remains the empty marker.
             if let ExprKind::Vacua(ident) = &expr.callee.kind {
                 record_shadowed_builtin(resolver, expr.callee.id, ident.name);
             } else if let ExprKind::Member(callee) = &expr.callee.kind {
@@ -1683,9 +1769,9 @@ fn resolve_expr(
         }
         ExprKind::Conversio(expr) => {
             resolve_expr(resolver, interner, &expr.expr, errors);
-            // WHY: The runtime conversion target is a real type expression.
-            // Conversio parameters such as `Hex` in `↦ i32 via Hex` are
-            // codegen hints, not normal type annotations that must resolve in scope.
+            // Explicit targets use type-position lookup, whereas an interval
+            // target is a value operand. A `via` formatting hint is not part of
+            // either traversal and must not be mistaken for a lexical type name.
             match &expr.target {
                 ConversioTarget::Explicit(ty) => {
                     resolve_conversio_target_type(resolver, interner, ty, errors);
@@ -1713,15 +1799,12 @@ fn resolve_expr(
             }
         }
 
-        // WHY: V-5 — the parser claims the marker spelling before resolution,
-        // but the marker is only the fallback when no same-named value binding
-        // is live. This makes binding lookup win uniformly in expression
-        // position while preserving the marker when the name is unbound.
-        // A *function* named like the marker does not shadow it (em1): the bare
-        // marker stays the marker, and the function stays callable as `f()`.
+        // The parser claims marker spellings before lexical bindings are known.
+        // Lowering needs a node-keyed decision to recover a winning value load.
+        // Functions are excluded for a bare marker, but remain callable above.
         ExprKind::Vacua(ident) => record_shadowed_marker(resolver, expr.id, ident.name),
-        // A `praefixum` body is a function body: `redde` yields the static's
-        // value (D8.4).
+        // A static initializer body owns its return context; returns and loop
+        // control must not accidentally target an enclosing source function.
         ExprKind::Praefixum(expr) => {
             resolver.enter_scope(ScopeKind::Function);
             resolve_block(resolver, interner, &expr.body, errors);
@@ -1740,25 +1823,20 @@ fn resolve_expr(
                 resolve_expr(resolver, interner, element, errors);
             }
         }
-        // `⇇` copy-into: name resolution walks target and value so ordinary
-        // binding-wins lookup applies to both.
         ExprKind::Format(format) => resolve_expr(resolver, interner, &format.value, errors),
-        // Constructor claim (size-type Z2): the claimed surface is a type
-        // expression, so its extent figuras resolve like an annotation's.
-        // Synthesis is the follow-up unit; the placeholder lowering errors.
+        // A constructor's claimed surface is a type expression, not a value
+        // name; extents therefore use the same lookup rules as annotations.
         ExprKind::Construct(ty) => resolve_type_expr(resolver, interner, ty, errors),
         ExprKind::CopyInto(expr) => {
             resolve_expr(resolver, interner, &expr.target, errors);
             resolve_expr(resolver, interner, &expr.value, errors);
         }
-        // `⇜` sink-into: name resolution walks sink and item so ordinary
-        // binding-wins lookup applies to both. Lowering is the follow-up unit.
         ExprKind::SinkInto(expr) => {
             resolve_expr(resolver, interner, &expr.sink, errors);
             resolve_expr(resolver, interner, &expr.item, errors);
         }
-        // UT: the capture boundary's body is an ordinary block — binding-wins
-        // lookup applies to every subexpression inside it.
+        // Capturing an alternate exit does not introduce a function or loop
+        // context; lexical visibility still follows an ordinary block.
         ExprKind::Trap(trap) => {
             resolve_block(resolver, interner, &trap.body, errors);
         }
@@ -1788,9 +1866,12 @@ fn record_shadowed_builtin(
     resolver.record_shadowed_builtin(node, def_id);
 }
 
-/// Like [`record_shadowed_builtin`] for the empty-collection marker, except a
-/// function (declared or imported) never shadows the bare marker: only locals,
-/// params, constants and other non-function value bindings do.
+/// Record a marker shadow only when the visible value is not function-kind.
+///
+/// This is a symbol-kind test, not a callable-type test: locals, parameters, and
+/// constants can win even if their eventual value type is a function. Selective
+/// import members also retain their collected local kind here. An absent name
+/// or a non-value/function-kind symbol leaves lowering's marker fallback intact.
 fn record_shadowed_marker(
     resolver: &mut Resolver,
     node: radix_syntax::NodeId,
@@ -1810,14 +1891,13 @@ fn record_shadowed_marker(
 
 /// The enum-variant definition an `est` right-hand side names, if any.
 ///
-/// The right-hand side of `est`/`non est` is always a type (DECISIONS D23.1),
-/// so an enum variant name is not a value path any more. It is also not a
-/// nominal type the type namespace carries: `r est DetailCarrier` targets the
-/// variant's member type. This classifies that case for both name resolution
-/// and the HIR type lowering of the test target. Bare names and
-/// module-qualified imported variant paths (`aux.Carrier.Detail`) are covered;
-/// a locally-qualified `Carrier.Detail` was already rejected as a type before
-/// D23.1 and stays rejected.
+/// An `est`/`non est` target denotes a type, not an ordinary value path. A
+/// variant can denote its member type without appearing in the nominal type
+/// namespace. Resolution and HIR lowering share this classification: a bare
+/// name must identify one variant, and a qualified path must be recognized by
+/// `Resolver::qualified_variant_path`. Type arguments or any other expression
+/// shape yield `None`, as do missing, ambiguous, or unrecognized variant paths.
+/// This only classifies the target; it does not check the tested value's type.
 pub(crate) fn est_target_variant(resolver: &Resolver, ty: &TypeExpr) -> Option<DefId> {
     match &ty.kind {
         TypeExprKind::Named(name, params) if params.is_empty() => {
@@ -1836,7 +1916,7 @@ pub(crate) fn est_target_variant(resolver: &Resolver, ty: &TypeExpr) -> Option<D
     }
 }
 
-/// Resolve the right-hand side of `est` / `non est` (DECISIONS D23.1).
+/// Resolve the type-test target of `est` / `non est`, not a value comparison.
 ///
 /// The right-hand side is always a type, so this is ordinary type resolution
 /// with one addition and one subtraction. An enum-variant target (`r est M`)
@@ -1906,10 +1986,11 @@ fn resolve_est_type_target(
     resolve_type_expr(resolver, interner, ty, errors);
 }
 
-/// The long form `vector<T, size N>` writes its lane count bare. The count takes the
-/// `size` marker (`vector<T, size N>`); the `_` hole and a bracketed extent
-/// (`vf32[4]`, `vector<T, [4]>`) are unchanged, because the brackets already
-/// mark an extent.
+/// Identify a vector lane count that lacks the explicit extent marker.
+///
+/// Literals, names, and arithmetic terms in this shape require `size`. An
+/// inference hole, spelled lift, or bracketed tuple extent is not a bare count;
+/// its form is accepted here and any shape restrictions are checked separately.
 fn vector_width_is_bare_count(figura: &radix_syntax::FiguraExpr) -> bool {
     use radix_syntax::FiguraExpr;
     matches!(
@@ -1922,11 +2003,18 @@ fn vector_width_is_bare_count(figura: &radix_syntax::FiguraExpr) -> bool {
     )
 }
 
+/// Construct the type-test diagnostic for a value used as the right-hand target.
 fn est_value_rhs_error(span: radix_lexer::Span) -> SemanticError {
     SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, span)
         .with_arg("issue", ISSUE_EST_VALUE_RHS)
 }
 
+/// Check names and explicit marker forms within a source type expression.
+///
+/// This is a lexical walk, not the declaration-type lowerer below. Holes are accepted
+/// without inference, and many arity/shape checks wait until a type is lowered.
+/// Special heads distinguish type, extent, precision, and capacity positions so
+/// marker spellings are not incorrectly looked up as nominal type declarations.
 fn resolve_type_expr(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -2108,6 +2196,10 @@ fn resolve_type_expr(
     }
 }
 
+/// Resolve an argument without yet choosing a declared type-versus-index slot.
+///
+/// Bare named shapes permit index parameters as well as type names. Ranges need
+/// constant-bound validation during lowering, so this walk deliberately skips them.
 fn resolve_generic_arg(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -2133,6 +2225,11 @@ fn resolve_generic_arg(
     }
 }
 
+/// Accept a builtin type head or a visible type/index-kind generic argument.
+///
+/// Uses the nearest lexical binding rather than the separate type lookup. This is
+/// only a kind-availability check; the enclosing application's argument sorts and
+/// arity are not bound here.
 fn resolve_named_generic_arg_ident(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -2167,6 +2264,11 @@ fn resolve_named_generic_arg_ident(
     }
 }
 
+/// Resolve names in an extent term without evaluating its shape or arithmetic.
+///
+/// Index parameters denote compile-time terms; locals and formal parameters are
+/// also admitted for runtime extents. Arithmetic recurses through its variable
+/// operand, and a spelled lift delegates its negative-literal check.
 fn resolve_figura_expr(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -2248,6 +2350,11 @@ fn resolve_lift_extent(
     }
 }
 
+/// Choose the available diagnostic anchor for a generic argument.
+///
+/// Spanless extent literals/holes yield `Span::default()`; explicit types retain a span.
+/// Arithmetic uses its operand's anchor; tuples use the first dimension, or the
+/// default span when empty. The result need not cover the complete written argument.
 fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
     match arg {
         GenericArgExpr::Type(ty) => ty.span,
@@ -2268,6 +2375,10 @@ fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
     }
 }
 
+/// Find an extent's diagnostic anchor, using the first tuple dimension if any.
+///
+/// Spanless literals/holes and empty tuples yield `Span::default()`; arithmetic
+/// inherits its operand's span rather than constructing a synthetic full range.
 fn generic_figura_span(figura: &FiguraExpr) -> radix_lexer::Span {
     match figura {
         FiguraExpr::Infer | FiguraExpr::Literal(_) => radix_lexer::Span::default(),
@@ -2280,6 +2391,10 @@ fn generic_figura_span(figura: &FiguraExpr) -> radix_lexer::Span {
     }
 }
 
+/// Find a size-lift anchor through names, parentheses, or the first shape dimension.
+///
+/// Only negative literals retain a literal span. Positive literals and empty shapes
+/// return `Span::default()` because their AST payload has no narrower location.
 fn lift_extent_span(extent: &radix_syntax::LiftExtent) -> radix_lexer::Span {
     match extent {
         radix_syntax::LiftExtent::Name(ident) => ident.span,
@@ -2292,6 +2407,11 @@ fn lift_extent_span(extent: &radix_syntax::LiftExtent) -> radix_lexer::Span {
     }
 }
 
+/// Extract a named argument and whether it carries nested type arguments.
+///
+/// Both `Name` and `Type(Named)` participate; `None` means a non-named shape, not an
+/// unresolved name. The boolean lets marker validators reject applications without
+/// first trying to resolve the marker as an ordinary type.
 fn generic_arg_named_shape(arg: &GenericArgExpr) -> Option<(&radix_syntax::Ident, bool)> {
     match arg {
         GenericArgExpr::Name(ident) => Some((ident, false)),
@@ -2303,6 +2423,11 @@ fn generic_arg_named_shape(arg: &GenericArgExpr) -> Option<(&radix_syntax::Ident
     }
 }
 
+/// Validate one precision-marker shape without resolving it as a declaration.
+///
+/// A type inference hole is accepted. Other arguments must be a bare recognized
+/// marker, with no nested parameters. This helper does not check the enclosing
+/// `instans` application's total argument count.
 fn validate_instans_precision_param(
     interner: &Interner,
     param: &GenericArgExpr,
@@ -2331,6 +2456,10 @@ fn validate_instans_precision_param(
     }
 }
 
+/// Recognize a bare ASCII formatting hint mistakenly written as a capacity.
+///
+/// Parameterized names are not hints here; callers retain a dedicated diagnostic
+/// rather than reporting the hint as an unknown natural-capacity binding.
 fn named_type_is_ascii_format_hint(param: &GenericArgExpr, interner: &Interner) -> bool {
     generic_arg_named_shape(param).is_some_and(|(ident, nested)| {
         !nested && crate::numeric_width::is_ascii_format_hint(interner.resolve(ident.name))
@@ -2340,8 +2469,9 @@ fn named_type_is_ascii_format_hint(param: &GenericArgExpr, interner: &Interner) 
 /// A bounded head's count slot (`list<T, size 4>`, `queue<T, size 4>`,
 /// `string<size 8>`): the capacity checks of every bounded head, plus the
 /// `size` marker each requires. A bare number or name (`queue<T, 4>`) is
-/// retired by name with `needs_size`; the `_` hole stays bare until its own
-/// need moves it.
+/// rejected with `needs_size`; the `_` hole remains a valid inference slot.
+/// Content errors take precedence over a missing marker, so a type parameter
+/// in an index position keeps its specific diagnostic.
 fn validate_count_param(
     resolver: &Resolver,
     interner: &Interner,
@@ -2379,6 +2509,12 @@ fn validate_count_param(
     }
 }
 
+/// Classify a capacity's content failure, without enforcing the `size` marker.
+///
+/// `None` admits a literal/hole, natural-number spelling, or index parameter. It
+/// does not prove the marker was written; `validate_count_param` checks that next.
+/// A type parameter gets a distinct issue from non-natural or unresolved names.
+/// Spelled literal lifts are handled by the caller before reaching this helper.
 fn capacity_index_issue(
     param: &GenericArgExpr,
     resolver: &Resolver,
@@ -2440,10 +2576,12 @@ fn unknown_type_name_error(name: &str, span: radix_lexer::Span) -> SemanticError
     undefined_type_error(issue, span)
 }
 
+/// Build a type-namespace diagnostic with a stable issue argument.
 fn undefined_type_error(issue: &'static str, span: radix_lexer::Span) -> SemanticError {
     SemanticError::structured(SemanticErrorKind::TypeUndefined, span).with_arg("issue", issue)
 }
 
+/// Translate a precision-parser failure into this pass's type diagnostic keys.
 fn instans_precision_marker_error(
     err: InstansPrecisionError,
     span: radix_lexer::Span,
@@ -2455,14 +2593,17 @@ fn instans_precision_marker_error(
     undefined_type_error(issue, span)
 }
 
+/// Build a shape/kind mismatch diagnostic without rendering localized text.
 fn type_mismatch_error(issue: &'static str, span: radix_lexer::Span) -> SemanticError {
     SemanticError::structured(SemanticErrorKind::TypeMismatch, span).with_arg("issue", issue)
 }
 
+/// Build a declaration-type lowering diagnostic at the caller's source anchor.
 fn lowering_error(issue: &'static str, span: radix_lexer::Span) -> SemanticError {
     SemanticError::structured(SemanticErrorKind::LoweringError, span).with_arg("issue", issue)
 }
 
+/// Preserve the collection-specific arity issue under the lowering-error kind.
 fn lowering_collection_arity_error(
     collection: CollectionKind,
     span: radix_lexer::Span,
@@ -2470,6 +2611,7 @@ fn lowering_collection_arity_error(
     lowering_error(collection_arity_issue(collection), span)
 }
 
+/// Select the diagnostic issue for a collection's rejected generic arity.
 fn collection_arity_issue(collection: CollectionKind) -> &'static str {
     match collection {
         CollectionKind::Lista => "lista_arity",
@@ -2483,6 +2625,12 @@ fn collection_arity_issue(collection: CollectionKind) -> &'static str {
     }
 }
 
+/// Resolve a conversion target while retaining its primitive-head special case.
+///
+/// Parameterized `numerus`/`fractus` use the normal type walk. Other recognized
+/// primitive heads with parameters return after resolving the head, without
+/// traversing their arguments. Nonprimitive targets use the full type walk;
+/// conversion legality and hint interpretation are not established here.
 fn resolve_conversio_target_type(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -2494,11 +2642,9 @@ fn resolve_conversio_target_type(
             if let Some(prim) = Primitive::from_name(interner.resolve(name.name)) =>
         {
             resolve_type_ident(resolver, interner, name, errors);
-            // WHY: `numerus`/`fractus` arguments are width markers exactly as
-            // in a declaration, so they take the declaration's validation
-            // (an unexplained extra argument is `invalid_*_width_marker`).
-            // A convert hint is a `via` clause, never a type argument
-            // (D11.9), so no other primitive's arguments are skipped for that.
+            // Keep the ordinary walk for numeric heads; their arguments must
+            // not bypass declaration-type checks. Other parameterized primitive
+            // heads stop at this boundary, leaving their arguments to lowering.
             if !params.is_empty() && !matches!(prim, Primitive::Numerus | Primitive::Fractus) {
                 return;
             }
@@ -2509,6 +2655,11 @@ fn resolve_conversio_target_type(
     resolve_type_expr(resolver, interner, ty, errors);
 }
 
+/// Resolve a nominal type head, admitting builtins and selective type imports.
+///
+/// Uses the type namespace so a nearer value does not hide an outer type. A
+/// selectively imported type marks the import as used rather than changing the
+/// binding's value kind. No type expression is interned by this check.
 fn resolve_type_ident(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -2551,6 +2702,13 @@ fn resolve_type_ident(
     }
 }
 
+/// Check a parser-shaped qualified type path and mark its prefix import used.
+///
+/// The path must have at least two segments. An empty path is ignored; a singleton
+/// is not supported by the middle-segment slice. Middle names must be visible
+/// module bindings; the export and imported-type lookup use the first/last pair,
+/// not a recursively traversed module hierarchy. Export-seam rejection takes
+/// precedence over an unknown qualified type.
 fn resolve_qualified_type_path(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -2687,6 +2845,12 @@ fn resolve_member_expr(
     }
 }
 
+/// Handle a member whose bare receiver resolves to an enum definition.
+///
+/// Returns true once the receiver is known to be an enum, even on a rejected
+/// suffix, to avoid a second generic `name_not_value` error for that receiver.
+/// False means ordinary member resolution must continue. A matching child wins
+/// before bare-name ambiguity or wrong-kind suffix diagnostics are considered.
 fn resolve_enum_variant_member(
     resolver: &mut Resolver,
     enum_ident: &radix_syntax::Ident,
@@ -2813,6 +2977,11 @@ fn resolve_variant_path(
     }
 }
 
+/// Resolve a bare variant without treating arbitrary visible values as constructors.
+///
+/// The lexical binding wins when present and must have variant kind. Otherwise a
+/// single per-parent variant candidate is accepted; ambiguity is diagnosed rather
+/// than choosing whichever declaration was registered first.
 fn resolve_variant_ident(
     resolver: &mut Resolver,
     ident: &radix_syntax::Ident,
@@ -2856,6 +3025,11 @@ fn resolve_variant_ident(
     }
 }
 
+/// Construct an unresolved-value diagnostic with an optional visible-name suggestion.
+///
+/// Output-statement spellings get a dedicated callee diagnostic instead. Suggestions
+/// are advisory text only; no candidate is installed as a binding or used to repair
+/// the expression, and a distant candidate leaves the generic error unchanged.
 fn undefined_identifier_error(
     resolver: &Resolver,
     interner: &Interner,
@@ -2880,8 +3054,11 @@ fn undefined_identifier_error(
     error
 }
 
+/// Borrowed near-match ranked by distance and then the original source spelling.
 struct NameSuggestionCandidate<'a> {
+    /// Candidate text from the matching interner, not the normalized comparison key.
     spelling: &'a str,
+    /// Unit-cost Unicode-scalar edit distance between normalized spellings.
     distance: usize,
 }
 
@@ -2895,6 +3072,14 @@ fn fold_interned_symbol(interner: &Interner, name: radix_lexer::Symbol) -> Strin
     name_suggestion_key(interner.resolve(name))
 }
 
+/// Suggest a visible value spelling without changing resolution or identifier identity.
+///
+/// Returns `None` when no other visible value is close enough. Exact normalized
+/// matches win; remaining candidates are ranked by edit distance then original
+/// spelling, making ties independent of hash-table order. Only candidate spellings
+/// are cached, not visibility: each call obtains the current lexical environment.
+/// The resolver/interner pair must be coherent. Mutates the resolver's interior
+/// fold cache and may panic if that cache is already borrowed by the caller.
 pub(super) fn semantic_name_suggestion(
     resolver: &Resolver,
     interner: &Interner,
@@ -2971,6 +3156,10 @@ pub(super) fn semantic_name_suggestion(
         .map(|candidate| candidate.spelling.to_owned())
 }
 
+/// Normalize for diagnostic comparison only: compatibility fold, strip accents, lowercase.
+///
+/// This does not change identifier identity or lexical lookup. Compatibility
+/// normalization precedes canonical decomposition and combining-mark removal.
 fn name_suggestion_key(text: &str) -> String {
     text.nfkc()
         .flat_map(|ch| ch.to_string().nfd().collect::<Vec<_>>())
@@ -2979,6 +3168,7 @@ fn name_suggestion_key(text: &str) -> String {
         .collect()
 }
 
+/// Allow one edit for folded candidates of at most four Unicode scalars, else two.
 fn name_suggestion_distance_threshold(folded_spelling: &str) -> usize {
     if folded_spelling.chars().count() <= 4 {
         1
@@ -2987,6 +3177,10 @@ fn name_suggestion_distance_threshold(folded_spelling: &str) -> usize {
     }
 }
 
+/// Compute unit-cost Levenshtein distance over Unicode scalars, not UTF-8 bytes.
+///
+/// Two rows bound dynamic-programming storage to the right operand's length.
+/// Time is proportional to the product of the two scalar counts.
 fn edit_distance(left: &str, right: &str) -> usize {
     let left: Vec<char> = left.chars().collect();
     let right: Vec<char> = right.chars().collect();
@@ -3007,6 +3201,11 @@ fn edit_distance(left: &str, right: &str) -> usize {
     previous[right.len()]
 }
 
+/// Recognize compiler-owned type heads that need no collected lexical declaration.
+///
+/// This is a name-availability allowlist, not proof that a bare head is complete or
+/// that an applied form is legal. Width sugar delegates to the shared numeric
+/// catalog; application validation still belongs to the type-lowering helpers.
 fn is_builtin_type(name: &str) -> bool {
     matches!(
         name,
@@ -3053,6 +3252,11 @@ fn is_builtin_type(name: &str) -> bool {
     ) || crate::numeric_width::is_numeric_width_type_sugar(name)
 }
 
+/// Introduce a local for each binding leaf, including an optional rest name.
+///
+/// Wildcards create no symbol, object keys use their local aliases when written,
+/// and nested arrays recurse. All introduced names inherit the declaration's
+/// mutability; duplicate names are reported by `define_symbol`.
 fn define_binding_pattern(
     resolver: &mut Resolver,
     pattern: &BindingPattern,
@@ -3120,6 +3324,12 @@ fn define_binding_pattern(
     }
 }
 
+/// Expose implicit stage names in a function before its source body is resolved.
+///
+/// Only statement/braced annotations named `vertex` or `fragment` participate.
+/// Names are inserted only if already interned, so this pass does not mutate the
+/// interner. Outputs are mutable, inputs immutable; actual types and stage legality
+/// are assigned/checked elsewhere, not proved by these lexical bindings.
 fn define_shader_stage_locals_for_resolution(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -3160,6 +3370,10 @@ fn define_shader_stage_locals_for_resolution(
     }
 }
 
+/// Attach tuple labels and closed-set hints to an already visible binding.
+///
+/// An absent binding is ignored for recovery. The side tables are keyed by the
+/// resolved definition, not by spelling, so a later shadow does not inherit them.
 fn record_iuncta_labels_for_name(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -3249,6 +3463,10 @@ fn subject_member_set(resolver: &Resolver, subject: &Expr) -> Option<Vec<String>
     resolver.subject_member_set(def_id).map(<[String]>::to_vec)
 }
 
+/// Record annotation hints only for an explicitly typed, single-name variable.
+///
+/// Destructuring and unannotated declarations contribute no tuple/member facts;
+/// this helper never infers them from an initializer.
 fn record_iuncta_labels_for_var(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -3263,6 +3481,11 @@ fn record_iuncta_labels_for_var(
     record_iuncta_labels_for_name(resolver, interner, ident.name, ty);
 }
 
+/// Allocate an initially untyped nested symbol and bind it in the current scope.
+///
+/// Outer shadowing is allowed by the resolver. A same-frame duplicate appends a
+/// structured diagnostic; the fresh ID is consumed even if insertion fails.
+/// `ty: None` means this lexical pass has supplied no semantic value type.
 fn define_symbol(
     resolver: &mut Resolver,
     name: radix_lexer::Symbol,
@@ -3289,28 +3512,51 @@ fn define_symbol(
     }
 }
 
+/// A borrowed top-level alias body paired with the definition reserved by collection.
+///
+/// Keeping the identity separate from the body avoids name lookup changing the target
+/// when generic parameter scopes are recreated during fixed-point attempts.
 struct AliasEntry<'a> {
+    /// Resolver-local alias identity whose symbol receives the lowered body type.
     def_id: DefId,
+    /// Parameters reintroduced for each attempt; an empty slice is nongeneric.
     type_params: &'a [TypeParam],
+    /// Unchanged AST body, borrowed for the duration of resolution.
     ty: &'a TypeExpr,
+    /// Declaration anchor used if the collected alias symbol is missing.
     span: radix_lexer::Span,
 }
 
+/// Internal declaration-type failure, separated from its eventual diagnostic span.
+///
+/// Only `UnboundAlias` is recoverable by another fixed-point iteration. Helpers can
+/// intern partial types before returning any of these errors; there is no rollback.
 enum TypeLowerError {
+    /// An alias symbol exists but its `ty` is still `None`; defer its dependents.
     UnboundAlias,
+    /// Terminal failure identified by a stable diagnostic issue string.
     Issue(&'static str),
+    /// Terminal failure needing one additional machine-readable diagnostic argument.
     IssueWithArg {
+        /// Diagnostic issue identity, not localized prose.
         issue: &'static str,
+        /// Argument key expected by the diagnostic catalog.
         name: &'static str,
+        /// Static argument value, such as an arithmetic failure reason.
         value: &'static str,
     },
+    /// Argument-count failure whose issue depends on the collection family.
     CollectionArity(CollectionKind),
 }
 
-/// Register complete generic descriptors for named declarations after aliases
-/// have been resolved. The resolver's kind rows predate declaration defaults;
-/// this identity-keyed row lets HIR lowering apply the same ordered
-/// explicit-prefix/default-suffix law used by callable binding.
+/// Register declaration-ordered generic sorts and defaults after alias lowering.
+///
+/// Each collected alias/class/interface/union identity gets a descriptor row,
+/// empty for nongeneric declarations. All parameters are in scope while type
+/// defaults lower; size defaults retain their literal value. `default: None`
+/// means either no authored default or a failed default accompanied by an error.
+/// Constraints are stored as `Any` here, not proved from the written bounds.
+/// HIR lowering consumes these rows when binding explicit arguments and defaults.
 fn register_named_generic_descriptors(
     program: &Program,
     resolver: &mut Resolver,
@@ -3366,6 +3612,11 @@ fn register_named_generic_descriptors(
     }
 }
 
+/// Report a nonrecoverable type-lowering result at its enclosing source site.
+///
+/// Unlike alias fixed-point lowering, callers here cannot defer dependencies, so
+/// `UnboundAlias` becomes an alias-cycle issue. Extra reason arguments and
+/// collection-specific arity keys are preserved.
 fn record_type_lowering_error(
     error: &TypeLowerError,
     span: radix_lexer::Span,
@@ -3385,6 +3636,14 @@ fn record_type_lowering_error(
     }
 }
 
+/// Lower top-level alias bodies until all are consumed or dependency progress stops.
+///
+/// An alias with an untyped alias dependency is retried in a fresh generic scope.
+/// Other failures emit diagnostics and install `vacuum` when the symbol exists,
+/// so dependent aliases do not misleadingly appear cyclic. If an entire round
+/// makes no progress, every remaining body gets a circular-dependency diagnostic;
+/// this can include aliases depending on a cycle, not only members of the cycle.
+/// Allocated types/scopes are retained even for failed or deferred attempts.
 fn resolve_alias_types(
     aliases: &[AliasEntry<'_>],
     resolver: &mut Resolver,
@@ -3402,12 +3661,10 @@ fn resolve_alias_types(
         let mut progress = false;
 
         for alias in pending {
-            // The alias's own type parameters are scoped during body lowering,
-            // mirroring hir/lower/decl.rs::lower_typus (which push_type_params).
-            // `resolve_stmt` entered and exited a module scope around the alias
-            // earlier, so the params must be re-defined in a fresh module scope
-            // here or `lower_type_expr` resolves the body's `Type::Param`
-            // references against an out-of-scope symbol (SEM008).
+            // The AST walk's generic scope has already exited. Recreate it for
+            // each attempt so body references find this alias's parameters,
+            // rather than an outer declaration with the same spelling. The
+            // interned Param/IndexExpr::Param retains the parameter's Symbol.
             resolver.enter_scope(ScopeKind::Module);
             for param in alias.type_params {
                 define_generic_param(resolver, param, errors);
@@ -3474,25 +3731,18 @@ fn resolve_alias_types(
 
 /// Resolve relational schema declarations and build their ordered metadata.
 ///
-/// Runs after [`resolve_alias_types`] so a column type may reference a `typus`
-/// alias (the fixpoint has interned every resolvable alias by then). The
-/// schema name was registered by `collect` as a type-namespace symbol; this
-/// pass raises the semantic rejections, lowers every column type into the
-/// shared [`TypeTable`], and stores the ordered five-field column metadata on
-/// the resolver. The path is purely source-level: no database, no catalog, no
-/// driver dependency anywhere (a partial schema resolves without a DB
-/// connection).
+/// Runs after alias lowering, using schema identities reserved by collection.
+/// Rows preserve source order and contain visible/source names, a shared-arena
+/// type, a required flag, and a zero-based order. The source name defaults to
+/// the visible name when no column source alias is written. Duplicate visible
+/// or source names are diagnosed but still included in the stored rows.
 ///
-/// Rejections:
-/// - `schema_duplicate_visible`: two columns with the same public name.
-/// - `schema_duplicate_source`: two visible names resolving to one source
-///   name after alias resolution.
-/// - `schema_unknown_type`: a column type that cannot be established in the
-///   type namespace.
-/// - `schema_nested_column`: a column whose type is itself a schema.
-/// - `schema_method` / `schema_inheritance` are grammar-level: the parser
-///   rejects method-like members and `sub`/`implet` inheritance before the
-///   AST exists.
+/// Every column type-lowering failure becomes `schema_unknown_type` with a
+/// `Type::Error` recovery row. Direct schema carriers produce
+/// `schema_nested_column`; `is_schema_type` does not unwrap aliases, options,
+/// or applications. `required` is false only for an outer `Type::Option`, so
+/// this is a representation check, not a general nullability analysis. Missing
+/// collected schema names are skipped. No database/catalog connection is made.
 fn resolve_schema_decls(
     program: &Program,
     resolver: &mut Resolver,
@@ -3589,7 +3839,8 @@ fn resolve_schema_decls(
 
 /// Return whether `ty` names a relational schema (as opposed to a genus) in
 /// the type arena: the schema carrier is the declared-type intern slot, and
-/// the resolver symbol kind is the disambiguator.
+/// the resolver symbol kind is the disambiguator. Only a direct `Type::Struct`
+/// is recognized; wrapped carriers and aliases return false.
 fn is_schema_type(types: &TypeTable, ty: TypeId, resolver: &Resolver) -> bool {
     if let Type::Struct(def_id) = types.get(ty) {
         return matches!(
@@ -3600,6 +3851,11 @@ fn is_schema_type(types: &TypeTable, ty: TypeId, resolver: &Resolver) -> bool {
     false
 }
 
+/// Intern a declaration type with ordinary non-parameter access-marker rules.
+///
+/// Used for alias bodies, defaults, and schema columns rather than expression
+/// inference. IDs belong to `types`. A failure can leave interned partial types;
+/// an untyped alias dependency is distinguished so the alias driver can retry.
 fn lower_type_expr(
     ty: &TypeExpr,
     resolver: &Resolver,
@@ -3609,6 +3865,10 @@ fn lower_type_expr(
     lower_type_expr_with_context(ty, resolver, interner, types, false)
 }
 
+/// Lower a function-type parameter, permitting scalar shared/mutable references.
+///
+/// The exception applies to this parameter's outer marker, not recursively to
+/// nested type arguments. Its caller separately records the parameter mode.
 fn lower_parameter_type_expr(
     ty: &TypeExpr,
     resolver: &Resolver,
@@ -3618,6 +3878,13 @@ fn lower_parameter_type_expr(
     lower_type_expr_with_context(ty, resolver, interner, types, true)
 }
 
+/// Lower source type structure, then its outer access marker and nullable wrapper.
+///
+/// `allow_scalar_ref_mut` admits only scalar `de`/`in` at the current node, as
+/// needed by function-type parameters. Nested lowering normally resets that flag.
+/// Inference types use the source start offset as their variable identity; this
+/// routine does not solve those holes or check assignability. Empty unions and
+/// intersections are errors; unions separate direct `nihil` into an option wrapper.
 fn lower_type_expr_with_context(
     ty: &TypeExpr,
     resolver: &Resolver,
@@ -3696,8 +3963,9 @@ fn lower_type_expr_with_context(
             })
         }
         TypeExprKind::Intersection(members) => {
-            // BO-S-4-identical to HIR-side intersection lowering: nominal
-            // operands only (R2), sorted dedup, single-member collapse.
+            // Reject direct primitive operands, then canonicalize like the HIR
+            // type lowerer: adjacent equality dedup needs a semantic sort key,
+            // and a singleton must keep the member's identity rather than a wrapper.
             if members.is_empty() {
                 return Err(TypeLowerError::Issue(ISSUE_EMPTY_INTERSECTION_TYPE));
             }
@@ -3785,6 +4053,9 @@ fn lower_type_expr_with_context(
 /// Width-family helpers report typed `WidthLowerIssue` values, so this
 /// handles only helpers that still cross the phase boundary as message
 /// constants (figura, matrix, vector, atomic) or instans precision prose.
+/// Unrecognized messages become `unknown_type_lowering_error`; their wording
+/// is not copied into the diagnostic identity. Arithmetic reasons retain a
+/// separate named argument rather than being flattened into localized text.
 fn type_lower_error_from_message(message: &str) -> TypeLowerError {
     if let Some(reason) = crate::figura::figura_arithmetic_reason(message) {
         return TypeLowerError::IssueWithArg {
@@ -3810,7 +4081,7 @@ fn type_lower_error_from_message(message: &str) -> TypeLowerError {
     TypeLowerError::Issue(issue)
 }
 
-/// Ruling 39(a): `inf` is never a tensor-family element; it has no device layout.
+/// Reject an unbounded integer tensor-family element: it has no fixed device layout.
 fn reject_unbounded_element(types: &TypeTable, elem_ty: TypeId) -> Result<(), TypeLowerError> {
     if crate::numeric_width::is_unbounded_integer_type(types, elem_ty) {
         return Err(TypeLowerError::Issue(
@@ -3820,6 +4091,10 @@ fn reject_unbounded_element(types: &TypeTable, elem_ty: TypeId) -> Result<(), Ty
     Ok(())
 }
 
+/// Lower a tensor's element and extent into the shared type/index arenas.
+///
+/// Unbounded integer elements are rejected before shape lowering. Shape errors
+/// retain their structured issue/reason through the shared-message adapter.
 fn lower_tensor_type_expr(
     elem: &TypeExpr,
     figura: &radix_syntax::FiguraExpr,
@@ -3834,6 +4109,10 @@ fn lower_tensor_type_expr(
     Ok(types.tensor_with_shape(elem_ty, shape))
 }
 
+/// Lower a vector element and a single lane-count extent.
+///
+/// Rejects unbounded integers and delegates width-form validation to the shared
+/// vector helper; this does not independently prove target-specific vector support.
 fn lower_vector_type_expr(
     elem: &TypeExpr,
     width: &FiguraExpr,
@@ -3848,6 +4127,10 @@ fn lower_vector_type_expr(
     Ok(types.vector_with_width(elem_ty, width_id))
 }
 
+/// Lower a matrix element and its two-dimensional shape through the shared helper.
+///
+/// Unbounded integer elements and invalid shape forms are reported as type-lowering
+/// errors; partial element/index internings are not rolled back.
 fn lower_matrix_type_expr(
     elem: &TypeExpr,
     shape: &FiguraExpr,
@@ -3862,6 +4145,10 @@ fn lower_matrix_type_expr(
     Ok(types.matrix_with_shape(elem_ty, shape_id))
 }
 
+/// Lower a sparse tensor with a fixed-width numeric element and a resolved extent.
+///
+/// Unlike the general tensor helper, this path explicitly checks numeric element
+/// membership in addition to rejecting unbounded integers.
 fn lower_sparsa_type_expr(
     elem: &TypeExpr,
     figura: &radix_syntax::FiguraExpr,
@@ -3879,6 +4166,10 @@ fn lower_sparsa_type_expr(
     Ok(types.sparsa_with_shape(elem_ty, shape))
 }
 
+/// Intern an atomic only when the lowered element passes the shared atomic predicate.
+///
+/// An element lowering failure propagates unchanged; a disallowed element gets
+/// the atomic-element issue rather than a generic unknown-type error.
 fn lower_atomic_type_expr(
     elem: &TypeExpr,
     resolver: &Resolver,
@@ -3892,6 +4183,11 @@ fn lower_atomic_type_expr(
     Ok(types.atomic(elem_ty))
 }
 
+/// Lower `ascii`/`textus` with zero or one capacity argument.
+///
+/// No capacity returns the ordinary primitive. One argument is an index term,
+/// not a type argument; an ASCII formatting hint has a dedicated rejection.
+/// Extra arguments are primitive-parameter errors.
 fn lower_bounded_primitive(
     prim: Primitive,
     params: &[GenericArgExpr],
@@ -3918,6 +4214,11 @@ fn lower_bounded_primitive(
     }
 }
 
+/// Lower a list element and optional capacity or count range.
+///
+/// One argument makes an unbounded array; a second index makes a bounded array.
+/// A second range uses the shared ranged-list helper, whose first reported issue
+/// turns its recovery type into an error here. Other arities are rejected.
 fn lower_lista_type(
     params: &[GenericArgExpr],
     resolver: &Resolver,
@@ -3949,6 +4250,10 @@ fn lower_lista_type(
     }
 }
 
+/// Lower a queue or stack element with an optional capacity index.
+///
+/// The caller must select one of those two collection kinds. Any other kind or
+/// unsupported argument count returns that kind's collection-arity error.
 fn lower_queue_stack_type(
     collection: CollectionKind,
     params: &[GenericArgExpr],
@@ -3978,6 +4283,10 @@ fn lower_queue_stack_type(
     }
 }
 
+/// Clone a type argument, or normalize a bare name into an unmarked named type.
+///
+/// `None` rejects size/range arguments for type-only helper APIs. The synthesized
+/// name retains its source span but has no tuple label, access mode, or nullability.
 fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
     match arg {
         GenericArgExpr::Type(ty) => Some(ty.clone()),
@@ -3993,10 +4302,16 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
     }
 }
 
+/// Normalize an argument row for a type-only helper, rejecting any size/range slot.
+///
+/// An empty row returns `Some` of an empty vector, not a missing application.
 fn generic_type_exprs(params: &[GenericArgExpr]) -> Option<Vec<TypeExpr>> {
     params.iter().map(generic_type_expr).collect()
 }
 
+/// Lower a type-position argument, rejecting size and range forms by named issues.
+///
+/// Bare names use the same builtin/nominal lookup as named type expressions.
 fn lower_generic_type_arg(
     arg: &GenericArgExpr,
     resolver: &Resolver,
@@ -4017,10 +4332,15 @@ fn lower_generic_type_arg(
 
 /// Lower the compile-time step argument of `intervallum<T, S>`.
 ///
-/// The step is a positive literal only: a zero literal reports the value-level
-/// `range_step_not_positive` law, and any other shape (a name, an arithmetic
-/// expression, `_`) reports `intervallum_step_must_be_constant` rather than
-/// guessing a run-time step.
+/// Shared with HIR type lowering so both sites accept exactly a positive
+/// `Size(Literal)` payload. Success interns a literal index in `types` and
+/// returns an ID owned by that arena; no expression is evaluated at runtime.
+///
+/// # Errors
+///
+/// Returns `range_step_not_positive` for zero and
+/// `intervallum_step_must_be_constant` for every nonliteral shape, including
+/// names, arithmetic, and inference holes. Neither failure interns a step.
 pub(crate) fn intervallum_step_index(
     arg: &GenericArgExpr,
     types: &mut TypeTable,
@@ -4036,8 +4356,10 @@ pub(crate) fn intervallum_step_index(
 
 /// True when an `intervallum` bound is an integer type.
 ///
-/// A stepped interval takes integer bounds only; `instans` is the one legal
-/// non-integer bound and carries no step.
+/// Shared with HIR type lowering for the stepped-interval check. Recognizes
+/// only direct `Numerus` primitives or sized numeric carriers with that base;
+/// aliases, access wrappers, and options are not unwrapped. The caller supplies
+/// a valid ID from `types`. Other interval-bound validation is separate.
 #[must_use]
 pub(crate) fn is_integer_intervallum_bound(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
@@ -4046,6 +4368,11 @@ pub(crate) fn is_integer_intervallum_bound(types: &TypeTable, ty: TypeId) -> boo
     )
 }
 
+/// Lower an index-position argument, including holes and bare index parameters.
+///
+/// A `Type(Infer)` gets a fresh index variable, distinct from a type inference
+/// hole. Named `Type` payloads can encode natural digit spellings; other named
+/// arguments must resolve as index parameters. Ranges are not scalar indices.
 fn lower_generic_index_arg(
     arg: &GenericArgExpr,
     resolver: &Resolver,
@@ -4083,6 +4410,10 @@ fn lower_generic_index_arg(
     }
 }
 
+/// Intern a visible index parameter by its symbol, or explain a wrong-kind name.
+///
+/// A type parameter has its own issue; missing names and other value kinds are
+/// rejected as non-natural capacities. This does not evaluate local values.
 fn lower_named_index_ident(
     ident: &radix_syntax::Ident,
     resolver: &Resolver,
@@ -4099,6 +4430,11 @@ fn lower_named_index_ident(
     }
 }
 
+/// Preserve an applied argument's type-versus-size tag in the semantic arena.
+///
+/// Explicit sizes lower as indices. A bare `Name` uses index kind when visible;
+/// other names and explicit `Type` shapes lower as types, including type holes.
+/// This classifies syntax but does not bind arguments to declaration descriptors.
 fn lower_applied_arg(
     arg: &GenericArgExpr,
     resolver: &Resolver,
@@ -4132,6 +4468,14 @@ fn lower_applied_arg(
     }
 }
 
+/// Lower a builtin application or a nominal type head in the current environment.
+///
+/// Builtin families must run before general nominal lookup: capacity, precision,
+/// range policy, and interval-step slots are not interchangeable type arguments.
+/// A resolved alias keeps its identity around a body with fresh capacity holes;
+/// a still-untyped alias yields `UnboundAlias` for fixed-point retry. Named nominal
+/// applications store ordered argument tags without checking all generic bounds
+/// or applying declaration defaults here.
 fn lower_named_type(
     name: &radix_syntax::Ident,
     params: &[GenericArgExpr],
@@ -4344,7 +4688,8 @@ fn lower_named_type(
         return Ok(ty);
     }
 
-    // SQL row: dynamic column map (faber::Valor per column).
+    // A dynamic SQL row is structural: column names map to `valor` rather
+    // than introducing a separate nominal declaration.
     if name_str == "series" {
         if !params.is_empty() {
             return Err(TypeLowerError::Issue(ISSUE_SERIES_PARAMS));
@@ -4451,12 +4796,9 @@ fn lower_named_type(
         },
         SymbolKind::TypeParam => types.intern(Type::Param(symbol.name)),
         SymbolKind::Schema => {
-            // A schema name is a type-namespace identity per the
-            // typus/genus declared-type precedent — usable as a type argument —
-            // with no runtime semantics (zero MIR/backend lowering). The
-            // declared-type intern slot is the carrier; schema vs genus is
-            // disambiguated by the symbol kind, so the schema's ordered
-            // relational metadata never becomes a genus field list.
+            // Reuse the nominal carrier for type arguments, but retain the
+            // Schema symbol kind: relational column metadata is stored in the
+            // resolver, not in a struct field table. This does not construct a value.
             types.intern(Type::Struct(def_id))
         }
         _ => return Err(TypeLowerError::Issue(ISSUE_TYPE_NAME_NOT_TYPE)),
@@ -4473,6 +4815,13 @@ fn lower_named_type(
     Ok(types.intern(Type::Applied(base, args)))
 }
 
+/// Lower an exported imported type, optionally retaining written applied arguments.
+///
+/// Requires a parser-shaped path with at least two segments; an empty path returns
+/// an issue, while a singleton violates the middle-segment slicing precondition.
+/// As in the lexical checker, middle names are checked as module bindings and the
+/// first/last pair selects the imported type. No external module is loaded, and
+/// this immutable-resolver helper does not itself mark the namespace used.
 fn lower_qualified_type(
     path: &[radix_syntax::Ident],
     params: &[GenericArgExpr],
@@ -4532,7 +4881,7 @@ fn lower_qualified_type(
     Err(TypeLowerError::Issue(ISSUE_UNKNOWN_QUALIFIED_TYPE))
 }
 
-/// A selectively imported type (D22.5) lowers exactly like its qualified
+/// A selectively imported type lowers exactly like its qualified
 /// `module.Type` path: the imported `TypeId`, applied when arguments follow.
 fn lower_selective_import_type(
     type_id: TypeId,
@@ -4551,6 +4900,10 @@ fn lower_selective_import_type(
     Ok(types.intern(Type::Applied(type_id, args)))
 }
 
+/// Introduce an immutable type or index parameter with its declared generic sort.
+///
+/// A parameter starts untyped and follows normal same-frame duplicate checking;
+/// its bounds/defaults are resolved separately after the parameter row exists.
 fn define_generic_param(
     resolver: &mut Resolver,
     param: &radix_syntax::TypeParam,
@@ -4570,7 +4923,7 @@ fn define_generic_param(
     );
 }
 
-/// Resolve the `implet` bounds of one generic row (D1.1).
+/// Resolve the `implet` bounds of a function or method generic row.
 ///
 /// Runs after every parameter of the row is defined, so a bound may name a
 /// later parameter (`<T implet R<U>, U>`).
@@ -4588,6 +4941,9 @@ fn resolve_generic_bounds(
 }
 
 /// Resolve one contract reference: its name and each written type argument.
+///
+/// This checks type-name availability only, not that the head is an interface
+/// or that the supplied arguments satisfy the referenced contract's bounds.
 fn resolve_contract_ref(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -4600,6 +4956,12 @@ fn resolve_contract_ref(
     }
 }
 
+/// Collect function modifiers that introduce body-visible local names, in source order.
+///
+/// Argument/error/options captures and a named exit value participate. Literal
+/// exit values and other modifiers introduce no binding; an empty vector is normal.
+/// Borrowed identifiers remain owned by the AST, and duplicate checking is deferred
+/// to insertion into the function scope.
 fn modifier_bindings(modifiers: &[radix_syntax::FuncModifier]) -> Vec<&radix_syntax::Ident> {
     let mut out = Vec::new();
     for modifier in modifiers {

@@ -1,20 +1,37 @@
-//! Pass-2 typing of the build-time file embed `insere "path"` (D8.10, st1 R5).
+//! Expected-type admission for build-time file embeds in HIR expression checking.
 //!
-//! An embed has no type of its own: the slot it fills decides. A `textus`
-//! slot takes the file as text, an `octeti` slot takes the raw bytes, and
-//! anything else (including a slot still awaiting inference, or no slot at
-//! all) is a named compile error. The `insere_fold` pass later replaces the
-//! typed node with the file's literal.
+//! `check_insere` accepts direct `textus`, `octeti`, and `lista<b8>` slots after
+//! substitution/alias resolution. It does not infer a file representation from contents,
+//! peel structural wrappers, read files, or validate UTF-8. The semantic coordinator runs
+//! `crate::passes::insere_fold` after successful typechecking to consume the supplied
+//! file contents and replace typed embeds with literals.
+//!
+//! The expression dispatcher supplies the path symbol, expected type from the same arena,
+//! and source span, then records the returned type on HIR. Missing/open slots produce a
+//! required-type diagnostic; unsupported concrete slots produce an invalid-type diagnostic
+//! but retain that slot's type for recovery. An existing error type suppresses cascades.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
 use radix_lexer::Span;
 
+/// Diagnostic for an absent or unresolved expected representation.
 const ISSUE_INSERE_TYPE_REQUIRED: &str = "insere_type_required";
+/// Diagnostic for a concrete slot that cannot represent an embedded file.
 const ISSUE_INSERE_TYPE_INVALID: &str = "insere_type_invalid";
 
-/// Type `insere "path"` from the slot's expected type.
+/// Admit a file embed using only its expected slot type, without touching the file.
+///
+/// `path` must belong to the checker's interner when one is present; without an
+/// interner, the diagnostic's `path` argument is empty. `expected == None` and an
+/// unresolved monomorphic hole both report `insere_type_required` and return the
+/// checker error type. Other unsupported types report `insere_type_invalid` and
+/// return the resolved slot type to avoid a second store mismatch.
+///
+/// Accepted slots return their resolved type unchanged. An existing error slot
+/// returns the error type without another diagnostic. Rejections append an
+/// `InsereInvalid` error at `span`; the caller, not this helper, annotates HIR.
 pub(super) fn check_insere(
     checker: &mut TypeChecker<'_>,
     path: Symbol,
@@ -26,7 +43,7 @@ pub(super) fn check_insere(
         None => (ISSUE_INSERE_TYPE_REQUIRED, checker.error_type),
         Some(ty) => match checker.types.get(ty) {
             Type::Primitive(Primitive::Textus | Primitive::Octeti) => return ty,
-            // `lista<b8>`: the bytes of a file (ruling B9).
+            // A byte list uses the same raw-byte payload as `octeti`, not text decoding.
             Type::Array(element)
                 if matches!(
                     checker.types.get(*element),
