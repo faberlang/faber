@@ -1,31 +1,20 @@
-//! Structural lowerability classifier for the MIR runner (scena).
+//! Pre-execution structural capability classification for the MIR interpreter.
 //!
-//! TARGET: pre-execution capability check mirroring the runtime `unsupported`
-//! sites in `super::runtime` and `super` statement dispatch, so the fast
-//! coverage matrix and callers receive a classified `CapabilityGap` verdict
-//! without executing the program.
+//! Consumes a `ValidatedMir` program and its matching validation context, and returns
+//! deduplicated `CapabilityGap` values through `Lowerability`. Validation belongs to `radix-mir`;
+//! this module inventories capability gaps separately from interpreter execution (`lib.rs`) and
+//! runtime intrinsic dispatch (`runtime.rs`). It does not interpret operands, consult a host, or
+//! emit diagnostics. Its only effects are allocations for the verdict.
 //!
-//! WHY: before this module, the runner discovered unsupported MIR shapes ad
-//! hoc at runtime through `FaberScript unsupported: ...` strings. LLVM and Wasm
-//! emit targets already classify lowerability structurally through
-//! `CapabilityGap`. This module gives the runner the same vocabulary,
-//! closing SA-001.
+//! Every function and block is inspected, including unreachable code. Some shapes are classified
+//! conservatively even though the evaluator has dispatch for them. Gaps retain first-encounter
+//! order and are deduplicated by shape text, not source location. The explicit-entry check runs
+//! only when the validation context contains an interner; an absent interner is not itself a gap.
 //!
-//! BOUNDARY: structural lowerability only — *can the runner dispatch this MIR
-//! shape?* It walks the statement shapes the runtime explicitly rejects
-//! (unhandled `MirIntrinsic` families, the `Vector` aggregate construct,
-//! `VectorLane` / `ClosureCapture` projection writes) plus the entry-function
-//! existence check from `super::run_entry`. It does NOT duplicate semantic
-//! typechecking (owned by [`MirValidationContext`]) and does NOT prove
-//! behavioral success: a `Capable` verdict means no structural gap was found;
-//! run-tier execution may still reject behaviorally (e.g. a provider sym the
-//! host cannot resolve, numerus overflow, tensor element-count policy).
-//!
-//! INVARIANT: structural-rejected ⊇ shape-level run-tier-rejected. Behavioral
-//! run-tier rejections (overflow, provider resolution, element-count policy)
-//! are intentionally out of scope. Over-rejection — a gap in code the runtime
-//! never reaches — is acceptable and conservative: the structural tier is a
-//! lower bound on run-tier capability, never an upper bound.
+//! `Capable` means that this walk found no listed structural refusal, not that execution will
+//! succeed. Intrinsic-family support does not prove support for every payload, conversion target,
+//! host provider, or kernel policy. Dynamic checks, resource limits, and effects remain the
+//! responsibility of `run_entry`, the runtime evaluator, and `Host`.
 
 use handroll::FxHashSet;
 use radix_mir::names::MirNames;
@@ -36,37 +25,32 @@ use radix_mir::{
     MirValueKind, ValidatedMir,
 };
 
-/// Slug for an unsupported MIR shape (mirrors `mir::coverage`).
+/// Stable category slug for a missing interpreter shape, independent of its descriptive text.
 pub(crate) const SLUG_UNSUPPORTED: &str = "unsupported-mir-shape";
-/// Slug for a target-policy rejection (mirrors `mir::coverage`).
+/// Stable category slug for a shape refused by the runner's target policy.
 pub(crate) const SLUG_POLICY: &str = "target-policy-rejection";
 
-/// Runner dispatch status for a [`MirRuntimeAbiFamily`].
+/// Family-level description of how the interpreter handles a runtime ABI operation.
 ///
-/// WHY: the runtime-boundary ledger's runner column. Each family is in exactly
-/// one status; the exhaustive match in [`runner_dispatch_status`] is the
-/// compile-time guard that a new family cannot land without a ledger row.
-///
-/// Companion: `docs/factory/stepper-alignment/stepper-runtime-ledger.md`.
+/// This is an inventory, not a per-call execution guarantee. Payload restrictions and host
+/// availability are checked separately. `runner_dispatch_status` assigns each family one status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunnerDispatchStatus {
-    /// Runner evaluates the intrinsic directly in-process.
+    /// The runner has in-process dispatch for the family; individual operations may still fail.
     Implement,
-    /// Runner delegates to the [`super::Host`] boundary (kernel/provider/IO).
+    /// Dispatch crosses the `Host` boundary, which may refuse the requested provider or operation.
     HostDelegate,
-    /// Runner rejects by policy (e.g. device lane); not script-mode debt.
+    /// The family is deliberately unavailable as an operation in host script execution.
     IntentionalReject,
-    /// Runner does not yet dispatch; tracked deferred debt (Stage 4 / ad factory).
+    /// No runner dispatch is provided yet. No family currently maps to this status.
     Defer,
 }
 
-/// Ledger dispatch status for a runtime ABI family under the runner.
+/// Return the runner's family-level dispatch classification without inspecting a program or host.
 ///
-/// GUARD: this match is exhaustive over [`MirRuntimeAbiFamily`]. Adding a new
-/// family variant without assigning a status is a compile error, which forces a
-/// row in the runtime-boundary ledger's runner column. The table test
-/// `every_runtime_family_has_a_runner_ledger_status` pins the mapping so a
-/// reclassification is a deliberate change.
+/// The exhaustive match forces new ABI families to receive an explicit classification. This
+/// function neither executes an intrinsic nor checks its parameters; `HostDelegate` in particular
+/// does not promise that a concrete host can service it. It has no failure or diagnostic channel.
 #[must_use]
 pub fn runner_dispatch_status(family: MirRuntimeAbiFamily) -> RunnerDispatchStatus {
     match family {
@@ -91,8 +75,7 @@ pub fn runner_dispatch_status(family: MirRuntimeAbiFamily) -> RunnerDispatchStat
         | MirRuntimeAbiFamily::RuntimePow
         | MirRuntimeAbiFamily::RuntimeScan => RunnerDispatchStatus::Implement,
         MirRuntimeAbiFamily::RuntimeProvider => RunnerDispatchStatus::HostDelegate,
-        // SFR-5: the filum sum declaration is device-lane only; the host
-        // script runner rejects it by target policy.
+        // Device-only operations and unexpanded vector operations are not host-script work.
         MirRuntimeAbiFamily::RuntimeFilumReduce
         | MirRuntimeAbiFamily::RuntimeVectorOp
         | MirRuntimeAbiFamily::RuntimeAtomic
@@ -100,9 +83,7 @@ pub fn runner_dispatch_status(family: MirRuntimeAbiFamily) -> RunnerDispatchStat
     }
 }
 
-/// `true` when the runner dispatches `family` in script mode (`Implement` or
-/// `HostDelegate`). Single source of truth shared by the classifier and the
-/// runtime-boundary ledger.
+/// Treat host delegation as structurally dispatchable without probing host availability.
 fn family_dispatchable_in_script(family: MirRuntimeAbiFamily) -> bool {
     matches!(
         runner_dispatch_status(family),
@@ -110,12 +91,18 @@ fn family_dispatchable_in_script(family: MirRuntimeAbiFamily) -> bool {
     )
 }
 
-/// Classify whether the MIR runner can structurally lower `program` for
-/// script execution.
+/// Inventory known structural refusals in a validated program without executing it.
 ///
-/// Returns [`Lowerability::Capable`] when no structural gap is found. This is a
-/// necessary, not sufficient, condition for run-tier success: behavioral
-/// authority belongs to the runner runtime and `Host` dispatch.
+/// The token supplies the program and coherent type/interner context. All functions and blocks
+/// are scanned, not only those reachable from the entry. If an interner is present, absence of
+/// an explicit entry contributes a gap; without an interner, that check is skipped.
+///
+/// Returns [`Lowerability::Capable`] when no listed gap is found, or
+/// [`Lowerability::Rejected`] with nonempty, shape-deduplicated gaps in discovery order. Neither
+/// verdict emits diagnostics or calls `Host`. The classifier rejects call links and capture writes
+/// even where the evaluator implements them, so rejection is not proof that execution would fail.
+/// A capable verdict is not a validation of dynamic values, a host-capability probe, or a guarantee
+/// that `run_entry` can start or finish execution.
 #[must_use]
 pub fn classify_runner_lowerability(validated: &ValidatedMir<'_>) -> Lowerability {
     let program = validated.program();
@@ -123,9 +110,8 @@ pub fn classify_runner_lowerability(validated: &ValidatedMir<'_>) -> Lowerabilit
     let mut gaps: Vec<CapabilityGap> = Vec::new();
     let mut seen: FxHashSet<String> = FxHashSet::default();
 
-    // WHY: entry-function absence is the first rejection site in `run_entry`.
-    // Structural classification must mirror it so the structural tier never
-    // approves a program the run tier rejects for lacking an incipit.
+    // Entry discovery needs the matching interner; do not infer entry identity from vector
+    // position or function id. Without that context the walk still inventories other gaps.
     if let Some(interner) = validation.interner.as_interner() {
         let names = MirNames::new(program, validation.types.as_table(), interner);
         if names.explicit_entry_function().is_none() {
@@ -156,6 +142,7 @@ pub fn classify_runner_lowerability(validated: &ValidatedMir<'_>) -> Lowerabilit
     }
 }
 
+/// Inspect computed inputs and writable destinations without simulating assignment or calls.
 fn classify_statement(
     kind: &MirStatementKind,
     gaps: &mut Vec<CapabilityGap>,
@@ -166,9 +153,8 @@ fn classify_statement(
             classify_value(&value.kind, gaps, seen);
             classify_place_write(place, gaps, seen);
         }
-        // E3: a conversion arm is lowered as an ordinary call in the
-        // propagate error block, so the existing call capability row is the
-        // runner inventory entry; no conversion-specific opcode is needed.
+        // Error-conversion arms are ordinary calls in their error blocks, so the same call walk
+        // covers them even when the success path would never enter those blocks.
         MirStatementKind::Call {
             destination,
             callee,
@@ -197,6 +183,7 @@ fn classify_statement(
     }
 }
 
+/// Classify the intrinsic payload; the statement walker handles arguments and destinations.
 fn classify_runtime_call(
     call: &MirRuntimeCall,
     gaps: &mut Vec<CapabilityGap>,
@@ -209,6 +196,9 @@ fn classify_runtime_call(
     // rejected merely because no separate runtime carrier exists.
 }
 
+/// Inspect branch inputs and both call destinations, and record refused terminal shapes.
+///
+/// Even an unreachable terminator in a block that execution would skip contributes a gap.
 fn classify_terminator(
     kind: &MirTerminatorKind,
     gaps: &mut Vec<CapabilityGap>,
@@ -257,7 +247,10 @@ fn classify_terminator(
     }
 }
 
-/// Classify a runtime intrinsic by family against the supported script-mode set.
+/// Refuse package providers before applying the coarser runtime-family classification.
+///
+/// Device atomics, GPU builtins, and filum reductions receive policy gaps. Other nondispatchable
+/// families receive unsupported-shape gaps; this distinction is separate from the status enum.
 fn classify_intrinsic(
     intrinsic: &MirIntrinsic,
     gaps: &mut Vec<CapabilityGap>,
@@ -281,9 +274,8 @@ fn classify_intrinsic(
         return;
     }
     let shape = match family {
-        // EDGE: shapes mirror the runtime `unsupported: intrinsic <Variant>`
-        // strings for the families that appear in the live corpus, so the
-        // structural and run tiers share a histogram vocabulary.
+        // Keep these shape labels aligned with runtime refusal text so consumers can group
+        // preflight and execution failures without depending on their source locations.
         MirRuntimeAbiFamily::RuntimeCede => "intrinsic Cede",
         MirRuntimeAbiFamily::RuntimeCursorStream => "intrinsic CursorStream",
         MirRuntimeAbiFamily::RuntimeSermo => "intrinsic Sermo",
@@ -298,9 +290,7 @@ fn classify_intrinsic(
             | MirRuntimeAbiFamily::RuntimeGpuBuiltin
             | MirRuntimeAbiFamily::RuntimeFilumReduce
     ) {
-        // WHY: GPU builtins, atomics and the filum reduction declaration
-        // belong to storage/device lanes; host script mode rejects them by
-        // policy, not by missing implementation.
+        // These operations require device execution rather than a host-script implementation.
         CapabilityGap::TargetPolicyRejection {
             shape: shape.to_owned(),
             slug: SLUG_POLICY,
@@ -314,6 +304,7 @@ fn classify_intrinsic(
     push_gap(gaps, seen, gap);
 }
 
+/// Descend into value operands; arithmetic and value-dependent traps are execution concerns.
 #[allow(clippy::match_same_arms)]
 fn classify_value(
     kind: &MirValueKind,
@@ -333,6 +324,7 @@ fn classify_value(
     }
 }
 
+/// Inspect every option operand, including fallbacks that execution may leave unevaluated.
 fn classify_option_op(
     op: &MirOptionOp,
     gaps: &mut Vec<CapabilityGap>,
@@ -355,6 +347,8 @@ fn classify_option_op(
     }
 }
 
+/// Inspect chain inputs and record a gap for every call link, without testing its callee.
+/// This is conservative: the option evaluator in `runtime.rs` also has call-link dispatch.
 fn classify_option_chain_link(
     link: &MirOptionChainLink,
     gaps: &mut Vec<CapabilityGap>,
@@ -378,6 +372,7 @@ fn classify_option_chain_link(
     }
 }
 
+/// Inspect computed callee operands without resolving function identities or host symbols.
 fn classify_callee(
     callee: &MirCallee,
     gaps: &mut Vec<CapabilityGap>,
@@ -389,6 +384,7 @@ fn classify_callee(
     }
 }
 
+/// Preserve operand order when collecting nested gaps into the shared verdict.
 fn classify_operands(
     operands: &[MirOperand],
     gaps: &mut Vec<CapabilityGap>,
@@ -399,6 +395,7 @@ fn classify_operands(
     }
 }
 
+/// Only place operands carry projections to inspect; constants and ids need no lookup here.
 fn classify_operand(
     operand: &MirOperand,
     gaps: &mut Vec<CapabilityGap>,
@@ -409,6 +406,7 @@ fn classify_operand(
     }
 }
 
+/// Inspect ordered, spread, named, and keyed inputs without constructing an aggregate.
 fn classify_aggregate_fields(
     fields: &MirAggregateFields,
     gaps: &mut Vec<CapabilityGap>,
@@ -438,7 +436,7 @@ fn classify_aggregate_fields(
     }
 }
 
-/// Classify projection reads the runtime rejects in `project`.
+/// Recurse into index operands on reads; no read-projection variant is directly refused here.
 fn classify_place_read(
     place: &MirPlace,
     gaps: &mut Vec<CapabilityGap>,
@@ -451,7 +449,9 @@ fn classify_place_read(
     }
 }
 
-/// Classify projection writes the runtime rejects in `project_write`.
+/// Record closure-capture writes even though `project_write` handles matched captures.
+///
+/// Other write projections, including their index operands, are not inspected by this helper.
 fn classify_place_write(
     place: &MirPlace,
     gaps: &mut Vec<CapabilityGap>,
@@ -473,9 +473,9 @@ fn classify_place_write(
     }
 }
 
+/// Keep the first gap for each shape text, even if later gaps carry another category slug.
 fn push_gap(gaps: &mut Vec<CapabilityGap>, seen: &mut FxHashSet<String>, gap: CapabilityGap) {
-    // WHY: dedup by shape so a repeated gap (e.g. many Cede calls) collapses to
-    // a single classified entry, keeping the verdict readable and stable.
+    // A repeated refusal should not drown out distinct unsupported constructs.
     if seen.insert(gap.shape().to_owned()) {
         gaps.push(gap);
     }

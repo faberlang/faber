@@ -1,25 +1,25 @@
-//! Per-lane execution of a kernel's device-form MIR function (gpu-reset F1-1).
+//! Sequential CPU execution of device-form MIR, with explicit global-invocation inputs.
 //!
-//! The device lowering turns a kernel body into a scalar-per-lane function:
-//! tensor parameters are indexed through one linear index (`_1[%2] = _0[%5]`)
-//! and the lane index arrives as a builtin-input parameter
-//! (`MirKernelBuiltinInput`). These entries run that function on the
-//! ordinary runner, once per lane: the builtin-input locals are seeded from the
-//! lane, every other parameter from `args` in declaration order. Tensor
-//! arguments are the runner's own shared tensors, so a `mut` tensor parameter
-//! is written in place and no write-back step exists.
+//! Device lowering produces scalar-per-lane functions that index shared tensor arguments. These
+//! entry points seed named parameter locals from `[x, y, z]` global IDs and the other parameters
+//! from caller arguments, then reuse the ordinary interpreter in `lib.rs`. They do not lower
+//! kernels, create a grid, dispatch to a device or emulate parallel scheduling. Only global X/Y/Z
+//! builtins are supplied; this is not a workgroup-memory or barrier simulator.
 //!
-//! `run_device_form_lanes` runs a whole sequence of lanes on one runner, so
-//! the runner's whole-program indexes are built once per call, not once per
-//! lane. `run_device_form_lane` is the one-lane case.
-//! `run_device_form_lanes_prepared` takes those indexes ready-made as a
-//! [`RunnerPrepared`], for callers that run one program many times.
-//! `run_device_form_call_prepared` is the whole-call form of a kernel with
-//! no lane builtin: one run that returns the kernel's returned value.
+//! Input is a [`ValidatedMir`] program with its matching type/context tables and an interner.
+//! The caller supplies device-form builtin metadata from that same function and correctly typed
+//! argument values; this module checks function existence and argument count, not those semantic
+//! relationships. Prepared entry points additionally require [`RunnerPrepared`] indexes from the
+//! exact same program/context snapshot. Builtin entries are matched by parameter local ID: the
+//! first match wins, and entries naming no parameter are ignored.
 //!
-//! Only the global-invocation builtins are fed. A workgroup, local-id or
-//! workgroup-size builtin is refused by name; workgroup memory and barriers
-//! have no runner form here (see the F1-1 spike notes).
+//! Each lane starts with fresh frames at block zero. Tensor handles remain shared, so writes and
+//! [`Host`] effects survive both lane boundaries and failure; no rollback is attempted. The first
+//! runtime error or alternate-exit value stops iteration and identifies the failing lane. Setup
+//! errors have no lane. The helpers impose no step limit or deadline and use
+//! [`RunnerKernelPolicy::Execute`] for nested kernels; callers must admit suitable synchronous
+//! bodies. [`run_device_form_call_prepared`] returns one call's value and mutable rebindings,
+//! whereas the lane-sequence wrappers discard returns and keep rebindings in a local argument copy.
 
 use crate::host::Host;
 use crate::{Runner, RunnerError, RunnerKernelPolicy, RunnerPrepared, Value};
@@ -27,32 +27,43 @@ use radix_lexer::Span;
 use radix_mir::{MirBlockId, MirLocalId, MirParamMode, MirPlaceBase};
 use radix_mir::{MirFunctionId, MirKernelBuiltin, MirKernelBuiltinInput, ValidatedMir};
 
-/// The lane a [`run_device_form_lanes`] call stopped at, and why.
+/// Failure of lane setup or execution, including an alternate-exit payload when available.
 ///
-/// `lane` is `None` when the call failed before any lane ran (an unknown
-/// function, an argument count mismatch, or a builtin that is not fed).
-/// `raised` is the value a lane threw when it left through the error channel
-/// (its `errors` then hold one message naming the value); a caller that routes
-/// kernel errors, such as a device fault channel, reads it from here.
+/// Earlier lanes and the failing lane's writes before failure stay visible. Errors synthesized
+/// by this module use a default span; interpreter errors retain their own diagnostic data.
 #[derive(Debug)]
 pub struct LaneRunFailure {
+    /// Global `[x, y, z]` ID of the failing lane; `None` for setup failures before iteration.
     pub lane: Option<[u32; 3]>,
+    /// Setup/interpreter errors, or one synthesized message describing an alternate-exit value.
+    ///
+    /// Failures produced here carry at least one error; this public structure can also be
+    /// constructed by callers, so nonemptiness is not enforced by its type.
     pub errors: Vec<RunnerError>,
+    /// Value returned through the error channel, not an ordinary runner diagnostic.
+    ///
+    /// `None` denotes a setup/interpreter failure. If interpreter errors and an alternate exit
+    /// coexist, interpreter errors take precedence and the raised value is not retained.
     pub raised: Option<Value>,
 }
 
 /// Run `function_id`'s device form once for `lane` (`[x, y, z]` global
 /// invocation id).
 ///
-/// `builtin_inputs` names the parameters fed from `lane`
-/// ([`MirKernelBuiltin::GlobalInvocationX`] / `Y` / `Z`). `args` supplies the
-/// remaining parameters in declaration order.
+/// `builtin_inputs` names parameter locals fed from `lane` (`GlobalInvocationX`,
+/// `GlobalInvocationY` or `GlobalInvocationZ`); `args` supplies all remaining parameters in
+/// declaration order. Values must match those parameters' types, and the validation context
+/// must include an interner. These caller obligations are shared by all entry points below.
+///
+/// Ordinary returns and `mut` argument rebindings are discarded. Mutations through shared
+/// handles, including tensor elements, and host effects are retained even on failure. This
+/// convenience wrapper also discards the structured `lane` and `raised` failure fields.
 ///
 /// # Errors
 ///
-/// Returns runner errors when the function is unknown, the argument count does
-/// not match the non-builtin parameters, a builtin other than the
-/// global-invocation axes is named, or the body fails.
+/// Returns runner errors for missing interner context, an unknown function, an argument-count
+/// mismatch, an unsupported builtin matched to a parameter, or body failure (including an
+/// alternate exit). An unused builtin metadata entry is not checked.
 pub fn run_device_form_lane<H: Host + ?Sized>(
     validated: &ValidatedMir<'_>,
     function_id: MirFunctionId,
@@ -75,16 +86,19 @@ pub fn run_device_form_lane<H: Host + ?Sized>(
 /// Run `function_id`'s device form once for every lane in `lanes`, in the
 /// order given, on one runner.
 ///
-/// Arguments and builtins are as for [`run_device_form_lane`]. Each lane starts
-/// from a fresh frame, so no local survives from one lane to the next; tensor
-/// arguments are shared, so a later lane observes an earlier lane's writes, as
-/// the sequential meaning does.
+/// Arguments and builtins are as for [`run_device_form_lane`]. Whole-program indexes are built
+/// once for this call. Each lane starts from fresh frames; mutable rebindings are carried to
+/// subsequent lanes through a private argument copy, while tensor element writes also reach
+/// the caller through shared handles. Non-parameter locals do not survive lane boundaries.
+///
+/// Return values are discarded. An empty iterator succeeds after setup validation without
+/// executing a body; no grid bounds, coordinate uniqueness or lane ordering are inferred.
 ///
 /// # Errors
 ///
-/// Stops at the first lane whose body fails (a runner error, or an exit
-/// through the error channel) and returns that lane with its runner errors. A setup failure (unknown function, argument count mismatch,
-/// a builtin that is not fed) returns before any lane runs, with no lane.
+/// Stops at the first runner error or alternate exit and returns that lane's ID and errors.
+/// Setup failures listed by [`run_device_form_lane`] return with `lane: None`, even for an empty
+/// iterator. Completed writes and host effects are not undone.
 pub fn run_device_form_lanes<H: Host + ?Sized>(
     validated: &ValidatedMir<'_>,
     function_id: MirFunctionId,
@@ -111,13 +125,16 @@ pub fn run_device_form_lanes<H: Host + ?Sized>(
 
 /// [`run_device_form_lanes`] over whole-program indexes built earlier.
 ///
-/// `prepared` must have been built from `validated`'s own program, validation
-/// context and type table ([`RunnerPrepared::new`]); the same value serves any
-/// number of calls on that program.
+/// `prepared` must have been built from `validated`'s own program, validation context and type
+/// table ([`RunnerPrepared::new`]); it can serve any number of calls on that unchanged program.
+/// This identity requirement is not checked here. Arguments, builtin mapping, empty iteration,
+/// return-value discard and shared mutation behavior are as for [`run_device_form_lanes`].
+/// Mutable rebindings do not replace the caller's argument slots.
 ///
 /// # Errors
 ///
-/// As for [`run_device_form_lanes`].
+/// As for [`run_device_form_lanes`]. Mismatched prepared indexes violate the caller contract
+/// and are not promised a structured setup error.
 pub fn run_device_form_lanes_prepared<H: Host + ?Sized>(
     prepared: &RunnerPrepared,
     validated: &ValidatedMir<'_>,
@@ -142,21 +159,23 @@ pub fn run_device_form_lanes_prepared<H: Host + ?Sized>(
     )
 }
 
-/// Run `function_id`'s device form once, as lane `[0, 0, 0]`, and return
-/// the value it returns (`None` for a function that returns nothing).
+/// Run `function_id`'s device form once as lane `[0, 0, 0]`, returning its optional normal result.
 ///
-/// This is the whole-call form of a kernel with no lane builtin: the body is
-/// sequential, so one call is the whole launch, and a returned result (a
-/// fresh tensor, a scalar or a tuple of them) is the call's output.
-/// `prepared` is as for [`run_device_form_lanes_prepared`].
+/// Intended for a sequential kernel without lane builtins: one execution is the whole launch.
+/// The absence of builtins is not enforced; supplied global axes receive zero. `prepared` and
+/// all input contracts are as for [`run_device_form_lanes_prepared`]. No tensor/scalar filtering
+/// is applied to the returned `Value`. An ordinary MIR `Return` without an operand produces
+/// `Some(Value::Unit)`; `None` means no normal return value was recorded.
 ///
-/// A `mut` parameter is a place of the caller, as in an ordinary call: a body
-/// that rebinds it (`o ⇇ a · b` lowers to `o = matmul(a, b)`) leaves the new
-/// value in its `args` slot, also when the body throws.
+/// Unlike the lane-sequence wrappers, this accepts mutable argument slots. A `mut` parameter
+/// aliases a synthetic caller cell, so rebindings replace its `args` slot on success or failure,
+/// including an alternate exit. Read-only/by-value slots are not replaced, though shared handle
+/// mutations remain visible. There is no transactional write-back boundary.
 ///
 /// # Errors
 ///
-/// As for [`run_device_form_lanes`].
+/// As for [`run_device_form_lanes`]; execution failures name `[0, 0, 0]`. `args` may already
+/// contain mutable rebindings when an error is returned.
 pub fn run_device_form_call_prepared<H: Host + ?Sized>(
     prepared: &RunnerPrepared,
     validated: &ValidatedMir<'_>,
@@ -179,7 +198,11 @@ pub fn run_device_form_call_prepared<H: Host + ?Sized>(
     Ok(returned)
 }
 
-/// The shared lane loop: `on_return` receives each lane's returned value.
+/// Run setup once, then invoke `on_return` with each successful lane's optional normal result.
+///
+/// Setup validates interner presence, function lookup, supported matched builtins and argument
+/// count before consuming the iterator. Builtin local/type correspondence and runtime argument
+/// types are caller obligations; unmatched or duplicate metadata is not rejected.
 ///
 /// Each lane runs as a call from a host frame: frame 0 is a frame of the same
 /// function holding the `mut` arguments, and every `mut` parameter of the lane
@@ -212,9 +235,8 @@ fn run_lanes<H: Host + ?Sized>(
         .function_by_id(function_id)
         .ok_or_else(|| fail(format!("no MIR function with id {}", function_id.0)))?;
 
-    // The argument seeds name each parameter's slot, its argument and whether
-    // it is a `mut` place; the lane seeds name the slot and the axis each lane
-    // fills.
+    // Resolve parameter order once, outside the hot lane loop. Builtins consume no argument
+    // position; MutRef parameters need alias cells rather than ordinary by-value initialization.
     let mut arg_seeds: Vec<(usize, usize, bool)> = Vec::with_capacity(function.params.len());
     let mut lane_seeds: Vec<(usize, usize)> = Vec::with_capacity(builtin_inputs.len());
     let mut remaining = 0..args.len();
@@ -258,6 +280,8 @@ fn run_lanes<H: Host + ?Sized>(
     );
     runner.kernel_policy = RunnerKernelPolicy::Execute;
     for lane in lanes {
+        // Frame zero only supplies addressable MutRef cells; run_until_depth(1) keeps its body
+        // from executing. A fresh pair prevents locals/temporaries from leaking across lanes.
         let mut caller = runner.new_frame(function_id, MirBlockId(0));
         let mut frame = runner.new_frame(function_id, MirBlockId(0));
         for &(slot, index, place) in &arg_seeds {
@@ -287,6 +311,8 @@ fn run_lanes<H: Host + ?Sized>(
         runner.resume_frame(caller);
         runner.resume_frame(frame);
         runner.run_until_depth(1);
+        // Copy alias cells before cleanup or error inspection: a throw does not undo a prior
+        // rebind, just as it does not undo element writes through shared tensor handles.
         if let Some(caller) = runner.frames.first_mut() {
             for &(slot, index, place) in &arg_seeds {
                 if place && let Some(Some(value)) = caller.locals.get_mut(slot).map(Option::take) {
@@ -294,6 +320,7 @@ fn run_lanes<H: Host + ?Sized>(
                 }
             }
         }
+        // Return/error slots belong to the whole runner, so drain them between independent lanes.
         runner.close_all_frames();
         let returned = runner.return_value.take();
         let raised = runner.return_error.take();
