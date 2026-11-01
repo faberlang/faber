@@ -1,9 +1,22 @@
-//! Cross-unit file-interface snapshot extraction for package compilation.
+//! Portable export contracts extracted from one successfully analyzed module.
 //!
-//! `RP2c`: moved from `crates/faber/src/package/file_interface.rs`. Extracts
-//! the portable export surface of an analyzed unit (functions, types,
-//! interfaces, constants, `@ radix backward` companions) for import-boundary
-//! contracts between package units and library interfaces.
+//! Package analysis in `analyze` and library caching in `library` supply an `AnalyzedModule`,
+//! its public export names, and optional library identity. The HIR, resolver, type arena, interner,
+//! annotation registry, and function-policy tables must all belong to that same analysis. This
+//! module snapshots signatures, nominal declarations, defaults, and route metadata into owned
+//! `FileInterface` values; the portable schema and type conversion live in
+//! `radix_module::file_interface`, while import binding and re-export expansion live elsewhere.
+//!
+//! Export names select declarations; this module does not determine source visibility. Routes
+//! are collected independently of that selection, and synthetic backward companions are read
+//! from resolver metadata because they have no HIR item. Ordinary bodies are not copied into
+//! these interfaces. `extract_callable_contracts` additionally retains module-local definition
+//! IDs and source spans for binding consumers, so that result is not wholly portable.
+//!
+//! Extraction borrows analysis without mutation or filesystem/process effects. Unrepresentable
+//! selected exports fail with an analysis diagnostic and no returned interface. Missing synthetic
+//! companion signatures are skipped, and unsupported implemented-contract references are omitted
+//! rather than invented; neither omission proves that all analyzed metadata was exportable.
 
 use radix_module::diagnostics::{Diagnostic, DiagnosticPhase};
 use radix_module::driver::AnalyzedModule;
@@ -25,29 +38,58 @@ use radix_module::semantic::{FuncSig, ParamType, SemanticParamMode, Type};
 use radix_module::syntax::MemberVisibility;
 use std::collections::BTreeSet;
 
-/// Portable export identity for annotation contracts on library file interfaces.
+/// Caller-supplied provenance for portable nominal and annotation-contract identities.
 ///
-/// WHY: importers match framework contracts by provider/package/module/export, not
-/// unit-local `DefId`. Callers pass package/library provenance when extracting.
+/// Importers compare provider/package/module/export identities rather than module-local `DefId`
+/// values. Extraction copies these strings as supplied; it does not validate or discover them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportIdentityContext {
+    /// Identity domain, such as `package`, used by the interface's qualified references.
     pub provider: String,
+    /// Package identity when known; `None` preserves the absence of package qualification.
     pub package: Option<String>,
+    /// Ordered logical module segments, not a filesystem path; empty denotes the root module.
     pub module_path: Vec<String>,
 }
 
+/// An exported top-level function's portable signature together with its source-analysis identity.
+///
+/// The callable is owned, but `def_id` and `span` must still be interpreted in the originating
+/// module. This record does not carry executable code or establish target support.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnalyzedCallableContract {
+    /// Definition in the originating analysis's resolver, not a cross-module identifier.
     pub def_id: radix_module::hir::DefId,
+    /// Item byte range in the source body used to produce the originating HIR.
     pub span: radix_module::lexer::Span,
+    /// Export spelling resolved with the originating interner.
     pub name: String,
+    /// Owned signature and attached device/tensor-policy metadata, without a function body.
     pub callable: radix_module::file_interface::InterfaceCallable,
+    /// Whether the source HIR contains a body; `false` is a declaration, not an extraction error.
     pub has_body: bool,
+    /// Device entry/fragment role, or `None` for a function with no nucleum role.
     pub nucleum_role: Option<NucleumRole>,
 }
 
+/// Extract selected top-level function contracts in HIR item order for binding inspection.
+///
+/// `analysis` must contain coherent, successfully analyzed HIR and companion tables. `export_names`
+/// supplies the visibility decision: duplicate names have no extra effect, unmatched names and
+/// non-functions are ignored, and an empty selection yields an empty vector. Synthetic backward
+/// companions are not included because they have no HIR function item. No export identity context
+/// is supplied to signature snapshotting. `file_label` labels diagnostics only; no file is opened.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+///
+/// Returns the first diagnostic for a selected bodyless nucleum fragment, missing resolved return
+/// type, unrepresentable signature, or unsupported tensor-edge policy requirement. Other bodyless
+/// functions are allowed and have `has_body == false`. Analysis is not mutated.
+///
+/// # Panics
+///
+/// Panics if a visited symbol or type ID is out of range in the analysis's companion arena.
+/// Coherent analyzed state is a caller precondition; these IDs are not independently validated.
 pub fn extract_callable_contracts(
     analysis: &AnalyzedModule,
     export_names: &[String],
@@ -90,8 +132,32 @@ pub fn extract_callable_contracts(
         .collect()
 }
 
+/// Build the selected declaration interface, synthetic companion signatures, and all module routes.
+///
+/// The caller supplies coherent analyzed state and the names already judged public. Duplicate
+/// selection names have no extra effect; unmatched names, imports, and schemas add no export.
+/// `export_identity` qualifies locally defined types and annotation contracts; `None` leaves out
+/// that supplied provenance rather than inferring a package. `file_label` is diagnostic text only.
+/// An empty selection can still return routes and, when supplied, a library identity.
+///
+/// Selected synthetic backward companions are included only when their resolver symbol has a
+/// function type. Struct members retain visibility and availability metadata rather than being
+/// filtered out here. Re-export namespaces are added later by package/library orchestration.
+/// Constants retain a type even when no portable folded value is available; that value is `None`,
+/// not an extraction error or permission to use the constant in compile-time evaluation.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+///
+/// Returns the first analysis diagnostic for a selected bodyless nucleum fragment, unresolved
+/// required function/constant type, unrepresentable type/signature/default, unsupported tensor
+/// policy requirement, or route snapshot failure. Unsupported implemented-contract references
+/// are omitted instead of failing extraction; missing synthetic companion symbols/types are
+/// skipped. No partial interface is returned on error, and the analysis is never mutated.
+///
+/// # Panics
+///
+/// Panics if a visited symbol or type ID is out of range in the analysis's companion arena.
+/// Coherent analyzed state is a caller precondition; these IDs are not independently validated.
 pub fn extract_file_interface_with_identity(
     analysis: &AnalyzedModule,
     export_names: &[String],
@@ -116,11 +182,8 @@ pub fn extract_file_interface_with_identity(
         &mut interface,
     )?;
 
-    // `@ radix backward` companions are compiler-generated synthetic functions
-    // with no HIR item, so they never appear in the loop above. Their typed
-    // signature is attached to the companion resolver symbol by radix's
-    // companion-signature pass; snapshot it into the interface so consumers
-    // can call the companion across the import boundary (SEM004).
+    // Backward companions have no HIR item. Their signatures must come from the resolver's
+    // companion metadata so importers receive the same callable shape as local callers.
     for (_, backward) in analysis.radix_lanes.iter_backward() {
         let name = analysis
             .interner
@@ -152,8 +215,8 @@ pub fn extract_file_interface_with_identity(
         });
     }
 
-    // `@ ad` routes are program-wide facts, not export-filtered: a private
-    // handler still serves its route (D6.10).
+    // `@ ad` routes are program-wide facts, not export-filtered: a private handler can still
+    // serve a route needed by an importer.
     interface.routes = radix_module::semantic::passes::ad_routes::route_exports(
         &analysis.hir,
         &analysis.types,
@@ -166,6 +229,10 @@ pub fn extract_file_interface_with_identity(
     Ok(interface)
 }
 
+/// Populate selected named declarations, keeping member visibility and availability for importers.
+///
+/// Schemas and import statements are not declaration snapshots. This helper may have inserted
+/// earlier exports when an error occurs; its caller owns the temporary interface and discards it.
 fn insert_file_export_items(
     analysis: &AnalyzedModule,
     public_exports: &BTreeSet<&String>,
@@ -219,8 +286,8 @@ fn insert_file_export_items(
                     &name,
                     export_identity,
                 )?;
-                // D1.4: the `@ radix contract` role rides the interface so
-                // importers recognize norma's `Orderable` by its mark.
+                // Contract recognition crosses import boundaries by the annotation's role,
+                // not by a coincidentally matching interface name.
                 nominal.radix_contract = radix_module::semantic::radix_contract::role_from_hir(
                     &item.annotations,
                     &analysis.interner,
@@ -230,8 +297,8 @@ fn insert_file_export_items(
             }
             HirItemKind::Constant(konst) => {
                 let ty = snapshot_const(konst, analysis, file_label, &name, export_identity)?;
-                // The exporter's fold ran before extraction, so a foldable
-                // initializer is already its literal (ST2-1).
+                // Extraction consumes post-analysis HIR, so constant folding has already had
+                // its opportunity to turn the initializer into a portable literal value.
                 let value = radix_module::semantic::passes::statica::export_value(
                     &konst.value,
                     konst.ty.or(konst.value.ty),
@@ -243,8 +310,8 @@ fn insert_file_export_items(
             HirItemKind::Schema(_) | HirItemKind::Import(_) => continue,
         };
 
-        // An `@ nondum` free function stays in the interface so importers can
-        // resolve it and then refuse every use (SEM017).
+        // Retain unavailable free functions so importers resolve their identity and diagnose
+        // a refused use, rather than treating the declaration as an unknown name.
         if matches!(item.kind, HirItemKind::Function(_)) {
             let availability: Vec<_> = item
                 .annotations
@@ -268,6 +335,7 @@ fn insert_file_export_items(
     Ok(())
 }
 
+/// Preserve an alias's ordered generic declarations and portable body without expanding its name.
 fn snapshot_alias(
     alias: &HirTypeAlias,
     analysis: &AnalyzedModule,
@@ -303,6 +371,8 @@ fn interface_generic_params(
         .collect()
 }
 
+/// Snapshot interface methods as public callable requirements; there are no enum payloads here.
+/// The caller adds any annotated contract role after constructing the nominal export.
 fn snapshot_interface(
     interface: &HirInterface,
     analysis: &AnalyzedModule,
@@ -339,10 +409,8 @@ fn snapshot_interface(
     })
 }
 
-/// Snapshot an exported enum: name + variant declarations (name + optional
-/// payload field types). Variants ride the file interface so consumers can
-/// reference and construct library enum variants as values (codex-gap S1 U2,
-/// operator ruling O1).
+/// Preserve enum variant order, payload fields, and shared fields for imported construction.
+/// Enum fields are represented as required public fields without defaults; methods are empty.
 fn snapshot_enum(
     enm: &HirEnum,
     analysis: &AnalyzedModule,
@@ -426,6 +494,7 @@ fn snapshot_public_field(
     .map_err(|err| interface_error(file_label, label, &err))
 }
 
+/// Copy provenance into the schema carrier; no filesystem or identity lookup is involved.
 fn identity_for(ctx: &ExportIdentityContext) -> InterfaceLibraryIdentity {
     InterfaceLibraryIdentity {
         provider: ctx.provider.clone(),
@@ -434,6 +503,9 @@ fn identity_for(ctx: &ExportIdentityContext) -> InterfaceLibraryIdentity {
     }
 }
 
+/// Construct an interface-method signature, using `vacuum` when no return type is present.
+/// Interface requirements are snapshotted as non-async, non-generator callables with no generics;
+/// axis parameters are restored separately because semantic parameter modes do not encode them.
 fn snapshot_interface_method(
     method: &HirInterfaceMethod,
     analysis: &AnalyzedModule,
@@ -481,6 +553,9 @@ fn snapshot_interface_method(
     Ok(callable)
 }
 
+/// Preserve struct construction and member contracts, including non-public members' visibility.
+/// A `sponte` field is optional; otherwise a field is required only if it has no initializer.
+/// Default snapshot errors fail extraction, while unrepresentable `implements` entries are dropped.
 fn snapshot_struct(
     strukt: &HirStruct,
     annotations: &[radix_module::hir::HirAnnotation],
@@ -589,6 +664,8 @@ fn snapshot_struct(
     })
 }
 
+/// Snapshot a method's explicit parameters, generics, exits, async/generator flags, and axis bits.
+/// As with interface methods, an absent HIR return annotation is represented as `vacuum`.
 fn snapshot_struct_method(
     method: &radix_module::hir::HirMethod,
     analysis: &AnalyzedModule,
@@ -638,6 +715,9 @@ fn snapshot_struct_method(
     Ok(callable)
 }
 
+/// Find annotation-contract metadata by definition, falling back to its resolved export name.
+/// `None` means no matching registry entry. Portable qualification is attached only when the caller
+/// supplied an identity context; field order and optionality come from the analyzed registry.
 fn annotation_contract_export(
     analysis: &AnalyzedModule,
     def_id: DefId,
@@ -680,6 +760,8 @@ fn annotation_contract_export(
     })
 }
 
+/// Snapshot a free function with its resolved return type and analyzed device/tensor requirements.
+/// Unlike method snapshotting, an absent return type is an error, not an implicit `vacuum`.
 fn snapshot_function(
     def_id: DefId,
     func: &HirFunction,
@@ -728,11 +810,8 @@ fn snapshot_function(
             .map(|param| param.mode == HirParamMode::Axis)
             .collect::<Vec<_>>(),
     );
-    // Library-cache parity (KPC-WIRE): the module-side import link attaches
-    // the v2 device contract at its export-surface builder; this snapshot is
-    // the library/package interface source, and without the same fact an
-    // exported `@ kernel`/`@ nucleum` declaration arrives at the package seam
-    // with `device: None` and its role can never cross the import boundary.
+    // Device role, launch visibility, and body availability must travel with the signature.
+    // Otherwise an importer cannot distinguish a device declaration from an ordinary callable.
     if let Some(contract) = device_contract_from_hir(func, annotations, &analysis.interner) {
         callable.device = Some(contract);
     }
@@ -743,6 +822,8 @@ fn snapshot_function(
         .into_iter()
         .flatten()
         .map(|requirement| {
+            // The portable requirement names a generic policy parameter, not a concrete policy.
+            // Peel aliases before checking that shape so an alias does not hide the parameter.
             let mut policy_type = requirement.policy_type;
             while let Type::Alias(_, inner) = analysis.types.get(policy_type) {
                 policy_type = *inner;
@@ -771,12 +852,11 @@ fn snapshot_function(
     Ok(callable)
 }
 
-/// v2 device contract for one exported HIR function declaration, mirroring
-/// the module-side `device_contract_from_stmt` convention (DFV2-3): the
-/// nucleum role bit sets the role, an explicit `@ publica`/`@ public`
-/// annotation sets launch visibility (an unmarked device function is a
-/// module-internal helper), and a missing body is an explicit
-/// [`InterfaceBodyChannel::Missing`] — never a silent signature-only export.
+/// Device contract for a nucleum declaration; `None` means there is no nucleum role.
+///
+/// The canonical HIR annotation family `publica` grants public launch visibility; otherwise the
+/// device function is private. A present HIR body yields `Source`, not serialized body contents;
+/// an absent body yields `Missing`. Signature-only fragment rejection is handled by the caller.
 fn device_contract_from_hir(
     func: &HirFunction,
     annotations: &[radix_module::hir::HirAnnotation],
@@ -806,6 +886,8 @@ fn device_contract_from_hir(
     })
 }
 
+/// Snapshot the declared constant type, falling back to the analyzed initializer's type.
+/// A constant with neither type is rejected instead of exporting an unknown-type placeholder.
 fn snapshot_const(
     konst: &HirConst,
     analysis: &AnalyzedModule,
@@ -830,6 +912,7 @@ fn snapshot_const(
     .map_err(|err| interface_error(file_label, name, &err))
 }
 
+/// Translate access modes; axis parameters use owned semantics plus a separate per-parameter flag.
 fn param_mode(mode: HirParamMode) -> SemanticParamMode {
     match mode {
         HirParamMode::Owned | HirParamMode::Axis => SemanticParamMode::Owned,
@@ -839,6 +922,7 @@ fn param_mode(mode: HirParamMode) -> SemanticParamMode {
     }
 }
 
+/// Resolve a declaration's name with its own interner; schemas and imports have no export here.
 fn hir_item_name(item: &HirItemKind, analysis: &AnalyzedModule) -> Option<String> {
     let name = match item {
         HirItemKind::Function(func) => analysis.interner.resolve(func.name),
@@ -852,6 +936,8 @@ fn hir_item_name(item: &HirItemKind, analysis: &AnalyzedModule) -> Option<String
     Some(name.to_owned())
 }
 
+/// Refuse imported fragments without bodies so their device effects cannot be silently lost.
+/// Other function roles may remain declarations and carry explicit body-availability metadata.
 fn reject_signature_only_fragment(
     function: &HirFunction,
     name: &str,
@@ -870,12 +956,11 @@ fn reject_signature_only_fragment(
     Ok(())
 }
 
+/// Describe a portable-schema failure with stable issue/export/reason arguments and file context.
 fn interface_error(file_label: &str, export_name: &str, err: &FileInterfaceError) -> Diagnostic {
-    // Uncoded on purpose (P2): the standing renderer contract renders prose
-    // for coded non-Codegen diagnostics only through locale-pack templates,
-    // and no pack carries a PKG001 template — a coded diagnostic here renders
-    // as an empty `error[PKG001]: <file>` body. The `issue` arg keeps the
-    // failure machine-identifiable without a code.
+    // An issue-bearing package diagnostic without a matching locale row renders as a compact
+    // header. This issue has no row, so keep it uncoded to show the explanation even without a
+    // pack. Named arguments retain its machine-readable identity.
     Diagnostic::error(format!(
         "public export `{export_name}` in `{file_label}` cannot be represented in a file interface: {err:?}"
     ))

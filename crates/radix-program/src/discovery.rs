@@ -1,8 +1,8 @@
 //! Package and build-layout discovery for Faber source packages.
 //!
 //! Discovery resolves a package entrypoint (from `faber.toml` or a legacy path
-//! input) into a [`PackageSpec`] and derives the generated-Cargo
-//! [`BuildLayout`]. Inputs must be absolute: the ambient-CWD absolutization
+//! input) into a `PackageSpec` and derives the generated-Cargo
+//! `BuildLayout`. Inputs must be absolute: the ambient-CWD absolutization
 //! seam stays faber-side (`RP2b`, CTO memo) and is applied before these
 //! entry points are called.
 
