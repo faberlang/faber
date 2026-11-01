@@ -7,7 +7,7 @@
 //! handlers even when no symbol from it is referenced (Q6: module
 //! granularity, not whole packages).
 //!
-//! Each module's routes come from its `FileInterface::routes` facts
+//! Each module's routes come from its [`FileInterface::routes`] facts
 //! (per-file legality and in-file duplicates are `passes::ad_routes` work).
 //! This module merges them and reports a route served by two different
 //! modules — in one package or across packages — as `SEM005`
