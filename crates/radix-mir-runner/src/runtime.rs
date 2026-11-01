@@ -2030,7 +2030,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         let start = start.min(end);
                         Ok(array_value(borrow[start..end].to_vec()))
                     }
-                    Value::Str(text) => Ok(Value::Str(slice_text_by_characters(&text, start, end))),
+                    Value::Str(text) => Ok(Value::Str(
+                        crate::text_slice::slice_text_by_characters(&text, start, end),
+                    )),
                     _ => Err(RunnerError::internal(
                         span,
                         "slice receiver is not textus or array",
@@ -7526,28 +7528,6 @@ fn apply_math_function(function: MirMathFunction, value: f64) -> f64 {
         MirMathFunction::Cos => value.cos(),
         MirMathFunction::Tan => value.tan(),
     }
-}
-
-fn slice_text_by_characters(text: &str, start: usize, end: usize) -> String {
-    let start = start.min(end);
-    if text.is_ascii() {
-        let end = end.min(text.len());
-        let start = start.min(end);
-        return text[start..end].to_owned();
-    }
-
-    let mut start_byte = text.len();
-    let mut end_byte = text.len();
-    for (character_index, (byte_index, _)) in text.char_indices().enumerate() {
-        if character_index == start {
-            start_byte = byte_index;
-        }
-        if character_index == end {
-            end_byte = byte_index;
-            break;
-        }
-    }
-    text[start_byte.min(end_byte)..end_byte].to_owned()
 }
 
 #[cfg(test)]

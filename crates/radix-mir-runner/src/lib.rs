@@ -84,6 +84,7 @@ pub mod stats;
 pub mod store;
 mod tensor_edge;
 mod tensor_lift;
+mod text_slice;
 /// Runtime value carriers, sharing/copying rules, rendering, and numeric helpers.
 pub mod value;
 
