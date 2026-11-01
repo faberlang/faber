@@ -95,6 +95,7 @@ lege = "lege"
 lineam = "lineam"
 omnia = "omnia"
 machina = "machina"
+idonea = "idonea"
 praefixum = "praefixum"
 insere = "insere"
 scriptum = "scriptum"
@@ -918,8 +919,8 @@ message = "'{cape}' must come before '{dum}' in a '{fac}' loop"
 help = "write the handler before the condition: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "blocus '{fac}' unum modificatorem capit, non '{omnia}' et '{machina}' simul"
-help = "'{machina}' omnes errores semel in exitu blocui iam tradit; '{omnia}' omitte"
+message = "blocus '{fac}' unum modificatorem ad summum capit"
+help = "unum modificatorem retine; facultates et errores per blocos inclusos compone"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "comma iam non separat subiecta '{discerne}'"
@@ -5702,6 +5703,10 @@ help = "compilator C binarium nectere non potuit; detail est exitus ipsius necte
 # The text is English, pending a Latin translation.
 [diagnostics.INFO001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
+
+[diagnostics.INFO001.issues.device_eligibility]
+message = "functio `{function}` (definitio {function_id}): idoneitas machinae {status}; rationes [{reasons}]; dependentiae [{dependencies}]"
+help = "Idoneitas probationem servatam describit, modo compilationis non mutatam. Functio probata in machina currit tantum cum modus electus et ambitus activus id permittunt."
 
 [diagnostics.INFO001.issues.single_lane]
 message = "kernel `{kernel}` runs on one lane"

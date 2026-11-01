@@ -247,6 +247,15 @@ impl Validator<'_, '_> {
                 );
             }
             MirIntrinsic::Provider(_) | MirIntrinsic::SermoOpen | MirIntrinsic::SermoSetOpener => {}
+            MirIntrinsic::EligibilityScope(_) => {
+                self.require_arg_count(call.args.len(), 0, span, "eligibility scope marker");
+                self.require_exact(
+                    call.return_ty,
+                    self.primitive(Primitive::Vacuum),
+                    span,
+                    "eligibility scope marker must return unit",
+                );
+            }
             MirIntrinsic::DeviceBlock(op) => {
                 let expected = usize::from(matches!(op, MirDeviceBlockOp::Enter { .. }));
                 self.require_arg_count(call.args.len(), expected, span, "device block marker");

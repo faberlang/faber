@@ -242,6 +242,8 @@ pub enum TokenKind {
     Omnia,
     /// `machina` (en `device`): the device-region modifier directly after `fac`.
     Machina,
+    /// `idonea` (en `eligible`): active execution permits proved device variants.
+    Idonea,
     Praefixum,
     /// Build-time file embed in a constant initializer (en `embed`, D8.10).
     Insere,

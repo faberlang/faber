@@ -125,6 +125,16 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
         shape_obligations: radix_hir_fhir::ShapeObligationTableWire::default(),
         contract_roles: radix_hir_fhir::ContractRolesWire::default(),
         kernel_requirements: Default::default(),
+        kernel_eligibility: radix_hir_fhir::KernelEligibilityWire {
+            functions: vec![(
+                DefId(0),
+                radix_hir_fhir::FunctionEligibilityWire {
+                    status: radix_hir_fhir::EligibilityStatusWire::Unproven,
+                    reasons: vec![radix_hir_fhir::EligibilityReasonWire::MissingBody],
+                    dependencies: Vec::new(),
+                },
+            )],
+        },
         tensor_edge_policies: Default::default(),
         display_tokens: radix_hir_fhir::DisplayTokensWire {
             true_: "true".to_string(),

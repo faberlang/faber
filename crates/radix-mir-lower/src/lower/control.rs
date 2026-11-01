@@ -247,54 +247,6 @@ struct FilumTermFunction<'a> {
     expr: &'a HirExpression,
 }
 
-/// Detect a top-level arm `redde` to omit the type-test result destination.
-fn arm_body_returns(arm: &HirCasuArm) -> bool {
-    matches!(
-        &arm.body.kind,
-        HirExpressionKind::Block(block)
-            if block
-                .statements
-                .iter()
-                .any(|statement| matches!(statement.kind, HirStatementKind::Redde(_)))
-    )
-}
-
-/// Recognize nonempty literal/negated-literal alternatives.
-fn is_literal_alternatives(alternatives: &[HirPattern]) -> bool {
-    !alternatives.is_empty()
-        && alternatives
-            .iter()
-            .all(|alternative| matches!(alternative, HirPattern::Literal(_) | HirPattern::NegatedLiteral(_)))
-}
-
-/// Recognize nonempty variant alternatives, allowing one alias wrapper.
-fn is_variant_alternatives(alternatives: &[HirPattern]) -> bool {
-    !alternatives.is_empty()
-        && alternatives.iter().all(|alternative| match alternative {
-            HirPattern::Variant(_, _) => true,
-            HirPattern::Alias(_, _, inner) => matches!(inner.as_ref(), HirPattern::Variant(_, _)),
-            _ => false,
-        })
-}
-
-/// Collect binding/alias IDs through variant fields before sharing alternative locals.
-fn collect_pattern_binding_defs(pattern: &HirPattern, defs: &mut Vec<DefId>) {
-    match pattern {
-        HirPattern::Binding(def_id, _) => defs.push(*def_id),
-        HirPattern::Alias(def_id, _, inner) => {
-            defs.push(*def_id);
-            collect_pattern_binding_defs(inner, defs);
-        }
-        HirPattern::Variant(_, fields) => {
-            for field in fields {
-                collect_pattern_binding_defs(field, defs);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Analyzed single-range walk; bounds/step are evaluated once before its body.
 struct RangeIteraLowering<'a> {
     binding: DefId,
     name: Symbol,
@@ -2858,901 +2810,7 @@ impl FunctionBuilder<'_> {
         term_body
     }
 
-    /// Lower matching to literal switches, variant probes, or type-test branches.
-    ///
-    /// Scrutinees, patterns, and variant metadata must come from the same analysis.
-    /// Literal alternatives share a body; an all-wildcard switch becomes a jump to
-    /// avoid an invalid empty switch. Type-test matching can use a result destination;
-    /// other matches are `vacuum`-only. Coverage determines dead default edges.
-    ///
-    /// # Errors
-    /// Returns `None` for unsupported patterns/result shapes or failed lowering.
-    /// Some variant paths also return `None` when no arm reaches the join; it is not
-    /// an unambiguous error signal. Arm visitor errors accumulate in the builder.
-    pub(super) fn lower_discerne_expr(
-        &mut self,
-        scrutinees: &[HirExpression],
-        arms: &[HirCasuArm],
-        expr: &HirExpression,
-    ) -> Option<MirOperand> {
-        if arms
-            .iter()
-            .flat_map(|arm| arm.patterns.iter())
-            .any(|pattern| matches!(pattern, HirPattern::TypeTest { .. }))
-        {
-            let [scrutinee] = scrutinees else {
-                self.errors.push(MirError::unsupported(
-                    expr.span,
-                    "multi-subject type-test discerne before MIR lowering",
-                ));
-                return None;
-            };
-            return self.lower_type_test_discerne_expr(scrutinee, arms, expr);
-        }
-        let ty = self.expr_ty(expr)?;
-        if !self.is_vacuum(ty) {
-            self.errors.push(MirError::unsupported(
-                expr.span,
-                "value-producing discerne before switch MIR lowering",
-            ));
-            return None;
-        }
-        let [scrutinee] = scrutinees else {
-            return self.lower_multi_subject_discerne(scrutinees, arms, expr);
-        };
-
-        let value = self.lower_expr_value(scrutinee)?;
-        let join_id = self.fresh_block(expr.span);
-        let mut cases = Vec::new();
-        let mut bodies = Vec::new();
-        let mut default_id = join_id;
-        let mut default_body = None;
-
-        for arm in arms {
-            let pattern = self.discerne_switch_arm_pattern(arm)?;
-            match pattern {
-                HirPattern::Literal(_) | HirPattern::NegatedLiteral(_) => {
-                    let scrutinee_ty = self.expr_ty(scrutinee).map(radix_mir::MirType::semantic_id);
-                    let constant = self.literal_pattern_switch_constant(pattern, scrutinee_ty, arm.span)?;
-                    let target = self.fresh_block(arm.span);
-                    cases.push(MirSwitchCase { value: constant, target });
-                    bodies.push((target, &arm.body, arm.span));
-                }
-                HirPattern::Or(alternatives) if is_literal_alternatives(alternatives) => {
-                    let scrutinee_ty = self.expr_ty(scrutinee).map(radix_mir::MirType::semantic_id);
-                    let target = self.fresh_block(arm.span);
-                    for alternative in alternatives {
-                        let constant = self.literal_pattern_switch_constant(alternative, scrutinee_ty, arm.span)?;
-                        cases.push(MirSwitchCase { value: constant, target });
-                    }
-                    bodies.push((target, &arm.body, arm.span));
-                }
-                HirPattern::Wildcard if default_body.is_none() => {
-                    default_id = self.fresh_block(arm.span);
-                    default_body = Some((&arm.body, arm.span));
-                }
-                HirPattern::Wildcard => {
-                    self.errors.push(MirError::unsupported(
-                        arm.span,
-                        "multiple discerne defaults before switch MIR lowering",
-                    ));
-                    return None;
-                }
-                _ => {
-                    return self.lower_unit_variant_discerne(&value, scrutinee, arms, expr);
-                }
-            }
-        }
-
-        // Validation rejects empty switches; a wildcard-only match needs just a jump.
-        if cases.is_empty() {
-            let (body, span) = default_body?;
-            self.terminate_current(MirTerminatorKind::Goto(default_id), expr.span);
-            self.switch_to(default_id);
-            self.lower_expr_value(body);
-            let reaches_join = self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
-            if reaches_join {
-                self.switch_to(join_id);
-            } else {
-                self.seal_unreachable(join_id, expr.span);
-            }
-            return Some(MirOperand::Constant(MirConstant::Unit));
-        }
-
-        // A covered switch must not gain a spurious no-value return via its default.
-        let default_is_dead = default_body.is_none() && self.discerne_is_total(scrutinees, arms);
-        if default_is_dead {
-            default_id = self.fresh_block(expr.span);
-            self.seal_unreachable(default_id, expr.span);
-        }
-
-        self.terminate_current(MirTerminatorKind::Switch { value, cases, default: default_id }, expr.span);
-
-        let mut reaches_join = default_body.is_none() && !default_is_dead;
-
-        for (target, body, span) in bodies {
-            self.switch_to(target);
-            self.lower_expr_value(body);
-            reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
-        }
-
-        if let Some((body, span)) = default_body {
-            self.switch_to(default_id);
-            self.lower_expr_value(body);
-            reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
-        }
-
-        if reaches_join {
-            self.switch_to(join_id);
-        } else {
-            self.seal_unreachable(join_id, expr.span);
-        }
-        Some(MirOperand::Constant(MirConstant::Unit))
-    }
-
-    /// Ask semantic coverage whether a no-default match has no live fallthrough.
-    /// Uses the builder's enum-variant map rather than inferring coverage from CFG.
-    fn discerne_is_total(&self, scrutinees: &[HirExpression], arms: &[HirCasuArm]) -> bool {
-        radix_semantic::passes::exhaustive::discerne_definitely_covered(
-            scrutinees,
-            arms,
-            self.types,
-            &self.context.enum_variants,
-        )
-    }
-
-    /// Probe one subject in arm order, storing block-arm results when needed.
-    /// Same-type/catch-all arms end the chain; coverage can seal the final miss.
-    /// The syntactic return check suppresses the destination for returning arms.
-    /// Missing types or unsupported patterns/value arms yield `None`.
-    fn lower_type_test_discerne_expr(
-        &mut self,
-        scrutinee: &HirExpression,
-        arms: &[HirCasuArm],
-        expr: &HirExpression,
-    ) -> Option<MirOperand> {
-        let scrutinee_ty = scrutinee.ty?;
-        let value = self.lower_expr_value(scrutinee)?;
-        let scrutinee_place =
-            self.materialize_operand_place(value.clone(), MirType::semantic(scrutinee_ty), scrutinee.span);
-        let result_ty = expr.ty?;
-        let all_arms_return = arms.iter().all(arm_body_returns);
-        let destination = if all_arms_return || self.is_vacuum(MirType::semantic(result_ty)) {
-            None
-        } else {
-            Some(MirPlace::temp(self.push_temp(MirType::semantic(result_ty), expr.span)))
-        };
-        let join_id = self.fresh_block(expr.span);
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
-        let mut reaches_join = false;
-        let mut has_default = false;
-
-        for arm in arms {
-            let [pattern] = arm.patterns.as_slice() else {
-                self.errors.push(MirError::unsupported(
-                    arm.span,
-                    "multi-pattern type-test discerne arm before MIR lowering",
-                ));
-                return None;
-            };
-            let HirPattern::TypeTest { ty, binding, .. } = pattern else {
-                if matches!(pattern, HirPattern::Wildcard | HirPattern::Binding(_, _)) {
-                    has_default = true;
-                    self.lower_type_test_arm_body(arm, destination.clone(), result_ty)?;
-                    reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), arm.span);
-                    break;
-                }
-                self.errors
-                    .push(MirError::unsupported(arm.span, "non-type-test pattern in type-test discerne"));
-                return None;
-            };
-
-            if self.types.equals(*ty, scrutinee_ty) {
-                has_default = true;
-                if let Some((def_id, name)) = binding {
-                    self.bind_type_test_family(*def_id, *name, &scrutinee_place, scrutinee_ty, arm.span);
-                }
-                self.lower_type_test_arm_body(arm, destination.clone(), result_ty)?;
-                reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), arm.span);
-                break;
-            }
-
-            let condition = self.runtime_call_value(
-                MirIntrinsic::TypeCheck(MirTypeCheckOp { positive: true, ty: MirType::semantic(*ty) }),
-                vec![value.clone()],
-                bool_ty,
-                arm.span,
-            );
-            let then_id = self.fresh_block(arm.span);
-            let else_id = self.fresh_block(arm.span);
-            self.terminate_current(
-                MirTerminatorKind::Branch { condition, then_block: then_id, else_block: else_id },
-                arm.span,
-            );
-
-            self.switch_to(then_id);
-            if let Some((def_id, name)) = binding {
-                self.bind_type_test_family(*def_id, *name, &scrutinee_place, *ty, arm.span);
-            }
-            self.lower_type_test_arm_body(arm, destination.clone(), result_ty)?;
-            reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), arm.span);
-            self.switch_to(else_id);
-        }
-
-        if !has_default {
-            // Coverage, not source order alone, determines whether the final miss is dead.
-            if self.discerne_is_total(std::slice::from_ref(scrutinee), arms) {
-                if let Some(current) = self.current {
-                    self.seal_unreachable(current, expr.span);
-                }
-            } else {
-                reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), expr.span);
-            }
-        }
-        if reaches_join {
-            self.switch_to(join_id);
-        } else {
-            self.seal_unreachable(join_id, expr.span);
-        }
-        destination
-            .map(MirOperand::Place)
-            .or(Some(MirOperand::Constant(MirConstant::Unit)))
-    }
-
-    /// Copy the matched subject into a fresh local with the arm's narrowed type.
-    /// Requires the caller's successful type probe (or exact-type match) on this path.
-    fn bind_type_test_family(
-        &mut self,
-        def_id: DefId,
-        name: Symbol,
-        scrutinee_place: &MirPlace,
-        bound_ty: TypeId,
-        span: Span,
-    ) {
-        let binding_ty = MirType::semantic(bound_ty);
-        let local = self.next_local_id();
-        self.locals
-            .push(MirLocalDecl { id: local, name: Some(name), ty: binding_ty, mutable: false, span });
-        self.bindings
-            .insert(def_id, LocalBinding { local, ty: binding_ty });
-        self.assign(
-            MirPlace::local(local),
-            MirOperand::Place(scrutinee_place.clone()),
-            binding_ty,
-            span,
-        );
-    }
-
-    /// Store a value arm's block result, or lower the arm only for control effects.
-    /// `destination == None` means no joined value; non-block value arms are rejected.
-    fn lower_type_test_arm_body(
-        &mut self,
-        arm: &HirCasuArm,
-        destination: Option<MirPlace>,
-        result_ty: TypeId,
-    ) -> Option<()> {
-        if let Some(destination) = destination {
-            let HirExpressionKind::Block(block) = &arm.body.kind else {
-                self.errors
-                    .push(MirError::unsupported(arm.span, "type-test value arm is not a block"));
-                return None;
-            };
-            self.lower_block_to_destination(block, destination, MirType::semantic(result_ty), arm.span)?;
-        } else {
-            self.lower_expr_value(&arm.body)?;
-        }
-        Some(())
-    }
-
-    /// Probe an already-evaluated subject, binding payloads on hit edges.
-    /// A wildcard ends the chain; without one, seal the last miss. Alternatives share
-    /// one body. `None` means rejection or no arm surviving to the join.
-    fn lower_unit_variant_discerne(
-        &mut self,
-        value: &MirOperand,
-        scrutinee: &HirExpression,
-        arms: &[HirCasuArm],
-        expr: &HirExpression,
-    ) -> Option<MirOperand> {
-        let scrutinee_ty = self.expr_ty(scrutinee)?;
-        let scrutinee_place = self.materialize_operand_place(value.clone(), scrutinee_ty, scrutinee.span);
-        let join_id = self.fresh_block(expr.span);
-        let mut default_body = None;
-        let mut reaches_join = false;
-
-        for arm in arms {
-            let pattern = self.discerne_switch_arm_pattern(arm)?;
-            match pattern {
-                HirPattern::Variant(variant, fields) => {
-                    self.lower_unit_variant_arm(
-                        *variant,
-                        fields,
-                        pattern,
-                        value,
-                        &scrutinee_place,
-                        scrutinee_ty,
-                        join_id,
-                        arm,
-                        &mut reaches_join,
-                    )?;
-                }
-                HirPattern::Alias(_, _, inner) if let HirPattern::Variant(variant, fields) = inner.as_ref() => {
-                    self.lower_unit_variant_arm(
-                        *variant,
-                        fields,
-                        pattern,
-                        value,
-                        &scrutinee_place,
-                        scrutinee_ty,
-                        join_id,
-                        arm,
-                        &mut reaches_join,
-                    )?;
-                }
-                HirPattern::Or(alternatives) if is_variant_alternatives(alternatives) => {
-                    self.lower_variant_alternatives_arm(
-                        alternatives,
-                        value,
-                        &scrutinee_place,
-                        scrutinee_ty,
-                        join_id,
-                        arm,
-                        &mut reaches_join,
-                    )?;
-                }
-                HirPattern::Wildcard if default_body.is_none() => {
-                    default_body = Some((&arm.body, arm.span));
-                    break;
-                }
-                HirPattern::Wildcard => {
-                    self.errors.push(MirError::unsupported(
-                        arm.span,
-                        "multiple discerne defaults before switch MIR lowering",
-                    ));
-                    return None;
-                }
-                _ => {
-                    self.errors.push(MirError::unsupported(
-                        arm.span,
-                        "non-literal discerne pattern before switch MIR lowering",
-                    ));
-                    return None;
-                }
-            }
-        }
-
-        if let Some((body, span)) = default_body {
-            self.lower_expr_value(body);
-            reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
-        } else if let Some(current) = self.current {
-            self.seal_unreachable(current, expr.span);
-        }
-
-        if reaches_join {
-            self.switch_to(join_id);
-            Some(MirOperand::Constant(MirConstant::Unit))
-        } else {
-            self.seal_unreachable(join_id, expr.span);
-            None
-        }
-    }
-
-    /// Evaluate subjects once; probe columns left to right and bind only after full hits.
-    /// An all-wildcard arm ends the chain; coverage can seal the final miss.
-    /// Arity/pattern errors or no surviving join return `None`.
-    fn lower_multi_subject_discerne(
-        &mut self,
-        scrutinees: &[HirExpression],
-        arms: &[HirCasuArm],
-        expr: &HirExpression,
-    ) -> Option<MirOperand> {
-        let mut subjects = Vec::with_capacity(scrutinees.len());
-        for scrutinee in scrutinees {
-            let ty = self.expr_ty(scrutinee)?;
-            let value = self.lower_expr_value(scrutinee)?;
-            let place = self.materialize_operand_place(value.clone(), ty, scrutinee.span);
-            subjects.push((value, place, ty));
-        }
-        let join_id = self.fresh_block(expr.span);
-        let mut default_body = None;
-        let mut reaches_join = false;
-
-        for arm in arms {
-            if arm.patterns.len() != subjects.len() {
-                self.errors.push(MirError::unsupported(
-                    arm.span,
-                    "multi-subject discerne arm pattern count differs from subject count",
-                ));
-                return None;
-            }
-            if arm
-                .patterns
-                .iter()
-                .all(|pattern| matches!(pattern, HirPattern::Wildcard))
-            {
-                default_body = Some((&arm.body, arm.span));
-                break;
-            }
-            let else_id = self.fresh_block(arm.span);
-            let mut hits = Vec::new();
-            for (pattern, (value, place, ty)) in arm.patterns.iter().zip(&subjects) {
-                let variant_pattern = match pattern {
-                    HirPattern::Alias(_, _, inner) => inner.as_ref(),
-                    other => other,
-                };
-                match variant_pattern {
-                    HirPattern::Wildcard => {
-                        if matches!(pattern, HirPattern::Alias(..)) {
-                            hits.push((pattern, place, *ty));
-                        }
-                    }
-                    HirPattern::Variant(variant, fields) => {
-                        let then_id = self.fresh_block(arm.span);
-                        let condition = self.variant_probe_condition(*variant, fields, value, place, *ty, arm.span)?;
-                        self.terminate_current(
-                            MirTerminatorKind::Branch { condition, then_block: then_id, else_block: else_id },
-                            arm.span,
-                        );
-                        self.switch_to(then_id);
-                        hits.push((pattern, place, *ty));
-                    }
-                    _ => {
-                        self.errors.push(MirError::unsupported(
-                            arm.span,
-                            "non-variant pattern in multi-subject discerne before MIR lowering",
-                        ));
-                        return None;
-                    }
-                }
-            }
-            for (pattern, place, ty) in hits {
-                if let HirPattern::Alias(alias_def, alias_name, inner) = pattern
-                    && matches!(inner.as_ref(), HirPattern::Wildcard)
-                {
-                    let alias = self.pattern_binding_local(*alias_def, *alias_name, ty, arm.span);
-                    self.assign(MirPlace::local(alias), MirOperand::Place(place.clone()), ty, arm.span);
-                } else {
-                    self.bind_variant_payload(pattern, place, ty, arm.span)?;
-                }
-            }
-            self.lower_expr_value(&arm.body);
-            reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), arm.span);
-            self.switch_to(else_id);
-        }
-
-        if let Some((body, span)) = default_body {
-            self.lower_expr_value(body);
-            reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
-        } else if let Some(current) = self.current {
-            if self.discerne_is_total(scrutinees, arms) {
-                self.seal_unreachable(current, expr.span);
-            } else {
-                reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), expr.span);
-            }
-        }
-
-        if reaches_join {
-            self.switch_to(join_id);
-            Some(MirOperand::Constant(MirConstant::Unit))
-        } else {
-            self.seal_unreachable(join_id, expr.span);
-            None
-        }
-    }
-
-    /// Require one arm pattern, diagnosing multiple columns.
-    fn discerne_switch_arm_pattern<'a>(&mut self, arm: &'a HirCasuArm) -> Option<&'a HirPattern> {
-        let [pattern] = arm.patterns.as_slice() else {
-            self.errors.push(MirError::unsupported(
-                arm.span,
-                "multi-pattern discerne arm before switch MIR lowering",
-            ));
-            return None;
-        };
-        Some(pattern)
-    }
-
-    /// Probe one variant, bind its whole pattern on a hit, and lower the arm body.
-    /// `payload_pattern` retains any whole-value alias. Update `reaches_join` only
-    /// for a live arm exit, and leave the current block at the miss continuation.
-    fn lower_unit_variant_arm(
-        &mut self,
-        variant: DefId,
-        fields: &[HirPattern],
-        payload_pattern: &HirPattern,
-        value: &MirOperand,
-        scrutinee_place: &MirPlace,
-        scrutinee_ty: MirType,
-        join_id: MirBlockId,
-        arm: &HirCasuArm,
-        reaches_join: &mut bool,
-    ) -> Option<()> {
-        let then_id = self.fresh_block(arm.span);
-        let else_id = self.fresh_block(arm.span);
-        let condition =
-            self.variant_probe_condition(variant, fields, value, scrutinee_place, scrutinee_ty, arm.span)?;
-        self.terminate_current(
-            MirTerminatorKind::Branch { condition, then_block: then_id, else_block: else_id },
-            arm.span,
-        );
-
-        self.switch_to(then_id);
-        self.bind_variant_payload(payload_pattern, scrutinee_place, scrutinee_ty, arm.span)?;
-        self.lower_expr_value(&arm.body);
-        *reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), arm.span);
-
-        self.switch_to(else_id);
-        Some(())
-    }
-
-    /// Probe alternatives into one body using shared locals initialized on every hit.
-    /// Remove stale bindings first. Normal completion restores sharing mode and leaves
-    /// the frontier at the miss continuation; analysis supplies identical binding types.
-    fn lower_variant_alternatives_arm(
-        &mut self,
-        alternatives: &[HirPattern],
-        value: &MirOperand,
-        scrutinee_place: &MirPlace,
-        scrutinee_ty: MirType,
-        join_id: MirBlockId,
-        arm: &HirCasuArm,
-        reaches_join: &mut bool,
-    ) -> Option<()> {
-        let body_id = self.fresh_block(arm.span);
-        let else_id = self.fresh_block(arm.span);
-        let mut stale = Vec::new();
-        for alternative in alternatives {
-            collect_pattern_binding_defs(alternative, &mut stale);
-        }
-        for def_id in stale {
-            self.bindings.remove(&def_id);
-        }
-        let previous_shared = std::mem::replace(&mut self.shared_pattern_bindings, true);
-        for (index, alternative) in alternatives.iter().enumerate() {
-            let variant_pattern = match alternative {
-                HirPattern::Alias(_, _, inner) => inner.as_ref(),
-                other => other,
-            };
-            let HirPattern::Variant(variant, fields) = variant_pattern else {
-                self.errors.push(MirError::unsupported(
-                    arm.span,
-                    "variant alternative that is not a variant pattern",
-                ));
-                return None;
-            };
-            let hit_id = self.fresh_block(arm.span);
-            let miss_id = if index + 1 == alternatives.len() {
-                else_id
-            } else {
-                self.fresh_block(arm.span)
-            };
-            let condition =
-                self.variant_probe_condition(*variant, fields, value, scrutinee_place, scrutinee_ty, arm.span)?;
-            self.terminate_current(
-                MirTerminatorKind::Branch { condition, then_block: hit_id, else_block: miss_id },
-                arm.span,
-            );
-            self.switch_to(hit_id);
-            self.bind_variant_payload(alternative, scrutinee_place, scrutinee_ty, arm.span)?;
-            self.terminate_current(MirTerminatorKind::Goto(body_id), arm.span);
-            self.switch_to(miss_id);
-        }
-        self.shared_pattern_bindings = previous_shared;
-
-        self.switch_to(body_id);
-        self.lower_expr_value(&arm.body);
-        *reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), arm.span);
-
-        self.switch_to(else_id);
-        Some(())
-    }
-
-    /// Compare the subject with a reconstructed variant of its own semantic type.
-    /// Payload variants re-read declared fields: runtime enum equality compares payloads
-    /// as well as identity, so an empty aggregate cannot stand for a populated variant.
-    fn variant_probe_condition(
-        &mut self,
-        variant: DefId,
-        fields: &[HirPattern],
-        value: &MirOperand,
-        scrutinee_place: &MirPlace,
-        scrutinee_ty: MirType,
-        span: Span,
-    ) -> Option<MirOperand> {
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
-        let fields = if fields.is_empty()
-            && self
-                .context
-                .variant_fields
-                .get(&variant)
-                .is_none_or(Vec::is_empty)
-        {
-            MirAggregateFields::Ordered(Vec::new())
-        } else {
-            self.variant_pattern_probe_fields(variant, scrutinee_place, span)?
-        };
-        let variant = self.construct_temp(MirAggregateKind::EnumVariant(variant), fields, scrutinee_ty, span);
-        Some(self.assign_temp(
-            MirValueKind::Binary { op: MirBinOp::Eq, lhs: value.clone(), rhs: variant },
-            bool_ty,
-            span,
-        ))
-    }
-
-    /// Build named payload operands in declared order for a variant probe.
-    /// Requires variant field metadata; missing metadata records an unsupported error.
-    fn variant_pattern_probe_fields(
-        &mut self,
-        variant: DefId,
-        scrutinee: &MirPlace,
-        span: Span,
-    ) -> Option<MirAggregateFields> {
-        let Some(field_names) = self.context.variant_fields.get(&variant).cloned() else {
-            self.errors
-                .push(MirError::unsupported(span, "variant payload pattern is missing field metadata"));
-            return None;
-        };
-
-        Some(MirAggregateFields::Named(
-            field_names
-                .into_iter()
-                .map(|field| {
-                    let mut place = scrutinee.clone();
-                    place
-                        .projections
-                        .push(MirProjection::VariantField { variant, field });
-                    MirNamedOperand { name: field, value: MirOperand::Place(place) }
-                })
-                .collect(),
-        ))
-    }
-
-    /// Bind a matched variant's payload, preserving outer whole-value aliases.
-    /// Only variant/alias wrappers are accepted; caller must already be on a hit edge.
-    fn bind_variant_payload(
-        &mut self,
-        pattern: &HirPattern,
-        scrutinee: &MirPlace,
-        scrutinee_ty: MirType,
-        span: Span,
-    ) -> Option<()> {
-        match pattern {
-            HirPattern::Variant(variant, fields) => {
-                self.bind_variant_fields(*variant, fields, scrutinee, scrutinee_ty, span)
-            }
-            HirPattern::Alias(alias_def, alias_name, inner) => {
-                let alias = self.pattern_binding_local(*alias_def, *alias_name, scrutinee_ty, span);
-                self.assign(MirPlace::local(alias), MirOperand::Place(scrutinee.clone()), scrutinee_ty, span);
-                self.bind_variant_payload(inner, scrutinee, scrutinee_ty, span)
-            }
-            _ => {
-                self.errors
-                    .push(MirError::unsupported(span, "non-variant discerne payload binding"));
-                None
-            }
-        }
-    }
-
-    /// Bind declared payload fields using instantiated types and positional patterns.
-    /// Empty patterns bind nothing. Wildcards skip fields; bindings/aliases copy them.
-    /// Missing metadata, arity mismatch, or nested destructuring records an error.
-    fn bind_variant_fields(
-        &mut self,
-        variant: DefId,
-        fields: &[HirPattern],
-        scrutinee: &MirPlace,
-        scrutinee_ty: MirType,
-        span: Span,
-    ) -> Option<()> {
-        let Some(field_names) = self.context.variant_fields.get(&variant).cloned() else {
-            self.errors
-                .push(MirError::unsupported(span, "variant payload pattern is missing field metadata"));
-            return None;
-        };
-        let Some(field_tys) = self.context.variant_field_tys.get(&variant).cloned() else {
-            self.errors
-                .push(MirError::missing_type(span, "variant payload pattern fields"));
-            return None;
-        };
-        if fields.is_empty() {
-            return Some(());
-        }
-        if fields.len() != field_names.len() {
-            self.errors
-                .push(MirError::unsupported(span, "variant payload pattern arity mismatch"));
-            return None;
-        }
-
-        for (field, subpattern) in field_names.into_iter().zip(fields) {
-            let field_ty = field_tys
-                .get(&field)
-                .copied()
-                .and_then(|ty| self.instantiate_variant_field_ty(variant, ty, scrutinee_ty, span));
-            match subpattern {
-                HirPattern::Binding(def_id, name) | HirPattern::Alias(def_id, name, _) => {
-                    self.bind_variant_field_payload(*def_id, *name, variant, field, scrutinee, field_ty, span)?;
-                }
-                HirPattern::Wildcard => {}
-                _ => {
-                    self.errors.push(MirError::unsupported(
-                        span,
-                        "nested variant payload patterns before MIR lowering",
-                    ));
-                    return None;
-                }
-            }
-        }
-        Some(())
-    }
-
-    /// Substitute matching applied-enum type arguments into a generic field type.
-    /// Returns an unchanged type for nongeneric or unmatched applications; missing
-    /// parent/parameter facts or size arguments yield `None`. Existing-type
-    /// instantiation errors become validation errors; no new types are interned.
-    fn instantiate_variant_field_ty(
-        &mut self,
-        variant: DefId,
-        field_ty: MirType,
-        scrutinee_ty: MirType,
-        span: Span,
-    ) -> Option<MirType> {
-        if !type_contains_param(self.types, field_ty.semantic_id()) {
-            return Some(field_ty);
-        }
-        let parent = *self.context.variant_parents.get(&variant)?;
-        let params = self.context.enum_type_params.get(&parent)?;
-        let Type::Applied(base, args) = self.types.get(scrutinee_ty.semantic_id()) else {
-            return Some(field_ty);
-        };
-        if !matches!(self.types.get(*base), Type::Enum(def_id) if *def_id == parent) || params.len() != args.len() {
-            return Some(field_ty);
-        }
-        let type_args = args
-            .iter()
-            .map(|arg| match arg {
-                radix_types::AppliedArg::Type(id) => Some(*id),
-                radix_types::AppliedArg::Size(_) => None,
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let bindings = params
-            .iter()
-            .copied()
-            .zip(type_args.into_iter().map(MirType::semantic))
-            .collect::<MirGenericBindings>();
-        instantiate_existing_generic_type(self.types, field_ty, &bindings, span)
-            .map_err(|error| {
-                self.errors
-                    .push(MirError::validation(error.span, error.message));
-            })
-            .ok()
-    }
-
-    /// Allocate a pattern local, or reuse it while lowering shared alternatives.
-    /// The analysis must give each alternative's shared definition the same type.
-    fn pattern_binding_local(&mut self, def_id: DefId, name: Symbol, ty: MirType, span: Span) -> MirLocalId {
-        if self.shared_pattern_bindings
-            && let Some(existing) = self.bindings.get(&def_id)
-        {
-            return existing.local;
-        }
-        let local = self.next_local_id();
-        self.locals
-            .push(MirLocalDecl { id: local, name: Some(name), ty, mutable: false, span });
-        self.bindings.insert(def_id, LocalBinding { local, ty });
-        local
-    }
-
-    /// Bind a matched payload projection; diagnose an absent field type.
-    fn bind_variant_field_payload(
-        &mut self,
-        def_id: DefId,
-        name: Symbol,
-        variant: DefId,
-        field: Symbol,
-        scrutinee: &MirPlace,
-        ty: Option<MirType>,
-        span: Span,
-    ) -> Option<()> {
-        let Some(ty) = ty else {
-            self.errors
-                .push(MirError::missing_type(span, "variant payload pattern field"));
-            return None;
-        };
-        let local = self.pattern_binding_local(def_id, name, ty, span);
-        let mut place = scrutinee.clone();
-        place
-            .projections
-            .push(MirProjection::VariantField { variant, field });
-        self.assign(MirPlace::local(local), MirOperand::Place(place), ty, span);
-        Some(())
-    }
-
-    /// Convert a literal/negated literal pattern using the subject's type when known.
-    /// Other patterns are rejected; `None` subject type disables decimal-width selection.
-    fn literal_pattern_switch_constant(
-        &mut self,
-        pattern: &HirPattern,
-        scrutinee_ty: Option<TypeId>,
-        span: Span,
-    ) -> Option<MirConstant> {
-        let (HirPattern::Literal(literal) | HirPattern::NegatedLiteral(literal)) = pattern else {
-            self.errors
-                .push(MirError::unsupported(span, "literal alternative that is not a literal pattern"));
-            return None;
-        };
-        let constant = self.literal_switch_constant(literal, scrutinee_ty, span)?;
-        if matches!(pattern, HirPattern::NegatedLiteral(_)) {
-            self.negated_switch_constant(constant, span)
-        } else {
-            Some(constant)
-        }
-    }
-
-    /// Preserve exact integer/decimal carriers when constructing switch cases.
-    /// Unsigned magnitudes above `i64` stay unsigned; decimal text uses the subject's
-    /// width and interner. Unsupported literal kinds or unrepresentable decimals fail.
-    fn literal_switch_constant(
-        &mut self,
-        literal: &HirLiteral,
-        scrutinee_ty: Option<TypeId>,
-        span: Span,
-    ) -> Option<MirConstant> {
-        match literal {
-            HirLiteral::Int(value) => match i64::try_from(*value) {
-                Ok(value) => Some(MirConstant::Int(value)),
-                Err(_) => Some(MirConstant::UInt(*value)),
-            },
-            // Decimal cases must use the same exact scaled carrier as the subject.
-            HirLiteral::FloatText { text, .. } if let Some(width) = self.decimal_literal_width(scrutinee_ty) => {
-                let carrier = self.context.interner.and_then(|interner| {
-                    radix_codegen_shared::decimal::decimal_text_to_carrier(interner.resolve(*text), width)
-                });
-                let Some(carrier) = carrier else {
-                    self.errors.push(MirError::unsupported(
-                        span,
-                        "decimal literal pattern carrier is outside the declared width",
-                    ));
-                    return None;
-                };
-                Some(MirConstant::Int(carrier))
-            }
-            HirLiteral::Float(value) | HirLiteral::FloatText { value, .. } => Some(MirConstant::Float(*value)),
-            HirLiteral::String(symbol) => Some(MirConstant::String(*symbol)),
-            HirLiteral::Ascii(symbol) => Some(MirConstant::Ascii(*symbol)),
-            HirLiteral::Bool(value) => Some(MirConstant::Bool(*value)),
-            HirLiteral::Nil => Some(MirConstant::Nil),
-            HirLiteral::BigInt(digits) => Some(super::inf_literal_constant(digits)),
-            HirLiteral::Octeti(_) | HirLiteral::JsonValor(_) | HirLiteral::Regex(_, _) => {
-                self.errors
-                    .push(MirError::unsupported(span, "literal pattern before switch MIR lowering"));
-                None
-            }
-        }
-    }
-
-    /// Negate a numeric case exactly, diagnosing unsupported/overflowing carriers.
-    /// Unsigned magnitude subtraction admits `i64::MIN`; arbitrary integers are
-    /// recanonicalized after negation rather than narrowed to a machine integer.
-    fn negated_switch_constant(&mut self, constant: MirConstant, span: Span) -> Option<MirConstant> {
-        let negated = match constant {
-            MirConstant::Int(value) => value.checked_neg().map(MirConstant::Int),
-            MirConstant::UInt(magnitude) => 0i64.checked_sub_unsigned(magnitude).map(MirConstant::Int),
-            MirConstant::Float(value) => Some(MirConstant::Float(-value)),
-            MirConstant::Magnus(digits) => handroll::Magnus::parse_decimal(&digits)
-                .ok()
-                .map(|value| super::inf_literal_constant(&(-value).to_string())),
-            _ => None,
-        };
-        if negated.is_none() {
-            self.errors.push(MirError::unsupported(
-                span,
-                "negated literal pattern outside the signed carrier",
-            ));
-        }
-        negated
-    }
-
-    /// Lower statements before assigning a surviving block tail to `destination`.
+    /// Lower a block into a destination place, preserving early terminators.
     ///
     /// The caller supplies a valid place of `ty`. `Some(())` can mean divergence:
     /// a sealed prefix requires no tail store. A missing tail supplies unit only for
@@ -4068,6 +3126,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.resource_scopes.len(),
         });
+        let eligibility = self.open_eligibility_scope(block, expr.span);
         for stmt in body {
             if !self.current_is_open() {
                 break;
@@ -4079,11 +3138,12 @@ impl FunctionBuilder<'_> {
             .breakables
             .last()
             .is_some_and(|context| context.rumpe_used);
+        self.close_eligibility_scope(eligibility, test.span);
         self.terminate_open_current(MirTerminatorKind::Goto(test_id), test.span);
         self.switch_to(test_id);
         if block
             .breakable
-            .is_some_and(radix_hir::HirBreakableKind::is_loop_marker)
+            .is_some_and(radix_hir::HirBreakableKind::defers_faults)
             && self.context.fault_delivery
         {
             // Deferred loop faults synchronize at the back edge.
@@ -6399,9 +5459,119 @@ impl FunctionBuilder<'_> {
         self.assign_temp(MirValueKind::Binary { op, lhs, rhs }, ty, span)
     }
 
-    /// Emit a destination-less, `vacuum` device-block runtime marker.
-    /// Caller supplies operands matching `op`; this unconditionally constructs MIR
-    /// and does not itself check whether fault delivery is enabled.
+    /// Eligibility is separate from handled-block fault delivery: ordinary
+    /// non-failable host code must carry it too.
+    fn open_eligibility_scope(&mut self, block: &HirBlock, span: Span) -> bool {
+        if self.is_device_lowering()
+            || !block
+                .breakable
+                .is_some_and(radix_hir::HirBreakableKind::is_eligibility_region)
+        {
+            return false;
+        }
+        self.emit_eligibility_marker(radix_mir::MirEligibilityScopeOp::Enter, span);
+        self.eligibility_scopes
+            .push(EligibilityScopeContext { breakables_len: self.breakables.len(), capture_depth: self.capture_depth });
+        true
+    }
+
+    fn close_eligibility_scope(&mut self, opened: bool, span: Span) {
+        if opened {
+            self.eligibility_scopes.pop();
+            if self.current_is_open() {
+                self.emit_eligibility_marker(radix_mir::MirEligibilityScopeOp::Exit, span);
+            }
+        }
+    }
+
+    fn emit_eligibility_marker(&mut self, op: radix_mir::MirEligibilityScopeOp, span: Span) {
+        let unit = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        self.runtime_call_to_place(None, MirIntrinsic::EligibilityScope(op), Vec::new(), unit, span);
+    }
+
+    fn emit_eligibility_exits(&mut self, count: usize, span: Span) {
+        for _ in 0..count {
+            self.emit_eligibility_marker(radix_mir::MirEligibilityScopeOp::Exit, span);
+        }
+    }
+
+    pub(super) fn emit_eligibility_exits_to(&mut self, breakables_len: usize, span: Span) {
+        let count = self
+            .eligibility_scopes
+            .iter()
+            .rev()
+            .take_while(|scope| scope.breakables_len >= breakables_len)
+            .count();
+        self.emit_eligibility_exits(count, span);
+    }
+
+    /// Only the edge that crosses a capture boundary restores permission.
+    /// Lexical contexts remain intact while sibling CFG arms are lowered.
+    fn eligibility_capture_exits(&self, target: MirBlockId) -> usize {
+        let depth = self
+            .handlers
+            .iter()
+            .find(|handler| handler.error_block == target)
+            .map(|handler| handler.depth)
+            .or_else(|| {
+                self.traps
+                    .iter()
+                    .find(|trap| trap.join_block == target)
+                    .map(|trap| trap.depth)
+            });
+        depth.map_or(0, |depth| {
+            self.eligibility_scopes
+                .iter()
+                .rev()
+                .take_while(|scope| scope.capture_depth >= depth)
+                .count()
+        })
+    }
+
+    /// Central alternate-exit hook covers host failable calls, checked
+    /// conversions and explicit throws without depending on device markers.
+    pub(super) fn with_eligibility_error_cleanup(
+        &mut self,
+        mut kind: MirTerminatorKind,
+        span: Span,
+    ) -> MirTerminatorKind {
+        match &mut kind {
+            MirTerminatorKind::Return(_) | MirTerminatorKind::ReturnError(_) => {
+                self.emit_eligibility_exits(self.eligibility_scopes.len(), span);
+            }
+            MirTerminatorKind::Goto(target) => {
+                self.emit_eligibility_exits(self.eligibility_capture_exits(*target), span);
+            }
+            MirTerminatorKind::TryCall { error_block, .. } => {
+                let count = self.eligibility_capture_exits(*error_block);
+                if count > 0 {
+                    let target = *error_block;
+                    let cleanup = self.fresh_block(span);
+                    let unit = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+                    let block = self.block_mut(cleanup);
+                    block.statements.extend((0..count).map(|_| MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::EligibilityScope(radix_mir::MirEligibilityScopeOp::Exit),
+                                args: Vec::new(),
+                                return_ty: unit,
+                            },
+                        },
+                        span,
+                    }));
+                    // A raw terminator prevents recursively cleaning this
+                    // already restored edge a second time.
+                    block.terminator = Some(MirTerminator { kind: MirTerminatorKind::Goto(target), span });
+                    *error_block = cleanup;
+                }
+            }
+            _ => {}
+        }
+        kind
+    }
+
+    /// Emit one device fault-delivery marker (a value-less runtime call).
     pub(super) fn emit_device_marker(&mut self, op: radix_mir::MirDeviceBlockOp, args: Vec<MirOperand>, span: Span) {
         let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
         self.runtime_call_to_place(None, MirIntrinsic::DeviceBlock(op), args, vacuum, span);
@@ -6476,6 +5646,7 @@ impl FunctionBuilder<'_> {
         // Break releases scopes opened inside its target, not scopes retained by the loop.
         self.release_inner_resource_scopes(resource_depth, span);
         self.emit_device_exits_to(target_len, span);
+        self.emit_eligibility_exits_to(target_len, span);
         self.terminate_current(MirTerminatorKind::Goto(target), span);
     }
 
@@ -6501,6 +5672,7 @@ impl FunctionBuilder<'_> {
         let resource_depth = self.breakables[loop_index].resource_depth;
         self.release_inner_resource_scopes(resource_depth, span);
         self.emit_device_exits_to(loop_index + 1, span);
+        self.emit_eligibility_exits_to(loop_index + 1, span);
         self.terminate_current(MirTerminatorKind::Goto(perge_target), span);
     }
 
@@ -6527,6 +5699,7 @@ impl FunctionBuilder<'_> {
             resource_depth: self.resource_scopes.len(),
         };
         self.breakables.push(context);
+        let eligibility = self.open_eligibility_scope(block, span);
         self.begin_resource_scope();
         self.visit_block_statements(block);
         if self.current_is_open() {
@@ -6537,7 +5710,10 @@ impl FunctionBuilder<'_> {
             // Frame teardown owns the resources; only balance lexical builder state here.
             self.resource_scopes.pop();
         }
-        // Nested lowering can mark a break; an earlier context copy would miss it.
+        self.close_eligibility_scope(eligibility, span);
+        // WHY: read back the context so `rumpe_used` reflects any `rumpe` that
+        // fired while lowering the body. The body may have pushed and popped
+        // nested breakable scopes, so a copy taken upfront would go stale.
         let Some(context) = self.breakables.pop() else {
             return;
         };

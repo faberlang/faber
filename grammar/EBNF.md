@@ -553,7 +553,7 @@ praepara_block ::= ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'om
 # [271] fac_stmt
 fac_stmt ::= 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
 # [272] fac_modifier
-fac_modifier ::= 'omnia' | 'machina'
+fac_modifier ::= 'omnia' | 'machina' | 'idonea'
 # [273] IDENTIFIER
 IDENTIFIER ::=
 # [274] NUMBER
@@ -991,6 +991,7 @@ productions. It is not a second keyword authority.
 | Declarations | `genus` | class |
 | Error | `iace` | throw |
 | Error | `iacit` | throws marker |
+| Control | `idonea` | device-eligibility modifier after `fac` (en `eligible`); contextual |
 | Params | `immutata` | immutable modifier |
 | Declarations | `implendum` | interface contract |
 | Genus | `implet` | implements |
@@ -3279,7 +3280,8 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `fac { ... }` is the explicit `do` block and executes its body once.
 - `fac { ... } dum condition` is the post-test loop form; postfix `dum` attaches only to `fac`, not arbitrary preceding blocks.
 - `cape` is an attachment shared by several structured forms, not a semantic mode owned by `fac`. A plain `fac` is often used when an otherwise unattached block needs a local handler: `fac { ... } cape err { ... }`.
-- The modifier slot directly after `fac` holds `omnia` (en `do all`) or `machina` (en `do device`), never both: a second modifier word is `PARSE020 fac_modifier_redundant`. Both words are contextual and claimed only in this slot, so `let int device ← 1` stays legal.
+- The modifier slot directly after `fac` holds at most one of `omnia` (en `do all`), `machina` (en `do device`), or `idonea` (en `do eligible`). Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `let int eligible ← 1` stays legal.
+- `fac idonea` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `fac` fault timing and restores surrounding permission on exit. In a trailing-`dum` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `fac idonea` activates permission when executed.
 - In runner/device execution, `fac omnia { ... } cape err { ... }` defers per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
 - With a `dum` tail, delivery occurs per iteration. Because the `cape` on `fac omnia { ... } cape ... dum condition` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `dum` loop can instead let the outer loop continue.
 - `fac machina { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `fac omnia` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `dum` / `itera ab` loops are unchanged. Captures are classified by writes (a captured `in` scalar or genus is device state). The block's own `cape` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `dum` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `fac machina` (`fac_machina_nested`), a `redde` / `rumpe` / `perge` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `filum` loop or `reducta` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device (`nucleum_region_device_read_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `fac omnia`, so every device route is unchanged.

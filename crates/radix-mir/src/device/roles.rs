@@ -23,14 +23,13 @@ use handroll::FxHashMap;
 pub use radix_hir::KernelTier;
 use radix_hir::{DefId, HirFunction, HirItemKind, HirModule};
 use radix_lexer::Interner;
+use serde::{Deserialize, Serialize};
 
 /// Explicit device facts for a source-derived or source-less function.
 ///
-/// Consumers must use this carrier instead of inferring private status from a missing source
-/// definition, a generated name, or the compute stage alone. IDs refer to the containing MIR
-/// program; `lane_domain_local` refers to this row's function. This is a carrier, not a proof that
-/// the body satisfies the role or that every backend admits it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Consumers must use this carrier instead of inferring private status from a
+/// missing source definition, a generated name, or the compute stage alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirDeviceFunctionMetadata {
     /// Parent-function ID and ordinal distinguishing this function's lowering identity.
     /// Source-derived rows currently use their own function ID with ordinal zero.
@@ -80,12 +79,27 @@ impl MirDeviceBackend {
     }
 }
 
-/// Compact set of named backend refusals for one function.
-///
-/// The default set is empty. Membership records a refusal; absence records no refusal and does not
-/// establish backend availability or successful emission. The bit encoding is private.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// A set of [`MirDeviceBackend`]s that refuse a kernel by name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
 pub struct MirRefusedBackends(u8);
+
+impl TryFrom<u8> for MirRefusedBackends {
+    type Error = &'static str;
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        if value & !7 == 0 {
+            Ok(Self(value))
+        } else {
+            Err("unknown refused backend bits")
+        }
+    }
+}
+
+impl From<MirRefusedBackends> for u8 {
+    fn from(value: MirRefusedBackends) -> Self {
+        value.0
+    }
+}
 
 impl MirRefusedBackends {
     /// Return this set with `backend` added, preserving other refusals.
@@ -144,11 +158,7 @@ pub type MirDeviceFunctionMetadataMap = FxHashMap<MirFunctionId, MirDeviceFuncti
 /// The `@ publica`/`@ public` annotation family: the launch-surface gate.
 const PUBLICA_FAMILY: &str = "publica";
 
-/// Device composition posture, separate from shader stage and public visibility.
-///
-/// The absence of a role can mean an ordinary host function or conflicting annotations; callers
-/// must not interpret this enum as a complete annotation-validation result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirDeviceRole {
     /// Compute body, including private helpers; visibility determines launch admission.
     Kernel,

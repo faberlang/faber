@@ -943,6 +943,10 @@ impl MirVisitor for ClifCapability<'_> {
                 MirIntrinsic::FormatString { .. }
                     | MirIntrinsic::FormatValue { .. }
                     | MirIntrinsic::CursorStream(_)
+                    // The eligibility scope marker is runner-only bookkeeping
+                    // over ordinary `do` control flow; like the device
+                    // fault-delivery markers it is erased on this target.
+                    | MirIntrinsic::EligibilityScope(_)
                     | MirIntrinsic::Assert
                     | MirIntrinsic::Panic
                     | MirIntrinsic::Cede

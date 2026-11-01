@@ -23,7 +23,8 @@ use radix_module::driver::AnalyzedModule;
 use radix_module::file_interface::{
     FileExport, FileExportKind, FileInterface, FileInterfaceError, InterfaceAliasExport,
     InterfaceAnnotationContract, InterfaceAnnotationContractField, InterfaceBodyChannel,
-    InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility, InterfaceEnumVariant,
+    InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility,
+    InterfaceEligibilityContract, InterfaceEligibilityProof, InterfaceEnumVariant,
     InterfaceFieldDefault, InterfaceGenericParam, InterfaceLibraryIdentity, InterfaceMethodExport,
     InterfaceNominalExport, InterfaceQualifiedIdentity, InterfaceStructExport,
     InterfaceStructField, InterfaceTensorEdgePolicyRequirement, InterfaceUnavailable,
@@ -96,6 +97,11 @@ pub fn extract_callable_contracts(
     file_label: &str,
 ) -> Result<Vec<AnalyzedCallableContract>, Diagnostic> {
     let public_exports = export_names.iter().collect::<BTreeSet<_>>();
+    let scalar_helpers = radix_module::semantic::passes::kernel_eligibility::scalar_f32_helpers(
+        &analysis.hir,
+        &analysis.types,
+        &analysis.kernel_eligibility,
+    );
     analysis
         .hir
         .items
@@ -117,6 +123,7 @@ pub fn extract_callable_contracts(
                         analysis,
                         file_label,
                         None,
+                        &scalar_helpers,
                     )
                     .map(|callable| AnalyzedCallableContract {
                         def_id: item.def_id,
@@ -240,6 +247,12 @@ fn insert_file_export_items(
     file_label: &str,
     interface: &mut FileInterface,
 ) -> Result<(), Diagnostic> {
+    // Project the proof domain once for the whole export surface.
+    let scalar_helpers = radix_module::semantic::passes::kernel_eligibility::scalar_f32_helpers(
+        &analysis.hir,
+        &analysis.types,
+        &analysis.kernel_eligibility,
+    );
     for item in &analysis.hir.items {
         let Some(name) = hir_item_name(&item.kind, analysis) else {
             continue;
@@ -258,6 +271,7 @@ fn insert_file_export_items(
                     analysis,
                     file_label,
                     export_identity,
+                    &scalar_helpers,
                 )?)
             }
             HirItemKind::TypeAlias(alias) => FileExportKind::TypeAlias(snapshot_alias(
@@ -769,6 +783,7 @@ fn snapshot_function(
     analysis: &AnalyzedModule,
     file_label: &str,
     export_identity: Option<&ExportIdentityContext>,
+    scalar_helpers: &handroll::FxHashSet<DefId>,
 ) -> Result<radix_module::file_interface::InterfaceCallable, Diagnostic> {
     let name = analysis.interner.resolve(func.name);
     let ret = func.ret_ty.ok_or_else(|| {
@@ -814,6 +829,21 @@ fn snapshot_function(
     // Otherwise an importer cannot distinguish a device declaration from an ordinary callable.
     if let Some(contract) = device_contract_from_hir(func, annotations, &analysis.interner) {
         callable.device = Some(contract);
+    }
+    // Only analyzed, closed ordinary bodies establish a portable positive
+    // proof. Imported or generic dependencies remain absent until discharged.
+    if func.nucleum_role().is_none()
+        && func.body.is_some()
+        && func.type_params.is_empty()
+        && scalar_helpers.contains(&def_id)
+    {
+        callable.eligibility = Some(InterfaceEligibilityContract {
+            proof: InterfaceEligibilityProof::ScalarF32V1,
+            body: InterfaceBodyChannel::Source,
+        });
+        if !callable.eligibility_contract_valid() {
+            callable.eligibility = None;
+        }
     }
     callable.tensor_edge_policy_requirements = analysis
         .tensor_edge_policies

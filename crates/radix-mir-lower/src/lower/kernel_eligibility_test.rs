@@ -1,0 +1,186 @@
+//! Private scalar-helper variant proofs and host-form preservation regressions.
+
+use super::*;
+use crate::fragment_composition::{ExpansionBudget, compose_with_metadata};
+
+fn scalar_function(id: u32, ty: MirType, callee: Option<u32>) -> MirFunction {
+    let span = Span::default();
+    let statement = callee.map_or_else(
+        || MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(0)),
+            value: MirValue {
+                id: MirValueId(0),
+                kind: MirValueKind::Binary {
+                    op: MirBinOp::Mul,
+                    lhs: MirOperand::Constant(MirConstant::Float(2.0)),
+                    rhs: MirOperand::Constant(MirConstant::Float(3.0)),
+                },
+                ty,
+                span,
+            },
+        },
+        |callee| MirStatementKind::Call {
+            destination: Some(MirPlace::temp(MirTempId(0))),
+            callee: MirCallee::definition(DefId(callee)),
+            args: Vec::new(),
+        },
+    );
+    MirFunction {
+        id: MirFunctionId(id),
+        source: Some(DefId(id)),
+        name: None,
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: vec![MirTemp { id: MirTempId(0), ty, span }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement { kind: statement, span }],
+            terminator: MirTerminator { kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))), span },
+            span,
+        }],
+        return_ty: ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    }
+}
+
+fn root_metadata() -> MirDeviceFunctionMetadataMap {
+    FxHashMap::from_iter([(
+        MirFunctionId(0),
+        MirDeviceFunctionMetadata {
+            identity: MirSyntheticFunctionIdentity { parent: MirFunctionId(0), ordinal: 0 },
+            role: MirDeviceRole::Kernel,
+            shader_stage: MirKernelShaderStage::Compute,
+            visibility: MirFunctionVisibility::Public,
+            origin: MirFunctionOrigin::Source,
+            lane_domain_local: None,
+            refused_backends: MirRefusedBackends::default(),
+            tier: KernelTier::Default,
+        },
+    )])
+}
+
+fn f32_types() -> (TypeTable, MirType) {
+    let mut types = TypeTable::new();
+    let ty = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+    (types, MirType::semantic(ty))
+}
+
+#[test]
+fn demand_clones_only_device_chain_and_preserves_host_calls() {
+    let (types, ty) = f32_types();
+    let mut program = MirProgram {
+        functions: vec![
+            scalar_function(0, ty, Some(1)),
+            scalar_function(1, ty, Some(2)),
+            scalar_function(2, ty, None),
+            scalar_function(3, ty, Some(1)),
+            scalar_function(4, ty, None),
+        ],
+    };
+    let host_originals = program.functions[1..].to_vec();
+    let mut metadata = root_metadata();
+    materialize_proven(
+        &types,
+        &mut program,
+        &mut metadata,
+        &FxHashSet::from_iter([DefId(1), DefId(2), DefId(4)]),
+    )
+    .expect("guarded helpers materialize");
+    assert_eq!(&program.functions[1..5], host_originals.as_slice());
+    assert_eq!(program.functions.len(), 7);
+    assert_eq!(
+        direct_callees(&program.functions[0]),
+        vec![MirCallee::Function(MirFunctionId(5))]
+    );
+    assert_eq!(
+        direct_callees(&program.functions[5]),
+        vec![MirCallee::Function(MirFunctionId(6))]
+    );
+    assert!(program.functions[5..].iter().all(|f| f.source.is_none()));
+    for (variant, parent) in [(5, 1), (6, 2)] {
+        let row = metadata
+            .get(&MirFunctionId(variant))
+            .expect("variant metadata");
+        assert_eq!(row.identity.parent, MirFunctionId(parent));
+        assert_eq!(row.origin, MirFunctionOrigin::InferredKernelHelper);
+        assert_eq!(row.role, MirDeviceRole::Fragment);
+        assert_eq!(row.visibility, MirFunctionVisibility::Private);
+        assert_eq!(row.tier, KernelTier::Default);
+    }
+    let roles = FxHashMap::from_iter([(DefId(0), MirDeviceRole::Kernel)]);
+    let instantiation_errors = crate::fragment_instantiation::check_with_metadata(
+        &program.functions,
+        &[],
+        &MirLayoutTable::from_types(&types),
+        &types,
+        &roles,
+        None,
+        &metadata,
+    );
+    assert!(instantiation_errors.is_empty(), "{instantiation_errors:?}");
+    let errors = compose_with_metadata(
+        &mut program.functions,
+        &[],
+        &roles,
+        &metadata,
+        ExpansionBudget::DOCUMENTED_DEFAULTS,
+        None,
+        &FxHashSet::from_iter([DefId(0)]),
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(direct_callees(&program.functions[0]).is_empty());
+    for original in host_originals {
+        assert_eq!(program.functions.iter().find(|f| f.id == original.id), Some(&original));
+    }
+}
+
+#[test]
+fn unsupported_mir_refuses_entire_dependent_chain() {
+    let (types, ty) = f32_types();
+    let mut invalid = scalar_function(2, ty, None);
+    invalid.blocks[0].terminator.kind = MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::Float(0.0)));
+    let mut program = MirProgram {
+        functions: vec![
+            scalar_function(0, ty, Some(1)),
+            scalar_function(1, ty, Some(2)),
+            invalid,
+        ],
+    };
+    let originals = program.functions.clone();
+    materialize_proven(
+        &types,
+        &mut program,
+        &mut root_metadata(),
+        &FxHashSet::from_iter([DefId(1), DefId(2)]),
+    )
+    .expect("unsupported bodies remain host functions");
+    assert_eq!(program.functions, originals);
+}
+
+#[test]
+fn guard_refuses_non_scalar_representation_and_runtime_forms() {
+    let (types, ty) = f32_types();
+    let function = scalar_function(1, ty, None);
+    assert!(scalar_body(&types, &function));
+    let mut projected = function.clone();
+    if let MirStatementKind::Assign { value, .. } = &mut projected.blocks[0].statements[0].kind {
+        value.kind = MirValueKind::TensorExtent { tensor: MirOperand::Temp(MirTempId(0)), axis: 0 };
+    }
+    assert!(!scalar_body(&types, &projected));
+    let mut control = function.clone();
+    control.blocks.push(control.blocks[0].clone());
+    assert!(!scalar_body(&types, &control));
+    let mut reference = function;
+    reference.params.push(MirParam {
+        local: MirLocalId(0),
+        name: None,
+        ty,
+        mode: MirParamMode::Ref,
+        span: Span::default(),
+    });
+    assert!(!scalar_body(&types, &reference));
+}

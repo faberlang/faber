@@ -128,6 +128,7 @@ fn fac_closure_blocks_keep_compact_form_and_marker() {
         (HirBreakableKind::Fac, "∴ fac {"),
         (HirBreakableKind::FacOmnia, "∴ fac omnia {"),
         (HirBreakableKind::FacMachina, "∴ fac machina {"),
+        (HirBreakableKind::FacIdonea, "∴ fac idonea {"),
     ] {
         let code = render(0, block_body(Some(kind)));
         assert!(code.starts_with("() ") && code.contains(marker), "{code}");
@@ -137,6 +138,7 @@ fn fac_closure_blocks_keep_compact_form_and_marker() {
         let expected = match kind {
             HirBreakableKind::FacOmnia => radix_syntax::FacModifier::Omnia,
             HirBreakableKind::FacMachina => radix_syntax::FacModifier::Machina,
+            HirBreakableKind::FacIdonea => radix_syntax::FacModifier::Idonea,
             _ => radix_syntax::FacModifier::None,
         };
         assert_eq!(fac.modifier, expected, "{code}");

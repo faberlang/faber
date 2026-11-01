@@ -463,7 +463,11 @@ impl CompositionPass<'_> {
             let launchable = function
                 .source
                 .is_some_and(|source| self.launch_entries.contains(&source));
-            referenced || launchable
+            let inferred_entry = self
+                .metadata
+                .get(&function.id)
+                .is_some_and(|row| row.origin == MirFunctionOrigin::InferredKernelEntry);
+            referenced || launchable || inferred_entry
         });
     }
 
@@ -1408,6 +1412,12 @@ fn role_of(
     roles: &FxHashMap<DefId, MirDeviceRole>,
     metadata: &MirDeviceFunctionMetadataMap,
 ) -> RoleKind {
+    if metadata
+        .get(&function.id)
+        .is_some_and(|row| row.origin == MirFunctionOrigin::InferredKernelEntry)
+    {
+        return RoleKind::Entry;
+    }
     if let Some(source) = function.source {
         match roles.get(&source) {
             Some(MirDeviceRole::Kernel) => return RoleKind::Entry,
@@ -1420,6 +1430,19 @@ fn role_of(
         .is_some_and(|metadata| metadata.origin == MirFunctionOrigin::SyntheticKernelClosure)
     {
         return RoleKind::SyntheticKernel;
+    }
+    if metadata
+        .get(&function.id)
+        .is_some_and(|metadata| metadata.origin == MirFunctionOrigin::InferredKernelHelper)
+    {
+        return if metadata
+            .get(&function.id)
+            .is_some_and(|row| row.role == MirDeviceRole::Kernel)
+        {
+            RoleKind::Entry
+        } else {
+            RoleKind::Fragment
+        };
     }
     RoleKind::Other
 }

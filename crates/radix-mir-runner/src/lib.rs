@@ -49,6 +49,9 @@ mod decimal;
 /// Typed dense tensor backing storage and host/device byte representations.
 pub mod dense;
 mod device_block;
+mod eligibility;
+#[cfg(test)]
+mod eligibility_test;
 mod exact_int;
 mod filum_grid;
 #[cfg(test)]
@@ -535,7 +538,7 @@ struct PlaceAlias {
 /// One active or suspended function invocation. Slots are function-local and can be rewritten;
 /// cached value IDs support validated same-block reads, not a cross-block SSA guarantee.
 struct Frame {
-    /// Program-local function whose declarations give this frame its slot layout.
+    eligibility: eligibility::EligibilityPermission,
     function: MirFunctionId,
     /// Slot-indexed by `MirLocalId` (dense per function; `None` = never
     /// written). Gaps in sparse ID layouts also remain `None`; vectors avoid hashing on each read.
@@ -607,6 +610,7 @@ struct OpenBlock {
     handler: MirBlockId,
     /// Storage receiving the delivered error text before entering the handler.
     error_place: MirPlace,
+    eligibility_depth: usize,
 }
 
 /// A language-level normal or alternate return, distinct from a runner/host failure.
@@ -961,6 +965,7 @@ pub(crate) struct Runner<'a, H: Host + ?Sized> {
     /// How many traced kernel bodies are executing: a kernel called from a
     /// kernel is part of the outer call and is not a record of its own.
     kernel_trace_depth: usize,
+    inferred_trace_candidates: FxHashSet<MirFunctionId>,
     /// Next open-block id (see [`OpenBlock::id`]).
     next_block_id: u64,
     /// A delivered kernel error whose owner block is open in a caller frame;
@@ -1045,6 +1050,7 @@ impl<'a, H: Host + ?Sized> Runner<'a, H> {
             kernel_dispatcher: None,
             kernel_trace: None,
             kernel_trace_depth: 0,
+            inferred_trace_candidates: FxHashSet::default(),
             next_block_id: 1,
             carried_fault: None,
             next_conversation_id: 0,
@@ -1780,6 +1786,7 @@ pub fn run_function_with_kernel_dispatcher<H: Host + ?Sized>(
         RunnerKernelPolicy::Dispatch,
         Some(Rc::clone(dispatcher)),
         false,
+        &[],
     )?
     .result
 }
@@ -1810,6 +1817,7 @@ pub fn run_function_with_kernel_dispatcher_and_stats<H: Host + ?Sized>(
         RunnerKernelPolicy::Dispatch,
         Some(Rc::clone(dispatcher)),
         false,
+        &[],
     )
 }
 
@@ -1847,6 +1855,7 @@ pub fn run_function_with_limits_and_kernel_dispatcher<H: Host + ?Sized>(
         RunnerKernelPolicy::Dispatch,
         Some(Rc::clone(dispatcher)),
         false,
+        &[],
     )
 }
 
@@ -1871,6 +1880,7 @@ fn run_function_with_explicit_limits_and_stats<H: Host + ?Sized>(
         kernel_policy,
         None,
         false,
+        &[],
     )
 }
 
@@ -1901,6 +1911,7 @@ pub fn run_function_with_kernel_trace<H: Host + ?Sized>(
     host: &mut H,
     kernel_policy: RunnerKernelPolicy,
     dispatcher: Option<&kernel_dispatch::ResidencyHook>,
+    inferred_candidates: &[MirFunctionId],
 ) -> Result<RunnerRunOutcome, Vec<RunnerError>> {
     run_function_dispatching(
         validated,
@@ -1912,6 +1923,7 @@ pub fn run_function_with_kernel_trace<H: Host + ?Sized>(
         kernel_policy,
         dispatcher.map(Rc::clone),
         true,
+        inferred_candidates,
     )
 }
 
@@ -1929,6 +1941,7 @@ fn run_function_dispatching<H: Host + ?Sized>(
     kernel_policy: RunnerKernelPolicy,
     dispatcher: Option<kernel_dispatch::ResidencyHook>,
     trace_kernels: bool,
+    inferred_candidates: &[MirFunctionId],
 ) -> Result<RunnerRunOutcome, Vec<RunnerError>> {
     let context = validated.validation();
     let program = validated.program();
@@ -1956,6 +1969,9 @@ fn run_function_dispatching<H: Host + ?Sized>(
     runner.kernel_dispatcher = dispatcher;
     if trace_kernels {
         runner.kernel_trace = Some(Vec::new());
+        runner
+            .inferred_trace_candidates
+            .extend(inferred_candidates.iter().copied());
     }
     if collect_stats {
         runner.stats = Some(stats::StatsCollector::new(program, context, interner));
@@ -2229,7 +2245,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             }
             temps.resize(slots.temps.len(), None);
         }
+        let independent = self
+            .program
+            .indexed_function(&self.prepared.function_index, function_id)
+            .is_some_and(|function| function.is_async || function.is_generator);
+        let inherited = !independent && self.eligibility_active();
         Frame {
+            eligibility: eligibility::EligibilityPermission::new(inherited),
             function: function_id,
             locals,
             aliases: FxHashMap::default(),
@@ -2333,16 +2355,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         Ok(())
     }
 
-    /// Whether a call to `function_id` goes to the kernel dispatcher: the run
-    /// is under [`RunnerKernelPolicy::Dispatch`] and either the callee carries
-    /// the compute shader stage or the run's dispatcher claims it.
-    ///
-    /// A dispatcher may carry a device kernel for a plain function (no shader
-    /// stage): the device image built it, so the dispatcher owns the fact and
-    /// the stage alone never decides.
+    /// Explicit compute calls dispatch under `Dispatch`; ordinary synchronous
+    /// calls additionally require active eligibility permission and a guarded
+    /// claim from the dispatcher over their already evaluated arguments.
     fn dispatches_kernel(
         &self,
         function_id: MirFunctionId,
+        args: &[Value],
         span: Span,
     ) -> Result<bool, RunnerError> {
         if self.kernel_policy != RunnerKernelPolicy::Dispatch {
@@ -2351,6 +2370,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let function = self.function_by_id(function_id, span)?;
         if function.shader_stage == Some(MirKernelShaderStage::Compute) {
             return Ok(true);
+        }
+        if function.is_async || function.is_generator || !self.eligibility_active() {
+            return Ok(false);
         }
         let Some(dispatcher) = self.kernel_dispatcher.as_ref() else {
             return Ok(false);
@@ -2362,7 +2384,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 "kernel dispatcher is busy during the dispatch claim probe",
             )
         })?;
-        Ok(dispatcher.claims_dispatch(function_id))
+        Ok(dispatcher.claims_dispatch_for_call(function_id, args))
     }
 
     /// Delivery point (the `ad` boundary): complete device work and surface
@@ -2792,6 +2814,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 Ok(StatementOutcome::Continue)
             }
             MirStatementKind::RuntimeCall { destination, call } => {
+                if let radix_mir::MirIntrinsic::EligibilityScope(op) = &call.intrinsic {
+                    return self.execute_eligibility_scope(*op, statement.span);
+                }
                 if matches!(
                     call.intrinsic,
                     radix_mir::MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage)
@@ -3103,19 +3128,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         args: &[MirOperand],
         span: Span,
     ) -> Result<CallOutcome, RunnerError> {
-        // A stepped generator walk settles through a TryCall
-        // whose callee operand still holds the cursor value (the temp is typed
-        // as the materialized lista but carries the lazy carrier). The settle
-        // is not a function call: it hands back the error the cursor raised
-        // (if any), or succeeds with unit so the walk ends normally.
-        if let MirCallee::Value(operand) = callee
-            && let Value::Cursor(cursor) = self.eval_operand(operand, span)?
-        {
-            return Ok(match cursor.take_raised() {
-                Some(raised) => CallOutcome::Err(raised),
-                None => CallOutcome::Ok(Value::Unit),
-            });
-        }
         let (func_id, closure_environment) = match callee {
             MirCallee::Closure(closure) => {
                 let Some(environment) = self
@@ -3141,6 +3153,12 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 )
             }
             MirCallee::Value(operand) => match self.eval_operand(operand, span)? {
+                Value::Cursor(cursor) => {
+                    return Ok(match cursor.take_raised() {
+                        Some(raised) => CallOutcome::Err(raised),
+                        None => CallOutcome::Ok(Value::Unit),
+                    });
+                }
                 Value::Function(id) => (id, None),
                 Value::Closure(function, environment_id, value) => {
                     let Some(environment) = self.context.closure_environments.get(&environment_id)
@@ -3168,7 +3186,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             _ => (self.resolve_callee(callee, span)?, None),
         };
         self.refuse_kernel_execution(func_id, span)?;
-        let dispatched = self.dispatches_kernel(func_id, span)?;
+        let explicit_dispatch = self.kernel_policy == RunnerKernelPolicy::Dispatch
+            && self.function_by_id(func_id, span)?.shader_stage
+                == Some(MirKernelShaderStage::Compute);
         let kernel_scope = self.kernel_trace_scope(func_id, span)?;
         let traced = kernel_scope && self.kernel_trace_depth == 0;
         // Calls need parameter identities/modes, not a deep clone of the function body.
@@ -3176,7 +3196,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             .prepared
             .slot_types
             .get(&func_id)
-            .filter(|_| !dispatched)
+            .filter(|_| !explicit_dispatch)
         {
             Some(slots) => Rc::clone(&slots.params),
             None => self
@@ -3186,7 +3206,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 .map(|param| (param.local, param.mode))
                 // The lane id is a builtin of the device launch, never a call
                 // argument: a dispatched lane-form kernel is called without it.
-                .filter(|(_, mode)| !(dispatched && *mode == MirParamMode::Lane))
+                .filter(|(_, mode)| !(explicit_dispatch && *mode == MirParamMode::Lane))
                 .collect(),
         };
         let arg_values = args
@@ -3204,6 +3224,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 ));
             }
         }
+        let dispatched = self.dispatches_kernel(func_id, &arg_values, span)?;
         let trace_roles = traced.then(|| {
             param_modes
                 .iter()
@@ -3364,7 +3385,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             return Ok(false);
         }
         Ok(self.function_by_id(function_id, span)?.shader_stage
-            == Some(MirKernelShaderStage::Compute))
+            == Some(MirKernelShaderStage::Compute)
+            || (self.eligibility_active() && self.inferred_trace_candidates.contains(&function_id)))
     }
 
     /// Append a kernel-call snapshot after it produces a value: every tensor argument

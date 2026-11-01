@@ -4493,6 +4493,9 @@ impl FunctionLower<'_, '_> {
         call: &MirRuntimeCall,
     ) -> Lowered<()> {
         match &call.intrinsic {
+            // The eligibility scope marker is runner-only bookkeeping over
+            // ordinary `do` control flow; it emits nothing on this target.
+            MirIntrinsic::EligibilityScope(_) => Ok(()),
             MirIntrinsic::Diagnostic(kind) => {
                 let [argument] = call.args.as_slice() else {
                     return Err(Decline::new("diagnostic arity"));
