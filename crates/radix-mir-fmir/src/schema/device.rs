@@ -377,7 +377,7 @@ pub struct FmirDeviceArtifact {
     /// CTO9-6 f, superseding the earlier reject-at-admission stance): they
     /// are admitted at load with encodings/digests/canonicalization still
     /// validated as far as their declared fields allow, and rejected at
-    /// selection use ([`FmirImageError::NonAdmittedSelectedBackend`]) —
+    /// selection use (`FmirImageError::NonAdmittedSelectedBackend`) —
     /// never silently dropped, remapped, or fallback-laned.
     pub backend: FmirDeviceBackend,
     /// Explicit format id — declared, never inferred from blob content.
