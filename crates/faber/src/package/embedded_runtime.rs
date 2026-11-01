@@ -1,29 +1,39 @@
-//! Runtime support sources carried in the `faber` binary.
+//! Materialize embedded support sources as a repository-shaped cache tree.
 //!
-//! `build.rs` embeds every file under `runtime/{rust,go,typescript,swift,llvm}`
-//! and `crates/radix-abi` (runtime/llvm depends on it by relative path); a
-//! root the tree does not have is not embedded.
-//! An installed binary has no repository checkout, so
-//! [`embedded_runtime_root`] materializes the table once under a cache
-//! directory and returns it as a repository-shaped root: generated manifests
-//! then reference `<root>/runtime/rust` as a path dependency.
+//! `build.rs` supplies a sorted table of repository-relative paths and bytes, plus a content
+//! digest. Its configured roots include target runtimes, their ABI/native-leaf support, and
+//! Norma sources, locales, and manifests; absent optional roots are not embedded. This module
+//! extracts that trusted table, while `runtime_sources.rs`, target builders, and `library.rs`
+//! decide which paths they require. It does not compile sources or launch tools.
+//!
+//! A completion marker publishes a finished extraction under a digest-named directory. Reuse
+//! checks only that the marker is a file, not its contents or the extracted files' integrity.
+//! I/O failures yield no root unless a concurrent caller has published one. Extraction uses
+//! separate staging directories; callers own diagnostics for failure to obtain a ready tree.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+// Generated paths must be relative and remain beneath the extraction root when joined.
 include!(concat!(env!("OUT_DIR"), "/runtime_embedded.rs"));
 
+/// Publication marker written after all embedded payload files, before the directory rename.
 const COMPLETE_MARKER: &str = ".faber-runtime-complete";
 
-/// Repository-shaped root holding the embedded runtime sources, extracted on
-/// first use. `None` on any I/O failure (callers fail closed).
+/// Return the digest-named support-source root, extracting it into `cache_dir()` if needed.
+///
+/// `Some` proves only that the completion marker is a file. A particular target's runtime may
+/// be absent from the embedded table, so consumers must check their required paths separately.
+/// The cache is not rehashed or repaired on reuse. Directory creation, file writes, and rename
+/// are possible on a miss; `None` means extraction failed or no marker was found afterward.
 pub(crate) fn embedded_runtime_root() -> Option<PathBuf> {
     embedded_runtime_root_in(&cache_dir())
 }
 
-/// [`embedded_runtime_root`] under an explicit cache directory.
+/// Resolve or extract a root under an explicit cache parent without changing process environment.
+/// An existing marker short-circuits all writes; an unmarked destination is not treated as ready.
 fn embedded_runtime_root_in(parent: &Path) -> Option<PathBuf> {
     let root = parent.join(format!("faber-runtime-{EMBEDDED_RUNTIME_DIGEST}"));
     if root.join(COMPLETE_MARKER).is_file() {
@@ -33,6 +43,11 @@ fn embedded_runtime_root_in(parent: &Path) -> Option<PathBuf> {
     root.join(COMPLETE_MARKER).is_file().then_some(root)
 }
 
+/// Select the shared Faber cache parent without creating it or testing writability.
+///
+/// Uses nonempty `XDG_CACHE_HOME/faber`, then `HOME/.cache/faber`, then the platform temporary
+/// directory's `faber` child. Environment values are used as paths without canonicalization;
+/// an unwritable selected directory does not trigger a fallback to the next candidate.
 pub(crate) fn cache_dir() -> PathBuf {
     let nonempty = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     if let Some(dir) = nonempty("XDG_CACHE_HOME") {
@@ -44,8 +59,12 @@ pub(crate) fn cache_dir() -> PathBuf {
     std::env::temp_dir().join("faber")
 }
 
-/// Write the table into a sibling temp dir, then rename it onto `root`. A lost
-/// rename race (the winner's directory already exists) is success.
+/// Stage a complete table beside `root`, then publish it with a directory rename.
+///
+/// No reader is directed to the partially written staging tree. On write or rename failure,
+/// discard staging best-effort and accept an already marked destination as a concurrent winner.
+/// Otherwise return the original I/O error; no in-place repair of an unmarked root is attempted.
+/// There is no fsync or crash-durability guarantee.
 fn materialize(parent: &Path, root: &Path) -> io::Result<()> {
     // Unique per call: concurrent callers in one process (parallel tests,
     // threads) must not share, write into, or discard each other's staging.
@@ -75,6 +94,10 @@ fn discard_staging(staging: &Path) {
     fs::remove_dir_all(staging).ok();
 }
 
+/// Write trusted generated paths verbatim and add the completion marker last.
+///
+/// The caller owns this staging directory. Partial writes propagate an I/O error for caller
+/// cleanup; no per-file rollback or path sanitization is performed here.
 fn write_table(dir: &Path) -> io::Result<()> {
     for (relative, bytes) in EMBEDDED_RUNTIME {
         let path = dir.join(relative);

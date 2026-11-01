@@ -3,8 +3,11 @@
 //! [`Visitor`] receives borrowed syntax and separates callbacks from recursion.
 //! Defaults dispatch to walkers; an override must call the matching walker to
 //! retain that descent. Only statement, expression, and type-expression walkers
-//! are re-exported at the crate root. No interner or semantic side table is
-//! needed: identifiers are passed through, not resolved, and no HIR is produced.
+//! are re-exported at the crate root; the program and block walkers stay
+//! crate-internal, so outside this crate their default descent is reachable
+//! only through the `visit_program` and `visit_block` callbacks. No interner or
+//! semantic side table is needed: identifiers are passed through, not
+//! resolved, and no HIR is produced.
 //!
 //! This is a structural inspection surface, not an exhaustive semantic walk.
 //! Program regions, annotations, trivia, and several declaration/expression
@@ -110,7 +113,9 @@ impl Drop for DepthFrame {
 /// Override a callback to inspect a node, then call its walker to keep the
 /// default descent; omitting that call deliberately prunes or replaces it.
 /// [`walk_stmt`], [`walk_expr`], and [`walk_type_expr`] are available at the crate
-/// root. Program and block walkers are not re-exported from the crate root.
+/// root. The program and block walkers are crate-internal: outside this crate,
+/// keep their descent by calling the trait defaults [`Self::visit_program`] or
+/// [`Self::visit_block`].
 ///
 /// Callbacks may mutate visitor-owned state but cannot mutate borrowed syntax.
 /// No callback resolves names or establishes semantic validity by default. An
@@ -408,6 +413,8 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
             }
         }
         StmtKind::Fac(stmt) => walk_fac_stmt(visitor, stmt),
+        // Break, continue, and the empty statement carry only spans, so this
+        // arm is a deliberate leaf rather than an omission.
         StmtKind::Rumpe(_) | StmtKind::Perge(_) | StmtKind::Tacet(_) => {}
         StmtKind::Adfirma(stmt) => {
             visitor.visit_expr(&stmt.cond);
@@ -505,6 +512,8 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
                     ArrayElement::Expr(e) | ArrayElement::Spread(e) => {
                         visitor.visit_expr(e);
                     }
+                    // A written `_` hole carries only a span; there is no
+                    // child syntax to dispatch.
                     ArrayElement::Infer(_) => {}
                 }
             }
@@ -604,6 +613,11 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
                 visitor.visit_block(body);
             }
         }
+        // Leaf payloads: spans, interned symbols, and literal values carry no
+        // child syntax. `Vacua` and `KeywordLiteral` do carry authored
+        // spellings, but those denote a user binding only when resolution
+        // finds one (binding-wins), which syntax traversal cannot decide, so
+        // they are not dispatched as identifier uses here.
         ExprKind::Vacua(_)
         | ExprKind::KeywordLiteral(_)
         | ExprKind::Literal(_)

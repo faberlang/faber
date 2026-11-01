@@ -1,26 +1,57 @@
-//! The generator side of the CLIF runtime ABI (goal `radix-mir-clif`, D3).
+//! Generator-side declarations for the versioned CLIF runtime ABI.
 //!
-//! One declaration table names every runtime symbol the generated code may
-//! call, with its signature. `runtime/clif` must export exactly these names
-//! (checked by `tests/abi_symbols.rs`); the generator imports a symbol only
-//! through [`RuntimeSymbol`], so an emitted call outside the table cannot be
-//! written.
+//! The private lowering translates `RuntimeSymbol` descriptors to Cranelift imports;
+//! `runtime/clif` owns the implementations and allocation. Descriptors list only explicit
+//! parameters: lowering prepends the current arena pointer to every runtime call except
+//! `MAIN`, which creates the root arena before invoking the generated program entry.
+//! A descriptor's `ret: None` means no ABI return value, not a nullable result or proof that
+//! the function never returns. Trapping operations are identified in their own comments.
+//!
+//! Handles must refer to objects of the described runtime kind and remain live for the call.
+//! Generated text literals live in module data; computed objects live in the run's arena.
+//! Raw pointer/length pairs describe readable bytes, not NUL-terminated C strings. Text byte
+//! lengths and Unicode-scalar indices are distinct. Tagged cells carry a 32-bit tag and
+//! 64-bit payload: integer bits, IEEE float bits, or an encoded handle address as appropriate.
+//! Null represents an absent optional only where the individual declaration says so.
+//!
+//! This module only constructs constants; it performs no calls, validation, allocation or I/O.
+//! `RUNTIME_SYMBOLS` is the catalogue checked by `tests/abi_symbols.rs` against runtime
+//! export names. That source-level test does not check signatures or prevent constructing a
+//! separate descriptor. Keep signatures, tags and the runtime implementations in agreement;
+//! the object linker and JIT symbol resolver cannot establish that agreement for callers.
 
-/// A scalar ABI type; handles and pointers travel as the pointer type.
+/// Scalar wire type for a runtime parameter or result, not a semantic Faber type.
+///
+/// Integer variants specify width, not signedness; individual operations define the meaning
+/// of their bits. Pointer types use the selected host ISA's pointer width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbiTy {
+    /// Eight-bit integer carrier, commonly a boolean or a small status sentinel.
     I8,
+    /// Thirty-two-bit integer carrier for tags, flags, modes and process status.
     I32,
+    /// Sixty-four-bit integer carrier for values, lengths and encoded payload bits.
     I64,
+    /// IEEE binary64 carrier, also used for already-rounded narrower float values.
     F64,
+    /// Host-width data, object or function pointer; pointee requirements are per symbol.
     Ptr,
 }
 
-/// One runtime symbol: C name, parameters, optional return.
+/// Runtime import name and explicit scalar signature in the host C calling convention.
+///
+/// The lowering adds the hidden arena parameter except for `MAIN`. Public fields permit
+/// custom descriptors, but do not check runtime availability, pointer validity or signature
+/// compatibility. Use the catalogue constants for the matching `runtime/clif` implementation.
 #[derive(Debug, Clone, Copy)]
 pub struct RuntimeSymbol {
+    /// Exact linker/JIT lookup name, including the runtime ABI version prefix.
     pub name: &'static str,
+    /// Explicit parameters in call order, excluding the hidden arena pointer.
+    /// An empty slice means there are no explicit arguments.
     pub params: &'static [AbiTy],
+    /// Single scalar result, or `None` for a void ABI return.
+    /// Nullable pointer results are expressed as `Some(AbiTy::Ptr)` instead.
     pub ret: Option<AbiTy>,
 }
 
@@ -34,6 +65,7 @@ pub const PRINT_I64: RuntimeSymbol = RuntimeSymbol {
     ret: None,
 };
 /// Print one float line: (stream, value, f32 flag).
+/// A zero flag uses binary64 display; a nonzero flag rounds/displays as binary32.
 pub const PRINT_F64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_print_f64",
     params: &[I32, F64, I32],
@@ -63,21 +95,27 @@ pub const TEXT_FROM_BITS: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I32],
     ret: Some(Ptr),
 };
-/// A list handle points at a runtime list of tagged elements; every element
-/// carries one of these tags so the runtime can display and compare it.
+/// Tagged-cell discriminator for a signed integer payload carried directly in 64 bits.
 pub const TAG_INT: i64 = 0;
+/// Tagged-cell discriminator for IEEE binary64 payload bits, not a numeric integer cast.
 pub const TAG_FLOAT: i64 = 1;
 /// A float cell of declared `f32` width: the payload is still the `f64`
 /// carrier of the `f32`-rounded value, and the tag makes the runtime render
 /// and order it at single precision.
 pub const TAG_FLOAT32: i64 = 18;
+/// Tagged-cell discriminator for a boolean payload; zero is false, nonzero is true.
 pub const TAG_BOOL: i64 = 2;
+/// Tagged-cell discriminator for a text handle encoded in the payload bits.
 pub const TAG_TEXT: i64 = 3;
 /// Raw-bits tags are `TAG_BITS + log2(width / 8)`: 4, 5, 6, 7.
 pub const TAG_BITS: i64 = 4;
+/// Tagged-cell discriminator for a runtime list handle, also used for tuples.
 pub const TAG_LIST: i64 = 8;
+/// Tagged-cell discriminator for a runtime record or variant handle.
 pub const TAG_STRUCT: i64 = 9;
+/// Tagged-cell discriminator for a boxed optional handle; zero payload denotes none.
 pub const TAG_OPT: i64 = 10;
+/// Tagged-cell discriminator for a runtime map or set handle.
 pub const TAG_MAP: i64 = 11;
 /// A `littera` element: the payload is a text handle of one letter; it
 /// displays quoted with single quotes inside a collection.
@@ -108,19 +146,20 @@ pub const MAP_GET: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I32, I64],
     ret: Some(I64),
 };
-/// Value as an optional: present value or none.
+/// Value as a boxed optional: (map, key tag, key bits) -> present value, or null for a missing key.
 pub const MAP_GET_OPT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_map_get_opt",
     params: &[Ptr, I32, I64],
     ret: Some(Ptr),
 };
-/// Element at an index as an optional: present element or none.
+/// Element as a boxed optional: (list, zero-based index) -> present element, or null out of range.
+/// Negative indices are out of range rather than counting from the end.
 pub const LIST_GET_OPT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_get_opt",
     params: &[Ptr, I64],
     ret: Some(Ptr),
 };
-/// Character at an index as an optional: present text or none.
+/// Character as a boxed optional: (text, zero-based Unicode-scalar index) -> present text or null.
 pub const TEXT_INDEX_OPT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_index_opt",
     params: &[Ptr, I64],
@@ -434,6 +473,7 @@ pub const TEXT_FROM_I64: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 /// Render a float as text: (value, f32 flag) -> text handle.
+/// A zero flag uses binary64 display; a nonzero flag rounds/displays as binary32.
 pub const TEXT_FROM_F64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_from_f64",
     params: &[F64, I32],
@@ -535,6 +575,8 @@ pub const WIDE_DIV: RuntimeSymbol = RuntimeSymbol {
     ret: Some(I64),
 };
 /// The high half of the latest [`WIDE_MUL`] or [`WIDE_DIV`] result.
+/// The slot is process-global: consume it before another wide operation overwrites it;
+/// this is not a multi-value C return or a result attached to a particular arena.
 pub const WIDE_HI: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_wide_hi",
     params: &[],
@@ -599,7 +641,9 @@ pub const REGEX_COMPILE: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(Ptr),
 };
-/// The payload of the latest rejected pattern, as a text.
+/// The payload of the latest rejected pattern, copied into a new text handle.
+/// Read after a null [`REGEX_COMPILE`] result, before another rejection replaces the shared
+/// slot. A successful compilation does not clear the previous failure payload.
 pub const REGEX_ERROR: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_regex_error",
     params: &[],
@@ -692,28 +736,34 @@ pub const REGEX_TEXT: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 /// Install the program's output tokens (true, false, none, tuple), each as
-/// (pointer, length).
+/// (pointer, byte length), with no required trailing NUL.
+/// The runtime copies these bytes into process-wide state on the first installation;
+/// later calls do not replace already initialized tokens.
 pub const SET_DISPLAY_TOKENS: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_set_display_tokens",
     params: &[Ptr, I64, Ptr, I64, Ptr, I64, Ptr, I64],
     ret: None,
 };
 
-/// Parse a text as an integer in a radix and range-check it against
+/// Parse a text as an integer in a radix from 2 through 36 and range-check it against
 /// `[low, high]`: (text, radix, low, high) -> value. The outcome is read
-/// from [`PARSE_STATUS`] (0 ok, 1 malformed, 2 out of range).
+/// from [`PARSE_STATUS`] (0 ok, 1 malformed, 2 out of range); failure returns a zero placeholder.
+/// The caller must read that status before another status-setting conversion overwrites it.
 pub const PARSE_INT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_parse_int",
     params: &[Ptr, I32, I64, I64],
     ret: Some(I64),
 };
-/// Parse a text as a float: (text) -> value. Status 0 ok, 3 malformed.
+/// Parse a text as a float: (text) -> value, with [`PARSE_STATUS`] 0 on success or 3 if malformed.
+/// A malformed input returns `0.0` as a placeholder; inspect status to distinguish a real zero.
 pub const PARSE_F64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_parse_f64",
     params: &[Ptr],
     ret: Some(F64),
 };
-/// The outcome of the latest parse (see [`PARSE_INT`], [`PARSE_F64`]).
+/// Status of the latest status-setting parse or numeric conversion; zero means success.
+/// Besides [`PARSE_INT`] and [`PARSE_F64`], decimal and unbounded-integer conversions use this
+/// shared slot. Nonzero codes select [`CONVERT_MESSAGE`]; they are not an ABI exception or trap.
 pub const PARSE_STATUS: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_parse_status",
     params: &[],
@@ -889,8 +939,12 @@ pub const UNION_IS_STRUCT: RuntimeSymbol = RuntimeSymbol {
     ret: Some(I8),
 };
 
-/// The runtime entry the emitted `main` shim calls: (argc, argv, the program's
-/// `faber_clif_incipit`).
+/// Runtime entry called by the emitted C `main`: (argc, argv, incipit) -> process status.
+///
+/// Unlike the other descriptors, this has no hidden arena argument: the runtime owns root
+/// arena setup and release. `argv` addresses the C argument strings, and `incipit` must be
+/// the generated `(arena pointer) -> i32` function, callable for the duration of the run.
+/// Runtime traps and uncaught failures may exit the process rather than return a status.
 pub const MAIN: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_main",
     params: &[I32, Ptr, Ptr],
@@ -1102,11 +1156,17 @@ pub const INS_UNBOX: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
-/// A text handle points at `[len: i64][bytes...]`; literals are static data in
-/// that shape, runtime-built texts are leaked allocations of it.
+/// Byte size of a text handle's native-endian `i64` byte-length header.
+///
+/// UTF-8 bytes immediately follow, without a required trailing NUL. Literals use static
+/// module data in this layout; runtime-built texts use arena storage valid for the run.
 pub const TEXT_HEADER: usize = 8;
 
-/// The program entry the runtime calls (exported by generated code).
+/// Exported full-program entry name shared by object emission and the JIT.
+///
+/// Its host C signature is `(arena pointer) -> i32`: it installs display tokens, invokes
+/// the selected MIR entry if present, and returns process status. It is not a MIR function
+/// name or the signature of the independent constant-object probe.
 pub const PROGRAM_INCIPIT: &str = "faber_clif_incipit";
 
 /// `value ¶ "spec"` over an integer: (low half, high half, spec text) -> text.
@@ -1270,7 +1330,11 @@ pub const SERMO_FAULT_PATH: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
-/// Every symbol the generated code may import (the runtime must export all).
+/// Runtime import catalogue whose names must match the `runtime/clif` exports.
+///
+/// Lowering declares only the symbols it uses, not this whole slice. The ABI name tests
+/// compare this catalogue with runtime source exports in both directions; they do not
+/// compare parameter/result types, call the functions or establish runtime behavior.
 pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     MAIN,
     PRINT_I64,

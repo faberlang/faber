@@ -6,8 +6,13 @@
 //!
 //! Keep these tables with the HIR and `TypeTable` from the same analysis: HIR/definition keys
 //! and index-arena references are local identities, not persistent source IDs. Runtime extent
-//! provenance lives in the referenced index terms. Missing equality/witness rows mean no
-//! retained obligation; a missing bounds-proof row conservatively preserves the check.
+//! provenance lives in the referenced index terms, allowing lowering to query already-evaluated
+//! arguments or results rather than evaluate source expressions again. Equalities constrain
+//! extents; size bindings supply generic values and can exist without any equality row.
+//!
+//! Missing equality/witness rows mean no retained obligation, not a general shape proof.
+//! A missing bounds-proof row conservatively preserves the check. HIR rewrites must preserve
+//! these identities and their evidence or rebuild the affected facts before lowering.
 //!
 //! MIR lowering consumes the tables through the analyzed-application view and emits checks at
 //! the recorded boundaries, rejecting witnesses it cannot lower. Constructing these public
@@ -28,7 +33,7 @@ pub struct ShapeRelation {
     pub left: IndexId,
     /// Right dimension in the shared semantic index arena.
     pub right: IndexId,
-    /// Source site that introduced this boundary relation.
+    /// Source byte span that introduced this boundary relation, used for a failed check.
     pub span: Span,
     /// Boundary where this equation is checked.
     pub boundary: ShapeRelationBoundary,
@@ -44,13 +49,18 @@ pub struct RuntimeSizeBinding {
     /// the descriptor ordinal cannot be represented; that sentinel is not a usable ordinal.
     pub parameter: u32,
     /// Runtime-origin dimension expression in the accompanying type table's index arena.
-    /// Its provenance tells lowering which already-evaluated carrier to query.
+    /// Its provenance tells lowering which already-evaluated carrier to query. Repeated uses
+    /// of a size parameter must agree through relations, not by replacing this first witness.
     pub witness: IndexId,
     /// Declaration/call site that provides the witness.
     pub span: Span,
 }
 
 /// Runtime location for a retained shape equality.
+///
+/// A relation's boundary must match the table collection carrying it. Function rows may mix
+/// entry and return relations; lowering filters them by boundary and, for returns, by the
+/// expression named in their runtime provenance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapeRelationBoundary {
     /// Before entering the callee, after evaluating call arguments.
@@ -70,13 +80,16 @@ pub enum ShapeRelationBoundary {
 /// Field/record axis provenance is encoded in the referenced `IndexExpr::Runtime` terms,
 /// not in a separate key namespace. Function rows distinguish entry and return via each
 /// relation's boundary. Vectors retain producer order; hash-map iteration is not source order.
+/// The typechecker suppresses exact duplicate relations, including span and boundary, and
+/// keeps the first size witness for each generic ordinal. Direct field mutation bypasses this.
 ///
 /// Default construction leaves every collection empty. An absent key or empty vector carries
 /// no retained check/binding, not a proof that arbitrary shapes agree. Public fields permit
 /// assembly but do not check coherence with HIR or the index arena.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShapeObligationTable {
-    /// Relations checked before a call is entered.
+    /// Relations checked before a call is entered, keyed by its call-expression identity.
+    /// A missing row does not imply that `call_size_bindings` is also absent.
     pub calls: FxHashMap<HirId, Vec<ShapeRelation>>,
     /// Per-call runtime witnesses for generic size parameters, keyed by call expression.
     /// The checker retains at most one witness per descriptor ordinal in each vector.

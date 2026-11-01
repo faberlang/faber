@@ -46,6 +46,9 @@ pub fn unescape_faber_text(raw: &str) -> String {
             't' => decoded.push('\t'),
             'r' => decoded.push('\r'),
             'u' => match unicode_escape(&mut chars) {
+                // A rejected prefix leaves the iterator untouched, so the
+                // brace body is copied verbatim by later iterations instead
+                // of being swallowed with the backslash.
                 Some(scalar) => decoded.push(scalar),
                 None => decoded.push_str("\\u"),
             },
@@ -66,6 +69,8 @@ fn unicode_escape(chars: &mut std::str::Chars<'_>) -> Option<char> {
     let (close, _) = rest.char_indices().take(8).find(|&(_, ch)| ch == '}')?;
     let decoded = try_decode_textus_literal(&format!("\\u{}", &rest[..=close])).ok()?;
     *chars = rest[close + 1..].chars();
+    // An accepted `\u{…}` is exactly one scalar, so extracting after the
+    // advance cannot strand the iterator past an empty payload.
     decoded.chars().next()
 }
 

@@ -1,8 +1,22 @@
-//! Structured CFG shape recognition for device kernel lowering.
+//! Restricted control-flow shape recognition for device lowering.
 //!
-//! GPU text probes (`metal_text`, `wgsl_text`) and the device-safe gate depend
-//! on these predicates to recognize scalar loops, indexed writes, joins, and
-//! returns without duplicating terminator-walk logic per target.
+//! Reads a borrowed MIR function and returns block/local IDs describing a supported branch, switch,
+//! join, or loop. These are shape descriptors, not validation tokens: callers must establish MIR
+//! well-formedness and separately check types, expressions, effects, and the target ABI. No type or
+//! role side tables are read here. The shared lowerability gate in `device::safe` uses the boolean
+//! wrappers; consumers that reconstruct structured control flow use the descriptors.
+//!
+//! The first block in vector order is treated as entry; callers must place `bb0` first. IDs in a
+//! result belong to that same function, not to vector positions. Indexed forms require at least
+//! three parameters and interpret the last two locals as output and index; their types and access
+//! modes are not checked here. Assignments are generally checked by destination, not by the
+//! computation on the right-hand side.
+//!
+//! An unsupported shape, missing target, or cycle in a forwarded path returns `None` (or `false`),
+//! without diagnostics or mutation. Matchers account for all blocks, allowing empty `Unreachable`
+//! remnants only in the forms documented below. Fixed nested-loop forms additionally require the
+//! exact block-vector order. These recognizers neither rewrite MIR nor perform I/O; general CFG
+//! structuring lives in `crate::structurize`, and structural validation in `crate::validate`.
 
 use super::{
     MirBlock, MirConstant, MirFunction, MirLocalId, MirOperand, MirPlace, MirPlaceBase,
@@ -10,98 +24,171 @@ use super::{
 };
 use std::collections::BTreeSet;
 
+/// A loop with one mutable state local, shared by scalar and indexed-write forms.
+///
+/// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StructuredScalarLoop {
+    /// Function-local mutable state initialized in entry and updated by the body.
     pub local: MirLocalId,
+    /// Condition block whose true edge enters the body and false edge exits.
     pub condition_block: super::MirBlockId,
+    /// Body block that performs the state update and jumps back to the condition.
     pub body_block: super::MirBlockId,
+    /// Exit returning the state local, or returning no value for an indexed writer.
     pub exit_block: super::MirBlockId,
 }
 
+/// An entry branch whose forwarded arms each return a value.
+///
+/// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StructuredReturnBranch {
+    /// Resolved value-returning block on the true edge, after empty forwarding blocks.
     pub then_block: super::MirBlockId,
+    /// Resolved value-returning block on the false edge; may equal `then_block`.
     pub else_block: super::MirBlockId,
 }
 
+/// An entry branch whose arms write the output element before a shared return.
+///
+/// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StructuredIndexedWriteBranch {
+    /// Resolved output-writing block on the true edge, before the common join.
     pub then_block: super::MirBlockId,
+    /// Resolved output-writing block on the false edge; may equal `then_block`.
     pub else_block: super::MirBlockId,
 }
 
+/// A branch that selects a local value, then writes it to the indexed output at the join.
+///
+/// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StructuredIndexedValueJoinBranch {
+    /// True-arm block assigning the join local exactly once.
     pub then_block: super::MirBlockId,
+    /// False-arm block assigning the same join local exactly once.
     pub else_block: super::MirBlockId,
+    /// Common block containing only the output write and a valueless return.
     pub join_block: super::MirBlockId,
+    /// Unprojected local whose selected value is copied into the output element.
     pub join_local: MirLocalId,
 }
 
+/// A single-parameter branch whose arms assign a local returned by a common join.
+///
+/// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StructuredValueJoinBranch {
+    /// True-arm block assigning the join local exactly once.
     pub then_block: super::MirBlockId,
+    /// False-arm block assigning the same join local exactly once.
     pub else_block: super::MirBlockId,
+    /// Common block returning the join local; its statements are not checked by this matcher.
     pub join_block: super::MirBlockId,
+    /// Unprojected local selected by the arms and read by the return terminator.
     pub join_local: MirLocalId,
 }
 
+/// A nonempty scalar switch with value-returning arms resolved through empty gotos.
+///
+/// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructuredScalarSwitch {
+    /// Cases in original MIR order, with cloned constants and resolved return-block targets.
     pub cases: Vec<MirSwitchCase>,
+    /// Resolved value-returning default block; may also be a case target.
     pub default: super::MirBlockId,
 }
 
+/// A nonempty switch whose resolved arms write the output element and share a return.
+///
+/// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructuredIndexedWriteSwitch {
+    /// Cases in original MIR order, with cloned constants and resolved output-writing targets.
     pub cases: Vec<MirSwitchCase>,
+    /// Resolved output-writing default block; may also be a case target.
     pub default: super::MirBlockId,
 }
 
+/// A loop whose body branches to an empty break/continue block or a state-updating tail.
+///
+/// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StructuredLoopControl {
+    /// Function-local mutable state initialized in entry and updated in the continuation.
     pub local: MirLocalId,
+    /// Loop test: true enters the body, false enters the exit.
     pub condition_block: super::MirBlockId,
+    /// Temp-assignment-only block branching to control on true and continuation on false.
     pub body_block: super::MirBlockId,
+    /// Empty return block: state-valued for scalar forms, valueless for indexed writers.
     pub exit_block: super::MirBlockId,
+    /// Empty block jumping to exit for break, or directly to condition for continue.
     pub control_block: super::MirBlockId,
+    /// State-updating tail, also writing output for indexed forms, then retesting.
     pub continuation_block: super::MirBlockId,
 }
 
+/// An indexed-write loop with a second body branch selecting break or continue.
+///
+/// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StructuredNestedLoopControl {
+    /// Function-local mutable state, initialized once in entry.
     pub local: MirLocalId,
+    /// Loop test branching to body on true and exit on false.
     pub condition_block: super::MirBlockId,
+    /// Outer body branch: true enters the nested branch, false enters the continuation.
     pub body_block: super::MirBlockId,
+    /// Empty block returning no value.
     pub exit_block: super::MirBlockId,
+    /// Inner branch: true selects control, false selects the nested state update.
     pub nested_branch_block: super::MirBlockId,
+    /// Empty break-to-exit or continue-to-condition block.
     pub control_block: super::MirBlockId,
+    /// State-update block that joins the common continuation.
     pub nested_update_block: super::MirBlockId,
+    /// Tail writing output before updating state, then jumping to the loop condition.
     pub continuation_block: super::MirBlockId,
 }
 
+/// A loop with an optional inner state update before an unconditional updating tail.
+///
+/// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StructuredNestedScalarLoop {
+    /// Function-local mutable state initialized in entry.
     pub local: MirLocalId,
+    /// Loop test branching to body on true and exit on false.
     pub condition_block: super::MirBlockId,
+    /// Temp-assignment-only branch selecting the optional update on true.
     pub body_block: super::MirBlockId,
+    /// Empty return of state for scalar forms, or valueless return for indexed forms.
     pub exit_block: super::MirBlockId,
+    /// Optional state-update block that jumps to the continuation.
     pub then_block: super::MirBlockId,
+    /// Unconditional update and back edge; indexed forms write output before updating.
     pub continuation_block: super::MirBlockId,
 }
 
+/// Which edge an empty control block must take; this is not inferred from source spelling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LoopControlKind {
     Break,
     Continue,
 }
 
+/// Parameter-local identities under the positional indexed-kernel convention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct IndexedKernelTerminals {
     output: MirLocalId,
     index: MirLocalId,
 }
 
+/// Read output and index from the last two parameters; reject fewer than three, without ABI checks.
 fn indexed_kernel_terminals(function: &MirFunction) -> Option<IndexedKernelTerminals> {
     let params = function.params.as_slice();
     if params.len() < 3 {
@@ -116,11 +203,19 @@ fn indexed_kernel_terminals(function: &MirFunction) -> Option<IndexedKernelTermi
     })
 }
 
+/// Whether [`structured_return_branch`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_return_branch(function: &MirFunction) -> bool {
     structured_return_branch(function).is_some()
 }
 
+/// Recognize an entry branch to value-returning arms, following empty goto chains.
+///
+/// Return blocks may contain only assignments to unprojected temps. Every block must belong to
+/// entry or an arm path; even detached empty unreachable blocks cause `None`. Entry statements and
+/// returned operand types are left to the caller. Arms may converge on the same return block.
 #[must_use]
 pub fn structured_return_branch(function: &MirFunction) -> Option<StructuredReturnBranch> {
     let entry = function.blocks.first()?;
@@ -149,6 +244,10 @@ pub fn structured_return_branch(function: &MirFunction) -> Option<StructuredRetu
     })
 }
 
+/// Resolve a nonempty chain of empty goto blocks ending in an empty value-return block.
+///
+/// Every block must be on the acyclic chain, including entry and the terminal block. Returns its
+/// function-local block ID, or `None` for a missing edge, extra block, cycle, or other terminal.
 #[must_use]
 pub fn structured_scalar_return_goto(function: &MirFunction) -> Option<super::MirBlockId> {
     let target = straight_through_goto_target(function)?;
@@ -160,11 +259,19 @@ pub fn structured_scalar_return_goto(function: &MirFunction) -> Option<super::Mi
     Some(target.id)
 }
 
+/// Whether [`structured_scalar_return_goto`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_scalar_return_goto(function: &MirFunction) -> bool {
     structured_scalar_return_goto(function).is_some()
 }
 
+/// Resolve an empty goto chain ending in one indexed output write and a valueless return.
+///
+/// Requires the indexed parameter convention described at module level. The final block may compute
+/// temps before its one output write, but nothing may follow that write. Every block must lie on
+/// the acyclic chain; any mismatch returns `None`.
 #[must_use]
 pub fn structured_indexed_write_goto(function: &MirFunction) -> Option<super::MirBlockId> {
     let terminals = indexed_kernel_terminals(function)?;
@@ -178,11 +285,15 @@ pub fn structured_indexed_write_goto(function: &MirFunction) -> Option<super::Mi
     Some(target.id)
 }
 
+/// Whether [`structured_indexed_write_goto`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_indexed_write_goto(function: &MirFunction) -> bool {
     structured_indexed_write_goto(function).is_some()
 }
 
+/// Follow an all-block empty-goto chain; reject cycles so recognition always terminates.
 fn straight_through_goto_target(function: &MirFunction) -> Option<&MirBlock> {
     let mut block = function.blocks.first()?;
     if !matches!(block.terminator.kind, MirTerminatorKind::Goto(_)) {
@@ -209,6 +320,7 @@ fn straight_through_goto_target(function: &MirFunction) -> Option<&MirBlock> {
     }
 }
 
+/// Resolve a return arm, recording forwarding blocks for the caller's all-block coverage check.
 fn scalar_return_target<'a>(
     function: &'a MirFunction,
     block_id: super::MirBlockId,
@@ -242,6 +354,7 @@ fn scalar_return_target<'a>(
     }
 }
 
+/// Stop at the first nonempty goto block; the caller checks its assignment and join discipline.
 fn value_join_assignment_target<'a>(
     function: &'a MirFunction,
     block_id: super::MirBlockId,
@@ -267,11 +380,20 @@ fn value_join_assignment_target<'a>(
     }
 }
 
+/// Whether [`structured_indexed_write_branch`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_indexed_write_branch(function: &MirFunction) -> bool {
     structured_indexed_write_branch(function).is_some()
 }
 
+/// Recognize an entry branch whose arms each write one output element and goto a common join.
+///
+/// Empty forwarding blocks are skipped. Each write arm permits temp assignments only before the
+/// write. The join must return no value, but its statements are not inspected here. Empty
+/// unreachable remnants are allowed; other unaccounted blocks or mismatches return `None`. Uses the
+/// indexed parameter convention described at module level.
 #[must_use]
 pub fn structured_indexed_write_branch(
     function: &MirFunction,
@@ -324,11 +446,21 @@ pub fn structured_indexed_write_branch(
     })
 }
 
+/// Whether [`structured_indexed_write_switch`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_indexed_write_switch(function: &MirFunction) -> bool {
     structured_indexed_write_switch(function).is_some()
 }
 
+/// Recognize a switch whose arms each write one output element before a shared return.
+///
+/// Requires nonempty boolean, signed-integer, or unsigned-integer cases and the indexed parameter
+/// convention described at module level. Empty forwarding blocks are skipped; resolved case order
+/// is preserved. Arm temps must precede the one output write. The common join must return no value;
+/// its statements are not inspected. Empty unreachable remnants are allowed. Any other shape
+/// returns `None`.
 #[must_use]
 pub fn structured_indexed_write_switch(
     function: &MirFunction,
@@ -394,11 +526,20 @@ pub fn structured_indexed_write_switch(
     })
 }
 
+/// Whether [`structured_indexed_value_join_branch`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_indexed_value_join_branch(function: &MirFunction) -> bool {
     structured_indexed_value_join_branch(function).is_some()
 }
 
+/// Recognize branch arms that select a local, then copy it to the indexed output in a join.
+///
+/// Each resolved arm assigns the selected local once, with optional temp assignments before it, and
+/// jumps to the common join. The join must contain exactly the output write from that local and
+/// return no value. Requires the indexed parameter convention described at module level. Empty
+/// forwarding chains are allowed; any extra block or mismatch returns `None`.
 #[must_use]
 pub fn structured_indexed_value_join_branch(
     function: &MirFunction,
@@ -441,11 +582,19 @@ pub fn structured_indexed_value_join_branch(
     })
 }
 
+/// Whether [`structured_value_join_branch`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_value_join_branch(function: &MirFunction) -> bool {
     structured_value_join_branch(function).is_some()
 }
 
+/// Recognize a single-parameter branch whose arms assign a common returned local.
+///
+/// Arms may have empty forwarding chains and temp assignments before their single local write. The
+/// join must return that unprojected local; its statements are not inspected. Entry statements are
+/// also unrestricted here. Every block must belong to the shape; otherwise returns `None`.
 #[must_use]
 pub fn structured_value_join_branch(function: &MirFunction) -> Option<StructuredValueJoinBranch> {
     let entry = function.blocks.first()?;
@@ -492,11 +641,20 @@ pub fn structured_value_join_branch(function: &MirFunction) -> Option<Structured
     })
 }
 
+/// Whether [`structured_scalar_switch`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_scalar_switch(function: &MirFunction) -> bool {
     structured_scalar_switch(function).is_some()
 }
 
+/// Recognize a single-parameter switch with nonempty scalar cases and value-returning arms.
+///
+/// Cases must be boolean, signed-integer, or unsigned-integer constants. Resolves empty goto
+/// chains, permits temp assignments in return blocks, and preserves case order. Empty unreachable
+/// remnants are allowed. Entry statements and return types are not checked; any other shape
+/// mismatch returns `None`.
 #[must_use]
 pub fn structured_scalar_switch(function: &MirFunction) -> Option<StructuredScalarSwitch> {
     let entry = function.blocks.first()?;
@@ -540,66 +698,112 @@ pub fn structured_scalar_switch(function: &MirFunction) -> Option<StructuredScal
     })
 }
 
+/// Whether [`structured_scalar_loop`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_scalar_loop(function: &MirFunction) -> bool {
     structured_scalar_loop(function).is_some()
 }
 
+/// Whether [`structured_scalar_loop_break`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_scalar_loop_break(function: &MirFunction) -> bool {
     structured_scalar_loop_break(function).is_some()
 }
 
+/// Whether [`structured_scalar_loop_continue`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_scalar_loop_continue(function: &MirFunction) -> bool {
     structured_scalar_loop_continue(function).is_some()
 }
 
+/// Whether [`structured_nested_scalar_loop_branch`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_nested_scalar_loop_branch(function: &MirFunction) -> bool {
     structured_nested_scalar_loop_branch(function).is_some()
 }
 
+/// Whether [`structured_nested_indexed_write_loop_branch`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_nested_indexed_write_loop_branch(function: &MirFunction) -> bool {
     structured_nested_indexed_write_loop_branch(function).is_some()
 }
 
+/// Whether [`structured_nested_indexed_write_loop_break`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_nested_indexed_write_loop_break(function: &MirFunction) -> bool {
     structured_nested_indexed_write_loop_break(function).is_some()
 }
 
+/// Whether [`structured_nested_indexed_write_loop_continue`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_nested_indexed_write_loop_continue(function: &MirFunction) -> bool {
     structured_nested_indexed_write_loop_continue(function).is_some()
 }
 
+/// Whether [`structured_indexed_write_loop`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_indexed_write_loop(function: &MirFunction) -> bool {
     structured_indexed_write_loop(function).is_some()
 }
 
+/// Whether [`structured_indexed_write_loop_break`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_indexed_write_loop_break(function: &MirFunction) -> bool {
     structured_indexed_write_loop_break(function).is_some()
 }
 
+/// Whether [`structured_indexed_write_loop_continue`] recognizes this function.
+///
+/// Returns `false` for every shape rejected by that recognizer; emits no diagnostic.
 #[must_use]
 pub fn is_structured_indexed_write_loop_continue(function: &MirFunction) -> bool {
     structured_indexed_write_loop_continue(function).is_some()
 }
 
+/// Recognize a single-parameter scalar loop whose body can break directly to its return.
+///
+/// Uses the entry initialization, mutable-state update, and empty exit rules of
+/// [`structured_scalar_loop`]. The body contains only temp assignments and branches on true to an
+/// empty break block, otherwise to an updating continuation. Returns `None` on mismatch.
 #[must_use]
 pub fn structured_scalar_loop_break(function: &MirFunction) -> Option<StructuredLoopControl> {
     structured_scalar_loop_control(function, LoopControlKind::Break)
 }
 
+/// Recognize a single-parameter scalar loop whose body can skip its updating continuation.
+///
+/// As in [`structured_scalar_loop_break`], except the empty true-arm control block jumps to the
+/// condition, not the exit. This continue path does not itself update state. Returns `None` on
+/// mismatch; the matcher does not prove termination.
 #[must_use]
 pub fn structured_scalar_loop_continue(function: &MirFunction) -> Option<StructuredLoopControl> {
     structured_scalar_loop_control(function, LoopControlKind::Continue)
 }
 
+/// Recognize an indexed-write loop with a true-arm break and a common writing/updating tail.
+///
+/// Uses the indexed convention and entry/exit rules of [`structured_indexed_write_loop`]. The body
+/// permits only temp assignments before branching to an empty break-to-exit block or the
+/// continuation. The continuation writes output once and updates state once, in either order, then
+/// retests. Returns `None` on mismatch; empty unreachable remnants are allowed.
 #[must_use]
 pub fn structured_indexed_write_loop_break(
     function: &MirFunction,
@@ -607,6 +811,10 @@ pub fn structured_indexed_write_loop_break(
     structured_indexed_write_loop_control(function, LoopControlKind::Break)
 }
 
+/// Recognize an indexed-write loop with a true-arm continue that skips writing and updating.
+///
+/// Like [`structured_indexed_write_loop_break`], but the empty control block jumps directly to the
+/// condition. Returns `None` on mismatch; termination is not established.
 #[must_use]
 pub fn structured_indexed_write_loop_continue(
     function: &MirFunction,
@@ -614,6 +822,13 @@ pub fn structured_indexed_write_loop_continue(
     structured_indexed_write_loop_control(function, LoopControlKind::Continue)
 }
 
+/// Recognize the fixed eight-block indexed loop with a nested break branch.
+///
+/// Requires vector order: entry, condition, body, exit, nested branch, continuation, control,
+/// nested update. The outer true edge selects the nested branch; its true edge breaks to exit, its
+/// false edge updates state before joining the continuation. The continuation writes output before
+/// updating state and retesting. Uses the indexed parameter convention and a mutable
+/// entry-initialized local. Exit is an empty valueless return; any mismatch returns `None`.
 #[must_use]
 pub fn structured_nested_indexed_write_loop_break(
     function: &MirFunction,
@@ -621,6 +836,11 @@ pub fn structured_nested_indexed_write_loop_break(
     structured_nested_indexed_write_loop_control(function, LoopControlKind::Break)
 }
 
+/// Recognize the fixed eight-block indexed loop with a nested continue branch.
+///
+/// Uses the ordering and update rules of [`structured_nested_indexed_write_loop_break`], except the
+/// empty control block jumps to the condition. That path skips both the nested update and the
+/// output-writing continuation. Returns `None` on mismatch, without proving termination.
 #[must_use]
 pub fn structured_nested_indexed_write_loop_continue(
     function: &MirFunction,
@@ -628,6 +848,13 @@ pub fn structured_nested_indexed_write_loop_continue(
     structured_nested_indexed_write_loop_control(function, LoopControlKind::Continue)
 }
 
+/// Recognize a scalar loop with an optional state update before its unconditional update.
+///
+/// Requires one parameter and exactly six blocks in vector order: entry, condition, body, exit,
+/// then, continuation. Entry initializes one mutable non-parameter local; condition and body allow
+/// only temp assignments. The body true arm updates state and joins continuation; false skips that
+/// update. Continuation updates state and retests; exit is empty and returns the local. No
+/// forwarding or detached blocks are allowed. Any mismatch returns `None`.
 pub fn structured_nested_scalar_loop_branch(
     function: &MirFunction,
 ) -> Option<StructuredNestedScalarLoop> {
@@ -696,6 +923,11 @@ pub fn structured_nested_scalar_loop_branch(
     })
 }
 
+/// Recognize the fixed six-block indexed loop with an optional extra state update.
+///
+/// Uses the block ordering and edges of [`structured_nested_scalar_loop_branch`], with the indexed
+/// parameter convention described at module level. The continuation writes output before updating
+/// state; the empty exit returns no value. Any mismatch returns `None`.
 pub fn structured_nested_indexed_write_loop_branch(
     function: &MirFunction,
 ) -> Option<StructuredNestedScalarLoop> {
@@ -762,6 +994,7 @@ pub fn structured_nested_indexed_write_loop_branch(
     })
 }
 
+/// Share the fixed nested-loop topology; only the empty control block's target differs.
 fn structured_nested_indexed_write_loop_control(
     function: &MirFunction,
     control_kind: LoopControlKind,
@@ -852,6 +1085,7 @@ fn structured_nested_indexed_write_loop_control(
     })
 }
 
+/// Recognize scalar break/continue with one shared topology and exhaustive block accounting.
 fn structured_scalar_loop_control(
     function: &MirFunction,
     control_kind: LoopControlKind,
@@ -941,6 +1175,7 @@ fn structured_scalar_loop_control(
     })
 }
 
+/// Apply break/continue topology to an indexed writer; the non-control tail writes and updates.
 fn structured_indexed_write_loop_control(
     function: &MirFunction,
     control_kind: LoopControlKind,
@@ -1028,6 +1263,14 @@ fn structured_indexed_write_loop_control(
     })
 }
 
+/// Recognize a loop that writes output once and updates one mutable state local per iteration.
+///
+/// Uses the indexed parameter convention described at module level. Entry assigns one non-index
+/// local, which must appear as mutable in the local table, plus optional temp assignments. Empty
+/// entry forwarding blocks are skipped. Condition permits only temp assignments, then branches to
+/// body on true or exit on false. Body writes output and updates state in either order, with temps
+/// interspersed, and jumps to condition. Exit is an empty valueless return. Extra blocks must be
+/// empty and unreachable; other mismatches return `None`. No progress is proved.
 pub fn structured_indexed_write_loop(function: &MirFunction) -> Option<StructuredScalarLoop> {
     let entry = function.blocks.first()?;
     let terminals = indexed_kernel_terminals(function)?;
@@ -1086,6 +1329,14 @@ pub fn structured_indexed_write_loop(function: &MirFunction) -> Option<Structure
     })
 }
 
+/// Recognize a single-parameter loop updating one mutable local and returning it on exit.
+///
+/// Entry assigns one non-parameter local, which must appear as mutable in the local table, plus
+/// optional temp assignments. Empty entry forwarding blocks are skipped. Condition permits only
+/// temp assignments and branches to body on true or exit on false. Body updates the local once,
+/// with optional temps, then jumps back. Exit is empty and returns the unprojected local. Extra
+/// blocks must be empty and unreachable; any mismatch returns `None`. Update arithmetic and
+/// termination are not checked.
 pub fn structured_scalar_loop(function: &MirFunction) -> Option<StructuredScalarLoop> {
     let entry = function.blocks.first()?;
     let [param] = function.params.as_slice() else {
@@ -1146,6 +1397,7 @@ pub fn structured_scalar_loop(function: &MirFunction) -> Option<StructuredScalar
     })
 }
 
+/// Skip empty entry-forwarding blocks, recording them for coverage and refusing forwarding cycles.
 fn loop_entry_condition_target<'a>(
     function: &'a MirFunction,
     entry: &MirBlock,
@@ -1169,10 +1421,12 @@ fn loop_entry_condition_target<'a>(
     }
 }
 
+/// Identify detached lowering remnants that selected recognizers may safely ignore.
 fn is_empty_unreachable_block(block: &MirBlock) -> bool {
     block.statements.is_empty() && matches!(block.terminator.kind, MirTerminatorKind::Unreachable)
 }
 
+/// Follow empty arm forwarding, then require one output-writing goto block; reject cycles.
 fn indexed_output_write_target<'a>(
     function: &'a MirFunction,
     block_id: super::MirBlockId,
@@ -1199,6 +1453,8 @@ fn indexed_output_write_target<'a>(
     }
 }
 
+/// Require exactly one output write, preceded only by temp assignments and followed by no
+/// statements.
 fn block_writes_output(block: &MirBlock, output: MirLocalId, index: MirLocalId) -> bool {
     let mut wrote_output = false;
     for statement in &block.statements {
@@ -1215,6 +1471,7 @@ fn block_writes_output(block: &MirBlock, output: MirLocalId, index: MirLocalId) 
     wrote_output
 }
 
+/// Find a common immediate goto successor for all targets; an empty target set has no join.
 fn shared_output_join<'a>(
     function: &'a MirFunction,
     targets: &[super::MirBlockId],
@@ -1235,6 +1492,7 @@ fn shared_output_join<'a>(
     function.block_by_id(join)
 }
 
+/// Allow temp setup before exactly one join-local assignment, with no statements after it.
 fn branch_arm_assigns_local(block: &MirBlock, local: MirLocalId, join: super::MirBlockId) -> bool {
     if !matches!(&block.terminator.kind, MirTerminatorKind::Goto(target) if *target == join) {
         return false;
@@ -1260,6 +1518,7 @@ fn branch_arm_assigns_local(block: &MirBlock, local: MirLocalId, join: super::Mi
     assigned_join_local
 }
 
+/// Extract the local copied by a one-statement indexed-write join ending in a valueless return.
 fn join_writes_output_from_local(
     block: &MirBlock,
     output: MirLocalId,
@@ -1283,6 +1542,9 @@ fn join_writes_output_from_local(
     local_place_id(value_place)
 }
 
+/// Find exactly one unprojected local initialization distinct from the supplied parameter.
+///
+/// Temp assignments may surround it; source operands and mutability are checked elsewhere.
 fn entry_loop_local(entry: &MirBlock, param: MirLocalId) -> Option<MirLocalId> {
     let mut assigned_local = None;
     for statement in &entry.statements {
@@ -1306,6 +1568,7 @@ fn entry_loop_local(entry: &MirBlock, param: MirLocalId) -> Option<MirLocalId> {
     assigned_local
 }
 
+/// Require one whole-local state write, permitting temp assignments on either side of it.
 fn body_updates_loop_local(body: &MirBlock, loop_local: MirLocalId) -> bool {
     let mut updates_loop_local = false;
     for statement in &body.statements {
@@ -1322,6 +1585,7 @@ fn body_updates_loop_local(body: &MirBlock, loop_local: MirLocalId) -> bool {
     updates_loop_local
 }
 
+/// Keep condition setup effect shape restricted to temp destinations before the exact two edges.
 fn body_branches_to_loop_control(
     body: &MirBlock,
     control_block: super::MirBlockId,
@@ -1335,6 +1599,7 @@ fn body_branches_to_loop_control(
         )
 }
 
+/// Require one output write and one state update, in either order, with arbitrary temp setup.
 fn body_writes_output_and_updates_loop_local(
     body: &MirBlock,
     output: MirLocalId,
@@ -1362,6 +1627,7 @@ fn body_writes_output_and_updates_loop_local(
     wrote_output && updated_loop_local
 }
 
+/// Require the output write before the state update to preserve the expected store/update order.
 fn body_writes_output_then_updates_loop_local(
     body: &MirBlock,
     output: MirLocalId,
@@ -1389,18 +1655,22 @@ fn body_writes_output_then_updates_loop_local(
     wrote_output && updated_loop_local
 }
 
+/// Accept only writes to whole temps; projections would introduce additional storage effects.
 fn is_temp_assignment(statement: &super::MirStatement) -> bool {
     matches!(&statement.kind, MirStatementKind::Assign { place, .. } if is_temp_place(place))
 }
 
+/// A whole temporary slot, not a projected field or element.
 fn is_temp_place(place: &MirPlace) -> bool {
     matches!(place.base, MirPlaceBase::Temp(_)) && place.projections.is_empty()
 }
 
+/// A particular whole local slot, not any projected part of it.
 fn is_local_place(place: &MirPlace, local: MirLocalId) -> bool {
     place.base == MirPlaceBase::Local(local) && place.projections.is_empty()
 }
 
+/// Match exactly output[index] using a whole index local; checked and proven indices both qualify.
 fn is_output_index_place(place: &MirPlace, output: MirLocalId, index: MirLocalId) -> bool {
     place.base == MirPlaceBase::Local(output)
         && matches!(
@@ -1410,6 +1680,7 @@ fn is_output_index_place(place: &MirPlace, output: MirLocalId, index: MirLocalId
         )
 }
 
+/// Extract a whole local identity; temps and projected places are not join locals.
 fn local_place_id(place: &MirPlace) -> Option<MirLocalId> {
     match place.base {
         MirPlaceBase::Local(local) if place.projections.is_empty() => Some(local),
@@ -1417,8 +1688,10 @@ fn local_place_id(place: &MirPlace) -> Option<MirLocalId> {
     }
 }
 
-// Deliberate: `MirConstant::Magnus` (an `inf` beyond the 64-bit carriers) is
-// not a structured-kernel switch case: `inf` is host-only (ruling 39).
+/// Restrict switch labels to boolean and 64-bit integer carriers.
+///
+/// `MirConstant::Magnus` represents integers beyond those carriers and is not supported by these
+/// device switch forms; accepting it here would overstate what the device path can emit.
 fn is_switch_case_constant(constant: &MirConstant) -> bool {
     matches!(
         constant,

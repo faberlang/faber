@@ -1,10 +1,17 @@
-//! Compile-time tensor/vector shape pretty-printing for Faber re-emission.
+//! Shape, vector-width, and bounded-capacity spelling for Faber source types.
 //!
-//! Converts `IndexExpr` values to their Faber surface spelling
-//! (literal, parameter, or tuple shape). Used by the Faber codegen
-//! backend to re-emit type figura annotations in canonical form.
-//! Does not perform index evaluation or type inference. The type facts
-//! and interner ride the [`super::FaberCodegen`] context.
+//! Type writers in `types.rs` pass `IndexId`s from the generator's type table;
+//! parameter symbols use its matching interner. Runtime scalar leaves additionally
+//! need the definition-name map installed by module generation or the enclosing
+//! function's parameter-ordinal map installed by declaration emission. All reachable
+//! index IDs must be valid and acyclic. These writers do not evaluate arithmetic,
+//! solve holes, or check natural-number bounds and exact division.
+//!
+//! Output uses the supplied keyword surface for size lifts, preserves tuple order
+//! (including rank-zero `[]`), and spells inference/unspecified leaves as `_`.
+//! Runtime origins without a recoverable scalar name record a `CodegenError` and
+//! yield internal `<error>` text; `FaberCodegen::generate` refuses the whole result.
+//! Only that deferred error state is mutated; no files or processes are involved.
 use radix_codegen_shared::CodegenError;
 use radix_diagnostics::DiagnosticArg;
 use radix_lexer::TokenKind;
@@ -13,14 +20,18 @@ use radix_types::{IndexExpr, IndexId, RuntimeExtentId};
 use crate::KeywordSurface;
 
 impl super::FaberCodegen<'_> {
-    /// Pretty-print an interned index expression as Faber `Figura` syntax.
+    /// Spell a semantic extent or ordered shape in a source `Figura` position.
     ///
-    /// An extent that depends on a runtime value is spelled as a size lift
-    /// (`size n`, `size (n - 1)`; la `magnitudo`), because a bare value name
-    /// in an extent position is refused (SEM008
-    /// `annotation_extent_bare_value_name`). Literal and size-parameter
-    /// extents keep their bare spelling. A tuple lifts each dimension on its
-    /// own.
+    /// `index_id` and its children belong to this generator's type table. An
+    /// extent that reads a runtime scalar uses a localized size lift (`size n`,
+    /// `size (n - 1)`; Latin `magnitudo`): a bare value name is not a source
+    /// extent. Literal and size-parameter extents stay bare; tuple dimensions
+    /// each choose their own lift. An empty tuple is `[]`, not an inference hole.
+    ///
+    /// Inference and unspecified terms both print `_`. An unspellable runtime
+    /// leaf records a deferred emission error rather than guessing a dimension;
+    /// returned text must not be published before generation checks that state.
+    /// Invalid index IDs panic through the type-table lookup.
     pub(super) fn format_figura(&self, index_id: IndexId, surface: &impl KeywordSurface) -> String {
         match self.types.get_index(index_id) {
             IndexExpr::Tuple(dims) if dims.is_empty() => "[]".to_owned(),
@@ -49,10 +60,12 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// A vector lane count in the long form `vector<T, size N>`. The `_` hole
-    /// stays bare, a run-time count already carries its own `size` lift, and
-    /// any other term takes the marker (parenthesized when it is not a single
-    /// literal or name).
+    /// Spell a lane count in a long vector head such as `vector<T, size N>`.
+    ///
+    /// The inference/unspecified `_` stays bare; tuple shapes and runtime terms
+    /// delegate to `format_figura`, so an existing lift is not doubled. Other
+    /// counts take a size marker, with compound terms parenthesized. The same
+    /// arena, acyclicity, and deferred-error contract as `format_figura` applies.
     pub(super) fn vector_width_to_faber(
         &self,
         width: IndexId,
@@ -75,9 +88,13 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// A bounded head's count spelled after the `size` marker: `size 4` for the
-    /// maximum length of a list, queue, stack or string. The `_` hole stays
-    /// bare (its own need moves it).
+    /// Spell a bounded collection or text capacity with its localized size marker.
+    ///
+    /// The capacity is a scalar maximum length supplied by type emission, not a
+    /// current element count. Inference/unspecified terms print bare `_`; runtime
+    /// terms reuse `format_figura` to avoid a second lift. Other terms follow the
+    /// marker without additional grouping. This does not validate scalar shape or
+    /// capacity bounds, and inherits `format_figura`'s arena/error preconditions.
     pub(super) fn list_count_to_faber(
         &self,
         capacity: IndexId,
@@ -95,8 +112,10 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Whether an extent term reads a runtime value anywhere in its
-    /// affine/divide chain.
+    /// Test whether any reachable leaf reads a runtime origin.
+    ///
+    /// This structural test includes tuple dimensions and does not consult the
+    /// name maps: an unspellable runtime leaf still requires runtime grouping.
     fn index_has_runtime(&self, index_id: IndexId) -> bool {
         match self.types.get_index(index_id) {
             IndexExpr::Runtime(_) => true,
@@ -110,8 +129,12 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// The unlifted spelling of one extent term; callers lift it when it
-    /// reads a runtime value.
+    /// Spell a term without an outer size lift; callers choose the required lift.
+    ///
+    /// Signed affine offsets and division stay symbolic, without folding or
+    /// checking divisibility. Division groups its numerator to retain its tree
+    /// shape. Tuples delegate to the shape writer; holes and unspecified terms
+    /// collapse to `_`. Runtime lookup may record a deferred error.
     fn format_figura_term(&self, index_id: IndexId, surface: &impl KeywordSurface) -> String {
         match self.types.get_index(index_id) {
             IndexExpr::Literal(value) => value.to_string(),
@@ -138,6 +161,13 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Recover a runtime scalar's source name from emission-local name maps.
+    ///
+    /// Binding IDs address the current module's names; parameter ordinals address
+    /// the enclosing function's declaration-order parameters. A missing entry or
+    /// any carrier-axis/expression/call-origin form has no spelling here: record
+    /// `runtime_extent_unrepresentable_in_source` and return `<error>`. Inventing
+    /// a constant or an axis access would discard the origin's semantic identity.
     fn format_runtime_extent(&self, source: &RuntimeExtentId) -> String {
         let symbol = match source {
             RuntimeExtentId::ScalarBinding(def_id) => {
