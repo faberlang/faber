@@ -1,30 +1,51 @@
-//! Code-owned systems-target tensor support rows.
+//! Descriptive tensor coverage refined by systems target, rank, and layout.
 //!
-//! TARGET: Stage 9 of the tensor systems timeline. Rows here pay down native
-//! systems checked debt from the Stage 8 operation floor one target/family/rank
-//! slice at a time.
+//! These rows refine the broad categories in `tensor_operation_floor`: a particular shader
+//! emission slice can be recorded as delivered while the remaining systems category stays
+//! unimplemented. Rank/layout `Unselected` values mean no such slice was selected for that
+//! row, not arbitrary-rank or arbitrary-layout support. Some rows describe host/reference
+//! functionality rather than device kernels.
+//!
+//! Accessors expose immutable static records for reporting and tests. They neither select an
+//! executable backend nor validate, compile, dispatch, or synchronize device work. A status
+//! is only the claim recorded by the row, not proof that a backend ships in this tree or is
+//! enabled. Evidence strings are not resolved here; their current destinations and execution
+//! results are not verified. Missing combinations make no support claim.
 
 use super::TensorOperationFloorFamily;
 
+/// One recorded operation/target slice, qualified by rank, layout, and evidence level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TensorSystemsTargetRow {
+    /// Operation category shared with the broader coverage floor.
     pub family: TensorOperationFloorFamily,
+    /// Named consumer or residual consumer group, not a compiled-in backend guarantee.
     pub target: TensorSystemsTarget,
+    /// Selected tensor rank; `Unselected` does not mean all ranks are supported.
     pub rank: TensorSystemsTargetRank,
+    /// Selected carrier layout; `Unselected` makes no arbitrary-layout promise.
     pub layout: TensorSystemsTargetLayout,
+    /// Whether this table records the slice as delivered or still unimplemented.
     pub status: TensorSystemsTargetStatus,
+    /// Uninterpreted source/test reference or explanation, not a resolved or executed proof.
     pub evidence: &'static str,
 }
 
+/// Consumer categories used to refine the aggregate systems-target coverage floor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TensorSystemsTarget {
+    /// Metal shader text emission category.
     MetalText,
+    /// WGSL shader text and associated host-facing support category.
     WgslText,
+    /// Residual systems coverage outside the explicitly selected slices; not one backend.
     NativeSystemsRemainder,
+    /// Rust reference behavior, not a device-native kernel route.
     RustReference,
 }
 
 impl TensorSystemsTarget {
+    /// Return the fixed reporting label for this consumer category.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -36,14 +57,19 @@ impl TensorSystemsTarget {
     }
 }
 
+/// Rank qualification attached to a coverage row, not a runtime shape descriptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TensorSystemsTargetRank {
+    /// A one-dimensional tensor slice.
     Rank1,
+    /// A two-dimensional tensor slice.
     Rank2,
+    /// No rank slice is selected; the row supplies no general-rank support guarantee.
     Unselected,
 }
 
 impl TensorSystemsTargetRank {
+    /// Return the fixed reporting label for this rank qualification.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -54,13 +80,17 @@ impl TensorSystemsTargetRank {
     }
 }
 
+/// Carrier qualification attached to a coverage row, not an allocated layout handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TensorSystemsTargetLayout {
+    /// A device view with single-precision floating-point elements.
     F32DeviceView,
+    /// No carrier slice is selected; this is not a wildcard layout admission.
     Unselected,
 }
 
 impl TensorSystemsTargetLayout {
+    /// Return the fixed reporting label for this layout qualification.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -70,13 +100,18 @@ impl TensorSystemsTargetLayout {
     }
 }
 
+/// Recorded delivery status, interpreted together with target, rank, layout, and evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TensorSystemsTargetStatus {
+    /// The row records delivered support for its selected boundary.
+    /// This label also occurs on host/reference rows, so it alone does not prove GPU execution.
     NativeSupport,
+    /// The residual or selected slice is explicitly recorded as not delivered.
     CheckedDebt,
 }
 
 impl TensorSystemsTargetStatus {
+    /// Return the fixed reporting label for this delivery status.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -86,9 +121,16 @@ impl TensorSystemsTargetStatus {
     }
 }
 
+/// Baseline operation family selected for the table's initial systems-target slice.
+///
+/// This is not a filter: the full row set also records other operation families.
 pub const SELECTED_TENSOR_SYSTEMS_FAMILY: TensorOperationFloorFamily =
     TensorOperationFloorFamily::ElementwiseArithmetic;
 
+/// Recorded selected slices and residual coverage in presentation order.
+///
+/// Multiple rows can share a family: a delivered target/rank/layout slice does not erase
+/// the residual category. This is a sparse report, not an exhaustive capability predicate.
 pub const TENSOR_SYSTEMS_TARGET_ROWS: &[TensorSystemsTargetRow] = &[
     TensorSystemsTargetRow {
         family: TensorOperationFloorFamily::ElementwiseArithmetic,
@@ -220,11 +262,13 @@ pub const TENSOR_SYSTEMS_TARGET_ROWS: &[TensorSystemsTargetRow] = &[
     },
 ];
 
+/// Return the baseline selected family, without restricting the families present in the rows.
 #[must_use]
 pub fn selected_tensor_systems_family() -> TensorOperationFloorFamily {
     SELECTED_TENSOR_SYSTEMS_FAMILY
 }
 
+/// Borrow all declared selected and residual coverage rows without probing any backend.
 #[must_use]
 pub fn tensor_systems_target_rows() -> &'static [TensorSystemsTargetRow] {
     TENSOR_SYSTEMS_TARGET_ROWS

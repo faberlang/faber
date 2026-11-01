@@ -1,8 +1,20 @@
-//! Path formula and generated-source extraction. Process I/O lives in `radix-cli`.
+//! Pure output naming and extraction at the compiler/product boundary.
+//!
+//! `build_output_path` combines caller paths with target extension metadata;
+//! `output_code` consumes a compiler `Output` and extracts its textual payload.
+//! Neither checks target availability, creates directories, writes artifacts,
+//! nor launches tools. Product commands own those effects and must distinguish
+//! text extraction from binary/object handling; an empty string is not proof
+//! that the output has no artifact.
 
 use std::path::{Path, PathBuf};
 
-/// Derive the output path for source-emission builds.
+/// Derive an output path without checking or creating anything on disk.
+///
+/// Package output uses the stem `main`; file output uses `input_path`'s UTF-8
+/// file stem, falling back to `out` for missing, empty, or non-UTF-8 stems. The
+/// extension comes from `target_extension`, including any compound suffix.
+/// This is a naming formula, not a target-support or path-existence check.
 #[must_use]
 pub fn build_output_path(
     out_dir: &Path,
@@ -23,7 +35,13 @@ pub fn build_output_path(
     out_dir.join(format!("{}.{}", base_name, super::targets::target_extension(target)))
 }
 
-/// Extract generated source from a target-specific compiler output.
+/// Consume target-specific compiler output and return its text representation.
+///
+/// Text variants return their code unchanged. When enabled, EVM output returns
+/// hex-encoded initialization bytes; Cranelift object/JIT variants return an
+/// empty string rather than object bytes or executable state. Callers needing
+/// those payloads must handle the original `Output` variant instead. This
+/// function performs no output I/O and cannot report target failures.
 #[must_use]
 pub fn output_code(output: crate::Output) -> String {
     match output {
