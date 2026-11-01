@@ -1,110 +1,90 @@
-//! Turn one admitted top-level device lane region into launch-shaped MIR.
+//! Lane-form lowering of a top-level `thread lane` loop (gpu-reset C4-0).
 //!
-//! In device kernel lowering a top-level `Itera` with a lane binder is the launch grid,
-//! not a sequential CFG loop. `prepare_lane_region` scans the analyzed body before normal
-//! visitation, adds a compiler-internal `Lane` parameter, and records the region by span.
-//! `control.rs` and `expr.rs` consult that record when dispatching loops and reductions.
-//! Host lowering bypasses this preparation and retains ordinary sequential iteration.
+//! Under `KernelLowering::Device`, a compute body's one top-level
+//! `for from t at [i, j] thread lane const v { ... }` loop is not a CFG loop:
+//! the loop *is* the launch grid. The function takes one compiler-internal
+//! `Lane` builtin parameter (the 1-D global invocation id) and the loop
+//! lowers to the lane form:
 //!
-//! A lane loop evaluates/materializes its ranked tensor source once, obtains extents from
-//! literal axes or `TensorExtent` temps, guards the flattened lane against their product,
-//! and returns immediately when out of range. In-range lanes bind row-major coordinates
-//! (last axis fastest), read the element through a flat `Index` projection, and inline the
-//! body once. Both break and continue target the end of this single-lane body.
+//! ```text
+//! E_k   = TensorExtent(src, k)            (constants for literal axes)
+//! if lane >= E_0 * E_1 * ... { return }   (the grid guard)
+//! j = lane % E_1 ; i = lane / E_1          (row-major binders)
+//! v = src[lane]                            (Index place, no TensorGet)
+//! <body, inline>
+//! ```
 //!
-//! Reductions are a different region shape: bare/coalesced/assigned whole-grid reductions
-//! and grouped sum/count forms are recognized here. This module routes their identity and
-//! store type into `control.rs`, which constructs the `FilumReduce` grid node. Unlike lane
-//! loops, reduction nodes must retain inactive lanes for barrier participation, so their
-//! contribution/guard behavior belongs to reduction lowering, not the early return here.
-//! Post-reduction statements remain eligible; a second region or substantive work after
-//! a lane loop is refused because it would require an unsupported whole-grid launch split.
+//! The other admitted region is a top-level whole-grid reduction (gpu-reset
+//! C4-8): `dest ← reduce via Op from t at [i, j] thread lane const v { ... }
+//! coalesce d`. It lowers to the same `Lane` parameter and extent temps, then
+//! ONE `FilumReduce` node (form `Grid`) and no grid guard: every lane must
+//! reach the node's barriers, and an out-of-range lane contributes the
+//! identity. The destination store and anything after the node stay ordinary
+//! MIR.
 //!
-//! Inputs must be analyzed HIR with matching type/symbol arenas and device admission facts.
-//! `lower.rs` interns the u32 lane word before builders borrow the type table. Lane/grid
-//! arithmetic uses that word while named coordinates retain the program's integer carrier;
-//! this module does not itself prove extent products fit u32. Region metadata records local
-//! coordinate ranges and, when recoverable, the source local for later ABI/domain mapping.
-//!
-//! Failures append named or unsupported `MirError`s, or propagate `None` from missing facts
-//! and failed child lowering; there is no rollback or independent admission proof here.
-//! All effects are in-memory MIR/metadata construction, not GPU launches, files, or processes.
-//! Whole-program validation in `lower.rs` and subsequent device consumers own later checks.
+//! Host kernel lowering never reaches this module: the host form stays the
+//! untouched sequential oracle. A kernel with a second top-level lane loop,
+//! or any statement after the loop, depends on a whole-grid barrier that has
+//! no launch split yet and fails closed with a named issue.
 
 use super::control::CollectionIteraKind;
 use super::{
     BreakableContext, DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
-    HirExpressionLoweringVisitor, HirIteraMode, HirStatement, HirStatementKind, HirVisitor, LocalBinding, MirBinOp,
-    MirCollectionOp, MirConstant, MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace,
-    MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind,
+    HirExpressionLoweringVisitor, HirId, HirIteraMode, HirStatement, HirStatementKind, HirVisitor, LocalBinding,
+    MirBinOp, MirCollectionOp, MirConstant, MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand,
+    MirPlace, MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind,
     NumericWidth, OpenBlock, Primitive, Span, Symbol, TypeId, TypeTable,
 };
 
-/// Stable issue for multiple top-level lane regions in one device body.
-///
-/// Preparation reports the second region as primary and the first as its definition span.
-/// No lane parameter or region record is added on this failure.
+/// Issue name: a second top-level `thread lane` loop in one kernel.
 pub const LANE_FORM_SECOND_REGION_ISSUE: &str = "lane_form_second_region";
-/// Stable issue for work after a lane loop that would need whole-grid synchronization.
-///
-/// Preparation reports the trailing construct and the loop's span; reductions are exempt,
-/// as are the explicitly ignored no-op/empty-return and returned-alias statement shapes.
+/// Issue name: a statement after the top-level `thread lane` loop.
 pub const LANE_FORM_POST_LOOP_ISSUE: &str = "lane_form_post_loop_statement";
-/// Stable issue used by `control.rs` when a kernel call-default is not a checked tensor read.
-///
-/// That route supports a bounds-based value select, not general failable-call unwinding.
+/// Issue name: a kernel `⊥` whose call is not the checked tensor read (the
+/// device lowering of other failable calls is pending).
 pub(crate) const KERNEL_CALL_DEFAULT_PENDING_ISSUE: &str = "kernel_call_default_pending";
-/// Stable issue used by reduction lowering for a lane reduction nested in a lane region.
-///
-/// It identifies a refused device composition, not lack of sequential host reduction support.
+/// Issue name: a `thread lane` reduce inside a lane region (C4-8 nested).
 pub const LANE_FORM_NESTED_REDUCE_ISSUE: &str = "lane_form_nested_reduce";
 
-/// Stable issue for device `first` reductions without an earliest-lane/optional-result recipe.
-///
-/// Emitted by `control.rs`; a generic grid reduction must not approximate first-match order.
+/// A `thread` first reduction on a device lowering: declined by name until a
+/// device recipe carries the earliest-lane selection and the optional result.
 pub const FIRST_REDUCE_DEVICE_ISSUE: &str = "first_reduce_device_unsupported";
 
-/// Ensure the type arena contains the unsigned 32-bit integer used for device lanes.
-///
-/// Called by `lower.rs` on its owned arena before function builders borrow it immutably.
-/// Interning an existing type reuses it; this emits no MIR or diagnostic and performs no I/O.
+/// Intern the device word (`u32`) the lane-form arithmetic runs in. Lowering
+/// holds the type table immutably, so the arena gets it before function
+/// lowering starts.
 pub(crate) fn ensure_lane_word_type(types: &mut TypeTable) {
     types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
 }
 
-/// Look up the pre-interned device lane/grid word without mutating the borrowed arena.
-///
-/// `None` means preparation of this companion type was omitted, not an inferred width.
+/// The device word the lane id and the grid arithmetic run in.
 fn lane_word(types: &TypeTable) -> Option<TypeId> {
     types.find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
 }
 
-/// Builder-local identity and lowering metadata for one admitted device lane region.
-///
-/// Created only after the pre-scan accepts a single region and finds the lane word type.
-/// Local IDs and coordinate ranges belong to this function, not the whole program.
+/// The one lane region a device kernel body lowers in lane form.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct LaneRegion {
-    /// Span used as the region's dispatch key, including an outer reduction wrapper.
-    /// Preparation and subsequent expression dispatch must preserve this span.
+    /// Identity of the `Itera`/reduction expression that is the region. The
+    /// region is keyed by node identity, never by span: sibling loops can
+    /// share a span (an inner loop at a lane body's tail is built from the
+    /// same stale `current_span` as its enclosing loop), and a span key let
+    /// such an inner loop be mistaken for the lane region and re-lowered as
+    /// a second lane form over the outer lane id.
+    pub id: HirId,
+    /// Span of the region expression, for diagnostics only.
     pub span: Span,
-    /// Local slot for the added compiler-internal u32 `Lane` builtin parameter.
+    /// The compiler-internal lane id parameter.
     pub lane: MirLocalId,
-    /// Half-open local-ID range of the program-visible coordinate binders.
-    /// `None` means these binders have not been recorded by lane-loop lowering.
+    /// Half-open local-id range of the program-visible coordinate binders.
     pub coordinate_locals: Option<(MirLocalId, MirLocalId)>,
-    /// Local identifying the tensor domain: the materialized local, or a recovered
-    /// shift-view base local. Later code resolves it to an ABI resource through aliases.
-    /// `None` means no local has been recorded or the temporary's base could not be traced;
-    /// it does not imply an empty tensor domain.
+    /// The exact materialized tensor local that defines this region's lane
+    /// domain. Resolved to its ABI resource through parameter aliases later.
     pub source_local: Option<MirLocalId>,
 }
 
-/// Recognize a region carried by a top-level statement without traversing nested bodies.
-///
-/// Expression statements admit loops and reductions, including assignment RHS reductions.
-/// Local initializers and returned values admit grouped sum/count reductions only.
-/// `None` means this statement shape does not designate a region.
+/// The region expression of a top-level statement: a `filum` loop, or a
+/// `filum` reduction (bare or the right side of an assignment).
 fn lane_loop(statement: &HirStatement) -> Option<&HirExpression> {
     match &statement.kind {
         HirStatementKind::Expr(expr) => tail_lane_loop(expr),
@@ -113,16 +93,13 @@ fn lane_loop(statement: &HirStatement) -> Option<&HirExpression> {
             .as_ref()
             .and_then(|expr| grouped_grid_reduction(expr).map(|_| expr)),
         // A grouped grid reduction can be the returned tensor itself. The
-        // function result buffer is its destination, so the return belongs to
-        // the region rather than being classified as post-region work.
+        // function result buffer is its destination, so the return is part of
+        // the lane region and is emitted by stage 2.
         HirStatementKind::Redde(Some(expr)) if grouped_grid_reduction(expr).is_some() => Some(expr),
         _ => None,
     }
 }
 
-/// Recognize an expression/tail region, unwrapping an assignment only for reductions.
-///
-/// A plain loop must be an `Ex` iteration with lane metadata; nested blocks are not searched.
 fn tail_lane_loop(expr: &HirExpression) -> Option<&HirExpression> {
     if matches!(
         &expr.kind,
@@ -137,11 +114,9 @@ fn tail_lane_loop(expr: &HirExpression) -> Option<&HirExpression> {
     grid_reduction(candidate).is_some().then_some(candidate)
 }
 
-/// Find the reduction node under a region's optional narrowing and coalesce wrappers.
-///
-/// A coalesce RHS is the reduction identity, not a separate post-region expression.
-/// Ungrouped lane reductions and grouped sum/count reductions are recognized; `None`
-/// means no supported reduction shape, without producing a diagnostic.
+/// The `filum` reduction of a region expression: the reduction itself, or
+/// the left side of its `coalesce` (the source spells the identity as
+/// `reduce ... coalesce d`, which the front end keeps as a coalesce).
 fn grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
     let expr = peel_implicit_narrowing(expr);
     let reduction = match &expr.kind {
@@ -156,9 +131,6 @@ fn grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
     .or_else(|| grouped_grid_reduction(reduction))
 }
 
-/// Recognize a grouped lane sum/count without unwrapping conversions or coalesces.
-///
-/// Other grouped operators do not have this top-level grid-region shape.
 fn grouped_grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
     matches!(
         &expr.kind,
@@ -172,10 +144,10 @@ fn grouped_grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
     .then_some(expr)
 }
 
-/// Peel one implicit conversion at a sized store boundary, leaving explicit casts intact.
-///
-/// Region recognition needs the reduction inside that wrapper; its narrowed cell type is
-/// supplied separately when emitting the node. This does not recursively normalize HIR.
+/// The expression under the implicit narrowing the type checker wraps around a
+/// store into a sized integer cell (`out[0] ← reduce ...` into `i32`). The
+/// narrowing is the store's width boundary (F9 ruling 27), not part of the
+/// reduction region.
 fn peel_implicit_narrowing(expr: &HirExpression) -> &HirExpression {
     match &expr.kind {
         HirExpressionKind::Conversio { source, implicit: Some(_), .. } => source,
@@ -183,22 +155,16 @@ fn peel_implicit_narrowing(expr: &HirExpression) -> &HirExpression {
     }
 }
 
-/// Whether a recognized region uses a reduction node, permitting work after that node.
-///
-/// Lane loops have no corresponding whole-grid synchronization boundary.
+/// Whether a region expression is a reduction (statements after it are
+/// allowed: they run after the node).
 fn is_reduce_region(expr: &HirExpression) -> bool {
     grid_reduction(expr).is_some()
 }
 
 impl FunctionBuilder<'_> {
-    /// Prepare a fresh device builder for its body's single top-level lane region.
-    ///
-    /// Call after ordinary parameters are bound and before visiting the body. Host mode or
-    /// no recognized region makes no change. A second region or disallowed trailing work
-    /// appends a named error and leaves the lane parameter/record uncreated; a missing lane
-    /// word appends a missing-type error. Success adds the parameter and records the span,
-    /// with coordinate/domain metadata still absent. This pre-scan is not full device
-    /// admission and does not validate region bodies or clear an earlier region record.
+    /// Pre-scan a device compute body for its lane region. Adds the `Lane`
+    /// builtin parameter when there is exactly one admissible region and
+    /// records it; fails closed on a second region or a statement after it.
     pub(super) fn prepare_lane_region(&mut self, body: &HirBlock) {
         if !self.is_device_lowering() {
             return;
@@ -221,8 +187,10 @@ impl FunctionBuilder<'_> {
             });
             return;
         }
-        // Work after a loop can depend on completion of the whole grid. A reduction
-        // region is exempt because its node supplies an explicit launch split point.
+        // Everything after the loop would read results of the whole grid. A
+        // reduction region is exempt: its node is a launch split point.
+        // Statements are matched to the region by node identity: spans can
+        // collide between sibling expressions (see `LaneRegion::id`).
         let returned_alias = body.statements.iter().find_map(|statement| {
             let HirStatementKind::Local(local) = &statement.kind else {
                 return None;
@@ -230,13 +198,13 @@ impl FunctionBuilder<'_> {
             local
                 .init
                 .as_ref()
-                .filter(|init| init.span == first.span)
+                .filter(|init| init.id == first.id)
                 .map(|_| local.def_id)
         });
         let after_loop = body
             .statements
             .iter()
-            .skip_while(|statement| lane_loop(statement).is_none_or(|expr| expr.span != first.span))
+            .skip_while(|statement| lane_loop(statement).is_none_or(|expr| expr.id != first.id))
             .skip(1)
             .find(|statement| {
                 let returns_alias = returned_alias.is_some_and(|alias| {
@@ -248,7 +216,7 @@ impl FunctionBuilder<'_> {
                 });
                 !returns_alias && !matches!(statement.kind, HirStatementKind::Tacet | HirStatementKind::Redde(None))
             });
-        let trailing = body.expr.as_deref().filter(|expr| expr.span != first.span);
+        let trailing = body.expr.as_deref().filter(|expr| expr.id != first.id);
         let post_region = if is_reduce_region(first) {
             None
         } else {
@@ -281,26 +249,22 @@ impl FunctionBuilder<'_> {
         };
         let lane = self.next_local_id();
         self.add_lane_param(*def_id, *name, lane_ty, first.span);
-        self.lane_region = Some(LaneRegion { span: first.span, lane, coordinate_locals: None, source_local: None });
+        self.lane_region =
+            Some(LaneRegion { id: first.id, span: first.span, lane, coordinate_locals: None, source_local: None });
     }
 
-    /// Compare `expr.span` to the prepared region's span; false if no region was prepared.
-    ///
-    /// This is a span-key comparison, not structural equality or an HIR-ID lookup. Callers
-    /// must preserve the pre-scanned wrapper span through ordinary expression dispatch.
+    /// Whether `expr` is the pre-scanned lane region of this body.
     pub(super) fn is_lane_region(&self, expr: &HirExpression) -> bool {
-        self.lane_region
-            .is_some_and(|region| region.span == expr.span)
+        self.lane_region.is_some_and(|region| region.id == expr.id)
     }
 
-    /// Lower a grid reduction directly at an implicit store's narrowed cell type.
-    ///
-    /// The caller supplies the reduction source and the outer narrowing expression whose
-    /// type is the destination carrier. Device admission must already have established
-    /// that the result fits; this helper does not prove the range. A coalesce RHS overrides
-    /// a node-carried identity. The emitted reduction uses no separate wide result and
-    /// checked conversion. Returns `None` when the source is not a recognized reduction,
-    /// `Some(None)` when its lowering fails, and `Some(Some(operand))` on success.
+    /// Lower a grid reduction region stored through the implicit narrowing the
+    /// type checker inserts for a sized integer cell (`out[0] ← reduce ...`
+    /// into `i32`). The kernel-requirements pass has already proven the
+    /// reduction's result range fits the cell (rule 12.1: the proof is the
+    /// narrowing), so the reduction node is typed as the cell and no 64-bit
+    /// value or checked conversion exists on the device. `None` when `source`
+    /// is not a grid reduction region.
     pub(super) fn lower_grid_reduce_store(
         &mut self,
         source: &HirExpression,
@@ -340,12 +304,9 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Lower a pre-scanned `Coalesce(Reduction, identity)` as a grid reduction node.
-    ///
-    /// `identity` is passed into reduction lowering for inactive lanes, not evaluated as
-    /// an ordinary coalesce after the node. `expr` supplies the result type/span. The caller
-    /// must select an admitted grid region; a non-reduction or missing lane binder returns
-    /// `None` without a diagnostic, and delegated lowering can also return `None`.
+    /// Lower a coalesced grid reduction region: `reduce ... coalesce d`
+    /// arrives as `Coalesce(Reduction, d)`; the reduction is the node and `d`
+    /// its identity (out-of-range lanes contribute it).
     pub(super) fn lower_grid_reduce_coalesce(
         &mut self,
         reduction: &HirExpression,
@@ -373,13 +334,9 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// Materialize source-axis extents in order for a ranked, non-matrix tensor place.
-    ///
-    /// `source_ty` must describe `tensor` in the matching arena. Success returns a nonempty
-    /// vector of rank `coordinate_count`, using constants for literal axes and one lane-word
-    /// `TensorExtent` temp per dynamic axis. Reduction nodes carry these operands to let
-    /// emitters compute the count in-kernel. Unsupported sources and rank/count mismatch
-    /// append errors; a missing lane word or unrepresentable axis index returns `None`.
+    /// The per-axis extent operands of a ranked tensor source: constants for
+    /// literal axes, one `TensorExtent` temp otherwise. The grid reduction
+    /// node carries them so emitters compute the element count in-kernel.
     pub(super) fn lane_form_extents(
         &mut self,
         tensor: &MirPlace,
@@ -421,18 +378,7 @@ impl FunctionBuilder<'_> {
         Some(extents)
     }
 
-    /// Emit one guarded lane's coordinate/element bindings and inline its loop body.
-    ///
-    /// Requires a prepared matching region and an analyzed, nonzero-rank tensor whose rank
-    /// equals `coordinates.len()`; matrices are rejected. `binding`/`name` identify the
-    /// element binder. The source is evaluated once, and region coordinate/source metadata
-    /// is updated as locals are allocated. Out-of-grid lanes return; break/continue both
-    /// end this lane's body. Success selects the body-done block and returns unit.
-    ///
-    /// Unsupported source/rank forms append errors. No prepared region, absent source type
-    /// or lane word, axis-index conversion failure, and child failure can return `None`;
-    /// already-emitted MIR and metadata are not rolled back. Scope admission and u32 grid
-    /// arithmetic bounds are caller obligations, not established by this helper.
+    /// Lower the lane region in lane form (see the module docs).
     pub(super) fn lower_lane_form_itera(
         &mut self,
         coordinates: &[(DefId, Symbol)],
@@ -480,8 +426,7 @@ impl FunctionBuilder<'_> {
         };
         self.lane_region.as_mut()?.source_local = source_local;
 
-        // Reuse the same shape operands for the grid guard and coordinate decoding;
-        // neither may derive a different domain from the materialized source.
+        // Extents: constants for literal axes, `TensorExtent` otherwise.
         let mut extents = Vec::with_capacity(rank);
         for axis in 0..rank {
             let extent = match literal.as_deref() {
@@ -503,8 +448,7 @@ impl FunctionBuilder<'_> {
             total = self.binary_temp(MirBinOp::Mul, total, extent.clone(), word, span);
         }
 
-        // Guard before coordinate division/remainder: zero-length domains must return
-        // without decoding coordinates or touching element storage.
+        // Guard: a lane past the grid writes nothing.
         let guard = self.binary_temp(MirBinOp::GtEq, lane.clone(), total, bivalens, span);
         let exit_id = self.fresh_block(span);
         let body_id = self.fresh_block(body.span);
@@ -517,7 +461,7 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Return(None), span);
         self.switch_to(body_id);
 
-        // Decode from the last axis so row-major coordinates agree with the flat read.
+        // Row-major binders: the last axis varies fastest.
         let mut remainder = lane.clone();
         let mut values: Vec<Option<MirOperand>> = vec![None; rank];
         for axis in (1..rank).rev() {
@@ -544,8 +488,7 @@ impl FunctionBuilder<'_> {
         let coordinate_end = self.next_local_id();
         self.lane_region.as_mut()?.coordinate_locals = Some((coordinate_start, coordinate_end));
 
-        // The flat lane already identifies the element: keep a device Index place
-        // instead of issuing a host-style TensorGet with reconstructed coordinates.
+        // Element binder: `v = src[lane]` as an Index place.
         let element_local = self.next_local_id();
         self.locals
             .push(MirLocalDecl { id: element_local, name: Some(name), ty: element_ty, mutable: true, span });
@@ -555,8 +498,6 @@ impl FunctionBuilder<'_> {
         read.projections.push(MirProjection::Index(lane));
         self.assign(MirPlace::local(element_local), MirOperand::Place(read), element_ty, span);
 
-        // One invocation has no next grid element to visit. Both loop exits therefore
-        // finish this lane's body rather than introducing sequential grid iteration.
         self.breakables.push(BreakableContext {
             perge_target: Some(done_id),
             rumpe_target: done_id,
@@ -571,20 +512,13 @@ impl FunctionBuilder<'_> {
     }
 }
 
-/// Recover a shift view's base local through limes wrappers and whole-value copies.
-///
-/// This is a bounded construction-pattern search over emitted statements, not alias or
-/// reaching-definition analysis. It returns `None` for unsupported chains, absent writes,
-/// or chains exceeding the recursion budget. The caller handles direct source locals.
+/// The parameter local a shift view chains to, when `base` names the view
+/// (`src.shift(s)` then `…limes<P>()`, optionally through whole-value copies).
+/// `None` when the chain does not end at a local place.
 fn view_base_local(blocks: &[OpenBlock], base: &MirPlaceBase) -> Option<MirLocalId> {
     view_base_chain(blocks, base, 0)
 }
 
-/// Follow the first whole-storage definition in block/statement order, up to depth eight.
-///
-/// Only limes wrappers, simple operand copies, and shifts with a direct unprojected local
-/// base are recognized. Multiple writes are not resolved by dominance or execution order;
-/// callers must use this for the temporary construction patterns it recognizes.
 fn view_base_chain(blocks: &[OpenBlock], base: &MirPlaceBase, depth: u32) -> Option<MirLocalId> {
     if depth > 8 {
         return None;
@@ -614,9 +548,6 @@ fn view_base_chain(blocks: &[OpenBlock], base: &MirPlaceBase, depth: u32) -> Opt
     }
 }
 
-/// Follow an unprojected place or temp operand, charging one step to the chain budget.
-///
-/// Constants, block-local value operands, and projections cannot identify a base local here.
 fn view_base_operand(blocks: &[OpenBlock], operand: &MirOperand, depth: u32) -> Option<MirLocalId> {
     match operand {
         MirOperand::Place(place) if place.projections.is_empty() => view_base_chain(blocks, &place.base, depth + 1),
@@ -625,10 +556,7 @@ fn view_base_operand(blocks: &[OpenBlock], operand: &MirOperand, depth: u32) -> 
     }
 }
 
-/// Whether an assignment, aggregate construction, or runtime call writes exactly `base`.
-///
-/// Projected writes and ordinary function calls are deliberately excluded: the view-chain
-/// recognizer only understands whole-storage definitions produced by its supported patterns.
+/// Whether `statement` writes the whole storage `base` names.
 fn defines(statement: &MirStatement, base: &MirPlaceBase) -> bool {
     let place = match &statement.kind {
         MirStatementKind::Assign { place, .. } | MirStatementKind::Construct { destination: place, .. } => place,

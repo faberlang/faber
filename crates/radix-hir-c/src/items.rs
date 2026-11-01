@@ -13,6 +13,7 @@ use crate::ty::{Inner, Ty, classify, returns};
 use crate::{Emitter, Local};
 use handroll::FxHashSet;
 use radix_codegen_shared::CodegenError;
+use radix_codegen_shared::ident::sanitize_ident;
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::{
     DefId, HirConst, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind,
@@ -70,6 +71,9 @@ pub(crate) struct FunctionText {
     prototype: String,
     /// `<ret> f_name(<named params>) {…}\n`.
     definition: String,
+    /// Another unit imports this function: it defines with external linkage
+    /// so the importer's translation unit can call it.
+    exported: bool,
 }
 
 /// The file-scope text, in the order the translation unit needs it.
@@ -91,13 +95,7 @@ impl Items {
     pub(crate) fn prototypes(&self, called: &FxHashSet<DefId>) -> String {
         let mut out = String::new();
         for function in &self.functions {
-            writeln!(
-                out,
-                "{}{};",
-                storage(called, function.def_id),
-                function.prototype
-            )
-            .ok();
+            writeln!(out, "{}{};", storage(called, function), function.prototype).ok();
         }
         out
     }
@@ -106,24 +104,31 @@ impl Items {
     pub(crate) fn definitions(&self, called: &FxHashSet<DefId>) -> String {
         let mut out = String::new();
         for function in &self.functions {
-            writeln!(
-                out,
-                "{}{}",
-                storage(called, function.def_id),
-                function.definition
-            )
-            .ok();
+            writeln!(out, "{}{}", storage(called, function), function.definition).ok();
         }
         out
     }
 }
 
-fn storage(called: &FxHashSet<DefId>, def_id: DefId) -> &'static str {
-    if called.contains(&def_id) {
+/// The C storage class of one function text. A function another unit imports
+/// defines with external linkage; a called function is `static`; an uncalled
+/// one is `static` and marked unused so `-Wunused-function` stays quiet.
+fn storage(called: &FxHashSet<DefId>, function: &FunctionText) -> &'static str {
+    if function.exported {
+        ""
+    } else if called.contains(&function.def_id) {
         "static "
     } else {
         "static __attribute__((unused)) "
     }
+}
+
+/// The C symbol both sides of a package import agree on: the shared item
+/// prefix over the sanitized source spelling. The package assembly derives
+/// the same spelling for the importer's prototype with this one function.
+#[must_use]
+pub fn sanitize_export_name(export: &str) -> String {
+    sanitize_ident(&format!("f_{export}"), "l_")
 }
 
 /// Whether a constant's value can initialize its file-scope `static`: only
@@ -230,7 +235,11 @@ impl Emitter<'_> {
                         return Err(unsupported("generic interface declaration"));
                     }
                 }
-                HirItemKind::Import(_) => return Err(unsupported("import (library modules)")),
+                HirItemKind::Import(import) => {
+                    if let Some(rejection) = self.import_rejection(import) {
+                        return Err(rejection);
+                    }
+                }
             }
         }
         for item in &hir.items {
@@ -249,13 +258,59 @@ impl Emitter<'_> {
         }
         items.genus_order = order;
         for (def_id, function) in functions {
+            let raw = self.names.resolve_symbol(function.name);
+            let exported = self.exported_functions.contains(raw);
             items.functions.push(FunctionText {
                 def_id,
                 prototype: self.prototype(def_id)?,
                 definition: self.definition(def_id, function)?,
+                exported,
             });
         }
         Ok(items)
+    }
+
+    /// What an `import` item means in the emission underway. Package emission
+    /// carries a relative local import as the facts the assembly resolved, so
+    /// the item itself is silent (`None`); every other import refuses by name
+    /// exactly as the single-file route always has.
+    fn import_rejection(&self, import: &radix_hir::HirImport) -> Option<CodegenError> {
+        if self.package_mode && import.target.is_none() {
+            let path = self.names.resolve_symbol(import.path);
+            if path.starts_with("./") || path.starts_with("../") {
+                // A local package import: its call surface travels as facts.
+                return None;
+            }
+        }
+        Some(unsupported("import (library modules)"))
+    }
+
+    /// One `extern` prototype per imported function a written call reached,
+    /// in first-use order. The definition lives in the exporting unit.
+    pub(crate) fn import_prototypes(&self) -> Result<String, CodegenError> {
+        let mut out = String::new();
+        for import in &self.used_imports {
+            let ret = match &import.ret {
+                Some(ty) => self.c_type(*ty)?,
+                None => "void".to_owned(),
+            };
+            let mut slots = Vec::with_capacity(import.params.len() + 1);
+            if self.arena {
+                slots.push("faber_arena *".to_owned());
+            }
+            for (class, pointer) in &import.params {
+                let c = self.c_type(*class)?;
+                slots.push(if *pointer { format!("{c} *") } else { c });
+            }
+            let params = if slots.is_empty() {
+                "void".to_owned()
+            } else {
+                slots.join(", ")
+            };
+            let space = if ret.ends_with('*') { "" } else { " " };
+            writeln!(out, "{ret}{space}{}({params});", import.c_name).ok();
+        }
+        Ok(out)
     }
 
     /// A module constant: `static const` with its folded value, registered so
@@ -370,14 +425,30 @@ impl Emitter<'_> {
             self.need_class(class);
         }
         let raw = self.names.resolve_symbol(function.name).to_owned();
-        let prefix = match receiver {
-            Some(genus) => match self.genera.get(&genus) {
-                Some(genus) => genus.c_name.clone(),
-                None => return Err(unsupported("method of a genus outside the program")),
-            },
-            None => "f".to_owned(),
+        let exported = receiver.is_none() && self.exported_functions.contains(&raw);
+        // An exported function's symbol is the name both sides agree on: the
+        // package assembly derives `f_<export name>` for the importer's
+        // prototype, so the definition must claim exactly that spelling.
+        let name = if exported {
+            let candidate = crate::items::sanitize_export_name(&raw);
+            let claimed = self.items_scope.claim(&candidate);
+            if claimed != candidate {
+                return Err(unsupported("exported function whose C symbol collides"));
+            }
+            // External linkage always carries a prototype, and the
+            // unused-function mark never applies.
+            self.called.insert(def_id);
+            claimed
+        } else {
+            let prefix = match receiver {
+                Some(genus) => match self.genera.get(&genus) {
+                    Some(genus) => genus.c_name.clone(),
+                    None => return Err(unsupported("method of a genus outside the program")),
+                },
+                None => "f".to_owned(),
+            };
+            self.items_scope.claim(&format!("{prefix}_{raw}"))
         };
-        let name = self.items_scope.claim(&format!("{prefix}_{raw}"));
         self.functions.insert(
             def_id,
             Function {

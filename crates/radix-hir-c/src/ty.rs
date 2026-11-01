@@ -544,6 +544,31 @@ pub(crate) fn returns(types: &TypeTable, ty: TypeId) -> Result<Option<Ty>, Codeg
     }
 }
 
+/// Whether the class names a module-local declaration (a genus): the C type
+/// is defined only in the translation unit that declares the class, so a
+/// cross-unit signature that carries one refuses by name instead of spelling
+/// a type the importer never declared.
+pub(crate) fn mentions_genus(class: Ty) -> bool {
+    match class {
+        Ty::Genus(_) => true,
+        Ty::Opt(inner) => mentions_genus(inner.ty()),
+        Ty::List(elem) | Ty::Set(elem) => matches!(elem, Elem::Genus(_)),
+        Ty::Map(key, value) => matches!(key, Elem::Genus(_)) || matches!(value, Elem::Genus(_)),
+        Ty::Int
+        | Ty::Decimal
+        | Ty::Sized(_)
+        | Ty::Modular(_)
+        | Ty::Saturating(_)
+        | Ty::Bits(_)
+        | Ty::Text
+        | Ty::Bool
+        | Ty::Float
+        | Ty::Float32
+        | Ty::None
+        | Ty::Func(_) => false,
+    }
+}
+
 fn describe(ty: &Type) -> &'static str {
     match ty {
         Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {

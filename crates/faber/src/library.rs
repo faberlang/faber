@@ -121,10 +121,23 @@ pub fn configure_library_home(flag: Option<&Path>, probe: Option<&Path>) {
 /// has already been installed.
 pub fn configure_embedded_library_home_if_unset() {
     if radix::program::configured_library_home_setting().is_none()
-        && let Some(home) = default_library_home()
+        && let Some(home) = embedded_library_home()
     {
         radix::program::set_configured_library_home(Some(home));
     }
+}
+
+/// Re-resolve the process-wide library home for one input path.
+///
+/// `faber format` accepts several inputs, each potentially governed by a
+/// different manifest: every file gets its own `[paths] library_home` instead
+/// of sharing the first input's. A file whose manifest selects no home resets
+/// the setting (or installs the embedded home when `embedded_fallback` holds,
+/// matching a single-input run of the same gated command).
+pub fn reconfigure_library_home_for_input(probe: &Path, embedded_fallback: bool) {
+    let chosen = manifest_library_home(Some(probe))
+        .or_else(|| embedded_fallback.then(embedded_library_home).flatten());
+    radix::program::set_configured_library_home(chosen);
 }
 
 fn manifest_library_home(probe: Option<&Path>) -> Option<PathBuf> {
@@ -138,14 +151,26 @@ fn manifest_library_home(probe: Option<&Path>) -> Option<PathBuf> {
     None
 }
 
+/// The start directory of the manifest walk for a probe path: the probe
+/// itself when it names a directory, else its parent.
+///
+/// The probe is made absolute first: a relative start (`.` from a
+/// subdirectory, `src/main.fab` at the package root) has ancestors that stop
+/// at the empty path, so the walk never reaches a manifest above the current
+/// directory.
 fn probe_start_dir(probe: Option<&Path>) -> Option<PathBuf> {
     match probe {
         None => std::env::current_dir().ok(),
-        Some(path) if path.is_dir() => Some(path.to_path_buf()),
-        Some(path) => match path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => Some(parent.to_path_buf()),
-            _ => std::env::current_dir().ok(),
-        },
+        Some(path) => {
+            let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+            if absolute.is_dir() {
+                return Some(absolute);
+            }
+            match absolute.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => Some(parent.to_path_buf()),
+                _ => std::env::current_dir().ok(),
+            }
+        }
     }
 }
 
@@ -172,14 +197,17 @@ pub fn resolved_library_home() -> Option<ResolvedLibraryHome> {
 
     // Embedded home: `lib/` (holds `norma/`) under the materialized runtime
     // root, so a released or relocated binary needs no checkout.
+    embedded_library_home().map(|path| ResolvedLibraryHome {
+        path,
+        source: LibraryHomeSource::Embedded,
+    })
+}
+
+/// `lib/` under the materialized embedded runtime root, when it holds a
+/// `norma/` provider directory.
+fn embedded_library_home() -> Option<PathBuf> {
     let embedded = embedded_runtime_root()?.join("lib");
-    embedded
-        .join("norma")
-        .is_dir()
-        .then_some(ResolvedLibraryHome {
-            path: embedded,
-            source: LibraryHomeSource::Embedded,
-        })
+    embedded.join("norma").is_dir().then_some(embedded)
 }
 
 /// Identity from the provider name in an import specifier (`norma:fs`).
