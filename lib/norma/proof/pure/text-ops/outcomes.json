@@ -23,12 +23,6 @@
       "phase": "build",
       "diagnostic_contains": "code generation failed: unsupported-mir-shape:try_call destination type",
       "reason": "MIR code generation fails before any LLVM is emitted: unsupported-mir-shape:try_call destination type."
-    },
-    "python": {
-      "outcome": "known-fail",
-      "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `pure/text-ops` proof is never lowered. Re-measure this row when the python package assembly lands."
     }
   }
 }

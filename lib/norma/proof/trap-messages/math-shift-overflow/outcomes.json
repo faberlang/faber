@@ -48,12 +48,6 @@
         "exit_nonzero": true
       },
       "reason": "The linked program aborts at run time instead of exiting 0: expected 0, got signal: 6 (SIGABRT): numerus overflow"
-    },
-    "python": {
-      "outcome": "known-fail",
-      "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `trap-messages/math-shift-overflow` proof is never lowered. Re-measure this row when the python package assembly lands."
     }
   }
 }
