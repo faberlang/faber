@@ -33,9 +33,8 @@ pub struct SchemaColumnDef {
     /// source names within one heading; subset checks do not compare this field.
     pub source: LexSymbol,
 
-    /// Declared column type in the accompanying `TypeTable`, including optionality.
-    /// Recovery after a type-lowering failure can leave `Type::Error` here; the ID alone
-    /// does not certify a valid column.
+    /// Faber type — the typed column contract (`T` or `T ∪ nihil`), interned
+    /// in the shared `TypeTable` (field 3).
     pub ty: TypeId,
 
     /// Whether the declared column excludes null values.
