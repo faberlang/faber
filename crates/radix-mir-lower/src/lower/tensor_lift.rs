@@ -1,20 +1,30 @@
-//! Elementwise operator lift over tensors (gpu-reset rule 15, K4).
+//! Tensor operator classification and eager `TensorLift` construction.
 //!
-//! The typechecker admits `+ - * / % ÷`, unary `-`, the numeric comparisons
-//! `< > ≤ ≥ ≅ ≇`, `et`/`aut`/`non`, `vel` and the `✓ ✗` select on tensors,
-//! against a scalar or a same-shape tensor. They lower to one
-//! `MirIntrinsic::TensorLift(op)` whose operands are all evaluated first, so
-//! nothing short-circuits (a documented deviation from the scalar meaning).
-//! `≡ ≢` over two tensors compare whole values and lower to the same call with
-//! `WholeEq`/`WholeNotEq`, which yields one `bivalens`. Tensor `+ -` against a
-//! tensor keeps its `addita`/`subtrahe` lowering and `⊙ ⊘` their glyph lowering.
+//! Expression lowering in `lower.rs` consults these classifiers before scalar short-circuit paths;
+//! expression-valued conditionals in `control.rs` use the mask-select path. Inputs must be analyzed
+//! HIR with types in the builder's arena. The typechecker owns operator admission, element types,
+//! shape compatibility, and the requirement that select branches are lone tail expressions.
+//!
+//! This file recognizes tensor operands through access markers and aliases, then emits a typed
+//! runtime intrinsic. Lift operands are lowered in operator order; select lowers mask, then value,
+//! then else value, without introducing a branch to skip either value. Neither path short-circuits.
+//! Whole-value equality returns the analyzed scalar boolean type, not an elementwise mask. Tensor-pair
+//! arithmetic not selected here continues through the existing arithmetic/glyph routes in `lower.rs`.
+//!
+//! Classifier `None` means this route does not handle the operand/operator pair. Emission `None`
+//! means missing type information, failed child lowering, or a diagnosed missing select value;
+//! earlier MIR is not rolled back. These helpers perform no I/O or tensor computation themselves.
+//! MIR validation and the selected execution backend own intrinsic validation and implementation.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
 use super::*;
 
 impl FunctionBuilder<'_> {
-    /// Whether an operand's type is a tensor (aliases and access markers peeled).
+    /// Recognize a tensor through access markers and aliases, without checking its shape/element.
+    ///
+    /// An absent expression type returns false without a diagnostic; matrices are not tensors for
+    /// this classifier. Callers still need semantic admission, not merely a positive classification.
     fn is_tensor_operand(&self, expr: &HirExpression) -> bool {
         expr.ty.is_some_and(|ty| {
             let payload = self.types.peel_access_marker(ty).1;
@@ -22,7 +32,13 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    /// The lift operator a binary operator becomes over these operands, if any.
+    /// Select a binary tensor lift without evaluating either operand or validating their types.
+    ///
+    /// At least one operand must classify as a tensor. Basic arithmetic here requires exactly one
+    /// tensor; whole equality requires two. True division, comparisons, logic, and coalescing use
+    /// their listed lift forms with either combination. `None` requests another lowering route, not
+    /// a diagnostic: it includes scalar-only input, missing operand types that prevent recognition,
+    /// and tensor arithmetic handled elsewhere. The caller must supply an analyzed valid pair.
     pub(super) fn tensor_lift_binary_op(
         &self,
         op: HirBinOp,
@@ -42,8 +58,8 @@ impl FunctionBuilder<'_> {
             HirBinOp::Div if against_scalar => MirLiftOp::Div,
             HirBinOp::Mod if against_scalar => MirLiftOp::Mod,
             HirBinOp::TrueDiv => MirLiftOp::TrueDiv,
-            // `≡ ≢` compare whole tensors (one verdict); the typechecker rejects
-            // a scalar peer, so only a tensor pair reaches here.
+            // Whole equality returns one verdict. A scalar peer is not handled by this route;
+            // semantic admission, rather than this classifier, establishes operand compatibility.
             HirBinOp::Eq | HirBinOp::StrictEq if !against_scalar => MirLiftOp::WholeEq,
             HirBinOp::NotEq | HirBinOp::StrictNotEq if !against_scalar => MirLiftOp::WholeNotEq,
             HirBinOp::ApproxEq => MirLiftOp::Eq,
@@ -59,7 +75,10 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    /// The lift operator of a unary operator over a tensor operand, if any.
+    /// Select negation or logical-not for a typed tensor operand without lowering it.
+    ///
+    /// `None` means a non-tensor/untyped operand or bitwise-not, which this route does not support.
+    /// Element-type validity is an upstream obligation; no error is recorded by this classifier.
     pub(super) fn tensor_lift_unary_op(&self, op: HirUnOp, operand: &HirExpression) -> Option<MirLiftOp> {
         if !self.is_tensor_operand(operand) {
             return None;
@@ -71,13 +90,22 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Lower `operands` (in operator order) to one `TensorLift` call typed as `expr`.
+    /// Eagerly lower operands in slice order and emit one intrinsic with `expr`'s analyzed type.
+    ///
+    /// The caller supplies the operator's correct arity and compatible operand/result types; this
+    /// helper does not check them, and an empty slice is not rejected locally. The runtime call's
+    /// result operand is returned without executing the tensor operation.
+    ///
+    /// # Errors
+    /// Returns `None` for a failed operand or absent result type. Missing result types are diagnosed
+    /// by `expr_ty`; preceding operand effects already represented in MIR are not rolled back.
     pub(super) fn lower_tensor_lift(
         &mut self,
         op: MirLiftOp,
         operands: &[&HirExpression],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        // Tensor logic/coalescing must not inherit the scalar route's conditional RHS evaluation.
         let mut args = Vec::with_capacity(operands.len());
         for operand in operands {
             args.push(self.lower_expr_value(operand)?);
@@ -86,14 +114,25 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::TensorLift(op), args, ty, expr.span))
     }
 
-    /// Whether an expression-valued `si` is a tensor select: its condition is a
-    /// tensor mask, not a branch condition.
+    /// Classify a conditional as tensor select when its condition is a tensor rather than a scalar.
+    ///
+    /// This does not prove that the element type is boolean or that branches match its shape;
+    /// semantic checking owns those facts. An absent condition type returns false.
     pub(super) fn is_tensor_select(&self, cond: &HirExpression) -> bool {
         self.is_tensor_operand(cond)
     }
 
-    /// Lower the `✓ ✗` select over a mask: the mask and both branch values are
-    /// evaluated, then each element takes the branch its mask element selects.
+    /// Store an eager tensor select into the caller's destination.
+    ///
+    /// The caller supplies a checked boolean mask, compatible result type, and branches containing
+    /// only tail expressions. Only those tails are lowered here: mask first, then the then-value,
+    /// then the else-value, regardless of mask contents. Both branches may therefore have effects.
+    /// Destination storage must accept `ty`; success emits the select call and assignment.
+    ///
+    /// # Errors
+    /// Missing branch tails add an unsupported-lowering error. Any failed operand returns `None`
+    /// with its child diagnostics and already emitted MIR retained. Branch statements are not
+    /// visited or rejected here; the typechecker enforces their absence.
     pub(super) fn lower_tensor_select(
         &mut self,
         cond: &HirExpression,
@@ -110,6 +149,8 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         };
+        // Semantic select admission permits only tail-expression branches, so ordinary block
+        // traversal (and its branch/resource scopes) would model the wrong evaluation structure.
         let mask = self.lower_expr_value(cond)?;
         let then_operand = self.lower_expr_value(then_value)?;
         let else_operand = self.lower_expr_value(else_value)?;
