@@ -1,7 +1,7 @@
 //! Command handlers for the `faber` binary.
 //!
 //! Package and radix-delegated commands are dispatched here; Faber-specific
-//! handlers live in [`init`], [`explain`], [`run`], and [`test`].
+//! handlers live in [`init`], [`explain`], `run`, and `test`.
 
 mod archive;
 mod check_air;
