@@ -1,12 +1,13 @@
 // Fixture casts are small known-in-range numbers.
 #![allow(clippy::cast_possible_truncation)]
 use super::build_device_program;
+use super::constructor::cycle_from;
 use crate::abi::{MirKernelResourceAccess, MirKernelResourceKind};
 use crate::device::MirCompanionMap;
 use crate::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap};
 use crate::device_program::{
     BufferId, BufferLifetime, BufferRole, DeviceGradientLink, DeviceProgram, DeviceProgramLifetime,
-    DeviceTrainableParam, DeviceTrainingFacts, ObservationCadence,
+    DeviceTrainableParam, DeviceTrainingFacts, LaunchId, ObservationCadence,
 };
 use crate::device_semantics::{
     DeviceSemantics, LosslessMirCompanionEntry, MirCompanionSelectedInput,
@@ -24,7 +25,7 @@ use crate::{
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeId, TypeTable};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn f32(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32))
@@ -3369,4 +3370,52 @@ fn renaming_every_kernel_parameter_changes_only_names() {
     );
     // The chain is real in both: the medius buffer has one edge.
     assert_eq!(semantics_a.dependencies.len(), 1);
+}
+
+fn cycle_launch(id: u32) -> LaunchId {
+    LaunchId(id)
+}
+
+/// A long acyclic chain completes without recursion or quadratic path scans.
+#[test]
+fn a_long_acyclic_launch_chain_walks_without_recursing() {
+    const LENGTH: u32 = 100_000;
+    let mut dependents: BTreeMap<LaunchId, BTreeSet<LaunchId>> = BTreeMap::new();
+    for id in 0..LENGTH - 1 {
+        dependents.insert(
+            cycle_launch(id),
+            [cycle_launch(id + 1)].into_iter().collect(),
+        );
+    }
+    let mut visited = BTreeSet::new();
+    let mut path = Vec::new();
+    assert_eq!(
+        cycle_from(cycle_launch(0), &dependents, &mut visited, &mut path),
+        None
+    );
+    assert!(path.is_empty(), "the walk unwinds its path: {path:?}");
+}
+
+/// A back edge in a long chain returns precisely the closed cycle slice.
+#[test]
+fn a_back_edge_over_a_long_chain_closes_the_exact_cycle() {
+    const LENGTH: u32 = 50_000;
+    const CYCLE_START: u32 = LENGTH - 10;
+    let mut dependents: BTreeMap<LaunchId, BTreeSet<LaunchId>> = BTreeMap::new();
+    for id in 0..LENGTH - 1 {
+        dependents.insert(
+            cycle_launch(id),
+            [cycle_launch(id + 1)].into_iter().collect(),
+        );
+    }
+    dependents
+        .entry(cycle_launch(LENGTH - 1))
+        .or_default()
+        .insert(cycle_launch(CYCLE_START));
+    let mut visited = BTreeSet::new();
+    let mut path = Vec::new();
+    let cycle =
+        cycle_from(cycle_launch(0), &dependents, &mut visited, &mut path).unwrap_or_default();
+    let expected: Vec<LaunchId> = (CYCLE_START..LENGTH).map(cycle_launch).collect();
+    assert_eq!(cycle, expected);
 }

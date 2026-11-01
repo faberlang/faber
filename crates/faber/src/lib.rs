@@ -14,7 +14,13 @@
 
 mod explain_locale;
 mod explain_render;
-/// Input routing hints and locale-flag shape checks before package discovery.
+// Shared with `build.rs` (which includes the same file); in the lib the code
+// is live only for the contract tests.
+#[cfg_attr(not(test), allow(dead_code))]
+mod build_env;
+#[cfg(test)]
+#[path = "build_env_test.rs"]
+mod build_env_tests;
 pub mod input_shape;
 /// Best-effort prompt and in-memory rendering writes.
 pub mod io_buf;
