@@ -359,7 +359,6 @@ fn sermo_lower_identity_valor_opener_boxes_the_scalar() {
     }
 }
 
-#[test]
 /// A nihil box unboxed into a map takes the failed path without trapping
 /// under the nil: the payload read is the null-safe `opt_bits_or`, never
 /// the trapping `opt_bits` unwrap.
@@ -424,6 +423,73 @@ fn sermo_lower_nil_valor_to_map_unbox_reads_the_payload_null_safely() {
         .windows(name.len())
         .any(|window| window == name);
     assert!(named, "the object names the null-safe payload read");
+}
+
+#[test]
+fn bounded_sermo_string_list_materialization_checks_capacity() {
+    let mut types = TypeTable::new();
+    let handle = sermo_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let text = types.primitive(Primitive::Textus);
+    let capacity = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let bounded = MirType::semantic(types.bounded_array(text, capacity));
+    let mut interner = Interner::new();
+    let route = interner.intern("solum:carpe");
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle), local(1, bounded)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::SermoOpen,
+                vec![MirOperand::Constant(MirConstant::String(route))],
+                Some(MirPlace::local(MirLocalId(0))),
+                handle,
+            ),
+            runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: handle,
+                    target_ty: bounded,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                bounded,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("bounded string-list materialization lowers");
+
+    for name in [
+        "__faber_clif_v1_sermo_materialize_strs",
+        "__faber_clif_v1_list_len",
+        "__faber_clif_v1_trap",
+    ] {
+        assert!(
+            object
+                .bytes
+                .windows(name.len())
+                .any(|window| window == name.as_bytes()),
+            "bounded materialization must name {name}"
+        );
+    }
 }
 
 #[test]

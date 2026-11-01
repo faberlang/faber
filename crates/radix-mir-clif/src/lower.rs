@@ -4957,6 +4957,13 @@ impl FunctionLower<'_, '_> {
         }
         let types = self.state.input.types;
         let target = resolve(types, conversion.target_ty.semantic_id()).clone();
+        let list_capacity = match &target {
+            Type::BoundedArray { capacity, .. } => match types.get_index(*capacity) {
+                radix_types::IndexExpr::Literal(capacity) => Some(*capacity),
+                _ => return Err(Decline::new("bounded sermo list capacity")),
+            },
+            _ => None,
+        };
         let reply = match &target {
             Type::Primitive(Primitive::Vacuum) => Reply::Drain,
             Type::Primitive(Primitive::Numerus) => Reply::Int,
@@ -4993,6 +5000,7 @@ impl FunctionLower<'_, '_> {
             }
             return Ok(());
         };
+        let mut list_fallback = None;
         let (value, rep) = match reply {
             Reply::Drain => {
                 self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
@@ -5040,6 +5048,7 @@ impl FunctionLower<'_, '_> {
             }
             Reply::Bytes => {
                 let fallback = self.sermo_fallback(conversion, types::I64)?;
+                list_fallback = Some(fallback);
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_BYTES, &[handle, fallback])?,
                     Rep::List,
@@ -5047,6 +5056,7 @@ impl FunctionLower<'_, '_> {
             }
             Reply::Strs => {
                 let fallback = self.sermo_fallback(conversion, types::I64)?;
+                list_fallback = Some(fallback);
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_STRS, &[handle, fallback])?,
                     Rep::List,
@@ -5087,6 +5097,17 @@ impl FunctionLower<'_, '_> {
             self.sermo_fault_crossing(handle)?;
         }
         let value = value.ok_or_else(|| Decline::new("sermo materialize result"))?;
+        let value = if rep == Rep::List {
+            let region = self.recovery_region(conversion);
+            let recovery = match (&conversion.recovery, region, list_fallback) {
+                (Some(_), None, Some(fallback)) => Some((fallback, Rep::List)),
+                _ => None,
+            };
+            let failed = self.over_capacity(value, list_capacity)?;
+            self.finish_conversion(value, failed, recovery, Rep::List, region)?
+        } else {
+            value
+        };
         // A destination may hold the optional of the materialized value
         // (`consolum:lege` materializes `textus` into `string ∪ none`).
         let (variable, slot_rep) = self.place_slot(destination)?;
