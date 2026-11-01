@@ -1,9 +1,9 @@
-//! Producers of integer interval facts (need, slice 3).
+//! Producers of integer interval facts for typechecking.
 //!
 //! The engine in `flow_range.rs` holds, joins and kills interval facts; this
-//! module decides what the checker may put in it. The one consumer so far is
-//! `flow_range_access.rs` (a proven list/text `at`/`slice` needs no handler);
-//! nothing here removes a runtime check.
+//! module decides what the checker may put in it. The consumers in
+//! `flow_range_access.rs` and `flow_range_index.rs` use those facts to prove
+//! accesses safe. This module produces facts but does not remove runtime checks.
 //!
 //! WHERE FACTS COME FROM
 //! =====================
@@ -45,8 +45,8 @@ use super::flow_range::{AxisIdentity, BoundKey, Endpoint, FactValue, IntRange, a
 
 use super::{DefId, IndexExpr, IndexId, Primitive, Symbol, Type, TypeChecker, TypeId};
 
-/// An absolute bound out at the 64-bit representation limit is that limit, not
-/// a fact (a bare `numerus` is unbounded for this purpose).
+/// Keep absolute endpoints within the flow-fact envelope; a bare `numerus` is
+/// unbounded for this purpose.
 fn finite(value: i128) -> Option<i128> {
     const LIMIT: i128 = 1 << 62;
     (-LIMIT..=LIMIT).contains(&value).then_some(value)

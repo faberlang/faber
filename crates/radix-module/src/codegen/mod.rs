@@ -275,7 +275,7 @@ use crate::semantic::{NumericWidth, Primitive, Type, TypeId};
 /// re-exported here for path stability (`crate::codegen::Target`,
 /// `crate::codegen::OutputMode`, `radix::Target`,
 /// `radix_module::codegen::Target`).
-pub use radix_target::{Leaf, OutputMode, Target};
+pub use radix_target::{Leaf, OutputMode, PackageMirArtifactRoute, Target};
 
 fn unavailable_target_error(target: Target) -> CodegenError {
     let feature = target.required_feature().unwrap_or("full-targets");
@@ -887,9 +887,21 @@ fn go_selective_import_bindings(
             let exported = import_item.name;
             let canonical = resolver.imported_export_canonical_name(import.path, exported);
             if let Some(sig) = resolver.namespace_file_function(import.path, exported) {
-                // The stdio write surface is the one member family the Go
-                // backend owns a body spelling for; its shape is fixed, so the
-                // interface signature must match the shim the backend emits.
+                // WHY: the console write shims spell the console *library*
+                // module's bodies — the one member family the Go backend owns
+                // a stdout/stderr spelling for. The canonical name and the
+                // fixed signature alone never identify the provider: a local
+                // sibling module that happens to export `print(string) ⇥`
+                // would be silently replaced by the shim and its own body
+                // never run. Both the import path and the interface identity
+                // must name `norma:console` before a shim is installed;
+                // anything else falls through to the named refusal.
+                if !is_console_module(
+                    analysis.interner().resolve(import.path),
+                    resolver.namespace_file_identity(import.path),
+                ) {
+                    continue;
+                }
                 let shim = match analysis.interner().resolve(canonical) {
                     "print" | "write_line" => StdioWriteShim::Line,
                     "write_partial" => StdioWriteShim::Partial,
@@ -912,7 +924,26 @@ fn go_selective_import_bindings(
                     // A list const has no single-file identity on this target.
                     InterfaceConstValue::List(_) => continue,
                 };
-                found.insert(import_item.def_id, ImportedSelectiveBinding::Const { value, ty });
+                // TARGET: an unaliased const whose provider is a package
+                // module needs no consumer-side declaration: package
+                // assembly flattens the provider's own Go file into the same
+                // `package main`, and that file already declares the member
+                // under the binding's spelling. Re-declaring it here is a
+                // duplicate declaration `go build` rejects. An aliased
+                // binding, or an interface without the package identity (a
+                // contract install or the single-file driver path, where no
+                // provider file travels), keeps its own declaration.
+                if import_item.alias.is_none()
+                    && canonical == exported
+                    && matches!(
+                        resolver.namespace_file_identity(import.path),
+                        Some(identity) if identity.provider == "package"
+                    )
+                {
+                    found.insert(import_item.def_id, ImportedSelectiveBinding::ProviderConst);
+                } else {
+                    found.insert(import_item.def_id, ImportedSelectiveBinding::Const { value, ty });
+                }
             } else if resolver
                 .namespace_file_type(import.path, exported)
                 .is_some()
@@ -924,6 +955,32 @@ fn go_selective_import_bindings(
         }
     }
     found
+}
+
+/// Whether an import edge names the console library module: the path spells
+/// `norma:console` (either separator form) and the interface identity agrees.
+///
+/// EDGE: the same module carries two documented identity shapes
+/// (`lib/norma/locale/*/pack.toml`): `provider = "norma"` on the driver path
+/// and `provider = "package", package = "norma"` on the package path. A
+/// local sibling module never matches: its path is relative (`./…`), and a
+/// project named `norma` still imports its own `console.fab` by a relative
+/// path, never by the library spelling.
+#[cfg(feature = "hir-go")]
+fn is_console_module(import_path: &str, identity: Option<&crate::file_interface::InterfaceLibraryIdentity>) -> bool {
+    let Some((provider, module)) = import_path.split_once([':', '/']) else {
+        return false;
+    };
+    if provider != "norma" || module != "console" {
+        return false;
+    }
+    matches!(
+        identity,
+        Some(identity)
+            if identity.module_path.as_slice() == ["console"]
+                && (identity.provider == "norma"
+                    || identity.package.as_deref() == Some("norma"))
+    )
 }
 
 /// Whether the interface signature of a console write member is the fixed

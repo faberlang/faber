@@ -12,7 +12,8 @@ use radix_codegen_shared::CodegenError;
 use radix_hir::{HirArrayElement, HirCallArg, HirExpression};
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
-use radix_types::MirCollectionOp;
+use radix_lexer::octeti_literal::decode_octeti_hex;
+use radix_types::{BitsWidth, MirCollectionOp};
 use std::fmt::Write as _;
 
 impl Emitter<'_> {
@@ -79,6 +80,40 @@ impl Emitter<'_> {
             format!("faber_list_{}_new(faber_a, 0)", self.elem_suffix(elem)?)
         };
         Ok(self.list_operand(text, elem))
+    }
+
+    /// `|de ad be ef|`: a byte-buffer literal. The front end validated the
+    /// hex payload when it typed the literal (`check_octeti_literal`), so a
+    /// decode failure here is a compiler defect, not a program error. The
+    /// literal's own type is always the unbounded byte list
+    /// (`TypeTable::octeti_list`: an array of `b8`), so the bytes are stored
+    /// faithfully as one fresh arena `faber_list_b8` — the same carrier and
+    /// copy a `[0xde, 0xad]` list literal builds — and `||` is `empty` (a
+    /// list with no storage yet).
+    pub(crate) fn octeti_literal(&mut self, symbol: Symbol) -> Result<Operand, CodegenError> {
+        let elem = Elem::Bits(BitsWidth::B8);
+        let raw = self.names.resolve_symbol(symbol);
+        let bytes = decode_octeti_hex(raw).map_err(|err| CodegenError {
+            message: format!("byte-buffer literal failed codegen validation: {err:?}"),
+            args: Vec::new(),
+        })?;
+        if bytes.is_empty() {
+            self.support.need(Helper::List(elem, ListOp::New));
+            return Ok(self.list_operand("faber_list_b8_new(faber_a, 0)".to_owned(), elem));
+        }
+        let mut items = String::new();
+        for (index, byte) in bytes.iter().enumerate() {
+            if index > 0 {
+                items.push_str(", ");
+            }
+            write!(items, "0x{byte:02x}").ok();
+        }
+        self.support.need(Helper::List(elem, ListOp::Of));
+        let call = format!(
+            "faber_list_b8_of(faber_a, {count}, (uint8_t[]){{{items}}})",
+            count = bytes.len(),
+        );
+        Ok(self.list_operand(call, elem))
     }
 
     /// `[a, b, c]`: the elements, evaluated in order, copied in one call.

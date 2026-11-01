@@ -6,7 +6,7 @@ use crate::value::MatrixValue;
 use crate::{MapKey, Runner, RunnerError, Value};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
-use radix_lexer::{Interner, Span};
+use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::{
     MirConstant, MirConversion, MirConversionFlavor, MirNamedOperand, MirOperand, MirProgram,
     MirStructFieldDefaults, MirType, MirValidationContext,
@@ -82,6 +82,401 @@ fn nested_genus_field_absent_from_json_takes_its_declared_default() {
         matches!(inner.borrow().get(&count_field), Some(Value::Int(5))),
         "nested field: {:?}",
         inner.borrow().get(&count_field)
+    );
+}
+
+/// One `json`/`valor` source converting into a genus through the runner
+/// seam, with the test's own interner so field symbols resolve to their wire
+/// keys (a fresh interner would renumber them).
+fn convert_genus(
+    types: &TypeTable,
+    context: &MirValidationContext<'_>,
+    interner: &Interner,
+    source_ty: TypeId,
+    target_ty: TypeId,
+    source: Value,
+) -> Result<Value, RunnerError> {
+    let program = MirProgram::new();
+    let mut host = BufferHost::default();
+    let mut runner = Runner::new(&program, context, types, interner, &mut host);
+    runner.eval_runtime_convert(
+        &MirConversion {
+            store: None,
+            flavor: MirConversionFlavor::Runtime,
+            source_ty: MirType::semantic(source_ty),
+            target_ty: MirType::semantic(target_ty),
+            params: vec![],
+            recovery: None,
+            struct_defaults: vec![],
+        },
+        source,
+        Span::default(),
+    )
+}
+
+/// The genus shape the JSON extraction tests share: `Leaf { ratio: f64 }` and
+/// `Outer { gamma: f64, cells: int, note: f64 optional, leaf: Leaf, leaves:
+/// list<Leaf>, index: map<string, Leaf> }`, matching the metadata a real
+/// lowering records (`note` is optional; every other field is required).
+struct JsonGenusShape {
+    json: TypeId,
+    valor: TypeId,
+    outer: TypeId,
+    outer_def: DefId,
+    fractus: TypeId,
+    numerus: TypeId,
+    leaf_ty: TypeId,
+    leaves_ty: TypeId,
+    index_ty: TypeId,
+}
+
+fn json_genus_shape(types: &mut TypeTable) -> JsonGenusShape {
+    let leaf_def = DefId(61);
+    let outer_def = DefId(62);
+    let json = types.primitive(Primitive::Json);
+    let valor = types.primitive(Primitive::Valor);
+    let fractus = types.primitive(Primitive::Fractus);
+    let numerus = types.primitive(Primitive::Numerus);
+    let textus = types.primitive(Primitive::Textus);
+    let leaf_ty = types.intern(Type::Struct(leaf_def));
+    let leaves_ty = types.intern(Type::Array(leaf_ty));
+    let index_ty = types.intern(Type::Map(textus, leaf_ty));
+    let outer = types.intern(Type::Struct(outer_def));
+    JsonGenusShape {
+        json,
+        valor,
+        outer,
+        outer_def,
+        fractus,
+        numerus,
+        leaf_ty,
+        leaves_ty,
+        index_ty,
+    }
+}
+
+/// The runner metadata for [`json_genus_shape`]: field types for both genera
+/// and the `optional` set a real lowering records (`note`; every other field
+/// is required).
+fn json_genus_context<'a>(
+    types: &'a TypeTable,
+    interner: &Interner,
+    shape: &JsonGenusShape,
+) -> MirValidationContext<'a> {
+    let gamma = interner.lookup("gamma").expect("gamma interned");
+    let cells = interner.lookup("cells").expect("cells interned");
+    let note = interner.lookup("note").expect("note interned");
+    let leaf = interner.lookup("leaf").expect("leaf interned");
+    let leaves = interner.lookup("leaves").expect("leaves interned");
+    let index = interner.lookup("index").expect("index interned");
+    let ratio = interner.lookup("ratio").expect("ratio interned");
+    let leaf_def = DefId(61);
+    let outer_def = DefId(62);
+    let mut context = MirValidationContext::new(types);
+    context.struct_fields.insert(
+        leaf_def,
+        [(ratio, MirType::semantic(shape.fractus))]
+            .into_iter()
+            .collect(),
+    );
+    let mut outer_fields = FxHashMap::default();
+    outer_fields.insert(gamma, MirType::semantic(shape.fractus));
+    outer_fields.insert(cells, MirType::semantic(shape.numerus));
+    outer_fields.insert(note, MirType::semantic(shape.fractus));
+    outer_fields.insert(leaf, MirType::semantic(shape.leaf_ty));
+    outer_fields.insert(leaves, MirType::semantic(shape.leaves_ty));
+    outer_fields.insert(index, MirType::semantic(shape.index_ty));
+    context.struct_fields.insert(outer_def, outer_fields);
+    context
+        .optional_struct_fields
+        .insert(outer_def, [note].into_iter().collect());
+    context
+}
+
+/// A JSON object value from `(key, value)` pairs.
+fn json_object(pairs: &[(&str, Value)]) -> Value {
+    let mut map = FxHashMap::default();
+    for (key, value) in pairs {
+        map.insert(MapKey::Str((*key).to_owned()), value.clone());
+    }
+    Value::Map(Rc::new(RefCell::new(map)))
+}
+
+/// The complete happy-path document for [`json_genus_shape`], with `gamma`
+/// and `cells` overridable so each rejection test changes exactly one field.
+fn json_genus_document(gamma: Value, cells: Value) -> Value {
+    json_object(&[
+        ("gamma", gamma),
+        ("cells", cells),
+        ("leaf", json_object(&[("ratio", Value::Float(1.5))])),
+        (
+            "leaves",
+            Value::Array(Rc::new(RefCell::new(vec![
+                json_object(&[("ratio", Value::Float(2.5))]),
+                json_object(&[("ratio", Value::Float(3.5))]),
+            ]))),
+        ),
+        (
+            "index",
+            json_object(&[("k", json_object(&[("ratio", Value::Float(4.5))]))]),
+        ),
+    ])
+}
+
+/// Intern the field names of [`json_genus_shape`] so the test's interner
+/// resolves the same symbols the context metadata records.
+fn intern_json_genus_names(interner: &mut Interner) {
+    for name in ["gamma", "cells", "note", "leaf", "leaves", "index", "ratio"] {
+        interner.intern(name);
+    }
+}
+
+#[test]
+fn json_genus_decodes_nested_genera_lists_and_maps() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    intern_json_genus_names(&mut interner);
+    let shape = json_genus_shape(&mut types);
+    let context = json_genus_context(&types, &interner, &shape);
+
+    let converted = convert_genus(
+        &types,
+        &context,
+        &interner,
+        shape.json,
+        shape.outer,
+        json_genus_document(Value::Float(1.4), Value::Int(100)),
+    )
+    .expect("json to genus conversion");
+
+    let Value::Struct(def, outer) = converted else {
+        panic!("expected a genus value, got {converted:?}");
+    };
+    assert_eq!(def, shape.outer_def);
+    let gamma = interner.lookup("gamma").unwrap();
+    let leaf = interner.lookup("leaf").unwrap();
+    let leaves = interner.lookup("leaves").unwrap();
+    let index = interner.lookup("index").unwrap();
+    let ratio = interner.lookup("ratio").unwrap();
+    let outer = outer.borrow();
+    assert!(
+        matches!(outer.get(&gamma), Some(Value::Float(1.4))),
+        "gamma: {:?}",
+        outer.get(&gamma)
+    );
+    let Some(Value::Struct(_, leaf_value)) = outer.get(&leaf).cloned() else {
+        panic!("expected the nested genus value");
+    };
+    assert!(
+        matches!(leaf_value.borrow().get(&ratio), Some(Value::Float(1.5))),
+        "ratio: {:?}",
+        leaf_value.borrow().get(&ratio)
+    );
+    let Some(Value::Array(leaves_value)) = outer.get(&leaves).cloned() else {
+        panic!("expected the leaves lista");
+    };
+    assert_eq!(leaves_value.borrow().len(), 2);
+    let Some(Value::Map(index_value)) = outer.get(&index).cloned() else {
+        panic!("expected the index tabula");
+    };
+    assert!(
+        matches!(
+            index_value.borrow().get(&MapKey::Str("k".to_owned())),
+            Some(Value::Struct(_, _))
+        ),
+        "index entries must be genus values"
+    );
+}
+
+/// Replace one `("key", value)` member of a JSON object document.
+fn set_field(document: &mut Value, key: &str, value: Value) {
+    let Value::Map(map) = document else {
+        panic!("expected a json object");
+    };
+    map.borrow_mut().insert(MapKey::Str(key.to_owned()), value);
+}
+
+/// Remove one member of a JSON object document.
+fn remove_field(document: &mut Value, key: &str) {
+    let Value::Map(map) = document else {
+        panic!("expected a json object");
+    };
+    map.borrow_mut().remove(&MapKey::Str(key.to_owned()));
+}
+
+#[test]
+fn json_genus_missing_required_field_fails_at_every_depth() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    intern_json_genus_names(&mut interner);
+    let shape = json_genus_shape(&mut types);
+    let context = json_genus_context(&types, &interner, &shape);
+
+    // Each case is the complete happy-path document with exactly one field
+    // emptied or removed, so the failure is attributable to that depth.
+    let mut nested_genus = json_genus_document(Value::Float(1.4), Value::Int(100));
+    set_field(&mut nested_genus, "leaf", json_object(&[]));
+    let mut list_element = json_genus_document(Value::Float(1.4), Value::Int(100));
+    set_field(
+        &mut list_element,
+        "leaves",
+        Value::Array(Rc::new(RefCell::new(vec![
+            json_object(&[("ratio", Value::Float(2.5))]),
+            json_object(&[]),
+        ]))),
+    );
+    let mut map_value = json_genus_document(Value::Float(1.4), Value::Int(100));
+    set_field(
+        &mut map_value,
+        "index",
+        json_object(&[("k", json_object(&[]))]),
+    );
+    let mut top_level = json_genus_document(Value::Float(1.4), Value::Int(100));
+    remove_field(&mut top_level, "cells");
+    let cases: [(&str, Value); 4] = [
+        ("top level", top_level),
+        ("nested genus", nested_genus),
+        ("list element", list_element),
+        ("map value", map_value),
+    ];
+    for (label, document) in cases {
+        let result = convert_genus(
+            &types,
+            &context,
+            &interner,
+            shape.json,
+            shape.outer,
+            document,
+        );
+        assert!(result.is_err(), "{label}: missing required field must fail");
+    }
+}
+
+#[test]
+fn json_genus_fields_do_not_coerce_strings_booleans_or_fractional_floats() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    intern_json_genus_names(&mut interner);
+    let shape = json_genus_shape(&mut types);
+    let context = json_genus_context(&types, &interner, &shape);
+
+    let string_for_f64 = json_genus_document(Value::Str("1.4".to_owned()), Value::Int(100));
+    let bool_for_int = json_genus_document(Value::Float(1.4), Value::Bool(true));
+    let float_for_int = json_genus_document(Value::Float(1.4), Value::Float(100.5));
+    let numeric_string_in_list = json_object(&[
+        ("gamma", Value::Float(1.4)),
+        ("cells", Value::Int(100)),
+        ("leaf", json_object(&[("ratio", Value::Float(1.5))])),
+        (
+            "leaves",
+            Value::Array(Rc::new(RefCell::new(vec![
+                json_object(&[("ratio", Value::Str("2.5".to_owned()))]),
+                json_object(&[("ratio", Value::Float(3.5))]),
+            ]))),
+        ),
+        (
+            "index",
+            json_object(&[("k", json_object(&[("ratio", Value::Float(4.5))]))]),
+        ),
+    ]);
+    for (label, document) in [
+        ("numeric string for fractus", string_for_f64),
+        ("boolean for numerus", bool_for_int),
+        ("fractional float for numerus", float_for_int),
+        ("numeric string in a list element", numeric_string_in_list),
+    ] {
+        let result = convert_genus(
+            &types,
+            &context,
+            &interner,
+            shape.json,
+            shape.outer,
+            document,
+        );
+        assert!(
+            result.is_err(),
+            "{label}: dynamic extraction must not coerce"
+        );
+    }
+}
+
+#[test]
+fn json_genus_integer_field_widens_into_fractus() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    intern_json_genus_names(&mut interner);
+    let shape = json_genus_shape(&mut types);
+    let context = json_genus_context(&types, &interner, &shape);
+
+    let document = json_genus_document(Value::Int(2), Value::Int(100));
+    let converted = convert_genus(
+        &types,
+        &context,
+        &interner,
+        shape.json,
+        shape.outer,
+        document,
+    )
+    .expect("an integer payload widens into a fractus field");
+    let Value::Struct(_, outer) = converted else {
+        panic!("expected a genus value");
+    };
+    let gamma = interner.lookup("gamma").unwrap();
+    assert!(
+        matches!(outer.borrow().get(&gamma), Some(Value::Float(2.0))),
+        "gamma: {:?}",
+        outer.borrow().get(&gamma)
+    );
+}
+
+#[test]
+fn json_and_valor_missing_field_policies_stay_distinct() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    intern_json_genus_names(&mut interner);
+    let shape = json_genus_shape(&mut types);
+    let context = json_genus_context(&types, &interner, &shape);
+
+    // The same complete document with `cells` missing: the JSON policy fails
+    // the conversion (a required field), while the valor policy zero-fills
+    // the defaultable numerus slot, as `docs/design/conversio-valor.md`
+    // records.
+    let mut cells_missing = json_genus_document(Value::Float(1.4), Value::Int(100));
+    let Value::Map(map) = &mut cells_missing else {
+        panic!("expected a json object");
+    };
+    map.borrow_mut().remove(&MapKey::Str("cells".to_owned()));
+
+    let json_result = convert_genus(
+        &types,
+        &context,
+        &interner,
+        shape.json,
+        shape.outer,
+        cells_missing.clone(),
+    );
+    assert!(
+        json_result.is_err(),
+        "json: a missing required field must fail"
+    );
+
+    let valor_result = convert_genus(
+        &types,
+        &context,
+        &interner,
+        shape.valor,
+        shape.outer,
+        cells_missing,
+    )
+    .expect("valor: a defaultable field zero-fills");
+    let Value::Struct(_, outer) = valor_result else {
+        panic!("expected a genus value");
+    };
+    let cells = interner.lookup("cells").unwrap();
+    assert!(
+        matches!(outer.borrow().get(&cells), Some(Value::Int(0))),
+        "cells: {:?}",
+        outer.borrow().get(&cells)
     );
 }
 
@@ -258,6 +653,133 @@ fn matrix_to_tensor_of_mismatched_literal_shape_fails_without_recovery() {
     assert!(
         result.is_err(),
         "a 2x2 matrix must not become a five-cell rank-1 tensor: {result:?}"
+    );
+}
+
+/// The runner metadata for a one-field genus whose declared field type is
+/// `field_ty`, so a JSON document `{"ratio": …}` decodes into that field.
+/// Callers intern `ratio` and intern the genus before the context borrows
+/// the type table.
+fn single_field_genus<'a>(
+    types: &'a TypeTable,
+    ratio: Symbol,
+    def: DefId,
+    field_ty: TypeId,
+) -> MirValidationContext<'a> {
+    let mut context = MirValidationContext::new(types);
+    context.struct_fields.insert(
+        def,
+        [(ratio, MirType::semantic(field_ty))].into_iter().collect(),
+    );
+    context
+}
+
+/// 16777217 is not a binary32 value: the static `↦ f32` slot rounds it to
+/// 2^24, and a dynamic decode must land on the same cell.
+fn f32_slot_value() -> f64 {
+    f64::from(16777217.0_f64 as f32)
+}
+
+#[test]
+fn json_genus_f32_field_rounds_exactly_as_the_static_path() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let ratio = interner.intern("ratio");
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f64_ty = types.primitive(Primitive::Fractus);
+    let json = types.primitive(Primitive::Json);
+    let genus = types.intern(Type::Struct(DefId(71)));
+    let context = single_field_genus(&types, ratio, DefId(71), f32_ty);
+
+    for (label, payload) in [
+        ("float payload", Value::Float(16777217.0)),
+        ("integer payload", Value::Int(16777217)),
+    ] {
+        let converted = convert_genus(
+            &types,
+            &context,
+            &interner,
+            json,
+            genus,
+            json_object(&[("ratio", payload)]),
+        )
+        .unwrap_or_else(|error| panic!("{label}: json to genus conversion failed: {error:?}"));
+        let Value::Struct(_, fields) = converted else {
+            panic!("{label}: expected a genus value");
+        };
+        let Some(Value::Float(stored)) = fields.borrow().get(&ratio).cloned() else {
+            panic!("{label}: expected the f32 field");
+        };
+        assert_eq!(stored, f32_slot_value(), "{label}: the f32 slot must round");
+
+        // Widening read-back: the rounded binary32 cell widens to f64
+        // unchanged, so the decode — not the read — did the rounding.
+        let widened = convert_register(&types, &context, f32_ty, f64_ty, Value::Float(stored))
+            .expect("f32 widens into f64");
+        assert_eq!(widened, Value::Float(f32_slot_value()));
+    }
+}
+
+#[test]
+fn valor_to_sized_fractus_rounds_exactly_as_the_static_path() {
+    let mut types = TypeTable::new();
+    let valor = types.primitive(Primitive::Valor);
+    let f64_ty = types.primitive(Primitive::Fractus);
+    let f16_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
+    let bf16_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::BF16);
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let context = MirValidationContext::new(&types);
+
+    // The dynamic row and the static `↦ fractus<W>` row must land on the
+    // same cell for every payload and every float width.
+    for width in [f16_ty, bf16_ty, f32_ty] {
+        for (label, payload) in [
+            ("integer payload", Value::Int(16777217)),
+            ("float payload", Value::Float(16777217.0)),
+            ("exact payload", Value::Float(1.25)),
+        ] {
+            let static_row = convert_register(&types, &context, f64_ty, width, payload.clone())
+                .unwrap_or_else(|error| panic!("{label}: static ↦ fractus failed: {error:?}"));
+            let dynamic_row = convert_register(&types, &context, valor, width, payload)
+                .unwrap_or_else(|error| panic!("{label}: valor ↦ fractus failed: {error:?}"));
+            assert_eq!(dynamic_row, static_row, "{label}");
+        }
+    }
+
+    // Grounding: 16777217 rounds to 2^24 at the f32 slot, never to itself.
+    let converted = convert_register(&types, &context, valor, f32_ty, Value::Int(16777217))
+        .expect("valor to f32");
+    assert_eq!(converted, Value::Float(f32_slot_value()));
+    assert_ne!(converted, Value::Float(16777217.0));
+}
+
+#[test]
+fn json_genus_alias_field_decodes_as_its_target() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let ratio = interner.intern("ratio");
+    let fractus = types.primitive(Primitive::Fractus);
+    let alias = types.intern(Type::Alias(DefId(9_100), fractus));
+    let json = types.primitive(Primitive::Json);
+    let genus = types.intern(Type::Struct(DefId(72)));
+    let context = single_field_genus(&types, ratio, DefId(72), alias);
+
+    let converted = convert_genus(
+        &types,
+        &context,
+        &interner,
+        json,
+        genus,
+        json_object(&[("ratio", Value::Float(1.5))]),
+    )
+    .expect("an alias field decodes as its target type");
+    let Value::Struct(_, fields) = converted else {
+        panic!("expected a genus value");
+    };
+    assert!(
+        matches!(fields.borrow().get(&ratio), Some(Value::Float(1.5))),
+        "alias field: {:?}",
+        fields.borrow().get(&ratio)
     );
 }
 

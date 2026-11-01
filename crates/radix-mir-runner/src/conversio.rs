@@ -134,17 +134,18 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let target = self.types.get(target_ty).clone();
         if self.is_dynamic_source(source_ty) && !matches!(target, Type::Primitive(Primitive::Valor))
         {
-            let missing_policy = if matches!(target, Type::Primitive(Primitive::Json)) {
-                MissingFieldPolicy::Json
-            } else {
-                MissingFieldPolicy::Valor
-            };
+            // A `valor`/`ignotum` source extracts dynamically with the
+            // `valor` field policy. The stricter JSON missing-field policy is
+            // owned by a JSON source, never by a target: `valor ↦ json` takes
+            // `require_json_value`, which consults no policy, and a `json`
+            // source reaches its genus extraction through `convert_to_struct`,
+            // which selects the JSON policy from the source type.
             return match self.extract_dynamic_value_for_type(
                 value,
                 target_ty,
                 struct_defaults,
                 span,
-                missing_policy,
+                MissingFieldPolicy::Valor,
             ) {
                 Ok(value) => Ok(value),
                 Err(_) => self.recover_or_fail(recovery, span, &dynamic_conversion_error(&target)),
