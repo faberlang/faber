@@ -300,7 +300,7 @@ impl HirAnnotation {
 
 impl HirAnnotation {
     /// The safety tier of an `@ nucleum` annotation: the tier word the author
-    /// wrote, or [`KernelTier::Default`] for every other family and for an
+    /// wrote, or `KernelTier::Default` for every other family and for an
     /// annotation with no tier. Lowering records the tier as one `tier`
     /// field holding its Latin keyword identity.
     #[must_use]
@@ -936,7 +936,7 @@ pub struct HirImportItem {
 pub enum HirBreakableKind {
     /// `fac { }` try body (not the `cape` handler).
     Fac,
-    /// `fac omnia { }` try body: same breakable semantics as [`Fac`]; the
+    /// `fac omnia { }` try body: same breakable semantics as `Fac`; the
     /// marker stays in HIR for re-emission and enables deferred delivery of
     /// recoverable kernel errors to the owning handler in runner/device code.
     FacOmnia,
@@ -946,8 +946,8 @@ pub enum HirBreakableKind {
     /// its authored form and per-iteration delivery information for the runner.
     FacOmniaLoop,
     /// `fac machina { }` (en `do device`) try body: a checked device-resident
-    /// region. It is a breakable scope like [`Fac`] and lowers exactly as
-    /// [`FacOmnia`] in V0.
+    /// region. It is a breakable scope like `Fac` and lowers exactly as
+    /// `FacOmnia` in V0.
     FacMachina,
     /// Marker on the synthesized loop block of `fac machina { } … dum cond`;
     /// like [`HirBreakableKind::FacOmniaLoop`] it is not a breakable scope.
