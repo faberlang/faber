@@ -49,7 +49,7 @@ fn open_data_boxes_inf_with_canonical_integer_tags_and_exact_payloads() {
         assert!(!recovered.is_null());
         assert_eq!(unsafe { inf::text(recovered) }, digits);
 
-        let list = list_new_from(arena, vec![(TAG_INF, value as i64)]);
+        let list = list_new_from(arena, &[(TAG_INF, value as i64)]);
         let boxed_list = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, list as i64) };
         let elements = unsafe { list_ref((*boxed_list).bits as *const List) };
         let (element_tag, bits) = elements.items[0];
@@ -202,8 +202,8 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
             )
         };
     }
-    let left = list_new_from(crate::test_arena_ptr(), vec![(TAG_INT, 41), (TAG_BOOL, 1)]);
-    let right = list_new_from(crate::test_arena_ptr(), vec![(TAG_INT, 41), (TAG_BOOL, 1)]);
+    let left = list_new_from(crate::test_arena_ptr(), &[(TAG_INT, 41), (TAG_BOOL, 1)]);
+    let right = list_new_from(crate::test_arena_ptr(), &[(TAG_INT, 41), (TAG_BOOL, 1)]);
     unsafe {
         __faber_clif_v1_map_set(
             crate::test_arena_ptr(),
@@ -274,7 +274,7 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
 
     let list = list_new_from(
         crate::test_arena_ptr(),
-        vec![(TAG_INT, 7), (TAG_INT, 8), (TAG_INT, 7), (TAG_INT, 9)],
+        &[(TAG_INT, 7), (TAG_INT, 8), (TAG_INT, 7), (TAG_INT, 9)],
     );
     let set = unsafe { __faber_clif_v1_list_to_set(crate::test_arena_ptr(), list) };
     assert_eq!(
@@ -302,7 +302,7 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
         1
     );
 
-    let ordered_other = list_new_from(crate::test_arena_ptr(), vec![(TAG_INT, 9), (TAG_INT, 7)]);
+    let ordered_other = list_new_from(crate::test_arena_ptr(), &[(TAG_INT, 9), (TAG_INT, 7)]);
     let other_set = unsafe { __faber_clif_v1_list_to_set(crate::test_arena_ptr(), ordered_other) };
     assert_eq!(
         unsafe { __faber_clif_v1_set_subset(crate::test_arena_ptr(), set, other_set, 0) },
@@ -363,7 +363,7 @@ fn f32_tagged_float_cells_render_and_compare_at_single_precision() {
     let bits = rounded.to_bits() as i64;
     let list = list_new_from(
         crate::test_arena_ptr(),
-        vec![(TAG_FLOAT32, bits), (TAG_FLOAT, 0.1f64.to_bits() as i64)],
+        &[(TAG_FLOAT32, bits), (TAG_FLOAT, 0.1f64.to_bits() as i64)],
     );
     let text = list_text(unsafe { &*list });
     assert_eq!(text, "[0.1, 0.1]");

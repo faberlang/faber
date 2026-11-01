@@ -277,11 +277,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         }
         // The CLIF host subset carries fixed-width vectors as tagged lists;
         // vector stores duplicate them, and lane projections use list access.
-        Type::Vector(element, _) => {
-            rep_of(table, MirType::semantic(*element))?;
-            Ok(Rep::List)
-        }
-        Type::Array(element) | Type::BoundedArray { element, .. } | Type::Cursor(element) => {
+        Type::Vector(element, _)
+        | Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::Cursor(element) => {
             rep_of(table, MirType::semantic(*element))?;
             Ok(Rep::List)
         }
@@ -757,9 +756,6 @@ struct FunctionLower<'f, 'a> {
 }
 
 fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowered<()> {
-    if crate::capability::has_i64_edge_loop(function) {
-        return Err(Decline::new("inclusive loop with i64-max operand"));
-    }
     let signature = state.signature_for(function)?;
     let func_id = *state
         .functions
@@ -1136,7 +1132,7 @@ impl FunctionLower<'_, '_> {
                 );
                 self.call_runtime(&abi::RECORD_GET, &[current, position])?
             }
-            _ => {
+            MirProjection::MatrixCell { .. } => {
                 return Err(Decline::new(format!(
                     "place projection {projection:?} read"
                 )));
@@ -1480,7 +1476,7 @@ impl FunctionLower<'_, '_> {
             } => Ok(self.capture_slot(*environment, *source)?.1),
             // A cell is typed with its content.
             MirProjection::SharedCell => Ok(ty),
-            _ => Err(Decline::new(format!(
+            MirProjection::MatrixCell { .. } => Err(Decline::new(format!(
                 "place projection {projection:?} type"
             ))),
         }
@@ -4916,81 +4912,230 @@ impl FunctionLower<'_, '_> {
         let [argument] = args else {
             return Err(Decline::new("conversion arity"));
         };
-        // A unit conversation is consumed for effects and has no result value,
-        // so a drain statement may carry no destination at all.
-        if conversion.store.is_none()
-            && self.state.is_sermo_handle(conversion.source_ty)
-            && matches!(
-                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-                Type::Primitive(Primitive::Vacuum)
-            )
-        {
-            let (handle, _rep) = self.scalar(argument)?;
-            self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
-            return match destination {
-                Some(destination) => self.define_result(destination, None, Rep::Unit),
-                None => Ok(()),
-            };
+        // A conversation materializes its leaf reply at the target type; the
+        // reply kinds the runtime serves decide which targets lower.
+        if conversion.store.is_none() && self.state.is_sermo_handle(conversion.source_ty) {
+            return self.sermo_convert(destination, conversion, argument);
         }
         // Every other conversion stores a result.
         let Some(destination) = destination else {
             return Err(Decline::new("conversion without destination"));
         };
-        // The sync conversation's `sermo ↦ numerus` route materializes the
-        // opened conversation's leaf value as an integer.
-        if conversion.store.is_none()
-            && self.state.is_sermo_handle(conversion.source_ty)
-            && matches!(
-                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-                Type::Primitive(Primitive::Numerus)
-            )
-        {
-            let (handle, _rep) = self.scalar(argument)?;
-            let fallback = match &conversion.recovery {
-                Some(recovery) => self.scalar(recovery)?.0,
-                None => self.builder.ins().iconst(types::I64, 0),
-            };
-            let value = self.call_runtime(&abi::SERMO_MATERIALIZE_I64, &[handle, fallback])?;
-            return self.define_result(destination, value, Rep::Int);
-        }
-        // A conversation can also materialize its leaf's integer epoch as an
-        // instant at the target type's precision.
-        if conversion.store.is_none()
-            && self.state.is_sermo_handle(conversion.source_ty)
-            && matches!(
-                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-                Type::Primitive(Primitive::Instans) | Type::SizedInstans(_)
-            )
-        {
-            let (handle, _rep) = self.scalar(argument)?;
-            let fallback = match &conversion.recovery {
-                Some(recovery) => self.scalar(recovery)?.0,
-                None => self.builder.ins().iconst(types::I64, 0),
-            };
-            let epoch = self
-                .call_runtime(&abi::SERMO_MATERIALIZE_I64, &[handle, fallback])?
-                .ok_or_else(|| Decline::new("sermo materialize result"))?;
-            let convert::Num::Ins(code) =
-                convert::num_of(self.state.input.types, conversion.target_ty.semantic_id())
-                    .ok_or_else(|| Decline::new("sermo instant precision"))?
-            else {
-                return Err(Decline::new("sermo instant precision"));
-            };
-            let code = self.builder.ins().iconst(types::I32, code);
-            let instant = self
-                .call_runtime(&abi::INS_FROM_EPOCH, &[epoch, code])?
-                .ok_or_else(|| Decline::new("instant result"))?;
-            return self.define_result(destination, Some(instant), Rep::Ins);
-        }
-        // Every other target from a conversation handle has no CLIF materialize
-        // symbol; decline it rather than let the handle render as a record.
-        if conversion.store.is_none() && self.state.is_sermo_handle(conversion.source_ty) {
-            return Err(Decline::new("sermo materialization target"));
-        }
         match &conversion.store {
             None => self.explicit_convert(destination, conversion, argument),
             Some(site) => self.store_convert(destination, conversion, argument, site),
         }
+    }
+
+    /// One conversation materialization: the leaf reply crossed at the
+    /// conversion's target type.
+    ///
+    /// A leaf fault crosses the same way for every target: a failable
+    /// function returns it on its error channel (the `{kind, path}` record
+    /// for an open-data channel, the joined message for a `textus` one) and
+    /// a plain one aborts under the message — unless the conversion carries
+    /// its own `⊥` recovery, which already answered the fault. This mirrors
+    /// the MIR runner, where a leaf failure in a recoverable position
+    /// crosses as the two facts and never as platform text.
+    fn sermo_convert(
+        &mut self,
+        destination: Option<&MirPlace>,
+        conversion: &MirConversion,
+        argument: &MirOperand,
+    ) -> Lowered<()> {
+        // The reply kinds the runtime materializes, chosen by target type.
+        enum Reply {
+            Drain,
+            Int,
+            Float,
+            Bool,
+            Text,
+            Bytes,
+            Strs,
+            Valor,
+            Instant,
+        }
+        let types = self.state.input.types;
+        let target = resolve(types, conversion.target_ty.semantic_id()).clone();
+        let reply = match &target {
+            Type::Primitive(Primitive::Vacuum) => Reply::Drain,
+            Type::Primitive(Primitive::Numerus) => Reply::Int,
+            Type::Primitive(Primitive::Fractus) => Reply::Float,
+            Type::Primitive(Primitive::Bivalens) => Reply::Bool,
+            Type::Primitive(Primitive::Textus) => Reply::Text,
+            Type::Primitive(Primitive::Valor | Primitive::Json) => Reply::Valor,
+            Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => Reply::Instant,
+            Type::Array(element) | Type::BoundedArray { element, .. } => {
+                match resolve(types, *element) {
+                    Type::Primitive(Primitive::Textus) => Reply::Strs,
+                    Type::Bits(BitsWidth::B8) => Reply::Bytes,
+                    _ => return Err(Decline::new("sermo materialization target")),
+                }
+            }
+            _ => return Err(Decline::new("sermo materialization target")),
+        };
+        let (handle, _rep) = self.scalar(argument)?;
+        // The fault crossing runs after the materialization; a channel no
+        // crossing can serve declines the whole conversion before any code.
+        let crossing = conversion.recovery.is_none();
+        if crossing && !matches!(self.error_rep, None | Some(Rep::Opt | Rep::Text)) {
+            return Err(Decline::new("sermo fault channel"));
+        }
+        // A unit conversation is consumed for effects and has no result
+        // value, so a drain statement may carry no destination at all.
+        let Some(destination) = destination else {
+            if !matches!(reply, Reply::Drain) {
+                return Err(Decline::new("conversion without destination"));
+            }
+            self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
+            if crossing {
+                self.sermo_fault_crossing(handle)?;
+            }
+            return Ok(());
+        };
+        let (value, rep) = match reply {
+            Reply::Drain => {
+                self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
+                if crossing {
+                    self.sermo_fault_crossing(handle)?;
+                }
+                return self.define_result(destination, None, Rep::Unit);
+            }
+            Reply::Int => {
+                let fallback = match &conversion.recovery {
+                    Some(recovery) => self.scalar(recovery)?.0,
+                    None => self.builder.ins().iconst(types::I64, 0),
+                };
+                (
+                    self.call_runtime(&abi::SERMO_MATERIALIZE_I64, &[handle, fallback])?,
+                    Rep::Int,
+                )
+            }
+            Reply::Float => {
+                let fallback = match &conversion.recovery {
+                    Some(recovery) => self.scalar(recovery)?.0,
+                    None => self.builder.ins().f64const(0.0),
+                };
+                (
+                    self.call_runtime(&abi::SERMO_MATERIALIZE_F64, &[handle, fallback])?,
+                    Rep::Float,
+                )
+            }
+            Reply::Bool => {
+                let fallback = self.builder.ins().iconst(types::I8, 0);
+                (
+                    self.call_runtime(&abi::SERMO_MATERIALIZE_I8, &[handle, fallback])?,
+                    Rep::Bool,
+                )
+            }
+            Reply::Text => (
+                self.call_runtime(&abi::SERMO_MATERIALIZE_TEXT, &[handle])?,
+                Rep::Text,
+            ),
+            Reply::Bytes => (
+                self.call_runtime(&abi::SERMO_MATERIALIZE_BYTES, &[handle])?,
+                Rep::List,
+            ),
+            Reply::Strs => (
+                self.call_runtime(&abi::SERMO_MATERIALIZE_STRS, &[handle])?,
+                Rep::List,
+            ),
+            Reply::Valor => (
+                self.call_runtime(&abi::SERMO_MATERIALIZE_VALOR, &[handle])?,
+                Rep::Opt,
+            ),
+            Reply::Instant => {
+                let fallback = match &conversion.recovery {
+                    Some(recovery) => self.scalar(recovery)?.0,
+                    None => self.builder.ins().iconst(types::I64, 0),
+                };
+                let epoch = self
+                    .call_runtime(&abi::SERMO_MATERIALIZE_I64, &[handle, fallback])?
+                    .ok_or_else(|| Decline::new("sermo materialize result"))?;
+                if crossing {
+                    self.sermo_fault_crossing(handle)?;
+                }
+                let convert::Num::Ins(code) =
+                    convert::num_of(types, conversion.target_ty.semantic_id())
+                        .ok_or_else(|| Decline::new("sermo instant precision"))?
+                else {
+                    return Err(Decline::new("sermo instant precision"));
+                };
+                let code = self.builder.ins().iconst(types::I32, code);
+                let instant = self
+                    .call_runtime(&abi::INS_FROM_EPOCH, &[epoch, code])?
+                    .ok_or_else(|| Decline::new("instant result"))?;
+                return self.define_result(destination, Some(instant), Rep::Ins);
+            }
+        };
+        if crossing {
+            self.sermo_fault_crossing(handle)?;
+        }
+        let value = value.ok_or_else(|| Decline::new("sermo materialize result"))?;
+        // A destination may hold the optional of the materialized value
+        // (`consolum:lege` materializes `textus` into `string ∪ none`).
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        let value = self.coerce(value, rep, slot_rep)?;
+        self.builder.def_var(variable, value);
+        Ok(())
+    }
+
+    /// The leaf-fault crossing for one materialized conversation.
+    ///
+    /// A failable function returns the fault on its error channel (the
+    /// `{kind, path}` record for an open-data channel, the joined message
+    /// for a `textus` one); a plain function aborts under the message, as an
+    /// uncaught panic does. This mirrors the MIR runner, where a leaf
+    /// failure in a recoverable position crosses as those two facts and
+    /// never as platform text.
+    fn sermo_fault_crossing(&mut self, handle: Value) -> Lowered<()> {
+        let failed = self
+            .call_runtime(&abi::SERMO_FAILED, &[handle])?
+            .ok_or_else(|| Decline::new("sermo fault state"))?;
+        let fault = self.builder.create_block();
+        self.builder.set_cold_block(fault);
+        let next = self.builder.create_block();
+        self.builder.ins().brif(failed, fault, &[], next, &[]);
+        self.builder.switch_to_block(fault);
+        match self.error_rep {
+            // The two-entry record crosses an open-data channel; the joined
+            // message crosses a `textus` one.
+            Some(Rep::Opt) => {
+                let record = self
+                    .call_runtime(&abi::SERMO_FAULT_RECORD, &[handle])?
+                    .ok_or_else(|| Decline::new("sermo fault record"))?;
+                self.error_return(record, Rep::Opt)?;
+            }
+            Some(Rep::Text) => {
+                let message = self
+                    .call_runtime(&abi::SERMO_FAULT_MESSAGE, &[handle])?
+                    .ok_or_else(|| Decline::new("sermo fault message"))?;
+                self.error_return(message, Rep::Text)?;
+            }
+            None => {
+                let message = self
+                    .call_runtime(&abi::SERMO_FAULT_MESSAGE, &[handle])?
+                    .ok_or_else(|| Decline::new("sermo fault message"))?;
+                self.abort_with(message)?;
+            }
+            Some(_) => return Err(Decline::new("sermo fault channel")),
+        }
+        self.builder.switch_to_block(next);
+        Ok(())
+    }
+
+    /// Return `value` as this function's error, the same sequence the
+    /// `ReturnError` terminator emits.
+    fn error_return(&mut self, value: Value, error_rep: Rep) -> Lowered<()> {
+        let payload = self.element_bits(value, error_rep);
+        self.write_back_pointer_params()?;
+        let mut results = vec![self.builder.ins().iconst(types::I8, 1)];
+        if let Some(zero) = self.zero(self.ret_rep) {
+            results.push(zero);
+        }
+        results.push(payload);
+        self.builder.ins().return_(&results);
+        Ok(())
     }
 
     /// An explicit conversion, including boxing, sequence conversion and rendering.
@@ -5054,6 +5199,17 @@ impl FunctionLower<'_, '_> {
         {
             self.builder.def_var(variable, value);
             return Ok(());
+        }
+        // Open data unboxed as a map: the payload tag decides, and a
+        // mismatch takes the conversion's recovery or fails by name.
+        if rep == Rep::Opt
+            && slot_rep == Rep::Map
+            && matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::Primitive(Primitive::Json | Primitive::Valor)
+            )
+        {
+            return self.open_map_convert(conversion, value, variable);
         }
         if let Some(plan) = sequence_conversion(
             self.state.input.types,

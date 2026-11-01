@@ -181,6 +181,17 @@ impl TypeChecker<'_> {
         self.binding_shadow.get(&def_id).copied()
     }
 
+    /// Whether a name denotes a module namespace, directly or through a local
+    /// initialized from one. Namespace paths have an `ignotum` value type, so
+    /// callers must use this identity check before treating them dynamically.
+    pub fn is_namespace_binding(&self, def_id: DefId) -> bool {
+        self.namespace_aliases.contains(&def_id)
+            || self
+                .resolver
+                .get_symbol(def_id)
+                .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Module)
+    }
+
     /// Record the source spelling of a HIR-local binding (param/local).
     pub fn record_binding_name(&mut self, def_id: DefId, name: Symbol) {
         self.binding_names.insert(def_id, name);

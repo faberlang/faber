@@ -1,9 +1,14 @@
-//! HIR validation gate — canonical single definition consumed by all codegen targets.
+//! Recovery-expression rejection at the HIR-to-codegen boundary.
 //!
-//! Every HIR-backed codegen target must reject programs that still carry error
-//! recovery expressions from earlier compiler phases. This module provides the
-//! one canonical implementation so changes to the shared logic sync across all
-//! five backends (Rust, Faber, Swift, Go, TS) and the facade dispatch.
+//! Reads a borrowed `HirModule` with the shared HIR visitor; no type arena, interner or analysis
+//! side tables are required. The query returns the first visited `Error` expression's source-byte
+//! span, and the gate converts its presence into `CodegenError` rather than placeholder output.
+//! `radix-module` dispatch and leaf entry points use this before emission.
+//!
+//! Success proves only the absence of visited recovery expressions, not completed typechecking
+//! or target support. The tree is unchanged, diagnostics are returned to the caller, and no I/O
+//! or process effects occur. Semantic recovery belongs upstream in `radix-semantic`; the recursive
+//! coverage and visit order belong to `radix_hir::visit`.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -11,6 +16,11 @@ use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirExpressionKind, HirModule};
 use radix_lexer::Span;
 
+/// Refuse emission when [`find_error_expr_in_program`] finds a recovery placeholder.
+///
+/// `Ok(())` establishes only that this traversal found no `HirExpressionKind::Error`.
+/// The input need not be typed for this check; callers still own the other codegen prerequisites.
+///
 /// # Errors
 ///
 /// Returns `CodegenError` if the HIR program contains error recovery expressions
@@ -31,7 +41,11 @@ pub fn reject_hir_errors(hir: &HirModule) -> Result<(), CodegenError> {
     Ok(())
 }
 
-/// Walk the HIR program and return the span of the first error expression found.
+/// Return the source-byte span of the first recovery expression in HIR visitor order.
+///
+/// `None` means no visited expression is `Error`; an empty module therefore returns `None`.
+/// Order is structural, not a sort by source position. No source text is needed and the tree is
+/// not changed. Once a match is retained, later expressions are not descended into.
 #[must_use]
 pub fn find_error_expr_in_program(hir: &HirModule) -> Option<Span> {
     struct Finder {
@@ -39,6 +53,7 @@ pub fn find_error_expr_in_program(hir: &HirModule) -> Option<Span> {
     }
     impl HirVisitor for Finder {
         fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            // Retain the first structural witness; a later recovery node must not replace it.
             if self.span.is_some() {
                 return;
             }
