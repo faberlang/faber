@@ -437,6 +437,28 @@ fn compile_package_python(package: &AnalyzedProgram, input: &Path) -> PackageCom
 /// # Errors
 /// Returns no output and the decline diagnostics when the package-MIR link or
 /// the CLIF lowering fails.
+/// Refuse a native effect leaf the `clif` target does not declare, before
+/// the capability classifier runs.
+///
+/// A leaf a target does not serve is a target-capability fact, not a subset
+/// gap, and naming it (`leaf_unsupported_on_target`) is the refusal every
+/// other package emit path already gives. Both engines (object and JIT) pass
+/// through here, so the declaration and the runtime archive cannot drift
+/// apart silently.
+#[cfg(feature = "mir-clif")]
+fn clif_leaf_gate(lowered: &crate::mir::LoweredMirUnit<'_>, input: &Path) -> Option<Diagnostic> {
+    let routes =
+        radix_mir_clif::capability::sermo_opened_routes(&lowered.validated, &lowered.interner);
+    radix_codegen_shared::reject_unsupported_leaf(&routes, Target::MirClif)
+        .err()
+        .map(|error| {
+            crate::package_diagnostic_error(error.message.clone())
+                .with_file(input.display().to_string())
+                .with_phase(radix_module::diagnostics::DiagnosticPhase::Codegen)
+                .with_args(error.args.clone())
+        })
+}
+
 #[cfg(feature = "mir-clif")]
 #[must_use]
 pub fn compile_package_clif(
@@ -446,6 +468,9 @@ pub fn compile_package_clif(
 ) -> CompileResult {
     let emitted =
         crate::mir::with_interpreted_lowered_package_mir(config, input, mir_seams, |lowered| {
+            if let Some(diagnostic) = clif_leaf_gate(lowered, input) {
+                return Err(vec![diagnostic]);
+            }
             let declined = |error: radix_mir_clif::ClifError| {
                 vec![
                     crate::package_diagnostic_error(error.message)

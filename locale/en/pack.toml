@@ -6237,6 +6237,35 @@ help = "install LLVM's opt beside llvm-as or on PATH, then build again"
 message = "clang failed to link {path}: {detail}"
 help = "check that clang works and that the runtime archive matches this compiler; the detail is clang's own output"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote, no
+# compiler-internal vocabulary. `device_dependency_cycle` args: `writer`,
+# `reader`, optional `buffer`, optional `writer_at` / `reader_at`
+# (file:line of the two calls when they sit in the entry source file).
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "these kernels depend on each other: `{writer}` writes and `{reader}` reads{?buffer| the same `|`}."
+help = "{?writer_at|The write is at |. }{?reader_at|The read is at |. }Give the value its own tensor between the two calls, or reorder the calls so the read happens before the write that follows it."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "a kernel reads `{buffer}` before any value is stored in it"
+help = "pass a value in, or fill the tensor with an earlier kernel call before it is read"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "kernel `{kernel}` uses a form the {device} device cannot launch"
+help = "check the kernel's parameters and body against the forms the selected device supports, or select another device"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "kernel `{kernel}` mixes operations the {device} device cannot launch separately"
+help = "split the kernel so each call covers one operation, or run the package on a device that supports the combination"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "the {device} device refuses this program: {reason}"
+help = "the reason names what the device limits; change the program or select another device"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "the {device} device failed while running this program: {reason}"
+help = "the reason names what the device returned; check the device and the kernel's inputs, then run again"
+
 [diagnostics.PKG001.issues.c_compiler_unavailable]
 message = "building a C package needs a C compiler (`cc`, `gcc` or `clang`) on PATH, and none was found"
 help = "install GCC or Clang, or make sure one of `cc`, `gcc`, `clang` is on PATH, then build again"

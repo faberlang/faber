@@ -1371,6 +1371,33 @@ incipit {
 }
 
 #[test]
+fn local_alias_of_module_binding_called_bare_is_refused() {
+    let (exports, interfaces) = duplico_import_contract();
+    let result = test_support::analyze_source_with_import_contract(
+        r#"importa ex "./util" util ut u
+
+incipit {
+    sit _ u2 ← u
+    u2(21)
+}
+"#,
+        exports,
+        interfaces,
+    );
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == SemanticErrorKind::NonCallable
+                && diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "namespace_not_callable")
+        }),
+        "expected namespace_not_callable for the local alias `u2(21)`, got {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn member_call_through_import_binding_still_checks() {
     // The legal spellings stay green: members are reached through the binding
     // (`u.duplico(21)`), or imported selectively (`const duplico`).

@@ -1867,11 +1867,7 @@ impl TypeChecker<'_> {
             // it as `ignotum` only so qualified lookup keeps progressing).
             // Without this refusal the ignotum call hatch admits the call and
             // lowering emits the package-provider fetch the backends refuse.
-            if self
-                .resolver
-                .get_symbol(*def_id)
-                .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Module)
-            {
+            if self.is_namespace_binding(*def_id) {
                 self.typecheck_call_arg_exprs(args);
                 self.not_callable(ISSUE_NAMESPACE_NOT_CALLABLE, callee.span);
                 return self.error_type;

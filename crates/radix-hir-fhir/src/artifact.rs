@@ -84,7 +84,7 @@ pub struct RadixBackwardWire {
 pub struct FileInterfaceSnapshot {
     /// Closed ordinary-callable proof contracts (schema v63).
     pub eligibility_contracts: Vec<(Symbol, EligibilityContractWire)>,
-    /// Imported device contracts, retaining compiled-body policy (schema v65).
+    /// Imported device contracts, retaining compiled-body policy (schema v66).
     pub device_contracts: Vec<(Symbol, DeviceContractWire)>,
     pub exports: Vec<(Symbol, FileExportSnapshot)>,
     /// `@ nondum` gates of exported free functions, keyed by the
@@ -105,6 +105,21 @@ pub struct FileInterfaceSnapshot {
     /// exports by surface spellings; canonical names (selective imports,
     /// canonical const lookups) resolve through this map.
     pub canonical_exports: Vec<(Symbol, Symbol)>,
+    /// Stable provider/package/module identity of the exported library
+    /// module (schema v65), when the exporter recorded one. A loaded unit
+    /// needs it to tell a library module — whose members a backend may spell
+    /// natively (the Go console write shims) — from a local sibling module
+    /// that happens to export the same names.
+    pub identity: Option<InterfaceLibraryIdentityWire>,
+}
+
+/// Serializable library-module identity of a file interface (the semantic
+/// `InterfaceLibraryIdentity` lives in a crate above this leaf).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InterfaceLibraryIdentityWire {
+    pub provider: String,
+    pub package: Option<String>,
+    pub module_path: Vec<String>,
 }
 
 /// Portable imported-device contract.
@@ -858,13 +873,20 @@ pub struct FunctionProvenanceTableWire {
 /// preserves instead of re-spelling every kernel as the `@ nucleum` annotation
 /// line; schema-v63 artifacts fail closed because the presentation struct
 /// gained a field.
-/// Version 65 carries the kernel-eligibility authority: mandatory
+/// Version 65 adds `FileInterfaceSnapshot::identity`, the stable library
+/// identity of the exported module. A loaded unit carried none, so a backend
+/// that spells library members natively (the Go console write shims, which
+/// install only when both the import path and the interface identity name
+/// `norma:console`) refused a selectively imported `print`/`write_partial` the
+/// direct unit emits; schema-v64 artifacts fail closed because the snapshot
+/// struct gained a field.
+/// Version 66 carries the kernel-eligibility authority: mandatory
 /// mode-independent proof facts per local callable (`HirArtifact::kernel_eligibility`,
 /// with structured reasons and complete direct call edges), imported device
 /// contracts retaining their compiled-body policy, and closed scalar-f32
 /// source proofs on imported ordinary callables in file-interface snapshots;
-/// schema-v64 artifacts fail closed.
-pub const SCHEMA_VERSION: u32 = 65;
+/// schema-v65 artifacts fail closed.
+pub const SCHEMA_VERSION: u32 = 66;
 
 /// Portable boundary where a retained runtime shape equality is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1359,7 +1381,7 @@ pub struct HirArtifact {
     /// Per-target inferred device requirements (schema v32).
     pub kernel_requirements: KernelRequirementsWire,
 
-    /// Mode-independent original typed-HIR proof facts (schema v65).
+    /// Mode-independent original typed-HIR proof facts (schema v66).
     pub kernel_eligibility: KernelEligibilityWire,
 
     /// Resolved edge-policy dispatch and generic provider facts (schema v33).

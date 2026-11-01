@@ -1555,6 +1555,112 @@ fn sequential_buffer_reuse_preserves_initial_generation_and_call_order() {
         .expect("initialization, generations and dependencies validate together");
 }
 
+/// The two-kernel mutual-overwrite cycle: `react` reads `old` and writes
+/// `stage`, `finish` reads `stage` and writes `old`, and the host calls
+/// `react`, `finish`, `react` again — the second `react` consumes the `old`
+/// `finish` overwrote, while `finish` consumes `stage` from `react`: neither
+/// call can go first.
+fn mutual_overwrite_cycle_functions(
+    types: &mut TypeTable,
+    interner: &mut Interner,
+) -> Vec<MirFunction> {
+    let r4 = rank1_tensor_ty(types, 4);
+    let kernel = |interner: &mut Interner,
+                  id: u32,
+                  name: &str,
+                  input: &'static str,
+                  output: &'static str| {
+        device_function(
+            id,
+            interner,
+            name,
+            &[(0, input, r4), (1, output, r4)],
+            &[0],
+            vec![collection_statement(
+                MirCollectionOp::TensorAdd,
+                &[0, 0],
+                1,
+                r4,
+            )],
+            Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+            Vec::new(),
+            r4,
+            true,
+        )
+    };
+    let react = kernel(interner, 1, "react", "old_in", "stage_out");
+    let finish = kernel(interner, 2, "finish", "stage_in", "old_out");
+    let main = device_function(
+        3,
+        interner,
+        "main",
+        &[(20, "old", r4), (21, "stage", r4)],
+        &[],
+        vec![
+            host_call_into(1, &[20], 21),
+            host_call_into(2, &[21], 20),
+            host_call_into(1, &[20], 21),
+        ],
+        None,
+        Vec::new(),
+        vacuum_ty(types),
+        false,
+    );
+    vec![react, finish, main]
+}
+
+/// A genuine mutual-overwrite cycle fails construction with a witness that
+/// names the buffer and the writing and reading kernel calls — not a bare
+/// graph sentence.
+#[test]
+fn a_mutual_overwrite_cycle_names_buffer_and_both_calls() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let functions = mutual_overwrite_cycle_functions(&mut types, &mut interner);
+    let validated = validated(&types, functions);
+    let error = build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .expect_err("a mutual overwrite cycle cannot be ordered");
+    let super::DeviceProgramBuildError::LaunchOrder { witness } = error else {
+        panic!("expected a launch-order cycle, got {error:?}");
+    };
+    // The fixture's kernels are built from bare collection statements (no
+    // param-linked source local), so the buffer keeps the role-based
+    // fallback name; a source-level kernel names its parameter instead
+    // (proved end to end in the faber device tests).
+    assert_eq!(
+        witness.buffer.as_ref().map(|(_, name)| name.as_str()),
+        Some("output_1"),
+        "the witness names the buffer that closes the loop: {witness:?}"
+    );
+    assert_eq!(witness.writer.function_name.as_deref(), Some("react"));
+    assert_eq!(witness.reader.function_name.as_deref(), Some("finish"));
+    assert_eq!(witness.writer.function, MirFunctionId(1));
+    assert_eq!(witness.reader.function, MirFunctionId(2));
+    // The host calls live in `main`, the package entry: the spans are
+    // entry-file provenanced and a route may qualify them with file and
+    // line. Kernels declared before `main` keep their first host call.
+    assert!(
+        witness
+            .writer
+            .host_call
+            .is_some_and(|call| call.in_entry_function && call.host == MirFunctionId(3))
+    );
+    assert!(
+        witness
+            .reader
+            .host_call
+            .is_some_and(|call| call.in_entry_function && call.host == MirFunctionId(3))
+    );
+}
+
 // ── DPSC-U4a gap 2 + 4 fixtures: a minimal training program (forward loss,
 //    generated companion, train_step) mirroring the faber S5-U5 oracle ────
 

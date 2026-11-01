@@ -1913,7 +1913,20 @@ fn generate_basic_output(
     device_mode: DeviceMode,
 ) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
+    // BASIC's scalar is a Commodore float with a 32-bit mantissa: it cannot
+    // hold the `i64` edge constants of the default `numerus` walk's
+    // increment guard (the emitter refuses them by name), and its float add
+    // never traps, so the walk lowers without that guard. Sized-width
+    // edges (`i32`, …) still guard: they fit their own carrier.
+    let mir = lower_mir_with_options_for_target(
+        analysis,
+        no_fuse,
+        crate::mir::MirLoweringOptions {
+            range_guard_i64_edges: crate::mir::RangeGuardI64Edges::Omit,
+            infer_kernel_helpers: device_mode == DeviceMode::Eligible,
+            ..crate::mir::MirLoweringOptions::default()
+        },
+    )?;
     let code = crate::mir::emit_basic_text(&mir.validated, &mir.interner).map_err(|error| codegen::CodegenError {
         message: error.message,
         args: vec![
@@ -2923,17 +2936,28 @@ fn lower_mir_with_context_for_target(
     no_fuse: bool,
     device_mode: DeviceMode,
 ) -> Result<crate::mir::LoweredMirUnit<'_>, SpannedCodegenError> {
-    #[cfg(feature = "device")]
-    let bundle = prepare_air_backward_bundle(analysis)?;
-    #[cfg_attr(not(feature = "device"), allow(unused_mut))]
-    let mut lowered = crate::mir::lower_analyzed_unit(
-        analysis.application_view(),
+    lower_mir_with_options_for_target(
+        analysis,
+        no_fuse,
         crate::mir::MirLoweringOptions {
             infer_kernel_helpers: device_mode == DeviceMode::Eligible,
             ..crate::mir::MirLoweringOptions::default()
         },
     )
-    .map_err(mir_errors_to_spanned)?;
+}
+
+#[cfg_attr(not(feature = "device"), allow(unused_variables))]
+#[cfg(feature = "mir-core")]
+fn lower_mir_with_options_for_target(
+    analysis: &mut AnalyzedModule,
+    no_fuse: bool,
+    options: crate::mir::MirLoweringOptions,
+) -> Result<crate::mir::LoweredMirUnit<'_>, SpannedCodegenError> {
+    #[cfg(feature = "device")]
+    let bundle = prepare_air_backward_bundle(analysis)?;
+    #[cfg_attr(not(feature = "device"), allow(unused_mut))]
+    let mut lowered =
+        crate::mir::lower_analyzed_unit(analysis.application_view(), options).map_err(mir_errors_to_spanned)?;
     #[cfg(feature = "device")]
     if let Some(bundle) = bundle {
         lowered = apply_air_backward_bundle(lowered, bundle, analysis, no_fuse)?;

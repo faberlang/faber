@@ -93,7 +93,14 @@ fn device_section_builder(
             &lowered.companions,
             declared_steps,
             &lowered.device_function_metadata,
-        )?
+        )
+        .map_err(|mut diagnostics| {
+            super::device::attach_dependency_cycle_locations(
+                &mut diagnostics,
+                &prepared.entry_path,
+            );
+            diagnostics
+        })?
     else {
         // The selected entry lowers to no compute kernel: no device
         // payload. An explicit GPU request fails closed at run time
@@ -871,7 +878,12 @@ fn session_dispatcher(
         None
     };
     let (mut image, omitted, image_timing) =
-        device_image_for_lowered_with(lowered, backend, cuda_libdevice.as_deref(), true)?;
+        device_image_for_lowered_with(lowered, backend, cuda_libdevice.as_deref(), true).map_err(
+            |mut diagnostics| {
+                super::device::attach_dependency_cycle_locations(&mut diagnostics, input);
+                diagnostics
+            },
+        )?;
     let image_build_ns = elapsed_nanoseconds(image_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
     if image.kernels.is_empty() {

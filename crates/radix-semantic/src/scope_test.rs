@@ -688,6 +688,7 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
                     const_values: Vec::new(),
                     const_members: Vec::new(),
                     canonical_exports: Vec::new(),
+                    identity: None,
                 },
             ),
             (
@@ -700,6 +701,7 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
                     const_values: Vec::new(),
                     const_members: Vec::new(),
                     canonical_exports: Vec::new(),
+                    identity: None,
                 },
             ),
         ];
@@ -761,6 +763,7 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
                 const_values: Vec::new(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                identity: None,
             },
         )],
         ..Resolver::new().to_snapshot()
@@ -835,6 +838,7 @@ fn resolver_snapshot_round_trips_nondum_gates_for_functions_and_methods() {
                 const_values: Vec::new(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                identity: None,
             },
         )],
         ..Resolver::new().to_snapshot()
@@ -927,6 +931,7 @@ fn resolver_snapshot_round_trips_const_values() {
                 const_values: values.clone(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                identity: None,
             },
         )],
         ..Resolver::new().to_snapshot()
@@ -995,6 +1000,7 @@ fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
                 const_values: Vec::new(),
                 const_members: vec![base],
                 canonical_exports: vec![(write_partial, scribe)],
+                identity: None,
             },
         )],
         ..Resolver::new().to_snapshot()
@@ -1076,6 +1082,7 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
                 const_values: Vec::new(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                identity: None,
             },
         )],
         ..Resolver::new().to_snapshot()

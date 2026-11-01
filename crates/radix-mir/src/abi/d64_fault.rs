@@ -1,12 +1,12 @@
-//! The `d64` fault site of a kernel (kernel-wide types ruling 2026-10-28).
+//! Detection of the shared decimal-arithmetic fault site in a MIR kernel.
 //!
-//! A `d64` expression computes in a 128-bit carrier and lands in an `i64`
-//! mantissa cell at the store, so a kernel that does decimal arithmetic can
-//! trap on the device: a store whose rounded value leaves the `i64` range, a
-//! division by zero, a carrier overflow. The device reports it through the
-//! option-F fault record (ruling 18(d)) as ONE extra slot, the last site of
-//! the record, written by the lowest faulting lane. A kernel without `d64`
-//! arithmetic has no such site.
+//! Reads statements and the matching semantic type arena to decide whether the signature needs
+//! one `d64` fault slot, regardless of how many decimal operations appear. `abi::signature`
+//! appends that slot after the other fault sites; `abi::reflection` supplies its display text.
+//! Actual decimal evaluation, range checks, and fault-record writes belong to execution backends.
+//!
+//! These queries do not emit diagnostics or mutate MIR. Type IDs must belong to the supplied
+//! arena and alias chains must terminate; this is classification, not type-graph validation.
 
 use radix_types::{NumericWidth, Type, TypeTable};
 
@@ -15,11 +15,22 @@ use crate::{
     MirValueKind,
 };
 
-/// The text of the `d64` fault site: a decimal store, division or carrier
-/// that left its range.
+/// Display text attached by reflection to the function's single decimal fault site.
+///
+/// This generic decimal-failure label does not identify an individual MIR operation. It is not
+/// an issue identifier or a source span.
 pub const D64_FAULT_TEXT: &str = "d64 value out of range";
 
-/// Whether `ty` is `d64`, looking through aliases.
+/// Return whether `ty` resolves through aliases to a sized numeric type of width `D64`.
+///
+/// Only semantic identity is inspected; a MIR layout handle is ignored. `false` means the
+/// terminal type is not `D64`, including tensors or other containers with decimal elements.
+/// The caller must supply the owning type arena and an acyclic alias chain; cycles are not
+/// detected and do not terminate.
+///
+/// # Panics
+///
+/// Panics if the initial type ID or any alias target is outside `types`.
 #[must_use]
 pub fn is_d64_type(ty: MirType, types: &TypeTable) -> bool {
     let mut semantic = ty.semantic_id();
@@ -32,14 +43,27 @@ pub fn is_d64_type(ty: MirType, types: &TypeTable) -> bool {
     }
 }
 
-/// Whether `function` does `d64` arithmetic (`+ - * / %` or negation yielding a
-/// `d64`) or converts between `d64` and an integer, which gives it the one
-/// `d64` fault site.
+/// Return whether the body requires one shared decimal-arithmetic fault slot.
+///
+/// A match is an assignment whose value has decimal type and is `Add`, `Sub`, `Mul`, `Div`,
+/// `Mod`, or unary `Neg`, or a conversion runtime call with exactly one decimal endpoint.
+/// Conversion matching tests endpoint types, not whether the other endpoint is an integer.
+/// Copies, comparisons, decimal-to-decimal conversions, and decimal parameters alone do not
+/// match. All stored blocks are scanned, even if unreachable; callees and terminators are not.
+///
+/// `validation.types` must be the arena for the function's types, with terminating alias
+/// chains. The result reserves a site; it neither proves that an operation will fault nor
+/// validates that a backend supports it. The scan is read-only and stops at the first match.
+///
+/// # Panics
+///
+/// Panics if a type examined by [`is_d64_type`] is outside the supplied arena.
 #[must_use]
 pub fn d64_fault_site(function: &MirFunction, validation: &MirValidationContext<'_>) -> bool {
     function.blocks.iter().any(|block| {
         block.statements.iter().any(|statement| {
-            // `int ↦ d64` and `d64 ↦ int` can leave their target range.
+            // Either direction across the decimal boundary can require a range check; a
+            // decimal-to-decimal conversion does not introduce another fault category.
             if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind
                 && let MirIntrinsic::Convert(conversion) = &call.intrinsic
             {
