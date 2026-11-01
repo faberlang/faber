@@ -16,6 +16,10 @@
 
 mod explain_locale;
 mod explain_render;
+// Shared with `build.rs` (which includes the same file); in the lib the code
+// is live only for the contract tests.
+#[cfg_attr(not(test), allow(dead_code))]
+mod build_env;
 pub mod input_shape;
 pub mod io_buf;
 pub mod library;
