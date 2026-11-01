@@ -409,26 +409,60 @@ pub fn scalar_f32_helpers(
             scan.reasons.is_empty().then_some(*id)
         })
         .collect();
-    loop {
-        let rejected: Vec<_> = selected
-            .iter()
-            .filter(|id| {
-                report.get(**id).is_none_or(|row| {
-                    row.dependencies
-                        .iter()
-                        .any(|dependency| !selected.contains(dependency))
-                })
-            })
-            .copied()
-            .collect();
-        if rejected.is_empty() {
-            break;
-        }
-        for id in rejected {
-            selected.remove(&id);
+    close_dependency_candidates(&mut selected, &known, |id| {
+        report
+            .get(id)
+            .map(|row| row.dependencies.clone())
+            .unwrap_or_default()
+    });
+    selected
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct DependencyClosureWork {
+    pub(super) candidate_checks: usize,
+    pub(super) dependency_checks: usize,
+    pub(super) propagation_checks: usize,
+}
+
+/// Remove candidates with an edge outside the initial candidate set and propagate
+/// rejection only over reverse edges. Each candidate and dependency edge is visited
+/// a bounded number of times, independent of dependency-chain depth.
+pub(super) fn close_dependency_candidates(
+    candidates: &mut FxHashSet<DefId>,
+    known: &FxHashSet<DefId>,
+    mut dependencies: impl FnMut(DefId) -> Vec<DefId>,
+) -> DependencyClosureWork {
+    let initial = candidates.clone();
+    let mut reverse = FxHashMap::<DefId, Vec<DefId>>::default();
+    let mut rejected = FxHashSet::default();
+    let mut queue = std::collections::VecDeque::new();
+    let mut work = DependencyClosureWork::default();
+    for caller in &initial {
+        work.candidate_checks += 1;
+        for callee in dependencies(*caller) {
+            work.dependency_checks += 1;
+            if !known.contains(&callee) || !initial.contains(&callee) {
+                if rejected.insert(*caller) {
+                    queue.push_back(*caller);
+                }
+            } else {
+                reverse.entry(callee).or_default().push(*caller);
+            }
         }
     }
-    selected
+    while let Some(callee) = queue.pop_front() {
+        if let Some(callers) = reverse.get(&callee) {
+            for caller in callers {
+                work.propagation_checks += 1;
+                if rejected.insert(*caller) {
+                    queue.push_back(*caller);
+                }
+            }
+        }
+    }
+    candidates.retain(|id| !rejected.contains(id));
+    work
 }
 
 fn callable_ids(hir: &HirModule) -> Vec<DefId> {
