@@ -19,8 +19,7 @@
 
 use super::exact_int::{exact_neg, float_floor_rem, int_value};
 use super::value::{
-    Value, compare_values, ieee_maximum, ieee_minimum, numeric_binop, round_float,
-    values_equal,
+    Value, compare_values, ieee_maximum, ieee_minimum, numeric_binop, round_float, values_equal,
 };
 use super::{Runner, RunnerError};
 use radix_lexer::Span;

@@ -1834,6 +1834,7 @@ impl Value {
     ///
     /// Register copying inherits the borrow and recursion limits of [`Self::deep_copy`].
     #[must_use]
+    #[inline]
     pub fn copied_register_class(self) -> Value {
         match self {
             Value::Vector(_) | Value::Matrix(_) => self.deep_copy(),
@@ -3508,6 +3509,7 @@ pub(crate) fn trapping_float_store_fails(value: f64, width: NumericWidth) -> boo
 /// at F64 and uses an f32 round trip for every other width, including f16/bf16. This is
 /// distinct from [`round_float_at_slot`], which implements the narrower slot formats.
 /// Callers select the floating width; non-float widths also take the f32 fallback here.
+#[inline]
 pub(crate) fn round_float(value: f64, width: NumericWidth) -> f64 {
     if matches!(width, NumericWidth::F64) {
         value
