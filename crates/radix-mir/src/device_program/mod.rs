@@ -2,7 +2,7 @@
 //!
 //! This module is the **shared-schema authority** for the differentiable-GPU
 //! campaign (`docs/archived/gpu-training-lowering/`): the target-neutral
-//! [`DeviceProgram`] representation that `hosts` sessions, the product CLI
+//! `DeviceProgram` representation that `hosts` sessions, the product CLI
 //! (`faber`), and the FMIR device payload (S1-2) all consume. It is
 //! single-writer in `radix` (campaign N2); nothing else in the workspace may
 //! fork or embed a private copy of this schema.
@@ -27,18 +27,18 @@
 //!
 //! | Contract concept | Schema type |
 //! | --- | --- |
-//! | `DeviceProgram` | [`DeviceProgram`] |
+//! | `DeviceProgram` | `DeviceProgram` |
 //! | ordered kernel unit | [`KernelUnit`] |
 //! | function id | [`KernelUnit`]`.function` (`MirFunctionId`) |
 //! | entry | [`KernelUnit`]`.entry` |
 //! | plan (`CollectionKernelPlan` or elementwise) | [`KernelUnit`]`.plan` |
 //! | typed resource list | [`KernelUnit`]`.resources` (`Vec<DeviceResource>`) |
-//! | workgroup/dispatch/launch plan | [`KernelLaunchPlan`] |
+//! | workgroup/dispatch/launch plan | `KernelLaunchPlan` |
 //! | buffer identity | [`BufferIdentity`] (id, name, role, storage, lifetime) |
-//! | binding / element type / element count | [`DeviceResource`] (binding + [`BufferVersion`] shape) |
+//! | binding / element type / element count | `DeviceResource` (binding + [`BufferVersion`] shape) |
 //! | buffer versions / lifetimes | [`BufferVersion`] + [`BufferLifetime`] |
-//! | multi-output results | [`ResultBuffer`] |
-//! | shape-changing operations | version numbers (new shape ⇒ new version; see [`DeviceProgram::validate`]) |
+//! | multi-output results | `ResultBuffer` |
+//! | shape-changing operations | version numbers (new shape ⇒ new version; see `DeviceProgram::validate`) |
 //! | launches | [`LaunchUnit`] |
 //! | lifetime | [`DeviceProgramLifetime`] |
 //!
@@ -52,12 +52,12 @@
 //!
 //! | WGSL chain descriptor | Generalized form |
 //! | --- | --- |
-//! | `chain: Vec<KernelDescriptor>` | ordered [`DeviceProgram`]`.kernels` + [`DeviceProgram`]`.launches` |
+//! | `chain: Vec<KernelDescriptor>` | ordered `DeviceProgram``.kernels` + `DeviceProgram``.launches` |
 //! | `entry_point` + WGSL `source` | target-neutral [`KernelUnit`]`.entry`; no source text (A3) |
-//! | `storage_buffers: Vec<StorageBufferDecl>` | typed [`DeviceResource`] list (element type + count + storage layout) |
-//! | `bind_group_layout` / `BindGroupEntry` | [`DeviceResource`]`.binding` |
-//! | `output_bindings` | explicit [`ResultBuffer`] entries |
-//! | `InterKernelBufferIdentity` (output→input position pairs) | buffer identity + content version; producer/consumer edges derived in [`BufferRegistry`] and exposed as [`DataFlowPair`] |
+//! | `storage_buffers: Vec<StorageBufferDecl>` | typed `DeviceResource` list (element type + count + storage layout) |
+//! | `bind_group_layout` / `BindGroupEntry` | `DeviceResource``.binding` |
+//! | `output_bindings` | explicit `ResultBuffer` entries |
+//! | `InterKernelBufferIdentity` (output→input position pairs) | buffer identity + content version; producer/consumer edges derived in `BufferRegistry` and exposed as [`DataFlowPair`] |
 //!
 //! The WGSL descriptor is positional (kernel index + binding) because the WGSL
 //! text is the identity. This schema keys data flow on a declared buffer
@@ -83,28 +83,28 @@
 //!   [`MirKernelSignature`](crate::abi::MirKernelSignature) per device function
 //!   (the `storage_buffer_kernel` family in `abi.rs`), the typed
 //!   `MirCollectionOp → CollectionKernelPlan` mapping (council TB5,
-//!   [`CollectionKernelPlan::from_contract`] in `kernel_plan.rs`, which already
+//!   `CollectionKernelPlan::from_contract` in `kernel_plan.rs`, which already
 //!   consumes [`CollectionOpContract`](crate::abi::CollectionOpContract),
 //!   the typed op, and matmul shapes), and
 //!   [`MirDeviceRole`](crate::device::MirDeviceRole) /
 //!   [`MirDeviceContext`](crate::device::MirDeviceContext) (which functions are
 //!   device-resident, and — via `classify_device_safe` keying on
-//!   [`MirTensorStorageLayout::DeviceHandle`] /
-//!   [`MirTensorLocusLayout::Device`] — which tensors are device-resident).
+//!   `MirTensorStorageLayout::DeviceHandle` /
+//!   `MirTensorLocusLayout::Device` — which tensors are device-resident).
 //! - A1/A4: `to_mir.rs` remains the single CPU materialization (untouched);
 //!   typed collection calls remain valid compiler input; differentiation math
 //!   stays in `radix-air`. A constructor that folds typed facts cannot fork
 //!   VJP formulas or introduce GPU-specific AIR nodes.
 //! - The building-block adapters in this module —
-//!   [`KernelLaunchPlan::from_signature_and_function`],
-//!   [`DeviceResource::from_kernel_resource`], [`BufferRole::from_abi_role`] —
+//!   `KernelLaunchPlan::from_signature_and_function`,
+//!   `DeviceResource::from_kernel_resource`, `BufferRole::from_abi_role` —
 //!   are exactly the typed-fact surface a materializer composes. The concrete
 //!   materializer module (radix-air, beside `to_mir.rs`, or radix-mir beside
 //!   `kernel_plan.rs`) is picked when the TB5 typed plan mapping lands (S1-3);
 //!   S1-1 owns the schema and these adapters only.
 //!
 //! **Constructor shape**: `ValidatedMir` + `MirDeviceContext` + per-kernel
-//! `MirKernelSignature` + `CollectionKernelPlan` → [`DeviceProgram`], via
+//! `MirKernelSignature` + `CollectionKernelPlan` → `DeviceProgram`, via
 //! [`DeviceProgram::new`] and the typed adapters above. If a later stage finds
 //! this reading incompatible with the frozen schema, it stops and raises
 //! the question (delivery spec §11); it does not fork silently.
