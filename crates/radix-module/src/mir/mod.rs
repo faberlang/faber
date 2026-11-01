@@ -197,11 +197,12 @@ pub use llvm_text::{
 pub use lower::prepare_mir_lowering_interner;
 /// Analyzed-unit lowering, specialization records, and package APIs owned by `radix-mir-lower`.
 pub use lower::{
-    ImportedDeviceIndex, ImportedDeviceRegistration, ImportedDeviceRoute, KernelLowering, LoweredMirUnit, MirError,
-    MirGenericParam, MirLoweringOptions, MirRuntimeRecordField, MirRuntimeRecordValue, MirTensorEdgeAppliedArg,
-    MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider, MirTensorEdgePolicySelector, MirTensorEdgeShapeIdentity,
-    MirTensorEdgeTypeIdentity, MirTensorLimesTemplate, PackageStructMetadata, RangeGuardI64Edges, dump_analyzed_unit,
-    holds_print_site, instantiate_merged_generic_calls, instantiate_merged_generic_calls_with_devices,
+    ImportedDeviceIndex, ImportedDeviceRegistration, ImportedDeviceRoute, KernelEligibilityRejection,
+    KernelEligibilityRejectionReason, KernelLowering, LoweredMirUnit, MirError, MirGenericParam, MirLoweringOptions,
+    MirRuntimeRecordField, MirRuntimeRecordValue, MirTensorEdgeAppliedArg, MirTensorEdgePolicyMetadata,
+    MirTensorEdgePolicyProvider, MirTensorEdgePolicySelector, MirTensorEdgeShapeIdentity, MirTensorEdgeTypeIdentity,
+    MirTensorLimesTemplate, PackageStructMetadata, RangeGuardI64Edges, dump_analyzed_unit, holds_print_site,
+    instantiate_merged_generic_calls, instantiate_merged_generic_calls_with_devices,
     instantiate_merged_generic_calls_with_devices_and_metadata,
     instantiate_merged_generic_calls_with_tensor_edge_policy, lower_analyzed_unit,
 };

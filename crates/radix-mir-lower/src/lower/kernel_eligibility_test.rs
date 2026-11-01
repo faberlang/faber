@@ -69,6 +69,143 @@ fn f32_types() -> (TypeTable, MirType) {
     (types, MirType::semantic(ty))
 }
 
+fn scalar_function_with_calls(id: u32, ty: MirType, targets: &[u32]) -> MirFunction {
+    let mut function = scalar_function(id, ty, targets.first().copied());
+    if let Some(first) = targets.first() {
+        for target in &targets[1..] {
+            let mut statement = function.blocks[0].statements[0].clone();
+            if let MirStatementKind::Call { callee, .. } = &mut statement.kind {
+                *callee = MirCallee::definition(DefId(*target));
+            }
+            function.blocks[0].statements.push(statement);
+        }
+        if let MirStatementKind::Call { callee, .. } = &mut function.blocks[0].statements[0].kind {
+            *callee = MirCallee::definition(DefId(*first));
+        }
+    }
+    function
+}
+
+#[test]
+fn guarded_candidates_match_batch_closure_on_branching_cycles_and_missing_edges() {
+    let (types, ty) = f32_types();
+    let functions = vec![
+        scalar_function_with_calls(1, ty, &[2]),
+        scalar_function_with_calls(2, ty, &[1]),
+        scalar_function_with_calls(3, ty, &[99]),
+        scalar_function_with_calls(4, ty, &[3]),
+        scalar_function_with_calls(5, ty, &[]),
+        scalar_function_with_calls(6, ty, &[2, 5]),
+        scalar_function_with_calls(7, ty, &[5, 5]),
+    ];
+    let program = MirProgram { functions };
+    let initial: FxHashSet<_> = (1..=7).map(MirFunctionId).collect();
+    let sources: FxHashMap<_, _> = program
+        .functions
+        .iter()
+        .map(|function| (function.source.expect("fixture source"), function.id))
+        .collect();
+    let mut batch = initial.clone();
+    loop {
+        let rejected: Vec<_> = program
+            .functions
+            .iter()
+            .filter(|function| batch.contains(&function.id))
+            .filter(|function| {
+                direct_callees(function)
+                    .iter()
+                    .any(|callee| resolve(callee, &sources).is_none_or(|id| !batch.contains(&id)))
+            })
+            .map(|function| function.id)
+            .collect();
+        if rejected.is_empty() {
+            break;
+        }
+        for id in rejected {
+            batch.remove(&id);
+        }
+    }
+    let guarded = guarded_candidates(
+        &types,
+        &program,
+        &MirDeviceFunctionMetadataMap::default(),
+        &initial.iter().map(|id| DefId(id.0)).collect(),
+        &FxHashSet::default(),
+    );
+    assert_eq!(guarded.candidates, batch);
+    assert_eq!(
+        guarded.candidates,
+        FxHashSet::from_iter([
+            MirFunctionId(1),
+            MirFunctionId(2),
+            MirFunctionId(5),
+            MirFunctionId(6),
+            MirFunctionId(7)
+        ])
+    );
+}
+
+#[test]
+fn kernel_eligibility_closure_work_is_linear_on_a_large_rejected_chain() {
+    let (types, ty) = f32_types();
+    let count = 4_000_u32;
+    let mut functions: Vec<_> = (1..=count)
+        .map(|id| scalar_function(id, ty, Some(if id == count { 50_000 } else { id + 1 })))
+        .collect();
+    let unrelated = 60_000;
+    functions.push(scalar_function(unrelated, ty, None));
+    let program = MirProgram { functions };
+    let proven: FxHashSet<_> = (1..=count)
+        .chain(std::iter::once(unrelated))
+        .map(DefId)
+        .collect();
+    let guarded = guarded_candidates(
+        &types,
+        &program,
+        &MirDeviceFunctionMetadataMap::default(),
+        &proven,
+        &FxHashSet::default(),
+    );
+
+    assert_eq!(guarded.candidates, FxHashSet::from_iter([MirFunctionId(unrelated)]));
+    let vertices = count as usize + 1;
+    let edges = count as usize;
+    assert_eq!(guarded.work.candidate_bodies, vertices);
+    assert_eq!(guarded.work.dependency_edges, edges);
+    assert!(guarded.work.candidate_bodies + guarded.work.dependency_edges <= 4 * (vertices + edges));
+}
+
+#[test]
+fn optional_tensor_failures_are_attributed_while_required_failures_stay_fatal() {
+    let source = DefId(77);
+    let function = MirFunctionId(12);
+    let span = Span::new(4, 9);
+    let lowering_error = MirError::unsupported(span, "tensor regression");
+    let optional = inferred_tensor_lowering_failure(false, source, function, span, vec![lowering_error.clone()])
+        .expect("optional failure becomes a retained report");
+    assert_eq!(optional.source, Some(source));
+    assert_eq!(optional.function, Some(function));
+    assert_eq!(optional.span, span);
+    assert!(matches!(
+        optional.reason,
+        KernelEligibilityRejectionReason::TensorLowering(errors) if errors == vec![lowering_error.clone()]
+    ));
+    assert_eq!(
+        inferred_tensor_lowering_failure(true, source, function, span, vec![lowering_error.clone()]),
+        Err(vec![lowering_error])
+    );
+
+    let allocation = inferred_tensor_allocation_failure(false, source, function, span)
+        .expect("optional allocation failure is retained");
+    assert_eq!(allocation.reason, KernelEligibilityRejectionReason::FunctionIdExhaustion);
+    let fatal = inferred_tensor_allocation_failure(true, source, function, span)
+        .expect_err("required allocation failure must be fatal");
+    assert_eq!(
+        fatal[0].issue,
+        "unsupported_mir_lowering_inferred_tensor_helper_function_id_exhaustion"
+    );
+}
+
 #[test]
 fn demand_clones_only_device_chain_and_preserves_host_calls() {
     let (types, ty) = f32_types();
@@ -83,13 +220,21 @@ fn demand_clones_only_device_chain_and_preserves_host_calls() {
     };
     let host_originals = program.functions[1..].to_vec();
     let mut metadata = root_metadata();
-    materialize_proven(
+    let rejections = materialize_proven(
         &types,
         &mut program,
         &mut metadata,
         &FxHashSet::from_iter([DefId(1), DefId(2), DefId(4)]),
     )
     .expect("guarded helpers materialize");
+    assert!(
+        rejections.iter().any(|row| {
+            row.source == Some(DefId(4)) && row.reason == KernelEligibilityRejectionReason::NotRequested
+        })
+    );
+    assert!(!rejections.iter().any(|row| {
+        row.source == Some(DefId(4)) && row.reason == KernelEligibilityRejectionReason::UnsupportedRepresentation
+    }));
     assert_eq!(&program.functions[1..5], host_originals.as_slice());
     assert_eq!(program.functions.len(), 7);
     assert_eq!(
@@ -151,14 +296,50 @@ fn unsupported_mir_refuses_entire_dependent_chain() {
         ],
     };
     let originals = program.functions.clone();
-    materialize_proven(
+    let rejections = materialize_proven(
         &types,
         &mut program,
         &mut root_metadata(),
         &FxHashSet::from_iter([DefId(1), DefId(2)]),
     )
     .expect("unsupported bodies remain host functions");
+    assert!(rejections.iter().any(|row| {
+        row.source == Some(DefId(2)) && row.reason == KernelEligibilityRejectionReason::UnsupportedRepresentation
+    }));
+    assert!(rejections.iter().any(|row| {
+        row.source == Some(DefId(1)) && matches!(row.reason, KernelEligibilityRejectionReason::Dependency(_))
+    }));
     assert_eq!(program.functions, originals);
+}
+
+#[test]
+fn prepared_variant_is_removed_with_an_attributable_rejection() {
+    let (types, ty) = f32_types();
+    let parent = scalar_function(1, ty, None);
+    let mut variant = scalar_function(2, ty, None);
+    variant.source = None;
+    let mut metadata = MirDeviceFunctionMetadataMap::default();
+    metadata.insert(
+        variant.id,
+        MirDeviceFunctionMetadata {
+            identity: MirSyntheticFunctionIdentity { parent: parent.id, ordinal: 0 },
+            role: MirDeviceRole::Fragment,
+            shader_stage: MirKernelShaderStage::Compute,
+            visibility: MirFunctionVisibility::Private,
+            origin: MirFunctionOrigin::InferredKernelHelper,
+            lane_domain_local: None,
+            refused_backends: MirRefusedBackends::default(),
+            tier: KernelTier::Default,
+        },
+    );
+    let mut program = MirProgram { functions: vec![parent.clone(), variant] };
+    let rejections = materialize_proven(&types, &mut program, &mut metadata, &FxHashSet::default())
+        .expect("stale prepared variants are safely removed");
+    assert_eq!(program.functions, vec![parent]);
+    assert!(!metadata.contains_key(&MirFunctionId(2)));
+    assert!(rejections.iter().any(|row| {
+        row.function == Some(MirFunctionId(1)) && row.reason == KernelEligibilityRejectionReason::NotProven
+    }));
 }
 
 #[test]
