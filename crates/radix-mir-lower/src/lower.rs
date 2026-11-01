@@ -1,13 +1,13 @@
 //! Lowers analyzed HIR into validated, execution-shaped MIR.
 //!
-//! [`AnalyzedModuleApplicationView`] supplies semantic identities, resolved
+//! `AnalyzedModuleApplicationView` supplies semantic identities, resolved
 //! definitions, inferred types, and entry metadata. Lowering extends its own
 //! cloned type arena and interner rather than mutating the analyzed input.
 //!
-//! [`MirLowerer`] owns whole-program ordering and metadata; [`FunctionBuilder`]
+//! `MirLowerer` owns whole-program ordering and metadata; `FunctionBuilder`
 //! owns each body's storage, values, and control-flow frontier. Every emitted
 //! block has exactly one terminator before validation. Unsupported HIR, missing
-//! types, sealed-block misuse, and validation failures produce [`MirError`]
+//! types, sealed-block misuse, and validation failures produce `MirError`
 //! values rather than a partially accepted program.
 
 use handroll::{FxHashMap, FxHashSet};
@@ -210,7 +210,7 @@ pub struct LoweredMirUnit<'a> {
     /// arenas and resolve callbacks after function IDs are merged.
     pub tensor_edge_policy_metadata: MirTensorEdgePolicyMetadata,
     /// Validated MIR token and sole owner of the program that passed
-    /// [`validate_program`] against the enclosed context.
+    /// [`radix_mir::validate::validate_program`] against the enclosed context.
     pub validated: ValidatedMir<'a>,
     /// Owned companion-relation carrier: primal → companion device
     /// materialization facts, populated by the driver's
@@ -229,7 +229,7 @@ pub struct LoweredMirUnit<'a> {
     pub imported_device_routes: FxHashMap<DefId, Vec<ImportedDeviceRoute>>,
     /// Concrete imported-device instances registered for this unit by
     /// package-link instantiation: one entry per
-    /// [`MirMonomorphizationKey`], each proving the instance was admitted
+    /// [`radix_mir::MirMonomorphizationKey`], each proving the instance was admitted
     /// under its route's role + body channel rather than a role bit alone.
     /// Empty until package linking runs the device-aware instantiation.
     pub imported_device_registrations: Vec<ImportedDeviceRegistration>,
@@ -615,7 +615,7 @@ pub struct MirLoweringOptions {
     /// fields for a CLI record local.
     pub cli_record_fields_by_type: Arc<FxHashMap<TypeId, Vec<MirRuntimeRecordField>>>,
     /// Build CLI-record entry/command records from runtime-filled temps
-    /// (see [`FunctionBuilderContext::cli_adapter_active`]).
+    /// (see `FunctionBuilderContext::cli_adapter_active`).
     pub cli_adapter_active: bool,
     /// Function item `DefId` to a shader stage the caller resolved outside the
     /// language (SPIKE: manifest-bound annotation contracts). Consulted only
