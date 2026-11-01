@@ -3860,7 +3860,7 @@ impl Resolver {
     ///
     /// Variant identity is scoped by the parent (`parent::variant`): the symbol
     /// record is stored in the resolver symbol table and linked through
-    /// [`Self::register_variant_parent`], but the bare name is NOT entered into
+    /// `Self::register_variant_parent`, but the bare name is NOT entered into
     /// any scope frame. Two unions in one module may therefore declare the same
     /// variant name without colliding. Same-parent duplicates still fail
     /// (per-union uniqueness), which keeps SEM005 at the collection site.
@@ -4358,7 +4358,7 @@ impl Resolver {
 
     /// Return whether `rumpe` may target an enclosing breakable scope.
     ///
-    /// Loops and breakable blocks both qualify; `perge` still requires [`in_loop`].
+    /// Loops and breakable blocks both qualify; `perge` still requires `in_loop`.
     #[must_use]
     pub fn in_breakable(&self) -> bool {
         let mut scope_id = Some(self.current_scope);

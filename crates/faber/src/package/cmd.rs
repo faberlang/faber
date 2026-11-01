@@ -861,7 +861,7 @@ fn should_treat_as_package(path: &std::path::Path) -> bool {
 /// MIR probe targets and HIR inspection targets (`go`, `ts`) use the radix
 /// single-file path, matching `radix emit`. The `clif` object emitter takes
 /// an import-declaring file through the package-MIR object route (see
-/// [`use_package_compiler_for_build`] for the `c` build's wider rule).
+/// `use_package_compiler_for_build` for the `c` build's wider rule).
 pub fn use_package_compiler(target: Target, path: &std::path::Path, force_package: bool) -> bool {
     if force_package {
         return true;
