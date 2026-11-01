@@ -1,23 +1,24 @@
-//! Device regions: the `fac machina` block (en `do device`), a checked
-//! device-resident region.
+//! Discover, validate, and summarize typed-HIR `fac machina` (`do device`) regions.
 //!
-//! A region is defined as the surface of a private kernel-of-kernels function
-//! called once under `fac omnia` (gpu-reset rule 12.7: a kernel body may be
-//! split into sequential launches at whole-grid dependencies); it is not a
-//! third legality universe. V0 checks the block in place and lowers it
-//! exactly as `fac omnia`, so no device route changes:
+//! Regions reuse `kernel_legality_body`'s host-free body checks, then add boundary-exit, direct
+//! lane/allocation, and device-read restrictions here. Input is a lowered module with region
+//! markers and coherent resolver, type, interner, and kernel facts. `region_body` exposes a
+//! borrowed body; no private function, launch sequence, or HIR rewrite is synthesized by this
+//! module. A marked trailing-condition loop excludes its synthesized loop test from the device
+//! body.
 //!
-//! - everything between launches is kernel code: [`super::kernel_legality`]'s
-//!   body walk runs over the block (host calls, host effects, host types,
-//!   handlers, async forms and raw lane ids keep their existing names);
-//! - [`ISSUE_MACHINA_NESTED`], [`ISSUE_EXIT_CROSSES_BOUNDARY`],
-//!   [`ISSUE_LANE_LOOP_NOT_BUILT`], [`ISSUE_ALLOC_NOT_BUILT`] and
-//!   [`ISSUE_DEVICE_READ_NOT_BUILT`] are the region's own rows;
-//! - captures are classified by writes and every kernel call site is counted,
-//!   for the `faber check --device` report.
+//! `kernel_legality::check` invokes the checking path through `check_regions`. Violations
+//! accumulate in its diagnostic sink; a nested region reports its nesting error instead of running
+//! its own checks again. Device taint only grows; selected loop forms rescan bodies to a fixed
+//! point. These are check-time restrictions, not an execution or target-lowerability certificate.
 //!
-//! The written expansion (the function the block stands for) lives in
-//! `docs/design/device-region.md`; V0 does not synthesize it.
+//! Separately, `kernel_requirements` uses `for_each_region` and `region_facts` to classify typed
+//! outer bindings and count syntactic launch sites for device reports. Capture IDs and type IDs
+//! remain local to the analyzed module. Counts assume legality has admitted the call shapes: they
+//! do not resolve every callee, estimate iteration counts, or count calls below the first loop
+//! nesting level. Target requirements and MIR lowering own the next boundaries. All input arenas
+//! and HIR are read-only; only local scan state and the supplied diagnostic sink change. No files
+//! are read, processes launched, or device work executed.
 
 use super::kernel_legality::{Env, Sink};
 use super::kernel_legality_body::check_region_body;
@@ -30,28 +31,43 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Span, Symbol};
 
-/// A `fac machina` block nested inside another one.
+/// Diagnostic issue for a `fac machina` block nested inside another region.
+/// Reported through the kernel-legality sink as a lowering error, not a target capability verdict.
 pub const ISSUE_MACHINA_NESTED: &str = "fac_machina_nested";
-/// A `redde`, `rumpe` or `perge` whose target lies outside the block.
+/// Diagnostic issue for a `redde`, `rumpe`, or `perge` crossing the region boundary.
+/// Internal loops and breakable scopes are accounted for by the exit scan.
 pub const ISSUE_EXIT_CROSSES_BOUNDARY: &str = "nucleum_block_exit_crosses_boundary";
-/// A lane-generating form (`filum` loop, `reducta`, scan, tensor expression)
-/// written directly in the block instead of in a kernel.
+/// Diagnostic issue for direct lane-generating forms rather than calls to kernels.
+/// Covers a `filum` iteration, reduction, scan, or tensor-valued arithmetic/conversion expression.
 pub const ISSUE_LANE_LOOP_NOT_BUILT: &str = "nucleum_region_lane_loop_not_built";
-/// A tensor constructed inside the block.
+/// Diagnostic issue for tensor construction in the region's visited HIR subtree. Recognized forms
+/// are array, empty-value, type-ascription, and struct expressions typed as tensors.
 pub const ISSUE_ALLOC_NOT_BUILT: &str = "nucleum_region_alloc_not_built";
-/// A condition, bound, scalar store or kernel scalar argument that reads a
-/// value computed on the device (the one rule that makes "0 host syncs" true).
+/// Diagnostic issue for device-tainted scalar control, stores, or call arguments.
+/// This check rejects the modeled reads that would require host synchronization inside a region;
+/// it does not measure synchronization performed by a backend.
 pub const ISSUE_DEVICE_READ_NOT_BUILT: &str = "nucleum_region_device_read_not_built";
 
-/// The statements of one region. A `fac machina … dum c` region is its body
-/// only: the synthesized loop test is host control and stays outside.
+/// Borrowed executable contents of one region, excluding any synthesized trailing loop test.
+///
+/// This view carries no arenas: consumers must use the enclosing module's semantic state. A
+/// `fac machina … dum c` view contains the body only, because the loop test remains host control.
 pub struct RegionBody<'a> {
+    /// Statements in HIR order; empty is a valid region body.
     pub statements: &'a [HirStatement],
+    /// Optional block result, visited after the statements. `None` means no tail in this view;
+    /// trailing-condition loop views always omit it.
     pub tail: Option<&'a HirExpression>,
+    /// Source span of the enclosing marked block, used for region-wide diagnostics and reports.
     pub span: Span,
 }
 
-/// The region a block stands for, when it carries the `machina` marker.
+/// Extract the device body of a lowered block carrying a device-region breakable marker.
+///
+/// Returns `None` for an unmarked/non-device block or a loop-marked block whose synthesized test
+/// does not match `HirBlock::fac_dum_parts`. It does not diagnose malformed HIR. Ordinary marked
+/// blocks retain their statements and optional tail; loop-marked blocks omit the trailing test
+/// and have no tail. The returned view borrows `block` and performs no semantic validation.
 pub fn region_body(block: &HirBlock) -> Option<RegionBody<'_>> {
     let kind = block.breakable?;
     if !kind.is_device_region() {
@@ -72,16 +88,27 @@ pub fn region_body(block: &HirBlock) -> Option<RegionBody<'_>> {
     })
 }
 
-/// The names of the enclosing function's parameters and locals seen before a
-/// region (the region's possible captures).
+/// Definition-to-name map of bindings encountered before a region in its enclosing body walk.
+///
+/// IDs and symbols belong to that module's resolver and interner. This is a candidate set, not an
+/// exact lexical-scope map: entries are not removed on scope exit. `region_facts` admits only typed
+/// uses of these IDs and excludes definitions introduced inside the region. A fresh map is used for
+/// each host function, method, and entry; the entry's argument binding is not explicitly seeded
+/// here.
 pub type OuterNames = FxHashMap<DefId, Symbol>;
 
+/// Callback receives a temporary body view, zero-based containing-region depth, and candidate
+/// names. Neither borrowed view may be retained beyond the callback without copying the needed
+/// facts.
 type RegionCallback<'f> = dyn FnMut(&RegionBody<'_>, u32, &OuterNames) + 'f;
 
-/// Finds every region in a subtree and reports it with its nesting depth.
+/// Preorder discovery: report before descending so names declared in the body are not outer inputs.
 struct RegionFinder<'f> {
+    /// Number of containing regions, not ordinary loop/block depth.
     depth: u32,
+    /// Accumulates visited definition names within the current enclosing callable or entry.
     names: OuterNames,
+    /// Called for nested regions too, allowing each consumer to choose its nesting policy.
     on_region: &'f mut RegionCallback<'f>,
 }
 
@@ -106,8 +133,16 @@ impl HirVisitor for RegionFinder<'_> {
     }
 }
 
-/// Visit every region in the host code of `hir` (function and method bodies
-/// that are not kernels, and the entry block).
+/// Call `on_region` for marked block/loop expressions in host functions, methods, and the entry.
+///
+/// Kernel bodies and other item kinds are skipped. The shared HIR walk follows nested closures and
+/// regions; callbacks run in preorder with depth zero for an outermost region, one for its child,
+/// and so on. Names are those encountered before descent into that region, reset for each enclosing
+/// callable or entry. There is no early-stop result and no legality check in discovery itself.
+///
+/// Views and name maps are borrowed only for the callback invocation. Copy IDs or owned report data
+/// if they must survive traversal; keep the module's arenas with any copied semantic identities.
+/// This walk does not mutate HIR, access files, or execute the represented code.
 pub fn for_each_region<'f>(hir: &HirModule, on_region: &'f mut RegionCallback<'f>) {
     let mut finder = RegionFinder {
         depth: 0,
@@ -137,13 +172,16 @@ pub fn for_each_region<'f>(hir: &HirModule, on_region: &'f mut RegionCallback<'f
     }
 }
 
-/// Check every region of `hir` against the region rules.
+/// Append region-specific and shared kernel-body diagnostics to the existing legality sink.
+/// `env` must describe this typed module; discovery excludes kernels, which have their own walk.
 pub(super) fn check_regions(env: &Env<'_>, sink: &mut Sink, hir: &HirModule) {
     for_each_region(hir, &mut |body, depth, _| {
         check_region(env, sink, body, depth);
     });
 }
 
+/// Keep independent checks separate so one class of failure does not hide another.
+/// The shared sink deduplicates identical findings, including repeated taint-loop visits.
 fn check_region(env: &Env<'_>, sink: &mut Sink, body: &RegionBody<'_>, depth: u32) {
     if depth > 0 {
         sink.report(ISSUE_MACHINA_NESTED, body.span, &[]);
@@ -169,6 +207,7 @@ fn check_region(env: &Env<'_>, sink: &mut Sink, body: &RegionBody<'_>, depth: u3
     scan(&mut taint, body);
 }
 
+/// Visit exactly the region view, not a trailing host loop test removed by `region_body`.
 fn scan<V: HirVisitor>(visitor: &mut V, body: &RegionBody<'_>) {
     for statement in body.statements {
         visitor.visit_stmt(statement);
@@ -182,11 +221,13 @@ fn scan<V: HirVisitor>(visitor: &mut V, body: &RegionBody<'_>) {
 // Block exits
 // ---------------------------------------------------------------------------
 
-/// `return`, and `break` / `continue` aimed outside the block. A `break`
-/// of a loop written inside the block is ordinary.
+/// Approximate exit targets by nesting rather than constructing a control-flow graph.
+/// A loop/scope introduced inside the region can receive `break` without crossing its boundary.
 struct ExitScan<'a> {
     sink: &'a mut Sink,
+    /// Internal loop or breakable-scope depth; the region's enclosing loop is deliberately absent.
     loops: u32,
+    /// Closure-like body depth, where return/break/continue are not attributed to the region.
     closures: u32,
 }
 
@@ -257,6 +298,8 @@ impl HirVisitor for ExitScan<'_> {
 // Direct lane loops and allocation
 // ---------------------------------------------------------------------------
 
+/// Recognize tensor types through aliases and references in a coherent, acyclic type arena.
+/// Other wrappers are not peeled; this helper does not infer missing expression types.
 pub(super) fn is_tensor(ty: TypeId, types: &TypeTable) -> bool {
     match types.get(ty) {
         Type::Tensor(..) => true,
@@ -265,13 +308,15 @@ pub(super) fn is_tensor(ty: TypeId, types: &TypeTable) -> bool {
     }
 }
 
-/// Lane-generating forms and tensor construction written directly in the block.
+/// Reject lane generation and tensor allocation in the visited region subtree.
+/// Calls are walked for their arguments, not followed into the callee's definition body.
 struct ShapeScan<'a> {
     types: &'a TypeTable,
     sink: &'a mut Sink,
 }
 
 impl ShapeScan<'_> {
+    /// Missing types do not establish tensor allocation; typecheck owns such incomplete facts.
     fn tensor_valued(&self, expr: &HirExpression) -> bool {
         expr.ty.is_some_and(|ty| is_tensor(ty, self.types))
     }
@@ -325,10 +370,13 @@ impl HirVisitor for ShapeScan<'_> {
 // Device reads (the host-sync rule)
 // ---------------------------------------------------------------------------
 
-/// Methods of a tensor that read its shape, not its device contents.
+/// Tensor method spellings exempt from being immediate device-content read sources.
+/// The probe still walks their child expressions; this list is not a blanket taint-clearing rule.
 const SHAPE_METHODS: [&str; 4] = ["length", "longitudo", "rank", "shape"];
 
-/// Does `expr` carry a value computed on the device?
+/// Short-circuit expression probe for device data under the current set of tainted binding IDs.
+/// Tensor indexing, non-shape tensor methods, and non-void kernel results are direct sources;
+/// closure bodies are excluded because constructing a closure does not execute its body.
 struct TaintProbe<'a, 'e> {
     env: &'a Env<'e>,
     tainted: &'a FxHashSet<DefId>,
@@ -347,6 +395,8 @@ impl TaintProbe<'_, '_> {
         }
     }
 
+    /// Accept only a module path with an imported device contract for the named member.
+    /// Visibility and callable-role legality are checked by the shared kernel body walk.
     fn is_namespace_kernel(&self, object: &HirExpression, member: Symbol) -> bool {
         let HirExpressionKind::Path(module) = &object.kind else {
             return false;
@@ -402,19 +452,24 @@ impl HirVisitor for TaintProbe<'_, '_> {
     }
 }
 
+/// Test the direct vacuum primitive; aliases and references are not normalized here.
 fn is_void(ty: TypeId, types: &TypeTable) -> bool {
     matches!(types.get(ty), Type::Primitive(Primitive::Vacuum))
 }
 
-/// Forward taint over the block in statement order. Loop bodies are revisited
-/// until loop-carried writes stop adding tainted bindings.
+/// Forward, may-be-device taint over statement order and all visited branches.
+///
+/// Taint is never killed by a later host-known assignment. Branches share the same growing set,
+/// and selected loop bodies repeat until no binding is added; there is no per-element alias model.
 struct TaintScan<'a, 'e> {
     env: &'a Env<'e>,
     sink: &'a mut Sink,
+    /// Monotone root-binding set; initialized empty at each outermost region.
     tainted: FxHashSet<DefId>,
 }
 
 impl TaintScan<'_, '_> {
+    /// Probe under the current binding facts without changing them or producing diagnostics.
     fn is_tainted(&self, expr: &HirExpression) -> bool {
         let mut probe = TaintProbe {
             env: self.env,
@@ -425,10 +480,12 @@ impl TaintScan<'_, '_> {
         probe.found
     }
 
+    /// Treat every non-tensor, including a missing type, as a scalar for synchronization checks.
     fn scalar(&self, expr: &HirExpression) -> bool {
         expr.ty.is_none_or(|ty| !is_tensor(ty, self.env.types))
     }
 
+    /// Keep the rejecting context in a named argument so callers need not inspect rendered text.
     fn read(&mut self, span: Span, construct: &str) {
         self.sink.report(
             ISSUE_DEVICE_READ_NOT_BUILT,
@@ -437,12 +494,14 @@ impl TaintScan<'_, '_> {
         );
     }
 
+    /// Tensor handles can remain on device; scalar values cannot drive host-side decisions here.
     fn check_scalar(&mut self, expr: &HirExpression, construct: &str) {
         if self.scalar(expr) && self.is_tainted(expr) {
             self.read(expr.span, construct);
         }
     }
 
+    /// Collapse field/index writes to the containing binding; other target forms are not modeled.
     fn taint_root(&mut self, target: &HirExpression) {
         match &target.kind {
             HirExpressionKind::Path(def_id) => {
@@ -455,6 +514,9 @@ impl TaintScan<'_, '_> {
         }
     }
 
+    /// Iterate a monotone set to stability so a write late in one iteration affects earlier reads
+    /// on the next. Termination follows because a finite HIR body can introduce only finitely many
+    /// IDs.
     fn loop_body(&mut self, body: &HirBlock) {
         loop {
             let tainted_before = self.tainted.len();
@@ -582,33 +644,51 @@ impl HirVisitor for TaintScan<'_, '_> {
 // Bindings and launches (the `faber check --device` report)
 // ---------------------------------------------------------------------------
 
-/// One name the block shares with the code around it.
+/// Owned display data for a typed outer binding used by a region.
+/// This is report text, not an identity or a type representation suitable for analysis.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegionBinding {
+    /// Name resolved with the analyzed module's interner; not qualified for cross-module lookup.
     pub name: String,
-    /// The binding's type as source text; a tensor extent is the name of the
-    /// `size` binding that carries it.
+    /// Source-style type text. Known runtime tensor extents use their outer binding names;
+    /// unrepresentable or unavailable extent expressions print `_`. Aliases/references are peeled.
     pub ty: String,
 }
 
-/// Facts the report prints for one region.
+/// Structural capture and launch summary used by `kernel_requirements` for one region.
+///
+/// This is not a legality proof. Capture lists contain only typed paths in `OuterNames` that are
+/// not declared inside the region, each at most once. List order follows first typed use, not hash
+/// order. Launch counts describe syntactic sites, not dynamic invocations or successful execution.
+/// The default has empty lists and zero counts; that alone does not prove a region was analyzed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RegionFacts {
-    /// Captures only read.
+    /// Captures with no recognized write; preserves their relative first-use order.
     pub inputs: Vec<RegionBinding>,
-    /// Captures the block writes (a `mut` argument, a store, a copy-into).
+    /// Captures with a rooted store, copy-into, increment/decrement, or `mut`/`own` argument.
+    /// Preserves relative first-use order; deeper alias effects and method receiver mutation are
+    /// not inferred here.
     pub in_outs: Vec<RegionBinding>,
-    /// Kernel call sites in the body of the outermost loop, always reached.
+    /// Call sites at loop depth one and with no enclosing `si`/`discerne` guard in the walk.
+    /// This structural category does not prove reachability or an iteration count.
     pub loop_launches: u32,
-    /// Kernel call sites in that body that sit under a guard.
+    /// Call sites at loop depth one beneath a `si`/`discerne`; guards outside the loop count too.
     pub guarded_launches: u32,
-    /// Kernel call sites outside any loop.
+    /// Call sites at loop depth zero, including guarded sites. Calls at depth two or greater
+    /// contribute to none of the three launch counters.
     pub other_launches: u32,
-    /// Every capture with its type, in first-use order.
+    /// Every admitted typed capture, in first-use order, for runtime-extent requirement binding.
+    /// Definition and type IDs refer to the analyzed module's resolver and type arena. Empty may
+    /// mean no typed capture was observed, rather than no outer name appeared.
     pub captured: Vec<(DefId, TypeId)>,
 }
 
-/// Classify the block's captures by writes and count its kernel call sites.
+/// Classify typed outer uses by recognized writes and count launch-shaped call sites.
+///
+/// Supply `outer` from discovery and arenas from that same module. Untyped uses are omitted rather
+/// than assigned a guessed type. Every direct `Call` counts; a `MethodCall` counts only for a
+/// module receiver. Kernel legality, not this collector, establishes that those forms are valid
+/// launches. No diagnostics are emitted and no input state is mutated.
 pub(super) fn region_facts(
     resolver: &crate::Resolver,
     types: &TypeTable,
@@ -651,10 +731,13 @@ pub(super) fn region_facts(
     scan.facts
 }
 
+/// Route reporting through the same body-only view as legality checking.
 fn scan_facts(scan: &mut FactsScan<'_>, body: &RegionBody<'_>) {
     scan.scan_body(body);
 }
 
+/// Reporting-only walk: definitions distinguish internal names, `order` makes output deterministic,
+/// and nesting depths classify sites without following calls into their definitions.
 struct FactsScan<'a> {
     resolver: &'a crate::Resolver,
     outer: &'a OuterNames,
@@ -668,10 +751,13 @@ struct FactsScan<'a> {
 }
 
 impl FactsScan<'_> {
+    /// Reuse ordinary HIR traversal for statements and the optional tail, including nested bodies.
     fn scan_body(&mut self, body: &RegionBody<'_>) {
         scan(self, body);
     }
 
+    /// Record only the first typed use of an outer, nonlocal definition. Missing types do not
+    /// reserve an order slot, so a later typed use can still supply the capture.
     fn capture(&mut self, def_id: DefId, ty: Option<TypeId>) {
         if self.declared.contains(&def_id) || self.captured.contains_key(&def_id) {
             return;
@@ -685,6 +771,7 @@ impl FactsScan<'_> {
         }
     }
 
+    /// Mark rooted path/field/index targets; capture admission is decided separately from writes.
     fn write(&mut self, target: &HirExpression) {
         match &target.kind {
             HirExpressionKind::Path(def_id) => {
@@ -697,6 +784,8 @@ impl FactsScan<'_> {
         }
     }
 
+    /// Classify a syntactic launch candidate. Nested-loop sites are not included in
+    /// these counters; the report is not a total of all calls or their runtime multiplicities.
     fn call_site(&mut self) {
         if self.loops == 0 {
             self.facts.other_launches += 1;
@@ -709,6 +798,7 @@ impl FactsScan<'_> {
         }
     }
 
+    /// Treat explicit mutable or ownership-transfer arguments as writes for capture reporting.
     fn marked_writes(&mut self, args: &[HirCallArg]) {
         for arg in args {
             if matches!(arg.marker, Some(HirArgMarker::Mut | HirArgMarker::Own)) {
@@ -775,8 +865,12 @@ impl HirVisitor for FactsScan<'_> {
     }
 }
 
-/// A type as source text. A tensor extent that a captured `size` binding
-/// carries prints as that binding's name.
+/// Render report-only type text, peeling aliases/references and spelling tensor dimensions.
+///
+/// Literal and parameter extents retain their values/names; scalar-bound runtime extents use
+/// `outer`, and other extent expressions use `_`. Unknown definition names fall back to `DefN`.
+/// Other type forms delegate to `format_faber_type`; this is not locale-aware source
+/// reconstruction.
 fn describe_type(
     ty: TypeId,
     types: &TypeTable,

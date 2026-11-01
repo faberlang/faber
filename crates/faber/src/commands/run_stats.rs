@@ -1,8 +1,22 @@
-//! Binding and sinks for `faber run` diagnostic statistics.
+//! JSON artifact schema and output sinks for `faber run` diagnostic statistics.
 //!
-//! The runner owns observations; this module owns the stable product schema and
-//! the two CLI output contracts.  The artifact is diagnostic-only and is never
-//! used as a benchmark input.
+//! `run` supplies runner observations, package identity, elapsed wall milliseconds, and the
+//! intended exit status; device routes can attach a session receipt and cold-start phases.
+//! The runner owns measurement, and the package layer owns discovery and device execution.
+//! This module copies their owned values into serializable rows; no HIR/MIR arenas or IDs cross
+//! the artifact boundary. Function rows sort by module/name and intrinsic rows by name.
+//!
+//! Serde rejects unknown fields but does not validate discriminator strings, units, ordering,
+//! or relationships between counters on deserialization. Constructors establish the current
+//! labels and defaults. Optional/defaulted device fields allow older version-1 artifacts to
+//! omit newer observations; absence is not evidence of zero work unless documented as such.
+//! These observations are diagnostic-only, not benchmark acceptance measurements.
+//!
+//! Construction reads the clock; package metadata resolution reads package files. Emission
+//! serializes before touching sinks, writes a compact unframed file first, then optionally
+//! flushes a marker and JSON line to stdout. Errors are returned without rollback; the command
+//! uses `exit_for_emit_error` to print a diagnostic and terminate. `test_stats` shares the meter
+//! rows, timestamp helper, and framing sink but owns its own test-run schema.
 //!
 //! # Device timers: which overlap
 //!
@@ -33,51 +47,92 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Line preceding a compact run artifact on stdout; never included in the JSON file.
 pub(crate) const STATS_MARKER: &str = "--- faber-run-stats ---";
+/// Version written by both diagnostic schemas; optional additions still use version 1.
 pub(crate) const FORMAT_VERSION: u32 = 1;
+/// Historical runner label shared by run/test artifacts, not a target-selection request.
 pub(crate) const ROUTE: &str = "scena";
+/// Clock and unit label for host meter rows; timestamps use the separate system clock.
 pub(crate) const CLOCK: &str = "monotonic-ns";
+/// Name of the bounded duration sampler used by the runner.
 pub(crate) const DURATION_METHOD: &str = "reservoir";
+/// Maximum retained duration samples per function or intrinsic aggregate.
 pub(crate) const DURATION_SIZE: u32 = 256;
+/// Function self-time description; intrinsic rows instead approximate self time inclusively.
 pub(crate) const SELF_TIME: &str = "child-subtracted via call stack";
+/// Usage restriction carried in both run and test artifacts.
 pub(crate) const NOTE: &str = "diagnostic only — never a bench-gate input";
 
-/// The binding's `format_version: 1` runner artifact.
+/// Owned version-1 run artifact, including partial observations from a failed execution.
+///
+/// Constructors supply the discriminator and meter labels and sort host rows; direct field writes
+/// and deserialization can bypass those conventions. `device` and `cold_start` are independently
+/// optional additions, not proof of successful execution; consult `run.exit`.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RunStatsArtifact {
+    /// Discriminator set to `faber-run-stats` by the constructor.
     pub(crate) kind: String,
+    /// Schema version; current constructors write `FORMAT_VERSION`.
     pub(crate) format_version: u32,
+    /// UTC creation time, or `unknown-time` if the system clock precedes the Unix epoch.
     pub(crate) generated_at: String,
+    /// Compiler package version and optional source revision.
     pub(crate) faber: FaberMetadata,
+    /// Discovered package label and entry path.
     pub(crate) package: PackageMetadata,
+    /// Historical runner-route label `scena`, also used when device metadata is attached.
     pub(crate) route: String,
+    /// Caller-supplied wall duration and intended process status.
     pub(crate) run: RunMetadata,
+    /// Clock, duration-sampling, and self-time interpretation shared by all host rows.
     pub(crate) meter: MeterMetadata,
+    /// Observed module/name aggregates, sorted by that pair; empty means no recorded rows.
     pub(crate) functions: Vec<FunctionMetadata>,
+    /// Observed intrinsic aggregates sorted by name; empty does not prove success.
     pub(crate) intrinsics: Vec<IntrinsicMetadata>,
+    /// Optional device-session receipt; absent on runs without one and in older artifacts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) device: Option<DeviceMetadata>,
+    /// Optional device preparation/execution phases; absent when the caller supplies none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cold_start: Option<ColdStartMetadata>,
 }
 
+/// Device image preparation and execution phase times, in host wall nanoseconds.
+///
+/// Copied from the package phase receipt. These phases describe preparation as well as execution,
+/// not GPU-only time; `emission_ns` and `ptx_compile_ns` are image-build detail, not extra totals.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ColdStartMetadata {
+    /// Wall nanoseconds spent constructing the device image.
     pub(crate) image_build_ns: u64,
+    /// Image-emission wall nanoseconds within image preparation.
     pub(crate) emission_ns: u64,
+    /// PTX compilation wall nanoseconds reported during image preparation.
     pub(crate) ptx_compile_ns: u64,
+    /// Wall nanoseconds spent compiling image modules onto the session.
     pub(crate) module_compile_ns: u64,
+    /// Wall nanoseconds in the host/device execution window, not GPU-only time.
     pub(crate) execution_ns: u64,
 }
 
+/// Device-session timings and traffic copied from a run receipt.
+///
+/// Host wall intervals can overlap GPU time and each other as described in the module header.
+/// Unsupported timers can report zero; availability fields distinguish that from measured work.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceMetadata {
+    /// Wall nanoseconds spent opening and admitting the device session.
     pub(crate) admit_ns: u64,
+    /// Wall nanoseconds spent analyzing and lowering the package before device work.
     pub(crate) prepare_ns: u64,
+    /// Wall nanoseconds spent constructing the per-kernel device image.
     pub(crate) image_build_ns: u64,
+    /// Wall nanoseconds spent compiling image modules onto the session.
     pub(crate) module_compile_ns: u64,
     /// The session window: host interpretation plus device execution. This is
     /// not GPU time; read `gpu_busy_ns` for that. See the module docs for
@@ -86,11 +141,16 @@ pub(crate) struct DeviceMetadata {
     /// GPU nanoseconds of completed device work (CUDA launch durations or
     /// Metal command-buffer intervals). 0 when the driver cannot read a device clock.
     pub(crate) gpu_busy_ns: u64,
+    /// Receipt's timing-coverage label; this adapter copies its stable spelling unchanged.
     pub(crate) gpu_timing: String,
+    /// Launches for which the runtime measured a GPU duration.
     pub(crate) timed_launches: u64,
+    /// Launches without a measured GPU duration; zero GPU time need not mean no work.
     pub(crate) untimed_launches: u64,
+    /// `None` before probing or in older artifacts; `Some` records the probe result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) gpu_timer_available: Option<bool>,
+    /// Optional per-command-buffer sampled-launch bound, not a whole-run limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) gpu_sample_launch_capacity: Option<u64>,
     /// Host time spent encoding launches (argument binding, buffer binding,
@@ -114,32 +174,45 @@ pub(crate) struct DeviceMetadata {
     /// reports the same figure regardless of its iteration count.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) host_fresh_output_bytes: u64,
+    /// Host-to-device writes, counting first uploads and re-uploads.
     pub(crate) uploads: u64,
+    /// Device-to-host range reads recorded by the dispatcher.
     pub(crate) downloads: u64,
+    /// Bytes transferred by the dispatcher's uploads, cumulative over the run.
     pub(crate) uploaded_bytes: u64,
+    /// Bytes transferred by the dispatcher's range reads, cumulative over the run.
     pub(crate) downloaded_bytes: u64,
+    /// Adapter counters and resource snapshot accompanying these dispatcher measurements.
     pub(crate) runtime: DeviceRuntimeMetadata,
+    /// Per-entry GPU attribution in runtime order; empty when no entry timings are reported.
     pub(crate) entries: Vec<DeviceEntryMetadata>,
 }
 
+/// Runtime snapshot: cumulative counters plus live resources at the receipt boundary.
+///
+/// Values are supplied by runtime adapters, not inferred from logical launch receipts. Fields with
+/// serde defaults read as zero or empty in older artifacts and do not certify measurement there.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceRuntimeMetadata {
+    /// Cumulative encoded kernel launches, not necessarily submitted command buffers.
     pub(crate) launch_count: u64,
+    /// Actually committed command buffers; one flush can contain many launches.
     pub(crate) command_submit_count: u64,
+    /// Blocking waits actually performed by the runtime.
     pub(crate) blocking_wait_count: u64,
+    /// Host wall nanoseconds in committing waits; overlaps the execution window.
     pub(crate) blocking_wait_ns: u64,
+    /// Compiled modules live at the snapshot boundary.
     pub(crate) live_modules: u64,
+    /// Device buffers live at the snapshot boundary, excluding parked reusable buffers.
     pub(crate) live_buffers: u64,
+    /// Bytes backing live device buffers, excluding the separate buffer pool.
     pub(crate) allocated_bytes: u64,
+    /// High-water mark of live allocated bytes; releasing a buffer does not lower it.
     pub(crate) peak_allocated_bytes: u64,
-    /// Device buffer allocation calls that reached the driver, counted by the
-    /// runtime adapters (never from logical receipts); a pooled reuse is not
-    /// one. With `buffer_release_count` this is the steady-loop allocation
-    /// promise's evidence: a steady loop (same kernels, same shapes) leaves
-    /// both unchanged once it has warmed up. Absent in artifacts from before
-    /// the counters; read as 0 there. See the promise in
-    /// `docs/design/allocation-and-memory-lifecycle.md`.
+    /// Device buffer allocation calls reaching the driver, excluding reuse of pooled buffers.
+    /// Defaults to zero when absent in older artifacts; that default does not prove no allocation.
     #[serde(default)]
     pub(crate) buffer_alloc_count: u64,
     /// Device buffer release calls that reached the driver; parking a
@@ -157,9 +230,11 @@ pub(crate) struct DeviceRuntimeMetadata {
     /// (it counts against the budget) backing no live buffer.
     #[serde(default)]
     pub(crate) buffer_pool_bytes: u64,
+    /// Cumulative bytes pushed through runtime writes.
     pub(crate) host_to_device_bytes: u64,
+    /// Cumulative bytes pulled through runtime reads.
     pub(crate) device_to_host_bytes: u64,
-    /// A logical device spanning several partitions (rule 18) only.
+    /// Multi-partition logical-device accounting, or `None` for a runtime without that report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) span: Option<DeviceSpanMetadata>,
     /// The CPU runtime's completed-launch partition coverage (the CPU's own
@@ -181,6 +256,7 @@ pub(crate) struct DeviceRuntimeMetadata {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceCpuPartitionMetadata {
+    /// Logical CPU partitions; zero before a CPU device has opened.
     pub(crate) partitions: u64,
     /// Total workers of the one shared worker pool.
     pub(crate) workers: u64,
@@ -188,11 +264,14 @@ pub(crate) struct DeviceCpuPartitionMetadata {
     pub(crate) memory_model: String,
     /// The per-launch log's bound; launches past it are per-entry totals only.
     pub(crate) launch_log_bound: u64,
+    /// Launches retained in the bounded per-launch log.
     pub(crate) logged_launches: u64,
     /// Launches dropped by the bound: their coverage cannot be certified
     /// per-launch.
     pub(crate) unlogged_launches: u64,
+    /// Whole-run coverage by entry name, including launches omitted from the bounded log.
     pub(crate) entries: Vec<DeviceCpuEntryCoverage>,
+    /// Bounded coverage rows in launch order; empty does not imply no launches.
     pub(crate) launches: Vec<DeviceCpuLaunchCoverage>,
 }
 
@@ -200,12 +279,19 @@ pub(crate) struct DeviceCpuPartitionMetadata {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceCpuEntryCoverage {
+    /// Runtime entry name used to aggregate launches.
     pub(crate) entry: String,
+    /// All launches of this entry, whether retained in the bounded log or not.
     pub(crate) launches: u64,
+    /// Launches of this entry retained in the bounded log.
     pub(crate) logged_launches: u64,
+    /// Workgroups assigned across all launches of the entry.
     pub(crate) scheduled_workgroups: u64,
+    /// Workgroups whose chunks completed and committed across those launches.
     pub(crate) completed_workgroups: u64,
+    /// Launches for which every scheduled workgroup completed and committed.
     pub(crate) complete_launches: u64,
+    /// Launches that faulted, including recoverable stops or refused writes.
     pub(crate) faulted_launches: u64,
 }
 
@@ -216,8 +302,11 @@ pub(crate) struct DeviceCpuEntryCoverage {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceCpuLaunchCoverage {
+    /// Runtime launch identifier, meaningful within this coverage report.
     pub(crate) launch: u64,
+    /// Entry name for this launch.
     pub(crate) entry: String,
+    /// Total workgroup count, the product of the launch grid dimensions.
     pub(crate) workgroups: u64,
     /// Every partition the plan gave work to, in partition order; a
     /// partition with no workgroups has no row.
@@ -233,8 +322,11 @@ pub(crate) struct DeviceCpuLaunchCoverage {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceCpuLaunchPartitionCoverage {
+    /// Partition index in the CPU logical device.
     pub(crate) partition: u64,
+    /// Half-open `[start, end)` workgroup range assigned to the partition.
     pub(crate) scheduled: [u64; 2],
+    /// Half-open completed-and-committed prefix of `scheduled`; may be empty.
     pub(crate) completed: [u64; 2],
 }
 
@@ -242,11 +334,16 @@ pub(crate) struct DeviceCpuLaunchPartitionCoverage {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceGpuStepMetadata {
+    /// Launches in this retired batch.
     pub(crate) launches: u64,
+    /// Launches whose event pair yielded a device duration.
     pub(crate) timed_launches: u64,
+    /// Sum of measured GPU launch durations in nanoseconds, not host execution time.
     pub(crate) gpu_busy_ns: u64,
+    /// Optional first-start through last-completion device interval, including idle gaps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) wall_ns: Option<u64>,
+    /// `wall_ns - gpu_busy_ns` only when boundaries and every launch duration were measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) idle_ns: Option<u64>,
 }
@@ -255,12 +352,19 @@ pub(crate) struct DeviceGpuStepMetadata {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceSpanMetadata {
+    /// Number of partitions spanned by the logical device.
     pub(crate) partitions: u64,
+    /// Total bytes moved between partitions, split into peer and host-staged bytes below.
     pub(crate) moved_bytes: u64,
+    /// Transport calls, counted per source range and destination partition.
     pub(crate) transfers: u64,
+    /// Host-write bytes copied into replicas beyond the first partition.
     pub(crate) replica_write_bytes: u64,
+    /// Launches divided over partitions by lane range.
     pub(crate) split_launches: u64,
+    /// Launches executed whole on every partition over coherent replicas.
     pub(crate) replicated_launches: u64,
+    /// Launches executed only on the first partition, with writes broadcast afterwards.
     pub(crate) first_launches: u64,
     /// Bytes that moved device to device (peer and same-device pairs).
     #[serde(default)]
@@ -284,7 +388,7 @@ pub(crate) struct DeviceSpanMetadata {
     /// classified as avoidable, with that kind's counters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) avoidable: Vec<DeviceSpanAvoidableMetadata>,
-    /// What the partitions can hold and what they held (the capacity rule):
+    /// What the partitions can hold and what they held:
     /// the sum and the smallest of the partition budgets, the bytes held
     /// replicated and as slabs, and each partition's peak. A peak above
     /// `min_budget` proves a slab did the work. Absent on a logical device
@@ -294,10 +398,11 @@ pub(crate) struct DeviceSpanMetadata {
     /// How every live logical buffer was held, by logical buffer id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) placement: Vec<DeviceSpanPlacementMetadata>,
+    /// Per-launched-entry runtime accounting, in the order supplied by the runtime.
     pub(crate) entries: Vec<DeviceSpanEntryMetadata>,
 }
 
-/// The capacity rule's numbers (`device.runtime.span.capacity`).
+/// Partition byte budgets and observed placement totals (`device.runtime.span.capacity`).
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceSpanCapacityMetadata {
@@ -321,16 +426,24 @@ pub(crate) struct DeviceSpanCapacityMetadata {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceSpanPlacementMetadata {
+    /// Logical buffer identifier scoped to the reporting session, not a device pointer.
     pub(crate) buffer: u64,
+    /// Logical buffer length in bytes, before replication or halo overhead.
     pub(crate) bytes: u64,
+    /// Stable layout spelling: `replica` or `slab`.
     pub(crate) layout: String,
+    /// Cut axis for a slab; `None` for a replica or an older row without this detail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) axis: Option<u32>,
+    /// Rows per slab alignment unit; `None` when no slab alignment is reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) align: Option<u64>,
+    /// Owned bytes per partition, in partition order; a replica repeats the whole length.
     pub(crate) shares: Vec<u64>,
+    /// Requested margin bytes on each side of a slab share; defaults to zero and omits zero.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) halo_bytes: u64,
+    /// Optional binding name that forced replication; absence does not establish slab eligibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) forced_by: Option<String>,
 }
@@ -340,10 +453,15 @@ pub(crate) struct DeviceSpanPlacementMetadata {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceSpanLinkMetadata {
+    /// Source partition index for this ordered transport pair.
     pub(crate) from: u32,
+    /// Destination partition index for this ordered transport pair.
     pub(crate) to: u32,
+    /// Transport spelling: `peer`, `same-device`, or `host-staged`.
     pub(crate) class: String,
+    /// Transport calls recorded for this ordered pair.
     pub(crate) transfers: u64,
+    /// Bytes moved over this ordered pair.
     pub(crate) bytes: u64,
 }
 
@@ -354,10 +472,15 @@ pub(crate) struct DeviceSpanLinkMetadata {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DevicePeerCopyMetadata {
+    /// Device-to-device copies enqueued by the underlying runtimes.
     pub(crate) copies: u64,
+    /// Bytes moved by those copies, including copies without timing samples.
     pub(crate) bytes: u64,
+    /// Copies for which dependency latency was measured; may be smaller than `copies`.
     pub(crate) timed: u64,
+    /// Sum of measured consumer dependency latencies in microseconds, not nanoseconds.
     pub(crate) dependency_us: u64,
+    /// Largest measured dependency latency in microseconds; zero without samples.
     pub(crate) max_dependency_us: u64,
 }
 
@@ -370,19 +493,26 @@ pub(crate) struct DevicePeerCopyMetadata {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceSpanSyncMetadata {
+    /// Stable synchronization-kind spelling supplied by the runtime.
     pub(crate) kind: String,
+    /// Transport calls for byte-moving kinds; wait calls for `host-wait-all`.
     pub(crate) count: u64,
+    /// Bytes moved across partitions, or zero for a pure wait.
     pub(crate) bytes: u64,
+    /// Part of `bytes` transferred device-to-device; defaults to and omits zero.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) peer_bytes: u64,
+    /// Host wall nanoseconds inside synchronization, not device dependency latency.
     pub(crate) blocked_ns: u64,
 }
 
+/// Omit zero-valued optional counters without making them required in older artifacts.
 fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
 impl DeviceSpanSyncMetadata {
+    /// Copy one runtime synchronization row, owning its kind spelling without reclassifying it.
     pub(crate) fn new(
         kind: &str,
         count: u64,
@@ -408,13 +538,20 @@ impl DeviceSpanSyncMetadata {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceSpanAvoidableMetadata {
+    /// Entry whose dispatcher classification matched runtime synchronization counters.
     pub(crate) entry: String,
+    /// Synchronization kind used to join classification and measurement.
     pub(crate) kind: String,
+    /// Dispatcher classification spelling, not a runtime-derived optimization decision.
     pub(crate) avoidable: String,
+    /// Optional classification explanation, such as a missing read set or fallback reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) detail: Option<String>,
+    /// Matching per-entry transport or wait count from the runtime.
     pub(crate) count: u64,
+    /// Matching per-entry synchronization bytes from the runtime.
     pub(crate) bytes: u64,
+    /// Matching per-entry host synchronization wall time in nanoseconds.
     pub(crate) blocked_ns: u64,
 }
 
@@ -423,10 +560,15 @@ pub(crate) struct DeviceSpanAvoidableMetadata {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceSpanEntryMetadata {
+    /// Launched entry name used to join dispatcher classifications to runtime counters.
     pub(crate) entry: String,
+    /// Launches of this entry divided over partitions.
     pub(crate) split_launches: u64,
+    /// Launches of this entry executed whole on every partition.
     pub(crate) replicated_launches: u64,
+    /// Launches of this entry run only on the first partition.
     pub(crate) first_launches: u64,
+    /// Latest first-partition fallback reason; `None` when none was supplied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) fallback: Option<String>,
     /// The entry's syncs by kind.
@@ -434,76 +576,123 @@ pub(crate) struct DeviceSpanEntryMetadata {
     pub(crate) syncs: Vec<DeviceSpanSyncMetadata>,
 }
 
+/// GPU attribution for one runtime entry; names and row order are copied unchanged.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceEntryMetadata {
+    /// Runtime entry name receiving GPU attribution.
     pub(crate) entry: String,
+    /// Cumulative GPU launch count attributed to this entry across committed steps.
     pub(crate) launches: u64,
+    /// Cumulative attributed GPU time in microseconds, unlike the top-level nanosecond timers.
     pub(crate) gpu_us: u64,
 }
 
+/// Binary build identity, without a guaranteed source revision.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FaberMetadata {
+    /// Cargo package version of the binary constructing the artifact.
     pub(crate) version: String,
+    /// Optional source revision; current constructors leave this `None` (serialized as null).
     pub(crate) commit: Option<String>,
 }
 
+/// Human-readable package identity; paths are labels, not portable persistent IDs.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PackageMetadata {
+    /// Manifest package name or caller-selected fallback; discovery uses the root directory name.
     pub(crate) name: String,
+    /// Entry path relative to the package root when possible, with `/` separators.
     pub(crate) entry: String,
 }
 
+/// Caller-defined wall window and exit status for the reported run.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RunMetadata {
+    /// Caller-measured elapsed wall milliseconds; not a sum of function or device times.
     pub(crate) wall_ms: u64,
+    /// Intended process exit status, including failed executions; zero denotes success.
     pub(crate) exit: i32,
 }
 
+/// Interpretation metadata for the shared function and intrinsic observations.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct MeterMetadata {
+    /// Measurement clock label; constructors use monotonic nanoseconds, not the timestamp clock.
     pub(crate) clock: String,
+    /// Sampling method and bound for function segments and intrinsic dispatches.
     pub(crate) durations: DurationMetadata,
+    /// Function self-time policy; intrinsic rows retain their inclusive leaf approximation.
     pub(crate) self_time: String,
+    /// Diagnostic-only usage warning carried with the observations.
     pub(crate) note: String,
 }
 
+/// Bounded duration-sampling policy; totals and call counts are not sampled.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DurationMetadata {
+    /// Duration sampling method label; constructors use `reservoir`.
     pub(crate) method: String,
+    /// Maximum retained duration samples per aggregate row, currently 256.
     pub(crate) size: u32,
+    /// Whether summaries claim exhaustive durations; constructors always use false.
     pub(crate) exact: bool,
 }
 
+/// Diagnostic aggregate for a module/name pair, copied from `FunctionStats`.
+///
+/// Percentiles and maxima summarize retained activation segments, including separate generator
+/// resumes, not necessarily whole function lifetimes. Distinct function IDs may share a row.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FunctionMetadata {
+    /// Package module path joined with `::`, or `root` when no package path is known.
     pub(crate) module: String,
+    /// Runner's resolved source or MIR function name; not necessarily unique across function IDs.
     pub(crate) name: String,
+    /// Logical calls observed, excluding resumes of an existing generator call.
     pub(crate) calls: u64,
+    /// Saturating inclusive activation-segment wall nanoseconds, including child execution.
     pub(crate) total_ns: u64,
+    /// Saturating segment nanoseconds after subtracting child function segments.
     pub(crate) self_ns: u64,
+    /// Nearest-rank median retained segment duration in nanoseconds; zero without samples.
     pub(crate) p50_ns: u64,
+    /// Nearest-rank 95th percentile retained segment duration in nanoseconds; zero without samples.
     pub(crate) p95_ns: u64,
+    /// Largest retained segment duration in nanoseconds, not necessarily the largest ever observed.
     pub(crate) max_ns: u64,
 }
 
+/// Diagnostic aggregate for an intrinsic operation/category, copied from `IntrinsicStats`.
+///
+/// Intrinsic self time is an inclusive approximation even for higher-order calls. It must not be
+/// added to function totals as though the two sets of wall intervals were disjoint.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct IntrinsicMetadata {
+    /// Nonlocalized operation/category spelling used by the runner to aggregate dispatches.
     pub(crate) name: String,
+    /// Recorded dispatch count, saturating at the runner's counter limit.
     pub(crate) calls: u64,
+    /// Saturating inclusive dispatch wall nanoseconds, including any nested MIR execution.
     pub(crate) total_ns: u64,
+    /// Inclusive leaf approximation copied from the runner; equals `total_ns` today.
     pub(crate) self_ns: u64,
+    /// Nearest-rank 95th percentile retained dispatch nanoseconds; zero without samples.
     pub(crate) p95_ns: u64,
 }
 
 impl RunStatsArtifact {
+    /// Consume host observations and attach the current timestamp and caller-supplied run header.
+    ///
+    /// Rows are sorted but not merged or validated here. Device and cold-start blocks start absent;
+    /// an empty observation set is allowed, including after a failed or unobserved run.
     pub(crate) fn new(
         package: PackageMetadata,
         stats: RunnerStats,
@@ -513,6 +702,10 @@ impl RunStatsArtifact {
         Self::with_generated_at(package, stats, wall_ms, exit, generated_at())
     }
 
+    /// Construct the same artifact with an explicit timestamp, useful for reproducible fixtures.
+    ///
+    /// The timestamp is copied verbatim, not parsed. The caller owns the wall window and exit
+    /// status; no consistency check against the measured rows is performed.
     pub(crate) fn with_generated_at(
         package: PackageMetadata,
         stats: RunnerStats,
@@ -525,6 +718,8 @@ impl RunStatsArtifact {
             .into_iter()
             .map(FunctionMetadata::from)
             .collect::<Vec<_>>();
+        // Keep serialized order independent of the producer's aggregation order; durations remain
+        // observations, so this does not make separate executions byte-for-byte reproducible.
         functions.sort_by(|left, right| {
             left.module
                 .cmp(&right.module)
@@ -566,6 +761,7 @@ impl RunStatsArtifact {
         }
     }
 
+    /// Attach or replace preparation/execution phases without changing host observations.
     pub(crate) fn with_cold_start(mut self, cold_start: ColdStartMetadata) -> Self {
         self.cold_start = Some(cold_start);
         self
@@ -574,6 +770,11 @@ impl RunStatsArtifact {
 
 #[cfg(feature = "device-runtime")]
 impl DeviceMetadata {
+    /// Copy a completed or failed session receipt into the wire schema, preserving runtime order.
+    ///
+    /// No device calls or further timing occur. Range objects become half-open endpoint arrays;
+    /// dispatcher classifications are joined only to matching per-entry synchronization rows.
+    /// `host_blocked_ns` is always present, even when the receipt's value is zero.
     pub(crate) fn from_receipt(receipt: &faber_cli::package::mir::DeviceRunReceipt) -> Self {
         let runtime = &receipt.runtime;
         Self {
@@ -684,6 +885,10 @@ impl DeviceMetadata {
 
 #[cfg(feature = "device-runtime")]
 impl DeviceSpanMetadata {
+    /// Copy spanning-runtime counters and placement without querying devices or sorting rows.
+    ///
+    /// Peer detail is absent when no copies occurred, including when other span traffic exists.
+    /// Avoidable classifications start empty and can be attached with `with_avoidable`.
     pub(crate) fn from_stats(span: &radix_device_core::runtime::SpanStats) -> Self {
         Self {
             partitions: span.partitions,
@@ -781,7 +986,8 @@ impl DeviceSpanMetadata {
     /// Join the dispatcher's classification to the runtime's counters: one
     /// `avoidable` row per classified (entry, kind) that the run synced, with
     /// that entry's counters for the kind. The runtime counts; the dispatcher
-    /// classified, so a class whose sync never ran produces no row.
+    /// classified, so a class whose sync never ran produces no row. Existing rows are retained;
+    /// repeated calls or duplicate classifications append duplicate rows rather than merging them.
     pub(crate) fn with_avoidable(
         mut self,
         classes: &[faber_cli::package::mir::SpanAvoidable],
@@ -810,6 +1016,7 @@ impl DeviceSpanMetadata {
 }
 
 impl From<FunctionStats> for FunctionMetadata {
+    /// Move the runner's aggregate into the schema without resampling or renaming it.
     fn from(stats: FunctionStats) -> Self {
         Self {
             module: stats.module,
@@ -825,6 +1032,7 @@ impl From<FunctionStats> for FunctionMetadata {
 }
 
 impl From<IntrinsicStats> for IntrinsicMetadata {
+    /// Preserve inclusive intrinsic accounting, including its self-time approximation.
     fn from(stats: IntrinsicStats) -> Self {
         Self {
             name: stats.name,
@@ -836,7 +1044,16 @@ impl From<IntrinsicStats> for IntrinsicMetadata {
     }
 }
 
-/// Resolve the package identity used in the artifact header.
+/// Discover the package label and normalized entry path used in an artifact header.
+///
+/// Manifest-backed inputs use the declared package name; other inputs use the root directory
+/// basename, falling back to `package` for a missing or non-UTF-8 basename. Entry paths are made
+/// root-relative when possible and otherwise retained, using lossy UTF-8 and `/` separators.
+///
+/// # Errors
+///
+/// Returns the discovery or manifest-reading diagnostic. This performs filesystem reads but does
+/// not print diagnostics or decide the caller's exit policy.
 pub(crate) fn package_metadata(
     input: &Path,
 ) -> Result<PackageMetadata, Box<radix::module::diagnostics::Diagnostic>> {
@@ -860,16 +1077,21 @@ pub(crate) fn package_metadata(
     Ok(PackageMetadata { name, entry })
 }
 
-/// Serialize exactly one compact schema object.
+/// Serialize exactly one compact JSON object without framing or a trailing newline.
+///
+/// # Errors
+///
+/// Serialization failures become `InvalidData` I/O errors retaining the `serde_json::Error` as
+/// their inner cause, so `exit_for_emit_error` can distinguish them from sink failures.
 pub(crate) fn encode(artifact: &RunStatsArtifact) -> io::Result<String> {
     serde_json::to_string(artifact)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// Exit for a statistics emission failure: [`exit_status::SOFTWARE`] when the
-/// artifact could not be serialized (`encode` marks that with a
-/// `serde_json::Error`), [`exit_status::CANT_CREATE`] when the file or stdout
-/// could not be written.
+/// Print a sink/serialization error to stderr and terminate the process.
+///
+/// An immediate inner `serde_json::Error` selects the software-error status; any other cause
+/// selects the cannot-create status for file/stdout failures. No cleanup or retry is attempted.
 pub(crate) fn exit_for_emit_error(what: &str, error: &io::Error) -> ! {
     eprintln!("error: could not write {what}: {error}");
     let serialization = error
@@ -885,8 +1107,14 @@ pub(crate) fn exit_for_emit_error(what: &str, error: &io::Error) -> ! {
 /// Emit the requested file artifact and/or framed stdout artifact.
 ///
 /// The file is written first so a file-only failure cannot leave a misleading
-/// stdout marker behind.  No function in this module is called on the
-/// unstatsed route, preserving that route's stdout bytes exactly.
+/// stdout marker behind. `None` disables the file sink and `stdout=false` disables framing;
+/// with neither sink enabled, the artifact is still serialized. Callers gate this helper so an
+/// unrequested artifact never changes program output.
+///
+/// # Errors
+///
+/// Returns serialization, file-write, stdout-write, or flush errors. Earlier writes are not
+/// rolled back if a later sink fails; parent directories are not created.
 pub(crate) fn emit(
     artifact: &RunStatsArtifact,
     stdout: bool,
@@ -895,7 +1123,16 @@ pub(crate) fn emit(
     emit_framed(STATS_MARKER, &encode(artifact)?, stdout, stats_file)
 }
 
-/// Shared file-then-stdout framing used by `faber run` and `faber test`.
+/// Write pre-encoded JSON to the optional file, then optionally frame it on stdout.
+///
+/// The file is created/truncated without a newline. Stdout receives `marker`, a newline, `json`,
+/// and a final newline, then is flushed. Neither argument is escaped or checked for valid JSON;
+/// callers must supply a single compact object and a single-line marker. With no sinks this is
+/// a no-op. A file failure prevents any stdout marker, but writes are not atomic or rolled back.
+///
+/// # Errors
+///
+/// Returns the first file, stdout, or flush I/O error, potentially after a partial write.
 pub(crate) fn emit_framed(
     marker: &str,
     json: &str,
@@ -913,6 +1150,11 @@ pub(crate) fn emit_framed(
     Ok(())
 }
 
+/// Format the current system time as UTC with whole seconds and no fractional component.
+///
+/// A clock before the Unix epoch yields `unknown-time`. Seconds beyond `i64` saturate before
+/// calendar conversion; large years are not truncated to four digits. This is metadata time,
+/// independent of the monotonic clock used to measure execution durations.
 pub(crate) fn generated_at() -> String {
     let Ok(elapsed) = SystemTime::now().duration_since(UNIX_EPOCH) else {
         return "unknown-time".to_owned();
@@ -927,9 +1169,15 @@ pub(crate) fn generated_at() -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-// Inverse of the proleptic Gregorian day-number calculation, with 1970-01-01
-// as day zero.  Keeping this local avoids adding a timestamp dependency for a
-// diagnostic metadata field.
+/// Convert a Unix-epoch day count to a proleptic Gregorian `(year, month, day)`.
+///
+/// Keeping this local avoids a calendar dependency for diagnostic metadata. Callers supply days
+/// derived from `i64` seconds divided by 86,400; negative days are supported.
+///
+/// # Panics
+///
+/// Arbitrary `i64` extremes outside that caller range can overflow intermediate arithmetic when
+/// overflow checks are enabled. This helper does not clamp such day counts.
 pub(super) fn civil_date(days_since_unix_epoch: i64) -> (i64, i64, i64) {
     let z = days_since_unix_epoch + 719_468;
     // Euclidean division already floors negative values; the correction for

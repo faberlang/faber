@@ -1,22 +1,35 @@
-//! Local lookup and primitive type helpers for HIR typechecking.
+//! Binding lookup, diagnostic construction, and literal typing for HIR typechecking.
 //!
-//! This module keeps the checker's low-level table access in one place:
-//! lexical bindings, declaration lookup helpers, semantic category predicates,
-//! primitive constructors, and member-definition extraction. Most helpers first
-//! resolve inference substitutions and aliases so callers check the current
-//! semantic meaning rather than the raw arena entry.
+//! `collect.rs` and imported metadata populate declaration tables; expression,
+//! call, and store checking use the probes here. All `DefId`s, `TypeId`s, and
+//! symbols must belong to the current HIR/resolver, type arena, and interner.
+//! Type reads generally resolve checker substitutions and aliases; predicates
+//! differ deliberately in whether they also peel access markers or options.
 //!
-//! NULLABILITY AND ACCESS
-//! ======================
-//! Struct and interface extraction intentionally do not look through optional
-//! wrappers for ordinary lookup. Optional chaining and non-null access unwrap
-//! their receiver before calling these helpers, which keeps `maybe.field` from
-//! silently behaving like `maybe?.field`.
+//! Scope insertion/pop maintains `binding_shadow` as the nearest-binding index.
+//! Type constructors return arena-local identities; compound constructors and
+//! applied-field projection may intern new entries. Resolution may compress
+//! substitutions even through shared checker references. Lookup misses return
+//! `None` without diagnosing; dedicated diagnostic helpers append structured
+//! errors, leaving callers responsible for recovery and eventual rejection.
+//!
+//! Literal typing validates payloads, uses available expected types, and returns
+//! either a semantic type or the error type. JSON map/ledger failures instead
+//! fall back to `json`; later assignment checking decides compatibility. Without
+//! an interner, ASCII/octet validation and duplicate-key checks are skipped.
+//! There is no I/O. Invalid arena IDs can panic through table indexing; these
+//! helpers assume coherent lowered input rather than validating foreign IDs.
+//!
+//! Ordinary struct/interface extraction does not unwrap options: optional and
+//! non-null access must normalize receivers in `access.rs` or `call.rs` first.
+//! Enum extraction and union expansion have different, documented option rules.
+//! `infer.rs` owns substitution, and `finalize.rs` writes solved types back to HIR.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
 
+// Structured issue slugs shared by literal validation and diagnostic presentation.
 const ISSUE_ASCII_LITERAL_INVALID_ESCAPE: &str = "ascii_literal_invalid_escape";
 const ISSUE_ASCII_LITERAL_NON_ASCII_SCALAR: &str = "ascii_literal_non_ascii_scalar";
 const ISSUE_ASCII_LITERAL_UNESCAPED_CONTROL: &str = "ascii_literal_unescaped_control";
@@ -28,6 +41,10 @@ const ISSUE_OCTETI_LITERAL_INVALID_CHARACTER: &str = "octeti_literal_invalid_cha
 const ISSUE_OCTETI_LITERAL_ODD_DIGIT_COUNT: &str = "octeti_literal_odd_digit_count";
 
 impl TypeChecker<'_> {
+    /// Append a structured error with an issue slug and primary source span.
+    ///
+    /// Does not stop checking or render localized text. The caller chooses the
+    /// error kind and an issue understood by diagnostic presentation.
     pub fn error_issue(
         &mut self,
         kind: SemanticErrorKind,
@@ -37,7 +54,10 @@ impl TypeChecker<'_> {
         self.error_issue_with_args(kind, issue, span, &[]);
     }
 
-    /// [`Self::error_issue`] carrying named message arguments.
+    /// Append an issue-bearing error with owned, named presentation arguments.
+    ///
+    /// `args` may be empty. Argument names must match the selected issue's
+    /// message contract; this helper does not validate names or localize values.
     pub fn error_issue_with_args(
         &mut self,
         kind: SemanticErrorKind,
@@ -52,7 +72,10 @@ impl TypeChecker<'_> {
         self.errors.push(error);
     }
 
-    /// Reject an illegal own-bind RHS and attach the D-6 `copy` suggestion.
+    /// Append a mode-mismatch error for an illegal own-binding initializer.
+    ///
+    /// Attaches the compiler's `copy` suggestion; the caller establishes that
+    /// explicit copying is the relevant remedy before choosing this helper.
     pub fn reject_own_bind(&mut self, issue: &'static str, span: radix_lexer::Span) {
         self.errors.push(
             SemanticError::structured(SemanticErrorKind::ModeMismatch, span)
@@ -61,12 +84,17 @@ impl TypeChecker<'_> {
         );
     }
 
+    /// Append an operand-types error for `issue`; the caller handles recovery.
     pub fn invalid_operand_types(&mut self, issue: &'static str, span: radix_lexer::Span) {
         self.error_issue(SemanticErrorKind::OperandTypesInvalid, issue, span);
     }
 
-    /// Reject compiler-only policy markers wherever a runtime value type is
-    /// required. Explicit intrinsic type arguments are validated separately.
+    /// Record a runtime type use and reject compiler-only tensor policy markers in it.
+    ///
+    /// Checks the resolved type recursively through the type table's containment
+    /// query, appending a type-mismatch error if a marker occurs. Generic policy
+    /// use tracking runs even when no error is found. Explicit intrinsic type
+    /// arguments are validated separately, since they need not be runtime values.
     pub fn reject_tensor_edge_policy_value_type(&mut self, ty: TypeId, span: radix_lexer::Span) {
         self.record_tensor_edge_policy_runtime_type_use(ty);
         if self
@@ -81,6 +109,7 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Append an operand-types error with named arguments, allowing an empty slice.
     pub fn invalid_operand_types_with_args(
         &mut self,
         issue: &'static str,
@@ -90,10 +119,12 @@ impl TypeChecker<'_> {
         self.error_issue_with_args(SemanticErrorKind::OperandTypesInvalid, issue, span, args);
     }
 
+    /// Append a missing-member error; no member lookup is performed here.
     pub fn undefined_member(&mut self, issue: &'static str, span: radix_lexer::Span) {
         self.error_issue(SemanticErrorKind::MemberUndefined, issue, span);
     }
 
+    /// Append a missing-member error with caller-supplied details; empty arguments are allowed.
     pub fn undefined_member_with_args(
         &mut self,
         issue: &'static str,
@@ -103,6 +134,10 @@ impl TypeChecker<'_> {
         self.error_issue_with_args(SemanticErrorKind::MemberUndefined, issue, span, args);
     }
 
+    /// Append an availability refusal naming the method or declaration.
+    ///
+    /// `reason == None` omits the reason argument, while `Some("")` retains an
+    /// empty one. The caller has already selected the matching availability row.
     pub fn unavailable_declaration(
         &mut self,
         issue: &'static str,
@@ -119,10 +154,12 @@ impl TypeChecker<'_> {
         self.errors.push(error);
     }
 
+    /// Append an immutable-assignment error at the attempted store.
     pub fn immutable_assignment(&mut self, issue: &'static str, span: radix_lexer::Span) {
         self.error_issue(SemanticErrorKind::ImmutableAssignment, issue, span);
     }
 
+    /// Append an immutable-assignment error with named details, or none for an empty slice.
     pub fn immutable_assignment_with_args(
         &mut self,
         issue: &'static str,
@@ -132,14 +169,17 @@ impl TypeChecker<'_> {
         self.error_issue_with_args(SemanticErrorKind::ImmutableAssignment, issue, span, args);
     }
 
+    /// Append a missing-annotation error; inference and recovery remain with the caller.
     pub fn missing_type_annotation(&mut self, issue: &'static str, span: radix_lexer::Span) {
         self.error_issue(SemanticErrorKind::TypeAnnotationAbsent, issue, span);
     }
 
+    /// Append a conversion-invalid error without choosing a recovery type.
     pub fn invalid_conversion(&mut self, issue: &'static str, span: radix_lexer::Span) {
         self.error_issue(SemanticErrorKind::ConversionInvalid, issue, span);
     }
 
+    /// Append a conversion-invalid error with static named values; an empty slice is valid.
     pub fn invalid_conversion_with_args(
         &mut self,
         issue: &'static str,
@@ -154,14 +194,19 @@ impl TypeChecker<'_> {
         self.errors.push(error);
     }
 
+    /// Append a non-callable error without rechecking the callee or its arguments.
     pub fn not_callable(&mut self, issue: &'static str, span: radix_lexer::Span) {
         self.error_issue(SemanticErrorKind::NonCallable, issue, span);
     }
 
+    /// Append an arity-mismatch error without supplying expected/actual counts.
     pub fn wrong_arity(&mut self, issue: &'static str, span: radix_lexer::Span) {
         self.error_issue(SemanticErrorKind::ArityMismatch, issue, span);
     }
 
+    /// Append an arity-mismatch error carrying one named presentation value.
+    ///
+    /// `name` identifies the issue's expected argument, not a source identifier.
     pub fn wrong_arity_with_arg(
         &mut self,
         issue: &'static str,
@@ -176,21 +221,50 @@ impl TypeChecker<'_> {
         );
     }
 
-    /// Find the innermost visible binding for a resolved definition.
+    /// Copy the current binding information for a resolved definition.
+    ///
+    /// Reads the nearest-binding index, including active flow refinements.
+    /// `None` means no visible local binding; it does not imply that the ID is
+    /// absent from the resolver's declaration tables.
     pub fn lookup_binding(&self, def_id: DefId) -> Option<BindingInfo> {
         self.binding_shadow.get(&def_id).copied()
     }
 
-    /// Record the source spelling of a HIR-local binding (param/local).
+    /// Whether a name denotes a module namespace, directly or through a local
+    /// initialized from one. Namespace paths have an `ignotum` value type, so
+    /// callers must use this identity check before treating them dynamically.
+    /// Returns false for IDs absent from both alias tracking and module symbols;
+    /// no lexical binding or spelling comparison is performed.
+    pub fn is_namespace_binding(&self, def_id: DefId) -> bool {
+        self.namespace_aliases.contains(&def_id)
+            || self
+                .resolver
+                .get_symbol(def_id)
+                .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Module)
+    }
+
+    /// Record or replace a parameter/local spelling for later diagnostics.
+    ///
+    /// The symbol must belong to this checker's interner. This map is not scoped
+    /// or cleared by `pop_scope`; lowered binding IDs distinguish declarations.
     pub fn record_binding_name(&mut self, def_id: DefId, name: Symbol) {
         self.binding_names.insert(def_id, name);
     }
 
-    /// Insert a binding into the current lexical scope.
+    /// Install a nonmutable binding with no proven single-scalar text property.
+    ///
+    /// Delegates to `insert_binding_with_scalar`; with no active scope it does
+    /// nothing. `ty` must be an identity in this checker's type arena.
     pub fn insert_binding(&mut self, def_id: DefId, ty: TypeId) {
         self.insert_binding_with_scalar(def_id, ty, false, false);
     }
 
+    /// Install binding facts in the innermost scope and nearest-binding index.
+    ///
+    /// `scalar_text` records a proven one-scalar text/ASCII value; `mutable`
+    /// records permission to mutate the binding. An existing entry for this ID
+    /// in the same scope is replaced. Without an active scope, nothing is added;
+    /// callers must push a scope before introducing names.
     pub fn insert_binding_with_scalar(
         &mut self,
         def_id: DefId,
@@ -209,7 +283,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether a path expression names a mutable local or `in` parameter binding.
+    /// Whether a bare path names a currently visible mutable binding.
+    ///
+    /// Returns false for missing bindings and every non-path form, including
+    /// field/index projections and non-null assertions; it is not a full place check.
     pub fn path_binding_is_mutable(&self, receiver: &HirExpression) -> bool {
         let HirExpressionKind::Path(def_id) = &receiver.kind else {
             return false;
@@ -218,16 +295,24 @@ impl TypeChecker<'_> {
             .is_some_and(|binding| binding.mutable)
     }
 
-    /// Start a lexical scope for block, branch, loop, or pattern-local bindings.
+    /// Push an empty lexical scope without disturbing currently visible bindings.
+    ///
+    /// Pair with `pop_scope` after checking block, branch, loop, or pattern locals.
     pub fn push_scope(&mut self) {
         self.scopes.push(FxHashMap::default());
     }
 
-    /// Leave the innermost lexical scope.
+    /// Pop a lexical scope and restore each affected ID's nearest outer binding.
+    ///
+    /// IDs absent from outer scopes are removed from `binding_shadow`. An empty
+    /// scope stack is a no-op. This does not clear names, namespace aliases, or
+    /// range facts; their owners manage those lifetimes separately.
     pub fn pop_scope(&mut self) {
         let Some(popped) = self.scopes.pop() else {
             return;
         };
+        // Restore by definition identity, not spelling: branch refinements can
+        // temporarily bind an existing ID in an inner scope.
         for def_id in popped.keys() {
             if let Some(info) = self
                 .scopes
@@ -242,11 +327,18 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Return whether the resolved type participates in numeric operators.
+    /// Whether the type belongs to either integer or floating operator categories.
+    ///
+    /// Uses the predicates below, including their alias/inference resolution and
+    /// access-marker peeling. This is a category test, not operator-specific admission.
     pub fn is_numeric(&self, ty: TypeId) -> bool {
         self.is_integer(ty) || self.is_fractus(ty)
     }
 
+    /// Recognize integer carriers after resolving aliases/inference and peeling access markers.
+    ///
+    /// Includes sized `numerus`, policy words, and ranged integers; does not
+    /// distinguish decimal widths from other sized numerics. Raw bits are excluded.
     pub fn is_integer(&self, ty: TypeId) -> bool {
         let (_, payload) = self
             .types
@@ -261,6 +353,9 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Recognize bare/sized `fractus` and policy floats through aliases and access markers.
+    ///
+    /// Optional wrappers are not peeled; this does not assert a finite runtime value.
     pub fn is_fractus(&self, ty: TypeId) -> bool {
         let (_, payload) = self
             .types
@@ -273,6 +368,9 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Recognize unbounded `textus` through aliases, inference, and access markers.
+    ///
+    /// Bounded text, ASCII, and optional text return false.
     pub fn is_textus(&self, ty: TypeId) -> bool {
         let (_, payload) = self
             .types
@@ -280,6 +378,9 @@ impl TypeChecker<'_> {
         matches!(self.types.get(payload), Type::Primitive(Primitive::Textus))
     }
 
+    /// Recognize bounded or unbounded text/ASCII carriers through aliases and access markers.
+    ///
+    /// `littera` and optional carriers are outside this cord category.
     pub fn is_cord_text(&self, ty: TypeId) -> bool {
         if self.is_bounded_cord(ty) {
             return true;
@@ -293,6 +394,9 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Recognize bounded text or ASCII after alias/inference and access-marker peeling.
+    ///
+    /// Does not resolve the capacity or prove that it is a concrete literal.
     pub fn is_bounded_cord(&self, ty: TypeId) -> bool {
         let (_, payload) = self
             .types
@@ -303,6 +407,7 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Recognize bounded Unicode text through aliases, inference, and access markers.
     pub fn is_bounded_textus(&self, ty: TypeId) -> bool {
         let (_, payload) = self
             .types
@@ -310,6 +415,7 @@ impl TypeChecker<'_> {
         matches!(self.types.get(payload), Type::BoundedTextus { .. })
     }
 
+    /// Recognize bounded ASCII through aliases, inference, and access markers.
     pub fn is_bounded_ascii(&self, ty: TypeId) -> bool {
         let (_, payload) = self
             .types
@@ -317,6 +423,7 @@ impl TypeChecker<'_> {
         matches!(self.types.get(payload), Type::BoundedAscii { .. })
     }
 
+    /// Recognize `bivalens` through aliases, inference, and access markers, but not options.
     pub fn is_bool(&self, ty: TypeId) -> bool {
         let (_, payload) = self
             .types
@@ -327,6 +434,9 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Recognize bare or precision-sized instants after alias/inference resolution.
+    ///
+    /// Unlike the cord/numeric predicates, this does not peel access markers.
     pub fn is_instans(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
@@ -334,41 +444,56 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Return this arena's existing `numerus` identity for the default integer family.
     pub fn numerus_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Numerus)
     }
 
+    /// Return this arena's existing `fractus` identity for the default floating family.
     pub fn fractus_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Fractus)
     }
 
+    /// Return this arena's existing `textus` identity for unbounded Unicode text.
     pub fn textus_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Textus)
     }
 
+    /// Return this arena's existing `ascii` identity for unbounded ASCII text.
     pub fn ascii_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Ascii)
     }
 
-    /// Scalar-index / one-byte char type: `ascii<1>` (`BoundedAscii { 1 }`).
+    /// Intern and return `ascii<1>`, the one-byte ASCII carrier used by scalar indexing.
+    ///
+    /// Also interns its literal capacity in the index arena; this is distinct
+    /// from the `littera` Unicode scalar primitive.
     pub fn ascii_one_type(&mut self) -> TypeId {
         let capacity = self.types.intern_index(IndexExpr::Literal(1));
         self.types.bounded_ascii(capacity)
     }
 
+    /// Intern and return the byte-list carrier `lista<b8>` for octet literals.
+    ///
+    /// Uses the type table's unmarked byte width rather than recording an authored
+    /// raw-bits type use. The returned ID is not a separate octet primitive.
     pub fn octeti_type(&mut self) -> TypeId {
         self.types.octeti_list()
     }
 
+    /// Return this arena's existing `json` identity for the structured JSON value carrier.
     pub fn json_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Json)
     }
 
-    /// D10.2 `littera`: one Unicode scalar.
+    /// Return this arena's `littera` primitive identity for one Unicode scalar.
     pub fn littera_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Littera)
     }
 
+    /// Recognize the Unicode scalar primitive after alias/inference resolution.
+    ///
+    /// Access wrappers, options, and one-byte ASCII carriers are not peeled.
     pub fn is_littera(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
@@ -376,6 +501,7 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Recognize bare unbounded ASCII through aliases/inference and access markers.
     pub fn is_ascii(&self, ty: TypeId) -> bool {
         let (_, payload) = self
             .types
@@ -383,18 +509,24 @@ impl TypeChecker<'_> {
         matches!(self.types.get(payload), Type::Primitive(Primitive::Ascii))
     }
 
+    /// Return this arena's existing `bivalens` identity for Boolean values.
     pub fn bool_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Bivalens)
     }
 
+    /// Return this arena's existing `regex` identity for a regular-expression value.
     pub fn regex_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Regex)
     }
 
+    /// Return this arena's existing `nihil` identity for the null literal, not statement unit.
     pub fn nil_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Nihil)
     }
 
+    /// Return this arena's existing `vacuum` identity for statement/unit results.
+    ///
+    /// Unlike `nihil`, this denotes no value rather than a null value.
     pub fn vacuum_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Vacuum)
     }
@@ -403,7 +535,9 @@ impl TypeChecker<'_> {
     ///
     /// Receiver type wrappers are normalized by `*_def_from_type`; this lookup
     /// returns only declared contracts. Fallback collection methods and `ignotum`
-    /// escape behavior are handled by call checking.
+    /// escape behavior are handled by call checking. Returns an owned signature,
+    /// or `None` for unsupported receivers or missing declaration metadata; no
+    /// visibility/availability checks or generic substitution occur here.
     pub fn lookup_method_signature(&self, receiver_ty: TypeId, name: Symbol) -> Option<FuncSig> {
         if let Some(struct_def) = self.struct_def_from_type(receiver_ty)
             && let Some(info) = self.structs.get(&struct_def)
@@ -426,25 +560,28 @@ impl TypeChecker<'_> {
     /// misses, so a callable field can act as the callee while an explicit
     /// method with the same name keeps precedence. Applied generic receivers
     /// project their type parameters before the call checker inspects the
-    /// resulting field type.
+    /// resulting field type. `None` means no underlying struct or no recorded
+    /// field, not an access denial. Projection may intern substituted types;
+    /// visibility and callability remain the caller's responsibility.
     pub fn lookup_field_type(&mut self, receiver_ty: TypeId, name: Symbol) -> Option<TypeId> {
         let struct_def = self.struct_def_from_type(receiver_ty)?;
         let field = self.structs.get(&struct_def)?.fields.get(&name).copied()?;
         Some(self.applied_field_type(receiver_ty, struct_def, field.ty))
     }
 
-    /// Members of a union type after alias transparency (U1R).
+    /// Expand a union-like receiver into type identities for its constituents.
     ///
-    /// `typus R = A ∪ B` and its unfolded union are the same type (BO-S-4
-    /// alias transparency), so the member rule, refinement, and dead-test
-    /// warning all compare through this peel. A declared `copy`/`mut`/`own`
-    /// access marker on the receiver (`varia R y ← copy x`) is an acquisition
-    /// fact, not part of the value shape, so it peels too — like the struct
-    /// and interface receiver lookups. A `Type::Enum` is the closed
-    /// variant union: each variant is represented as `Type::Struct` carrying
-    /// the variant `DefId`, while payload fields remain in the checker tables.
-    /// The `Option` rewrite a nihil union lowers to still returns `None` here;
-    /// its one implicit null member is handled by the refinement seam.
+    /// Follows substitutions, aliases, and access references. Unions preserve
+    /// stored order; options append `nihil` to the inner expansion (or the inner
+    /// type itself). Enums yield synthetic `Struct` identities for variants,
+    /// sorted by numeric `DefId`, using `variant_parent` rather than payloads.
+    /// These variant types may be interned as a side effect.
+    ///
+    /// `None` means a non-union-like leaf or exhaustion of this call's eight-step
+    /// wrapper walk, not an empty union. `Some(vec![])` is possible for an enum
+    /// with no recorded variants or an empty stored union. Optional members are
+    /// not deduplicated here. Ordinary nominal field lookup intentionally has a
+    /// stricter option boundary than this refinement/union helper.
     pub(crate) fn union_members_of(&mut self, ty: TypeId) -> Option<Vec<TypeId>> {
         let mut current = self.resolve_inferred_type(ty);
         for _ in 0..8 {
@@ -481,6 +618,10 @@ impl TypeChecker<'_> {
         None
     }
 
+    /// Borrow an interface method's full metadata without checking access or availability.
+    ///
+    /// Uses ordinary interface extraction. `None` means a non-interface receiver,
+    /// absent interface metadata, or an absent method; it emits no diagnostic.
     #[must_use]
     pub fn lookup_interface_method_info(
         &self,
@@ -491,6 +632,11 @@ impl TypeChecker<'_> {
         self.interfaces.get(&interface_def)?.get(&name)
     }
 
+    /// Borrow the first unavailability row applying to the current target.
+    ///
+    /// Unqualified rows always match. Qualified rows use the target's accepted
+    /// availability spellings and cannot match without an interner. Empty input
+    /// or no match returns `None`; no refusal diagnostic is generated here.
     pub fn nondum_for_target<'b>(
         &self,
         availability: &'b [radix_hir::HirAvailability],
@@ -502,6 +648,7 @@ impl TypeChecker<'_> {
         })
     }
 
+    /// Resolve a target annotation symbol, returning false without an interner.
     fn annotation_target_matches(&self, target: radix_lexer::Symbol) -> bool {
         let Some(interner) = self.interner else {
             return false;
@@ -510,12 +657,16 @@ impl TypeChecker<'_> {
     }
 
     /// Whether an availability gate's target spelling names the backend this
-    /// check runs for.
+    /// check runs for, using an exact match against its availability aliases.
+    /// No parsing, case folding, or feature-availability check occurs here.
     pub(super) fn target_name_matches(&self, target: &str) -> bool {
         self.target.availability_spellings().contains(&target)
     }
 
-    /// Extract the underlying struct definition from an ordinary receiver type.
+    /// Extract a struct identity through aliases, inference, references, and applied bases.
+    ///
+    /// `None` includes optional, union, and non-struct receivers. Applied arguments
+    /// are ignored for identity; projecting member types is a separate operation.
     pub fn struct_def_from_type(&self, ty: TypeId) -> Option<DefId> {
         match self.types.get(self.resolve_inferred_type(ty)) {
             Type::Struct(def_id) => Some(*def_id),
@@ -525,7 +676,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Extract the underlying enum definition from a scrutinee-like type.
+    /// Extract an enum identity through aliases, inference, options, and applied bases.
+    ///
+    /// Unlike ordinary struct/interface lookup, this scrutinee helper peels
+    /// options, but not reference/access wrappers. Other shapes return `None`.
     pub fn enum_def_from_type(&self, ty: TypeId) -> Option<DefId> {
         match self.types.get(self.resolve_inferred_type(ty)) {
             Type::Enum(def_id) => Some(*def_id),
@@ -535,7 +689,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Extract the underlying interface definition from an ordinary receiver type.
+    /// Extract an interface identity through aliases, inference, references, and applied bases.
+    ///
+    /// `None` includes optional and union receivers or any non-interface leaf.
+    /// This returns identity only, without checking that methods were collected.
     pub fn interface_def_from_type(&self, ty: TypeId) -> Option<DefId> {
         match self.types.get(self.resolve_inferred_type(ty)) {
             Type::Interface(def_id) => Some(*def_id),
@@ -545,16 +702,28 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Map a literal node to its semantic type.
+    /// Type a lowered literal using an optional store/argument expectation.
     ///
-    /// When `expected` is a `tabula<K,V>`, a JSON object literal is validated
-    /// entry-by-entry and typed as the annotated map on success; otherwise JSON
-    /// literals are `valor`. Float literals also accept an expected fractus width
-    /// so declarations such as `sit lista<f32> xs ← [1.0]` do not need
-    /// per-element casts.
+    /// `expected == None` selects defaults rather than creating an inference
+    /// hole. Numeric expectations can select widths, exact integer-to-float
+    /// admission, scaled decimal carriers, bits, or policy words. A ranged
+    /// integer expectation keeps its range only for an in-range literal; store
+    /// checking owns range enforcement otherwise. Large integers require an
+    /// unbounded integer slot or an exactly representable float slot.
     ///
-    /// `nihil` stays the primitive nil type here; optional/nullability acceptance
-    /// is decided later by unification, coalescing, and `TypeTable::is_assignable`.
+    /// ASCII/octet payloads are decoded when an interner is available. Concrete
+    /// ASCII capacities are checked, and one-byte ASCII literals can take a
+    /// `littera` expectation. JSON objects can take compatible `Map` or `Ledger`
+    /// expectations after entry checks; other JSON literals retain `json`.
+    /// `nihil` remains the null primitive, leaving nullability to assignment.
+    ///
+    /// Appends literal diagnostics and normally returns the error type on
+    /// failure; incompatible JSON expectations fall back to `json` instead.
+    /// Duplicate-key diagnostics do not themselves change the chosen type.
+    /// Plain `Float` nodes select a width without a value-range check here;
+    /// `FloatText` retains digits for decimal checks and checks finite float
+    /// range. Regex payloads are not compiled or validated here. HIR is not
+    /// mutated, but called helpers may intern types or resolve inference state.
     pub fn literal_type(
         &mut self,
         lit: &HirLiteral,
@@ -578,8 +747,8 @@ impl TypeChecker<'_> {
                     .expected_numerus_literal_type(expected)
                     .unwrap_or_else(|| self.numerus_type());
                 // A literal takes a ranged cell's type only when it lies in the
-                // range; otherwise it is the cell's width, and the store that
-                // receives it applies the range.
+                // range; otherwise it is the cell's width, and the receiving
+                // store applies its own range enforcement.
                 let literal_ty = match self.types.ranged_int_parts(literal_ty) {
                     Some((_, _, lo, hi)) if !(lo..=hi).contains(&i128::from(*value)) => {
                         self.types.ranged_int_base_existing(literal_ty)
@@ -606,7 +775,7 @@ impl TypeChecker<'_> {
                 } else if self.literal_exceeds_signed_numerus_domain(literal_ty, *value) {
                     // The lexer now carries a u64 magnitude, so the signed
                     // numerus cap that used to be lexical lives here: magnitudes
-                    // above i64::MAX are valid only for `numerus<u64>` targets.
+                    // above i64::MAX need a `u64` or unbounded `inf` target.
                     self.error_issue(
                         SemanticErrorKind::TypeMismatch,
                         NUMERUS_LITERAL_OUT_OF_RANGE,
@@ -629,15 +798,14 @@ impl TypeChecker<'_> {
             HirLiteral::Float(_) => self
                 .expected_float_slot_type(expected)
                 .unwrap_or_else(|| self.fractus_type()),
-            // decimal-widths D1: annotated decimals carry exact digit text to
-            // typing; `numerus<d64>` accept the literal at the
-            // declared width while every other expectation keeps fractus law.
+            // Exact digit text, rather than the rounded floating payload,
+            // determines whether a decimal-width literal fits its scaled carrier.
             HirLiteral::FloatText { text, value } => {
                 if let Some(ty) = self.expected_decimal_literal_type(expected, *text, span) {
                     ty
                 } else if let Some(float_ty) = self.expected_float_slot_type(expected) {
-                    // Ruling 20(2): a written float outside the slot's finite
-                    // range is an error, never infinity.
+                    // A written float outside the slot's finite range must
+                    // not silently become an infinite value at the chosen width.
                     if self.check_float_literal_range(float_ty, *value, span) {
                         float_ty
                     } else {
@@ -651,21 +819,21 @@ impl TypeChecker<'_> {
             HirLiteral::Ascii(sym) => self.check_ascii_literal(*sym, span, expected),
             HirLiteral::Octeti(sym) => self.check_octeti_literal(*sym, span),
             HirLiteral::JsonValor(value) => self.check_json_valor_literal(value, span, expected),
-            // Ruling d381ae56 (2026-10-14): the literal's contents are passed
-            // to the target's native regex engine unchecked; only the
-            // delimiters are the lexer's concern. The failable `↦ regex`
-            // conversion for dynamic text is unchanged.
+            // Regex engine syntax is target-specific: this phase checks no
+            // pattern contents. Dynamic text conversion has its own failable
+            // path in `convert.rs`; do not apply that path to literal typing.
             HirLiteral::Regex(..) => self.regex_type(),
             HirLiteral::Bool(_) => self.bool_type(),
             HirLiteral::Nil => self.nil_type(),
         }
     }
 
-    /// Ruling 34: an integer literal beyond `u64` is an untyped exact
-    /// constant that lands only where its exact value fits: an `inf` slot
-    /// always, a float slot when exactly representable (ruling 20), nothing
-    /// else — a bounded slot, a decimal slot and the lone `int` default are
-    /// `numerus_literal_out_of_range`.
+    /// Admit an integer magnitude beyond `u64` only in an exact supporting slot.
+    ///
+    /// An `inf` expectation accepts the digit string; float slots require
+    /// successful parsing and exact representability. Decimal expectations emit
+    /// `decimal_literal_out_of_range`; other unsupported or absent expectations
+    /// emit `numerus_literal_out_of_range`. Failures return the error type.
     fn big_integer_literal_type(
         &mut self,
         digits: &str,
@@ -693,7 +861,10 @@ impl TypeChecker<'_> {
         self.error_type
     }
 
-    /// The float type of an expected slot, when the expectation is `fractus`.
+    /// Resolve an expected bare/sized `fractus` or policy-float slot.
+    ///
+    /// `None` means absent expectation or another carrier, including access or
+    /// option wrappers; it is not a diagnostic. Returns the resolved slot ID.
     pub(super) fn expected_float_slot_type(&self, expected: Option<TypeId>) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
         match self.types.get(expected) {
@@ -704,9 +875,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// d11-6 rulings 16/20: an integer constant stored into a float slot takes
-    /// the float type when it is exactly representable there; otherwise the
-    /// author must write the float themselves.
+    /// Give an integer constant the expected float type only when exactly representable.
+    ///
+    /// The caller supplies a float slot. The numeric checker reports range or
+    /// precision failure; this helper returns the error type on rejection so
+    /// an implicit integer literal never silently loses precision.
     fn integer_constant_in_float_slot(
         &mut self,
         value: u64,
@@ -720,7 +893,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The decimal type of an expected slot, when the expectation is `d64`.
+    /// Resolve an expected decimal-width `numerus` slot, or return `None`.
+    ///
+    /// Missing expectations and all nondecimal or wrapped carriers are ignored
+    /// without diagnostics; the result is the resolved rather than authored ID.
     pub(super) fn expected_decimal_slot_type(&self, expected: Option<TypeId>) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
         match self.types.get(expected) {
@@ -729,9 +905,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// F9 ruling 30: an integer constant in a decimal slot is a decimal with no
-    /// fraction. It takes the slot's type when its scaled carrier fits the
-    /// width; otherwise it is `decimal_literal_out_of_range`.
+    /// Scale an integer constant into a decimal slot without adding a fractional part.
+    ///
+    /// Checked multiplication must fit the current signed 64-bit carrier cap.
+    /// Returns the decimal type on success, otherwise emits
+    /// `decimal_literal_out_of_range` and returns the error type. The caller is
+    /// responsible for selecting a decimal-width slot.
     fn integer_constant_in_decimal_slot(
         &mut self,
         value: u64,
@@ -754,6 +933,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Resolve an expected integer/policy/ranged slot without access or option peeling.
+    ///
+    /// Decimal widths are excluded because their scaled carrier requires its
+    /// own admission path. `None` permits the caller's default integer type.
     fn expected_numerus_literal_type(&self, expected: Option<TypeId>) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
         match self.types.get(expected) {
@@ -766,9 +949,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Annotated decimal literal meeting a `numerus<d64>`
-    /// expectation (decimal-widths D1). Returns the expected type when the
-    /// digit text scales exactly into the width's carrier.
+    /// Try exact decimal-digit admission for a decimal-width expectation.
+    ///
+    /// Returns the resolved slot when its digit text scales into the `d64`
+    /// carrier, or `Some(error_type)` after parse/range diagnostics. A negative
+    /// scaling shift is rejected rather than rounded. `None` means this path
+    /// could not be applied: no decimal expectation, no interner, or unsupported
+    /// scale/width metadata. The caller then uses ordinary float typing.
     fn expected_decimal_literal_type(
         &mut self,
         expected: Option<TypeId>,
@@ -817,6 +1004,7 @@ impl TypeChecker<'_> {
         Some(expected)
     }
 
+    /// Emit the decimal range issue and return the checker error sentinel.
     fn decimal_literal_out_of_range(&mut self, span: radix_lexer::Span) -> TypeId {
         self.error_issue(
             SemanticErrorKind::TypeMismatch,
@@ -826,16 +1014,19 @@ impl TypeChecker<'_> {
         self.error_type
     }
 
-    /// Whether an integer literal magnitude exceeds the domain of its resolved
-    /// numerus target. `numerus<u64>` is the only full-range unsigned target;
-    /// signed widths and the narrower unsigned widths keep the pre-u64-carrier
-    /// lexical cap at `i64::MAX` so no existing acceptance silently widens.
+    /// Apply the signed-magnitude cap used by ordinary integer literal typing.
+    ///
+    /// Bare `numerus` and sized numerics other than `u64`/`inf` reject magnitudes
+    /// above `i64::MAX`. This is not a complete width-specific range check:
+    /// smaller signed/unsigned widths share that cap, and nonnumeric carriers
+    /// return false. Other literal/store checks own their additional constraints.
     fn literal_exceeds_signed_numerus_domain(&self, literal_ty: TypeId, value: u64) -> bool {
         let resolved = self.resolve_inferred_type(literal_ty);
         match self.types.get(resolved) {
             Type::Primitive(Primitive::Numerus) => value > i64::MAX as u64,
             // `u64` and the unbounded `inf` hold every magnitude the u64 lexer
-            // carrier can spell; literals beyond u64 are `BigInt` (only `inf`).
+            // carrier can spell; larger `BigInt` literals use separate exact
+            // integer/float admission rather than this magnitude cap.
             Type::SizedNumeric(Primitive::Numerus, width) => {
                 !matches!(width, NumericWidth::U64 | NumericWidth::Inf) && value > i64::MAX as u64
             }
@@ -843,10 +1034,23 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Borrow raw literal text from the matching interner, or `None` when absent.
+    ///
+    /// The symbol must belong to that interner. Text is not decoded, normalized,
+    /// or copied, and its borrow cannot outlive the checker reference.
+    ///
+    /// # Panics
+    /// Panics through interner indexing if a present interner cannot resolve `sym`.
     pub fn interned_literal_payload(&self, sym: Symbol) -> Option<&str> {
         self.interner.map(|interner| interner.resolve(sym))
     }
 
+    /// Decode ASCII payloads, retaining a concrete expected capacity when it fits.
+    ///
+    /// Decode/capacity failures append operand diagnostics and return the error
+    /// type. Without an interner, return unbounded ASCII without validation. A
+    /// concrete bounded expectation takes precedence over one-scalar typing;
+    /// otherwise one byte becomes `littera` when expected, or `ascii<1>`.
     fn check_ascii_literal(
         &mut self,
         sym: Symbol,
@@ -874,16 +1078,15 @@ impl TypeChecker<'_> {
                             );
                             return self.error_type;
                         }
-                        // Keep the expected concrete carrier so Rust emit
-                        // constructs `AsciiN<N>` rather than widening the
-                        // literal to bare `Ascii`.
+                        // Retaining the concrete carrier lets downstream
+                        // consumers distinguish bounded storage from bare ASCII.
                         return expected;
                     }
                 }
 
-                // D10.5: a one-letter literal where a `littera` is expected
-                // is that scalar (`ascii<1> → littera`), so backends emit a
-                // character literal rather than a one-letter string.
+                // One decoded ASCII byte is also one Unicode scalar. Give it
+                // the expected scalar type so consumers do not mistake it for
+                // a one-byte string carrier.
                 if decoded.len() == 1
                     && let Some(expected) = expected
                     && self.is_littera(expected)
@@ -920,6 +1123,11 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Validate hexadecimal octet text and return the `lista<b8>` carrier.
+    ///
+    /// Odd digit counts and invalid characters emit operand diagnostics and
+    /// return the error type. Without an interner, validation is skipped. This
+    /// checks payload syntax only, not a destination capacity or byte encoding.
     fn check_octeti_literal(&mut self, sym: Symbol, span: radix_lexer::Span) -> TypeId {
         let Some(raw) = self.interned_literal_payload(sym) else {
             return self.octeti_type();
@@ -941,12 +1149,18 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Type a compile-time JSON literal as `json`, or as an annotated `tabula<K,V>`
-    /// when `expected` names a compatible map.
+    /// Type JSON as its own carrier, or adopt a compatible map/ledger expectation.
     ///
-    /// Valid map ascribes return the expected `Map` type so directional
-    /// `unify_assign` succeeds; incompatible ascribes emit per-entry diagnostics
-    /// and fall back to `json`, which `unify_assign` then rejects.
+    /// Duplicate keys are checked recursively before expectation dispatch. Only
+    /// object literals can adopt `Map` or `Ledger`; keys must accept `textus`,
+    /// and each scalar value must be assignable to the declared value type.
+    /// Nested objects/arrays require that value type to resolve to bare `valor`.
+    /// Empty objects still validate the key type, but have no value entries to check.
+    ///
+    /// Success preserves the authored expected ID. Inapplicable expectations
+    /// fall back silently to `json`; incompatible entries emit diagnostics and
+    /// also fall back to `json`, leaving assignment compatibility to the caller.
+    /// Duplicate-key errors alone do not prevent returning the expected type.
     fn check_json_valor_literal(
         &mut self,
         value: &radix_syntax::JsonValue,
@@ -1013,7 +1227,10 @@ impl TypeChecker<'_> {
         if ok { expected } else { self.json_type() }
     }
 
-    /// Infer the compile-time scalar type of a JSON value for map ascribe checks.
+    /// Classify a JSON entry for map/ledger assignment without recursive inference.
+    ///
+    /// Scalars use existing primitive IDs, including `nihil` for null; composite
+    /// values use `valor`. Separate checks decide whether nesting is allowed.
     fn json_scalar_value_type(&self, value: &radix_syntax::JsonValue) -> TypeId {
         use radix_syntax::JsonValue;
 
@@ -1027,8 +1244,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Walk the JSON tree and emit a diagnostic for every duplicate key in any
-    /// object, pointing at the second occurrence. Nested objects are checked too.
+    /// Diagnose each repeated key after its first occurrence within each JSON object.
+    ///
+    /// Key spelling comes from the interner, not symbol identity; each object has
+    /// an independent seen set, including objects nested in arrays. Without an
+    /// interner, an object's checks and descendants are skipped. The tree remains
+    /// unchanged, and every later duplicate points to its own key span.
     fn reject_duplicate_json_keys(&mut self, value: &radix_syntax::JsonValue) {
         match value {
             radix_syntax::JsonValue::Object(members) => {
@@ -1064,6 +1285,7 @@ impl TypeChecker<'_> {
     }
 }
 
+// Numeric literal refusals remain distinct so presentation can explain the carrier limit.
 const MODULAR_WORD_LITERAL_OUT_OF_RANGE: &str = "modular_word_literal_out_of_range";
 const NUMERUS_LITERAL_OUT_OF_RANGE: &str = "numerus_literal_out_of_range";
 const DECIMAL_LITERAL_UNPARSEABLE: &str = "decimal_literal_unparseable";

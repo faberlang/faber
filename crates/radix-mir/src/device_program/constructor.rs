@@ -20,9 +20,10 @@
 
 use super::host_wiring::{HostWiring, Slot, collect_host_wiring};
 use super::{
-    Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, DeviceProgram,
-    DeviceProgramError, DeviceProgramLifetime, DeviceResource, KernelLaunchPlan, KernelUnit,
-    LaunchId, LaunchUnit, ObservationCadence, ResultBuffer,
+    Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, CycleCallSite,
+    DependencyCycleWitness, DeviceProgram, DeviceProgramError, DeviceProgramLifetime,
+    DeviceResource, KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit, ObservationCadence,
+    ResultBuffer,
 };
 use crate::abi::{
     MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind, MirKernelResourceRole,
@@ -109,10 +110,18 @@ pub enum DeviceProgramBuildError {
         /// The typed table diagnostic.
         detail: String,
     },
-    /// Value-flow and host call-order constraints cannot form an acyclic launch sequence.
+    /// The carried producer/consumer dependency graph contains a cycle; the
+    /// witness names the buffer and the writing and reading kernel calls
+    /// that close the loop.
     LaunchOrder {
-        /// The launch-order diagnostic detail.
-        detail: String,
+        /// The deterministic cycle witness.
+        ///
+        /// Boxed: the witness is by far the largest payload of this error
+        /// (two call sites with names and host spans), and an unboxed field
+        /// inflates every `Result<_, DeviceProgramBuildError>` past the
+        /// large-`Err` lint threshold for a payload that is built once and
+        /// only read.
+        witness: Box<DependencyCycleWitness>,
     },
     /// Static-shape folding or revalidation of its transformed MIR failed.
     /// The payload preserves the fold's failure category and detail.
@@ -170,7 +179,27 @@ impl fmt::Display for DeviceProgramBuildError {
             Self::SubchainTypes { detail } => {
                 write!(f, "subchain type table restoration failed: {detail}")
             }
-            Self::LaunchOrder { detail } => write!(f, "launch order failed: {detail}"),
+            Self::LaunchOrder { witness } => {
+                let names = |call: &CycleCallSite| {
+                    call.function_name.as_deref().unwrap_or("kernel").to_owned()
+                };
+                match &witness.buffer {
+                    Some((_, buffer)) => write!(
+                        f,
+                        "launch order failed: the carried producer/consumer dependency graph \
+                         contains a cycle: `{}` writes `{buffer}` and `{}` reads it",
+                        names(&witness.writer),
+                        names(&witness.reader),
+                    ),
+                    None => write!(
+                        f,
+                        "launch order failed: the carried producer/consumer dependency graph \
+                         contains a cycle through `{}` and `{}`",
+                        names(&witness.writer),
+                        names(&witness.reader),
+                    ),
+                }
+            }
             Self::ShapeFold(error) => write!(f, "device shape fold failed: {error}"),
             Self::ReducedProjection {
                 buffer,
@@ -787,7 +816,17 @@ pub fn build_device_program(
         .map(|buffer| buffer.id)
         .collect();
     device_program.launches =
-        dependency_ordered_launches(&device_program, &param_buffer_ids, &builder.wiring)?;
+        dependency_ordered_launches(&device_program, &param_buffer_ids, &builder.wiring).map_err(
+            |cycle| DeviceProgramBuildError::LaunchOrder {
+                witness: Box::new(cycle_witness(
+                    validated,
+                    interner,
+                    &device_program,
+                    &builder.wiring,
+                    cycle,
+                )),
+            },
+        )?;
 
     // Cadence follows the selected training observation and gradient links, not the size or
     // spelling of a buffer. Ordinary programs expose only observation-point finals.
@@ -822,7 +861,29 @@ pub fn build_device_program(
 
     device_program
         .validate_with_semantics(&semantics)
-        .map_err(DeviceProgramBuildError::Program)?;
+        .map_err(|error| match error {
+            // The validator's own cycle rejection and the launch-ordering
+            // failure are one user-facing fact: fold the typed edge into the
+            // same witness so both paths name the buffer and the two calls.
+            DeviceProgramError::DependencyCycle { edge } => DeviceProgramBuildError::LaunchOrder {
+                witness: Box::new(cycle_witness(
+                    validated,
+                    interner,
+                    &device_program,
+                    &builder.wiring,
+                    OrderCycle {
+                        launches: vec![edge.producer, edge.consumer],
+                        flow_edge: Some(super::DataFlowPair {
+                            buffer: edge.buffer,
+                            version: edge.version,
+                            producer: edge.producer,
+                            consumer: edge.consumer,
+                        }),
+                    },
+                )),
+            },
+            other => DeviceProgramBuildError::Program(other),
+        })?;
 
     Ok((device_program, semantics, effective_steps))
 }
@@ -1780,13 +1841,15 @@ fn value_origin(
 /// overwrite from moving before the read. Unknown or opposing order evidence is not discarded.
 ///
 /// # Errors
-/// Returns `LaunchOrder` when retained value-flow and call-order constraints form a cycle.
-/// No finite topological ordering can satisfy such constraints; no partial ordering is returned.
+/// Fail-closed when the dependency graph contains a cycle (a launch sequence
+/// that follows it would never terminate); the raw cycle is returned for the
+/// caller to turn into a [`DependencyCycleWitness`] with the interner at
+/// hand.
 fn dependency_ordered_launches(
     program: &DeviceProgram,
     excluded_buffers: &[BufferId],
     wiring: &HostWiring,
-) -> Result<Vec<LaunchUnit>, DeviceProgramBuildError> {
+) -> Result<Vec<LaunchUnit>, OrderCycle> {
     let edges = program
         .buffer_registry()
         .data_flow_pairs()
@@ -1795,10 +1858,17 @@ fn dependency_ordered_launches(
         .filter(|edge| !is_loop_carried_edge(program, wiring, edge))
         .filter(|edge| !write_follows_initial_read(program, wiring, edge))
         .collect::<Vec<_>>();
-    let mut ordering_edges: BTreeSet<(LaunchId, LaunchId)> = edges
-        .iter()
-        .map(|edge| (edge.producer, edge.consumer))
-        .collect();
+    // The data-flow source of each ordering edge (first pair in registry
+    // order when several buffers flow between the same launches), so the
+    // extracted cycle can name the buffer that closes it.
+    let mut edge_source: BTreeMap<(LaunchId, LaunchId), super::DataFlowPair> = BTreeMap::new();
+    let mut ordering_edges: BTreeSet<(LaunchId, LaunchId)> = BTreeSet::new();
+    for edge in &edges {
+        edge_source
+            .entry((edge.producer, edge.consumer))
+            .or_insert(*edge);
+        ordering_edges.insert((edge.producer, edge.consumer));
+    }
     // A later host call may overwrite a value an earlier call read even when
     // no produced value connects the two launches. Preserve that call order in
     // the serialized launch list; only retained value flows enter semantic dependencies.
@@ -1864,11 +1934,11 @@ fn dependency_ordered_launches(
         }
     }
     if ordered.len() != program.launches.len() {
-        return Err(DeviceProgramBuildError::LaunchOrder {
-            detail: "the carried producer/consumer dependency graph contains a cycle; the \
-                     launch sequence cannot follow it"
-                .to_owned(),
-        });
+        return Err(extract_order_cycle(
+            &program.launches,
+            &dependents,
+            &edge_source,
+        ));
     }
     let mut position: BTreeMap<LaunchId, usize> = BTreeMap::new();
     for (index, id) in ordered.iter().enumerate() {
@@ -1877,6 +1947,149 @@ fn dependency_ordered_launches(
     let mut sorted = program.launches.clone();
     sorted.sort_by_key(|launch| position.get(&launch.id).copied().unwrap_or(usize::MAX));
     Ok(sorted)
+}
+
+/// The raw cycle extracted when the launch ordering fails: the launch path
+/// of the loop, and the first edge on it backed by an inter-kernel data-flow
+/// pair (the buffer that names the loop), when one exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OrderCycle {
+    /// The cycle's launches in edge order (`launches[0] → launches[1] → … →
+    /// launches[0]`).
+    launches: Vec<LaunchId>,
+    /// The first cycle edge with a data-flow source.
+    flow_edge: Option<super::DataFlowPair>,
+}
+
+/// Extract a deterministic cycle from the launches Kahn's algorithm could
+/// not order. Every remaining launch keeps at least one incoming edge from a
+/// remaining launch (an ordered producer's edges were all decremented), so a
+/// cycle exists in the remaining subgraph; a depth-first walk from the first
+/// launch in declaration order, following dependents in sorted order, finds
+/// the first back edge deterministically.
+fn extract_order_cycle(
+    launches: &[LaunchUnit],
+    dependents: &BTreeMap<LaunchId, Vec<LaunchId>>,
+    edge_source: &BTreeMap<(LaunchId, LaunchId), super::DataFlowPair>,
+) -> OrderCycle {
+    // Sorted successor lists keep the walk independent of insertion order.
+    let sorted_dependents: BTreeMap<LaunchId, BTreeSet<LaunchId>> = dependents
+        .iter()
+        .map(|(launch, list)| (*launch, list.iter().copied().collect::<BTreeSet<_>>()))
+        .collect();
+    let mut visited: BTreeSet<LaunchId> = BTreeSet::new();
+    for start in launches {
+        let mut path: Vec<LaunchId> = Vec::new();
+        if let Some(cycle) = cycle_from(start.id, &sorted_dependents, &mut visited, &mut path) {
+            let mut pairs: Vec<(LaunchId, LaunchId)> =
+                cycle.windows(2).map(|pair| (pair[0], pair[1])).collect();
+            if let (Some(&first), Some(&last)) = (cycle.first(), cycle.last()) {
+                pairs.push((last, first));
+            }
+            let flow_edge = pairs.iter().find_map(|pair| edge_source.get(pair).copied());
+            return OrderCycle {
+                launches: cycle,
+                flow_edge,
+            };
+        }
+    }
+    // Unreachable: Kahn's algorithm left unorderable launches, so the
+    // remaining subgraph holds a cycle. Keep a degenerate witness rather
+    // than panicking on a defense-in-depth path.
+    OrderCycle {
+        launches: launches
+            .first()
+            .map(|launch| vec![launch.id])
+            .unwrap_or_default(),
+        flow_edge: None,
+    }
+}
+
+/// Depth-first walk over the ordering graph: `path` holds the current
+/// branch (grey nodes), `visited` the finished ones (black). Returns the
+/// cycle closed by the first back edge, in edge order, each launch once.
+fn cycle_from(
+    launch: LaunchId,
+    dependents: &BTreeMap<LaunchId, BTreeSet<LaunchId>>,
+    visited: &mut BTreeSet<LaunchId>,
+    path: &mut Vec<LaunchId>,
+) -> Option<Vec<LaunchId>> {
+    if let Some(position) = path.iter().position(|&seen| seen == launch) {
+        return Some(path[position..].to_vec());
+    }
+    if !visited.insert(launch) {
+        return None;
+    }
+    path.push(launch);
+    for &next in dependents.get(&launch).into_iter().flatten() {
+        if let Some(cycle) = cycle_from(next, dependents, visited, path) {
+            return Some(cycle);
+        }
+    }
+    path.pop();
+    None
+}
+
+/// Build the dependency-cycle witness of an extracted order cycle: the two
+/// kernel calls of the first data-flow edge (or of the first cycle edge when
+/// no buffer names the loop), each with its source name and first host call
+/// site. Spans of calls outside the package entry function are carried
+/// unqualified: the MIR names no file, and an imported span must never be
+/// attached to the entry file.
+fn cycle_witness(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    program: &DeviceProgram,
+    wiring: &HostWiring,
+    cycle: OrderCycle,
+) -> DependencyCycleWitness {
+    let mir = validated.program();
+    let entry = crate::names::MirNames::new(mir, validated.validation().types.as_table(), interner)
+        .entry_function()
+        .map(|function| function.id);
+    let call_site = |launch: LaunchId| -> CycleCallSite {
+        let Some(function) = program
+            .launches
+            .iter()
+            .find(|unit| unit.id == launch)
+            .and_then(|unit| program.kernels.get(unit.kernel_index))
+            .map(|kernel| kernel.function)
+            .and_then(|id| mir.functions.iter().find(|f| f.id == id))
+        else {
+            return CycleCallSite {
+                function: MirFunctionId(0),
+                function_name: None,
+                host_call: None,
+            };
+        };
+        CycleCallSite {
+            function: function.id,
+            function_name: function
+                .name
+                .map(|symbol| interner.resolve(symbol).to_owned()),
+            host_call: wiring.first_call(function.id, entry),
+        }
+    };
+    let (writer_launch, reader_launch) = match &cycle.flow_edge {
+        Some(edge) => (edge.producer, edge.consumer),
+        None => (
+            cycle.launches.first().copied().unwrap_or(LaunchId(0)),
+            cycle.launches.get(1).copied().unwrap_or(LaunchId(0)),
+        ),
+    };
+    let buffer = cycle.flow_edge.map(|edge| {
+        let name = program
+            .buffer_registry()
+            .buffer(edge.buffer)
+            .map(|entry| entry.identity.name.clone())
+            .unwrap_or_else(|| edge.buffer.0.to_string());
+        (edge.buffer, name)
+    });
+    DependencyCycleWitness {
+        buffer,
+        writer: call_site(writer_launch),
+        reader: call_site(reader_launch),
+    }
 }
 
 /// Whether a data-flow edge is a host loop's carry: the host calls the

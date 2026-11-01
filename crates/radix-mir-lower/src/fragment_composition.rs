@@ -917,6 +917,17 @@ impl CompositionPass<'_> {
         binds: Vec<MirStatement>,
         mut_writebacks: &[(MirPlace, MirLocalId, MirType)],
     ) -> Option<InlineBlocks> {
+        // A destination with projections has the projection's result type, not
+        // its base type, and this pass carries no projection-type table to
+        // compute it. Splicing would type the result assign with the base
+        // type, so the site stays unresolved and reports `survived` instead.
+        if site
+            .destination
+            .as_ref()
+            .is_some_and(|place| !place.projections.is_empty())
+        {
+            return None;
+        }
         let try_route = try_route_of(target, site);
         let stmt_index = match site.stmt_index {
             Some(index) => index,
@@ -1481,7 +1492,9 @@ fn count_nodes(function: &MirFunction) -> u32 {
 }
 
 /// Look up the base slot's type, or `None` if the slot is absent from this function.
-/// This does not compute a projection's result type, even when `place` has projections.
+/// Callers refuse destinations with projections before calling this, so the returned
+/// type is always the destination's type: this does not compute a projection's result
+/// type.
 fn place_ty(function: &MirFunction, place: &MirPlace) -> Option<MirType> {
     match place.base {
         MirPlaceBase::Local(id) => function
