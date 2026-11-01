@@ -168,6 +168,8 @@ fn imported_compiled_device_mode_is_checked_before_any_target_output() {
         snapshot.file_interfaces.push((
             namespace,
             FileInterfaceSnapshot {
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
                 exports: Vec::new(),
                 unavailable: Vec::new(),
                 const_values: Vec::new(),

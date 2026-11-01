@@ -2261,6 +2261,8 @@ fn artifact_with_compiled_device_contract(
     artifact.resolver.file_interfaces.push((
         Symbol(0),
         FileInterfaceSnapshot {
+            const_members: Vec::new(),
+            canonical_exports: Vec::new(),
             exports: vec![(
                 Symbol(1),
                 FileExportSnapshot::Function(radix_types::FuncSig {
