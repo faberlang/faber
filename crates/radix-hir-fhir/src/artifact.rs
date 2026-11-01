@@ -765,7 +765,12 @@ pub struct FunctionProvenanceTableWire {
 /// them a loaded unit misclassifies a selectively imported constant as a type
 /// member and cannot resolve a canonical library member name at all;
 /// schema-v62 artifacts fail closed because the snapshot struct gained fields.
-pub const SCHEMA_VERSION: u32 = 63;
+/// Version 64 adds `kernel_head_defs` to the presentation: the definitions
+/// authored with the keyword kernel declaration head, which Faber re-emission
+/// preserves instead of re-spelling every kernel as the `@ nucleum` annotation
+/// line; schema-v63 artifacts fail closed because the presentation struct
+/// gained a field.
+pub const SCHEMA_VERSION: u32 = 64;
 
 /// Portable boundary where a retained runtime shape equality is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

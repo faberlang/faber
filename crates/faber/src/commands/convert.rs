@@ -25,6 +25,9 @@ pub struct ConvertCommand {
     pub stdout: bool,
     pub write: bool,
     pub stdin: bool,
+    /// `--normalize-kernel-heads`: re-emit every kernel with the keyword
+    /// declaration head instead of its authored `@ kernel fn` form.
+    pub normalize_kernel_heads: bool,
 }
 
 pub fn cmd_convert(command: &ConvertCommand) {
@@ -43,6 +46,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
             command.from.as_deref(),
             &source,
             command.diagnostic_mode,
+            command.normalize_kernel_heads,
         ) {
             Ok(converted) => {
                 print!("{converted}");
@@ -95,6 +99,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
             command.from.as_deref(),
             &source,
             command.diagnostic_mode,
+            command.normalize_kernel_heads,
         ) {
             Ok(converted) => converted,
             Err(status) => {
@@ -176,10 +181,18 @@ fn convert_single_doc(
     from: Option<&str>,
     source: &str,
     diagnostic_mode: radix::services::DiagnosticMode,
+    normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
     #[cfg(not(feature = "hir-faber"))]
     {
-        drop((path, to, from, source, diagnostic_mode));
+        drop((
+            path,
+            to,
+            from,
+            source,
+            diagnostic_mode,
+            normalize_kernel_heads,
+        ));
         eprintln!(
             "error: reader-locale conversion requires a faber build with feature `hir-faber`"
         );
@@ -187,7 +200,14 @@ fn convert_single_doc(
     }
     #[cfg(feature = "hir-faber")]
     {
-        super::format::convert_single_doc(path, to, from, source, diagnostic_mode)
+        super::format::convert_single_doc(
+            path,
+            to,
+            from,
+            source,
+            diagnostic_mode,
+            normalize_kernel_heads,
+        )
     }
 }
 
