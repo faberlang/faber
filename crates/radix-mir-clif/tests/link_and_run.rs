@@ -459,6 +459,149 @@ fn build_and_run(
 }
 
 #[test]
+fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let valor = MirType::semantic(types.primitive(Primitive::Valor));
+    let nested_map = MirType::semantic(types.map(text.semantic_id(), numerus.semantic_id()));
+    let outer_map = MirType::semantic(types.map(text.semantic_id(), nested_map.semantic_id()));
+    let projected_maps = MirType::semantic(types.array(nested_map.semantic_id()));
+    let mut interner = Interner::new();
+    let answer = interner.intern("answer");
+    let nested = interner.intern("nested");
+    let main = &mut program.functions[1];
+    main.locals = (0..6)
+        .map(|id| {
+            let ty = match id {
+                0 => nested_map,
+                1 | 3 | 4 => outer_map,
+                2 => valor,
+                5 => nested_map,
+                _ => unreachable!(),
+            };
+            MirLocal {
+                id: MirLocalId(id),
+                name: None,
+                ty,
+                mutable: false,
+                span: span(),
+            }
+        })
+        .collect();
+    main.temps.push(temp(1, projected_maps));
+    main.temps.push(temp(2, numerus));
+    main.blocks[0].statements.extend([
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(0)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Map,
+                ty: nested_map,
+                fields: MirAggregateFields::Keyed(vec![MirKeyValueOperand {
+                    key: MirOperand::Constant(MirConstant::String(answer)),
+                    value: MirOperand::Constant(MirConstant::Int(42)),
+                }]),
+            },
+        }),
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(1)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Map,
+                ty: outer_map,
+                fields: MirAggregateFields::Keyed(vec![MirKeyValueOperand {
+                    key: MirOperand::Constant(MirConstant::String(nested)),
+                    value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                }]),
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: outer_map,
+                    target_ty: valor,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                return_ty: valor,
+            },
+        }),
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(3)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Map,
+                ty: outer_map,
+                fields: MirAggregateFields::Keyed(Vec::new()),
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(4))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: valor,
+                    target_ty: outer_map,
+                    params: Vec::new(),
+                    recovery: Some(MirOperand::Place(MirPlace::local(MirLocalId(3)))),
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                return_ty: outer_map,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Values),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(4)))],
+                return_ty: projected_maps,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(5))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Index),
+                args: vec![
+                    MirOperand::Temp(MirTempId(1)),
+                    MirOperand::Constant(MirConstant::Int(0)),
+                ],
+                return_ty: nested_map,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(5)))],
+                return_ty: numerus,
+            },
+        }),
+        nota(
+            MirOperand::Temp(MirTempId(2)),
+            MirType::semantic(types.primitive(Primitive::Vacuum)),
+        ),
+    ]);
+
+    let run = build_and_run("nested-dyn-map-projection", &program, &types, &mut interner);
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\n1\n",
+        "nested map projection must read the raw nested map after valor unboxing"
+    );
+}
+
+#[test]
 fn recursive_function_links_and_prints_scalars() {
     let (program, types) = fixture(vec![], vec![]);
     let run = build_and_run("fact", &program, &types, &mut Interner::new());

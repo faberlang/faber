@@ -56,6 +56,20 @@ pub fn is_pure_read(route: &str) -> bool {
 }
 
 /// Answer a `tempus:*` route. `None` means the route is not this leaf.
+
+/// Read a host clock or block for a one-shot sleep, according to `route`.
+///
+/// Returns `None` for an unknown name without inspecting `args`. Clock routes return `Reply::Int`
+/// nanoseconds; `tempus:dormiet` returns `Reply::Unit` and does not support cancellation here.
+///
+/// # Errors
+///
+/// The inner result is `InvalidArgument` for arguments to a clock read, or for a missing,
+/// non-integer, or negative sleep duration. Unavailable CPU clocks produce zero, not an error.
+///
+/// # Panics
+///
+/// Sleeping can panic if adding the duration exceeds the host's representable `Instant` range.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
         "tempus:nunc" => now(args),

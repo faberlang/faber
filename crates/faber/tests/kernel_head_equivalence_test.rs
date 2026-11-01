@@ -983,17 +983,26 @@ class Grid {
 /// both heads; targets that refuse the kernel refuse by the same named
 /// diagnostic. The emitting side must really emit (exit 0, non-empty), so
 /// the identity is never two shared refusals.
+///
+/// Targets are gated by the compiled build: `faber targets` reports each
+/// row's availability for the binary under test, and a target whose emitter
+/// feature is not compiled is skipped — a reduced build must skip the
+/// pairing, not fail it.
 #[test]
 fn both_heads_agree_on_every_default_target() {
     const EMITTING: [&str; 5] = ["rust", "ts", "go", "wasm-text", "sexp"];
     const REFUSING: [&str; 5] = ["python", "haskell", "c", "metal-text", "wgsl-text"];
 
+    let availability = compiled_target_availability();
     let annotation_dir = TempDir::new("faber-kernel-head", "emit-annotation");
     let head_dir = TempDir::new("faber-kernel-head", "emit-head");
     let annotation_path = write_fixture(&annotation_dir, "case.fab", SCALAR_ANNOTATION);
     let head_path = write_fixture(&head_dir, "case.fab", SCALAR_HEAD);
 
     for target in EMITTING {
+        if availability.get(target) != Some(&true) {
+            continue;
+        }
         let output = faber()
             .arg("emit")
             .arg("--target")
@@ -1031,6 +1040,9 @@ fn both_heads_agree_on_every_default_target() {
     }
 
     for target in REFUSING {
+        if availability.get(target) != Some(&true) {
+            continue;
+        }
         let refusal = |path: &Path| {
             let output = faber()
                 .arg("emit")
@@ -1060,12 +1072,49 @@ fn both_heads_agree_on_every_default_target() {
             labels.sort();
             labels
         };
+        let annotation_refusal = refusal(&annotation_path);
+        assert!(
+            !annotation_refusal.is_empty(),
+            "{target}: the refusal identity must carry an error[code] label"
+        );
         assert_eq!(
-            refusal(&annotation_path),
+            annotation_refusal,
             refusal(&head_path),
             "{target}: both heads must refuse by the same identity"
         );
     }
+}
+
+/// Each emit target's availability for the binary under test, from
+/// `faber targets` (the product's own capability surface): rows print
+/// `name available=yes|no …`. A target missing from the table is never
+/// silently paired.
+fn compiled_target_availability() -> BTreeMap<String, bool> {
+    let output = faber().arg("targets").output().expect("run faber targets");
+    assert!(
+        output.status.success(),
+        "faber targets must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.split_whitespace();
+            let name = columns.next()?.to_owned();
+            let available = columns.next()?.strip_prefix("available=")? == "yes";
+            Some((name, available))
+        })
+        .collect::<BTreeMap<_, _>>()
+}
+
+#[test]
+fn target_availability_table_lists_the_primary_backend() {
+    // A render change that emptied the table would silently skip every
+    // pairing above; the primary backend row must always be present.
+    assert!(
+        compiled_target_availability().contains_key("rust"),
+        "faber targets must report the rust row"
+    );
 }
 
 /// Reader-locale conversion keeps the authored head in every embedded pack:
@@ -1179,8 +1228,7 @@ fn convert_round_trip_preserves_the_kernel_head_in_every_locale() {
     }
 }
 
-/// Both heads on one declaration stay a named parse error through the CLI
-/// (no silent merge, with the plain and the tiered marker).
+/// Both heads on one declaration stay a named parse error through the check service.
 #[test]
 fn double_head_stays_a_named_error() {
     let cases = [
@@ -1193,27 +1241,32 @@ fn double_head_stays_a_named_error() {
             "@ kernel relaxed\nkernel scale(f32 x) → f32 {\n    return x\n}\n",
         ),
     ];
-    let dir = TempDir::new("faber-kernel-head", "fixture-double-head");
     for (label, source) in cases {
-        let path = write_fixture(&dir, "case.fab", source);
-        let output = faber()
-            .arg("check")
-            .arg("--no-diagnostics")
-            .arg(&path)
-            .output()
-            .expect("run faber check");
+        let result =
+            radix::services::check_diagnostics_for_source("double-head.fab", source, false);
         assert!(
-            !output.status.success(),
+            !result.success,
             "{label}: a declaration with both heads must not check"
         );
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            text.contains("PARSE018") && text.contains("nucleum_double_head"),
-            "{label}: the refusal must name the double head, got:\n{text}"
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.issue() == Some("nucleum_double_head"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{label}: missing double-head diagnostic: {:?}",
+                    result.diagnostics
+                )
+            });
+        assert_eq!(diagnostic.code, Some("PARSE018"), "{label}");
+        assert_eq!(diagnostic.issue(), Some("nucleum_double_head"), "{label}");
+        assert_eq!(
+            diagnostic.args,
+            vec![radix::diagnostics::DiagnosticArg::new(
+                "issue",
+                "nucleum_double_head",
+            )],
+            "{label}"
         );
     }
 }

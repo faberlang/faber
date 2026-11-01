@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn dynamic_nested_map_values_keep_raw_tags_for_projection() {
+    let arena = crate::test_arena_ptr();
+    let outer = __faber_clif_v1_map_new(arena, 0);
+    let inner = __faber_clif_v1_map_new(arena, 0);
+    let outer_key = text_new(arena, b"nested");
+    let inner_key = text_new(arena, b"answer");
+    unsafe {
+        __faber_clif_v1_map_set(arena, inner, TAG_TEXT, inner_key as i64, TAG_INT, 42);
+        __faber_clif_v1_map_set(
+            arena,
+            outer,
+            TAG_TEXT,
+            outer_key as i64,
+            TAG_MAP,
+            inner as i64,
+        );
+    }
+
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_MAP, outer as i64) };
+    let outer_map = unsafe { &*(boxed.as_ref().expect("dynamic map box").bits as *const Map) };
+    let nested =
+        unsafe { __faber_clif_v1_map_get_opt(arena, outer_map, TAG_TEXT, outer_key as i64) };
+    let nested = unsafe { nested.as_ref().expect("nested map entry") };
+    assert_eq!(nested.tag, TAG_MAP, "map values keep raw tags, not TAG_OPT");
+
+    let nested_map = nested.bits as *const Map;
+    let projected = unsafe { __faber_clif_v1_map_values(arena, nested_map) };
+    let projected = unsafe { list_ref(projected) };
+    assert_eq!(projected.items.as_slice(), &[(TAG_INT, 42)]);
+}
+
+#[test]
 fn math_f64_code_6_is_the_real_cube_root() {
     assert_eq!(
         __faber_clif_v1_math_f64(crate::test_arena_ptr(), 6, -8.0),

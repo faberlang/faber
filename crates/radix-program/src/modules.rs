@@ -75,9 +75,12 @@ fn module_segments(source_root: &Path, file: &Path) -> Vec<String> {
 /// must use it to agree on spelling; it neither escapes Rust keywords nor detects collisions.
 pub use radix_codegen_shared::sanitize_rust_module_ident;
 
-/// Refuse two non-entry source files that derive one module identity, naming
-/// both files and the identity they share. The package entry is emitted at the
-/// root rather than as a member of the module tree, so its identity is exempt.
+/// Refuse two source files that derive one module identity, naming both files
+/// and the identity they share. The entry participates like any other file:
+/// the graph keys nodes by this identity, so a second claimant — a root
+/// `mod.fab` beside a root `main.fab`, both deriving the empty identity —
+/// would replace the entry's node and silently drop the entry's code from
+/// every artifact.
 ///
 /// The identity (segments) is the package graph's key and every target's
 /// per-unit name — the Rust `mod` tree, the Python writer's file
@@ -87,24 +90,17 @@ pub use radix_codegen_shared::sanitize_rust_module_ident;
 /// from every artifact. The check names the collision so the package is
 /// refused by name instead of quietly losing a unit.
 ///
-/// `files` must already carry their final segments, and `entry` must use the same path spelling as
-/// the loaded entry file: exemption uses exact path equality, not normalization. Returns one
+/// `files` must already carry their final segments. Returns one
 /// `PKG001` diagnostic with issue `package_module_name_collision` for each later claimant, in input
-/// order, always naming the first owner. An empty vector means no non-entry collisions were found.
+/// order, always naming the first owner. An empty vector means no collisions were found.
 /// No files or graph entries are changed.
 pub fn detect_module_name_collisions(
     files: &[super::PackageFile],
-    entry: &Path,
 ) -> Vec<radix_module::diagnostics::Diagnostic> {
     let mut owners: std::collections::BTreeMap<&[String], &Path> =
         std::collections::BTreeMap::new();
     let mut collisions = Vec::new();
     for file in files {
-        // The entry is emitted through a separate entry path, not as a member
-        // of the module tree. Its empty identity may coexist with src/mod.fab.
-        if file.path.as_path() == entry {
-            continue;
-        }
         let Some(prior) = owners.get(file.module_segments.as_slice()) else {
             owners.insert(file.module_segments.as_slice(), file.path.as_path());
             continue;
