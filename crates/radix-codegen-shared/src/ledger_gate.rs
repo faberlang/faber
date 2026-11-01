@@ -5,7 +5,7 @@
 //! then no emitter implements the type, and reading it as a plain map would
 //! silently drop the order. This gate rejects any module whose type table names
 //! a ledger before an emitter runs, naming the type and the target. A target
-//! that gains a ledger carrier is added to [`target_admits_ledger`].
+//! that gains a ledger carrier is added to `target_admits_ledger`.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;

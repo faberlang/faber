@@ -282,8 +282,8 @@ impl std::error::Error for CodegenError {}
 /// Implementors receive the same semantic inputs: HIR for structure, the
 /// [`TypeTable`] for resolved type decisions, and the [`Interner`] for
 /// recovering source symbols. The output type stays associated so specialized
-/// backends can return richer artifacts, while the public [`generate`] router
-/// wraps those artifacts into [`crate::Output`].
+/// backends can return richer artifacts, while the public `generate` router
+/// wraps those artifacts into `crate::Output`.
 ///
 /// # Errors
 ///

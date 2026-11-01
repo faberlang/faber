@@ -9,14 +9,14 @@
 //! The Faber source emitter (which prints the window back), the MIR runner
 //! (which executes it), the clif backend and the Go, TypeScript, Swift and
 //! Python emitters (which copy the range behind a checked helper) implement the
-//! form, as does the Rust emitter (which is checked in [`is_list_window`]).
+//! form, as does the Rust emitter (which is checked in `is_list_window`).
 //! A receiver is a list window in either shape, the unbounded `lista<T>`
 //! ([`Type::Array`]) and the bounded `lista<T, magnitudo N>` ([`Type::BoundedArray`]);
 //! every emitter listed here dispatches both, so admission is per target, not
 //! per receiver shape.
 //! This gate rejects any module that takes one before an emitter runs, naming
 //! the target, until a target's own emission lands and adds itself to
-//! [`target_admits_list_window`]. LLVM text, LLVM host, Wasm text and sexp remain
+//! `target_admits_list_window`. LLVM text, LLVM host, Wasm text and sexp remain
 //! intentionally fail-closed; their durable per-target follow-up references
 //! (`7797c432-list-window-llvm-text`, `7797c432-list-window-llvm-host`,
 //! `7797c432-list-window-wasm-text`, `7797c432-list-window-sexp`) are recorded
