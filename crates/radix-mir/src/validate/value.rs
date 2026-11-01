@@ -1,4 +1,29 @@
-//! Value, option-operation, operand, place, callee, and call-argument checks.
+//! Value, option-operation, operand, place, callee, and call-argument checks
+//! of the MIR validator.
+//!
+//! This module owns the computation-level checks of validation: what a
+//! [`MirValue`] may compute, what an operand may read, what a place may
+//! project onto, which signature a callee resolves to, and how call arguments
+//! are accepted against a formal signature. Statement structure, call and
+//! terminator destinations, and CFG shape are validated in `stmt.rs`; type
+//! validity, assignability, and projection typing live in `type.rs`;
+//! aggregates and closure values in `aggregate.rs`; runtime intrinsics in
+//! `intrinsic.rs`.
+//!
+//! Boundary: every entry point takes the shared [`Validator`] state - the
+//! caller-supplied validation context (type table, function signatures,
+//! closure-environment and field metadata) plus the per-function
+//! [`FunctionScope`] maps the statement walk builds. Results are types
+//! (`Option<MirType>`, `None` once a defect is reported) and diagnostics
+//! appended to the validator's error vector. Nothing else is mutated, and
+//! nothing here reads files or runs tools.
+//!
+//! Invariants: checks accumulate rather than abort, and a check whose input
+//! type is `None` (already reported) is skipped instead of repeating the
+//! diagnostic. A value id is visible only inside its defining block (the
+//! scope's value map is cleared per block), so operand validation rejects
+//! cross-block value references. Places resolve through context metadata; a
+//! missing map entry is a diagnostic, never a guessed type.
 
 use super::{
     FunctionScope, GenericTypeBindings, MirFunctionSignature, Validator, signature_from_func_sig,
@@ -17,6 +42,15 @@ use radix_types::{
 };
 
 impl Validator<'_, '_> {
+    /// Validate one [`MirValue`] against the semantic type table.
+    ///
+    /// The value's own type is first checked for unresolved forms, then each
+    /// kind's contract is enforced: operand and result types for unary and
+    /// binary operators, the nullable rules for option operations, closure
+    /// environments (checked by the aggregate module), and the tensor-extent
+    /// rule. When an operand's type is `None` the operand itself was already
+    /// reported; only the checks that would repeat that diagnostic are
+    /// skipped, and the value's result type is still checked.
     pub(crate) fn validate_value(&mut self, scope: &FunctionScope<'_, '_>, value: &MirValue) {
         self.validate_mir_type(value.ty, value.span);
         match &value.kind {
@@ -86,10 +120,12 @@ impl Validator<'_, '_> {
                     | MirUnOp::Exp
                     | MirUnOp::Log
                     | MirUnOp::F16Round => {
-                        // R-W1: accept tensor operands whose ELEMENT type is float
-                        // (AIR lowers AirTensorOp::Gelu/Tanh/Exp/Log/Relu/Sqrt to
-                        // MirUnOp on tensor<f32,…>), while still rejecting genuinely
-                        // non-float operands — scalar or tensor.
+                        // These operators run element-wise on tensors as well as
+                        // on scalars: the AIR-to-MIR bridge lowers lifted
+                        // element-wise tensor gelu/tanh/exp/log/relu/sqrt into
+                        // these `MirUnOp` variants over `tensor<fractus, …>`
+                        // operands, so the accepted operand is a float scalar or
+                        // a tensor of float, not a float scalar alone.
                         if let Some(operand_ty) = operand_ty
                             && !self.is_float_operand_type(operand_ty)
                         {
@@ -231,6 +267,16 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Validate one nullable-value operation against its result type.
+    ///
+    /// Contracts: a `None` result must be nullable; a `Some` payload must be
+    /// assignable to the option's inner type; `IsNil`/`IsNotNil` results must
+    /// be `bivalens`; an `Unwrap` operand must be nullable with its inner type
+    /// assignable to the result (the assert/assume mode is an execution
+    /// policy, not a type fact, and is not consulted here); a `Coalesce` value
+    /// side is the option inner, a bare `nil`, or directly assignable, and its
+    /// fallback may additionally be a fitting constant; a `Chain` result must
+    /// be nullable.
     pub(crate) fn validate_option_op(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -298,6 +344,8 @@ impl Validator<'_, '_> {
                         }
                         Type::Primitive(Primitive::Nihil) => {}
                         _ => {
+                            // A bare `nil` value carries no payload side to
+                            // check; the fallback governs the result.
                             self.require_assignable(
                                 value_ty,
                                 result_ty,
@@ -333,6 +381,14 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Validate the operands of one `?.` chain step.
+    ///
+    /// Field and variant-field links carry no operands - their type effect is
+    /// a lowering fact this validator does not re-derive, and the chain result
+    /// is only required to be nullable by `validate_option_op`. An index link
+    /// validates its index operand; a call link resolves its callee through
+    /// `validate_option_chain_call_callee` and checks its arguments exactly
+    /// like an ordinary call.
     pub(crate) fn validate_option_chain_link(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -392,6 +448,22 @@ impl Validator<'_, '_> {
     }
 }
 impl Validator<'_, '_> {
+    /// Resolve the callable signature of `callee` for argument and
+    /// destination checking.
+    ///
+    /// `Function` and `Closure` callees resolve through the functions of this
+    /// program; a `Definition` callee first tries the context's semantic
+    /// signature (a function not lowered into this program, or one whose
+    /// signature the context carries) and otherwise looks for a MIR function
+    /// lowered from that definition; a `Value` callee must have a callable
+    /// type.
+    ///
+    /// Returns `None` when no signature could be produced; the cause is
+    /// already recorded as a diagnostic, except for the cursor-settle case:
+    /// with `cursor_settle` set, an array-typed value callee with no arguments
+    /// in a `TryCall` is accepted without a signature (see
+    /// `is_cursor_settle_callee`). With `cursor_settle` clear, such a callee
+    /// is reported as not callable.
     pub(crate) fn validate_callee(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -407,6 +479,10 @@ impl Validator<'_, '_> {
                 };
                 Some(signature_from_function(function))
             }
+            // Two resolution sources, most specific first: the context's
+            // semantic signature (the function is not a MIR function of this
+            // program - cross-module, external, or package-linker synthetic),
+            // then a function of this program lowered from that definition.
             MirCallee::Definition { source: def_id, .. } => self
                 .context
                 .functions
@@ -449,10 +525,20 @@ impl Validator<'_, '_> {
         direct_operand_type(scope, operand).is_some_and(|ty| self.is_array_semantic_type(ty))
     }
 
+    /// Whether the type resolves to `lista<...>` (`Type::Array`); the
+    /// type shape a stepped-cursor settle invokes.
     fn is_array_semantic_type(&self, ty: MirType) -> bool {
         matches!(self.type_kind(ty), Type::Array(_))
     }
 
+    /// Resolve a closure callee and check its three coherence facts: the
+    /// environment id must have metadata, that metadata must name this
+    /// function, and the function must exist in the program.
+    ///
+    /// The environment operand is validated even when the metadata lookup
+    /// failed, so a malformed environment place still gets its own
+    /// diagnostics. Returns the function's signature, or `None` after
+    /// reporting.
     pub(crate) fn validate_closure_callee(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -489,6 +575,13 @@ impl Validator<'_, '_> {
         Some(signature_from_function(function))
     }
 
+    /// Find a function of this program whose `source` is `def_id` and derive
+    /// its signature.
+    ///
+    /// `None` when no function in this program was lowered from that
+    /// definition. When several functions claim the same source, the one
+    /// picked follows the id map's iteration order, which is not a stable
+    /// ordering.
     pub(crate) fn signature_from_program_def(
         scope: &FunctionScope<'_, '_>,
         def_id: DefId,
@@ -523,6 +616,12 @@ impl Validator<'_, '_> {
         signature
     }
 
+    /// Derive a validation signature from a semantic callable type.
+    ///
+    /// Follows aliases; a `Type::Func` yields its signature with parameter
+    /// access `Ref` wrappers stripped (MIR carries access intent in the
+    /// parameter mode, not the type; see `strip_param_ref_wrappers`). Any
+    /// other type is not callable and yields `None`.
     pub(crate) fn signature_from_semantic_callable_type(
         &self,
         ty: TypeId,
@@ -536,6 +635,26 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Check a call's arguments against a resolved signature.
+    ///
+    /// With `sig` `None` (the callee was already reported) the operands are
+    /// still validated, but no arity or type comparison happens. Otherwise
+    /// the count must lie in `required..=params.len()`, where `required`
+    /// counts the non-optional parameters; arguments beyond the parameter
+    /// list are only validated as operands.
+    ///
+    /// Each typed argument is then accepted by the first matching rule, in
+    /// order: an explicit `nil` constant standing for an omitted optional
+    /// parameter; a `TensorShapeCheck`-witnessed tensor argument; a
+    /// formal-axis wildcard match; and, for argument 0, a receiver that
+    /// instantiates the method's `self` class. Anything else must bind the
+    /// formal type's generic witnesses (`bind_generic_type_witness`, which
+    /// also reports the mismatch) and be assignable to the instantiated
+    /// formal type.
+    ///
+    /// `generic_bindings` and `shape_bindings` accumulate across arguments
+    /// and outlive this call: the statement walk reuses them for the
+    /// destination and error-place checks that follow.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn validate_call_args(
         &mut self,
@@ -573,6 +692,9 @@ impl Validator<'_, '_> {
                 continue;
             };
             if let Some(arg_ty) = arg_ty {
+                // Acceptance ladder, most specific first; the generic-binding
+                // arm at the end also reports a mismatch when nothing
+                // matched.
                 if expected.optional && matches!(arg, MirOperand::Constant(MirConstant::Nil)) {
                     continue;
                 }
@@ -632,10 +754,14 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// A method's `self` parameter is the bare class (`Struct(def)`) while the
-    /// receiver of an instantiated generic class is `Applied(base, args)`
-    /// whose base is that same class: the receiver is an instance of the
-    /// method's `self` class.
+    /// A method's `self` parameter is spelled as the bare class
+    /// (`Struct(def)`), while the receiver of an instantiated generic class is
+    /// `Applied(base, args)` whose base is that same class: the receiver is an
+    /// instance of the method's `self` class even though the two types are not
+    /// identical.
+    ///
+    /// Aliases and access markers peel away for class identity; any other
+    /// shape is not an instance.
     fn receiver_is_instance_of_self(&self, expected: MirType, actual: MirType) -> bool {
         let types = self.context.types.as_table();
         let peel = |mut ty: TypeId| loop {
@@ -654,11 +780,12 @@ impl Validator<'_, '_> {
     }
 
     /// A `_` extent in a parameter type falls through to the parameter's own
-    /// axis (size-type Z3 law 3), so the formal dimension is the argument's
-    /// extent by construction: it is a wildcard bound at run time and every
-    /// argument of the same element type and rank satisfies it. Axes that are
-    /// not the parameter's own formal axis must equal the corresponding
-    /// actual argument axis. This is a static witness, not a runtime wildcard.
+    /// axis, so the formal dimension is the argument's extent by construction:
+    /// a wildcard bound at run time that every argument of the same element
+    /// type and rank satisfies. Axes that are not the parameter's own formal
+    /// axis must equal the corresponding actual argument axis. This arm is a
+    /// static judgement about the formal's shape; unlike the shape-check arm
+    /// it requires no recorded runtime witness.
     fn call_argument_matches_parameter_axes(
         &self,
         scope: &FunctionScope<'_, '_>,
@@ -716,6 +843,23 @@ impl Validator<'_, '_> {
         wildcard
     }
 
+    /// Whether `actual` satisfies the formal tensor type `expected` because
+    /// the recorded `TensorShapeCheck` (`shape_check`, the statement
+    /// immediately before the call, carrying the call's operands) proves the
+    /// differing runtime axes equal at run time.
+    ///
+    /// The element type and rank must already match, and every formal
+    /// dimension that is not index-equal to the actual must be a
+    /// function-parameter axis. The check must have bound that carrier axis
+    /// (a size binding whose witness, or a relation endpoint mentioning that
+    /// witness, is proven equal to the carrier), and the carrier axis must
+    /// equal this argument's axis: trivially when the formal names this
+    /// argument's own axis, otherwise through the carrier argument's static
+    /// type, or through two runtime extents the check relates.
+    ///
+    /// Returns `true` only when at least one axis needed this authorization:
+    /// a pair that matches statically is left to the ordinary assignability
+    /// path, so this witness never masks a genuine element-type mismatch.
     fn call_argument_matches_shape_check(
         &self,
         scope: &FunctionScope<'_, '_>,
@@ -766,6 +910,9 @@ impl Validator<'_, '_> {
                 argument: *parameter,
                 axis: *formal_axis,
             };
+            // The check must have witnessed the carrier axis at run time: a
+            // size binding proves it equal to the bound witness, directly or
+            // through a relation endpoint that mentions the witness.
             if !check.size_bindings.iter().any(|binding| {
                 check.proves_equal(&binding.witness, &carrier)
                     || check.relations.iter().any(|relation| {
@@ -816,6 +963,16 @@ impl Validator<'_, '_> {
         authorized_runtime_axis
     }
 
+    /// The destination-side counterpart of `call_argument_matches_shape_check`:
+    /// a call destination whose declared type differs from the callee's
+    /// return type only in formal runtime axes is accepted when the recorded
+    /// `TensorShapeCheck` proves those axes equal. Each formal axis is mapped
+    /// through the carrier argument it names - that carrier's own axis must be
+    /// the destination's axis, and the carrier must itself be an accepted
+    /// argument of the same formal type.
+    ///
+    /// Returns `true` only when at least one axis was mapped; otherwise the
+    /// caller falls through to the ordinary destination check.
     pub(crate) fn call_destination_matches_shape_check(
         &self,
         scope: &FunctionScope<'_, '_>,
@@ -879,6 +1036,13 @@ impl Validator<'_, '_> {
         mapped_runtime_axis
     }
 
+    /// Make `actual` a witness for the generic parameters of `expected`.
+    ///
+    /// An interface-typed `expected` that already accepts `actual` needs no
+    /// binding (contract conformance is `assignable`'s job). Otherwise the
+    /// generic witness binder records the substitution in
+    /// `generic_bindings`/`shape_bindings`. When neither holds, `message` is
+    /// reported as the mismatch.
     pub(crate) fn bind_generic_type_witness(
         &mut self,
         expected: MirType,
@@ -931,6 +1095,9 @@ impl Validator<'_, '_> {
         )
     }
 
+    /// Substitute the accumulated bindings into `ty`, reporting an
+    /// instantiation failure (for example an unbound generic parameter) at
+    /// `span` and returning `None`.
     pub(crate) fn instantiate_generic_type(
         &mut self,
         ty: MirType,
@@ -947,6 +1114,12 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Validate one operand and return its type.
+    ///
+    /// Places walk their projections; a temp must exist in the function's
+    /// temp table; a value id must have been defined earlier in this block
+    /// (the scope's value map is per block); a constant is typed by its
+    /// literal form. `None` means an unknown id was reported.
     pub(crate) fn validate_operand(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -978,6 +1151,17 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Validate a place and return the type its projection chain lands in.
+    ///
+    /// The base must be a declared local or temp. Each projection is typed
+    /// through the context's metadata (field, variant-field, capture, index,
+    /// lane, and matrix-cell projections), and index operands are validated as
+    /// operands. After each projection except `ClosureCapture` and the
+    /// type-preserving `SharedCell`, the physical-representation contract of
+    /// the projected base is re-checked: a closure-capture slot's type comes
+    /// from closure-environment metadata rather than the projected base type,
+    /// so the layout walk does not apply to it. `None` means the base or a
+    /// projection was reported.
     pub(crate) fn validate_place(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -1036,6 +1220,9 @@ impl Validator<'_, '_> {
     }
 }
 
+/// Whether `expression` mentions `witness` structurally: identity, or as the
+/// base of an affine offset or a division. Used to spot the relation endpoints
+/// that carry a bound witness.
 fn shape_expr_uses_witness(expression: &MirShapeExpr, witness: &MirShapeExpr) -> bool {
     expression == witness
         || match expression {
@@ -1047,6 +1234,9 @@ fn shape_expr_uses_witness(expression: &MirShapeExpr, witness: &MirShapeExpr) ->
         }
 }
 
+/// Whether an index is transitively built on a runtime extent: affine offsets
+/// and divisions are peeled until a leaf is reached. The walk is bounded by
+/// the table's index count, so even a cyclic index terminates as non-runtime.
 fn index_has_runtime_extent(types: &TypeTable, mut index: IndexId) -> bool {
     for _ in 0..types.index_count() {
         index = match types.get_index(index) {
@@ -1059,6 +1249,10 @@ fn index_has_runtime_extent(types: &TypeTable, mut index: IndexId) -> bool {
     false
 }
 
+/// The static type of an operand from the scope maps alone: unprojected
+/// places, temps, and statement-defined values. No diagnostics are emitted
+/// (the shape-check matchers run as pure predicates); constants and projected
+/// places have no static answer here.
 fn direct_operand_type(scope: &FunctionScope<'_, '_>, operand: &MirOperand) -> Option<MirType> {
     match operand {
         MirOperand::Place(place) if place.projections.is_empty() => match &place.base {
@@ -1071,6 +1265,10 @@ fn direct_operand_type(scope: &FunctionScope<'_, '_>, operand: &MirOperand) -> O
     }
 }
 
+/// Peel aliases and access markers to a tensor type and split it into its
+/// element and per-axis dimension indexes: a tuple shape contributes one
+/// index per axis, any other shape is rank one. `None` for non-tensors and
+/// for shapes that are not yet specified.
 pub(super) fn tensor_type_dims(
     types: &TypeTable,
     mut ty: TypeId,
@@ -1091,6 +1289,8 @@ pub(super) fn tensor_type_dims(
     }
 }
 
+/// The mismatch diagnostic for call argument `index`, spelling both sides
+/// through the type table.
 fn call_argument_mismatch(
     types: &TypeTable,
     index: usize,
@@ -1104,6 +1304,11 @@ fn call_argument_mismatch(
     )
 }
 
+/// Spell a semantic type for a diagnostic, in Faber-facing vocabulary
+/// (`lista<...>`, `tensor<elem, [dims]>`, width markers). Depth-capped so
+/// deeply nested types render as `_` rather than unbounded prose; type
+/// parameters render as `T`. Anything without a Faber spelling falls back to
+/// the debug form.
 fn spell_type_id(types: &TypeTable, id: TypeId, depth: u8) -> String {
     if depth > 6 {
         return "_".to_owned();
@@ -1128,8 +1333,8 @@ fn spell_type_id(types: &TypeTable, id: TypeId, depth: u8) -> String {
             Primitive::Instans => "instans",
         }
         .to_owned(),
-        // Bare width marker: the wrapped `numerus<W>` / `fractus<W>` spellings
-        // are retired (N7c).
+        // Sized numerics spell as their bare width marker (`i32`, `f32`,
+        // `b8`), not the wrapped `numerus<W>` form.
         Type::SizedNumeric(prim, width) => match prim {
             Primitive::Numerus | Primitive::Fractus => width.faber_marker().to_owned(),
             _ => "ignotum".to_owned(),
@@ -1146,6 +1351,9 @@ fn spell_type_id(types: &TypeTable, id: TypeId, depth: u8) -> String {
     }
 }
 
+/// Spell one index expression, parenthesizing children that bind more loosely
+/// than their parent context (an offset inside a division), and return the
+/// precedence of the rendered form (3 atom, 1 additive, 2 division).
 fn spell_index_at_precedence(
     types: &TypeTable,
     id: IndexId,
@@ -1183,6 +1391,8 @@ fn spell_index_at_precedence(
     }
 }
 
+/// Wrap `text` in parentheses when its `precedence` binds more loosely than
+/// the parent context it appears in.
 fn parenthesize_index(text: String, precedence: u8, parent_precedence: u8) -> (String, u8) {
     if precedence < parent_precedence {
         (format!("({text})"), precedence)
