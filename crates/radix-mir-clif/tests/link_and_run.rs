@@ -760,6 +760,118 @@ fn sermo_fault_answers_the_bool_recovery() {
     );
 }
 
+/// A call-containing recovery lives in a detached MIR region and must run
+/// only after the conversation materialization reports a fault.
+#[test]
+fn sermo_fault_runs_deferred_bool_recovery_region() {
+    let (mut program, mut table) = fixture(vec![], vec![]);
+    let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
+    let bivalens = MirType::semantic(table.primitive(Primitive::Bivalens));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    let route = interner.intern("tempus:dormiet");
+    let main = function(
+        1,
+        vec![],
+        vec![],
+        vec![temp(1, handle), temp(2, bivalens), temp(3, bivalens)],
+        vec![
+            block(
+                0,
+                vec![
+                    statement(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(1))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::SermoOpen,
+                            args: vec![MirOperand::Constant(MirConstant::String(route))],
+                            return_ty: handle,
+                        },
+                    }),
+                    statement(MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::SermoSetOpener,
+                            args: vec![
+                                MirOperand::Temp(MirTempId(1)),
+                                MirOperand::Constant(MirConstant::Int(-1)),
+                            ],
+                            return_ty: vacuum,
+                        },
+                    }),
+                    statement(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(2))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: handle,
+                                target_ty: bivalens,
+                                params: vec![],
+                                recovery: Some(MirOperand::Temp(MirTempId(3))),
+                                struct_defaults: vec![],
+                            }),
+                            args: vec![MirOperand::Temp(MirTempId(1))],
+                            return_ty: bivalens,
+                        },
+                    }),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(2)),
+            ),
+            block(
+                1,
+                vec![
+                    statement(MirStatementKind::Call {
+                        destination: Some(MirPlace::temp(MirTempId(3))),
+                        callee: MirCallee::Function(MirFunctionId(2)),
+                        args: vec![],
+                    }),
+                    assign(
+                        MirPlace::temp(MirTempId(2)),
+                        0,
+                        bivalens,
+                        MirValueKind::Operand(MirOperand::Temp(MirTempId(3))),
+                    ),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(2)),
+            ),
+            block(
+                2,
+                vec![nota(MirOperand::Temp(MirTempId(2)), vacuum)],
+                MirTerminatorKind::Return(None),
+            ),
+        ],
+        vacuum,
+    );
+    let fallback = function(
+        2,
+        vec![],
+        vec![],
+        vec![],
+        vec![block(
+            0,
+            vec![],
+            MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Bool(true)))),
+        )],
+        bivalens,
+    );
+    program.functions[1] = main;
+    program.functions.push(fallback);
+
+    let run = build_and_run(
+        "sermo-deferred-bool-recovery",
+        &program,
+        &table,
+        &mut interner,
+    );
+    assert!(
+        run.status.success(),
+        "exit {:?}; stderr: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "true\n");
+}
+
 /// The same fault under a `textus` conversion answers the recovery text:
 /// before the recovery operand crossed, the runtime answered an empty text.
 #[test]
