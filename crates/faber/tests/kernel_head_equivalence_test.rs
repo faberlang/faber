@@ -1179,8 +1179,7 @@ fn convert_round_trip_preserves_the_kernel_head_in_every_locale() {
     }
 }
 
-/// Both heads on one declaration stay a named parse error through the CLI
-/// (no silent merge, with the plain and the tiered marker).
+/// Both heads on one declaration stay a named parse error through the check service.
 #[test]
 fn double_head_stays_a_named_error() {
     let cases = [
@@ -1193,27 +1192,32 @@ fn double_head_stays_a_named_error() {
             "@ kernel relaxed\nkernel scale(f32 x) → f32 {\n    return x\n}\n",
         ),
     ];
-    let dir = TempDir::new("faber-kernel-head", "fixture-double-head");
     for (label, source) in cases {
-        let path = write_fixture(&dir, "case.fab", source);
-        let output = faber()
-            .arg("check")
-            .arg("--no-diagnostics")
-            .arg(&path)
-            .output()
-            .expect("run faber check");
+        let result =
+            radix::services::check_diagnostics_for_source("double-head.fab", source, false);
         assert!(
-            !output.status.success(),
+            !result.success,
             "{label}: a declaration with both heads must not check"
         );
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            text.contains("PARSE018") && text.contains("nucleum_double_head"),
-            "{label}: the refusal must name the double head, got:\n{text}"
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.issue() == Some("nucleum_double_head"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{label}: missing double-head diagnostic: {:?}",
+                    result.diagnostics
+                )
+            });
+        assert_eq!(diagnostic.code, Some("PARSE018"), "{label}");
+        assert_eq!(diagnostic.issue(), Some("nucleum_double_head"), "{label}");
+        assert_eq!(
+            diagnostic.args,
+            vec![radix::diagnostics::DiagnosticArg::new(
+                "issue",
+                "nucleum_double_head",
+            )],
+            "{label}"
         );
     }
 }
