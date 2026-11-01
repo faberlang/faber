@@ -110,6 +110,22 @@ fn text_slice_preserves_character_offsets_and_clamped_windows() {
     );
 }
 
+#[test]
+fn text_length_counts_ascii_bytes_and_unicode_scalars() {
+    let length = |text: &str| {
+        eval_collection(MirCollectionOp::Length, vec![Value::Str(text.to_owned())])
+            .expect("text length")
+    };
+
+    assert_eq!(length(""), Value::Int(0));
+    assert_eq!(length("abcdef"), Value::Int(6));
+    assert_eq!(length(&"a".repeat(1_048_576)), Value::Int(1_048_576));
+
+    // Scalars, not bytes or grapheme clusters.
+    assert_eq!(length("aé犬🧭z"), Value::Int(5));
+    assert_eq!(length("e\u{301}x"), Value::Int(3));
+}
+
 fn set(values: &[i64]) -> Value {
     Value::Set(Rc::new(RefCell::new(
         values

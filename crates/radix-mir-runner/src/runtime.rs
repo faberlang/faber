@@ -1344,7 +1344,16 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         let borrow = matrix.borrow();
                         usize::from(borrow.rows) * usize::from(borrow.columns)
                     }
-                    Value::Str(text) => text.chars().count(),
+                    // ASCII text counts bytes — the JSON lexer asks for the
+                    // length every loop iteration, so the scalar decode must
+                    // not run per call on ASCII wires.
+                    Value::Str(text) => {
+                        if text.is_ascii() {
+                            text.len()
+                        } else {
+                            text.chars().count()
+                        }
+                    }
                     Value::Ascii(_) => 1,
                     Value::Octeti(bytes) => bytes.len(),
                     _ => return Err(RunnerError::internal(span, "length receiver type mismatch")),
