@@ -301,7 +301,7 @@ impl TypeTable {
     ///
     /// Structurally equal types canonicalize to a single `TypeId` so that
     /// representation identity implies semantic equality. Lookup is O(1) via
-    /// the content-addressed [`Self::intern_map`] (hash-cons). Identity uses
+    /// the content-addressed `Self::intern_map` (hash-cons). Identity uses
     /// derived `PartialEq` (strict structural, not [`equals`](Self::equals))
     /// because alias peeling and numeric coercion must not collapse distinct
     /// representations into one entry.
@@ -1165,7 +1165,7 @@ impl TypeTable {
         self.intern(Type::AsyncCursor(item, alternate))
     }
 
-    /// Allocate a fresh [`IndexVar`] for surface `_` / inference holes in types.
+    /// Allocate a fresh `IndexVar` for surface `_` / inference holes in types.
     pub fn fresh_index_infer_var(&mut self) -> super::index::IndexVar {
         let var = super::index::IndexVar(self.next_index_var);
         self.next_index_var += 1;
