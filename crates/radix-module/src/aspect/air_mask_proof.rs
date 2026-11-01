@@ -1,10 +1,22 @@
 //! Lean proof source and recognizer for AIR additive mask neutrality.
 //!
-//! The proof is deliberately structural.  It treats the caller-supplied dead
+//! Ownership: the proof *source* — the shared Lean declarations every
+//! mask-neutrality theorem builds on, plus the per-obligation theorem emitter
+//! — and the checked-HIR recognizers that decide whether a call site fits the
+//! lemma. Aspect recognition into report records lives in `report`; running
+//! the generated Lean through the toolchain lives in `lean_checker`.
+//!
+//! The proof is deliberately structural. It treats the caller-supplied dead
 //! lane count as data, folds `Nat` values with an explicitly supplied neutral
 //! element, and proves only the right-neutral suffix law used by the
-//! zero-fill route.  No floating-point type, arithmetic, identity inference,
-//! or execution target belongs here.
+//! zero-fill route. No floating-point type, arithmetic, identity inference, or
+//! execution target belongs here; the model never claims numeric or execution
+//! behavior, only list structure.
+//!
+//! Boundary and effects: recognizers take checked-HIR expressions and return
+//! booleans; the emitters return Lean source strings. Nothing here reads or
+//! writes files, launches tools, or executes anything — the checker owns all
+//! process and filesystem effects.
 
 use crate::hir::visit::HirVisitor;
 use crate::hir::{HirBinOp, HirExpression, HirExpressionKind, HirLiteral};
@@ -31,9 +43,10 @@ impl MaskNeutralityFamily {
 
 /// Return the proof family for an AIR higher-order reduction method.
 ///
-/// The semantic AIR gate owns eligibility.  This helper only recognizes the
-/// two already-admitted additive-combine consumers named by ARC: `reducta`
-/// and `cumulata`.
+/// The semantic AIR gate owns eligibility. This helper only recognizes the
+/// two already-admitted additive-combine consumers, `reducta` (a fold) and
+/// `cumulata` (a prefix scan); every other method name returns `None` and
+/// carries no proof obligation.
 #[must_use]
 pub fn reduction_family(method: &str) -> Option<MaskNeutralityFamily> {
     match method {
@@ -65,10 +78,16 @@ pub fn is_integer_zero_seed(expr: &HirExpression) -> bool {
     matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Int(0)))
 }
 
+/// The additive body admitted by the recognizer: a binary addition with no
+/// float literal anywhere inside. Shared with the report builder, which uses
+/// it to resolve named combine functions against the whole module.
 pub(crate) fn is_additive_body(expr: &HirExpression) -> bool {
     matches!(expr.kind, HirExpressionKind::Binary(HirBinOp::Add, _, _)) && !contains_float(expr)
 }
 
+/// Visitor that reports whether any float literal appears in the subtree.
+/// Used to keep float reductions out of the admitted additive shape even when
+/// the float hides inside a closure body.
 fn contains_float(expr: &HirExpression) -> bool {
     struct FloatFinder(bool);
 
@@ -86,11 +105,13 @@ fn contains_float(expr: &HirExpression) -> bool {
     finder.0
 }
 
-/// Shared declarations used by every generated Line-2 theorem.
+/// Shared Lean declarations used by every generated mask-neutrality theorem.
 ///
-/// `dead` is caller-provided.  The generated proof never constructs a mask in
+/// `dead` is caller-provided. The generated proof never constructs a mask in
 /// the AIR region; `zeroFilledSuffix` models only the already-materialized
-/// boundary value supplied to the reduction.
+/// boundary value supplied to the reduction. Both theorems state the same
+/// suffix law; the scan form exists so a scan obligation discharges under its
+/// own name without re-proving the fold lemma.
 pub const MASK_NEUTRALITY_PRELUDE: &str = r"-- Machine-checked structural evidence for the AIR maskless zero-fill route.
 -- The caller supplies the dead-lane count; this module performs no mask construction.
 def foldWith (combine : Nat → Nat → Nat) (seed : Nat) (values : List Nat) : Nat :=
@@ -132,6 +153,11 @@ theorem additiveScanMaskNeutrality (live : List Nat) (dead : Nat) :
 ";
 
 /// Emit one real theorem for a recognized mask-neutrality obligation.
+///
+/// The theorem restates the suffix law for arbitrary `live`/`dead` under the
+/// caller-chosen name and discharges by instantiating the family's master
+/// theorem from the prelude. Output is Lean source for the checker to
+/// compile; nothing is executed here.
 #[must_use]
 pub fn emit_mask_neutrality_theorem(name: &str, family: MaskNeutralityFamily) -> String {
     let theorem = match family {

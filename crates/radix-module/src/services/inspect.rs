@@ -1,4 +1,23 @@
-//! Clap-free phase-inspection services. Printing and process exit live in `radix-cli`.
+//! Source-phase inspection payloads, separate from product printing and exit policy.
+//!
+//! Lex and parse routes return JSON summaries of tokens or top-level syntax.
+//! HIR inspection runs collection/resolution prerequisites and lowering, not
+//! typechecking or the full analyzed-module pipeline. CLI inspection reports
+//! annotation analysis. With `mir-core`, MIR inspection instead performs full
+//! driver analysis and HIR-to-MIR lowering/validation before producing a dump.
+//! None of these routes executes the program or a target compiler.
+//!
+//! Inputs are whole source documents with a diagnostic name and reader policy.
+//! `SourceFile` peels frontmatter; spans and displayed positions here refer to
+//! its body. Lex/parse JSON also records the raw document's body byte offset.
+//! HIR IDs and symbols remain local to the matching module/interner. Summaries
+//! and presentation subsets are debug output, not FHIR/FMIR serialization.
+//!
+//! Source/locale and prerequisite failures return error lines without a payload;
+//! failures in the inspected phase can instead appear inside JSON. Callers must
+//! inspect `success`, not merely whether `errors` is empty. Locale loading and
+//! on-disk import discovery may read files; no artifact is written, terminal
+//! output printed, or process exited. Product adapters consume these values.
 
 use super::json::{
     annotation_json, cli_analysis_json, escape_json, frontmatter_json, leading_trivia_json, presentation_json,
@@ -6,23 +25,36 @@ use super::json::{
 use crate::diagnostics::DiagnosticConvert;
 use std::fmt::Write;
 
-/// Inspection payload plus success. Callers print `text` and exit on `!success`.
+/// Inspection output and phase status, independent of any terminal/exit policy.
+///
+/// Failures in the inspected phase may still produce JSON with its own error
+/// array; prerequisite failures instead populate `errors` and leave `text` empty.
+/// An empty outer error list therefore does not imply success.
 #[derive(Debug)]
 pub struct SourceInspection {
+    /// Rendered JSON payload, including inspected-phase diagnostics, or empty
+    /// when preparation/prerequisites failed before a payload could be built.
     pub text: String,
+    /// Whether this inspection's phases succeeded, not full compilation status.
+    /// In particular, successful HIR inspection does not prove typechecking.
     pub success: bool,
+    /// Human-readable prerequisite/load failures outside the JSON payload.
+    /// Empty when phase errors are embedded in `text`, including on failure.
     pub errors: Vec<String>,
 }
 
+/// Peel inline raw text while retaining its diagnostic name and body-relative index.
 fn source_file(name: impl Into<String>, source: String) -> Result<crate::driver::SourceFile, String> {
     crate::driver::SourceFile::inline(name, source).map_err(|error| error.to_string())
 }
 
+/// Render a body-relative byte offset as a one-based byte line/column location.
 fn format_location(source_file: &crate::driver::SourceFile, offset: u32) -> String {
     let (line, column) = source_file.offset_to_line_col(offset);
     format!("{}:{}:{}", source_file.name.as_str(), line, column)
 }
 
+/// Use file identity alone when a diagnostic has no primary span.
 fn format_optional_location(source_file: &crate::driver::SourceFile, span: Option<crate::lexer::Span>) -> String {
     match span {
         Some(span) => format_location(source_file, span.start),
@@ -30,14 +62,18 @@ fn format_optional_location(source_file: &crate::driver::SourceFile, span: Optio
     }
 }
 
+/// Use the shared diagnostic converter rather than lexer debug wording.
 fn lex_error_message(source_file: &crate::driver::SourceFile, err: &crate::lexer::LexError) -> String {
     crate::diagnostics::Diagnostic::from_lex_error(&source_file.name, &source_file.content, err).message
 }
 
+/// Use the shared diagnostic converter with the parser's peeled-body spans.
 fn parse_error_message(source_file: &crate::driver::SourceFile, err: &crate::parser::ParseError) -> String {
     crate::diagnostics::Diagnostic::from_parse_error(&source_file.name, &source_file.content, err).message
 }
 
+/// Bridge lowering's structured arguments through semantic diagnostic rendering.
+/// The inspected error retains its own span; no typecheck result is fabricated.
 fn lower_error_message(source_file: &crate::driver::SourceFile, err: &crate::hir::LowerError) -> String {
     let mut semantic_error =
         crate::semantic::SemanticError::structured(crate::semantic::SemanticErrorKind::LoweringError, err.span);
@@ -46,11 +82,17 @@ fn lower_error_message(source_file: &crate::driver::SourceFile, err: &crate::hir
         .message
 }
 
+/// Render prerequisite semantic failures without exporting resolver-owned objects.
 fn semantic_error_message(source_file: &crate::driver::SourceFile, err: &crate::semantic::SemanticError) -> String {
     crate::diagnostics::Diagnostic::from_semantic_error(&source_file.name, &source_file.content, err).message
 }
 
-/// Tokenize source and return the lex inspection JSON payload.
+/// Tokenize raw source under the default reader policy and return inspection JSON.
+///
+/// The payload includes token kinds, body-relative byte spans, and identifier
+/// spellings/reader keyword identities. Lexer errors stay in the JSON and set
+/// `success` false; source-load or locale failures instead return outer error
+/// lines with empty text. This route does not parse or resolve imports.
 #[must_use]
 pub fn lex_inspection_for_source(name: &str, source: &str) -> SourceInspection {
     lex_inspection_for_source_with_config(name, source, &crate::driver::Config::default())
@@ -60,6 +102,11 @@ pub fn lex_inspection_for_source(name: &str, source: &str) -> SourceInspection {
 /// frontmatter locale resolves through `locale_config`'s root and product
 /// loader, so a product binary inspects a declared locale with no workspace
 /// `locale/` tree beside it.
+///
+/// A declared locale takes precedence over `locale_config.locale_pack` here;
+/// without a declaration the configured pack or default code pack is used.
+/// Only reader-loading policy is consumed, not target/warning configuration.
+/// Failure placement and token/span meanings match the default-config route.
 #[must_use]
 pub fn lex_inspection_for_source_with_config(
     name: &str,
@@ -77,10 +124,10 @@ pub fn lex_inspection_for_source_with_config(
     SourceInspection { text: lex_json(&source_file, &result), success: result.success(), errors: Vec::new() }
 }
 
-/// Lex the peeled body under the file's own frontmatter reader locale, as check
-/// and compile do; no frontmatter locale falls back to the session pack, then
-/// the no-locale default. A declared locale that cannot be resolved under
-/// `locale_config` is an error — never a silent read in another surface.
+/// Lex the peeled body under its frontmatter reader locale; absent frontmatter
+/// falls back to the session pack, then the no-locale default. A declared locale
+/// that cannot be resolved under `locale_config` is an error — never a silent
+/// read in another surface.
 fn lex_reader_surface(
     source_file: &crate::driver::SourceFile,
     locale_config: &crate::driver::Config,
@@ -97,6 +144,8 @@ fn lex_reader_surface(
     Ok(crate::lexer::lex_with_locale_pack(source_file.content.as_str(), &pack))
 }
 
+/// Include lexer errors in the inspected payload, not the outer prerequisite list.
+/// The interner and keyword identities come from this exact lex result.
 fn lex_json(source_file: &crate::driver::SourceFile, result: &crate::lexer::LexResult) -> String {
     let mut out = String::new();
     writeln!(out, "{{").ok();
@@ -157,6 +206,7 @@ fn ident_fields_json(result: &crate::lexer::LexResult, kind: &crate::lexer::Toke
     fields
 }
 
+/// Bound token debug labels for readable inspection, not for round-trip parsing.
 fn token_kind_display(kind: &crate::lexer::TokenKind) -> String {
     let kind = format!("{kind:?}");
     if kind.len() > 60 {
@@ -166,7 +216,11 @@ fn token_kind_display(kind: &crate::lexer::TokenKind) -> String {
     }
 }
 
-/// Parse source and return the AST inspection JSON payload.
+/// Parse raw source under the default reader policy and return a top-level AST summary.
+///
+/// Lex failures prevent parsing and return outer error lines with empty text.
+/// Parse failures return JSON with errors and any recovered AST summary, setting
+/// `success` false. This is not a recursive AST serialization or semantic check.
 #[must_use]
 pub fn parse_inspection_for_source(name: &str, source: &str) -> SourceInspection {
     parse_inspection_for_source_with_config(name, source, &crate::driver::Config::default())
@@ -174,6 +228,10 @@ pub fn parse_inspection_for_source(name: &str, source: &str) -> SourceInspection
 
 /// [`parse_inspection_for_source`] under a caller-owned locale policy (see
 /// [`lex_inspection_for_source_with_config`]).
+///
+/// Uses frontmatter, then the configured/default reader; target and warning
+/// settings do not turn inspection into compilation. Lex/load failures are
+/// outer errors; parser recovery and parser errors are represented in JSON.
 #[must_use]
 pub fn parse_inspection_for_source_with_config(
     name: &str,
@@ -203,6 +261,7 @@ pub fn parse_inspection_for_source_with_config(
     }
 }
 
+/// Preserve recovered syntax summaries alongside parse errors for inspection.
 fn parse_json(source_file: &crate::driver::SourceFile, parse_result: &crate::parser::ParseResult) -> String {
     let mut out = String::new();
     writeln!(out, "{{").ok();
@@ -238,6 +297,8 @@ fn parse_json(source_file: &crate::driver::SourceFile, parse_result: &crate::par
     out
 }
 
+/// Render statement IDs, variant labels, spans, trivia, and annotation kinds.
+/// Deliberately omit recursive children and semantic facts: these are AST summaries.
 fn write_parse_ast_json(out: &mut String, program: &crate::syntax::Program, interner: &crate::lexer::Interner) {
     writeln!(out, "  \"statements\": {},", program.statements.len()).ok();
     writeln!(out, "  \"ast\": [").ok();
@@ -259,7 +320,12 @@ fn write_parse_ast_json(out: &mut String, program: &crate::syntax::Program, inte
     writeln!(out, "  ],").ok();
 }
 
-/// Lower parsed source to HIR and return the inspection JSON payload.
+/// Lower parsed source to a HIR summary without typechecking or code generation.
+///
+/// Uses default reader configuration. Existing file names enable program-layer
+/// import discovery; synthetic names keep an empty contract. Parse, collection,
+/// import-installation, and resolution failures return outer error lines without
+/// JSON. Lowering errors remain in the payload with `success == false`.
 #[must_use]
 pub fn hir_inspection_for_source(name: &str, source: &str) -> SourceInspection {
     hir_inspection_for_source_with_config(name, source, &crate::driver::Config::default())
@@ -268,6 +334,13 @@ pub fn hir_inspection_for_source(name: &str, source: &str) -> SourceInspection {
 /// [`hir_inspection_for_source`] under a caller-owned locale policy (see
 /// [`lex_inspection_for_source_with_config`]); the session the import
 /// contract walk mints carries the same root and loader.
+///
+/// The contract's inferred names are applied before collection. Imported
+/// interfaces are remapped into the fresh resolver/type arena before resolution;
+/// lowering consumes that coherent state and returns presentation with HIR.
+/// This path does not install the full driver's CLI/annotation/typecheck context:
+/// a successful summary is not an analyzed-module or backend-admission proof.
+/// Load/prerequisite failures return outer errors; lowering failures stay in JSON.
 #[must_use]
 pub fn hir_inspection_for_source_with_config(
     name: &str,
@@ -318,7 +391,17 @@ pub fn hir_inspection_for_source_with_config(
     }
 }
 
-/// Format an already-loaded HIR module as the inspect JSON payload.
+/// Format an already-loaded HIR module as an inspection summary without validating it.
+///
+/// `interner`, `hir`, and any `presentation` must belong to the same module;
+/// `source_file` must describe the body addressed by their spans. `None`
+/// presentation is rendered as JSON `null`, not reconstructed from HIR. The
+/// output includes top-level item identities/kinds/spans and a presentation
+/// subset, not function bodies, expression types, or a serializable artifact.
+///
+/// `errors` are lowering diagnostics from that run. The JSON success flag is
+/// exactly `errors.is_empty()`, not evidence of typecheck or target acceptance.
+/// An empty HIR item list is a valid summary, including for entry-only modules.
 #[must_use]
 pub fn hir_inspection_json(
     source_file: &crate::driver::SourceFile,
@@ -381,9 +464,16 @@ pub fn hir_inspection_json(
     out
 }
 
-/// Produce MIR inspection text without exiting the process.
+/// Analyze raw source, lower to validated MIR, and return its human-readable dump.
+///
+/// Uses the default driver config with the development locale root. Existing
+/// file names enable import discovery; no program is executed and no persisted
+/// artifact is loaded. Unlike HIR inspection, this runs the analyzed route.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+///
+/// Returns source-load, import-preparation, analysis, MIR-lowering, or validation
+/// failures as human-readable lines, with no partial dump.
 #[cfg(feature = "mir-core")]
 pub fn mir_output_for_source(name: &str, raw_source: &str) -> Result<String, Vec<String>> {
     mir_output_for_source_with_config(name, raw_source, crate::driver::Config::default().with_dev_locale_root())
@@ -391,9 +481,17 @@ pub fn mir_output_for_source(name: &str, raw_source: &str) -> Result<String, Vec
 
 /// [`mir_output_for_source`] under a caller-chosen driver config, so the
 /// product CLI can read the source in its default reader locale (a file's own
-/// frontmatter `locale` still wins, as in analysis).
+/// frontmatter `locale` participates in the driver's reader policy).
+///
+/// The prepared session and import contract travel together into analysis.
+/// Success returns a text dump of validated MIR under default lowering options,
+/// not FMIR bytes or executable output. Analysis warnings are not included in a
+/// successful dump. Locale/import preparation may read files.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+///
+/// Returns load/preparation/analysis failures and unsupported or invalid MIR as
+/// formatted error lines. No partial dump is returned and no program is run.
 #[cfg(feature = "mir-core")]
 pub fn mir_output_for_source_with_config(
     name: &str,
@@ -423,6 +521,7 @@ pub fn mir_output_for_source_with_config(
     }
 }
 
+/// Retain catalog lookup keys and primary locations when MIR preparation fails.
 #[cfg(feature = "mir-core")]
 fn format_mir_frontend_diagnostics(
     source_file: &crate::driver::SourceFile,
@@ -445,6 +544,7 @@ fn format_mir_frontend_diagnostics(
         .collect()
 }
 
+/// Render lowering/validation failures at their primary body-relative spans.
 #[cfg(feature = "mir-core")]
 fn format_mir_errors(source_file: &crate::driver::SourceFile, errors: Vec<crate::mir::MirError>) -> Vec<String> {
     errors
@@ -453,7 +553,12 @@ fn format_mir_errors(source_file: &crate::driver::SourceFile, errors: Vec<crate:
         .collect()
 }
 
-/// Analyze CLI annotations and return the normalized CLI IR JSON payload.
+/// Parse and analyze CLI annotations, returning normalized command-model JSON.
+///
+/// Uses the default reader policy, without typechecking or executing commands.
+/// Load/lex/parse failures return outer errors and empty text. Annotation-analysis
+/// errors stay in the JSON and make `success` false; a non-CLI source can succeed
+/// with a null program and `not-cli` mode.
 #[must_use]
 pub fn cli_ir_inspection_for_source(name: &str, source: &str) -> SourceInspection {
     cli_ir_inspection_for_source_with_config(name, source, &crate::driver::Config::default())
@@ -461,6 +566,10 @@ pub fn cli_ir_inspection_for_source(name: &str, source: &str) -> SourceInspectio
 
 /// [`cli_ir_inspection_for_source`] under a caller-owned locale policy (see
 /// [`lex_inspection_for_source_with_config`]).
+///
+/// Only reader loading is configured here; no import graph or backend is run.
+/// Failure placement and the valid non-CLI/null-program case match the
+/// default-config annotation inspection route.
 #[must_use]
 pub fn cli_ir_inspection_for_source_with_config(
     name: &str,
@@ -483,6 +592,8 @@ pub fn cli_ir_inspection_for_source_with_config(
     }
 }
 
+/// Require a clean parsed AST plus its exact interner for HIR/CLI prerequisites.
+/// Unlike parse inspection itself, consumers here must not analyze recovery ASTs.
 fn parse_inspect_program(
     source_file: &crate::driver::SourceFile,
     locale_config: &crate::driver::Config,
@@ -505,6 +616,8 @@ fn parse_inspect_program(
     Ok((program, interner))
 }
 
+/// Keep only the prefix before a tuple-style debug payload, when present.
+/// This is a debug label heuristic, not a stable representation tag extractor.
 fn debug_variant_name(debug: &str) -> &str {
     if let Some((variant, _)) = debug.split_once('(') {
         variant
@@ -513,6 +626,7 @@ fn debug_variant_name(debug: &str) -> &str {
     }
 }
 
+/// Group prerequisite lexer errors with locations outside the inspected payload.
 fn lexer_error_lines(source_file: &crate::driver::SourceFile, errors: &[crate::lexer::LexError]) -> Vec<String> {
     let mut lines = vec!["lexer errors:".to_owned()];
     for err in errors {
@@ -525,6 +639,7 @@ fn lexer_error_lines(source_file: &crate::driver::SourceFile, errors: &[crate::l
     lines
 }
 
+/// Group prerequisite parser errors without exposing a partial AST to later phases.
 fn parser_error_lines(source_file: &crate::driver::SourceFile, errors: &[crate::parser::ParseError]) -> Vec<String> {
     let mut lines = vec!["parser errors:".to_owned()];
     for err in errors {
@@ -537,6 +652,11 @@ fn parser_error_lines(source_file: &crate::driver::SourceFile, errors: &[crate::
     lines
 }
 
+/// Build the resolver/type arenas needed by raw HIR lowering, stopping on errors.
+///
+/// Builtins precede collection; imported snapshots install after local
+/// declarations and before resolution so external IDs/types are remapped into
+/// the same arenas. This is intentionally not full driver semantic analysis.
 fn prepare_hir_prerequisites(
     source_file: &crate::driver::SourceFile,
     program: &crate::syntax::Program,

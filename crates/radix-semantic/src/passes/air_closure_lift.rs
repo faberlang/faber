@@ -1,14 +1,24 @@
-//! Capture-free closure lifting for AIR higher-order combines.
+//! Capture-free callback lifting before AIR purity admission.
 //!
-//! AIR accepts named function definitions as higher-order operands.  This pass
-//! gives an equivalent identity to the one closure shape that is safe to admit:
-//! a closure with no free local/parameter references.  The closure body and
-//! parameters move into a synthetic AIR-lane item, and the call-site closure is
-//! replaced by a path to that item.  Reverse AD therefore sees the same `DefId`
-//! call edge it already handles for named functions.
+//! `lift` consumes typed HIR in place, with lane metadata keyed by the same `DefId`s and the
+//! matching interner/type table. Inside AIR items it recognizes literal closures in the first
+//! argument of selected higher-order method calls. It moves each accepted closure into a
+//! synthetic synchronous function, marks that definition AIR, and replaces the closure with a
+//! `Path` retaining the expression's ID, type, and span. Named operands and other closures stay
+//! unchanged. The intrinsic registry and `passes::air_purity` still own receiver and subset
+//! legality.
 //!
-//! Capture detection is deliberately structural.  A module item is not a
-//! capture, while a path to a local or an enclosing callable parameter is.
+//! Capture admission is structural, not an effect or escape analysis: top-level item definitions,
+//! callback parameters, visited local declarations, and nested closure parameters are exempt;
+//! other path definitions are captures. The type table is read-only. New symbols, item/statement
+//! IDs, and lane entries are allocated here; resolver entries, presentation, and other semantic
+//! side tables are not rebuilt. Callers must consume the rewritten HIR with its updated lanes.
+//!
+//! Rejected callbacks become error expressions and produce one capture diagnostic per rejected
+//! closure, allowing the following purity walk to avoid a generic closure diagnostic. Successful
+//! lifts are retained even when another callback fails; there is no rollback. No files or
+//! processes are used. The named call edge is the shape later automatic-differentiation consumers
+//! expect, but lifting alone proves neither AIR purity nor differentiability.
 
 use crate::function_facts::{CaptureFact, CaptureMode, CaptureMutations};
 use crate::{RadixLane, RadixLaneMetadata, SemanticError, SemanticErrorKind, Type, TypeTable};
@@ -23,21 +33,34 @@ use radix_syntax::CallablePosture;
 
 /// Higher-order tensor methods whose first argument is a combine/callback.
 ///
-/// The intrinsic registry owns whether a method exists on a given receiver.
-/// This pass only owns the AIR callback-lifting seam after ARC-3 has admitted
-/// these names to the AIR purity gate.
+/// The intrinsic registry owns whether a method exists on a given receiver. This predicate
+/// only recognizes canonical method names whose first argument is eligible for AIR lifting;
+/// it does not validate the receiver, argument count, or callback type.
 pub(crate) fn is_higher_order_method(name: &str) -> bool {
     matches!(name, "reducta" | "cumulata" | "mappata" | "filtrata")
 }
 
-/// Rewrite capture-free AIR higher-order closure operands into synthetic items.
+/// Rewrite eligible literal callbacks in AIR items into synthetic function items.
+///
+/// Supply HIR after typechecking, lane metadata for its definitions, and its own interner and
+/// type table. The pass walks original items before the entry block and appends generated items
+/// after traversal; nested callbacks are processed while their enclosing callback is still AIR.
+/// Parameters and body nodes move without renumbering. Generated functions have no generic
+/// parameters, are synchronous and finite, and derive return/error types from explicit closure
+/// annotations, then the closure signature (with body type as a final return fallback).
+///
+/// Only `lanes`, `interner`, and `hir` are mutated. No resolver or presentation records are
+/// created for the synthetic declarations. `Ok(())` means capture admission found no errors,
+/// not that every closure was lifted or that purity was established. ID allocation assumes the
+/// reserved definition range and the HIR ID counter are not exhausted; exhaustion is not checked.
 ///
 /// # Errors
 ///
-/// Returns one structured AIR diagnostic when a combine captures a local or
-/// enclosing parameter.  The diagnostic carries the capture name and the
-/// source span of its use; the rejected closure is replaced with an error node
-/// so the purity walker does not add a less-specific duplicate `closure` error.
+/// Returns accumulated `AirPurityViolation` diagnostics with issue `closure_capture`, one per
+/// rejected callback. The primary span covers the closure; arguments carry capture names and
+/// debug-formatted first-use spans in traversal order. Each rejected callback remains an error
+/// node with its original ID/type/span. Successful rewrites and lane/interner additions are not
+/// rolled back on error.
 pub fn lift(
     hir: &mut HirModule,
     lanes: &mut RadixLaneMetadata,
@@ -47,6 +70,8 @@ pub fn lift(
     let index = DefinitionIndex::from_hir(hir);
     let mut visitor = LiftVisitor::new(index, lanes, interner, types);
     radix_hir::visit::walk_program_mut(&mut visitor, hir);
+    // Appending after the walk prevents newly generated bodies from being visited twice;
+    // lift_callback has already visited their nested higher-order calls in AIR context.
     hir.items.extend(visitor.pending);
 
     if visitor.errors.is_empty() {
@@ -56,15 +81,21 @@ pub fn lift(
     }
 }
 
+/// Snapshot of module-level exemptions, diagnostic names, and allocation occupancy before edits.
 #[derive(Default)]
 struct DefinitionIndex {
+    /// Only top-level item identities are exempt from capture checks by this set.
     module_defs: FxHashSet<DefId>,
+    /// Names reported by the HIR definition walker; absent names use a numeric diagnostic fallback.
     names: FxHashMap<DefId, Symbol>,
+    /// Definitions encountered by the walker, used to avoid allocating over an existing binding.
     used_defs: FxHashSet<DefId>,
+    /// Largest visited item, expression, or statement ID; block spans have no separate HIR ID.
     max_hir_id: u32,
 }
 
 impl DefinitionIndex {
+    /// Gather identities before mutation so moved nodes and pending items cannot hide collisions.
     fn from_hir(hir: &HirModule) -> Self {
         let mut index = Self::default();
         for item in &hir.items {
@@ -77,6 +108,7 @@ impl DefinitionIndex {
     }
 }
 
+/// Use the shared HIR walker for both definition occupancy and the node-ID high-water mark.
 struct IndexCollector<'a> {
     index: &'a mut DefinitionIndex,
 }
@@ -103,6 +135,10 @@ impl HirVisitor for IndexCollector<'_> {
     }
 }
 
+/// Stateful rewrite with an item-scoped AIR flag and a deferred list of new module items.
+///
+/// Existing definition/name sets remain the pre-lift snapshot except that allocated definitions
+/// enter `used_defs`. Generated definitions are immediately registered in `lanes`.
 struct LiftVisitor<'a> {
     module_defs: FxHashSet<DefId>,
     names: FxHashMap<DefId, Symbol>,
@@ -118,6 +154,7 @@ struct LiftVisitor<'a> {
 }
 
 impl<'a> LiftVisitor<'a> {
+    /// Start in non-AIR context; each item selects its own lane rather than inheriting the last.
     fn new(
         index: DefinitionIndex,
         lanes: &'a mut RadixLaneMetadata,
@@ -139,6 +176,9 @@ impl<'a> LiftVisitor<'a> {
         }
     }
 
+    /// Allocate from the closure-lift range, skipping occupied, invalid, and companion IDs.
+    ///
+    /// The saturating counter has no exhaustion diagnostic; callers must stay within its range.
     fn fresh_def_id(&mut self) -> DefId {
         loop {
             let candidate = DefId(self.next_def_id);
@@ -152,12 +192,17 @@ impl<'a> LiftVisitor<'a> {
         }
     }
 
+    /// Allocate above the original node-ID maximum; saturation is not an overflow check.
     fn fresh_hir_id(&mut self) -> HirId {
         let id = HirId(self.next_hir_id);
         self.next_hir_id = self.next_hir_id.saturating_add(1);
         id
     }
 
+    /// Move one literal closure into a queued function and return its path replacement.
+    ///
+    /// `Err(())` means either the operand was not a closure, or captures were diagnosed. Capture
+    /// rejection happens before recursive lifting so a refused body does not create orphan items.
     fn lift_callback(&mut self, closure: HirExpression) -> Result<HirExpression, ()> {
         let HirExpression {
             id,
@@ -179,6 +224,8 @@ impl<'a> LiftVisitor<'a> {
         // enclosing closure still has its AIR-function context.
         self.visit_expr_mut(body.as_mut());
 
+        // Explicit annotations win; inferred function types fill omitted channels without
+        // interning a replacement type or requiring the body itself to have a signature.
         let return_ty = explicit_ret
             .or_else(|| closure_signature(closure_ty, self.types).map(|sig| sig.ret))
             .or(body.ty);
@@ -187,6 +234,7 @@ impl<'a> LiftVisitor<'a> {
         let def_id = self.fresh_def_id();
         let name = self.interner.intern(&format!("__air_closure_{}", def_id.0));
         let body_span = body.span;
+        // Keep the original body as a single return operand, preserving its evaluation once.
         let body_statement = radix_hir::HirStatement {
             id: self.fresh_hir_id(),
             kind: radix_hir::HirStatementKind::Redde(Some(*body)),
@@ -227,6 +275,7 @@ impl<'a> LiftVisitor<'a> {
         })
     }
 
+    /// Keep the closure as the primary location while carrying all distinct captures as arguments.
     fn capture_error(&self, closure_span: Span, captures: &[CaptureUse]) -> SemanticError {
         let names = captures
             .iter()
@@ -246,6 +295,7 @@ impl<'a> LiftVisitor<'a> {
             .with_arg("capture_spans", spans.join(", "))
     }
 
+    /// Missing definition names are recoverable for diagnostics; do not perform textual lookup.
     fn capture_name(&self, def_id: DefId) -> String {
         self.names.get(&def_id).map_or_else(
             || format!("DefId({})", def_id.0),
@@ -256,6 +306,7 @@ impl<'a> LiftVisitor<'a> {
 
 impl HirVisitorMut for LiftVisitor<'_> {
     fn visit_item_mut(&mut self, item: &mut HirItem) {
+        // Lane context belongs to the carrying item, not to the immediately preceding item.
         let previous = self.in_air_function;
         self.in_air_function = self.lanes.lane_for(item.def_id) == Some(RadixLane::Air);
         match &mut item.kind {
@@ -274,6 +325,8 @@ impl HirVisitorMut for LiftVisitor<'_> {
                 && let Some(combine) = args.first_mut()
                 && matches!(combine.expr.kind, HirExpressionKind::Clausura(..))
             {
+                // Leave a typed, span-preserving error in place on failure. The purity walker
+                // can then report the capture-specific error without a second closure rejection.
                 let placeholder = HirExpression {
                     id: combine.expr.id,
                     kind: HirExpressionKind::Error,
@@ -290,6 +343,11 @@ impl HirVisitorMut for LiftVisitor<'_> {
     }
 }
 
+/// Structural free-path collector with local/nested-parameter exemptions and access-mode facts.
+///
+/// `bound` is a traversal set, not a full resolver scope stack: ordinary local statements add
+/// bindings for subsequent traversal, while a nested closure saves and restores the entire set.
+/// Other binding forms are not added here merely because the walker visits their definitions.
 struct CaptureCollector<'a> {
     module_defs: &'a FxHashSet<DefId>,
     bound: FxHashSet<DefId>,
@@ -297,12 +355,17 @@ struct CaptureCollector<'a> {
     mutations: CaptureMutations,
 }
 
+/// One distinct external definition and its first observed path-use span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CaptureUse {
     fact: CaptureFact,
     span: Span,
 }
 
+/// Collect distinct nonexempt paths in first-use order, then derive their strongest access mode.
+///
+/// Nested closures are traversed because an outer lift must also account for external paths used
+/// only by a nested callback. This is not a general lexical capture or escape analysis.
 fn collect_captures(
     body: &HirExpression,
     params: &[HirParam],
@@ -351,6 +414,8 @@ impl HirVisitor for CaptureCollector<'_> {
                 walk_expr(self, expr);
             }
             HirExpressionKind::Clausura(params, _, _, body) => {
+                // Enclosing callback bindings remain visible, but a nested callback's own
+                // parameters must not escape into the following sibling expression's bound set.
                 let mut nested_bound = self.bound.clone();
                 nested_bound.extend(params.iter().map(|param| param.def_id));
                 let previous = std::mem::replace(&mut self.bound, nested_bound);
@@ -363,6 +428,8 @@ impl HirVisitor for CaptureCollector<'_> {
 
     fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
         self.mutations.note_stmt(stmt);
+        // Resolved HIR supplies unique binding identities; exemption is recorded before the
+        // initializer walk, without attempting to re-establish lexical visibility here.
         if let radix_hir::HirStatementKind::Local(local) = &stmt.kind {
             self.bound.insert(local.def_id);
         }
@@ -370,6 +437,10 @@ impl HirVisitor for CaptureCollector<'_> {
     }
 }
 
+/// Read an available function signature through aliases without changing the type arena.
+///
+/// `None` means no expression type or a non-function type, not a failed inference diagnostic.
+/// IDs must belong to `types`, and alias chains are assumed acyclic.
 fn closure_signature(
     ty: Option<radix_types::TypeId>,
     types: &TypeTable,

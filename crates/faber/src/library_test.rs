@@ -162,11 +162,23 @@ fn manifest_walk_from_a_relative_probe_reaches_the_manifest_above_cwd() {
     .expect("manifest");
     std::fs::write(package.join("src/main.fab"), "main {\n}\n").expect("source");
 
+    // The walk absolutizes the probe through `current_dir()`, and getcwd
+    // resolves a symlinked temp-root prefix (macOS `/var/folders/...` is
+    // `/private/var/folders/...`), so the expected home is spelled from the
+    // canonical temp root, not tempfile's spelling.
+    let home = std::fs::canonicalize(root.path())
+        .expect("canonical temp root")
+        .join("pkg")
+        .join("vendor/libs");
+
     let _cwd = RestoreCwd::enter(&package.join("src"));
     configure_library_home(None, Some(Path::new("main.fab")));
 
     let resolved = resolved_library_home().expect("manifest home");
-    assert_eq!(resolved.path, package.join("vendor/libs"));
+    assert_eq!(
+        resolved.path, home,
+        "file probe must reach the manifest above the working directory"
+    );
     drop(_cwd);
 
     // The directory form of the same probe (`faber format .`).
@@ -174,7 +186,10 @@ fn manifest_walk_from_a_relative_probe_reaches_the_manifest_above_cwd() {
     configure_library_home(None, Some(Path::new(".")));
 
     let resolved = resolved_library_home().expect("manifest home");
-    assert_eq!(resolved.path, package.join("vendor/libs"));
+    assert_eq!(
+        resolved.path, home,
+        "directory probe must reach the manifest above the working directory"
+    );
 }
 
 #[test]
