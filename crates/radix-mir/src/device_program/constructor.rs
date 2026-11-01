@@ -2022,8 +2022,11 @@ fn cycle_from(
     // Position in `path` of each node on the current branch, so the
     // back-edge test is constant time. Rebuilt from the caller's path so
     // the map never disagrees with it.
-    let mut on_path: BTreeMap<LaunchId, usize> =
-        path.iter().enumerate().map(|(index, &node)| (node, index)).collect();
+    let mut on_path: BTreeMap<LaunchId, usize> = path
+        .iter()
+        .enumerate()
+        .map(|(index, &node)| (node, index))
+        .collect();
     // Frame stack: the grey node and the successors not yet walked.
     let mut stack: Vec<(LaunchId, std::vec::IntoIter<LaunchId>)> = Vec::new();
     if on_path.contains_key(&launch) {
@@ -2033,20 +2036,21 @@ fn cycle_from(
     if !visited.insert(launch) {
         return None;
     }
-    let mut enter = |node: LaunchId,
-                     on_path: &mut BTreeMap<LaunchId, usize>,
-                     path: &mut Vec<LaunchId>,
-                     stack: &mut Vec<(LaunchId, std::vec::IntoIter<LaunchId>)>| {
-        on_path.insert(node, path.len());
-        path.push(node);
-        let successors = dependents
-            .get(&node)
-            .into_iter()
-            .flatten()
-            .copied()
-            .collect::<Vec<_>>();
-        stack.push((node, successors.into_iter()));
-    };
+    let mut enter =
+        |node: LaunchId,
+         on_path: &mut BTreeMap<LaunchId, usize>,
+         path: &mut Vec<LaunchId>,
+         stack: &mut Vec<(LaunchId, std::vec::IntoIter<LaunchId>)>| {
+            on_path.insert(node, path.len());
+            path.push(node);
+            let successors = dependents
+                .get(&node)
+                .into_iter()
+                .flatten()
+                .copied()
+                .collect::<Vec<_>>();
+            stack.push((node, successors.into_iter()));
+        };
     enter(launch, &mut on_path, path, &mut stack);
     while let Some(frame) = stack.last_mut() {
         let Some(next) = frame.1.next() else {

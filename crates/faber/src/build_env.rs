@@ -33,10 +33,7 @@ pub(crate) fn outer_remap_pairs(ambient: &AmbientEnv) -> Vec<(String, String)> {
             .map(str::to_string)
             .collect()
     } else if let Some(rustflags) = &ambient.rustflags {
-        rustflags
-            .split_whitespace()
-            .map(str::to_string)
-            .collect()
+        rustflags.split_whitespace().map(str::to_string).collect()
     } else {
         Vec::new()
     };
@@ -92,7 +89,11 @@ pub(crate) fn nested_runtime_env(ambient: &AmbientEnv) -> Vec<(String, String)> 
         maps.push_str(&format!("-ffile-prefix-map={old}={new}"));
     }
     let with_inherited = |inherited: Option<&String>| {
-        let mut flags = inherited.map(String::as_str).unwrap_or_default().trim().to_string();
+        let mut flags = inherited
+            .map(String::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         if !flags.is_empty() && !maps.is_empty() {
             flags.push(' ');
         }
@@ -104,7 +105,10 @@ pub(crate) fn nested_runtime_env(ambient: &AmbientEnv) -> Vec<(String, String)> 
             "CARGO_ENCODED_RUSTFLAGS".to_string(),
             encoded_flags.join("\u{1f}"),
         ),
-        ("CFLAGS".to_string(), with_inherited(ambient.cflags.as_ref())),
+        (
+            "CFLAGS".to_string(),
+            with_inherited(ambient.cflags.as_ref()),
+        ),
         (
             "TARGET_CFLAGS".to_string(),
             with_inherited(ambient.target_cflags.as_ref()),

@@ -1217,7 +1217,8 @@ fn lower_checked_package(
 ) {
     let mut diagnostics = Vec::new();
     for unit in lowering_units(config, input_path) {
-        if let Err(errors) = super::mir::with_check_lowered_package_mir(config, &unit.path, |_| ()) {
+        if let Err(errors) = super::mir::with_check_lowered_package_mir(config, &unit.path, |_| ())
+        {
             diagnostics.extend(errors);
         }
     }
