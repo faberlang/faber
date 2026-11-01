@@ -1,76 +1,69 @@
-//! Target-neutral structurizer: a reducible MIR CFG becomes a region tree.
+//! Target-neutral conversion of a MIR control-flow graph into an owned `Region` tree.
 //!
-//! Faber has no `goto`, so every lowered CFG is reducible. Emitters that need
-//! structured control flow (Metal, WGSL) consume the [`Region`] tree instead of
-//! pattern-matching block shapes.
+//! Device admission uses these entry points to decide whether control flow has a structured
+//! form. The tree keeps block IDs and cloned condition/return operands, not statements or
+//! type metadata: consumers still need the original function and its validation context.
+//! This is structural analysis, not MIR type validation or target capability selection.
 //!
-//! # Algorithm
+//! The first block is the entry. Block IDs must be unique but need not equal vector positions.
+//! Only reachable blocks are inspected; unreachable blocks are omitted. Reachable `Goto`,
+//! `Branch`, `Return`, and `ReturnError` terminators are supported. Other terminators, missing
+//! edge targets, irreducible loops, and jumps that require labelled outer-loop exits return
+//! `StructurizeError`. Neither the input function nor shared state is mutated; no diagnostics,
+//! files, or processes are produced.
 //!
-//! Blocks reachable from the entry (`blocks[0]`) are collected by a depth-first
-//! walk that records back edges and rejects unsupported terminators. With the
-//! back edges removed the graph is a DAG: the walk yields a reverse topological
-//! order, and the set of blocks reachable from each block is computed along it.
+//! A depth-first traversal separates back edges from a forward DAG. Reverse-topological
+//! reachability selects branch joins and loop continuations. Natural loops are built by
+//! walking predecessors from back-edge sources, then checked for a single entry. In a loop,
+//! an edge to its header becomes `Continue` and an edge to its chosen continuation becomes
+//! `Break`. Multiple exits use a common reachable continuation when available, otherwise a
+//! longest-continuation heuristic; the walker still refuses unplaceable/shared paths.
 //!
-//! # Loops
+//! The default mode selects the earliest common reachable branch join; this is not a general
+//! post-dominator computation. The tail-duplicating mode additionally computes must-pass
+//! sets on the forward DAG, preferring joins every arm must pass and allowing shared tails
+//! in exclusive arms under a bounded emission budget. Neither mode accepts every possible CFG.
 //!
-//! A back-edge target is a loop header. Its natural loop (the header plus every
-//! block that reaches a back-edge source without passing the header) must be
-//! single-entry, else [`StructurizeError::IrreducibleLoop`]. The loop becomes
-//! [`Region::Loop`]; inside it an edge to the header is [`Region::Continue`] and
-//! an edge to the loop's exit block (the earliest block every exit edge reaches)
-//! is [`Region::Break`]. An edge that would leave or restart an OUTER loop from
-//! an inner one needs a labelled jump, which the targets lack, and fails closed
-//! as [`StructurizeError::MultiLevelExit`]. A `Branch` becomes an
-//! [`Region::If`] whose join is its immediate post-dominator modulo returns: the
-//! earliest block (topologically) reachable from both arms. Both arms are
-//! emitted up to the join and the walk continues there. With no join (the arms
-//! never meet: each ends in a `Return`, or reaches the enclosing region's join)
-//! each arm is emitted to its own end and the `If` closes the region. A path
-//! that returns early inside an arm therefore needs no special case.
-//!
-//! # Canonical form
-//!
-//! * `Goto` chains and straight-line code become consecutive [`Region::Block`]
-//!   entries of the enclosing [`Region::Seq`]; one `Block` per MIR block.
-//! * `Block(b)` stands for the statements of `b`; the terminator is expressed by
-//!   the following region (`If`, `Return`, or the next `Block`).
-//! * Both arms of an `If` are always a `Seq` (possibly empty when an arm goes
-//!   straight to the join).
-//! * An early-return guard (`branch c bb1 bb2`, `bb1: return`) is the no-join
-//!   case: `If { then: Seq[Block(bb1), Return], else: Seq[Block(bb2), ..] }`.
-//! * Every reachable block appears exactly once. A block that two arms would
-//!   both have to emit (a shared tail with no common join) cannot be placed
-//!   without duplication and fails closed as [`StructurizeError::SharedTail`].
-//!
-//! A `ReturnError` terminator is a dead end like `Return`: it becomes
-//! [`Region::Fault`] carrying its THROW ORDINAL (its index among the
-//! function's `ReturnError` blocks in block order, the numbering of
-//! [`crate::throw_sites`]). `Switch`, `TryCall` and `Unreachable` terminators
-//! fail closed as [`StructurizeError::UnsupportedTerminator`].
+//! Successful trees have a top-level `Seq`; each `If` arm and loop body is also a `Seq`.
+//! `Block` means statements only: its terminator is represented by subsequent tree nodes.
+//! Empty sequences are legitimate, for example for an arm going directly to a join. Default
+//! mode emits each reachable block once; duplication mode may repeat it on exclusive paths.
+//! `ReturnError` becomes a `Fault` ordinal in function block order, including unreachable
+//! error blocks in the numbering. Constant-text eligibility is checked separately by
+//! `crate::throw_sites`; the ABI adds index-fault counts to form the final fault slot.
 
 use crate::{MirBlockId, MirFunction, MirOperand, MirTerminatorKind};
 
-/// One node of the structured control-flow tree.
+/// Structured control flow referring back to blocks and operands of one MIR function.
+///
+/// Only trees returned by the structurizer carry its shape guarantees. A consumer executes
+/// the referenced block's statements once per visit, not its original terminator as well.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Region {
     /// Ordered regions executed one after another.
     Seq(Vec<Region>),
     /// The straight-line statements of one MIR block (not its terminator).
     Block(MirBlockId),
-    /// Two-way conditional; control rejoins after it unless both arms return.
+    /// Two-way conditional; only the selected arm executes. Following regions are reached
+    /// only if that arm completes without a return, fault, break, or continue.
     If {
+        /// Original branch condition, interpreted in the function's operand namespace.
         cond: MirOperand,
+        /// Taken arm when `cond` is true; a possibly empty `Seq` in generated trees.
         then_region: Box<Region>,
+        /// Taken arm when `cond` is false; a possibly empty `Seq` in generated trees.
         else_region: Box<Region>,
     },
-    /// Function return.
+    /// Normal function exit; `None` is a return without a result operand.
     Return(Option<MirOperand>),
-    /// A constant throw (`ReturnError`): a dead end like `Return`. The payload
-    /// is the throw ordinal among the function's `ReturnError` blocks in
-    /// block order; the ABI adds the index-site count to get the fault slot.
+    /// Alternate function exit (`ReturnError`), without retaining its operand.
+    /// The payload is the zero-based ordinal among all `ReturnError` blocks in vector order,
+    /// saturated to `u32::MAX` on conversion overflow. This does not prove a constant-text
+    /// throw; device admission must establish that separately before using the ABI slot.
     Fault(u32),
-    /// A natural loop: the body repeats until it executes a `Break` or `Return`.
-    /// The body starts at the loop header block.
+    /// A natural loop, exited by `Break`, a return, or a fault.
+    /// The `body` field is a boxed `Seq` starting with the loop header in generated trees;
+    /// `Continue` restarts it. Break and continue always refer to the innermost loop.
     Loop { body: Box<Region> },
     /// Leave the innermost enclosing `Loop`; control resumes after it.
     Break,
@@ -85,53 +78,69 @@ pub enum StructurizeError {
     EmptyFunction,
     /// A terminator names a block the function does not contain.
     UnknownBlock {
+        /// Reachable block whose terminator contains the missing edge.
         from: MirBlockId,
+        /// Referenced block ID absent from the function.
         target: MirBlockId,
     },
     /// A loop with more than one entry: `block` inside the natural loop of
     /// `header` is reachable without passing `header`.
     IrreducibleLoop {
+        /// DFS back-edge target whose natural loop failed the single-entry check.
         header: MirBlockId,
+        /// Non-header member reachable from outside that natural loop.
         block: MirBlockId,
     },
     /// An edge to the header or exit of an outer loop from inside an inner
     /// loop; structured `break` / `continue` reach only the innermost loop.
+    /// The `target` field identifies the outer header or exit that would need a label.
     MultiLevelExit { target: MirBlockId },
     /// A terminator with no structured form here.
     UnsupportedTerminator {
+        /// Reachable block containing the unsupported terminator.
         block: MirBlockId,
+        /// Fixed lowercase terminator name, not localized diagnostic text.
         kind: &'static str,
     },
-    /// A block reachable from both arms of a branch that has no common join.
+    /// Emission would reuse a block on an already-emitted path, or exceed the duplication
+    /// budget. The `block` field names the block at which the refusal was detected.
     SharedTail { block: MirBlockId },
 }
 
+// Internal missing-position sentinel; checked before using an edge target as a vector index.
 const NOT_FOUND: usize = usize::MAX;
 
-/// Build the region tree for a reducible function CFG.
+/// Build a structured tree without duplicating any reachable MIR block.
+///
+/// `function.blocks[0]` is the entry and block IDs must be unique. Unreachable blocks are
+/// ignored. Success returns an owned `Seq` tree referring to this function's IDs and cloned
+/// operands; it does not validate statement types or prove device execution support.
 ///
 /// # Errors
-///
-/// See [`StructurizeError`].
+/// Returns [`StructurizeError`] for an empty function, a missing reachable edge target,
+/// unsupported reachable terminators, irreducible loops, labelled-loop jumps, or a shared
+/// tail that cannot be placed once. Reducibility alone is not sufficient for acceptance.
 pub fn structurize(function: &MirFunction) -> Result<Region, StructurizeError> {
     structurize_with(function, false)
 }
 
-/// [`structurize`] that places a shared tail by duplicating it into every arm
-/// that reaches it (tail duplication), for emitters whose targets have no
-/// `goto`. A branch never uses one of its own arm starts as the join (an arm
-/// that merely falls into the other arm's start emits that start itself), and a
-/// block may be emitted once per exclusive path. Emitting a block twice on ONE
-/// path, or growing the tree past a fixed multiple of the block count, still
-/// fails closed as [`StructurizeError::SharedTail`].
+/// Build a structured tree allowing shared tails to be duplicated in exclusive arms.
+///
+/// Entry, identity, and validation requirements are the same as [`structurize`]. Joins prefer
+/// forward-DAG must-pass blocks. An arm start is a fallback join only if the other arm must
+/// pass through it; conditional entry into another arm can instead duplicate its tail.
+/// Emission restores path marks before the second arm, then merges both arms' marks so a
+/// following region cannot emit those blocks again on the same path.
 ///
 /// # Errors
-///
-/// See [`StructurizeError`].
+/// Returns the structural errors of [`structurize`], except that exclusive shared tails may
+/// be accepted. Same-path reuse or more than `24 * block_count + 64` block emissions still
+/// returns [`StructurizeError::SharedTail`], even for an otherwise representable graph.
 pub fn structurize_duplicating_tails(function: &MirFunction) -> Result<Region, StructurizeError> {
     structurize_with(function, true)
 }
 
+/// Share graph analysis between modes; must-pass sets are needed only for tail duplication.
 fn structurize_with(
     function: &MirFunction,
     duplicate_tails: bool,
@@ -172,15 +181,18 @@ struct Graph {
     back_edges: Vec<(usize, usize)>,
     /// Reachable positions, successors before predecessors.
     postorder: Vec<usize>,
+    /// Position-to-ID map; all other graph tables use vector positions.
     ids: Vec<MirBlockId>,
 }
 
 /// A natural loop: its header and member blocks.
 struct NaturalLoop {
+    /// Membership by block position, including the header.
     body: Vec<bool>,
 }
 
 impl Graph {
+    /// Translate sparse IDs; `NOT_FOUND` is never a usable position.
     fn position(&self, id: MirBlockId) -> usize {
         self.ids
             .iter()
@@ -188,6 +200,7 @@ impl Graph {
             .unwrap_or(NOT_FOUND)
     }
 
+    /// Visit only the entry-reachable subgraph, leaving unreachable table rows empty.
     fn build(function: &MirFunction, entry: MirBlockId) -> Result<Self, StructurizeError> {
         let count = function.blocks.len();
         let mut graph = Self {
@@ -203,6 +216,8 @@ impl Graph {
         Ok(graph)
     }
 
+    /// Detect back edges using the active DFS stack, retaining them in `targets` for emission
+    /// while excluding them from the DAG used for join and continuation analysis.
     fn visit(
         &mut self,
         function: &MirFunction,
@@ -293,8 +308,9 @@ impl Graph {
         Ok(loops)
     }
 
-    /// `must[b][x]`: every path from `b` to a function exit (forward edges
-    /// only) passes through `x`, `b` and `x == b` included.
+    /// `must[b][x]`: every forward-DAG path from `b` to a DAG sink passes through `x`,
+    /// including `b` itself. Removing back edges can create sinks other than function exits;
+    /// these sets are not full cyclic-CFG post-dominators.
     fn must_pass(&self) -> Vec<Vec<bool>> {
         let count = self.ids.len();
         let mut must = vec![vec![false; count]; count];
@@ -313,7 +329,7 @@ impl Graph {
         must
     }
 
-    /// `reach[b][x]`: `x` is reachable from `b` (including `b` itself).
+    /// `reach[b][x]`: `x` is reachable from `b` using forward edges, including `b` itself.
     fn reachability(&self) -> Vec<Vec<bool>> {
         let count = self.ids.len();
         let mut reach = vec![vec![false; count]; count];
@@ -330,6 +346,7 @@ impl Graph {
     }
 }
 
+/// Diagnostic vocabulary is kept independent of Rust debug formatting.
 fn terminator_name(kind: &MirTerminatorKind) -> &'static str {
     match kind {
         MirTerminatorKind::Return(_) => "return",
@@ -349,6 +366,8 @@ struct ActiveLoop {
     exit: Option<usize>,
 }
 
+/// Stateful emission over graph positions. `emitted` prevents same-path duplication and
+/// `active` interprets edges relative to nested loops; neither table changes the input CFG.
 struct Walker<'a> {
     function: &'a MirFunction,
     graph: &'a Graph,
@@ -441,8 +460,9 @@ impl Walker<'_> {
         Ok(None)
     }
 
-    /// The block control resumes at after the loop headed by `header`: the
-    /// single exit target, else the earliest block every exit target reaches.
+    /// Choose a continuation outside the loop: its sole exit target, the earliest common
+    /// reachable block of all exit targets, or a longest-continuation fallback. No exits
+    /// yields `None`, leaving the loop as the final region of this sequence.
     fn loop_exit(&self, header: usize) -> Option<usize> {
         let body = &self.loops[header].as_ref()?.body;
         let mut exits: Vec<usize> = Vec::new();
@@ -483,7 +503,8 @@ impl Walker<'_> {
             .or_else(|| ties.first().copied())
     }
 
-    /// Emit the loop headed by `header` into `out`; the block control resumes at.
+    /// Emit a boxed sequence for the natural loop and return its optional continuation.
+    /// `entering` lets the first header visit emit statements instead of another nested loop.
     fn emit_loop(
         &mut self,
         header: usize,
@@ -500,7 +521,9 @@ impl Walker<'_> {
         Ok(exit)
     }
 
-    /// Emit from `start` up to (not including) `stop`, or to a `Return`.
+    /// Emit from `start` up to, but excluding, `stop`, or until a terminating region.
+    /// `None` means no join boundary. Loop jumps are recognized before block reuse checks so
+    /// a back edge restarts a loop rather than being mistaken for duplicated statements.
     fn emit(&mut self, start: usize, stop: Option<usize>) -> Result<Vec<Region>, StructurizeError> {
         let mut out = Vec::new();
         let mut at = start;
