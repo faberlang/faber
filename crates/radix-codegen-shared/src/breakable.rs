@@ -1,23 +1,21 @@
-//! Breakable-block brace emission for C-family backends.
+//! Breakable-block text frames and pass-through continue routing.
 //!
-//! Faber `rumpe` lowers to `break` in Rust, Go, TypeScript, and Swift. Only
-//! loop bodies accept `break` today, so breakable `fac` bodies wrap in a
-//! one-shot loop per target: `loop { … break; }` (Rust), `for { … break; }`
-//! (Go), `while (true) { … break; }` (TypeScript), `repeat { … break } while
-//! true` (Swift). Failable closures must emit their success value **after**
-//! the loop, not inside it before the `break`.
+//! Source emitters supply HIR blocks, a `CodeWriter`, and a body callback. This
+//! module chooses braces or a one-shot loop for the selected syntax style and
+//! returns whether the block is a breakable scope. It does not emit body semantics,
+//! validate control flow, or typecheck the resulting target text. Failable callers
+//! must place success/result glue after the wrapper, not before its exit.
 //!
-//! PERGE THROUGH A FAC (ruling R3)
-//! ===============================
-//! `perge` targets the nearest loop; a plain `fac` block is not a loop, so
-//! `perge` inside a `fac` body continues the enclosing loop. The one-shot
-//! wrapper loop (and, on Go/TypeScript, the handled-body closure) would
-//! capture a bare `continue`, so such a `fac` statement is emitted as:
-//! declare a flag, label the wrapper, and lower each pass-through `perge` to
-//! "set flag; break wrapper". After the statement, `if flag { perge }`
-//! re-issues the `perge` in the enclosing context (which may itself be an
-//! outer `fac` wrapper). [`PergeRoutes`] carries that bookkeeping for one
-//! backend; only `fac` bodies with a pass-through `perge` change shape.
+//! A `perge` in a plain `fac` targets the enclosing real loop. A synthetic wrapper
+//! would capture a bare `continue`, so `PergeRoutes` assigns a flag/label index to
+//! sites that must leave the wrapper and reissue the continue afterward. HIR IDs
+//! must be unique within the emission session and blocks must not move while a
+//! route is open: wrapper lookup uses their addresses, without dereferencing them.
+//!
+//! Effects are limited to caller-owned output, route bookkeeping through interior
+//! mutability, and callback effects. Routes require explicit close; there is no
+//! RAII cleanup or diagnostic channel. `hygiene::perge_route` provides spellings;
+//! the emitter remains responsible for labels, flag declarations, and reissue code.
 
 use crate::CodeWriter;
 use handroll::{FxHashMap, FxHashSet};
@@ -30,9 +28,13 @@ use std::cell::{Cell, RefCell};
 /// Breakable-scope loop shape for each C-family backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BreakableLoopStyle {
+    /// `loop` wrapper and lifetime-style labels; retain even an exit-free shell.
     Rust,
+    /// `for` wrapper; use a bare block when no wrapper exit is detected.
     Go,
+    /// `while (true)` wrapper; use a bare block when no wrapper exit is detected.
     TypeScript,
+    /// `repeat`/`while true` wrapper, no semicolon on break, and inline plain blocks.
     Swift,
 }
 
@@ -45,6 +47,7 @@ impl BreakableLoopStyle {
         }
     }
 
+    /// Opening text only; a routed label is composed separately.
     fn header(self) -> &'static str {
         match self {
             Self::Rust => "loop {",
@@ -54,6 +57,7 @@ impl BreakableLoopStyle {
         }
     }
 
+    /// Closing text, including the condition required by Swift's repeat form.
     fn footer(self) -> &'static str {
         match self {
             Self::Swift => "} while true",
@@ -86,7 +90,10 @@ impl BreakableLoopStyle {
     }
 }
 
-/// Whether [`HirBlock::breakable`] is set.
+/// Whether the block carries a breakable *scope* marker.
+///
+/// A present non-scope marker, such as a lowered post-test loop, returns false;
+/// mere presence of `HirBlock::breakable` is not sufficient.
 #[must_use]
 pub fn is_breakable(block: &HirBlock) -> bool {
     block
@@ -102,7 +109,10 @@ pub fn block_is_immediate_rumpe(block: &HirBlock) -> bool {
         && block.expr.is_none()
 }
 
-/// Whether `rumpe` may appear anywhere inside `block` (including nested `si` arms).
+/// Whether the HIR visitor encounters any `rumpe` in the block subtree.
+///
+/// This is conservative: it also descends into nested loops and closures, and
+/// does not prove that a found break targets this block or is reachable.
 #[must_use]
 pub fn block_contains_rumpe(block: &HirBlock) -> bool {
     struct RumpeFinder {
@@ -127,9 +137,11 @@ pub fn block_contains_rumpe(block: &HirBlock) -> bool {
     finder.found
 }
 
-/// Whether control may leave `block`'s wrapper loop early: a `rumpe`, or a
-/// `perge` that passes through this `fac` body (ruling R3). Either path
-/// resumes after the wrapper, so post-wrapper glue must stay reachable.
+/// Whether a possible break or routed continue requires a wrapper exit path.
+///
+/// Combines the conservative [`block_contains_rumpe`] search with pass-through
+/// sites. This is a syntax-based emission heuristic, not general control-flow
+/// reachability; post-wrapper glue must remain available when it returns true.
 #[must_use]
 pub fn block_may_exit_early(block: &HirBlock) -> bool {
     block_contains_rumpe(block) || !passthrough_perge_sites(block).is_empty()
@@ -137,6 +149,10 @@ pub fn block_may_exit_early(block: &HirBlock) -> bool {
 
 /// Body of a plain `fac` expression (with or without `cape`): a breakable
 /// block, possibly wrapped as the effective body of a handled expression.
+///
+/// Recognizes a direct scope, a handled scope body, or a handled body with no
+/// statements and one scope-block tail. Returns `None` for other shapes without
+/// looking through arbitrary expression wrappers.
 #[must_use]
 pub fn fac_expr_body(expr: &HirExpression) -> Option<&HirBlock> {
     match &expr.kind {
@@ -158,7 +174,9 @@ pub fn fac_expr_body(expr: &HirExpression) -> Option<&HirBlock> {
     }
 }
 
-/// [`fac_expr_body`] for an expression statement.
+/// Apply [`fac_expr_body`] to an expression statement, otherwise return `None`.
+///
+/// The returned body is borrowed from the original statement, not a clone.
 #[must_use]
 pub fn fac_statement_body(stmt: &HirStatement) -> Option<&HirBlock> {
     match &stmt.kind {
@@ -167,12 +185,13 @@ pub fn fac_statement_body(stmt: &HirStatement) -> Option<&HirBlock> {
     }
 }
 
-/// Statements inside a `fac` body whose `perge` passes through that body to
-/// an enclosing loop (ruling R3).
+/// Statements whose `perge` passes through this `fac` body to an enclosing loop.
 ///
 /// Returns the ids of `perge` statements, plus nested `fac` statements that
 /// re-issue a pass-through `perge` after their own wrapper. The search stops
 /// at loops (they own their `perge`) and closures (`perge` never crosses one).
+/// IDs are from the input HIR, in visitor order; an empty vector means no sites
+/// were found. This assumes control-flow legality was established upstream.
 #[must_use]
 pub fn passthrough_perge_sites(body: &HirBlock) -> Vec<HirId> {
     perge_sites(&body.statements, body.expr.as_deref())
@@ -180,7 +199,7 @@ pub fn passthrough_perge_sites(body: &HirBlock) -> Vec<HirId> {
 
 /// Whether a `fac … dum` body (the statements before its synthesized test,
 /// see [`HirBlock::fac_dum_parts`]) has a `perge` that continues this loop,
-/// directly or through nested `fac` blocks (ruling R3).
+/// directly or through nested `fac` blocks.
 ///
 /// Such a body needs a loop shape whose `continue` evaluates the condition;
 /// the C-family `loop { body; if !c { break } }` form would restart the body.
@@ -189,6 +208,11 @@ pub fn fac_dum_body_has_perge(body: &[HirStatement]) -> bool {
     !perge_sites(body, None).is_empty()
 }
 
+/// Find routing sites without crossing a construct that owns its own continue.
+///
+/// Nested scope statements become reissue sites rather than exposing their
+/// internal sites to the outer wrapper; their catch bodies still run outside
+/// the nested wrapper and must remain in the outer search.
 fn perge_sites(statements: &[HirStatement], tail: Option<&HirExpression>) -> Vec<HirId> {
     struct PergeSites {
         sites: Vec<HirId>,
@@ -245,13 +269,19 @@ fn perge_sites(statements: &[HirStatement], tail: Option<&HirExpression>) -> Vec
     finder.sites
 }
 
-/// Per-backend routing state for `perge` through `fac` bodies (ruling R3).
+/// Per-emission routing state for `perge` through `fac` bodies.
 ///
 /// [`PergeRoutes::open`] claims a `fac` statement with a pass-through
 /// `perge` and returns its route index; the backend then emits the flag
 /// declaration, the statement (its wrapper labeled via
 /// [`PergeRoutes::wrapper`], each routed `perge` lowered as "set flag; break
-/// wrapper"), and the re-issue, and finally calls [`PergeRoutes::close`].
+/// wrapper"). It closes the route even if body emission returned an error,
+/// then emits the reissue in the enclosing context. Closing before the reissue
+/// ensures subsequent lookup observes the enclosing route, not this wrapper.
+///
+/// Default construction starts the shared route/condition-flag counter at zero.
+/// Close nested routes before their parents. Keep HIR storage stable and use
+/// IDs from only one coherent HIR namespace while routes are live.
 #[derive(Debug, Default)]
 pub struct PergeRoutes {
     next: Cell<u32>,
@@ -274,6 +304,12 @@ impl PergeRoutes {
     /// Claim `stmt` when it is a `fac` statement whose body a `perge`
     /// passes through. Returns `None` for every other statement, and for a
     /// statement already open (the backend's re-entrant emission call).
+    /// Successful calls register statement IDs and the body's address until
+    /// [`Self::close`]; the numeric index is local to this routing instance.
+    ///
+    /// # Panics
+    ///
+    /// With overflow checks enabled, panics if the shared `u32` index is exhausted.
     pub fn open(&self, stmt: &HirStatement) -> Option<u32> {
         if self.opened.borrow().contains(&stmt.id) {
             return None;
@@ -307,14 +343,22 @@ impl PergeRoutes {
 
     /// Claim a fresh hygiene index for a `fac … dum` condition flag. It
     /// shares the route counter, so the flag name never collides with a
-    /// route flag or label ([`crate::hygiene::perge_route`]).
+    /// route flag or label ([`crate::hygiene::perge_route`]). This only allocates
+    /// an index; it does not register an open wrapper or emit a declaration.
+    ///
+    /// # Panics
+    ///
+    /// With overflow checks enabled, panics if the shared `u32` index is exhausted.
     pub fn fac_dum_flag(&self) -> u32 {
         let index = self.next.get();
         self.next.set(index + 1);
         index
     }
 
-    /// Release a route opened by [`PergeRoutes::open`].
+    /// Release a route opened by [`PergeRoutes::open`], without reusing its index.
+    ///
+    /// Unknown or already-closed indices are ignored. Site entries are removed
+    /// only if still owned by this route, so another route's mapping is not erased.
     pub fn close(&self, route: u32) {
         let Some(OpenRoute {
             stmt_id,
@@ -341,7 +385,11 @@ impl PergeRoutes {
         self.sites.borrow().get(&stmt_id).copied()
     }
 
-    /// Route whose wrapper loop is `block`, when that wrapper needs a label.
+    /// Look up the open wrapper route by the original block's address.
+    ///
+    /// Returns `None` when that address is not registered. A moved or cloned
+    /// block is not the registered wrapper even if its contents match. Keep
+    /// the original block at a stable address from `open` through `close`.
     #[must_use]
     pub fn wrapper(&self, block: &HirBlock) -> Option<u32> {
         self.wrappers
@@ -351,11 +399,12 @@ impl PergeRoutes {
     }
 }
 
-/// Whether a breakable loop needs a fallthrough `break` after the inner body.
+/// Whether the wrapper needs a synthetic fallthrough `break` after its body.
 ///
-/// `redde` lowers to a return inside the handled closure, so a trailing
-/// `break` there is dead code (and in Rust it breaks the typecheck when the
-/// loop is the closure tail).
+/// A sole top-level `rumpe` needs none. A possible early wrapper exit keeps the
+/// fallthrough break; otherwise a top-level `redde` with a value suppresses it
+/// so a handled closure does not gain dead return glue. Valueless returns and
+/// nested returns are not recognized here. This is not a termination analysis.
 #[must_use]
 pub fn block_needs_fallthrough_break(block: &HirBlock) -> bool {
     if block_is_immediate_rumpe(block) {
@@ -380,6 +429,11 @@ pub fn block_needs_fallthrough_break(block: &HirBlock) -> bool {
 /// that drops the dead shell, the bare block standing in for it) so callers
 /// can append success/return glue after it. Swift has no bare block expression, so
 /// its plain blocks emit inline instead of becoming unused closures.
+///
+/// Calls `emit_inner` exactly once. Framed bodies get one extra indentation
+/// level; inline Swift bodies do not. The callback should finish its statement
+/// lines before the generated footer. This mutates only `writer` plus callback
+/// effects and does not catch callback panics.
 pub fn write_breakable_scope<F>(
     block: &HirBlock,
     writer: &mut CodeWriter,
@@ -394,8 +448,11 @@ where
 
 /// [`write_breakable_scope`] with an optional wrapper-loop label.
 ///
-/// The label is set only for a `fac` body with a pass-through `perge` (see
-/// [`PergeRoutes::wrapper`]); every other body keeps the unlabeled shape.
+/// Callers normally supply a label only for a routed `fac` body (see
+/// [`PergeRoutes::wrapper`]). `None` leaves the wrapper unlabeled; provided
+/// labels must already be valid for the selected syntax. Labels are ignored
+/// for plain blocks and dropped shells. Return and callback contracts match
+/// [`write_breakable_scope`]; routing flags and reissue text are not emitted here.
 pub fn write_labeled_breakable_scope<F>(
     block: &HirBlock,
     writer: &mut CodeWriter,

@@ -489,6 +489,17 @@ impl Emitter<'_> {
         if hir.entry_is_async || !hir.entry_annotations.is_empty() {
             return Err(unsupported("async entry or entry annotations"));
         }
+        // Every imported function's C symbol is a file-scope name of this
+        // unit: the `extern` prototype declares it. A local private function
+        // that sanitizes to the same spelling must take a suffixed C name, or
+        // its `static` definition would own the identifier and every call —
+        // the import's included — would reach the local body (C11 6.2.2p7:
+        // one identifier, two linkages, undefined which wins). An exported
+        // function still refuses on the collision (`signature`): its symbol
+        // is the spelling both units agreed on and cannot move.
+        for import in self.imported_functions.values() {
+            self.items_scope.reserve(&import.c_name);
+        }
         self.entry_args = hir.entry_args_name;
         let mut items = self.items(hir)?;
         self.scope = Namer::program_scope();
@@ -544,7 +555,7 @@ impl Emitter<'_> {
         if hir.entry.is_none() && !self.module_only {
             self.support.need(crate::helpers::Helper::Trap);
         }
-        let mut out = self.support.text();
+        let mut out = self.support.text(self.arena);
         // Text literals are interned while the bodies were written; their
         // statics carry the text header, so a literal's value is the `.s`
         // reference with its counts already in place.

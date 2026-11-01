@@ -1,11 +1,23 @@
-//! Placement execution contract trait for multi-host placements.
+//! Placement execution contract for multi-host device placements.
 //!
 //! The [`PlacementHost`] trait is the canonical Rust definition of the
-//! placement execution contract. Every host runtime must implement these four
-//! operations with identical ordering guarantees and error semantics.
+//! placement execution contract. Every host runtime must implement these
+//! four operations — `copy_in`, `dispatch`, `sync`, `readback` — with
+//! identical ordering guarantees and error semantics, so a placement
+//! consumer can drive any host through the same calls. The per-method docs
+//! state the ordering constraints; `sync` is an optional device-side barrier,
+//! not a mandatory step between dispatch and readback.
 //!
 //! The trait is host-agnostic: it names the operations every host provides
 //! without referencing any specific backend, runtime, or hardware target.
+//! The in-tree LLVM host runtime implements it, and its compliance test pins
+//! that implementation against this definition.
+//!
+//! Boundary and failure policy: the trait moves data only between its
+//! associated buffer, kernel, and binding types and performs no I/O of its
+//! own — an implementation owns the device queues behind them. Every
+//! operation is fallible ([`PlacementError`]); placement is failable, not
+//! fatal, and the caller decides whether an error is recoverable.
 
 /// Placement execution contract: every host must implement these four
 /// operations with identical ordering guarantees and error semantics.

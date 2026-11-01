@@ -113,15 +113,20 @@ mod constructor;
 mod error;
 mod helpers;
 mod host_wiring;
+/// Runtime-shape geometry and companion entry naming for supported kernel plans.
 pub mod launch_geometry;
 mod loop_carry;
 mod program;
 mod registry;
 mod types;
 
+/// Typed MIR materialization and the metadata supplied to its construction boundary.
 pub use constructor::*;
+/// Structured failures from schema and semantic consistency checks.
 pub use error::*;
+/// Derived buffer/version access records and candidate producer-consumer pairs.
 pub use registry::*;
+/// Shared device-program records, identity types, and ABI-to-schema adapters.
 pub use types::*;
 
 #[cfg(test)]

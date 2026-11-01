@@ -1,8 +1,9 @@
-//! Host/device partition and partition-record surfaces.
+//! Host/device membership and serializable prepared-region records for validated MIR.
 //!
-//! The base partition is the NGAB1-U1 vertical slice. The serializable
-//! partition record extends it with membership, region/callsite, and legality
-//! facts for DDCP3-U3.
+//! This module projects the shared `device_program` constructor's output into host function IDs,
+//! device kernel IDs, and boundary calls. The constructor owns launch admission, shape folding,
+//! ABI synthesis, decomposition, resource wiring, and device-program validation; `boundary_abi`
+//! owns cross-boundary value checks. Neither emitted text nor source naming decides membership.
 //!
 //! Given one analyzed and validated MIR program, this surface partitions the
 //! package into the **host side** (ordinary functions that become the native
@@ -84,9 +85,11 @@ use radix_lexer::Interner;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Fail-closed error for host-partition derivation.
+/// Failure to construct a device program or its host-side partition view.
 ///
-/// Every variant names the typed fact that failed; nothing is text-parsed.
+/// ABI, plan, role, and schema errors retain their specific variants when converted from
+/// `DeviceProgramBuildError`; other constructor failures remain in `Constructor`. These are
+/// returned errors, not diagnostics emitted by this module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostPartitionError {
     /// A device kernel's storage-buffer ABI signature could not be synthesized.
@@ -116,13 +119,10 @@ pub enum HostPartitionError {
     },
     /// The derived device program violates the shared schema rules.
     Program(DeviceProgramError),
-    /// The shared constructor rejected a selected shape fold or companion
-    /// relation before a host view could be formed.
+    /// A constructor failure without a dedicated partition-error variant, such as shape folding,
+    /// decomposition, missing companion facts, or resource/launch reconciliation.
     Constructor(DeviceProgramBuildError),
-    /// The cross-boundary call surface violates the versioned call ABI
-    /// (NGAB1-U2): an invalid cross-boundary value — wrong type, shape,
-    /// lifetime, mutation of a read-only resource, or observation of
-    /// unlaunched work — fails at compile time with a typed diagnostic.
+    /// Boundary call validation rejected a value or an unsupported callee shape.
     Boundary(BoundaryAbiError),
 }
 
@@ -180,30 +180,29 @@ impl From<DeviceProgramBuildError> for HostPartitionError {
     }
 }
 
-/// The host/device partition of one analyzed program (NGAB0 §Partition).
+/// Owned host/device view derived from one validated program and its launch metadata.
 ///
-/// `device_program` is the typed, target-neutral device side; `host_functions`
-/// and `device_kernels` are the partition's two sides (MIR function ids — the
-/// static split that survives lowering); `boundary_calls` is the declared
-/// cross-boundary call surface (one host call → one prepared region, NGAB0-R1);
-/// `call_abi_version` is the versioned typed boundary every call rides
-/// ([`HOST_CALL_ABI_VERSION`](crate::boundary_abi::HOST_CALL_ABI_VERSION)).
+/// Device IDs follow constructor kernel order and can repeat when one source function decomposes
+/// into several kernels. Host IDs are the input functions absent from that list, in program
+/// order. Boundary calls group direct call statements by host function, rather than representing
+/// a runtime execution trace. Public fields can be edited, so the type alone is not a proof
+/// token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostPartition {
-    /// The device side: every explicit device kernel in the program.
+    /// Function IDs from constructed kernel rows, in constructor order; may contain duplicates.
     pub device_kernels: Vec<MirFunctionId>,
-    /// The host side: every other function in the program.
+    /// Input function IDs not represented in `device_kernels`, in program order.
     pub host_functions: Vec<MirFunctionId>,
-    /// The typed, target-neutral device program derived from `device_kernels`.
+    /// Validated target-neutral device payload; empty when no compute candidate was admitted.
     pub device_program: DeviceProgram,
-    /// The declared cross-boundary calls (one host call → one prepared region).
+    /// One prepared region per host with matching `Call` statements; empty if none match.
     pub boundary_calls: Vec<BoundaryCall>,
-    /// The versioned host→device call ABI the boundary rides.
+    /// The `HOST_CALL_ABI_VERSION` used when checking these boundary calls.
     pub call_abi_version: u32,
 }
 
 impl HostPartition {
-    /// Whether the program declares any device kernel.
+    /// Whether the device-ID list is nonempty; does not assert a runtime or target is available.
     #[must_use]
     pub fn has_device(&self) -> bool {
         !self.device_kernels.is_empty()
@@ -243,9 +242,7 @@ impl HostPartition {
 ///
 /// # Errors
 ///
-/// Returns a [`HostPartitionError`] when a kernel's ABI signature or plan
-/// cannot be derived, an ABI slot has no coherent program role, or the
-/// composed device program fails the shared schema validation.
+/// Propagates construction and boundary-ABI failures from the metadata-aware entry point.
 pub fn derive_host_partition(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
@@ -257,15 +254,27 @@ pub fn derive_host_partition(
     )
 }
 
-/// [`derive_host_partition`] with the explicit metadata carrier for
-/// source-less synthetic kernel closures (KCM-05): the constructor's
-/// selection consumes the carrier facts, so a host-launched private closure
-/// derives its one launch region while composed or uncalled synthetic
-/// helpers never become launch rows.
+/// Derive a host/device view using explicit launchability metadata for the same MIR snapshot.
+///
+/// The shared constructor receives no companions or training facts, `SingleRun` lifetime, and
+/// zero declared steps. It admits compute candidates using the metadata carrier; a missing row is
+/// not a launch. Private synthetic closures additionally require a remaining direct call from a
+/// non-device-stage host function, as checked by the constructor.
+///
+/// The returned device IDs come from constructed kernel rows, including decomposed rows; all
+/// other input function IDs form the host list. `derive_boundary_calls` groups targeted kernels
+/// per host in block/statement scan order, deduplicating each region's kernel IDs. Boundary ABI
+/// validation runs before this view is returned. Neither input MIR nor metadata is mutated.
 ///
 /// # Errors
 ///
-/// Same contract as [`derive_host_partition`].
+/// Returns [`HostPartitionError`] for constructor failures (including shape folding, ABI, plan,
+/// decomposition, resource, and schema failures) or an invalid cross-boundary call.
+///
+/// # Panics
+///
+/// Inherits the shared constructor's internal consistency assertions for selected functions and
+/// registered buffers. The validated program, metadata, and interner must be coherent.
 pub fn derive_host_partition_with_metadata(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
@@ -295,12 +304,8 @@ pub fn derive_host_partition_with_metadata(
         .collect();
     let boundary_calls = derive_boundary_calls(program, &device_kernels);
 
-    // NGAB1-U2: the versioned call-ABI gate. Invalid cross-boundary values
-    // (wrong type, shape, lifetime, mutation of a read-only resource,
-    // observation of unlaunched work) fail here — at compile time, before any
-    // composite build/link or launch — with a typed diagnostic (NGAB0 §Abi
-    // cross-boundary validity). No boundary call reaches a consumer
-    // unvalidated.
+    // Structural MIR validity does not establish boundary-specific shape, aliasing, lifetime,
+    // or observation rules. Check those against the original MIR before exposing the view.
     validate_boundary_abi(program, &boundary_calls, validated.validation())
         .map_err(HostPartitionError::Boundary)?;
 
@@ -313,83 +318,77 @@ pub fn derive_host_partition_with_metadata(
     })
 }
 
-/// One function's role in the host/device partition (DDCP3-U3 gate bullet 1:
-/// exact membership — every function is exactly one of host or device).
+/// Role assigned to a MIR function in a derived partition view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PartitionRole {
-    /// A host-side function (ordinary CPU function outside the device launch
-    /// universe).
+    /// A function absent from the constructed device-kernel ID list.
     Host,
-    /// A device-side function (an explicit compute kernel).
+    /// A function represented by at least one constructed kernel row.
     Device,
 }
 
-/// Exact membership of one function in the partition (DDCP3-U3 gate bullet 1).
+/// One function-ID membership row, scoped by its enclosing record's module label.
+///
+/// Rows are sorted by function ID when derived; decomposed kernels can yield repeated device rows
+/// because membership is projected from constructor kernel rows without deduplication.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartitionMember {
     /// The MIR function id.
     pub function: MirFunctionId,
     /// The function's partition role.
     pub role: PartitionRole,
-    /// The device member's logical entrypoint identity (the kernel's source
-    /// name — a carried typed fact); `None` for host members.
+    /// Compiler entry spelling for a resolved device member; `None` for hosts or failed lookup.
     pub entry: Option<String>,
 }
 
-/// Stable identity of one host callsite (the fire-13 region-identity
-/// addendum): product/module (the record's `module` scope) + host function +
-/// block + statement. Derived from typed MIR facts — never from emitted text.
+/// Location of a call statement in one MIR snapshot.
+///
+/// Interpret this triple within the enclosing record's `module` scope. Statement insertion or
+/// block/function remapping changes it; it is not a persistent source identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallsiteId {
     /// The calling host-side function.
     pub host: MirFunctionId,
     /// The block containing the call statement.
     pub block: MirBlockId,
-    /// The statement index within the block.
+    /// Zero-based statement index within the block; `u32::MAX` on conversion overflow.
     pub statement: u32,
 }
 
-/// One prepared submission region of the record. The `region` index is the
-/// **stable region identity within one analyzed module ordering**: the
-/// boundary call's 1-based position in the derived partition (program order)
-/// — the same compiler-owned index the host-partition lane's direct region
-/// symbols carry (`__faber_prepared_region_{index}`, DDCP3-U2), so the record
-/// cross-checks against the emitted module's direct calls. The index is a
-/// program-order position, stable only within that module ordering — NOT a
-/// durable cross-build/cross-module identity (fire-16 PIC-U2); a stronger
-/// semantic-ID scheme (out of scope) is the path to durable identity.
+/// Prepared region assigned to one host function's targeted device kernels.
+///
+/// Regions follow derived boundary-call order. Their numbers match the compiler's positional
+/// prepared-region convention, but are stable only while that module ordering is unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegionRecord {
-    /// Stable region identity within one analyzed module ordering (1-based;
-    /// the emitted region-symbol suffix). Not durable cross-build /
-    /// cross-module.
+    /// One-based boundary-call position; `u32::MAX` also represents conversion overflow.
     pub region: u32,
-    /// The region's member kernels (MIR function ids, in invocation order).
+    /// Unique targeted function IDs in first-seen block/statement scan order, not runtime order.
     pub member_kernels: Vec<MirFunctionId>,
-    /// The region's member logical entrypoint identities (typed facts).
+    /// Compiler entry spellings parallel to `member_kernels`, not subchain-specific entries.
     pub member_entries: Vec<String>,
 }
 
-/// One host callsite's mapping into its prepared submission region
-/// (DDCP3-U3 gate bullet 1: host callsite → prepared region → member
-/// kernel/entrypoint identities).
+/// Mapping from one matching host call statement to its host's prepared region.
+///
+/// Several statements can map to the same region. Member vectors describe the entire region, not
+/// just the kernel targeted by this particular statement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallsiteRecord {
-    /// The stable callsite identity.
+    /// Host function, block ID, and zero-based statement position in this snapshot.
     pub callsite: CallsiteId,
-    /// The prepared region the callsite submits (stable region identity
-    /// within one analyzed module ordering).
+    /// One-based region number shared with the corresponding `RegionRecord`.
     pub region: u32,
     /// The region's member kernel identities.
     pub member_kernels: Vec<MirFunctionId>,
-    /// The region's member logical entrypoint identities.
+    /// Compiler entry spellings parallel to `member_kernels`, for the entire region.
     pub member_entries: Vec<String>,
 }
 
-/// One explicit effect-boundary row of the partition record (DDCP3-U3 gate
-/// bullet 2). Derived from the landed [`DeviceLegalityFacts`] surface —
-/// `launch` is the launch id and `kind` is the typed
-/// [`DeviceEffectBoundaryKind`], never a text-derived fact.
+/// Caller-supplied device-hostile effect associated with a program-local launch ID.
+///
+/// Successful record derivation currently rejects every such fact, so derived records have no
+/// rows. The serializable type can still represent them when constructed by other callers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EffectBoundaryRecord {
     /// The launch whose kernel carries the effect.
@@ -398,58 +397,36 @@ pub struct EffectBoundaryRecord {
     pub kind: DeviceEffectBoundaryKind,
 }
 
-/// The typed, serializable partition/callsite record (DDCP3-U3 — the
-/// compiler artifact proving gate bullets 1 + 2). Produced by the compiler
-/// from typed facts only, never from emitted text.
+/// Serializable membership, region, callsite, and supplied-effect view of one MIR snapshot.
 ///
-/// Stable identity: `module` is the
-/// product/module scope, regions carry the stable compiler-minted region
-/// identity **within one analyzed module ordering**, and callsites carry the
-/// stable (host, block, statement) identity. **Support boundary**: one
-/// analyzed module per record — separately-linked multi-module shapes are
-/// explicitly OUT of the DDCP3 claim (recorded in the DDCP3 evidence); this
-/// record is not a general multi-module ABI promise. Region indices are
-/// program-order positions, stable only within that module ordering — NOT
-/// durable cross-build/cross-module identities (fire-16 PIC-U2).
+/// `module` is a caller-provided scope label, copied without validation. Function IDs, region
+/// numbers, and callsite coordinates are meaningful only with that snapshot's ordering. This is
+/// not a linked-module identity scheme, a runtime trace, or a validation token. Deserializing or
+/// manually constructing a record does not run the derivation gates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartitionRecord {
-    /// Product/module scope of the record (the fire-13 stable identity
-    /// scope). One analyzed module per record.
+    /// Caller-provided scope label; copied verbatim, not resolved as a module identity.
     pub module: String,
-    /// Exact CPU/device membership — every function exactly one role.
+    /// Host and device membership rows sorted by function ID, without device-ID deduplication.
     pub membership: Vec<PartitionMember>,
-    /// The prepared submission regions (stable region identity within one
-    /// analyzed module ordering + members).
+    /// Prepared regions in boundary-call order; empty when no host targets device work.
     pub regions: Vec<RegionRecord>,
-    /// Host callsite → prepared region → member kernel/entrypoint identities.
+    /// Matching `Call` statements mapped to their region; empty when no statements match.
     pub callsites: Vec<CallsiteRecord>,
-    /// The explicit effect boundaries the partition records (derived from
-    /// the landed `DeviceLegalityFacts` surface; empty for a legal program —
-    /// the fail-closed envelope).
+    /// Supplied effect rows; always empty after successful derivation under the current gate.
     pub effect_boundaries: Vec<EffectBoundaryRecord>,
 }
 
-/// Derive the typed, serializable partition/callsite record (DDCP3-U3).
+/// Derive a serializable partition record with an empty launch-metadata carrier.
 ///
-/// Extends [`derive_host_partition`]: the exact host/device membership, the
-/// prepared submission regions, and the host callsite mapping (host callsite
-/// → prepared region → member kernel/entrypoint identities) are derived from
-/// the typed partition facts — never from emitted text (gate bullet 1). The
-/// record's effect-boundary section is derived from the landed
-/// [`DeviceLegalityFacts`] surface, and the legality gate runs at derivation
-/// (gate bullet 2): a device-hostile fact on any device launch fails closed
-/// with the named rule (DDCP1-U6) — a candidate region can never cross an
-/// `ad`/Sermo/cancellation/host-effect boundary.
-///
-/// `module` is the product/module scope of the stable region/callsite
-/// identity (fire-13 addendum) — region indices are stable only within one
-/// analyzed module ordering (PIC-U2); separately-linked multi-module shapes
-/// are out of the DDCP3 claim.
+/// Uses [`derive_partition_record_with_metadata`] with the same empty-carrier behavior as
+/// [`derive_host_partition`]. `module` is copied verbatim as the record's scope label, and
+/// `legality` must refer to launches from the resulting device program.
 ///
 /// # Errors
 ///
-/// Returns a [`HostPartitionError`] when the base partition cannot be
-/// derived or the legality record fails the named-rule gate.
+/// Returns [`HostPartitionError`] for base-partition failures, an effect fact naming an absent
+/// launch, or a device-hostile effect on a present launch.
 pub fn derive_partition_record(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
@@ -465,18 +442,30 @@ pub fn derive_partition_record(
     )
 }
 
-/// Derive a partition record from the explicit source/synthetic function
-/// metadata carrier used by the device-program constructor.
+/// Derive a serializable record from coherent validated MIR, launch metadata, and legality facts.
 ///
-/// The metadata-aware entry point is required for lowered programs whose
-/// launchability is carried by KCM facts rather than inferred from the
-/// compute-stage marker. The legacy [`derive_partition_record`] wrapper keeps
-/// the fail-closed empty-carrier behavior for callers that have no carrier.
+/// The base partition is built and boundary-checked first. Supplied legality facts are validated
+/// against its launch IDs; this function does not scan MIR to discover effects. An empty legality
+/// input is accepted, and success therefore proves only that the supplied facts passed the gate.
+///
+/// Membership rows are sorted by function ID. Each boundary-call row receives a one-based region
+/// number; every matching `Call` statement in its host receives a callsite row in block/statement
+/// order. Kernel and entry vectors are parallel, with entries made by
+/// [`unique_kernel_entry_name`]. A missing region member uses `kernel{id}` defensively; a missing
+/// membership function leaves its entry `None`. Region and statement conversions saturate to
+/// `u32::MAX` on overflow rather than returning an error. No runtime control-flow ordering is
+/// inferred.
 ///
 /// # Errors
 ///
-/// Returns a [`HostPartitionError`] when the base partition cannot be
-/// derived or the legality record fails the named-rule gate.
+/// Returns [`HostPartitionError`] for base construction/boundary failures or rejected legality
+/// facts, including references to absent launches. A successful derived record has no effect
+/// rows.
+///
+/// # Panics
+///
+/// Inherits the constructor consistency assertions described by
+/// [`derive_host_partition_with_metadata`].
 pub fn derive_partition_record_with_metadata(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
@@ -487,11 +476,8 @@ pub fn derive_partition_record_with_metadata(
     let partition =
         derive_host_partition_with_metadata(validated, interner, device_function_metadata)?;
 
-    // Effect boundaries explicit (gate bullet 2): the legality gate runs over
-    // the program's launch universe. A hostile fact on any device launch
-    // fails closed with the named rule — the record only derives for programs
-    // the legality gate admits, so no prepared region can cross an
-    // `ad`/Sermo/cancellation/host-effect boundary.
+    // Validate against the constructed launch universe, not arbitrary function IDs. This checks
+    // the caller's accounting only; an empty fact table does not inspect the kernel bodies.
     let launches: Vec<LaunchId> = partition
         .device_program
         .launches
@@ -544,8 +530,8 @@ pub fn derive_partition_record_with_metadata(
             member_kernels: call.region.kernels.clone(),
             member_entries: member_entries.clone(),
         });
-        // The callsite mapping: every call statement of the host function
-        // that targets a member kernel of this region (typed MIR fact).
+        // A boundary row groups a host's targeted kernels; retain each matching statement's
+        // coordinates so descriptor consumers can relate that group back to the original MIR.
         if let Some(host) = validated.function_by_id(call.host) {
             for block in &host.blocks {
                 for (statement_index, statement) in block.statements.iter().enumerate() {
@@ -594,8 +580,14 @@ pub fn derive_partition_record_with_metadata(
 #[path = "host_partition_test.rs"]
 mod tests;
 
-/// The target-neutral logical entry name of a kernel function: the function's
-/// source name when it carries one, else the kernel index-based fallback.
+/// Return the source spelling of a kernel name, or `kernel{id}` for an unnamed function.
+///
+/// `interner` must be the arena that owns `function.name`; no membership or name uniqueness check
+/// is performed. This human-readable helper is distinct from [`unique_kernel_entry_name`].
+///
+/// # Panics
+///
+/// Panics if a present name symbol is out of bounds in `interner`.
 #[must_use]
 pub fn kernel_entry_name(function: &MirFunction, interner: &Interner) -> String {
     function.name.map_or_else(
@@ -604,11 +596,11 @@ pub fn kernel_entry_name(function: &MirFunction, interner: &Interner) -> String 
     )
 }
 
-/// The entry name of one kernel function, unique across `program`: `k` plus
-/// the decimal function id. The id is compiler-owned and stable across runs,
-/// so the name is deterministic, unique and never derived from the author's
-/// source spelling (ca2499dc). Two specializations of one generic kernel are
-/// distinct MIR functions with distinct ids, so they get distinct entries.
+/// Return the compiler entry spelling `k{id}` for one MIR function.
+///
+/// Uniqueness relies solely on unique function IDs in the caller's program; the `program` and
+/// `interner` parameters are unused. The spelling is deterministic for that ID, not a promise of
+/// stable identity across builds. Decomposed subchain entry suffixes are not represented here.
 #[must_use]
 pub fn unique_kernel_entry_name(
     _program: &MirProgram,
@@ -618,13 +610,13 @@ pub fn unique_kernel_entry_name(
     format!("k{}", function.id.0)
 }
 
-/// Resolve a call statement's callee to the MIR function ids it may refer to.
+/// Resolve the function IDs explicitly represented by a callee.
 ///
-/// A `Definition` callee carries a semantic def id; the referenced MIR
-/// function(s) are found by their carried `source` fact (a decomposition may
-/// have produced several). A direct `Function` or constant-function callee
-/// carries the id itself. Shared by the host-partition boundary derivation
-/// and the boundary-ABI validation gate.
+/// Direct functions, function constants, and closures return one ID without checking its presence
+/// in `program`. A definition callee returns all functions with that source `DefId`, in program
+/// order, since specialization or decomposition can share a semantic definition. Other value
+/// callees return an empty vector: no dynamic points-to or transitive call analysis is attempted.
+/// Shared by partition derivation and boundary-ABI validation.
 pub fn callee_function_ids(callee: &MirCallee, program: &MirProgram) -> Vec<MirFunctionId> {
     match callee {
         MirCallee::Function(id)

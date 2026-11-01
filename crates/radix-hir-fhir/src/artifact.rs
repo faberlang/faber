@@ -101,6 +101,21 @@ pub struct FileInterfaceSnapshot {
     /// exports by surface spellings; canonical names (selective imports,
     /// canonical const lookups) resolve through this map.
     pub canonical_exports: Vec<(Symbol, Symbol)>,
+    /// Stable provider/package/module identity of the exported library
+    /// module (schema v65), when the exporter recorded one. A loaded unit
+    /// needs it to tell a library module — whose members a backend may spell
+    /// natively (the Go console write shims) — from a local sibling module
+    /// that happens to export the same names.
+    pub identity: Option<InterfaceLibraryIdentityWire>,
+}
+
+/// Serializable library-module identity of a file interface (the semantic
+/// `InterfaceLibraryIdentity` lives in a crate above this leaf).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InterfaceLibraryIdentityWire {
+    pub provider: String,
+    pub package: Option<String>,
+    pub module_path: Vec<String>,
 }
 
 /// Serializable folded constant value of a file-interface export.
@@ -563,7 +578,7 @@ pub struct FunctionProvenanceTableWire {
 ///
 /// Old artifacts fail closed by design: `decode.rs` has no compatibility
 /// decoder, so any schema mismatch (v1–v6) is rejected as
-/// [`HirArtifactError::UnsupportedSchemaVersion`] before the payload is
+/// `HirArtifactError::UnsupportedSchemaVersion` before the payload is
 /// interpreted — never a confusing field-layout error.
 ///
 /// v5 (EOT-3W): the unreleased `HirExpressionKind::Transfer` (EOT-3M) and
@@ -765,7 +780,19 @@ pub struct FunctionProvenanceTableWire {
 /// them a loaded unit misclassifies a selectively imported constant as a type
 /// member and cannot resolve a canonical library member name at all;
 /// schema-v62 artifacts fail closed because the snapshot struct gained fields.
-pub const SCHEMA_VERSION: u32 = 63;
+/// Version 64 adds `kernel_head_defs` to the presentation: the definitions
+/// authored with the keyword kernel declaration head, which Faber re-emission
+/// preserves instead of re-spelling every kernel as the `@ nucleum` annotation
+/// line; schema-v63 artifacts fail closed because the presentation struct
+/// gained a field.
+/// Version 65 adds `FileInterfaceSnapshot::identity`, the stable library
+/// identity of the exported module. A loaded unit carried none, so a backend
+/// that spells library members natively (the Go console write shims, which
+/// install only when both the import path and the interface identity name
+/// `norma:console`) refused a selectively imported `print`/`write_partial` the
+/// direct unit emits; schema-v64 artifacts fail closed because the snapshot
+/// struct gained a field.
+pub const SCHEMA_VERSION: u32 = 65;
 
 /// Portable boundary where a retained runtime shape equality is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

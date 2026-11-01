@@ -1,28 +1,34 @@
-//! Definite-assignment init-state lattice shared across semantic analysis.
+//! Binding-level initialization lattice for definite-assignment analysis.
 //!
-//! The definite-assignment pass merges path states at control-flow joins
-//! (`si`/`discerne` arms) using [`InitState::join_paths`]. A binding reads as
-//! initialized only when it is definitely assigned on every path reaching the
-//! read. Downstream consumers (MIR zero-init elision) may consume the same
-//! lattice, so a future full-CFG 3b upgrade refines precision without changing
-//! the contract.
+//! `passes/definite_assignment.rs` owns the HIR walk, binding-to-state map,
+//! reachability decisions, and diagnostics. This module only defines states and
+//! the pure merge operation for incoming paths: a read is definitely initialized
+//! only when every represented path assigned the binding. It neither tracks
+//! fields separately nor decides write-once or optional-parameter policy.
+//! No arena, mutable side table, diagnostics, or I/O is involved here.
 
-/// Per-`DefId` initialization state at binding granularity.
+/// Initialization knowledge for one binding at an analysis point.
+///
+/// The default is `Unassigned`. This value carries no binding ID; the analysis
+/// stores it under a root `DefId` and joins states only for that same binding.
+/// `MaybeAssigned` cannot justify a read or prove that no prior write occurred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum InitState {
-    /// No assignment has been observed before this read site.
+    /// No represented incoming path has assigned the binding.
     #[default]
     Unassigned,
 
-    /// Every control-flow path reaching the read has assigned the binding.
+    /// Every represented incoming path has assigned the binding.
     Assigned,
 
-    /// Assigned on some paths only; not safe to read.
+    /// Assignment is possible but not definite across incoming paths; not safe to read.
     MaybeAssigned,
 }
 
 impl InitState {
-    /// Returns whether a non-`sponte` binding may be read at this program point.
+    /// Whether the state proves initialization on every represented path.
+    /// Only `Assigned` qualifies. Binding-specific exemptions such as `sponte`
+    /// are the caller's policy, not part of this predicate.
     #[must_use]
     pub fn is_definitely_initialized(self) -> bool {
         matches!(self, Self::Assigned)
@@ -33,7 +39,9 @@ impl InitState {
     /// A binding is definitely initialized after the join iff it was definitely
     /// initialized on every incoming path. `Unassigned ∧ Unassigned` stays
     /// `Unassigned` (preserves the pre-join state of untouched bindings); any
-    /// mixed pair degrades to `MaybeAssigned`.
+    /// mixed pair degrades to `MaybeAssigned`. `MaybeAssigned` is absorbing,
+    /// including when joined with itself. The caller must exclude paths that
+    /// do not reach the join; this operation has no unreachable-state sentinel.
     #[must_use]
     pub fn join_paths(self, other: Self) -> Self {
         match (self, other) {

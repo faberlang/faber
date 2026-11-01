@@ -1,65 +1,76 @@
-//! Shared text-emit utilities for Radix codegen and MIR text backends.
+//! Shared contracts and text mechanics for compiler output leaves.
 //!
-//! This crate is the first workspace leaf of the radix crate DAG. It must never
-//! depend on `radix-semantic`, `radix-parser`, or `radix-module`, so any
-//! backend can use it without pulling the pipeline. `radix-hir` is an admitted
-//! input surface: the `Codegen` trait takes `&HirModule`, and `names.rs` /
-//! `validation.rs` walk HIR with `HirVisitor`. The crate must never construct,
-//! lower, or re-derive HIR.
+//! This crate accepts HIR, matching type/symbol arenas, and pre-rendered target
+//! text. It owns the HIR-to-source `Codegen` trait, structured emission errors,
+//! rejection gates, naming utilities, and syntax-neutral frame/writer mechanics.
+//! It does not parse, analyze, lower HIR to MIR, orchestrate module compilation,
+//! write output files, or invoke host toolchains. Normal dependencies stay below
+//! the semantic coordinator and module driver so leaf emitters can reuse it.
 //!
-//! # Contents
+//! Callers must keep HIR IDs, symbols, type IDs, and any extra emitter metadata
+//! from one coherent analysis. Bare HIR is not proof of successful typechecking.
+//! Shared gates return `CodegenError`; the driver renders diagnostics and decides
+//! whether output may proceed. Admission of a target identity is separate from
+//! compiled-in availability and complete backend support.
 //!
-//! The crate owns the frame/loop-branch builders and ident helpers the device
-//! emitters share. Device-specific emission belongs in the device emitters, so
-//! no Metal-only helper and no `dyn Emitter` / stringly target façade enters
-//! this crate. This is the standing accretion law from the CTO b4b goal-close
-//! record `eda0566c` (disposition B4B-7/8: `record_risk`); `frame`'s module
-//! docs are the admission test for the next helper.
-//!
-//! # `CodeWriter`
-//!
-//! Backends emit target source incrementally while walking IR. [`CodeWriter`]
-//! owns indentation state, line-start detection, and scoped block helpers.
-//!
-//! The writer deliberately stays text-oriented. It does not understand target
-//! syntax, comments, or tokens; backend modules still decide what to write. Its
-//! only policy is when indentation is inserted and how nested formatting scopes
-//! are balanced.
-//!
-//! # Invariants
-//!
-//! - Indentation is emitted only before the first non-newline character on a
-//!   line.
-//! - `indent` and `dedent` affect future line starts, not text already written
-//!   on the current line.
-//! - Scoped helpers restore indentation depth after their closure returns.
-//! - Finalization consumes the writer so no later writes can silently diverge
-//!   from the returned source string.
+//! `CodeWriter` owns an in-memory string and indentation state, not target syntax.
+//! Ordinary writes indent nonblank line starts; raw writes bypass indentation.
+//! Marks support caller-disciplined rollback on the same writer. Scoped helpers
+//! balance one indentation increment on normal return only, not during unwinding.
+//! Conversion probes also retain thread-local observations; other utility effects
+//! are documented at their module boundaries. See `radix-module` codegen dispatch
+//! for analyzed input routing, `radix-hir-c` for a source consumer, and
+//! `radix-mir-lower` for the separate execution-shaped lowering boundary.
 
+/// Authored raw-bits and conversion-shape admission checks.
 pub mod bits_gate;
+/// Breakable scope frames and pass-through continue bookkeeping.
 pub mod breakable;
+/// Target-neutral CLI metadata copied from analysis for leaf emitters.
 pub mod cli_ir;
+/// Thread-local conversion-arm observations for measurement consumers.
 pub mod conversio_arm;
+/// Decimal carrier parsing, rounding, and borrowed HIR shape probes.
 pub mod decimal;
+/// Exact-type classification of an entry tail as a process status.
 pub mod entry_exit;
+/// Text-only structured branch, switch, and loop frame builders.
 pub mod frame;
+/// Resolved byte-order hint classification and first-match selection.
 pub mod hints;
+/// Compiler-inserted spellings and per-function temporary allocation.
 pub mod hygiene;
+/// Lossy identifier cleanup and bounded static-name selection.
 pub mod ident;
+/// Native effect route collection and declared-target admission.
 pub mod leaf_gate;
+/// Whole-type-arena admission for insertion-ordered ledger maps.
 pub mod ledger_gate;
+/// Common library-file stems and relative ESM specifier derivation.
 pub mod library_module;
+/// Interval-index list-window admission for typed HIR.
 pub mod list_window_gate;
+/// Typed HIR recognition and refusal of selected list operator shapes.
 pub mod lista_lift_gate;
+/// HIR declaration spelling recovery and lexical binding classification.
 pub mod names;
+/// Type admission and unlowered ranged-value rejection; see the module contracts.
 pub mod ranged_int_gate;
+/// Shared runtime call-label vocabulary; see the owning module.
 pub mod runtime_api;
+/// Typed tensor-operation admission; see the owning gate.
 pub mod tensor_lift_gate;
+/// HIR termination-shape predicates for emitter control glue.
 pub mod terminates;
+/// Shared decoding of Faber text-literal payloads.
 pub mod text_literal;
+/// Unbounded integer carrier and literal rejection checks.
 pub mod unbounded_gate;
+/// Shared construction of target-specific unsupported-form errors.
 pub mod unsupported;
+/// Literal payload decoding, owned by [`text_literal`].
 pub use text_literal::unescape_faber_text;
+/// Poisoned-HIR detection before a leaf produces output.
 pub mod validation;
 
 use radix_diagnostics::DiagnosticArg;
@@ -77,7 +88,10 @@ pub trait IntrinsicSurface {
     fn intrinsic_surface(&self, canonical: &str) -> Option<String>;
 }
 
-/// A [`CodeWriter`] position captured by [`CodeWriter::mark`].
+/// A byte position and formatting state captured by [`CodeWriter::mark`].
+///
+/// Valid only for rollback on its originating writer while the saved prefix
+/// remains intact. No writer identity or snapshot text is stored or checked.
 #[derive(Clone, Copy, Debug)]
 pub struct WriterMark {
     len: usize,
@@ -87,9 +101,11 @@ pub struct WriterMark {
 
 /// Indentation-aware code writer.
 ///
-/// The struct is intentionally small and backend-agnostic. It provides enough
-/// structure for Rust, TypeScript, Go, Faber, and the temporary MIR Rust probe
-/// to share formatting mechanics without coupling them to one target's syntax.
+/// Accumulates owned UTF-8 text with four-space indentation by default.
+///
+/// It has no syntax validation or I/O effects. Manual indentation and callback
+/// line endings remain the caller's responsibility; consuming finalization
+/// returns exactly the accumulated text without appending a newline.
 pub struct CodeWriter {
     buffer: String,
     indent: usize,
@@ -109,7 +125,9 @@ impl CodeWriter {
         }
     }
 
-    /// Finish emission and return the accumulated source text.
+    /// Consume the writer and return its exact text, including any trailing newline.
+    ///
+    /// No final newline or syntax validation is added.
     #[must_use]
     pub fn finish(self) -> String {
         self.buffer
@@ -131,7 +149,16 @@ impl CodeWriter {
         }
     }
 
-    /// Discard everything written since `mark` and restore its indentation.
+    /// Truncate to `mark`'s byte offset and restore its indentation/line state.
+    ///
+    /// Use only marks from this writer whose saved prefix is still intact.
+    /// Marks are not tagged with writer identity; a mark beyond the current end
+    /// cannot restore lost text, and validity is not checked before truncation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the saved offset is below the current length but not a UTF-8
+    /// boundary, possible when a mark from unrelated or rewritten text is used.
     pub fn rewind(&mut self, mark: WriterMark) {
         self.buffer.truncate(mark.len);
         self.indent = mark.indent;
@@ -141,7 +168,9 @@ impl CodeWriter {
     /// Write text verbatim without applying block indentation on embedded newlines.
     ///
     /// Use for literal payloads (`«…»`, `` `…` ``) whose interior newlines must
-    /// not pick up the surrounding block indent level.
+    /// not pick up the surrounding block indent level. No leading indentation
+    /// is inserted either. Line-start state becomes `s.ends_with('\n')`, including
+    /// false for empty input; callers must account for that raw-write behavior.
     pub fn write_raw(&mut self, s: &str) {
         self.buffer.push_str(s);
         self.at_line_start = s.ends_with('\n');
@@ -175,7 +204,10 @@ impl CodeWriter {
         self.write(&s);
     }
 
-    /// Write a line (string + newline).
+    /// Write `s` with ordinary indentation, then append one newline.
+    ///
+    /// Embedded newlines follow [`Self::write`]; a newline already at the end of
+    /// `s` is not removed, so this can deliberately create a blank line.
     pub fn writeln(&mut self, s: &str) {
         self.write(s);
         self.write("\n");
@@ -193,16 +225,21 @@ impl CodeWriter {
         }
     }
 
-    /// Increase indentation for subsequent lines.
+    /// Increase indentation depth by one for future line starts.
+    ///
+    /// Does not alter already-written text or insert whitespace immediately.
+    ///
+    /// # Panics
+    ///
+    /// With overflow checks enabled, panics if the `usize` depth is exhausted.
     pub fn indent(&mut self) {
         self.indent += 1;
     }
 
     /// Decrease indentation for subsequent lines.
     ///
-    /// Saturation keeps formatting helpers from underflowing after a mismatched
-    /// manual `dedent`. Structural correctness still belongs to the caller; the
-    /// writer only guarantees it will not panic while recovering.
+    /// At depth zero this is a no-op, avoiding underflow after a mismatched
+    /// manual `dedent`. Structural correctness still belongs to the caller.
     pub fn dedent(&mut self) {
         if self.indent > 0 {
             self.indent -= 1;
@@ -211,8 +248,9 @@ impl CodeWriter {
 
     /// Run a closure with one extra indentation level.
     ///
-    /// This is the preferred API for nested emission because it makes the
-    /// formatting scope local to the code that writes the nested body.
+    /// Increments once, calls `f` once, and decrements once on normal return.
+    /// Keep manual depth changes inside `f` balanced if the original depth must
+    /// be restored. Panics are not caught: unwinding skips the final decrement.
     pub fn indented<F>(&mut self, f: F)
     where
         F: FnOnce(&mut Self),
@@ -226,7 +264,10 @@ impl CodeWriter {
     ///
     /// The helper is intentionally punctuation-only: it fits Rust, TypeScript,
     /// and Go-style blocks, while targets with different delimiters can compose
-    /// `writeln`, `indented`, and `write` directly.
+    /// `writeln`, `indented`, and `write` directly. Calls `f` once via
+    /// [`Self::indented`] and appends no newline after `}`. The callback must
+    /// finish its last body line if the closing brace belongs on a new line;
+    /// panic and indentation behavior are the same as `indented`.
     pub fn block<F>(&mut self, f: F)
     where
         F: FnOnce(&mut Self),
@@ -259,13 +300,17 @@ macro_rules! write_code {
 ///
 /// Codegen errors are intentionally narrower than semantic diagnostics. They
 /// represent target gaps, unsupported lowering combinations, or internal
-/// pipeline violations discovered while emitting source. User-facing type and
-/// name errors should be reported before this boundary whenever possible.
+/// pipeline violations discovered while emitting source. The error itself does
+/// not render a diagnostic or preserve a span; driver adapters decide reporting.
+/// User-facing type and name errors should normally precede this boundary.
 #[derive(Debug)]
 pub struct CodegenError {
     /// Human-readable emission failure suitable for CLI diagnostic wrapping.
     pub message: String,
-    /// Stable machine-readable facts for tests, tools, and rendered diagnostics.
+    /// Named facts for tests, tools, and diagnostic adapters.
+    ///
+    /// Issue/target/construct keys are conventions of each producer, not enforced
+    /// by the type. Empty means no structured facts were attached.
     pub args: Vec<DiagnosticArg>,
 }
 
@@ -281,18 +326,29 @@ impl std::error::Error for CodegenError {}
 ///
 /// Implementors receive the same semantic inputs: HIR for structure, the
 /// [`TypeTable`] for resolved type decisions, and the [`Interner`] for
-/// recovering source symbols. The output type stays associated so specialized
-/// backends can return richer artifacts, while the public [`generate`] router
-/// wraps those artifacts into [`crate::Output`].
+/// recovering source symbols. These must belong to the same successful analysis;
+/// target-specific side tables, when required, are installed by the adapter on
+/// the implementor. The trait itself does not establish analysis or availability.
+///
+/// Each implementor chooses its output carrier. `radix-module` codegen dispatch
+/// adapts leaf outputs into the driver's output enum; that routing is not owned
+/// by this crate. Emission does not imply host compilation or execution.
 ///
 /// # Errors
 ///
 /// Returns [`CodegenError`] when a target gap, unsupported lowering
 /// combination, or internal pipeline violation is discovered during emission.
 pub trait Codegen {
+    /// Backend-owned artifact returned on successful emission, usually source text
+    /// with any target-specific metadata; not a compiled or executed program.
     type Output;
 
-    /// Run the backend to produce target source from semantic inputs.
+    /// Emit from coherent analyzed HIR, type arena, and interner.
+    ///
+    /// The caller must complete semantic checks and supply any extra metadata
+    /// required by the implementation. Inputs are borrowed; output ownership is
+    /// determined by [`Self::Output`]. No output-file or toolchain orchestration
+    /// is prescribed by this interface.
     ///
     /// # Errors
     ///
@@ -307,22 +363,31 @@ pub trait Codegen {
     ) -> Result<Self::Output, CodegenError>;
 }
 
+/// Raw-bits probes and refusals, owned by [`bits_gate`].
 pub use bits_gate::{
     is_byte_text_conversion, list_text_conversion, list_width_change, reject_bits_type,
     reject_list_text_conversion, reject_list_width_decode,
 };
+/// Identifier and bounded-name policies, owned by [`ident`].
 pub use ident::{
     SCALAR_LOOP_CANDIDATES, SCALAR_LOOP_FALLBACK, VALUE_JOIN_CANDIDATES, VALUE_JOIN_FALLBACK,
     output_resource_name, sanitize_ident, sanitize_rust_module_ident, unclaimed_name,
 };
+/// Native leaf route collection and rejection, owned by [`leaf_gate`].
 pub use leaf_gate::{collect_ad_routes, reject_unsupported_leaf};
+/// Ledger type admission, owned by [`ledger_gate`].
 pub use ledger_gate::reject_ledger_type;
+/// List-window admission, owned by [`list_window_gate`].
 pub use list_window_gate::reject_list_window;
+/// Ranged-value rejection helpers, owned by [`ranged_int_gate`].
 pub use ranged_int_gate::{
     reject_ranged_int_type, reject_ranged_list_type, reject_unlowered_value_types,
 };
+/// Tensor-operation rejection, owned by [`tensor_lift_gate`].
 pub use tensor_lift_gate::reject_tensor_lift;
+/// Unbounded-integer rejection, owned by [`unbounded_gate`].
 pub use unbounded_gate::{big_literal_unsupported, reject_unbounded_integer};
+/// Recovery-expression checks, owned by [`validation`].
 pub use validation::{find_error_expr_in_program, reject_hir_errors};
 
 #[cfg(test)]
