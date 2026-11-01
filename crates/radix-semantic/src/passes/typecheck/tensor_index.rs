@@ -1,9 +1,25 @@
-//! Tensor shape constraints during typechecking.
+//! Tensor shape inference, bracket-index typing, and static bounds evidence.
 //!
-//! Wires index inference to tensor intrinsics: literal shape witnesses from
-//! `lista<numerus>` initializers, output-shape rules for constructors,
-//! `sectio` axis-0 slicing, explicit tensor expansion, broadcast elementwise arithmetic, and rank-2
-//! `matmul` contraction.
+//! Called from expression, local-binding, conversion, intrinsic, and type-unification
+//! checking after name resolution and HIR lowering. All `DefId`, `TypeId`, `IndexId`,
+//! and expression identities must belong to the current checker and its arenas.
+//! Intrinsic shape rules expect already-checked arguments; bracket helpers instead
+//! check their own slot expressions and annotate coordinate-list nodes for lowering.
+//!
+//! Results are interned types/shapes and constraints in `index_infer`, with binding
+//! evidence in `shape_witnesses`, `static_collection_lengths`, and
+//! `coordinate_binder_extents`. Fresh holes preserve the tensor family when a shape
+//! is unknown; they are inference obligations, not arbitrary runtime dimensions.
+//! Finalization owns unsolved-hole rejection. `access` owns general receiver/index
+//! admission, `intrinsics` owns catalog signatures, and `ops` owns glyph dispatch.
+//!
+//! Contradictory static evidence appends structured diagnostics; lack of evidence
+//! generally leaves inference or runtime checking to a later boundary. Register
+//! vector and matrix slices require static retained extents instead. Recovery can
+//! return a useful type even after diagnostics, so no returned type alone proves
+//! acceptance. Kernel-index warnings are advisory, not bounds-check elimination.
+//! This file mutates checker state and HIR annotations only; it does no I/O or
+//! execution. Analyzed shapes continue to HIR consumers and validated MIR lowering.
 
 use crate::index::{IndexExpr, IndexId};
 use crate::{SemanticErrorKind, Type, TypeId};
@@ -18,19 +34,27 @@ use super::*;
 
 const ISSUE_INCOMPATIBLE_TENSOR_INDEX: &str = "incompatible_tensor_index";
 const ISSUE_UNPROVEN_KERNEL_INDEX: &str = "unproven_kernel_index";
+/// Shared diagnostic issue for a coordinate or slice contradicting a static extent.
+/// Callers attach `index`, `bound`, and zero-based `axis` arguments at the index span.
 pub(super) const ISSUE_PROVABLY_OUT_OF_BOUNDS: &str = "index_provably_out_of_bounds";
 const ISSUE_BRACKET_RANGE_STATIC_BOUNDS_REQUIRED: &str = "bracket_range_static_bounds_required";
 
+// Shape rules dispatch on canonical intrinsic names, not localized source spellings.
 const TENSOR_FORMA: &str = "forma";
 const TENSOR_GATHER: &str = "gather";
 const TENSOR_SECTIO: &str = "sectio";
 const TENSOR_EXPANDE: &str = "expande";
+/// Canonical intrinsic name used after source transpose-glyph admission.
 pub(super) const TENSOR_TRANSPONE: &str = "transpone";
+/// Lowering-only method marker that preserves the glyph's stricter rank checks.
 pub(super) const GLYPH_TRANSPOSE_METHOD: &str = "__faber_glyph_transpose";
+/// Glyph rejection for a receiver outside the tensor and matrix families.
 pub(super) const ISSUE_GLYPH_TRANSPOSE_OPERANDS_UNSUPPORTED: &str =
     "glyph_transpose_operands_unsupported";
+/// Glyph rejection when no row/column distinction exists at the known rank.
 pub(super) const ISSUE_GLYPH_TRANSPOSE_RANK1: &str =
     "glyph_transpose_rank1_no_row_column_distinction";
+/// Glyph rejection when the receiver's rank cannot be read from its shape form.
 pub(super) const ISSUE_GLYPH_TRANSPOSE_RANK_REQUIRED: &str = "glyph_transpose_static_rank_required";
 const TENSOR_ADDITA: &str = "addita";
 const TENSOR_SUBTRAHE: &str = "subtracta";
@@ -55,7 +79,12 @@ fn is_tensor_matmul(method_name: &str) -> bool {
     method_name == TENSOR_MATMUL
 }
 
-/// Record a compile-time shape witness when a local binds a literal numerus list.
+/// Record initializer evidence under a local definition from the current analysis.
+///
+/// Expression-only lists and witnessed paths contribute a static collection length;
+/// unsigned integer-literal lists and witnessed paths also contribute shape tuples.
+/// Unsupported initializers contribute nothing and do not clear an earlier entry.
+/// This records evidence only; it does not typecheck the initializer or a later write.
 pub(super) fn record_shape_witness_from_init(
     checker: &mut TypeChecker<'_>,
     def_id: DefId,
@@ -69,10 +98,11 @@ pub(super) fn record_shape_witness_from_init(
     }
 }
 
-/// The two raw dimension terms of a matrix shape, literal or parametric.
+/// Raw row and column indices of a two-axis matrix shape tuple.
 ///
-/// A matrix shape is always a two-dim tuple; the terms are the interned row
-/// and column index expressions as written (literals or size params).
+/// Requires a raw two-entry tuple in the checker's index arena; the helper does
+/// not resolve an outer hole or its dimensions. Returns `None` for any other form
+/// or arity, even if inference could later make it a matrix shape.
 pub(super) fn matrix_shape_dims(
     checker: &TypeChecker<'_>,
     index_id: IndexId,
@@ -86,12 +116,18 @@ pub(super) fn matrix_shape_dims(
     Some((*rows, *columns))
 }
 
-/// Tensor return type with a fresh shape hole for ops that may change rank/size.
+/// Intern a tensor of `elem` with a new unconstrained whole-shape inference hole.
+///
+/// The element must belong to the checker's type arena. The caller must constrain
+/// or otherwise account for the hole before finalization; it is not a solved shape.
 pub(super) fn tensor_with_fresh_shape(checker: &mut TypeChecker<'_>, elem: TypeId) -> TypeId {
     tensor_with_fresh_shape_hole(checker, elem).0
 }
 
-/// Like [`tensor_with_fresh_shape`], also returning the fresh shape hole.
+/// Intern a tensor and return both its type and the same fresh whole-shape hole.
+///
+/// Allocates an index-inference variable so callers can constrain the result
+/// independently of the receiver without accidentally equating their shapes.
 pub(super) fn tensor_with_fresh_shape_hole(
     checker: &mut TypeChecker<'_>,
     elem: TypeId,
@@ -100,13 +136,14 @@ pub(super) fn tensor_with_fresh_shape_hole(
     (checker.types.tensor_with_shape(elem, shape), shape)
 }
 
-/// Return the named rank-law decline for the source-only `ᵀ` glyph, when the
-/// receiver is not an admitted tensor or matrix. Rank-1 is a permanent
-/// decline: there is no row/column distinction. Rank-3+ is the U3 head-axis
-/// batched transpose (leading batch axes stay, the trailing `[M, N]` swaps)
-/// — the `glyph_transpose_rank3_plus_deferred_batched_consumer` deferral is
-/// closed by the batched-transpose consumer contract; rank 5+ fails closed
-/// at the MIR transpose contract's typed rank gate.
+/// Return a transpose-glyph admission issue, or `None` when this gate admits it.
+///
+/// Resolves the receiver and peels access markers. Tensor scalar-dimension shapes
+/// and tuples of length zero or one have no row/column distinction; whole-shape
+/// parameters, holes, and unspecified shapes do not establish rank. Tensor tuples
+/// of length at least two and any matrix tuple pass this local gate. This is not
+/// a guarantee that a later MIR consumer supports that rank. No diagnostic is
+/// emitted here; `call` owns reporting the returned issue and canonicalizing the call.
 pub(super) fn glyph_transpose_rank_issue(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -115,8 +152,8 @@ pub(super) fn glyph_transpose_rank_issue(
     let (_, payload) = checker.types.peel_access_marker(resolved);
     let shape = match checker.types.get(payload) {
         Type::Tensor(_, shape) => *shape,
-        // S0-G9: matrices admit the glyph. A matrix shape is always a
-        // two-dim tuple, so only a shape hole can decline.
+        // Matrix construction owns the two-axis invariant. This gate only
+        // requires its tuple representation rather than revalidating its arity.
         Type::Matrix(_, shape) => {
             let shape = checker.resolve_index(*shape);
             return match checker.types.get_index(shape) {
@@ -142,7 +179,12 @@ pub(super) fn glyph_transpose_rank_issue(
     }
 }
 
-/// Whether a tensor intrinsic changes the result shape relative to the receiver.
+/// Whether generic intrinsic return typing must allocate a fresh result shape.
+///
+/// Accepts canonical method names. Reshape, slicing, expansion, transpose,
+/// elementwise broadcast, and matmul must not inherit the receiver shape blindly.
+/// This predicate is not the complete set of shape rules: `gather` obtains its
+/// fresh return shape through its own catalog return kind.
 pub(super) fn tensor_intrinsic_changes_shape(method_name: &str) -> bool {
     matches!(
         method_name,
@@ -151,7 +193,14 @@ pub(super) fn tensor_intrinsic_changes_shape(method_name: &str) -> bool {
         || is_tensor_matmul(method_name)
 }
 
-/// Apply index constraints after tensor intrinsic arguments have been checked.
+/// Relate a checked intrinsic's result shape to its receiver and arguments.
+///
+/// Requires canonical `method_name`, coherent type/index arenas, and argument HIR
+/// whose analyzed types are already set. Non-tensor results, unknown rules,
+/// unmatched arities, or missing argument types leave the shape unchanged. Known
+/// rules may append constraints or diagnostics and intern new dimensions; they do
+/// not rewrite the call or prove dynamic bounds. Argument arity/type validation
+/// belongs to the intrinsic checker before this hook.
 pub(super) fn apply_tensor_intrinsic_shape_constraints(
     checker: &mut TypeChecker<'_>,
     method_name: &str,
@@ -198,16 +247,15 @@ pub(super) fn apply_tensor_intrinsic_shape_constraints(
             );
         }
         name if is_tensor_matmul(name) && args.len() == 1 => {
-            // WHY: matmul is a rank-2 contraction, not broadcast. Receiver [M,K]
-            // × argument [K,N] → result [M,N]. The inner dim K must unify exactly;
-            // outer dims come from receiver row count and argument column count.
+            // Contraction is not elementwise broadcast: inner dimensions must
+            // agree exactly. The helper also handles admitted leading batch axes.
             let Some(arg_tensor_ty) = args[0].expr.ty else {
                 return;
             };
             constrain_matmul_result_shape(checker, receiver_ty, arg_tensor_ty, result_shape, span);
         }
         TENSOR_TRANSPONE => {
-            // WHY: rank-2 transpose swaps rows and columns: [R, C] → [C, R].
+            // Transpose swaps the trailing pair without changing batch axes.
             let Some(receiver_shape) = tensor_shape_id(checker, receiver_ty) else {
                 return;
             };
@@ -226,9 +274,11 @@ pub(super) fn apply_tensor_intrinsic_shape_constraints(
     }
 }
 
-/// Axis-0 `sectio(start, end[, step])` result shape when the receiver rank and
-/// bounds are static. A non-literal bound or an empty/zero-step range leaves the
-/// result shape unconstrained.
+/// Constrain axis-zero `sectio(start, end[, step])` when rank is available and
+/// endpoints/step are unsigned integer literals. Missing step means one.
+/// Non-literal endpoints, reversed bounds, zero step, or unknown rank leave the
+/// result unconstrained; equal endpoints produce a zero-length first axis. This
+/// computes a length, not a proof that the window lies inside the receiver.
 fn constrain_sectio_result_shape(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -259,7 +309,17 @@ fn constrain_sectio_result_shape(
     }
 }
 
-/// Strictly unify two resolved tensor shape indices for type unification.
+/// Resolve and strictly unify two indices in the checker's inference state.
+///
+/// Despite the name, callers also use this for vector widths and bounded
+/// capacities. Success returns the unifier's representative; this is equality,
+/// not broadcast compatibility, and may solve inference variables.
+///
+/// # Errors
+///
+/// On a conflicting index relation, append a type-mismatch diagnostic with
+/// `incompatible_tensor_index` at `span` and return `Err(())`. The result does
+/// not promise rollback of earlier inference changes.
 pub(super) fn unify_tensor_shape_indices(
     checker: &mut TypeChecker<'_>,
     left_shape: IndexId,
@@ -278,9 +338,14 @@ pub(super) fn unify_tensor_shape_indices(
     })
 }
 
-/// Constrain the rank-2 `matmul` intrinsic result shape. The intrinsic keeps
-/// its existing rank-2 peer contract; the glyph's rank-1 promotion uses the
-/// explicitly separate [`constrain_glyph_matmul_result_shape`] wrapper below.
+/// Constrain named `matmul` for rank-two or leading-batch tensor operands.
+///
+/// Rank-two `[M, K]` by `[K, N]` gives `[M, N]`. Rank-three/four receivers
+/// also admit a rank-two-or-higher argument whose batch axes are an exact prefix
+/// of the receiver's. A rank-one argument is rejected here, unlike glyph GEMV.
+/// Invalid known ranks or dimension equalities append diagnostics without pinning
+/// a result; a non-tensor operand leaves this shape hook inactive. Element typing
+/// and call arity must already have been checked by the caller.
 pub(super) fn constrain_matmul_result_shape(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -300,6 +365,10 @@ pub(super) fn constrain_matmul_result_shape(
 
 /// Constrain the glyph `·` result shape, admitting a rank-1 RHS `[K]` as the
 /// GEMV promotion of `[K, 1]` and demoting the observable result to `[M]`.
+///
+/// Only rank-two receivers get this promotion. Other admitted shapes, diagnostic
+/// behavior, and the requirement for checked tensor operands match the named
+/// matmul hook. A rank-one RHS must still be represented as a one-entry tuple.
 pub(super) fn constrain_glyph_matmul_result_shape(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -333,6 +402,8 @@ fn matmul_operand_tuple(
     }
 }
 
+/// Share contraction rules while keeping glyph-only GEMV promotion explicit.
+/// Both operands must expose tuple rank before equality constraints can be added.
 fn constrain_matmul_result_shape_with_rank1(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -365,13 +436,10 @@ fn constrain_matmul_result_shape_with_rank1(
     ) else {
         return;
     };
-    // U1 head-axis: a rank-3/4 receiver over a rank-2+ argument is the
-    // batched contraction (leading head axes). The argument's leading
-    // batch dims must be a PREFIX of the receiver's (the GQA share: K/V
-    // per kv-head broadcast over q-per-kv heads); the result carries the
-    // receiver's full batch dims over `[M, N]`. The rank-1 GEMV promotion
-    // stays rank-2-only — a batched contraction requires a trailing
-    // `[K, N]` matrix on the argument.
+    // Leading batch axes use prefix matching, not right-aligned broadcast.
+    // This lets one argument matrix be shared across the receiver's extra head
+    // axes without changing their order. GEMV promotion stays rank-two-only:
+    // batched contraction requires a trailing `[K, N]` argument matrix.
     if receiver_tuple.len() >= 3 && receiver_tuple.len() <= 4 {
         constrain_batched_matmul_result_shape(
             checker,
@@ -424,12 +492,14 @@ fn constrain_matmul_result_shape_with_rank1(
     checker.constrain_index_equal(result_shape, result, span);
 }
 
-/// Constrain the batched matmul result shape (U1 head-axis): receiver
+/// Constrain leading-batch matmul: receiver
 /// `[B…, M, K]` × argument `[b…, K, N]` → `[B…, M, N]`, where the
 /// argument's batch dims `b…` are a PREFIX of the receiver's `B…`. A
 /// prefix-axis mismatch, a too-high argument rank, or a rank-1 argument
-/// reuses the existing typed matmul issues (`incompatible_tensor_index`
-/// from the unifier, or the rank codes) — no new locale-backed codes.
+/// emits a typed matmul rank issue or `incompatible_tensor_index` from the
+/// unifier. The caller guarantees a receiver tuple of rank three or four;
+/// batch and contraction checks precede the result constraint, but earlier
+/// successful equalities are not rolled back if a later axis fails.
 fn constrain_batched_matmul_result_shape(
     checker: &mut TypeChecker<'_>,
     receiver_tuple: &[IndexId],
@@ -472,8 +542,10 @@ fn constrain_batched_matmul_result_shape(
     checker.constrain_index_equal(result_shape, result, span);
 }
 
-/// Constrain the `gather` result shape: table `[.., D]` and ids `[n]` give
-/// `[n, D]`. Shape holes on either operand leave the result unconstrained.
+/// Constrain the `gather` result shape: table `[.., D]` and ids `[n]` give `[n, D]`.
+/// Requires a receiver tuple with at least two axes and a one-axis ids tuple.
+/// Other types, ranks, and non-tuple shapes leave the result unconstrained without
+/// diagnostics; argument admission belongs to the intrinsic checker.
 fn constrain_gather_result_shape(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -510,9 +582,10 @@ fn constrain_gather_result_shape(
 /// Constrain `result_shape` to the transpose of `receiver`'s shape.
 ///
 /// For a rank-2 receiver [R, C], the result is [C, R]. For rank-1, it is
-/// identity. For rank-3+ (U3 head-axis batched transpose), the leading
-/// batch axes stay verbatim and the trailing `[M, N]` pair swaps:
-/// `[B…, M, N] → [B…, N, M]`. Shape holes are preserved.
+/// identity when represented as a tuple. For higher ranks the leading batch
+/// axes stay verbatim and the trailing `[M, N]` pair swaps:
+/// `[B…, M, N] → [B…, N, M]`. Non-tuple shapes leave the result unconstrained;
+/// dimension holes within a tuple are retained. Glyph rank admission is separate.
 fn constrain_transpose_result_shape(
     checker: &mut TypeChecker<'_>,
     receiver_shape: IndexId,
@@ -555,7 +628,9 @@ fn constrain_transpose_result_shape(
 /// Reuses the broadcast constraint solver; element strict-equality is already
 /// enforced by the `TensorPeer` parameter resolution against the argument.
 /// This is the named elementwise method path only; the numeric `+` glyph
-/// enforces exact shape equality in `ops.rs` instead.
+/// enforces exact shape equality in `ops.rs` instead. Missing tensor shapes
+/// leave the result unchanged; broadcast conflicts are diagnosed by the solver.
+/// Success adds an equality from the result to the merged shape.
 pub(super) fn constrain_elementwise_result_shape(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -574,6 +649,8 @@ pub(super) fn constrain_elementwise_result_shape(
     }
 }
 
+/// Resolve a type and peel access markers, returning only a tensor's shape.
+/// Matrix/vector families return `None`; this is not a general shaped-type query.
 fn tensor_shape_id(checker: &mut TypeChecker<'_>, ty: TypeId) -> Option<IndexId> {
     let resolved = checker.resolve_inferred_type(ty);
     let resolved = checker.types.peel_access_marker(resolved).1;
@@ -583,12 +660,13 @@ fn tensor_shape_id(checker: &mut TypeChecker<'_>, ty: TypeId) -> Option<IndexId>
     }
 }
 
-/// Conversion-row twin of the retired `from_flat` method form's flat-count
-/// solve: in `flat ↦ tensor<…, [.., _]>` the target type is authoritative, so
-/// a single `_` extent in the target figura is solved from the flat source's
-/// static element count. Count-less sources and
-/// multi-hole or whole-shape holes stay unsolved for the finalize hole check
-/// (`cannot_infer_tensor_shape`).
+/// Infer one target extent from a flat conversion source's known element count.
+///
+/// The caller supplies a tensor target's shape and an already-checked source.
+/// Expression-only list literals and recorded binding lengths supply counts;
+/// other expressions do nothing. Only one tuple-dimension hole can be solved.
+/// Multiple holes, unknown factors, or a whole-shape hole remain for finalization;
+/// product overflow or non-exact division emits an incompatible-index diagnostic.
 pub(super) fn constrain_conversio_target_hole_from_flat_count(
     checker: &mut TypeChecker<'_>,
     flat_expr: &HirExpression,
@@ -600,14 +678,14 @@ pub(super) fn constrain_conversio_target_hole_from_flat_count(
     }
 }
 
-/// Conversion-row twin of the `from_flat` method form's shape-VALUE argument:
-/// a target figura that is a single `list<int>` value name
-/// (`data ↦ tensor<f32, shape>`) is a runtime value shape. When the binding
-/// carries a literal-list shape witness — the same fact [`shape_list_index`]
-/// recovers for the method form — the witness becomes the conversion's
-/// authoritative static extents. Runtime-computed shape lists keep their
-/// runtime extent; the conversion's runtime call checks the flat count
-/// against the value's product. `None` keeps the written target.
+/// Refine a list-to-tensor target whose shape names a witnessed integer list.
+///
+/// First require an admitted list-to-tensor source/target pair. A target shape
+/// naming an integer-list binding, directly or through a one-entry tuple, can use
+/// that binding's recorded literal shape witness as authoritative extents. Scalar
+/// integer bindings do not become shape lists. Returns `None` when inapplicable or
+/// unwitnessed; the caller then retains the written target. No diagnostic or count
+/// check is produced here, and an unwitnessed runtime value shape is not inferred.
 pub(super) fn conversio_value_shape_target(
     checker: &mut TypeChecker<'_>,
     source_ty: TypeId,
@@ -652,6 +730,9 @@ pub(super) fn conversio_value_shape_target(
     Some(checker.types.tensor_with_shape(elem, witness))
 }
 
+/// Extract the requested shape, solve one hole from a known receiver count if
+/// possible, then relate it to the result. Count equality for fully known shapes
+/// is not checked here; failure to extract a shape leaves the result unchanged.
 fn constrain_reshape_result_shape(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -671,7 +752,9 @@ fn constrain_reshape_result_shape(
 /// Resolve one structural shape-list hole when the flat element count and all
 /// other extents are statically known. Runtime constructors still validate the
 /// final count; this contributes a static result shape only when the division
-/// is unique and exact.
+/// is unique and exact. No hole, multiple holes, an unknown factor, or a zero
+/// known product leaves inference unchanged. Product overflow and a non-exact
+/// quotient append an incompatible-index diagnostic without solving the hole.
 fn infer_single_shape_hole_from_count(
     checker: &mut TypeChecker<'_>,
     shape: IndexId,
@@ -729,6 +812,9 @@ fn infer_single_shape_hole_from_count(
     checker.constrain_index_equal(dims[*hole_axis], inferred, span);
 }
 
+/// Multiply evaluable tensor dimensions with checked `u64` arithmetic.
+/// Unknown shapes, unevaluable dimensions, and overflow return `None`; an empty
+/// shape tuple has the empty-product count one. This helper emits no diagnostics.
 fn static_tensor_element_count(checker: &mut TypeChecker<'_>, ty: TypeId) -> Option<u64> {
     let shape = tensor_shape_id(checker, ty)?;
     let shape = checker.resolve_index(shape);
@@ -744,6 +830,8 @@ fn static_tensor_element_count(checker: &mut TypeChecker<'_>, ty: TypeId) -> Opt
     })
 }
 
+/// Count expression-only list elements, or recover a binding's recorded count.
+/// Spread/inference elements and other expression forms have no static count here.
 fn static_collection_length(checker: &TypeChecker<'_>, expr: &HirExpression) -> Option<u64> {
     match &expr.kind {
         HirExpressionKind::Array(elements)
@@ -763,21 +851,32 @@ fn static_collection_length(checker: &TypeChecker<'_>, expr: &HirExpression) -> 
 pub(super) enum StaticIndexRange {
     /// No proof either way (runtime index, symbolic bound, rank mismatch).
     Unknown,
-    /// Every literal coordinate is within the literal extents.
+    /// Every recognized constant coordinate is within the literal extents.
+    /// For a direct tensor range, this covers endpoints only, not step validity.
     InRange,
-    /// A literal coordinate contradicts the extent on `axis`.
+    /// A recognized coordinate or slice window contradicts a static bound.
     OutOfRange {
+        /// Diagnostic coordinates; slices use start and effective last endpoint.
         indices: Vec<i128>,
+        /// Exclusive upper bound of the failing axis, measured in elements.
         bound: u64,
+        /// Zero-based receiver axis; the generic coordinate scan reports the first failure.
         axis: usize,
     },
 }
 
-/// Classify a literal index against a receiver's literal static bound.
+/// Classify constant coordinates against literal bounded-container or tensor extents.
 ///
-/// This is deliberately literal-only. Index parameters, inference holes,
-/// dynamic shapes, and arithmetic expressions all decline here and remain
-/// runtime policy.
+/// Resolves the receiver and peels access markers. Scalar/coordinate-list indices
+/// may fold expressions over recorded module constants or compile-time locals;
+/// runtime bindings are excluded even if their current value is known. Unsupported
+/// expressions, symbolic extents, and coordinate-rank mismatches yield `Unknown`,
+/// not a diagnostic or proof of safety.
+///
+/// A direct range is special-cased only for rank-one tensors: signed literal
+/// endpoints are checked, inclusive end becomes a saturating exclusive end, and
+/// the step is ignored. `InRange` on that path is not full slice validation.
+/// The function emits nothing; reporting and runtime-check policy belong to callers.
 pub(super) fn classify_static_index_range(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -852,7 +951,11 @@ pub(super) fn classify_static_index_range(
     StaticIndexRange::InRange
 }
 
-/// Report a provably out-of-range index at the index expression's span.
+/// Append one incompatible-operand diagnostic for an `OutOfRange` proof.
+///
+/// Uses the index expression's span and named `index`, `bound`, and zero-based
+/// `axis` arguments. `Unknown` and `InRange` are silent; the expression is not
+/// rechecked and the range must describe this receiver/index pair.
 pub(super) fn report_static_index_oob(
     checker: &mut TypeChecker<'_>,
     index: &HirExpression,
@@ -876,10 +979,11 @@ pub(super) fn report_static_index_oob(
     }
 }
 
-/// Reject a literal index that contradicts a receiver's literal static bound.
+/// Classify and report a constant index contradicting a literal static bound.
 ///
-/// The diagnostic span is the index expression itself so the source location
-/// identifies the proven failure.
+/// Assumes ordinary index typing has already been handled. Unknown evidence is
+/// silent; any proven failure uses the index span. Does not change the expression's
+/// type or return an error sentinel, so callers must retain checker diagnostics.
 pub(super) fn reject_static_bounded_index_oob(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -892,6 +996,13 @@ pub(super) fn reject_static_bounded_index_oob(
 /// Check a two-axis matrix bracket list whose range slots retain their axes.
 /// Integer slots select coordinates; two ranges produce a matrix block, while
 /// one range produces a row or column vector.
+///
+/// `access` supplies the matrix element and shape and routes lists with a range
+/// or invalid non-expression slot here. Exactly two expression slots are required.
+/// Check slot types, annotate the list with capacity two, and require literal
+/// endpoints/positive steps sufficient to compute every retained extent. Proven
+/// bounds failures and missing static extents return `error_type`; scalar-type
+/// diagnostics can coexist with a computed result. `_receiver_ty` is unused.
 pub(super) fn check_matrix_bracket_slot_list_index(
     checker: &mut TypeChecker<'_>,
     _receiver_ty: TypeId,
@@ -1088,6 +1199,14 @@ pub(super) fn check_matrix_bracket_slot_list_index(
 
 /// Check a bracket list whose elements independently retain or drop tensor axes.
 /// Integer slots select coordinates; range slots slice and retain their axis.
+///
+/// The caller supplies the tensor's element and shape; this function checks slot
+/// expressions and sets the coordinate list's bounded-array type. A known tuple
+/// rank must match the slot count. Spreads, holes, or rank mismatch diagnose and
+/// recover with a fresh tensor shape. All-scalar slots return `elem`; retained
+/// ranges produce a tensor with known extents only when every range can be proved
+/// statically, otherwise a fresh shape hole. Proven bounds failures append errors
+/// but do not force an error-type return, so diagnostics remain authoritative.
 pub(super) fn check_tensor_bracket_slot_list_index(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -1280,14 +1399,16 @@ pub(super) fn check_tensor_bracket_slot_list_index(
     tensor_with_fresh_shape(checker, elem)
 }
 
-/// Check a bracket range read on a rank-1 tensor: `t[lo ‥ hi]` reads a sliced
-/// tensor, not a list window (operator ruling 2026-10-17: every slot of a
-/// bracket index takes a range, with step; out of range, the bracket dies).
+/// Check a direct rank-one tensor range, retaining the tensor family.
 ///
-/// Direct scalar ranges are admitted only on rank-1 tensors; rank-N bracket
-/// lists use [`check_tensor_bracket_slot_list_index`] to retain/drop axes.
-/// The caller guarantees the receiver is a tensor and passes its element type
-/// and shape.
+/// The caller supplies a tensor receiver's element and shape. A known tuple rank
+/// other than one is diagnosed; an unknown rank proceeds without guessing. Bounds
+/// and an optional step must type as integer scalars. Literal unsigned endpoints,
+/// a literal/default step, and a literal receiver extent can determine the output
+/// length; otherwise recovery returns a fresh shape hole. Static endpoint checking
+/// runs independently of length inference and may emit an out-of-bounds error
+/// without changing the returned tensor type. Non-range input also returns a fresh
+/// shape without a new diagnostic; `access` normally guarantees the range form.
 pub(super) fn check_tensor_bracket_range_index(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -1380,17 +1501,16 @@ pub(super) fn check_tensor_bracket_range_index(
     result
 }
 
-/// Check a bracket range read on a register vector: `v[lo ‥ hi]` slices to a
-/// vector whose width is computed at compile time from literal bounds and step
-/// (operator ruling 2026-10-17: a slice stays in its family, and its shape is
-/// computed at compile time when the bounds are constant).
+/// Check a register-vector range with a statically computed result width.
 ///
-/// A register vector carries a literal width, so a non-literal bound or step
-/// cannot leave the slice width unknown the way a tensor shape hole can; that
-/// decline is its own issue rather than a silent `lista` window.
-///
-/// The caller guarantees the receiver is a vector and passes its element type
-/// and width.
+/// The caller supplies the vector's element and width and a range expression.
+/// Endpoints and optional step are checked as integer scalars, then must be
+/// unsigned literal values (default step one); the width must be literal too.
+/// Non-range input or missing static data returns `error_type`, with a named
+/// static-bounds diagnostic for the latter. Reversed/out-of-width windows and
+/// zero step report the shared out-of-bounds issue and return `error_type`.
+/// Otherwise the result is a vector of the ceiling-divided window length;
+/// integer-type diagnostics do not themselves suppress that result.
 pub(super) fn check_vector_bracket_range_index(
     checker: &mut TypeChecker<'_>,
     elem: TypeId,
@@ -1483,8 +1603,11 @@ pub(super) fn check_vector_bracket_range_index(
     checker.types.vector_with_width(elem, sliced_width)
 }
 
-/// Axis extents of a tensor type, resolved; `None` when the type is not a
-/// tensor or its shape is not a literal/tuple of dimensions.
+/// Resolve tensor or matrix axes after peeling access markers.
+///
+/// Tuple dimensions are individually resolved; a bare literal shape is one axis.
+/// Other whole-shape forms and other type families return `None`. An empty tuple
+/// yields `Some` with no axes, distinct from an unavailable shape.
 fn tensor_axis_extents(checker: &mut TypeChecker<'_>, ty: TypeId) -> Option<Vec<IndexExpr>> {
     let resolved = checker.resolve_inferred_type(ty);
     let (_, payload) = checker.types.peel_access_marker(resolved);
@@ -1515,8 +1638,12 @@ fn is_definite_extent(extent: &IndexExpr) -> bool {
 }
 
 /// Record the extent each `apud` coordinate binder of a tensor iteration
-/// walks, so an index by that binder is provably in range of a tensor of the
-/// same axis extent.
+/// walks, so indexing by that binder can use same-position extent equality.
+///
+/// Coordinate definitions belong to this checker's loop/reduction bindings. Only
+/// tensor/matrix shapes with matching coordinate counts are recorded; inference
+/// holes and unspecified dimensions provide no evidence. The caller owns scope
+/// lifetime. This helper neither checks the body nor emits diagnostics.
 pub(super) fn record_coordinate_binder_extents(
     checker: &mut TypeChecker<'_>,
     iterable_ty: TypeId,
@@ -1537,13 +1664,16 @@ pub(super) fn record_coordinate_binder_extents(
 }
 
 /// Warn when `t[i]` inside a kernel indexes a tensor with an index the
-/// checker cannot prove in range (gpu-reset K11).
+/// checker cannot prove in range using local literal or coordinate-binder evidence.
 ///
 /// The form stays checked at run time; the warning suggests the range type.
 /// A component is proven when it is an in-range literal, or an `apud`
 /// coordinate binder of a tensor iteration whose same-position axis has the
-/// indexed tensor's extent on that axis. Anything else (arithmetic, a
-/// parameter, a local, a list value) is unproven. Never an error.
+/// indexed tensor's extent on that axis. Compile-time expressions accepted by the
+/// static classifier also count as proven; other arithmetic, parameters, runtime
+/// locals, and non-literal list values remain unproven. Tensor and matrix receivers
+/// are considered only in a kernel entry; other contexts are silent. The warning
+/// does not alter a type or remove runtime checks. Never an error.
 pub(super) fn warn_unproven_kernel_index(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -1555,8 +1685,8 @@ pub(super) fn warn_unproven_kernel_index(
     let Some(extents) = tensor_axis_extents(checker, receiver_ty) else {
         return;
     };
-    // A fully literal index is the static range classifier's: in range needs
-    // no warning, out of range is already an error.
+    // A decisive static classification needs no advisory warning: in-range is
+    // proven, and out-of-range belongs to the caller's error-reporting path.
     if !matches!(
         classify_static_index_range(checker, receiver_ty, index),
         StaticIndexRange::Unknown
@@ -1597,6 +1727,7 @@ pub(super) fn warn_unproven_kernel_index(
     }
 }
 
+/// Append the advisory diagnostic without promoting uncertain bounds to an error.
 fn warn_kernel_index(checker: &mut TypeChecker<'_>, span: Span) {
     checker.errors.push(
         SemanticError::structured(
@@ -1607,13 +1738,13 @@ fn warn_kernel_index(checker: &mut TypeChecker<'_>, span: Span) {
     );
 }
 
-/// Check the index of a vector lane access `v[k]`.
+/// Diagnose a constant lane outside a register vector's resolved literal width.
 ///
-/// A constant lane outside the literal width is provably out of bounds (the
-/// shared index-bounds family). A run-time index is the checked lane select:
-/// it is bounds-checked when the value runs, exactly like a `lista` index, so
-/// there is nothing to reject here. A symbolic width cannot be bounds-checked
-/// here either; the lowered projection is validated against the concrete width.
+/// Ordinary integer-index typing belongs to `access`. This helper peels access
+/// markers and uses the shared constant-expression evaluator, not binding lookup.
+/// Non-vector receivers, nonconstant indices, and symbolic widths are silent and
+/// remain for later validation/runtime checks. A proven failure appends the shared
+/// bounds diagnostic at the index span; no HIR or return type is changed.
 pub(super) fn check_vector_lane_index(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -1645,6 +1776,11 @@ pub(super) fn check_vector_lane_index(
     }
 }
 
+/// Extract a literal axis-bound vector, or an empty vector when unavailable.
+///
+/// Resolves the outer shape only: tuple children must already be literal nodes.
+/// One nonliteral child discards all bounds rather than proving a partial prefix.
+/// A bare literal is rank one; an empty tuple also yields an empty vector.
 fn static_tensor_bounds(checker: &mut TypeChecker<'_>, shape: IndexId) -> Vec<u64> {
     let shape = checker.resolve_index(shape);
     match checker.types.get_index(shape).clone() {
@@ -1684,6 +1820,9 @@ fn static_index_values(checker: &TypeChecker<'_>, expr: &HirExpression) -> Optio
     }
 }
 
+/// Fold only names admitted as compile-time bindings, even though the recorded
+/// integer-value map can also contain facts about runtime locals. `None` means
+/// either that provenance check or the integer evaluator could not prove a value.
 fn static_index_value(checker: &TypeChecker<'_>, expr: &HirExpression) -> Option<i128> {
     if !names_only_compile_time_values(checker, expr) {
         return None;
@@ -1691,7 +1830,9 @@ fn static_index_value(checker: &TypeChecker<'_>, expr: &HirExpression) -> Option
     super::integer_range::const_int_value_resolved(expr, &checker.const_int_values)
 }
 
-/// Whether every name `expr` reads is a compile-time binding.
+/// Guard names in the path/unary/binary forms supported by integer folding.
+/// Other forms pass this guard but must still be accepted by the evaluator;
+/// this is not a general-purpose traversal of every name an expression can read.
 fn names_only_compile_time_values(checker: &TypeChecker<'_>, expr: &HirExpression) -> bool {
     match &expr.kind {
         HirExpressionKind::Path(def_id) => {
@@ -1707,6 +1848,8 @@ fn names_only_compile_time_values(checker: &TypeChecker<'_>, expr: &HirExpressio
     }
 }
 
+/// Read unsigned integer literals with any chain of unary negations into `i128`.
+/// Unlike index folding, this excludes named constants and binary arithmetic.
 fn static_signed_numerus_literal(expr: &HirExpression) -> Option<i128> {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => Some(i128::from(*value)),
@@ -1717,6 +1860,8 @@ fn static_signed_numerus_literal(expr: &HirExpression) -> Option<i128> {
     }
 }
 
+/// Render one coordinate as a scalar and all other counts as bracketed lists.
+/// This is a diagnostic argument, not source re-emission or a portable encoding.
 fn format_static_index(indices: &[i128]) -> String {
     if indices.len() == 1 {
         return indices[0].to_string();
@@ -1725,6 +1870,7 @@ fn format_static_index(indices: &[i128]) -> String {
     format!("[{}]", values.join(", "))
 }
 
+/// Read exactly an unsigned HIR integer-literal node; all other forms are unknown.
 fn static_numerus_literal(expr: &HirExpression) -> Option<u64> {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => Some(*value),
@@ -1732,6 +1878,11 @@ fn static_numerus_literal(expr: &HirExpression) -> Option<u64> {
     }
 }
 
+/// Intern literal shape tuples or reuse a named binding's stored shape witness.
+///
+/// Empty literal lists produce empty tuples. Spread/inference slots, negative or
+/// computed values, and other expression forms return `None`; runtime-expression
+/// IDs must not escape into initializer witnesses through this extractor.
 fn static_numerus_list_index(
     checker: &mut TypeChecker<'_>,
     expr: &HirExpression,
@@ -1756,11 +1907,17 @@ fn static_numerus_list_index(
     }
 }
 
-/// Apply the explicit ordered-axis expansion contract when both shapes carry
-/// static witnesses. Inserted target axes do not consume a source axis. A
-/// source singleton may stretch with stride zero; all other mapped axes must
-/// have equal extents. The selected injection minimizes stretches, then picks
-/// the rightmost target axes to make singleton expansion deterministic.
+/// Relate an explicit expansion target to a checked tensor receiver.
+///
+/// Extract the shape-list witness and constrain the result to it before looking
+/// for an ordered injection of source axes into target axes. Known singletons may
+/// stretch; unknown dimensions remain potential runtime matches. Missing shape
+/// evidence is silent, while non-tuple shapes or no compatible mapping diagnose.
+/// Mapping failure does not roll back the result/target equality already added.
+/// A mapped target hole takes the source extent, using receiver-expression/axis
+/// identity when the source itself has no definite extent. Inserted axes consume
+/// no source dimension; matching equal axes are related without forcing a stretch
+/// to be equal. The selected map minimizes stretches, then favors rightmost axes.
 fn constrain_expanded_result_shape(
     checker: &mut TypeChecker<'_>,
     receiver: &HirExpression,
@@ -1823,6 +1980,8 @@ fn constrain_expanded_result_shape(
     }
 }
 
+/// Compare resolved dimension identity or equal literal/parameter/runtime terms.
+/// Does not solve holes, normalize affine expressions, or add a constraint.
 fn dimensions_provably_equal(checker: &mut TypeChecker<'_>, left: IndexId, right: IndexId) -> bool {
     let left = checker.resolve_index(left);
     let right = checker.resolve_index(right);
@@ -1848,14 +2007,20 @@ type PickedAxis = (usize, IndexId, IndexId, usize, bool);
 type BestAxisMapping = (usize, Vec<usize>, Vec<PickedAxis>);
 
 /// Source-axis to target-axis choices, ranked by stretch count and then by
-/// rightmost target positions. Unknown dimensions are potential runtime matches;
-/// the carrier performs their exact-or-singleton check after selecting the same
-/// deterministic map. Static incompatible dimensions still fail here.
+/// rightmost target positions. Inference, runtime, parameter, affine, and division
+/// terms are potential runtime matches, not static equality proofs. Incompatible
+/// definite dimensions fail unless a source singleton can stretch. `None` means
+/// no ordered injection was found, including source rank greater than target rank;
+/// an empty source succeeds with an empty mapping. The search enumerates candidates
+/// and does not itself emit diagnostics or equate dimensions.
 fn best_expanded_axis_mapping(
     checker: &mut TypeChecker<'_>,
     source: &[IndexId],
     target: &[IndexId],
 ) -> Option<Vec<(usize, IndexId, IndexId, bool)>> {
+    // Enumerate increasing target positions so inserted target axes do not
+    // consume source axes. Retain the full target-position vector for tie-breaking;
+    // choosing the first compatible position greedily could miss a better mapping.
     fn visit(
         checker: &mut TypeChecker<'_>,
         source: &[IndexId],
@@ -1949,6 +2114,14 @@ fn best_expanded_axis_mapping(
     })
 }
 
+/// Preserve the strongest available identity for a checked scalar shape term.
+///
+/// Recognizes nonnegative literals, exact division by a positive literal, and
+/// affine literal offsets before falling back to parameter, scalar-binding, or
+/// expression-local runtime identity. Invalid recognized constant/affine/division
+/// terms return `None`; other integer expressions use runtime expression identity.
+/// The fallback requires an analyzed integer type. New terms are interned in this
+/// checker's index arena.
 fn index_term_for_shape_expression(
     checker: &mut TypeChecker<'_>,
     expr: &HirExpression,
@@ -2010,7 +2183,8 @@ fn index_term_for_shape_expression(
 
 /// Flatten a chain of addition/subtraction by signed integer literals, just
 /// as type-position Figura lowering does. Other binary forms remain one
-/// expression and use the scalar-expression fallback below.
+/// expression and use the scalar-expression fallback in the caller. Overflow
+/// stops flattening at the remaining base; `offset` retains the accumulated suffix.
 fn flatten_shape_affine_expression<'a>(
     expr: &'a HirExpression,
     offset: &mut i128,
@@ -2045,8 +2219,10 @@ fn flatten_shape_affine_expression<'a>(
 }
 
 /// Shape arguments may contain source holes and runtime extents. Keep the
-/// literal-only extractor above for initializer witnesses, where carrying an
-/// expression-local runtime id past its evaluation boundary would be unsound.
+/// literal-only `static_numerus_list_index` for initializer witnesses, where an
+/// expression-local runtime ID must not outlive its evaluation boundary. Array
+/// slots may be checked integer expressions or fresh inference holes; spreads and
+/// unsupported expressions return `None`. Named lists require a stored witness.
 fn shape_list_index(checker: &mut TypeChecker<'_>, expr: &HirExpression) -> Option<IndexId> {
     match &expr.kind {
         HirExpressionKind::Array(elements) => {
@@ -2068,8 +2244,13 @@ fn shape_list_index(checker: &mut TypeChecker<'_>, expr: &HirExpression) -> Opti
     }
 }
 
-/// Output shape for axis-0 `sectio(start, end[, step])` when input rank and
-/// bounds are static.
+/// Compute axis-zero slice length while retaining the trailing dimension IDs.
+///
+/// `start` and exclusive `end` are unsigned values; `step` must be positive.
+/// Resolves the outer input shape as a tuple or bare literal, but does not require
+/// literal trailing extents or check the window against the input extent. Returns
+/// `None` for reversed bounds, zero step, empty rank, or unknown rank. Equal bounds
+/// yield a zero first extent. Successful output is always a tuple shape.
 fn sectio_axis0_shape(
     checker: &mut TypeChecker<'_>,
     input_shape: IndexId,
