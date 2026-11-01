@@ -39,6 +39,7 @@ pub mod analyzed_application;
 pub mod annotation_contract;
 pub mod broadcast_reduction;
 pub mod capability;
+pub use radix_types::companion_abi;
 pub mod def_id_closure;
 pub mod error;
 pub mod evm_contract;
