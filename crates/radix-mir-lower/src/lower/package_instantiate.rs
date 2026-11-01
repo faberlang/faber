@@ -1,6 +1,6 @@
 //! Package-link instantiation of leftover generic `Definition` callees.
 //!
-//! Unit lowering keys instances by [`MirMonomorphizationKey`] `(source,
+//! Unit lowering keys instances by [`radix_mir::MirMonomorphizationKey`] `(source,
 //! type_args, shape_args)` and then drops the generic template. Package
 //! linking previously re-identified every instance by `function.source`
 //! alone, so `_sgd_family<[2,2]>` and `_sgd_family<[8,8]>` collapsed and
