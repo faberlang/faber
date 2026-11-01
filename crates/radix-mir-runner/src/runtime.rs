@@ -2150,9 +2150,23 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         // Retain validated index cells to avoid an extent-vector allocation.
         let index = self.index_cells_arg(index, span, ERR_ACCIPE_INVALID_INDEX)?;
         let checked = !matches!(self.types.get(return_ty.semantic_id()), Type::Option(_));
+        self.tensor_get_at_cells(&tensor, &index.borrow(), checked, span)
+    }
+
+    /// The `tensor_get` ladder over already-materialized index cells: offset
+    /// computation, dense fast read with residency error surfacing, view
+    /// fallback, and the checked/optional miss contract. The intrinsic and
+    /// the pre-decoded fast path share this core so their behavior agrees.
+    pub(crate) fn tensor_get_at_cells(
+        &mut self,
+        tensor: &Rc<RefCell<TensorValue>>,
+        cells: &[Value],
+        checked: bool,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
         let located = {
             let borrow = tensor.borrow();
-            tensor_flat_offset_cells(&borrow.shape, &index.borrow()).map(|offset| {
+            tensor_flat_offset_cells(&borrow.shape, cells).map(|offset| {
                 let dense = borrow.is_dense_row_major()
                     && borrow.logical_len().is_some_and(|count| offset < count);
                 (offset, dense)
@@ -2178,7 +2192,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 },
             }
         } else {
-            self.tensor_read_at(&tensor, offset, span)?
+            self.tensor_read_at(tensor, offset, span)?
         };
         match read {
             Some(value) => Ok(value),
@@ -3772,7 +3786,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         };
         let tensor = self.tensor_arg(receiver, span)?;
         let element = self.tensor_element_type(return_ty);
-        let width = element.and_then(|element| self.prepared.width_facts.effective(self.types, element));
+        let width =
+            element.and_then(|element| self.prepared.width_facts.effective(self.types, element));
         let int_width = width.unwrap_or(NumericWidth::I64);
         let float_width = width
             .filter(|width| width.is_float())
@@ -5689,7 +5704,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return self.tensor_elementwise_or_scalar(args, span, "tensor extremum", op, return_ty);
         }
         // Inf extrema must not round arbitrary-precision operands through f64.
-        if self.prepared.width_facts.effective(self.types, return_ty.semantic_id())
+        if self
+            .prepared
+            .width_facts
+            .effective(self.types, return_ty.semantic_id())
             == Some(NumericWidth::Inf)
         {
             return self.inf_extremum(args, span, take_greater);
