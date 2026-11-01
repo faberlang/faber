@@ -1,6 +1,6 @@
 //! HIR-to-MIR lowering for one semantically analyzed module.
 //!
-//! [`lower_analyzed_unit`] reads a coherent `AnalyzedModuleApplicationView`: HIR, resolver,
+//! `lower_analyzed_unit` reads a coherent `AnalyzedModuleApplicationView`: HIR, resolver,
 //! type/symbol arenas, shape obligations, imports, and device/CLI/display facts from one analysis.
 //! Required expression and callable types must already exist; this is not a typechecker. Types and
 //! symbols synthesized here extend owned clones, leaving the analyzed input unchanged.
@@ -10,7 +10,7 @@
 //! statement, place, aggregate, and runtime-call lowering. `FunctionBuilder` tracks each body's
 //! storage and control-flow frontier; unfinished blocks become `Unreachable` on extraction.
 //!
-//! Success returns [`LoweredMirUnit`]: a [`ValidatedMir`] program/context plus templates and side
+//! Success returns `LoweredMirUnit`: a `ValidatedMir` program/context plus templates and side
 //! tables that package linking must preserve. Function IDs are program-local; block/local/temp IDs
 //! are function-local; semantic IDs and symbols require their matching arenas. Validation
 //! establishes MIR well-formedness, not support by every target or correctness of runtime effects.

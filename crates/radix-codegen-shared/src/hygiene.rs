@@ -1,14 +1,15 @@
-//! Shared HIR emission hygiene names for Rust, Go, and TypeScript backends.
+//! Compiler-inserted binding spellings and per-function temporary allocation.
 //!
-//! TARGET: rust, go, ts
-//! User declarations keep [`crate::names::NameCatalog`] spellings. This module
-//! names compiler-inserted temporaries with one ASCII letter plus a disambiguator.
+//! User spellings recovered by `names::NameCatalog` stay with user declarations;
+//! compiler temporaries adapt around them. `TempScope` tracks caller-supplied user
+//! names, fixed local spellings, and prior allocations. Its `(kind, key)` mapping
+//! is stable only within that scope, and allocation order affects new names.
 //!
-//! GRAMMAR:
-//!   hygieneName :← letter decimal+
-//!
-//! Runtime prelude symbols (frame shim helpers) intentionally stay
-//! in the runtime namespace and are not routed through this ledger.
+//! The constants and standalone formatting functions do not reserve names or
+//! check collisions. Their callers must arrange a safe lexical namespace and
+//! unique IDs; some families intentionally share a spelling pattern. Runtime
+//! helper names remain in their own namespace. No source resolution, diagnostics,
+//! I/O, or global allocation state lives here.
 
 use std::collections::{HashMap, HashSet};
 
@@ -58,19 +59,17 @@ pub const SLICE_OUT: &str = "out0";
 /// temporaries append an ordinal (`b0_1`, `b0_2`, …).
 pub const UPDATE_BASE: &str = "b0";
 
-/// Rust item-level compiler names. Unlike the temporaries above these name a
-/// generic parameter and a struct field of the emitted item, not a local, so
-/// they do not follow the `letter decimal+` scheme; they are spelled here once
-/// and the Rust emitter references them rather than typing them.
+/// Generic element parameter of a Rust tensor edge-policy provider impl.
 ///
-/// The generic element parameter of a tensor edge-policy provider impl.
+/// This is item-level spelling, not a local allocated or reserved by `TempScope`;
+/// callers must keep the generated item namespace free for it.
 pub const RUST_TENSOR_ELEMENT_PARAM: &str = "__FaberTensorElement";
 
 /// The `PhantomData` marker field of a record whose type parameters are not
 /// otherwise used by a field.
 pub const RUST_STRUCT_TYPE_MARKER_FIELD: &str = "__faber_type_marker";
 
-/// Every fixed hygiene name; a [`TempScope`] never hands one out as a temporary.
+/// Fixed local spellings reserved by [`TempScope`], excluding item-level names.
 const FIXED_NAMES: [&str; 15] = [
     FAC_OK,
     FAC_ERR,
@@ -92,10 +91,11 @@ const FIXED_NAMES: [&str; 15] = [
 /// Per-function compiler temporaries.
 ///
 /// Names are `<letter><n>` with `n` counted per letter from `0` inside one
-/// function, so a function's temporaries do not depend on the module's HIR ids.
-/// A name is never one the function's user bindings or the fixed hygiene names
-/// already hold: the compiler temporary adapts, a user identifier keeps its
-/// spelling. One `(kind, key)` always returns one name within a scope.
+/// function. The counter increments across claimed candidates as well as
+/// successful allocations. Only supplied user names, `FIXED_NAMES`, and prior
+/// allocations are reserved: the caller must include every other live name.
+/// One `(kind, key)` always returns one name within a scope; cloning a scope
+/// copies its state rather than sharing future reservations.
 #[derive(Debug, Clone)]
 pub struct TempScope {
     taken: HashSet<String>,
@@ -122,8 +122,17 @@ impl TempScope {
         }
     }
 
-    /// The temporary for `(kind, key)`, allocating the next free `<kind><n>` on
-    /// first use. `kind` is one of the existing hygiene letters.
+    /// Return the owned spelling for `(kind, key)`, allocating on first use.
+    ///
+    /// Choose an ASCII hygiene letter for `kind`; this is a caller convention,
+    /// not validated here. `key` is caller-defined identity, not a global HIR ID.
+    /// Existing mappings return the same spelling without advancing counters.
+    /// New mappings reserve the next unclaimed `<kind><n>` for the whole scope.
+    ///
+    /// # Panics
+    ///
+    /// With overflow checks enabled, panics if a per-letter `u32` counter is
+    /// exhausted. There is no fallible exhaustion result.
     pub fn name(&mut self, kind: char, key: u32) -> String {
         if let Some(existing) = self.assigned.get(&(kind, key)) {
             return existing.clone();
@@ -244,8 +253,10 @@ pub fn rune_index(scope: u32) -> String {
     format!("n{scope}")
 }
 
-/// `perge`-through-`fac` flag and wrapper-loop label (ruling R3). Labels
-/// live in their own namespace on every target, so one name serves both.
+/// `perge`-through-`fac` flag and wrapper-loop label for a caller-owned route ID.
+///
+/// Both use `k<route>`; the emitter must put labels and variables in separate
+/// target namespaces and keep the spelling free of user-binding collisions.
 #[must_use]
 pub fn perge_route(route: u32) -> String {
     format!("k{route}")
