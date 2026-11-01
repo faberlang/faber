@@ -3284,6 +3284,10 @@ help = "طابق parameter modes بين caller و callee"
 message = "لا يمكن تمرير `{de}` parameter إلى `{in}` أو `{ex}` position"
 help = "طابق parameter modes بين caller و callee"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "لا يمكن أن يشارك kernel argument {position}{?binding| (`|`)} القابل للكتابة التخزين مع argument {overlap}"
+help = "يكتب kernel وسائطه `{in}` و`{own}` بينما تبقى كل وسيطة حية طوال مدة التشغيل، فلا يجوز أن تسمّي وسيطتان تخزينًا واحدًا؛ مرّر tensors منفصلة، أو اربط نسخة مستقلة بـ `← {copy}` / `materialize()` أولا"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "لا يمكن تمرير قيمة `ref` إلى موضع `mut` أو `own`"
 help = "مرر قيمة `mut` أو `own`، أو اربط عبر `copy`"
