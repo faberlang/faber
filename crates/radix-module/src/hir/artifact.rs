@@ -1,6 +1,6 @@
 //! Rebuild one analyzed module and its companion arenas from FHIR bytes.
 //!
-//! [`load_fhir`] delegates schema-version, wire-shape, and referential-integrity gates to
+//! `load_fhir` delegates schema-version, wire-shape, and referential-integrity gates to
 //! [`radix_hir_fhir::decode`], then reconstructs runtime lookup structures. The package loader uses
 //! the same reconstruction path after validating its envelope. Snapshot construction is the inverse
 //! adapter in [`crate::hir::serialize`]; format definitions and codecs remain in `radix_hir_fhir`.
