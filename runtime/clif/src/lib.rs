@@ -165,6 +165,11 @@ pub unsafe fn run_program(arguments: Vec<String>, incipit: Incipit) -> i32 {
     // The entry hands back the process exit status (`main exit <expr>`), 0
     // when it returns nothing.
     let status = unsafe { incipit(arena_pointer) };
+    // The incipit may have installed handles whose slots live in the root
+    // arena. Remove every process-global reference before releasing it, and
+    // close stateful leaves at this same run boundary.
+    sermo::reset_conversations();
+    faber_leaf::reset_execution_state();
     drop(arena);
     flush();
     status
