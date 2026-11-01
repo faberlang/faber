@@ -784,6 +784,172 @@ fn json_genus_alias_field_decodes_as_its_target() {
 }
 
 #[test]
+fn json_genus_nullable_fields_decode_values_null_and_absence_for_each_carrier() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let value_field = interner.intern("value");
+    let numerus = types.primitive(Primitive::Numerus);
+    let nihil = types.primitive(Primitive::Nihil);
+    let json = types.primitive(Primitive::Json);
+    let genus = types.intern(Type::Struct(DefId(73)));
+    let option = types.option(numerus);
+    let alias = types.intern(Type::Alias(DefId(7_300), option));
+    let nullable_union = types.intern(Type::Union(vec![numerus, nihil]));
+
+    for (label, field_ty) in [
+        ("option", option),
+        ("alias of option", alias),
+        ("nullable union", nullable_union),
+    ] {
+        let context = single_field_genus(&types, value_field, DefId(73), field_ty);
+
+        for (case, source, expected) in [
+            (
+                "present value",
+                json_object(&[("value", Value::Int(8))]),
+                Value::Int(8),
+            ),
+            (
+                "explicit null",
+                json_object(&[("value", Value::Nil)]),
+                Value::Nil,
+            ),
+            ("absent", json_object(&[]), Value::Nil),
+        ] {
+            let converted = convert_genus(&types, &context, &interner, json, genus, source)
+                .unwrap_or_else(|error| panic!("{label} {case}: {error:?}"));
+            let Value::Struct(_, fields) = converted else {
+                panic!("{label} {case}: expected genus");
+            };
+            assert_eq!(
+                fields.borrow().get(&value_field),
+                Some(&expected),
+                "{label} {case}"
+            );
+        }
+
+        let invalid = convert_genus(
+            &types,
+            &context,
+            &interner,
+            json,
+            genus,
+            json_object(&[("value", Value::Str("not a number".to_owned()))]),
+        );
+        assert!(
+            invalid.is_err(),
+            "{label}: invalid present payload must fail"
+        );
+    }
+}
+
+#[test]
+fn json_genus_decodes_nullable_values_inside_nested_genera_and_containers() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let amount = interner.intern("amount");
+    let leaf = interner.intern("leaf");
+    let maybe_leaf = interner.intern("maybe_leaf");
+    let values = interner.intern("values");
+    let lookup = interner.intern("lookup");
+    let numerus = types.primitive(Primitive::Numerus);
+    let textus = types.primitive(Primitive::Textus);
+    let json = types.primitive(Primitive::Json);
+    let nullable_num = types.option(numerus);
+    let leaf_def = DefId(74);
+    let outer_def = DefId(75);
+    let leaf_ty = types.intern(Type::Struct(leaf_def));
+    let nullable_leaf = types.option(leaf_ty);
+    let values_ty = types.intern(Type::Array(nullable_num));
+    let lookup_ty = types.intern(Type::Map(textus, nullable_num));
+    let outer_ty = types.intern(Type::Struct(outer_def));
+
+    let mut context = MirValidationContext::new(&types);
+    context.struct_fields.insert(
+        leaf_def,
+        [(amount, MirType::semantic(nullable_num))]
+            .into_iter()
+            .collect(),
+    );
+    context.struct_fields.insert(
+        outer_def,
+        [
+            (leaf, MirType::semantic(leaf_ty)),
+            (maybe_leaf, MirType::semantic(nullable_leaf)),
+            (values, MirType::semantic(values_ty)),
+            (lookup, MirType::semantic(lookup_ty)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+
+    let source = json_object(&[
+        ("leaf", json_object(&[])),
+        ("maybe_leaf", Value::Nil),
+        (
+            "values",
+            Value::Array(Rc::new(RefCell::new(vec![Value::Int(2), Value::Nil]))),
+        ),
+        (
+            "lookup",
+            json_object(&[("empty", Value::Nil), ("present", Value::Int(3))]),
+        ),
+    ]);
+    let converted = convert_genus(&types, &context, &interner, json, outer_ty, source)
+        .expect("nested and container-held nullable values decode");
+    let Value::Struct(_, fields) = converted else {
+        panic!("expected outer genus");
+    };
+    let fields = fields.borrow();
+    let Some(Value::Struct(_, leaf_fields)) = fields.get(&leaf).cloned() else {
+        panic!("expected nested leaf genus");
+    };
+    assert_eq!(leaf_fields.borrow().get(&amount), Some(&Value::Nil));
+    assert!(matches!(fields.get(&maybe_leaf), Some(Value::Nil)));
+    let Some(Value::Array(array)) = fields.get(&values).cloned() else {
+        panic!("expected nullable list");
+    };
+    assert_eq!(array.borrow().as_slice(), &[Value::Int(2), Value::Nil]);
+    let Some(Value::Map(map)) = fields.get(&lookup).cloned() else {
+        panic!("expected nullable map");
+    };
+    assert_eq!(
+        map.borrow().get(&MapKey::Str("empty".to_owned())),
+        Some(&Value::Nil)
+    );
+    assert_eq!(
+        map.borrow().get(&MapKey::Str("present".to_owned())),
+        Some(&Value::Int(3))
+    );
+}
+
+#[test]
+fn json_genus_invalid_nullable_container_payload_fails_as_one_conversion() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let values = interner.intern("values");
+    let numerus = types.primitive(Primitive::Numerus);
+    let json = types.primitive(Primitive::Json);
+    let nullable_num = types.option(numerus);
+    let values_ty = types.intern(Type::Array(nullable_num));
+    let genus = types.intern(Type::Struct(DefId(76)));
+    let context = single_field_genus(&types, values, DefId(76), values_ty);
+    let invalid = json_object(&[(
+        "values",
+        Value::Array(Rc::new(RefCell::new(vec![
+            Value::Int(1),
+            Value::Str("bad".to_owned()),
+        ]))),
+    )]);
+
+    let result = convert_genus(&types, &context, &interner, json, genus, invalid);
+    assert!(
+        result.is_err(),
+        "invalid nullable payload must fail the whole conversion"
+    );
+}
+
+#[test]
 fn lista_conversio_to_queue_and_stack_preserves_order() {
     let mut types = TypeTable::new();
     let element = types.primitive(Primitive::Numerus);

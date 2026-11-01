@@ -8,9 +8,17 @@
 //! 1. `faber check --no-diagnostics` exits with the same status and the same
 //!    `CODE:issue` identity multiset (locations shift by the removed
 //!    annotation line, identities must not);
-//! 2. for single-file cases, where the annotation form formats, `faber
-//!    format --stdout` output is byte-identical — the HIR-driven emitter is
-//!    the identity witness.
+//! 2. for single-file cases, where the annotation form formats, each form
+//!    formats and survives its own formatter — the formatter preserves the
+//!    authored head, never normalizes it — and the explicit
+//!    `--normalize-kernel-heads` pass over the annotation form is
+//!    byte-identical to the head form's formatted document;
+//! 3. the formatted documents check identically.
+//!
+//! The fixture tests below pin the surface behaviors themselves: keyword-head
+//! preservation, annotation-head preservation, explicit normalization
+//! (tiers, fragments, methods, stacked annotations), per-target emit parity,
+//! and convert round trips in every locale.
 //!
 //! Standalone files are checked in file mode; package members are checked by
 //! copying the whole package and rewriting the copies in place, so relative
@@ -422,9 +430,68 @@ fn format_document(path: &Path) -> Result<String, Option<i32>> {
     Ok(String::from_utf8(output.stdout).expect("utf8 stdout"))
 }
 
-/// A single-file case: check identity parity, and byte-identical formatted
-/// documents where the annotation form formats. Both forms live at the same
-/// file name in sibling directories so no output names a path.
+/// `faber format --stdout [--normalize-kernel-heads]` on one path.
+fn format_document_normalized(path: &Path) -> Result<String, Option<i32>> {
+    let output = faber()
+        .arg("format")
+        .arg("--stdout")
+        .arg("--normalize-kernel-heads")
+        .arg(path)
+        .output()
+        .expect("run faber format --normalize-kernel-heads");
+    if !output.status.success() {
+        return Err(output.status.code());
+    }
+    Ok(String::from_utf8(output.stdout).expect("utf8 stdout"))
+}
+
+/// Annotation-form kernel sites: lines whose first word is the kernel marker
+/// with any tier or braced tail (`@ kernel`, `@ nucleum laxus`, …). The en
+/// and la packs spell every corpus kernel site with one of these two words.
+fn kernel_marker_lines(source: &str) -> usize {
+    source
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            let Some(rest) = trimmed.strip_prefix('@') else {
+                return false;
+            };
+            let rest = rest.trim_start();
+            FAMILY_WORDS.iter().any(|word| {
+                rest.starts_with(word)
+                    && !rest[word.len()..].chars().next().is_some_and(is_word_char)
+            })
+        })
+        .count()
+}
+
+/// Keyword-form kernel declaration heads: lines that open with the kernel
+/// word followed by a declaration name (`kernel saxpy(…)`, …).
+fn kernel_head_lines(source: &str) -> usize {
+    source
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            FAMILY_WORDS.iter().any(|word| {
+                trimmed.starts_with(word)
+                    && trimmed[word.len()..]
+                        .chars()
+                        .next()
+                        .is_some_and(char::is_whitespace)
+                    && trimmed[word.len()..]
+                        .trim_start()
+                        .chars()
+                        .next()
+                        .is_some_and(is_word_char)
+            })
+        })
+        .count()
+}
+
+/// A single-file case: check identity parity, and — where the annotation
+/// form formats — source-form preservation in both spellings plus the
+/// explicit normalization witness. Both forms live at the same file name in
+/// sibling directories so no output names a path.
 fn single_file_equivalence(label: &str, original: &str, rewritten: &str) -> Result<(), String> {
     let original_dir = TempDir::new("faber-kernel-head", "annotation");
     let head_dir = TempDir::new("faber-kernel-head", "head");
@@ -442,20 +509,103 @@ fn single_file_equivalence(label: &str, original: &str, rewritten: &str) -> Resu
     }
     if original_ids != head_ids {
         return Err(format!(
-            "{label}: check identities {:?} vs {:?}",
-            original_ids, head_ids
+            "{label}: check identities {original_ids:?} vs {head_ids:?}"
         ));
     }
 
-    if let Ok(original_formatted) = format_document(&original_path) {
-        match format_document(&head_path) {
-            Ok(head_formatted) if original_formatted == head_formatted => Ok(()),
-            Ok(_) => Err(format!("{label}: formatted documents differ")),
-            Err(code) => Err(format!("{label}: head form must format (exit {code:?})")),
-        }
-    } else {
-        Ok(())
+    // The rewrite converted every annotation site: the head document carries
+    // no marker line and one more keyword head per converted site.
+    let original_markers = kernel_marker_lines(original);
+    let original_heads = kernel_head_lines(original);
+    let (head_markers, head_heads) = (kernel_marker_lines(rewritten), kernel_head_lines(rewritten));
+    if head_markers != 0 || head_heads != original_markers + original_heads {
+        return Err(format!(
+            "{label}: rewrite census {head_markers} markers / {head_heads} heads, \
+             expected 0 / {}",
+            original_markers + original_heads
+        ));
     }
+
+    // Where the annotation form fails to format (its own negative exempla),
+    // there is no formatted document to compare.
+    let Ok(formatted_annotation) = format_document(&original_path) else {
+        return Ok(());
+    };
+    let formatted_head = format_document(&head_path)
+        .map_err(|code| format!("{label}: head form must format (exit {code:?})"))?;
+    let normalized = format_document_normalized(&original_path)
+        .map_err(|code| format!("{label}: normalization must format (exit {code:?})"))?;
+
+    // Source-form preservation: each spelling survives its own formatter
+    // byte-for-byte, and the annotation spelling keeps every marker line —
+    // ordinary formatting never normalizes.
+    let annotation_round = formatted_dir_document(&original_dir, &formatted_annotation)?;
+    if annotation_round != formatted_annotation {
+        return Err(format!(
+            "{label}: the annotation head does not survive formatting\n--- first ---\n\
+             {formatted_annotation}--- again ---\n{annotation_round}"
+        ));
+    }
+    let head_round = formatted_dir_document(&head_dir, &formatted_head)?;
+    if head_round != formatted_head {
+        return Err(format!(
+            "{label}: the keyword head does not survive formatting\n--- first ---\n\
+             {formatted_head}--- again ---\n{head_round}"
+        ));
+    }
+    if kernel_marker_lines(&formatted_annotation) != original_markers
+        || kernel_head_lines(&formatted_annotation) != original_heads
+    {
+        return Err(format!(
+            "{label}: formatted annotation form lost its spelling census \
+             ({} markers / {} heads, expected {original_markers} / {original_heads})",
+            kernel_marker_lines(&formatted_annotation),
+            kernel_head_lines(&formatted_annotation)
+        ));
+    }
+    if kernel_marker_lines(&formatted_head) != 0
+        || kernel_head_lines(&formatted_head) != original_markers + original_heads
+    {
+        return Err(format!(
+            "{label}: formatted keyword form lost its spelling census"
+        ));
+    }
+
+    // Explicit normalization: the annotation form passed through
+    // `--normalize-kernel-heads` is byte-identical to the keyword form's own
+    // formatted document — one canonical text per kernel shape.
+    if normalized != formatted_head {
+        return Err(format!(
+            "{label}: normalized annotation form differs from the keyword form\n\
+             --- normalized ---\n{normalized}--- keyword ---\n{formatted_head}"
+        ));
+    }
+
+    // The formatted documents check identically: layout differs, semantics
+    // do not.
+    let annotation_doc = original_dir.join("formatted.fab");
+    let head_doc = head_dir.join("formatted.fab");
+    fs::write(&annotation_doc, &formatted_annotation).map_err(|err| err.to_string())?;
+    fs::write(&head_doc, &formatted_head).map_err(|err| err.to_string())?;
+    let (annotation_status, annotation_ids) = check_identity(&annotation_doc);
+    let (head_doc_status, head_doc_ids) = check_identity(&head_doc);
+    if annotation_status != head_doc_status || annotation_ids != head_doc_ids {
+        return Err(format!(
+            "{label}: formatted documents check differently \
+             ({annotation_status:?}/{annotation_ids:?} vs \
+             {head_doc_status:?}/{head_doc_ids:?})"
+        ));
+    }
+    Ok(())
+}
+
+/// Format one document text: written beside `dir` so package-free files keep
+/// their shape. The round document must format (preservation runs only where
+/// the first pass already produced canonical output).
+fn formatted_dir_document(dir: &TempDir, formatted: &str) -> Result<String, String> {
+    let path = dir.join("round.fab");
+    fs::write(&path, formatted).map_err(|err| err.to_string())?;
+    format_document(&path).map_err(|code| format!("formatted document must format (exit {code:?})"))
 }
 
 /// Copy the package tree (sources, manifests and goldens only) into `to`.
@@ -648,4 +798,422 @@ fn corpus_and_acceptance_kernel_cases_agree_between_both_heads() {
         } => single_file_equivalence(label, original, rewritten),
         Case::Package { root, sources } => package_equivalence(root, sources),
     });
+}
+
+// FIXTURE TESTS
+// ============
+//
+// The corpus gate proves the whole kernel corpus agrees between the heads;
+// these fixtures pin the surface behaviors themselves on hand-written
+// sources, where the expected spelling is known exactly.
+
+/// A scalar kernel in both spellings: small enough that every default target
+/// either emits it or refuses it by name. The frontmatter locale pins the
+/// source surface so conversion round trips land on the same document.
+const SCALAR_ANNOTATION: &str = "\
++++
+locale = \"en\"
++++
+@ kernel
+fn scale(f32 x, f32 factor) → f32 {
+    return x * factor
+}
+";
+
+const SCALAR_HEAD: &str = "\
++++
+locale = \"en\"
++++
+kernel scale(f32 x, f32 factor) → f32 {
+    return x * factor
+}
+";
+
+/// Tier word in both spellings: the mode slot sits after the parameter list.
+const TIER_ANNOTATION: &str = "\
+@ kernel relaxed
+fn soften(f32 x) → f32 {
+    return x
+}
+";
+
+const TIER_HEAD: &str = "\
+kernel soften(f32 x) relaxed → f32 {
+    return x
+}
+";
+
+/// Fragment mode in both spellings: a fragment kernel is a shader entry and
+/// carries an empty body.
+const FRAGMENT_ANNOTATION: &str = "\
+@ kernel fragment
+fn shade() → void {
+}
+";
+
+const FRAGMENT_HEAD: &str = "\
+kernel shade() fragment → void {
+}
+";
+
+fn write_fixture(dir: &TempDir, name: &str, source: &str) -> PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, source).expect("write fixture");
+    path
+}
+
+/// The formatter keeps the keyword declaration head exactly as authored:
+/// the kernel marker rides the head word, no `@ kernel` line remains, and
+/// the document is stable under a second format pass.
+#[test]
+fn keyword_head_format_preserves_keyword_head() {
+    let dir = TempDir::new("faber-kernel-head", "fixture-keyword");
+    let path = write_fixture(&dir, "case.fab", SCALAR_HEAD);
+
+    let formatted = format_document(&path).expect("keyword head must format");
+    assert_eq!(kernel_marker_lines(&formatted), 0);
+    assert_eq!(kernel_head_lines(&formatted), 1);
+    let head_line = formatted
+        .lines()
+        .find(|line| line.trim_start().starts_with("kernel"))
+        .expect("keyword head line survives formatting");
+    assert!(
+        head_line.trim_start().starts_with("kernel scale("),
+        "keyword head must open the declaration, got: {head_line}"
+    );
+
+    let round = formatted_dir_document(&dir, &formatted).expect("second format pass");
+    assert_eq!(
+        round, formatted,
+        "the keyword head must be stable under formatting"
+    );
+}
+
+/// The annotation form is preserved the same way: ordinary formatting keeps
+/// the `@ kernel` line and the `functio` head it annotates.
+#[test]
+fn annotation_head_format_preserves_annotation_head() {
+    let dir = TempDir::new("faber-kernel-head", "fixture-annotation");
+    let path = write_fixture(&dir, "case.fab", SCALAR_ANNOTATION);
+
+    let formatted = format_document(&path).expect("annotation head must format");
+    assert_eq!(
+        kernel_marker_lines(&formatted),
+        1,
+        "the kernel marker line must survive formatting"
+    );
+    assert_eq!(kernel_head_lines(&formatted), 0);
+
+    let round = formatted_dir_document(&dir, &formatted).expect("second format pass");
+    assert_eq!(
+        round, formatted,
+        "the annotation head must be stable under formatting"
+    );
+}
+
+/// The explicit normalization rewrites annotation-form kernels to the
+/// keyword head — plain, tiered, fragment, under a stacked annotation, and
+/// as a genus method — while ordinary formatting leaves them authored.
+#[test]
+fn explicit_normalization_rewrites_annotation_kernels_to_keyword_heads() {
+    let cases: [(&str, &str, &str); 4] = [
+        ("plain", SCALAR_ANNOTATION, SCALAR_HEAD),
+        ("tier", TIER_ANNOTATION, TIER_HEAD),
+        ("fragment", FRAGMENT_ANNOTATION, FRAGMENT_HEAD),
+        (
+            "stacked",
+            // Canonical marker-first stack: the keyword head fronts its
+            // synthesized marker, so the authored marker leads here too and
+            // the normalized document means the same thing.
+            "@ kernel\n@ public\nfn scale(f32 x) → f32 {\n    return x\n}\n",
+            "@ public\nkernel scale(f32 x) → f32 {\n    return x\n}\n",
+        ),
+    ];
+    for (label, annotation, expected_head) in cases {
+        let dir = TempDir::new("faber-kernel-head", "fixture-normalize");
+        let path = write_fixture(&dir, "case.fab", annotation);
+
+        // Ordinary formatting keeps the authored head…
+        let formatted = format_document(&path).expect("must format");
+        assert_eq!(
+            kernel_marker_lines(&formatted),
+            1,
+            "{label}: ordinary formatting must keep the marker line"
+        );
+
+        // …the explicit normalization flips it.
+        let normalized = format_document_normalized(&path).expect("must normalize");
+        let expected = format_document(&write_fixture(&dir, "head.fab", expected_head))
+            .unwrap_or_else(|code| panic!("{label}: head twin must format (exit {code:?})"));
+        assert_eq!(
+            normalized, expected,
+            "{label}: normalized document must equal the keyword head's format"
+        );
+    }
+}
+
+/// The explicit normalization reaches genus methods: the keyword method head
+/// re-emits inside the class body, the annotation method keeps its line.
+#[test]
+fn normalization_covers_genus_methods() {
+    let annotation = "\
+class Grid {
+    @ kernel
+    fn scale(mut tensor<f32, [4]> buf) → void {
+        buf ⇇ buf * 2.0
+    }
+}
+";
+    let head = "\
+class Grid {
+    kernel scale(mut tensor<f32, [4]> buf) → void {
+        buf ⇇ buf * 2.0
+    }
+}
+";
+    let dir = TempDir::new("faber-kernel-head", "fixture-method");
+    let normalized = format_document_normalized(&write_fixture(&dir, "case.fab", annotation))
+        .expect("method normalization must format");
+    let expected = format_document(&write_fixture(&dir, "head.fab", head))
+        .expect("method head twin must format");
+    assert_eq!(normalized, expected);
+}
+
+/// Targets that emit the scalar kernel produce byte-identical output for
+/// both heads; targets that refuse the kernel refuse by the same named
+/// diagnostic. The emitting side must really emit (exit 0, non-empty), so
+/// the identity is never two shared refusals.
+#[test]
+fn both_heads_agree_on_every_default_target() {
+    const EMITTING: [&str; 5] = ["rust", "ts", "go", "wasm-text", "sexp"];
+    const REFUSING: [&str; 5] = ["python", "haskell", "c", "metal-text", "wgsl-text"];
+
+    let annotation_dir = TempDir::new("faber-kernel-head", "emit-annotation");
+    let head_dir = TempDir::new("faber-kernel-head", "emit-head");
+    let annotation_path = write_fixture(&annotation_dir, "case.fab", SCALAR_ANNOTATION);
+    let head_path = write_fixture(&head_dir, "case.fab", SCALAR_HEAD);
+
+    for target in EMITTING {
+        let output = faber()
+            .arg("emit")
+            .arg("--target")
+            .arg(target)
+            .arg(&annotation_path)
+            .output()
+            .expect("run faber emit");
+        assert!(
+            output.status.success(),
+            "{target}: the annotation form must emit, stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let annotation_code = String::from_utf8(output.stdout).expect("utf8 stdout");
+        assert!(
+            !annotation_code.trim().is_empty(),
+            "{target}: emission must not be empty"
+        );
+        let head_output = faber()
+            .arg("emit")
+            .arg("--target")
+            .arg(target)
+            .arg(&head_path)
+            .output()
+            .expect("run faber emit");
+        assert!(
+            head_output.status.success(),
+            "{target}: the keyword form must emit, stderr: {}",
+            String::from_utf8_lossy(&head_output.stderr)
+        );
+        assert_eq!(
+            annotation_code,
+            String::from_utf8(head_output.stdout).expect("utf8 stdout"),
+            "{target}: both heads must emit identical text"
+        );
+    }
+
+    for target in REFUSING {
+        let refusal = |path: &Path| {
+            let output = faber()
+                .arg("emit")
+                .arg("--target")
+                .arg(target)
+                .arg(path)
+                .output()
+                .expect("run faber emit");
+            assert!(
+                !output.status.success(),
+                "{target}: expected a named refusal for {}",
+                path.display()
+            );
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let mut labels: Vec<String> = text
+                .lines()
+                .filter_map(|line| {
+                    let start = line.find("error[")? + "error".len();
+                    let close = line[start..].find(']')? + start;
+                    Some(line[start + 1..close].to_owned())
+                })
+                .collect();
+            labels.sort();
+            labels
+        };
+        assert_eq!(
+            refusal(&annotation_path),
+            refusal(&head_path),
+            "{target}: both heads must refuse by the same identity"
+        );
+    }
+}
+
+/// Reader-locale conversion keeps the authored head in every embedded pack:
+/// the keyword head re-emits with the pack's kernel word, the annotation
+/// line with the pack's marker word, and the round trip back to `en` is the
+/// canonical document at the source's own locale.
+#[test]
+fn convert_round_trip_preserves_the_kernel_head_in_every_locale() {
+    // The `nucleum` row of every embedded reader pack (locale/*/pack.toml);
+    // en and la change together, the rest follow as proposals.
+    const HEAD_WORDS: [(&str, &str); 8] = [
+        ("en", "kernel"),
+        ("la", "nucleum"),
+        ("ar", "نواة"),
+        ("hi", "कर्नेल"),
+        ("th-TH", "เคอร์เนล"),
+        ("vi", "hạt_nhân"),
+        ("zh-Hans", "内核"),
+        ("zh-Hant", "內核"),
+    ];
+    let cases: [(&str, &str); 2] = [
+        ("keyword head", SCALAR_HEAD),
+        ("annotation head", SCALAR_ANNOTATION),
+    ];
+
+    for (label, source) in cases {
+        let dir = TempDir::new("faber-kernel-head", "fixture-convert");
+        let path = write_fixture(&dir, "case.fab", source);
+        let canonical = format_document(&path).expect("source must format");
+
+        for (locale, head_word) in HEAD_WORDS {
+            let output = faber()
+                .arg("convert")
+                .arg("--stdout")
+                .arg("--to")
+                .arg(locale)
+                .arg(&path)
+                .output()
+                .expect("run faber convert");
+            assert!(
+                output.status.success(),
+                "{label}: convert to {locale} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let converted = String::from_utf8(output.stdout).expect("utf8 stdout");
+            if source == SCALAR_HEAD {
+                let head_line = converted
+                    .lines()
+                    .find(|line| line.trim_start().starts_with(head_word))
+                    .unwrap_or_else(|| {
+                        panic!("{label}: {locale} output lost the keyword head:\n{converted}")
+                    });
+                assert!(
+                    head_line
+                        .trim_start()
+                        .starts_with(&format!("{head_word} scale(")),
+                    "{label}: {locale} head line must open the declaration: {head_line}"
+                );
+                assert_eq!(
+                    kernel_marker_lines(&converted),
+                    0,
+                    "{label}: {locale} conversion must not add a marker line"
+                );
+            } else {
+                let marker_line = converted
+                    .lines()
+                    .find(|line| line.trim_start().starts_with('@'))
+                    .unwrap_or_else(|| {
+                        panic!("{label}: {locale} output lost the marker line:\n{converted}")
+                    });
+                assert!(
+                    marker_line.trim() == format!("@ {head_word}"),
+                    "{label}: {locale} must keep the annotation marker, got: {marker_line}"
+                );
+            }
+
+            // …and the trip back is the canonical document again.
+            let back = faber()
+                .arg("convert")
+                .arg("--stdin")
+                .arg("--from")
+                .arg(locale)
+                .arg("--to")
+                .arg("en")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .and_then(|mut child| {
+                    use std::io::Write;
+                    child
+                        .stdin
+                        .as_mut()
+                        .expect("piped stdin")
+                        .write_all(converted.as_bytes())?;
+                    let output = child.wait_with_output()?;
+                    Ok(output)
+                })
+                .expect("run faber convert --stdin");
+            assert!(
+                back.status.success(),
+                "{label}: convert {locale} → en failed: {}",
+                String::from_utf8_lossy(&back.stderr)
+            );
+            assert_eq!(
+                String::from_utf8(back.stdout).expect("utf8 stdout"),
+                canonical,
+                "{label}: {locale} round trip must return the canonical document"
+            );
+        }
+    }
+}
+
+/// Both heads on one declaration stay a named parse error through the CLI
+/// (no silent merge, with the plain and the tiered marker).
+#[test]
+fn double_head_stays_a_named_error() {
+    let cases = [
+        (
+            "plain marker",
+            "@ kernel\nkernel scale(f32 x) → f32 {\n    return x\n}\n",
+        ),
+        (
+            "tiered marker",
+            "@ kernel relaxed\nkernel scale(f32 x) → f32 {\n    return x\n}\n",
+        ),
+    ];
+    let dir = TempDir::new("faber-kernel-head", "fixture-double-head");
+    for (label, source) in cases {
+        let path = write_fixture(&dir, "case.fab", source);
+        let output = faber()
+            .arg("check")
+            .arg("--no-diagnostics")
+            .arg(&path)
+            .output()
+            .expect("run faber check");
+        assert!(
+            !output.status.success(),
+            "{label}: a declaration with both heads must not check"
+        );
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            text.contains("PARSE018") && text.contains("nucleum_double_head"),
+            "{label}: the refusal must name the double head, got:\n{text}"
+        );
+    }
 }

@@ -538,9 +538,9 @@ impl Target {
     /// (`leaf_unsupported_on_target`). Rust, the runner family
     /// (`MirStepper`, `MirFmir*`), and Faber/FHIR share `faber-leaf` or
     /// preserve its calls and declare every leaf. Go declares every leaf: each
-    /// has a standard-library port in the Go runtime. Clif's clock is served by
-    /// the native runtime's `faber-leaf` conversations; every other leaf
-    /// fails closed there.
+    /// has a standard-library port in the Go runtime. Clif's fs, stdio,
+    /// process and clock are served by the native runtime's `faber-leaf`
+    /// conversations; every other leaf fails closed there.
     #[must_use]
     pub fn supported_leaves(self) -> &'static [Leaf] {
         match self {
@@ -552,7 +552,7 @@ impl Target {
             | Target::HirFhir
             | Target::HirGo => Leaf::ALL,
             Target::MirWasm => &[Leaf::Stdio],
-            Target::MirClif => &[Leaf::Clock],
+            Target::MirClif => &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock],
             Target::HirTypeScript
             | Target::HirSwift
             | Target::HirPython

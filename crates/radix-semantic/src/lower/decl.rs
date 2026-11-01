@@ -520,6 +520,13 @@ impl Lowerer<'_> {
     pub fn lower_functio(&mut self, stmt: &Stmt, decl: &FuncDecl) -> Option<HirItem> {
         let def_id = self.def_id_for(decl.name.name);
 
+        // The authored kernel declaration head is presentation data: record
+        // which surface the author wrote so re-emission preserves it (the
+        // nucleum annotation both heads carry stays the semantic authority).
+        if decl.kernel_head {
+            self.presentation.kernel_head_defs.push(def_id);
+        }
+
         let annotations = self.lower_item_annotations(def_id, &stmt.annotations);
         let previous_parameter_ordinals = std::mem::take(&mut self.parameter_ordinals);
         let mut type_params = self.lower_type_params(&decl.type_params);
@@ -877,6 +884,11 @@ impl Lowerer<'_> {
         };
 
         let method_def_id = self.next_def_id();
+        // The authored kernel declaration head is presentation data; methods
+        // carry it the same way free functions do.
+        if method.kernel_head {
+            self.presentation.kernel_head_defs.push(method_def_id);
+        }
         // `ClassMember` and the nested `FuncDecl` each own trivia; merge in
         // source order so no claimed comment is dropped.
         let mut member_trivia = Self::hir_trivia(&member.leading_trivia);
