@@ -7,10 +7,10 @@
 //! directory that holds the lock), never onto the process working directory.
 //!
 //! Boundary: input is a package root; outputs are the deserialized
-//! [`FaberLock`], a name-keyed index of its packages, and package diagnostics
+//! `FaberLock`, a name-keyed index of its packages, and package diagnostics
 //! (code `PKG001`, identified by `issue` argument). A missing lock is
 //! `Ok(None)`, not an error: only a package whose `faber.toml` declares
-//! dependencies requires one, and [`validate_dependencies_against_lock`]
+//! dependencies requires one, and `validate_dependencies_against_lock`
 //! says so when it matters.
 //!
 //! Invariants: deserialization is `deny_unknown_fields`, so a lock written
