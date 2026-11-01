@@ -33,7 +33,7 @@ pub const MATMUL_TILE: u32 = 8;
 /// the recipe is a copy with a column-major index remap, so any positive
 /// lane count is correct and the conservative 64-thread default keeps the
 /// dispatch portable. The [`CollectionOpContract::Transpose`] contract
-/// applies this workgroup; `CollectionKernelPlan::from_contract` requires
+/// applies this workgroup; [`CollectionKernelPlan::from_contract`] requires
 /// the signature to carry it (the A3 typed cross-check).
 pub const TRANSPOSE_WORKGROUP_X: u32 = 64;
 
@@ -63,7 +63,7 @@ pub const MATMUL_SHARED_B_BUFFER_NAME: &str = "shared_b";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CollectionKernelPlan {
     /// No collection-op recipe: elementwise kernels keep the generic 1D
-    /// contract. `CollectionKernelPlan::from_contract` returns `None` for
+    /// contract. [`CollectionKernelPlan::from_contract`] returns `None` for
     /// these (the "no plan = elementwise" fallback, cto L5); the variant
     /// exists so consumers can represent a no-recipe kernel as a plan value
     /// when they prefer a uniform type.
