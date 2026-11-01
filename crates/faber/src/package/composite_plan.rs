@@ -1,48 +1,31 @@
-//! Composite application/device plan (EXEC-01-M1: typed shape, typed-fact
-//! assembly, versioned serialization).
+//! Product-level identity assembly and JSON inspection for an application/device plan.
 //!
-//! The composite plan is the Faber-owned product join of the DDPP0
-//! `CompiledPackage` shape (`docs/factory/direct-device-product-pipeline/
-//! ddpp0-contract.md` §`ProductShape`) and the EXEC-01 campaign row: one
-//! analyzed Faber package over a public Gradus model graph becomes one typed
-//! plan carrying package identity, model identity, backend selection, the
-//! target-neutral `DeviceProgram`, device artifacts with their
-//! `content_sha256`/`packet_sha256` identity digests, host/device call
-//! facts, submission-region facts, effect/capability requirements, and exact
-//! source revisions.
+//! Joins an analyzed package with caller-supplied model identity, backend requirements, device
+//! program, artifact packets, host-call facts, and repository revisions. Package naming comes from
+//! `radix::program::artifact_plan::plan_package`; device construction and semantic validation
+//! remain in `radix_mir::device_program` and `radix_mir::device_semantics`. This module does not
+//! lower MIR, select a physical device, materialize artifacts, or execute a plan.
 //!
-//! SCOPE (M1+M2): typed shape + assembly + deterministic `composite-plan v1`
-//! serialization + identity-preservation verification with typed
-//! first-divergence diagnostics. M3 owns the bounded synthetic-fixture
-//! mechanism proof; M4 owns the real-graph campaign evidence. This module
-//! makes no execution claim and adds no CLI or FMIR wire surface.
+//! `assemble_composite_plan` reads package source files for FNV-1a hashes, derives prepared regions
+//! from the companion `DeviceSemantics`, sorts descriptive collections, and checks identity against
+//! an independent `IdentitySource`. Device IDs and MIR type handles must already refer to the same
+//! construction context. No type arena accompanies this plan, and assembly does not validate the
+//! entire device program or prove target support. Public fields also permit unverified
+//! construction.
 //!
-//! TARGET: internal product-pipeline typed value mirroring
-//! [`radix::program::artifact_plan`] — debug/test/tooling surface, not a public ABI.
-//! WHY: the campaign join is a build-time typed value; there is no new
-//! top-level CLI (EXEC-01 challenge C1).
+//! Verification stops at the first mismatch in model, backend, kernel, buffer, then source order.
+//! Artifact content and packet SHA-256 digests are recomputed in their separate identity domains;
+//! source FNV-1a hashes are not substitutes for artifact integrity. Read failures and mismatches
+//! become returned package diagnostics, never repairs. Caller-supplied revisions are not discovered
+//! from Git. Apart from source and package-planner reads, these operations construct owned data;
+//! they write no files, launch no tools, and emit no diagnostics themselves.
 //!
-//! # Assembly rule (DDPP0 §`ProductShape`)
-//!
-//! Assembly composes typed facts only: `AnalyzedProgram` → per-target
-//! [`ArtifactPlan`](radix::program::artifact_plan::ArtifactPlan) (package identity),
-//! the target-neutral `DeviceProgram` plus its carried `DeviceSemantics`
-//! (prepared regions are derived from the carried dependency graph), FMIR
-//! device-section artifacts with their identity digests, Gradus
-//! model-identity facts, and repo revision facts. Emitted text is never
-//! reparsed; compiler facts are never reconstructed.
-//!
-//! # Serialization rules
-//!
-//! - The document schema is versioned (`composite-plan v1`).
-//! - Identity digests stay separate domains (`content_sha256` vs
-//!   `packet_sha256`) and never become semantic identity (DDPP0
-//!   §`IdentityDomains` rule 1).
-//! - The rendering is deterministic for a fixed plan: maps are ordered,
-//!   non-semantic collections are sorted at assembly, and the device
-//!   program's kernel/launch/result order is carried verbatim.
-//! - No artifact bytes are rendered: the document carries per-artifact
-//!   identity facts (digests, byte length, stage, provenance).
+//! `render_composite_plan_v1` produces deterministic pretty JSON for a fixed value, not a
+//! reloadable execution image: artifact payloads, recipe details, and some buffer metadata are
+//! omitted, and element types currently render as `f32` without resolution. Assembly canonicalizes
+//! descriptive rows but preserves kernel, launch, result, and derived-region order. See
+//! `composite_plan_test.rs` for identity-mutation and rendering probes, and `package::mir` for
+//! executable package images.
 
 #![allow(dead_code)] // M1 shape surface; first consumers arrive in M2/M3/M4
 
@@ -70,60 +53,76 @@ use serde::Serialize;
 use radix::program::analyze::AnalyzedProgram;
 use radix::program::artifact_plan::plan_package;
 
-/// The versioned composite-plan document schema.
+/// Schema label installed by assembly and copied into the inspection document.
+///
+/// This identifies the JSON view, not the FMIR artifact format or an execution ABI.
 pub const COMPOSITE_PLAN_SCHEMA: &str = "composite-plan v1";
 
-/// Gradus content identity, mirroring `gradus:model/artifact`
-/// `ContentIdentity` and carried as data (algorithm, digest, byte
-/// length) — never artifact bytes (EXEC-01 local-corpus boundary).
+/// Model artifact identity supplied by the model-graph producer, without its payload bytes.
+///
+/// Fields are freely constructible. Plan verification requires `sha-256`, a canonical lowercase
+/// digest, and a positive byte length, but does not read the model artifact to recompute its hash.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ContentIdentity {
-    /// Content-identity algorithm (`algorithmus`; e.g. `sha-256`).
+    /// Declared digest algorithm; verification accepts exactly `sha-256`.
     pub algorithm: String,
-    /// Content digest (`digestio`; canonical `sha256:<64-hex>` spelling).
+    /// Digest spelling: `sha256:` followed by exactly 64 lowercase hexadecimal digits.
     pub digestio: String,
-    /// Content byte length (`longitudo`).
+    /// Declared payload length in bytes; verification rejects zero and negative values.
     pub longitudo: i64,
 }
 
-/// Package identity: name, version, and the A10 source half — the per-file
-/// FNV-1a source hashes (`fnv64:<16-hex>`, same spelling as the FMIR image
-/// path's source identity).
+/// Package name and optional version from artifact planning, plus source-file fingerprints.
+///
+/// Source hashes use the package image path's FNV-1a spelling, not the artifact SHA-256 domain.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PackageIdentity {
+    /// Package name selected by artifact planning, including its manifest/root-name fallback.
     pub name: String,
+    /// Manifest version when known; `None` means no version was supplied by the planner.
     pub version: Option<String>,
-    /// `(package-relative path, fnv64 hex)` pairs, sorted by path.
+    /// `(path, fnv64:<16 lowercase hex digits>)` pairs, sorted lexically by path at assembly.
+    /// Paths are package-relative when possible, otherwise displayed as supplied. Empty means the
+    /// analyzed package has no source nodes; bytes are read from disk at assembly time.
     pub source_hashes: Vec<(String, String)>,
 }
 
-/// Model identity facts carried verbatim from the Gradus model graph.
+/// Model-graph identity compared in full with the expected model row.
+///
+/// Architecture, tokenizer, and admission strings are opaque here: no model loader is invoked and
+/// their nonemptiness or applicability is not checked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModelIdentity {
-    /// The model artifact's content identity (`ContentIdentity`).
+    /// Declared model artifact digest and size, subject to content-identity format checks.
     pub content: ContentIdentity,
-    /// Architecture id (e.g. `qwen35moe`).
+    /// Producer-defined model architecture identifier, compared without normalization.
     pub architecture: String,
-    /// Tokenizer identity.
+    /// Producer-defined tokenizer identity, compared without loading tokenizer data.
     pub tokenizer_identity: String,
-    /// Admission facts (bounded, keyed).
+    /// Producer-defined admission facts; key order is deterministic and an empty map is allowed.
     pub admission_facts: BTreeMap<String, String>,
-    /// Declared tensor count; `0` when the graph does not carry the fact.
+    /// Producer-declared tensor count, compared without inspecting tensors.
+    /// Zero is accepted when the expected row also carries zero; it is not interpreted here.
     pub tensor_count: u64,
 }
 
-/// The backend leaf of one plan row (v1 default: one backend per row).
+/// Backend identities representable by this plan's selection row.
+///
+/// A leaf names a backend family, not a compiled-in emitter, available device, or supported run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BackendLeaf {
+    /// Selects the Metal backend family; serializes as `metal`.
     Metal,
+    /// Selects the CUDA backend family; serializes as `cuda`.
     Cuda,
 }
 
 impl BackendLeaf {
-    /// Map a typed FMIR backend id onto a productized plan leaf. Fail closed
-    /// (returns `None`) for non-productized backend ids — never guessed,
-    /// never remapped.
+    /// Convert an FMIR backend identity without guessing an alternative backend.
+    ///
+    /// Returns `Some` only for Metal and CUDA; AMD and unknown IDs return `None`. This conversion
+    /// does not check Cargo features, runtime availability, or target capabilities.
     #[must_use]
     pub fn from_fmir_backend(backend: FmirDeviceBackend) -> Option<Self> {
         match backend {
@@ -134,44 +133,49 @@ impl BackendLeaf {
     }
 }
 
-/// Backend selection row: one leaf + the typed target id + required
-/// features + the required-capacity fact. Capability truth only (DDPP0
-/// §`SelectionPolicy` rule 3); no machine is claimed here.
+/// Declared backend, target features, and capacity requirement for one plan.
+///
+/// Verification compares this row with the expected selection; it does not discover hardware,
+/// interpret capacity text, or cross-check each artifact's target against this row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BackendSelection {
+    /// Declared backend family; this is not a hardware-availability assertion.
     pub backend: BackendLeaf,
-    /// Typed target identity + required features (the typed artifact
-    /// requirement surface, not a string allowlist).
+    /// Typed target identity and required features, carried without local capability checks.
     pub target: DeviceTargetId,
-    /// Required capacity fact (e.g. `>= 24 GiB VRAM`); `None` when not
-    /// declared. Honest capacity: this row never names a machine that
-    /// cannot host the pinned artifact (EXEC-01 challenge C4).
+    /// Human-readable capacity requirement, such as `>= 24 GiB VRAM`.
+    /// `None` means undeclared, not that the artifact needs no device memory.
     pub required_capacity: Option<String>,
 }
 
-/// Host/device call fact: one host callsite → one prepared-region identity
-/// (NGAB0-R1: one host call → one prepared submission region).
+/// Caller-declared association between a host call site and a prepared submission region.
+///
+/// Assembly sorts these rows but does not check uniqueness or resolve the referenced region.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HostCallFact {
-    /// Host callsite identity (static symbol or fixed compiled region).
+    /// Caller-defined call-site identity, such as a static symbol or compiled host region.
     pub callsite: String,
-    /// The prepared submission region this callsite submits.
+    /// Numeric prepared-region ID in this plan's device-program context, not a vector index.
     pub prepared_region: u32,
 }
 
-/// Submission-region fact: prepared-region identity + regime/shape class.
+/// Descriptive regime and shape labels for a caller-named prepared region.
+///
+/// These rows are sorted for inspection, not used to derive or validate region membership.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SubmissionRegionFact {
-    /// Prepared submission region identity.
+    /// Numeric prepared-region ID; existence is a producer obligation, not checked here.
     pub region: u32,
-    /// Regime class of the region.
+    /// Producer-defined execution-regime label, carried as an opaque string.
     pub regime: String,
-    /// Shape class of the region.
+    /// Producer-defined shape-class label; no tensor shape is reconstructed from it.
     pub shape_class: String,
 }
 
-/// Effect and capability requirements the plan may exercise (DDPP0
-/// §`ProductShape` effect/capability requirements).
+/// Declared effects and capabilities retained for inspection, not enforced by this module.
+///
+/// Assembly sorts both lists without deduplicating them. Empty lists mean no declarations were
+/// supplied, not proof that execution has no effects or requires no capabilities.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct EffectCapabilityRequirements {
     /// Declared host effect requirements.
@@ -180,83 +184,109 @@ pub struct EffectCapabilityRequirements {
     pub capabilities: Vec<String>,
 }
 
-/// Exact repo revisions at construction. A plan built against a dirty tree
-/// records the dirty state (serialization rule 4).
+/// Caller-recorded repository revisions and aggregate working-tree state.
+///
+/// No Git command or revision validation runs here. Each `None` means the producer supplied no
+/// revision for that repository; it is distinct from a clean tree or an empty revision string.
+/// Default has no revisions and a false dirty flag, not a verified clean checkout.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct SourceRevisions {
+    /// Compiler repository revision, or `None` when unrecorded.
     pub radix: Option<String>,
+    /// Model-graph producer repository revision, or `None` when unrecorded.
     pub gradus: Option<String>,
+    /// Product repository revision, or `None` when unrecorded.
     pub faber: Option<String>,
+    /// Host-integration repository revision, or `None` when unrecorded.
     pub hosts: Option<String>,
-    /// `true` when any recorded tree was dirty at construction.
+    /// Producer's aggregate dirty-tree flag; verification compares it with the expected value.
     pub dirty: bool,
 }
 
-/// The composite application/device plan (EXEC-01): the Faber-owned join of
-/// the package, model, backend, device-program, artifact, and source
-/// identity domains. Shape-only in M1 — M2 adds identity verification; M3
-/// and M4 own the executed proofs.
+/// Owned product join of package, model, backend, device-program, and source identities.
+///
+/// Assembly checks selected identity domains and canonicalizes descriptive rows. This type is
+/// also directly constructible and mutable: possessing it does not prove verification, device
+/// legality, artifact executability, or target availability. Rendering does not recheck it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompositePlan {
-    /// Versioned document schema (`composite-plan v1`).
+    /// Inspection-schema label; assembly sets `COMPOSITE_PLAN_SCHEMA`, rendering copies it.
     pub schema: &'static str,
+    /// Planner-derived package naming and assembly-time source hashes.
     pub package_identity: PackageIdentity,
+    /// Caller-supplied model facts, checked against the expected model row.
     pub model_identity: ModelIdentity,
+    /// Declared target requirements, not a resolved physical device.
     pub backend_selection: BackendSelection,
-    /// Target-neutral device program, carried verbatim from radix-mir.
+    /// Target-neutral device program, carried verbatim with its program-local IDs.
+    /// Its structural and semantic validation must be established by the producer.
     pub device_program: DeviceProgram,
-    /// Prepared submission regions derived from the carried semantics
-    /// (region identity + member launches).
+    /// Regions derived from companion semantics, preserving derived order.
+    /// Verification compares region IDs and requires every declared launch to occur exactly once.
     pub prepared_regions: Vec<PreparedRegion>,
-    /// Declared device artifacts with `content_sha256`/`packet_sha256`,
-    /// materialization stage, and compiler-input parent provenance.
+    /// Full artifact packets, including payloads, sorted by backend spelling and content digest.
+    /// Verification recomputes both digests; JSON renders metadata only. Empty is allowed if the
+    /// expected artifact list is also empty.
     pub device_artifacts: Vec<FmirDeviceArtifact>,
+    /// Call-site/region associations sorted by call site and region; may be empty or repeated.
     pub host_call_facts: Vec<HostCallFact>,
+    /// Descriptive rows sorted by region, regime, and shape class; may be empty or repeated.
     pub submission_region_facts: Vec<SubmissionRegionFact>,
+    /// Sorted requirement declarations; this module does not enforce them.
     pub effect_capability_requirements: EffectCapabilityRequirements,
+    /// Caller-recorded revisions and dirty state, compared without repository inspection.
     pub source_revisions: SourceRevisions,
 }
 
-/// Typed facts the composite-plan assembly composes that are not derivable
-/// from the analyzed package itself.
+/// Caller-owned inputs not derived from package naming or source-file reads.
+///
+/// The device program and semantics must come from the same construction context. Assembly
+/// consumes these facts, derives regions, sorts descriptive collections, and checks against an
+/// independently supplied `IdentitySource`; supplying matching rows is not an execution proof.
 #[derive(Debug, Clone)]
 pub struct CompositePlanFacts {
+    /// Model-graph identity to compare against the expected model facts.
     pub model_identity: ModelIdentity,
+    /// Backend and target requirements to compare without probing a device.
     pub backend_selection: BackendSelection,
-    /// Target-neutral device program (typed facts, never emitted text).
+    /// Device program whose kernel, launch, and result order assembly preserves.
     pub device_program: DeviceProgram,
-    /// Carried semantic facts; prepared regions are derived from them with
-    /// the same rule the runtime uses.
+    /// Companion semantics used only for prepared-region derivation here.
+    /// Dependencies and observation facts must use this program's launch IDs; assembly does not
+    /// call the complete device-program semantic validator.
     pub semantics: DeviceSemantics,
-    /// FMIR device-section artifacts with their identity digests (carried
-    /// verbatim from the typed artifact packets).
+    /// Artifact packets with payloads and declared digests; assembly sorts but never repairs them.
     pub device_artifacts: Vec<FmirDeviceArtifact>,
+    /// Call-site/region descriptions; empty is permitted and references are not checked here.
     pub host_call_facts: Vec<HostCallFact>,
+    /// Region descriptions; empty is permitted and labels are not interpreted here.
     pub submission_region_facts: Vec<SubmissionRegionFact>,
+    /// Requirement declarations to sort and carry, without capability enforcement.
     pub effect_capability_requirements: EffectCapabilityRequirements,
+    /// Recorded revisions and dirty state; the caller must obtain these before assembly.
     pub source_revisions: SourceRevisions,
 }
 
-/// The five campaign identity domains (EXEC-01 challenge C3), in
-/// verification order. The plan preserves each domain verbatim from its
-/// typed source of truth; verification fails closed on the first divergence.
+/// Categories checked in model, backend, kernel, buffer, then source order.
+///
+/// The first mismatch determines the returned error; these checks cover identity agreement, not
+/// every invariant of the joined device program or descriptive rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdentityDomain {
-    /// Gradus model identity (`ContentIdentity` + architecture +
-    /// tokenizer identity + admission facts).
+    /// Full model row, then canonical digest syntax, algorithm, and positive byte length.
     Model,
-    /// Backend selection + device artifacts (digests, stage, provenance).
+    /// Backend selection, recomputed artifact digests, and exact sorted artifact-list agreement.
     Backend,
-    /// Kernel units (function id + entry) + prepared submission regions.
+    /// Ordered kernel function IDs and entries, region IDs, and launch-membership partition.
     Kernel,
-    /// Buffer identities + versions (registry agreement).
+    /// Derived registry identities and versions in first-reference order; version zero is refused.
     Buffer,
-    /// Package source half (A10) + exact repo revisions.
+    /// Ordered package source-file hashes and caller-recorded repository revisions.
     Source,
 }
 
 impl IdentityDomain {
-    /// Stable diagnostic spelling.
+    /// Return the lowercase category name used in the diagnostic's `domain` argument.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -269,16 +299,17 @@ impl IdentityDomain {
     }
 }
 
-/// Typed first-divergence diagnostic for identity verification: names the
-/// first failing identity domain and the divergence detail. A divergence
-/// always rejects — there is no silent repair and no FNV fallback.
+/// First identity mismatch returned by verification, without modifying the plan or expectations.
+///
+/// Conversion to a package diagnostic retains a machine-readable domain and a human-readable
+/// detail. Later domains are not checked once this error is returned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompositePlanError {
-    /// The plan diverged from its typed source of truth in one domain.
+    /// A compared identity or locally enforced format/partition invariant failed.
     DomainMismatch {
         /// The identity domain that failed first.
         domain: IdentityDomain,
-        /// The divergence detail.
+        /// Human-readable reason, not a stable diagnostic code or localized message key.
         detail: String,
     },
 }
@@ -292,9 +323,10 @@ impl CompositePlanError {
         }
     }
 
-    /// A structured diagnostic (code + issue + named args) for the build
-    /// path: the issue names the identity-divergence class and the `domain`
-    /// arg names the first failing domain.
+    /// Construct a package error diagnostic without emitting it.
+    ///
+    /// Sets `issue = composite_plan_identity_divergence` and adds `domain` and `detail` arguments;
+    /// callers should inspect those facts rather than match the rendered message.
     #[must_use]
     pub fn to_diagnostic(&self) -> Diagnostic {
         match self {
@@ -311,50 +343,59 @@ impl CompositePlanError {
     }
 }
 
-/// Expected kernel identity facts (the kernel domain's typed source of
-/// truth): the kernel unit's MIR function id and target-neutral entry.
+/// Expected identity of one kernel slot, not a copy or validation of its MIR body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelIdentity {
-    /// Expected MIR function id.
+    /// Expected function ID in the joined MIR program's namespace, not a function-vector index.
     pub function: u32,
     /// Expected target-neutral logical entry name.
     pub entry: String,
 }
 
-/// Expected buffer identity + version facts (the buffer domain's typed
-/// source of truth), in the derived registry's first-reference order.
+/// Expected buffer snapshot in the derived registry's first-reference order.
+///
+/// The registry visits launched resources and then results; resources of unlaunched kernels do
+/// not contribute. Callers must supply a validated program because registry derivation keeps
+/// the first snapshot of repeated identities rather than diagnosing contradictions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpectedBuffer {
     /// Expected identity facts (id, name, role, storage, lifetime).
     pub identity: BufferIdentity,
-    /// Expected content versions for the buffer.
+    /// Expected version snapshots in first-reference order, not sorted by numeric version.
+    /// Equality includes the carried shape and reduced projection; version zero is rejected.
     pub versions: Vec<BufferVersion>,
 }
 
-/// Expected source-identity facts (the source domain's typed source of
-/// truth): the A10 source half and the exact repo revisions at construction.
+/// Expected source-file fingerprints and repository revisions for the source comparison.
+///
+/// Default leaves hashes empty and revisions absent; it does not discover source state.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ExpectedSource {
-    /// Expected per-file FNV-1a source hashes (A10 source half).
+    /// Expected `(path, fnv64:<16 lowercase hex digits>)` pairs, already sorted by path.
+    /// Comparison is order-sensitive and does not normalize path or hash spelling.
     pub source_hashes: Vec<(String, String)>,
     /// Expected exact repo revisions.
     pub revisions: SourceRevisions,
 }
 
-/// The typed sources of truth the composite plan is verified against, one
-/// per campaign identity domain.
+/// Independent expected facts used by the five identity comparisons.
+///
+/// Callers are responsible for provenance: cloning facts from the plan being checked only proves
+/// self-consistency. Artifact expectations are sorted on comparison; other ordered lists must
+/// already follow the corresponding program, derived-region, registry, or source-path order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdentitySource {
-    /// Expected Gradus model identity.
+    /// Expected full model row; canonical content-identity checks still apply if rows agree.
     pub model: ModelIdentity,
     /// Expected backend selection.
     pub backend: BackendSelection,
-    /// Expected declared device artifacts (identity digests carried
-    /// verbatim from the typed artifact packets).
+    /// Expected full artifact packets, including bytes; compared after sorting by artifact key.
+    /// Duplicates are retained, and an empty list expects no artifacts.
     pub artifacts: Vec<FmirDeviceArtifact>,
     /// Expected kernel identities, in program order.
     pub kernels: Vec<KernelIdentity>,
-    /// Expected prepared-region ids, in derived order.
+    /// Expected prepared-region IDs in derived order; membership is checked as a partition,
+    /// not compared with an expected per-region member list.
     pub regions: Vec<u32>,
     /// Expected buffer identity + version facts, in the derived registry's
     /// first-reference order.
@@ -363,24 +404,23 @@ pub struct IdentitySource {
     pub source_identity: ExpectedSource,
 }
 
-/// Assemble a composite plan from a typed analyzed package and typed facts,
-/// verifying every identity domain against its typed source of truth.
+/// Join an analyzed package with device/model facts and check selected identity domains.
 ///
-/// Package identity (name, version, A10 source half) is derived from the
-/// analyzed package; the remaining facts are composed verbatim. Prepared
-/// regions are derived from the carried semantics (the same deterministic
-/// derivation the runtime applies to the carried dependency graph). The
-/// result is canonical: non-semantic collections are sorted so serialization
-/// is deterministic for a fixed plan.
+/// `target` is passed to package artifact planning for package naming; the planner's support or
+/// rejection result is not used as an admission gate. The caller must supply a structurally and
+/// semantically valid device program, matching semantics, and independently obtained expectations.
+/// Prepared regions are derived from the supplied launch IDs and dependency/observation facts.
 ///
-/// Construction fails closed when [`verify_identity_preservation`] finds a
-/// divergence in any of the five identity domains; the typed diagnostic
-/// names the first failing domain (no silent repair, no FNV fallback).
+/// Artifact, call-site, region-description, effect, and capability rows are sorted without
+/// deduplication. Program order is preserved. Source hashes are sorted by path and read from the
+/// files currently on disk, not from a captured analysis snapshot. Revisions remain caller data.
+/// Success proves only the comparisons performed by `verify_identity_preservation`.
 ///
 /// # Errors
-/// Fails closed when a package source file cannot be read for the A10
-/// source half (the same rule as the FMIR image path), or when identity
-/// verification rejects the plan.
+///
+/// Returns package diagnostics on the first unreadable source file or the first identity mismatch.
+/// A mismatch sets `issue = composite_plan_identity_divergence` and names its domain. No partial
+/// plan is returned, no expected fact is repaired, and no diagnostics are emitted directly.
 pub(crate) fn assemble_composite_plan(
     package: &AnalyzedProgram,
     target: Target,
@@ -396,6 +436,8 @@ pub(crate) fn assemble_composite_plan(
         .collect();
     let prepared_regions = facts.semantics.derive_prepared_regions(&launches);
 
+    // Canonicalize only descriptive collections: reordering kernels or launches would change
+    // positional references and execution order. Stable sorting deliberately retains duplicates.
     let mut device_artifacts = facts.device_artifacts;
     device_artifacts.sort_by_key(artifact_sort_key);
 
@@ -439,13 +481,16 @@ pub(crate) fn assemble_composite_plan(
     Ok(plan)
 }
 
-/// Verify the plan preserves all five identity domains against their typed
-/// sources of truth. The domains are checked in fixed order (model, backend,
-/// kernel, buffer, source); the first divergence fails closed with a typed
-/// diagnostic naming the failing domain. No silent repair, no FNV fallback.
+/// Check model, backend, kernel, buffer, then source identity, stopping at the first failure.
+///
+/// Does not mutate either input, perform I/O, validate MIR bodies, or run the complete device
+/// schema/semantics validator. Package name/version, host-call descriptions, requirement lists,
+/// and the schema label are outside these comparisons. Success is not an execution certificate.
 ///
 /// # Errors
-/// Returns the first [`CompositePlanError`] the plan violates.
+///
+/// Returns `CompositePlanError::DomainMismatch` for unequal expected facts or a failed local check
+/// of model identity format, artifact digests, region partitioning, or nonzero buffer versions.
 pub(crate) fn verify_identity_preservation(
     plan: &CompositePlan,
     source: &IdentitySource,
@@ -458,10 +503,8 @@ pub(crate) fn verify_identity_preservation(
     Ok(())
 }
 
-/// Model domain: exact agreement with the expected Gradus model identity,
-/// then canonical well-formedness of the carried `ContentIdentity` facts
-/// (the `gradus:model/artifact` admission rules) so a digest mutated away
-/// from canonical form is rejected even when the expected facts agree.
+/// Compare the full model row, then refuse noncanonical digest declarations even if both
+/// inputs agree. This checks declaration syntax and positive length, not the model payload.
 fn verify_model_identity(
     plan: &CompositePlan,
     source: &IdentitySource,
@@ -573,6 +616,8 @@ fn verify_backend_identity(
             });
         }
     }
+    // Expectations need not arrive pre-sorted, unlike the assembled artifact list. Compare full
+    // packets after digest checks so matching declarations cannot conceal changed payload bytes.
     let mut expected_artifacts = source.artifacts.clone();
     expected_artifacts.sort_by_key(artifact_sort_key);
     if plan.device_artifacts != expected_artifacts {
@@ -585,9 +630,8 @@ fn verify_backend_identity(
     Ok(())
 }
 
-/// Kernel domain: kernel function ids and entries in program order, prepared
-/// region ids in derived order, and the NGAB0-R1 region partition rule
-/// (every launch in exactly one region, every region member declared).
+/// Compare kernel identities and region IDs positionally, then check launch coverage.
+/// Recipe bodies, launch geometry, and expected per-region membership are outside this check.
 fn verify_kernel_identity(
     plan: &CompositePlan,
     source: &IdentitySource,
@@ -647,8 +691,10 @@ fn verify_kernel_identity(
     verify_region_partition(plan)
 }
 
-/// NGAB0-R1 partition rule: every declared launch belongs to exactly one
-/// prepared region and every region member is a declared launch.
+/// Require each distinct declared launch ID exactly once among all region members.
+///
+/// Set comparison catches unknown, repeated, and uncovered members. It assumes declaration IDs
+/// are unique already; it does not detect duplicate launch declarations or duplicate region IDs.
 fn verify_region_partition(plan: &CompositePlan) -> Result<(), CompositePlanError> {
     let declared: BTreeSet<LaunchId> = plan
         .device_program
@@ -692,9 +738,11 @@ fn verify_region_partition(plan: &CompositePlan) -> Result<(), CompositePlanErro
     Ok(())
 }
 
-/// Buffer domain: the derived buffer registry agrees with the expected
-/// buffer identity + version facts (in first-reference order), and no buffer
-/// carries the reserved version 0.
+/// Compare first-reference registry snapshots and reject the reserved version zero.
+///
+/// Registry derivation tolerates invalid launch references and keeps the first repeated snapshot;
+/// upstream device validation is needed to catch those inconsistencies. Access-event lists are
+/// derived for rendering but are not compared with `ExpectedBuffer`.
 fn verify_buffer_identity(
     plan: &CompositePlan,
     source: &IdentitySource,
@@ -756,8 +804,8 @@ fn verify_buffer_identity(
     Ok(())
 }
 
-/// Source domain: exact agreement of the A10 source half and the exact repo
-/// revisions recorded at construction.
+/// Compare ordered source-hash pairs and all revision fields, including dirty state.
+/// No file read or repository lookup occurs during this comparison.
 fn verify_source_identity(
     plan: &CompositePlan,
     source: &IdentitySource,
@@ -779,13 +827,13 @@ fn verify_source_identity(
     Ok(())
 }
 
-/// Canonical artifact order key: backend id, then content digest.
+/// Sort artifacts by backend spelling, then content digest, without inspecting payload text.
+/// Equal keys retain input order; this key is not a total ordering of distinct packet metadata.
 fn artifact_sort_key(artifact: &FmirDeviceArtifact) -> (String, String) {
     (artifact.backend.spelling(), artifact.content_sha256.clone())
 }
 
-/// Whether `digestio` is a canonical `sha256:` digest: the prefix plus 64
-/// lowercase hex digits (the `gradus:model/artifact` admission rule).
+/// Accept exactly `sha256:` plus 64 lowercase ASCII hexadecimal digits; no payload is read.
 fn is_canonical_sha256_digestio(digestio: &str) -> bool {
     let Some(hex) = digestio.strip_prefix("sha256:") else {
         return false;
@@ -796,23 +844,26 @@ fn is_canonical_sha256_digestio(digestio: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Render the plan as a deterministic `composite-plan v1` document.
+/// Render pretty JSON for inspection without artifact payloads or their base64 transport text.
 ///
-/// The document renders identity facts only — per-artifact digests, byte
-/// lengths, stages, and provenance — never artifact bytes and never a
-/// transport spelling (serialization rule 3).
+/// Does not sort or verify the supplied value; assembly provides canonical descriptive ordering.
+/// Repeated rendering of an unchanged value is deterministic. The view is intentionally partial:
+/// it keeps recipe names but not recipe parameters, omits concrete buffer shape vectors, and
+/// renders every element type as `f32`. It cannot round-trip an arbitrary device program.
 ///
 /// # Errors
-/// Serialization failure (a serde error is surfaced as a string, matching
-/// [`radix::program::artifact_plan::ArtifactPlan::to_debug_json`]).
+///
+/// Returns a serde JSON serialization error as a string. No file is written.
 pub(crate) fn render_composite_plan_v1(plan: &CompositePlan) -> Result<String, String> {
     serde_json::to_string_pretty(&CompositePlanDocument::from(plan))
         .map_err(|error| error.to_string())
 }
 
-/// The A10 source half of the package identity: per-file FNV-1a source
-/// hashes over the analyzed package's source units (same spelling as the
-/// FMIR image path), sorted by path.
+/// Read current bytes of every analyzed source node and sort its path/fingerprint pair.
+///
+/// Empty packages produce an empty list. A failed read returns one package diagnostic with
+/// `issue = composite_plan_source_identity_unreadable`; there is no fallback to stale analysis
+/// text. File stability between analysis and these reads is a caller obligation.
 fn package_source_hashes(
     package: &AnalyzedProgram,
 ) -> Result<Vec<(String, String)>, Vec<Diagnostic>> {
@@ -836,6 +887,8 @@ fn package_source_hashes(
     Ok(hashes)
 }
 
+/// Prefer a lexical package-relative path; paths outside the root keep their display spelling.
+/// No canonicalization, separator normalization, or filesystem lookup is performed.
 fn relative_or_display(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
@@ -843,14 +896,11 @@ fn relative_or_display(root: &Path, path: &Path) -> String {
         .to_string()
 }
 
-// ---------------------------------------------------------------------------
-// FNV-1a source identity (the preserved S1/S2 source half; ddpp0-contract
-// §FnvRemoval keeps this surface separate from backend-artifact provenance).
-// ---------------------------------------------------------------------------
+// Source fingerprints deliberately retain the package-image convention. They identify source
+// bytes for comparison; backend artifact integrity uses separate SHA-256 content/packet digests.
 
-/// FNV-1a 64-bit over `bytes` — the same idiom as the FMIR image path's
-/// source identity ([`super::mir`]), replicated locally so the composite
-/// plan's A10 source half agrees with the image's.
+/// Compute FNV-1a over bytes with wrapping 64-bit multiplication, matching `package::mir`.
+/// This noncryptographic source fingerprint must not stand in for artifact provenance.
 fn fnv1a64(bytes: &[u8]) -> u64 {
     const FNV1A64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV1A64_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -862,6 +912,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// Format a source fingerprint with a fixed-width lowercase `fnv64:` prefix convention.
 fn fnv64_hex(bytes: &[u8]) -> String {
     format!("fnv64:{:016x}", fnv1a64(bytes))
 }
@@ -870,6 +921,8 @@ fn fnv64_hex(bytes: &[u8]) -> String {
 // `composite-plan v1` document rendering.
 // ---------------------------------------------------------------------------
 
+/// Owned JSON projection, preserving supplied order and schema without revalidation.
+/// Kept separate from the plan so artifact bytes and execution-only fields cannot leak by derive.
 #[derive(Serialize)]
 struct CompositePlanDocument {
     schema: String,
@@ -911,10 +964,8 @@ impl From<&CompositePlan> for CompositePlanDocument {
     }
 }
 
-/// One declared device artifact rendered as its identity facts only: the
-/// versioned packet metadata, `content_sha256`/`packet_sha256`, the
-/// materialization stage, and the compiler-input parent provenance. Raw
-/// payload bytes are never rendered (serialization rule 3).
+/// Artifact metadata projection without payload bytes, entry-point lists, or reflection.
+/// Digests are copied, not recomputed here. An absent compiler-input parent stays JSON `null`.
 #[derive(Serialize)]
 struct DeviceArtifactDocument {
     backend: String,
@@ -946,9 +997,8 @@ impl From<&FmirDeviceArtifact> for DeviceArtifactDocument {
     }
 }
 
-/// The explicit payload-encoding declaration, without the base64 transport
-/// spelling (the decoded byte length is identity-relevant; the base64 is a
-/// transport spelling and is not rendered).
+/// Describe text or binary encoding without copying base64 transport data.
+/// Binary spelling includes its encoding tag and declared decoded byte length.
 fn artifact_encoding_spelling(artifact: &FmirDeviceArtifact) -> String {
     match &artifact.encoding {
         radix_mir_fmir::DevicePayloadEncoding::Text => "text".to_owned(),
@@ -960,9 +1010,8 @@ fn artifact_encoding_spelling(artifact: &FmirDeviceArtifact) -> String {
     }
 }
 
-/// The target-neutral device program rendered from the typed program value:
-/// kernels, launches, the derived buffer registry, the lifetime regime, and
-/// the results — all in program order (deterministic for a fixed program).
+/// Program summary preserving kernel/launch/result order and derived registry first-reference
+/// order. Registry construction is not a substitute for upstream device-program validation.
 #[derive(Serialize)]
 struct ProgramDocument {
     kernels: Vec<KernelDocument>,
@@ -989,6 +1038,7 @@ impl From<&DeviceProgram> for ProgramDocument {
     }
 }
 
+/// Kernel identity and launch/resource summary; only the recipe variant name survives.
 #[derive(Serialize)]
 struct KernelDocument {
     function: u32,
@@ -1014,6 +1064,7 @@ impl From<&KernelUnit> for KernelDocument {
     }
 }
 
+/// Declared launch geometry, not geometry resolved from runtime tensor bindings.
 #[derive(Serialize)]
 struct LaunchPlanDocument {
     workgroup: WorkgroupDocument,
@@ -1031,6 +1082,7 @@ impl From<&radix_mir::device_program::KernelLaunchPlan> for LaunchPlanDocument {
     }
 }
 
+/// Threads per workgroup along each axis, preserving the declaration without validation.
 #[derive(Serialize)]
 struct WorkgroupDocument {
     x: u32,
@@ -1048,6 +1100,7 @@ impl From<&MirWorkgroupSize> for WorkgroupDocument {
     }
 }
 
+/// Declared invocation extents along X, Y, and Z.
 #[derive(Serialize)]
 struct DispatchDocument {
     x: u64,
@@ -1065,6 +1118,7 @@ impl From<&MirKernelDispatchSize> for DispatchDocument {
     }
 }
 
+/// Declared workgroup counts, retained separately from invocation extents.
 #[derive(Serialize)]
 struct WorkgroupCountDocument {
     x: u64,
@@ -1082,6 +1136,7 @@ impl From<&MirKernelWorkgroupCount> for WorkgroupCountDocument {
     }
 }
 
+/// One ordered resource slot with its buffer/version snapshot, binding, and access mode.
 #[derive(Serialize)]
 struct ResourceDocument {
     buffer: BufferIdentityDocument,
@@ -1101,6 +1156,7 @@ impl From<&radix_mir::device_program::DeviceResource> for ResourceDocument {
     }
 }
 
+/// Target-neutral group and binding numbers; neither is a buffer identity.
 #[derive(Serialize)]
 struct BindingDocument {
     group: u32,
@@ -1116,6 +1172,7 @@ impl From<&radix_mir::device_program::Binding> for BindingDocument {
     }
 }
 
+/// Program-local buffer identity facts, separate from the content-version snapshot.
 #[derive(Serialize)]
 struct BufferIdentityDocument {
     id: u32,
@@ -1137,6 +1194,8 @@ impl From<&BufferIdentity> for BufferIdentityDocument {
     }
 }
 
+/// Partial version view: element count and reduced projection, but no concrete shape vector.
+/// A missing reduced projection is JSON `null`, not a zero-sized projection.
 #[derive(Serialize)]
 struct BufferVersionDocument {
     version: u32,
@@ -1158,6 +1217,7 @@ impl From<&BufferVersion> for BufferVersionDocument {
     }
 }
 
+/// Producer-carried axis extent and inner stride for reduced-buffer addressing.
 #[derive(Serialize)]
 struct ReducedProjectionDocument {
     axis_extent: u64,
@@ -1173,6 +1233,7 @@ impl From<ReducedProjection> for ReducedProjectionDocument {
     }
 }
 
+/// Launch ID and positional kernel reference in the unchanged program kernel vector.
 #[derive(Serialize)]
 struct LaunchDocument {
     id: u32,
@@ -1188,6 +1249,7 @@ impl From<&LaunchUnit> for LaunchDocument {
     }
 }
 
+/// Declared observable version, producing launch ID, role, and readback cadence.
 #[derive(Serialize)]
 struct ResultDocument {
     buffer: BufferIdentityDocument,
@@ -1209,6 +1271,7 @@ impl From<&ResultBuffer> for ResultDocument {
     }
 }
 
+/// First-reference buffer snapshot and version chain derived from launches and results.
 #[derive(Serialize)]
 struct RegistryBufferDocument {
     identity: BufferIdentityDocument,
@@ -1228,6 +1291,7 @@ impl From<&RegistryBuffer> for RegistryBufferDocument {
     }
 }
 
+/// Version snapshot plus ordered producing/consuming launch IDs; repeated accesses remain.
 #[derive(Serialize)]
 struct RegistryVersionDocument {
     version: BufferVersionDocument,
@@ -1245,6 +1309,7 @@ impl From<&RegistryVersion> for RegistryVersionDocument {
     }
 }
 
+/// Prepared-region ID and ordered member launch IDs; neither list is sorted by rendering.
 #[derive(Serialize)]
 struct RegionDocument {
     id: u32,
@@ -1288,14 +1353,14 @@ fn plan_spelling(plan: &CollectionKernelPlan) -> &'static str {
     }
 }
 
-/// Element-type spelling mirroring the S1-1 campaign dtype pin: the wire's
-/// `data_type_spelling` renders the campaign dtype surface, so the plan
-/// document renders the same fact. A future dtype widening updates both
-/// surfaces together — never inferred from emitted text.
+/// Return the inspection view's fixed `f32` spelling, ignoring the MIR type handle.
+/// No type arena is available here; support for faithfully rendering other element types is
+/// not verified. This value must not be used to choose an execution codec or validate a buffer.
 fn data_type_spelling(_ty: MirType) -> String {
     "f32".to_owned()
 }
 
+/// Spell the declared single-run or repeating-step execution regime for JSON.
 fn program_lifetime_spelling(lifetime: DeviceProgramLifetime) -> &'static str {
     match lifetime {
         DeviceProgramLifetime::SingleRun => "single-run",
@@ -1303,6 +1368,7 @@ fn program_lifetime_spelling(lifetime: DeviceProgramLifetime) -> &'static str {
     }
 }
 
+/// Spell the buffer role without inferring access rights from individual resources.
 fn role_spelling(role: BufferRole) -> &'static str {
     match role {
         BufferRole::Input => "input",
@@ -1311,15 +1377,17 @@ fn role_spelling(role: BufferRole) -> &'static str {
     }
 }
 
+/// Preserve the declared storage-layout category in the inspection view.
 fn storage_spelling(storage: MirTensorStorageLayout) -> &'static str {
     match storage {
         MirTensorStorageLayout::DeviceHandle => "device-handle",
         MirTensorStorageLayout::HostOwned => "host-owned",
-        // MLC-4: the sparse marker is rendered by name; never coerced to a host/device row.
+        // Sparse layout is a distinct fact, not a synonym for either allocation location.
         MirTensorStorageLayout::Sparse => "sparse",
     }
 }
 
+/// Spell buffer retention policy independently of program execution lifetime.
 fn lifetime_spelling(lifetime: BufferLifetime) -> &'static str {
     match lifetime {
         BufferLifetime::PerProgram => "per-program",
@@ -1328,6 +1396,7 @@ fn lifetime_spelling(lifetime: BufferLifetime) -> &'static str {
     }
 }
 
+/// Spell one resource slot's read/write access, not the buffer's aggregate role.
 fn access_spelling(access: MirKernelResourceAccess) -> &'static str {
     match access {
         MirKernelResourceAccess::Read => "read",
@@ -1336,6 +1405,7 @@ fn access_spelling(access: MirKernelResourceAccess) -> &'static str {
     }
 }
 
+/// Spell when a result is observed, independently of buffer retention policy.
 fn cadence_spelling(cadence: ObservationCadence) -> &'static str {
     match cadence {
         ObservationCadence::PerStep => "per-step",
