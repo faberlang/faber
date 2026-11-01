@@ -7,8 +7,8 @@
 //! **Canonical carrier.** A value of `inf` type is held in the smallest runner
 //! carrier that can represent it: `Int` when it fits `i64`, `UInt` when it fits
 //! `u64`, and [`Value::Magnus`] only beyond `[i64::MIN, u64::MAX]`
-//! ([`from_magnus`]). So an `inf` operand may arrive as any of the three
-//! ([`to_magnus`] reads them all), a widening from a bounded integer is the
+//! (`from_magnus`). So an `inf` operand may arrive as any of the three
+//! (`to_magnus` reads them all), a widening from a bounded integer is the
 //! identity on the value, and equality, ordering, hashing and display never
 //! see two spellings of one integer.
 //!
