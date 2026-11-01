@@ -44,12 +44,8 @@ impl DeviceProgram {
         }
     }
 
-    /// Derive an owned access registry from launched resources and declared results.
-    ///
-    /// Walk launches in vector order and resources in kernel order, then add result versions.
-    /// Unlaunched kernel resources are not visited. Each buffer and numeric version keeps its
-    /// first snapshot, while every read/write slot appends an access, including repeated launch
-    /// IDs. A read-write slot appears in both lists. Results add no access events.
+    /// Derive the program's buffer registry: every distinct `BufferId` with
+    /// its identity facts, version chain, and producer/consumer launch edges.
     ///
     /// Call [`Self::validate`] before relying on identity consistency or launch references.
     /// This method also accepts malformed or empty programs without reporting errors: out-of-range
@@ -89,24 +85,22 @@ impl DeviceProgram {
     /// Check structural consistency without changing the program or its companion facts.
     ///
     /// Checks, in order:
-    ///
-    /// 1. At least one kernel and one launch exist. Results may be empty.
-    /// 2. Every declared kernel, including unlaunched ones, has a nonblank entry, a valid
-    ///    `CollectionKernelPlan`, unique `(group, binding)` slots, nonzero versions, and compatible
-    ///    role/access pairs: inputs read, outputs write or read-write, in-out permits any access.
-    /// 3. Launch kernel indices are in range and launch IDs are unique.
-    /// 4. Each result has a nonzero version, an output or in-out role equal to its buffer's role,
-    ///    compatible cadence/lifetime, and an existing named producing launch. `PerStep` requires
-    ///    `ObservationPoint`; `EndOfRun` requires `PerStep` or `PerProgram` buffer lifetime.
-    /// 5. All references to one buffer ID agree on name, role, storage, and lifetime.
-    ///    References to one buffer/version agree on element type, count, and reduced projection.
-    ///    Axis vectors in `BufferVersion::shape` are not compared by this check.
-    /// 6. Each result's named launch has a write or read-write slot for that buffer/version.
-    ///
-    /// This does not resolve kernel function IDs against MIR, check entry-name uniqueness, enforce
-    /// numeric version monotonicity, or prove producer-before-consumer order. Carried dependencies
-    /// and semantic generations require [`Self::validate_with_semantics`]; dynamic argument shapes
-    /// require call-site checks. No diagnostics are emitted directly.
+    /// 1. the program declares at least one kernel and one launch;
+    /// 2. per kernel: a non-empty entry name, a valid
+    ///    `CollectionKernelPlan`, unique (group, binding) slots, version
+    ///    numbers ≥ 1, and role/access consistency (inputs are read-only;
+    ///    outputs are written; in-out buffers may be read or written);
+    /// 3. the launch sequence: every kernel reference is in range and launch
+    ///    ids are unique;
+    /// 4. results: version ≥ 1, role output or in-out, the observation role
+    ///    agrees with the buffer's identity role, and the producing
+    ///    launch exists;
+    /// 5. cross-reference consistency: every reference to the same
+    ///    `BufferId` carries the same identity facts (name, role, storage,
+    ///    lifetime), and every reference to the same `(BufferId, version)`
+    ///    carries the same shape — a shape change must be a **new version**
+    ///    (no in-place reinterpretation);
+    /// 6. every result is actually produced by its named launch.
     ///
     /// # Errors
     ///
@@ -207,10 +201,14 @@ impl DeviceProgram {
 
     /// Validate this program together with its matching carried semantic facts.
     ///
-    /// First run [`Self::validate`] and [`DeviceSemantics::validate`] over this program's launch-ID
-    /// universe. Then require both directions of the observation contract: every result has an
-    /// observation fact for its buffer, version, and producing launch, and every observation has
-    /// a matching result. Matching is by existence; these checks do not enforce row multiplicity.
+    /// - every `ResultBuffer` must be backed by an explicit
+    ///   [`ObservationFact`](crate::device_semantics::ObservationFact) for the
+    ///   same buffer, content version, and producing launch — a writable
+    ///   intermediate exposed as a result without being declared observed is
+    ///   rejected (`ResultWithoutObservationFact`);
+    /// - every observation fact must be backed by a declared result row —
+    ///   a readback the host would never be told to perform is rejected
+    ///   (`UndeclaredObservationFact`).
     ///
     /// Dependency edges must name a registry writer of the flowing version and exactly one
     /// producer generation with matching element type/count. If companion relations are present,

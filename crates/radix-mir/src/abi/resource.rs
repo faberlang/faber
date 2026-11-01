@@ -379,10 +379,17 @@ pub struct MirKernelWorkgroupCount {
 
 /// Compute launch counts using the function body's dispatch-unit convention.
 ///
-/// If any statement contains ordinary, quantized, or grouped tensor matrix multiplication,
-/// `dispatch_size` is already a tile grid and is returned unchanged as workgroup counts. Dividing
-/// it by the local tile dimensions would leave output tiles uncomputed. Every other body uses
-/// componentwise ceiling division by `effective`, treating zero local dimensions as one.
+/// The single shared semantics every reflection consumer applies after
+/// `MirKernelReflection::from_signature` via
+/// `MirKernelReflection::apply_effective_workgroup`:
+/// - **matmul** (`TensorMatMul`, `TensorQuantizedMatMul`,
+///   `TensorGroupedMatMul`): `dispatch_size` is the tile grid (one
+///   workgroup per output tile) — the count is `dispatch_size` verbatim;
+///   dividing by the tile under-launches (PRP-004). A packed QMM that
+///   took the generic ceil path wrote only the first `tile` rows / a
+///   `1/tile` strip of columns (vocab-1 all-zero last-row logits).
+/// - **everything else** (reduction, elementwise, non-collection):
+///   `ceil(dispatch_size / effective)` per dimension.
 ///
 /// The caller must supply the dispatch grid and effective emission workgroup for this function.
 /// This helper classifies statements, not complete kernel validity or target limits. It does not

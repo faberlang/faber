@@ -1,11 +1,31 @@
 //! Typechecking for control expressions whose value type depends on nested
-//! scopes, catches, or multiple arms.
+//! scopes, catches, or multiple arms, and the flow-refinement facts that
+//! narrow visible bindings along their branches.
 //!
 //! Control forms are where Faber's ordinary expression typing meets alternate
 //! exits and pattern-sensitive scopes. This module keeps those concerns local:
 //! handled blocks create a temporary error sink for `iace`, catches bind the
-//! resulting error value, `si` merges branch result types, and `discerne`
-//! checks pattern bindings before typing each arm body.
+//! resulting error value, `si` merges branch result types, `discerne` checks
+//! pattern bindings before typing each arm body, and `capta` reifies a body's
+//! error channel into the tagged built-in genus `trapped<R, T>`. It also owns
+//! flow refinement: the branch-local facts a condition proves (null probes,
+//! union member tests, integer guards), the integer interval facts of the
+//! range flow, and the invalidation that keeps both honest across assignments
+//! and loop entries.
+//!
+//! BOUNDARY
+//! ========
+//! Input is resolved HIR — expressions with stable `DefId`s but no types —
+//! reached through the parent checker's traversal; output is `TypeId`s
+//! recorded on the visited nodes plus diagnostics. Every type is table-local
+//! to the single `TypeTable` shared by semantic analysis. Checking mutates
+//! only checker state (scope stack, binding shadow, refinement tables); this
+//! module reads no files and starts no tools. Ordinary expression, statement
+//! and operator typing live in `expr.rs`, `stmt.rs` and `ops.rs`; the
+//! interval-fact data model lives in `flow_range.rs` with its producers and
+//! probes in the other `flow_range_*` modules; pattern checking lives in
+//! `pattern.rs`; solving of still-open inference variables lives in
+//! `finalize.rs`.
 //!
 //! INVARIANTS
 //! ==========
@@ -18,25 +38,35 @@
 //!   between arms.
 //! - Empty matches type to `vacuum`; non-empty matches use the common type of
 //!   arm bodies.
+//! - Every refinement is temporary: it is installed for one branch, block or
+//!   conjunct and restored at that construct's exit, so a narrowed type never
+//!   escapes into the enclosing statement.
 //! - Null-check branches carry a temporary flow refinement: `x non est nihil`
 //!   records `x : T` in the taken branch and `x est nihil` records it in the
-//!   else branch (nn-u1). Branch edges are joined after checking: a fact
-//!   persists only when every normal edge carries the same selected member;
+//!   else branch. Branch edges are joined after checking: a fact persists
+//!   only when every normal edge carries the same selected member;
 //!   diverging edges contribute nothing.
-//!   Compound conditions are conservative (nn-u2): `x non est nihil et …`
-//!   narrows the taken branch only (the conjunction requires the left
-//!   null-check conjunct), while `or` and non-`and` shapes never narrow.
+//!   Compound conditions are conservative: `x non est nihil et …` narrows
+//!   the taken branch only (the conjunction requires the left null-check
+//!   conjunct), while `or` and non-`and` shapes never narrow.
 //!   A genus-field path (`g.nomen`) narrows inside a branch body only; joins
 //!   and the implicit fallthrough conservatively drop field facts.
-//! - U1R generalizes the seam to nominal member tests: `r est M` narrows the
-//!   taken branch to `M` and the fallthrough to the union minus `M` (`non est
-//!   M` mirrors), on immutable bindings only (varia refinement is open row 2).
+//! - Nominal member tests use the same machinery: `r est M` narrows the taken
+//!   branch to `M` and the fallthrough to the union minus `M` (`non est M`
+//!   mirrors), on immutable bindings only — a mutable binding could be
+//!   reassigned between the test and a later read, and that invalidation is
+//!   deliberately not tracked yet.
 //!   `adfirma <cond>` narrows the rest of its block through an override frame
 //!   restored at block exit — a failed assert aborts, so control never
 //!   continues past it with the un-narrowed type.
-//! - N3 drops all recorded facts when a binding is assigned. Loop bodies drop
-//!   facts for bindings they touch before entry; untouched immutable facts may
-//!   enter as loop-invariant knowledge.
+//! - Assignment drops all recorded facts for the assigned binding. Loop
+//!   bodies drop facts for bindings they touch before entry; untouched
+//!   immutable facts may enter as loop-invariant knowledge.
+//!
+//! Failures are diagnostics plus recovery, never aborts: a mismatch pushes an
+//! issue and checking continues with the table-local error type. The one
+//! deliberate `debug_assert!` (the built-in `trapped` genus registers before
+//! `check_trap` runs) guards a compiler-ordering bug, not a source error.
 
 use super::flow_range::{Endpoint, FactValue, IntRange, RangeSnapshot};
 use super::store::StoreSite;
@@ -54,15 +84,20 @@ use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
 /// binding cannot accidentally rejoin with a stale fact from another edge.
 #[derive(Clone, Default)]
 struct FlowState {
+    /// The visible binding state a read on this edge would see: declared
+    /// types, plus any refinement this edge proves.
     bindings: FxHashMap<DefId, BindingInfo>,
+    /// Bindings this edge assigns. The join cannot reuse a refined fact from
+    /// an edge that wrote the cell, so an invalidated binding falls back to
+    /// its declared base instead.
     invalidated: FxHashSet<DefId>,
     /// Integer interval facts and mutation versions at this edge. Joined by
     /// interval hull, independently of the type facts in `bindings`.
     ranges: RangeSnapshot,
 }
 
-/// One leaf condition's `(then_refinement, else_refinement)` pair (nn-u1 null
-/// checks, U1R nominal `est M` tests): each side is an optional
+/// One leaf condition's `(then_refinement, else_refinement)` pair — a null
+/// probe or a nominal `est M` member test: each side is an optional
 /// `(FactKey, FactValue)` fact, keyed by the binding or the field path rooted
 /// at a binding that the fact refines. The value carries a narrowed type
 /// and/or an integer interval.
@@ -79,17 +114,32 @@ type Facts = Vec<(FactKey, FactValue)>;
 // frames currently carry binding facts only.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum FactKey {
+    /// The fact refines the binding's whole value.
     Binding(DefId),
+    /// The fact refines one field path of `base`'s value (`base.path…`);
+    /// `base` itself keeps its declared type.
     Field { base: DefId, path: Vec<Symbol> },
 }
 
-/// `(then_facts, else_facts)` for a whole condition, including compound
-/// `and` / `or` / `not` shapes.
+/// `(then_facts, else_facts)` for a whole condition, including the compound
+/// `and` / `or` / `not` shapes composed from leaf conditions.
 type ConditionRefinement = (Facts, Facts);
 
+/// Issue tag for a failable call or conversion whose error type does not fit
+/// the enclosing `capta` boundary's error slot. Shared with the call and
+/// conversion checkers, which flow error types into the trap hole.
 pub(super) const ISSUE_TRAP_MEMBER_TYPE_MISMATCH: &str = "trap_member_type_mismatch";
+
+/// Issue tag for the `capta` warning: nothing inside the boundary can fail,
+/// so the reified error channel is empty and its slot types as `numquam`.
 const ISSUE_TRAP_ERROR_CHANNEL_EMPTY: &str = "trap_error_channel_empty";
+
+/// Issue tag for `call ⊥ default` whose call cannot fail: the default is
+/// unreachable, so the form is rejected instead of typed around.
 const ISSUE_CALL_DEFAULT_ON_INFALLIBLE_CALL: &str = "call_default_on_infallible_call";
+
+/// Issue tag for a `call ⊥ default` whose default expression does not match
+/// the call's success type.
 const ISSUE_CALL_DEFAULT_TYPE_MISMATCH: &str = "call_default_type_mismatch";
 
 impl TypeChecker<'_> {
@@ -133,19 +183,17 @@ impl TypeChecker<'_> {
         body_ty
     }
 
-    /// Check a `capta { ... }` capture boundary (UT): the error channel
-    /// reified into the tagged built-in genus `trapped<R, T>` (ruling
-    /// f9d8a611).
+    /// Check a `capta { ... }` capture boundary: the error channel reified
+    /// into the tagged built-in genus `trapped<R, T>`.
     ///
     /// Typing is all reuse — no new inference: the body's success type is the
     /// `R` slot; every failable call's error type and `iace` payload inside
     /// the body accumulates into one fresh `Type::InferUnion` hole through
-    /// the existing U-02 arms (`ErrorSink::Trap` + the third
-    /// `reject_failable_call` answer), and that solved hole is the `T` slot;
-    /// finalize solves it through the existing normalization. `R` and `T` are
-    /// separate slots, so a success and an error of the same type stay
-    /// distinguishable — the variants carry the discrimination, and the old
-    /// union-collapse guard is retired with the untagged result form.
+    /// the existing failable-call machinery (the `ErrorSink::Trap` arm of
+    /// `reject_failable_call`), and that solved hole is the `T` slot; the
+    /// existing normalization solves it. `R` and `T` are separate slots, so
+    /// a success and an error of the same type stay distinguishable — the
+    /// `trapped` variants carry the discrimination.
     ///
     /// An infallible body leaves the `T` slot uninhabited: it types as
     /// `numquam` (the `thrown` variant can never occur) and carries its own
@@ -159,9 +207,11 @@ impl TypeChecker<'_> {
         self.current_error = prev_error;
         let error_flowed = std::mem::replace(&mut self.trap_error_flow, prev_flow);
 
-        // The T slot solves to exactly the escaping error types — one member
-        // is the healthy single-error-channel case, so WARN017 never applies
-        // to it (the empty-channel warning below owns the degenerate case).
+        // The T slot solves to exactly the escaping error types. A single
+        // member is the healthy one-error-channel case, not an accidental
+        // monomorphic solve, so the union-hole-solved-monomorphically warning
+        // (WARN017) never applies to it (the empty-channel warning below owns
+        // the degenerate case).
         self.trap_error_holes.insert(var);
 
         let error_ty = if error_flowed {
@@ -222,7 +272,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Check `call ⊥ default` (D17.7).
+    /// Check `call ⊥ default`.
     ///
     /// The body (the call) runs under a local error sink, exactly like a
     /// `fac` body: the call's `⇥` channel is the handled channel. A sink that
@@ -286,6 +336,12 @@ impl TypeChecker<'_> {
 
         for arm in arms {
             self.push_scope();
+            // A type-test pattern (`est M`) over a bare-path scrutinee
+            // narrows the scrutinee binding for this arm's body. The override
+            // is applied only after every pattern of the arm is checked, so
+            // pattern checking — which binds names against the declared
+            // scrutinee types — is unaffected, while the body reads the
+            // narrowed one.
             let mut refinements = Vec::new();
             for (index, (pattern, scrutinee_ty)) in arm
                 .patterns
@@ -337,10 +393,10 @@ impl TypeChecker<'_> {
     /// The expected type helps shape unresolved expressions, but the final
     /// predicate still checks the resolved result so permissive inference cannot
     /// silently accept a non-`bivalens` condition. A condition that observes a
-    /// target-native import value (need, the condition half of the
-    /// observation law) is the one exemption: an `ignotum` condition converts
-    /// with implicit syntax but forced semantics, so the target's own truthiness
-    /// judges it and the checker accepts it instead of repainting it.
+    /// target-native import value is the one exemption: an `ignotum` condition
+    /// converts with implicit syntax but forced semantics, so the target's own
+    /// truthiness judges it and the checker accepts it instead of repainting
+    /// it as a type mismatch.
     pub fn check_condition(&mut self, cond: &mut HirExpression) {
         let bivalens = self.bool_type();
         // WHY: no `bivalens` hint when an import value is observed — the hint
@@ -443,8 +499,7 @@ impl TypeChecker<'_> {
         }
         // A target-native import value observed at the condition is not a
         // select mask and not a truth value: the target's own truthiness
-        // judges it (need, the condition half of the observation
-        // law), so it is accepted unreported.
+        // judges it, so it is accepted unreported.
         if matches!(
             self.types.get(self.peel_nominal_aliases(resolved)),
             Type::Primitive(Primitive::Ignotum)
@@ -473,7 +528,7 @@ impl TypeChecker<'_> {
     /// that branch. The final `si` type is still the common type of the normal
     /// then and else results, with a missing else branch contributing `vacuum`.
     ///
-    /// nn-u1 flow refinement: when the condition is a direct null check on a
+    /// Flow refinement: when the condition is a direct null check on a
     /// visible binding (`x non est nihil` / `x est nihil`), the taken branch is
     /// checked with the binding temporarily recorded as its non-null core
     /// `T`; the fallthrough keeps `T ∪ null`. Compound conditions stay
@@ -494,8 +549,8 @@ impl TypeChecker<'_> {
         // visible binding map.
         let mut incoming = self.snapshot_flow_state();
         self.remember_flow_bases(&incoming);
-        // A `tensor<bivalens, S>` condition is the mask of the `✓ ✗` select
-        // (K4), not a branch condition: both branches are evaluated.
+        // A `tensor<bivalens, S>` condition is the mask of the `✓ ✗` select,
+        // not a branch condition: both branches are evaluated.
         let mask = self.check_condition_or_mask(cond);
         // The condition runs on every path: a call inside it kills interval
         // facts before either edge starts, so both edges begin from the facts
@@ -557,11 +612,11 @@ impl TypeChecker<'_> {
             self.apply_flow_state(&incoming, &joined);
         }
 
-        // U-04: under a `∪`-hole expectation the branch join is an
-        // accumulation, not a monomorphic `common_type` join. Each branch
-        // already flowed its type into the hole var through `check_block`
-        // (with `expected`); the final join keeps the hole open. The issue
-        // tag mirrors `common_type`'s; a hole-vs-hole join short-circuits in
+        // Under a `∪`-hole expectation the branch join is an accumulation,
+        // not a monomorphic `common_type` join. Each branch already flowed
+        // its type into the hole var through `check_block` (with `expected`);
+        // the final join keeps the hole open. The issue tag mirrors
+        // `common_type`'s; a hole-vs-hole join short-circuits in
         // `unify_with_policy` before any diagnostic can fire.
         if let Some(expected) = expected
             && self
@@ -575,17 +630,17 @@ impl TypeChecker<'_> {
     }
 
     /// Detect a narrowing condition on a visible immutable binding and compute
-    /// the refinement for each branch of the `si` (nn-u1/nn-u2, U1R).
+    /// the refinement for each branch of the `si`.
     ///
     /// `x non est nihil` narrows the binding to its non-null core in the taken
     /// (then) branch; `x est nihil` narrows identically in the fallthrough
-    /// (else) branch (Q3). The untaken side of each form keeps `T ∪ null`, so
+    /// (else) branch. The untaken side of each form keeps `T ∪ null`, so
     /// only one side of the null pair is ever set.
     ///
-    /// U1R adds the `TypeCheck` node arm: `r est M` narrows the taken branch
-    /// to `M` and the fallthrough to the union minus `M`; `r non est M`
-    /// mirrors. A member test on a union that lacks `M` refines nothing (the
-    /// dead-test WARN fires at the expression site).
+    /// A `TypeCheck` condition is the nominal member test: `r est M` narrows
+    /// the taken branch to `M` and the fallthrough to the union minus `M`;
+    /// `r non est M` mirrors. A member test on a union that lacks `M` refines
+    /// nothing (the dead-test WARN fires at the expression site).
     ///
     /// Compound conditions compose the facts of their parts.
     /// `A et B` holds both parts' then-facts in the taken branch, at any
@@ -749,14 +804,14 @@ impl TypeChecker<'_> {
     }
 
     /// Refinement for a type test against the null type (`x non est nihil`
-    /// narrows the taken branch, `x est nihil` the fallthrough, nn-u1).
+    /// narrows the taken branch, `x est nihil` the fallthrough).
     ///
     /// The operand is a binding, or a genus-field path rooted at a binding,
-    /// whose leaf type peels a null member. An access-marker wrapper (Option
-    /// A: `ref Node ∪ none cur` lowers to `Ref(Option(Node))`) rides along:
-    /// the probe peels it, narrows the payload, and re-wraps the marker so a
-    /// narrowed `ref` cursor stays read-only through (the write-through
-    /// refusal still sees the marker).
+    /// whose leaf type peels a null member. An access-marker wrapper rides
+    /// along (a `ref` cursor over `Node ∪ none` narrows the cursor's payload
+    /// while staying a cursor): the probe peels it, narrows the payload, and
+    /// re-wraps the marker so a narrowed `ref` cursor stays read-only through
+    /// it (the write-through refusal still sees the marker).
     fn nil_probe_refinement(&mut self, positive: bool, expr: &HirExpression) -> LeafRefinement {
         let Some((base, path)) = field_path_key(expr) else {
             return (None, None);
@@ -799,15 +854,15 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Refinement for a `TypeCheck` condition (`r est M` / `r non est M`,
-    /// U1R).
+    /// Refinement for a `TypeCheck` condition (`r est M` / `r non est M`).
     ///
     /// Only an immutable binding whose type is a union containing `M`
-    /// narrows (varia refinement needs reassignment invalidation — open row
-    /// 2, immutable-first). The taken branch of the positive test is `M`
-    /// itself; the fallthrough is the union minus `M`, collapsing to the
-    /// single remaining member and left unrefined when nothing remains (the
-    /// statically-unreachable branch). The negative test mirrors.
+    /// narrows — a mutable binding could be reassigned between the test and
+    /// a later read, and that invalidation is deliberately not tracked yet.
+    /// The taken branch of the positive test is `M` itself; the fallthrough
+    /// is the union minus `M`, collapsing to the single remaining member and
+    /// left unrefined when nothing remains (the statically-unreachable
+    /// branch). The negative test mirrors.
     fn type_check_refinement(
         &mut self,
         positive: bool,
@@ -849,8 +904,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// WARN when a `TypeCheck` tests a member its operand union cannot hold
-    /// (U1R membership validation).
+    /// WARN when a `TypeCheck` tests a member its operand union cannot hold.
     ///
     /// A statically-false test is a dead test — a warning, not an error, so
     /// the `Binary(Is)` value-equality semantics stay untouched; only the
@@ -895,7 +949,7 @@ impl TypeChecker<'_> {
     }
 
     /// Peel one member from a union type, when the type is representable as a
-    /// member-test narrowing (nn-u1 generalized by U1R).
+    /// member-test narrowing.
     ///
     /// `Option(T)` narrows to `T` only for the implicit `nihil` member; a
     /// union narrows to the union of its remaining members (collapsed to the
@@ -1010,19 +1064,18 @@ impl TypeChecker<'_> {
         self.range_flow.restore(&at_entry);
     }
 
-    /// Check a `dum` body under its condition's taken-edge facts (Option A,
-    /// operator ruling 2026-10-15).
+    /// Check a `dum` body under its condition's taken-edge facts.
     ///
     /// The condition is re-tested before every iteration, so its then-facts
     /// hold at body entry each time. The narrowing runs from the test to the
-    /// first re-point: `invalidate_assignment_target` (N3) restores the flow
+    /// first re-point: `invalidate_assignment_target` restores the flow
     /// base at each store, so `cur ← cur.next` inside the body ends the
     /// narrowing for the rest of that iteration, and the next test re-arms
     /// it. Facts never escape the loop body.
     pub fn check_dum_block(&mut self, cond: &HirExpression, block: &mut HirBlock) {
         let incoming = self.snapshot_flow_state();
         self.remember_flow_bases(&incoming);
-        // Loop-entry policy (N3): facts proven before the loop are dropped
+        // Loop-entry policy: facts proven before the loop are dropped
         // for bindings the body touches — the body may re-point one, and the
         // next iteration's reads would see a stale fact.
         let touched = assignment_targets_in_block(block);
@@ -1039,8 +1092,7 @@ impl TypeChecker<'_> {
         self.check_block_with_refinement(block, None, then_facts);
         self.restore_flow_state(&incoming);
         // The loop-entry kills hold after the loop too: the body that ran
-        // zero or more times may have written what `incoming` still proves
-        //.
+        // zero or more times may have written what `incoming` still proves.
         self.range_flow.restore(&at_entry);
     }
 
@@ -1054,6 +1106,11 @@ impl TypeChecker<'_> {
     }
 
     /// Restore a visible state without changing lexical scope ownership.
+    ///
+    /// Both copies of the binding are rewritten — the shadow map that
+    /// lookups read, and the owning lexical scope that `pop_scope` reads
+    /// when it rebuilds the shadow — so a later scope exit cannot resurrect
+    /// the pre-edge type.
     fn restore_flow_state(&mut self, state: &FlowState) {
         self.binding_shadow.clone_from(&state.bindings);
         self.range_flow.restore(&state.ranges);
@@ -1105,6 +1162,9 @@ impl TypeChecker<'_> {
         let edge_ranges: Vec<&RangeSnapshot> = states.iter().map(|state| &state.ranges).collect();
         let ranges = self.range_flow.join(&incoming.ranges, &edge_ranges);
         if states.len() == 1 {
+            // One normal edge: its own state is the join. Only bindings it
+            // assigned fall back to the declared base, since the refined fact
+            // may predate the store.
             let mut joined = (*first).clone();
             for def_id in &first.invalidated {
                 if let Some(base) = self.flow_bases.get(def_id).copied() {
@@ -1190,8 +1250,8 @@ impl TypeChecker<'_> {
         let ranges_at_entry = self.range_flow.snapshot();
         for (key, value) in refine {
             self.assume_range_fact(&key, &value);
-            // Field facts are not carried on the implicit fallthrough edge in
-            // this need.
+            // Field facts are not carried on the implicit fallthrough edge:
+            // only binding facts reach the edge state.
             let (FactKey::Binding(def_id), Some(ty)) = (key, value.ty) else {
                 continue;
             };
@@ -1226,8 +1286,8 @@ impl TypeChecker<'_> {
             if let Some(undo) = self.assume_range_fact(&key, &value) {
                 range_undo.push(undo);
             }
-            // Field facts do not join across the short-circuit edge in this
-            // need.
+            // Field facts do not join across the short-circuit edge: only
+            // binding facts are applied to the right conjunct.
             let (FactKey::Binding(def_id), Some(ty)) = (key, value.ty) else {
                 continue;
             };
@@ -1336,12 +1396,13 @@ impl TypeChecker<'_> {
         // checked (`kills_ranges` serves the loop-entry scan only).
     }
 
-    /// Kill every interval fact about a mutable source (need, the
-    /// version-1 closed rule). Called after any call, mutating intrinsic or
-    /// closure call, and for a store through an alias or projection. A fact on
-    /// a `let` binding, a captured loop endpoint or a fixed tensor extent
-    /// survives: its subject cannot be written. A binding that is not visible
-    /// any more counts as mutable, which only over-kills.
+    /// Kill every interval fact about a mutable source — the conservative
+    /// closed rule the flow-range module documents. Called after any call,
+    /// mutating intrinsic or closure call, and for a store through an alias
+    /// or projection. A fact on a `let` binding, a captured loop endpoint or
+    /// a fixed tensor extent survives: its subject cannot be written. A
+    /// binding that is not visible any more counts as mutable, which only
+    /// over-kills.
     pub(crate) fn kill_mutable_source_ranges(&mut self) {
         // A list bounding a fact may be the very object a `mut` name writes
         // (`let xs ← ys`, an unmarked parameter beside a `mut` one, a field or
@@ -1439,8 +1500,7 @@ impl TypeChecker<'_> {
         self.binding_shadow.insert(def_id, original);
     }
 
-    /// Open one assert-remainder frame for the block about to be checked
-    /// (U1R).
+    /// Open one assert-remainder frame for the block about to be checked.
     ///
     /// `adfirma r est M` narrows the rest of its block: assert failure aborts
     /// the program, so control never continues past the statement with the
@@ -1451,7 +1511,7 @@ impl TypeChecker<'_> {
     }
 
     /// Close the innermost assert-remainder frame, restoring every override
-    /// it registered (U1R).
+    /// it registered.
     pub fn pop_assert_refinement_frame(&mut self) {
         let Some(frame) = self.assert_refinements.pop() else {
             return;
@@ -1464,7 +1524,7 @@ impl TypeChecker<'_> {
     }
 
     /// Apply an assertion expression's taken-branch refinement for the rest
-    /// of its block (U1R).
+    /// of its block.
     ///
     /// Only `adfirma` conditions with a narrowing `then` side register an
     /// override (`adfirma r est M`, the null forms, and their conservative
@@ -1478,9 +1538,8 @@ impl TypeChecker<'_> {
             return;
         }
         for (key, value) in facts {
-            // Field facts are not carried through `adfirma` in this need, and
-            // neither are interval facts: no producer exists yet, and the
-            // assert frames restore binding types only.
+            // Field facts are not carried through `adfirma`, and neither are
+            // interval facts: the assert frames restore binding types only.
             let (FactKey::Binding(def_id), Some(ty)) = (key, value.ty) else {
                 continue;
             };
@@ -1502,6 +1561,8 @@ impl TypeChecker<'_> {
             .is_some_and(|stmt| self.statement_diverges(stmt))
     }
 
+    /// Whether this statement prevents the rest of its block from running: a
+    /// return leaves the function, `rumpe` and `perge` leave the loop body.
     fn statement_diverges(&self, stmt: &HirStatement) -> bool {
         match &stmt.kind {
             // `perge` / `rumpe` leave the loop body, so the statements that
@@ -1518,6 +1579,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether evaluating this expression never completes normally.
+    ///
+    /// Used only by the branch join: a form not listed here is assumed to
+    /// complete, so its edge keeps contributing facts to the join.
     fn expression_diverges(&self, expr: &HirExpression) -> bool {
         match &expr.kind {
             HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
@@ -1530,6 +1595,8 @@ impl TypeChecker<'_> {
                 ..
             } => self.block_diverges(then_block) && self.block_diverges(else_block),
             HirExpressionKind::Discerne { arms, .. } => {
+                // An empty match still completes (it types to `vacuum`), so
+                // only a match whose every arm diverges counts as diverging.
                 !arms.is_empty() && arms.iter().all(|arm| self.expression_diverges(&arm.body))
             }
             HirExpressionKind::Handled { body, catch } => {
@@ -1579,6 +1646,11 @@ fn assignment_targets_in_expr(expr: &HirExpression) -> AssignmentTargetCollector
 /// Whether a method call (receiver, name, argument count) only reads.
 type ReadOnlyCall<'a> = dyn Fn(&HirExpression, Symbol, usize) -> bool + 'a;
 
+/// One traversal's inventory of stores and effects: which bindings a block
+/// or expression re-points, and whether it contains anything (a call, a
+/// store through a projection, a copy or sink into a place) that may write a
+/// mutable source. Loop entry and assignment invalidation read it to decide
+/// which flow facts must die before they can go stale.
 #[derive(Default)]
 struct AssignmentTargetCollector<'a> {
     /// Bindings re-pointed by a bare-path store.
@@ -1596,6 +1668,9 @@ struct AssignmentTargetCollector<'a> {
 
 impl HirVisitor for AssignmentTargetCollector<'_> {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
+        // `++`/`--` re-points its target like an assignment, but is a
+        // statement form, so it is collected here rather than in
+        // `visit_expr`.
         if let HirStatementKind::IncDec(inc_dec) = &stmt.kind {
             self.collect_target(&inc_dec.target);
         }
@@ -1604,10 +1679,15 @@ impl HirVisitor for AssignmentTargetCollector<'_> {
 
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
+            // Assignments record their target place; the value expression is
+            // still visited, since it may itself store or call.
             HirExpressionKind::Assign(target, _)
             | HirExpressionKind::ConversioAssign { target, .. } => {
                 self.collect_target(target);
             }
+            // A method call is an effect unless the registry says the
+            // intrinsic only reads: a writing method may mutate a list the
+            // caller still holds.
             HirExpressionKind::MethodCall(receiver, name, _, args, _) => {
                 let read_only = self
                     .read_only

@@ -1,22 +1,26 @@
-//! Verification-plan gates for sized numerics and tensor type system invariants.
+//! Assertion-based regression gates for sized numerics, tensor types, and conversions.
 //!
-//! This module owns runnable assertions that prove the type system behaves
-//! correctly at the compiler level: numeric width assignability, tensor
-//! construction, sized conversio, and the retired wrapped numeric spelling's
-//! rejection.
-//! Callers invoke these gates from driver-level verification plans; the module
-//! has no phase position in the semantic pipeline.
+//! These public harness entry points allocate local type arenas and analyze fixed Latin-source
+//! snippets through `crate::driver::analyze_source`. They are not semantic pipeline passes and do
+//! not emit or execute a program. Failures panic rather than return diagnostics, so they belong in
+//! a test/proof harness, not a user-source error path. Locale setup may read the checkout's Latin
+//! reader pack; the companion `tensor_goal_gate_test.rs` invokes both gates as unit tests.
 
 use crate::diagnostics::DiagnosticArg;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::semantic::{NumericWidth, Primitive, Type, TypeTable};
 
-/// Run the type-system gates for sized numerics and tensor construction.
+/// Assert `i32`-to-`i64` widening (not narrowing), the Rust `i32` spelling, tensor element storage,
+/// and tensor declaration admission through semantic analysis.
+///
+/// The tensor assertion checks its stored element type; it is not an exhaustive shape or backend
+/// support proof. The analyzed declaration uses an unspecified tensor shape and a Latin session.
+/// All arenas and the session are local; no output artifact or external tool is produced.
 ///
 /// # Panics
 ///
-/// Panics if any gate assertion fails: width assignability, the `i32` type
-/// spelling, tensor interning, or the tensor-declaration typecheck.
+/// Panics if any gate assertion fails: width assignability, the Rust `i32` spelling, stored tensor
+/// element type, or successful analysis of the tensor declaration.
 pub fn run_types_gate() {
     let mut types = TypeTable::new();
     let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
@@ -32,9 +36,8 @@ pub fn run_types_gate() {
 
     let rank0 = types.rank0_shape();
     let _tensor_id = types.tensor_with_shape(elem, rank0);
-    // Tensor rejection now lives in the Go/TS type-spelling layer (lazy smoke
-    // test) rather than an arena-wide pre-scan. The gate keeps verifying the
-    // tensor intern shape; spelling-layer rejection is covered by codegen tests.
+    // Type-arena admission is separate from backend representability. This gate makes no emitter
+    // call, so accepting a tensor here does not establish that a target can spell or execute it.
 
     let session = Session::new(Config::default().with_latin_locale());
     let result = analyze_source(
@@ -46,7 +49,11 @@ pub fn run_types_gate() {
     assert!(result.is_ok(), "tensor decl should typecheck: {:?}", result.err());
 }
 
-/// Run the conversio gates for sized numerics and the retired wrapper spelling.
+/// Assert analysis accepts text-to-`i32` and text-to-`f32` conversions and rejects `numerus<f32>`.
+///
+/// The rejection must include the exact named arguments `issue`, `form`, and `bare`; localized
+/// prose is deliberately not compared. These are typechecking checks only: the conversions are
+/// not executed and their runtime values are not asserted. A local Latin session supplies keywords.
 ///
 /// # Panics
 ///
