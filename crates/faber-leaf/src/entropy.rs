@@ -3,7 +3,7 @@
 //! Seedable draws (`fractum`, `sortire`) use `xoshiro256**` seeded through
 //! `SplitMix64`, producing the same stream as `handroll`'s generator. The seed
 //! is process-global because it has to survive across leaf calls within one
-//! execution; [`reset_seed`] clears it at the boundary so a later execution
+//! execution; `reset_seed` clears it at the boundary so a later execution
 //! starts unseeded. `octetos` and `uuid` read OS entropy and ignore `semina`.
 //! `n ≤ 0` on `semina` returns seedable draws to unseeded OS entropy.
 

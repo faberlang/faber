@@ -1,7 +1,7 @@
 //! Persistent SQLite resource owner shared by language runtimes.
 //!
-//! The leaf is split into three seams: [`fault`] owns the structured provider
-//! wire, [`registry`] owns handles and session threads, and [`session`] owns
+//! The leaf is split into three seams: `fault` owns the structured provider
+//! wire, `registry` owns handles and session threads, and `session` owns
 //! lexical `Connection`/`Statement`/`Rows` execution. This file is the route
 //! facade shared by the runner and generated Rust.
 
