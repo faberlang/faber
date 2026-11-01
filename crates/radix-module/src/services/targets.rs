@@ -1,27 +1,23 @@
-//! Target capability tables and metadata for `radix targets` and `faber targets`.
+//! Shared target discovery, filename suffixes, and command-capability metadata.
 //!
-//! Owns [`discoverable_targets`], [`target_capabilities`] /
-//! `*_for_surface`, [`target_name`], and [`target_extension`]; the
-//! `cmd_targets` printers in `radix-cli` and `faber` consume these items
-//! through the `radix` façade. Capability rows describe CLI support (check,
-//! build, run, package) per backend. Delegates no compilation; this is a
-//! static metadata registry with terminal output only.
+//! Target identity, canonical spelling, declared native leaves, and feature availability belong to
+//! `crate::codegen::Target`. This module selects the discoverable rows and describes workflow
+//! support for the Radix and Faber service surfaces; it neither compiles nor probes host tools or
+//! devices.
+//!
+//! Discovery order is stable within this table and includes unavailable targets. Capability lookup
+//! masks build/run/package support when the target is not compiled in, but retains semantic
+//! checking and the explanatory note. A row is not proof that a particular program or host
+//! toolchain works. Faber's product printer in `faber/src/commands/targets.rs` further adjusts run
+//! reachability and product-feature availability. Callers own rendering; these queries do no file
+//! or process I/O.
 
-/// The discoverable row list — the **single** copy (defect-audit P6-3).
+/// Presentation-ordered selection of the target universe, independent of enabled features.
 ///
-/// This is a selection from the variant universe
-/// [`Target::ALL`](crate::codegen::Target::ALL), not an independent
-/// enumeration: the delta is exactly the deliberately hidden variants
-/// (`MirAmd`, internal until the leaf proves a truthful baseline; `MirScena`,
-/// hidden legacy runtime) plus `MirStepper`, which no CLI can select — no
-/// `CliTarget`/`FaberCliTarget` spelling exists for it, so it is not a
-/// discoverable `radix targets` row (defect-audit S10-12; goal Open
-/// question 2 ruling: removed from discovery, note kept steering users at
-/// `faber script`/`faber test`). `discoverable_targets_equal_universe_minus_hidden`
-/// pins that set-equality. A `Target` variant added to the universe fails
-/// this test until it joins this list or is named hidden — the list can no
-/// longer silently drop a backend. The order is the report's presentation
-/// order and is preserved verbatim for the printed row output.
+/// AMD emission and the legacy runtime are deliberately hidden, as is the interpreter variant,
+/// which has no selectable source-emission CLI spelling. The
+/// `discoverable_targets_equal_universe_minus_hidden` test in `services_test.rs` pins the selection
+/// against `Target::ALL`, so a new variant requires an explicit discovery decision.
 const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 24] = [
     crate::codegen::Target::HirRust,
     crate::codegen::Target::MirFmir,
@@ -49,36 +45,50 @@ const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 24] = [
     crate::codegen::Target::HirTypeScript,
 ];
 
-/// Capability row returned by [`target_capabilities`].
+/// Declared command support for one target on one service surface.
+///
+/// Values returned by the lookup functions are masked by compiled-in target availability. They do
+/// not probe external tools, promise complete language coverage, or replace the product's own route
+/// checks. Faber's printer may override these values, notably `run`, for its executable routes.
 pub struct TargetCapabilities {
-    /// Whether `check` is supported for this target.
+    /// Whether semantic checking is advertised; retained even when the backend is unavailable.
     pub check: bool,
-    /// Whether file-level `build` emission is supported.
+    /// Whether the selected surface advertises a build/emission route, not just target identity.
     pub build: bool,
-    /// Whether `faber run` can execute this target.
+    /// Whether the service row advertises execution; Faber rows leave this false for product
+    /// policy.
     pub run: bool,
-    /// Whether `faber` package workflows are supported.
+    /// Whether package workflows are advertised for the selected surface.
     pub package: bool,
-    /// Human-readable capability note for `faber targets` / `radix targets`.
+    /// Explanatory prose retained even for unavailable targets; not a structured capability key.
     pub note: &'static str,
 }
 
+/// Workflow policy to use when looking up a target's capability row.
+///
+/// This selects metadata, not a backend feature set or a compilation session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetCommandSurface {
+    /// Module-level service policy, including notes delegating product-only workflows to Faber.
     Radix,
+    /// Faber package-workflow policy before the product printer's own route adjustments.
     Faber,
 }
 
-/// The discoverable target rows, shared by the `radix targets` and
-/// `faber targets` printers (re-exported through the `radix` façade).
-/// One owner: this list plus `DISCOVERABLE_TARGET_ROWS`'s
-/// set-equality test against the variant universe — no consumer keeps
-/// its own copy.
+/// Return the shared, presentation-ordered discovery selection.
+///
+/// Includes targets whose backend feature is disabled; query availability separately. Hidden
+/// variants are omitted but still accepted by the metadata lookup functions. The returned slice is
+/// static and does not depend on the host or current working directory.
 #[must_use]
 pub fn discoverable_targets() -> &'static [crate::codegen::Target] {
     &DISCOVERABLE_TARGET_ROWS
 }
 
+/// Return the output filename suffix without a leading dot, including for hidden targets.
+///
+/// Suffixes may contain dots (`fmir.txt`) or describe non-text output (`o`). This is naming
+/// metadata, not an availability check or a promise that source emission supports the target.
 #[must_use]
 pub fn target_extension(target: crate::codegen::Target) -> &'static str {
     match target {
@@ -111,14 +121,18 @@ pub fn target_extension(target: crate::codegen::Target) -> &'static str {
     }
 }
 
-/// Leaves this target declares. Empty means every native leaf is refused
-/// at compile time (`leaf_unsupported_on_target`).
+/// Return the target's declared native-leaf families, independent of compiled-in availability.
+///
+/// An empty slice means no native leaves are declared: shared codegen rejects their use with
+/// `leaf_unsupported_on_target`. A declaration does not prove a host can provide that capability.
 #[must_use]
 pub fn target_leaves(target: crate::codegen::Target) -> &'static [crate::codegen::Leaf] {
     target.supported_leaves()
 }
 
-/// Comma-joined leaf spellings for `faber targets` / `radix targets`, or `-`.
+/// Format declared leaf spellings in target-owned order, separated by commas without spaces.
+///
+/// Returns `-` when the target declares no leaves. This allocates a label without probing a host.
 #[must_use]
 pub fn target_leaves_label(target: crate::codegen::Target) -> String {
     let leaves = target_leaves(target);
@@ -135,22 +149,27 @@ pub fn target_leaves_label(target: crate::codegen::Target) -> String {
 
 /// Return the canonical CLI spelling owned by [`crate::codegen::Target`].
 ///
-/// This includes hidden targets without a `DISCOVERABLE_TARGET_ROWS` entry.
+/// Includes hidden and unavailable variants, whether or not they occur in [`discoverable_targets`].
 #[must_use]
 pub fn target_name(target: crate::codegen::Target) -> &'static str {
     target.as_str()
 }
 
-/// Return current command-surface support for a backend target.
+/// Return the availability-masked capability row for the Radix service surface.
 ///
-/// These rows describe `CLI` capability, not necessarily backend maturity. For
-/// example, a target can support file emission while package compilation still
-/// remains unavailable from `radix`.
+/// Equivalent to [`target_capabilities_for_surface`] with [`TargetCommandSurface::Radix`]. File
+/// emission support and package support are separate; this does not describe backend maturity.
 #[must_use]
 pub fn target_capabilities(target: crate::codegen::Target) -> TargetCapabilities {
     target_capabilities_for_surface(TargetCommandSurface::Radix, target)
 }
 
+/// Return declared workflow support for `surface`, masked by the target's feature availability.
+///
+/// An unavailable backend loses build, run, and package flags but retains checking and its note.
+/// Hidden variants are accepted. Faber rows leave `run` false because the product owns execution
+/// reachability; consult its printer rather than treating this row as the final `faber targets`
+/// output. No host tool, runtime, or device checks are performed.
 #[must_use]
 pub fn target_capabilities_for_surface(
     surface: TargetCommandSurface,
@@ -172,6 +191,7 @@ pub fn target_capabilities_for_surface(
     }
 }
 
+/// Define the unmasked module-service policy; product-only routes remain delegated in the notes.
 fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabilities {
     match target {
         crate::codegen::Target::MirStepper => TargetCapabilities {
@@ -342,13 +362,11 @@ fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
     }
 }
 
-/// The Faber command-surface rows.
+/// Adapt module-service defaults for Faber's package and device workflows.
 ///
-/// `run` is false in every row on purpose: `faber run` interprets source and
-/// takes no `--target`, so no target is "run" by this table. The one target
-/// route `faber run` reaches (a device selected with `--device`) is owned by
-/// `DeviceChoice::run_target_spelling` in the `faber` crate, and `faber targets` sets
-/// the `run` column from it. Keeping the flag here would be a second list.
+/// Leave `run` false even for executable routes: the product printer derives that flag from its
+/// own command-routing policy. This avoids maintaining a second execution-route list here. The
+/// outer lookup applies feature availability after these overrides.
 fn faber_target_capabilities(target: crate::codegen::Target) -> TargetCapabilities {
     let mut capabilities = radix_target_capabilities(target);
     capabilities.run = false;
@@ -422,13 +440,9 @@ fn faber_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             note: "CUDA device execution via `faber run --device cuda` (in process through the NVIDIA driver; PTX built at run time with clang's NVPTX target; whole-tensor kernels, lane-form kernels execute through the NVVM lane emitter (statements, control flow, genus parameters, bounds faults, constant throws)); `-t llvm-text` remains emit-only",
         },
         crate::codegen::Target::HirRust => capabilities,
-        // Stage 9 (llvm-host-parity product slice): llvm-host is the native
-        // host executable product target. check/build/package are true on the
-        // supported local host triple, and package is true because the Stage 8
-        // package graph (one `.ll` per unit + entry + Norma modules) is green
-        // through the shared package-to-LLVM builder. Build fails with a
-        // structured diagnostic when llvm-as/clang/opt/archive is unavailable
-        // or the host triple is unsupported (no cc fallback, no Rust codegen).
+        // This row advertises the product's native executable route, not ordinary module emission.
+        // Toolchain and host-triple admission belong to that builder; this static table does not
+        // establish that the required executables or runtime archive exist on the current host.
         crate::codegen::Target::MirLlvmHost => TargetCapabilities {
             check: true,
             build: true,
