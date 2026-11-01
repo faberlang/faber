@@ -9,7 +9,10 @@
 //! resolved-use index in `resolved_use`. Missing provenance produces no entry, not
 //! a diagnostic. Construction is in memory only, with no file or process effects.
 //! Reverse lookups use display strings rather than full structural identities;
-//! callers must account for the collision and replacement rules on the table.
+//! callers must account for the collision and replacement rules on the table. Strings are
+//! copied verbatim: no path normalization, source authentication, or version/content identity
+//! is established. Locally declared definitions without library provenance have no automatic
+//! row; consumers such as `resolved_use` keep using their local IDs.
 
 use handroll::FxHashMap;
 use radix_hir::{DefId, LibraryIdentity, LibraryItemKind, LibraryProvider, LibraryRegistry};
@@ -37,6 +40,10 @@ pub enum QualifiedDeclKind {
     AnnotationContract,
 }
 
+/// Preserve the library declaration category without inferring an annotation-contract role.
+///
+/// `LibraryItemKind` has no annotation-contract category; that qualified kind is available
+/// only to callers constructing an identity explicitly.
 impl From<LibraryItemKind> for QualifiedDeclKind {
     fn from(kind: LibraryItemKind) -> Self {
         match kind {
@@ -56,7 +63,8 @@ impl From<LibraryItemKind> for QualifiedDeclKind {
 /// name; namespace fallbacks are described on `build_qualified_identities`.
 /// Fields are owned strings, so the value needs no interner to travel between
 /// analyses. Public fields are not validated here; producers must supply a
-/// coherent provenance tuple.
+/// coherent provenance tuple. This names a declaration by provenance and spelling, not a
+/// particular revision of its implementation, so equality alone is not a cache-validity proof.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct QualifiedIdentity {
     /// Provider tag: constructed as `builtin:<name>` or `package` for libraries.
@@ -76,7 +84,8 @@ impl QualifiedIdentity {
     ///
     /// Built-in providers encode their name in `provider` and have no package;
     /// package providers use the `package` tag and retain their package name.
-    /// Neither the export spelling nor its membership in the library is checked.
+    /// Neither the export spelling nor its membership in the library is checked. Empty strings
+    /// and module segments are preserved, including an empty package name as `Some("")`.
     pub fn from_library_identity(
         identity: &LibraryIdentity,
         export_name: impl Into<String>,
@@ -99,7 +108,8 @@ impl QualifiedIdentity {
     ///
     /// No interner is required. The kind is omitted and segments are not escaped,
     /// so this is a readable lookup key, not an injective encoding of the full
-    /// identity. Distinct kinds or strings containing `::` can share a key.
+    /// identity. Distinct kinds or strings containing `::` can share a key. Empty segments
+    /// are also retained; callers must not treat this output as a normalized filesystem path.
     #[must_use]
     pub fn display_key(&self) -> String {
         let mut parts = Vec::new();
@@ -117,7 +127,8 @@ impl QualifiedIdentity {
 ///
 /// Forward entries are keyed by `DefId`; reverse entries by `display_key()`.
 /// Several locals may share an identity, but reverse lookup retains only the
-/// last insertion for a key. This is not a bijection or a uniqueness validator.
+/// last insertion for a key. This is not a bijection or a uniqueness validator. The default
+/// table is empty; cloning copies both maps, including any stale reverse entries from rebinding.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QualifiedIdentityTable {
     // Keep full identities for consumers that need more than a printable name.
@@ -190,7 +201,10 @@ impl QualifiedIdentityTable {
 /// Items take precedence over bindings with the same local definition. Reverse
 /// key collisions follow `insert`; the source maps do not establish a stable
 /// winner order. Empty registries yield empty tables. `_interner` is unused:
-/// all names come from provenance, not local symbol spellings.
+/// all names come from provenance, not local symbol spellings. The registry map keys supply
+/// the local IDs; redundant IDs inside the item/binding records are not cross-checked.
+/// Registry export filters and re-export maps are not consulted, so a row does not establish
+/// that another module is permitted to import the declaration.
 #[must_use]
 pub fn build_qualified_identities(
     libraries: &LibraryRegistry,

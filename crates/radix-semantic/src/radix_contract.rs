@@ -13,7 +13,10 @@
 //! and `sinking` modules, not to this parser. No files or processes are touched.
 //!
 //! The marker is compiler-owned metadata, not an application annotation API.
-//! This module does not authenticate a marker's source as Norma.
+//! This module does not authenticate a marker's source as Norma. Recognition compares canonical
+//! `radix`, `contract`, and role strings, not localized display text. Symbols must be valid in
+//! the supplied interner; invalid handles can panic, while well-formed unknown role strings
+//! follow the AST error or HIR skip policy above.
 
 use crate::{SemanticError, SemanticErrorKind};
 use radix_hir::HirAnnotation;
@@ -29,9 +32,13 @@ pub const CONTRACT_DIRECTIVE: &str = "contract";
 pub use radix_types::ordering::ORDERING_METHOD;
 
 /// Canonical method name required by closing-contract signature validation.
+///
+/// This is the callable name, not the `closing` annotation payload or a localized surface.
 pub const CLOSING_METHOD: &str = "close";
 
 /// Canonical item-write method name required by sinking-contract validation.
+///
+/// A sinking interface must also supply the method named by `SINKING_FLUSH_METHOD`.
 pub const SINKING_METHOD: &str = "sink";
 /// Canonical flush method name required alongside the sinking item-write method.
 pub const SINKING_FLUSH_METHOD: &str = "flush";
@@ -92,7 +99,12 @@ impl RadixContractRole {
 /// `Some(Err(error))` reports `AnnotationInvalid`: `radix_contract_role_missing`
 /// for the wrong argument count or a non-string payload, and
 /// `radix_contract_unknown_role` for an unrecognized string. Count errors use
-/// the annotation span; payload errors use the payload token span.
+/// the annotation span; payload errors use the payload token span. This function returns
+/// the diagnostic to its caller; it does not emit or accumulate it globally.
+///
+/// # Panics
+///
+/// Panics if an inspected family, directive, or string-payload symbol is outside `interner`.
 #[must_use]
 pub fn role_from_ast(
     annotation: &Annotation,
@@ -142,7 +154,12 @@ fn role_from_stmt(
 /// `None` for an empty slice or when no annotation has the exact recognized
 /// two-token payload. Malformed and unknown markers are silently skipped, even
 /// if a later annotation is valid. No placement, uniqueness, or signature checks
-/// are performed; callers requiring validation must retain the AST diagnostics.
+/// are performed; callers requiring validation must retain the AST diagnostics. If several
+/// valid markers occur, annotation order selects one role; this is not a uniqueness check.
+///
+/// # Panics
+///
+/// Panics if an inspected family, directive, or string-payload symbol is outside `interner`.
 #[must_use]
 pub fn role_from_hir(
     annotations: &[HirAnnotation],
@@ -152,6 +169,8 @@ pub fn role_from_hir(
         if interner.resolve(annotation.family) != "radix" {
             return None;
         }
+        // Lowering keeps the directive and payload as raw tokens. Requiring their exact shape
+        // avoids mistaking another radix directive or a malformed marker for a role claim.
         let [directive, value] = annotation.raw_args.as_slice() else {
             return None;
         };
@@ -169,8 +188,11 @@ pub fn role_from_hir(
 ///
 /// `on_implendum` must reflect the declaration kind: only interfaces may carry
 /// a role. Append parse errors or `radix_contract_placement` to `errors`, leaving
-/// previous diagnostics intact. Each marker is independent; repeated roles and
-/// interface signatures are checked elsewhere. Unrelated annotations are ignored.
+/// previous diagnostics intact. Each marker is independent; repeated markers on the same
+/// declaration are not compared. Typecheck owns interface signatures and conflicting
+/// declarations claiming a role. Unrelated annotations are ignored. A malformed
+/// marker contributes its parse diagnostic rather than an additional placement diagnostic;
+/// placement is meaningful only once a role has been recognized successfully.
 pub(crate) fn validate_declaration(
     annotations: &[Annotation],
     on_implendum: bool,
