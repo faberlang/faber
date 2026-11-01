@@ -38,6 +38,9 @@
     reason = "semantic numeric conversions between host value kinds in the MIR runtime evaluator"
 )]
 
+#[path = "runtime_fast_tensor_read.rs"]
+mod fast_tensor_read;
+
 use super::cursor::GeneratorCursor;
 use super::dense::{DenseKind, DenseStorage, dense_kind_of_type};
 use super::sermo::SermoView;
@@ -2151,54 +2154,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let index = self.index_cells_arg(index, span, ERR_ACCIPE_INVALID_INDEX)?;
         let checked = !matches!(self.types.get(return_ty.semantic_id()), Type::Option(_));
         self.tensor_get_at_cells(&tensor, &index.borrow(), checked, span)
-    }
-
-    /// The `tensor_get` ladder over already-materialized index cells: offset
-    /// computation, dense fast read with residency error surfacing, view
-    /// fallback, and the checked/optional miss contract. The intrinsic and
-    /// the pre-decoded fast path share this core so their behavior agrees.
-    pub(crate) fn tensor_get_at_cells(
-        &mut self,
-        tensor: &Rc<RefCell<TensorValue>>,
-        cells: &[Value],
-        checked: bool,
-        span: Span,
-    ) -> Result<Value, RunnerError> {
-        let located = {
-            let borrow = tensor.borrow();
-            tensor_flat_offset_cells(&borrow.shape, cells).map(|offset| {
-                let dense = borrow.is_dense_row_major()
-                    && borrow.logical_len().is_some_and(|count| offset < count);
-                (offset, dense)
-            })
-        };
-        let Some((offset, dense)) = located else {
-            return if checked {
-                Err(RunnerError::internal(span, ERR_ACCIPE_INVALID_INDEX))
-            } else {
-                Ok(Value::Nil)
-            };
-        };
-        // Dense logical offsets are already physical; avoid decomposing them into coordinates
-        // again.
-        let read = if dense {
-            let borrow = tensor.borrow();
-            match borrow.read_physical(offset) {
-                Some(value) => Some(value),
-                // A failed device download is an error, not an optional miss.
-                None => match borrow.take_residency_error() {
-                    Some(error) => return Err(error),
-                    None => None,
-                },
-            }
-        } else {
-            self.tensor_read_at(tensor, offset, span)?
-        };
-        match read {
-            Some(value) => Ok(value),
-            None if checked => Err(RunnerError::internal(span, ERR_ACCIPE_INVALID_INDEX)),
-            None => Ok(Value::Nil),
-        }
     }
 
     /// Read two matrix coordinates; optional misses yield `Nil`, strict misses fail.
