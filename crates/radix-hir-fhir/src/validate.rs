@@ -4277,6 +4277,9 @@ pub(crate) fn validate_referential_integrity(
         for def_id in &presentation.compile_time_locals {
             checks.check_def(*def_id)?;
         }
+        for def_id in &presentation.kernel_head_defs {
+            checks.check_def(*def_id)?;
+        }
         for binding in &presentation.function_modifier_bindings {
             checks.check_def(binding.local)?;
         }

@@ -1203,11 +1203,21 @@ impl DeviceSessionRun {
 /// session (admitting a GPU or failing closed with `E_DEVICE_NONE_ADMITTED`),
 /// and a package without kernels runs on the CPU route unchanged.
 ///
+/// The question is answered from the HOST form (the sequential oracle), not
+/// the device form: a kernel whose device form refuses to lower still
+/// declares a kernel, and answering through the same failing lowering
+/// misclassified such packages as kernel-free, so the `cpu`/`auto` fallback
+/// paths silently ran the reference route with no diagnostic. The host form
+/// carries the same `shader_stage` and lowers every package the front end
+/// accepts (it is the form the reference route itself runs), so the answer
+/// stands even when the device form refuses.
+///
 /// # Errors
-/// Structured diagnostics when the package does not lower.
+/// Structured diagnostics when the package does not lower in the host form.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn package_declares_kernels(config: &Config, input: &Path) -> Result<bool, Vec<Diagnostic>> {
-    with_interpreted_lowered_package_mir(config, input, lowered_declares_kernels)
+    let host_form = config.clone().with_host_kernels();
+    with_interpreted_lowered_package_mir(&host_form, input, lowered_declares_kernels)
 }
 
 /// Whether a lowered unit contains a compute-shader function. The lowered

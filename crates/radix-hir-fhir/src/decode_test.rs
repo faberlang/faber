@@ -455,14 +455,14 @@ fn policy_float_cells_round_trip_through_the_artifact_codec() {
 }
 
 #[test]
-fn decode_rejects_schema_v63_without_ordinary_eligibility_contracts() {
+fn decode_rejects_schema_v64_without_ordinary_eligibility_contracts() {
     let mut artifact = stub_artifact();
-    artifact.schema_version = 63;
+    artifact.schema_version = 64;
     let bytes = encode(&artifact).expect("encode old schema header");
     assert!(matches!(
         decode(&bytes),
         Err(HirArtifactError::UnsupportedSchemaVersion {
-            found: 63,
+            found: 64,
             expected: SCHEMA_VERSION,
         })
     ));

@@ -118,6 +118,7 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
     ));
     match crate::codegen::faber::FaberCodegen::new(&analysis.types, &analysis.interner)
         .with_imported_spellings(&imported_spellings.by_type, &by_def, &imported_spellings.by_def_pattern)
+        .with_kernel_head_normalization(session.config.normalize_kernel_heads)
         .generate(
             &analysis.hir,
             &analysis.presentation,

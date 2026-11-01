@@ -3285,6 +3285,10 @@ help = "طابق parameter modes بين caller و callee"
 message = "لا يمكن تمرير `{de}` parameter إلى `{in}` أو `{ex}` position"
 help = "طابق parameter modes بين caller و callee"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "لا يمكن أن يشارك kernel argument {position}{?binding| (`|`)} القابل للكتابة التخزين مع argument {overlap}"
+help = "يكتب kernel وسائطه `{in}` و`{own}` بينما تبقى كل وسيطة حية طوال مدة التشغيل، فلا يجوز أن تسمّي وسيطتان تخزينًا واحدًا؛ مرّر tensors منفصلة، أو اربط نسخة مستقلة بـ `← {copy}` / `materialize()` أولا"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "لا يمكن تمرير قيمة `ref` إلى موضع `mut` أو `own`"
 help = "مرر قيمة `mut` أو `own`، أو اربط عبر `copy`"
@@ -4505,6 +4509,22 @@ help = "ثبّت opt من LLVM بجوار llvm-as أو في PATH، ثم أعد �
 [diagnostics.PKG001.issues.llvm_host_link_failed]
 message = "فشل clang في ربط {path}: {detail}"
 help = "تحقق من أن clang يعمل وأن أرشيف وقت التشغيل يطابق هذا المصرِّف؛ التفاصيل هي مخرجات clang نفسه"
+
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "بناء حزمة C يحتاج إلى مصرِّف C (`cc` أو `gcc` أو `clang`) على PATH، ولم يُعثر على أيٍّ منها"
+help = "ثبِّت GCC أو Clang، أو تأكَّد من أن أحد `cc` أو `gcc` أو `clang` موجود على PATH، ثم أعِد البناء"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "تعذَّر تجهيز runtime C المضمَّن: {detail}"
+help = "هذه الثنائية faber تضمِّن ترويسة runtime C؛ أبلِغ عن هذا الفشل بوصفه عيب تغليف"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "فشلت خطوة {step} بـ '{compiler}': {detail}"
+help = "رفض مصرِّف C الوحدة المُصدَّرة؛ التفاصيل هي مخرجات المصرِّف نفسه"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "فشلت خطوة {step} بـ '{compiler}': {detail}"
+help = "تعذَّر على مصرِّف C ربط الثنائية؛ التفاصيل هي مخرجات الرابط نفسه"
 
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 

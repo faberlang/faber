@@ -301,6 +301,15 @@ pub struct FuncDecl {
     pub body: Option<BlockStmt>,
     pub annotations: Vec<Annotation>,
     pub leading_trivia: Vec<Trivia>,
+
+    /// The authored declaration head was the kernel keyword form
+    /// (`kernel name(..) [mode] ..`, operator ruling 2026-10-30) rather than
+    /// an authored `@ nucleum` annotation line. Presentation data only: it
+    /// records which surface the author wrote so re-emission can preserve it;
+    /// kernel semantics stay on the nucleum annotation both heads carry.
+    /// Always `false` for a `functio` head, and meaningless without a nucleum
+    /// annotation (a declaration with neither is no kernel at all).
+    pub kernel_head: bool,
 }
 
 /// Kind of a generic parameter in an angle-bracket list.

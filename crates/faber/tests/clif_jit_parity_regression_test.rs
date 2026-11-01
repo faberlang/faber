@@ -85,12 +85,6 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
             0,
             "Mx A\nDr A\n1\n7\n31\n23\n6\n",
         ),
-        (
-            "itera/range-runtime-step",
-            "inclusive loop with i64-max operand",
-            70,
-            "8\nstart\n",
-        ),
         ("unio/mut-param", "mutable union parameter", 0, "3\n20\n3\n"),
     ] {
         let source = root().join("corpus").join(format!("{case}.fab"));
@@ -121,6 +115,7 @@ fn corpus_unwrap_and_inf_boxing_match_the_runner() {
         ("operatores/inf-est", 0),
         ("operatores/inf-nul", 0),
         ("operatores/inf-valor", 0),
+        ("itera/range-runtime-step", 70),
     ] {
         let source = root().join("corpus").join(format!("{case}.fab"));
         let runner = run(&source, "runner");
@@ -187,6 +182,26 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
 }
 
 #[test]
+fn small_i64_edge_range_loop_matches_the_runner() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let path = dir.path().join("edge.fab");
+    fs::write(
+        &path,
+        "main {\n    print \"before\"\n    mut int n ← 0\n    for range 9223372036854775800…9223372036854775807 let i {\n        n ← n + 1\n    }\n    print n\n}\n",
+    )
+    .expect("fixture");
+    let runner = run(&path, "runner");
+    let jit = run(&path, "clif-jit");
+    assert_eq!(runner.status.code(), Some(0), "{runner:?}");
+    assert_eq!(jit.status.code(), Some(0), "{jit:?}");
+    assert_eq!(runner.stdout, b"before\n8\n");
+    assert_eq!(
+        jit.stdout, runner.stdout,
+        "the edge walk agrees with the runner"
+    );
+}
+
+#[test]
 fn small_unsupported_programs_decline_before_even_the_first_print() {
     let dir = tempfile::tempdir().expect("scratch");
     for (name, source, shape) in [
@@ -209,11 +224,6 @@ fn small_unsupported_programs_decline_before_even_the_first_print() {
             "bare_optional",
             "fn greet(string n, string t optional) → string {\n    return t coalesce \"Mx\" + \" \" + n\n}\nmain {\n    print \"before\"\n    print greet(\"A\")\n}\n",
             "optional parameter omission",
-        ),
-        (
-            "edge",
-            "main {\n    print \"before\"\n    mut int n ← 0\n    for range 9223372036854775800…9223372036854775807 let i {\n        n ← n + 1\n    }\n    print n\n}\n",
-            "inclusive loop with i64-max operand",
         ),
         (
             "mut_union",

@@ -84,7 +84,7 @@ pub struct RadixBackwardWire {
 pub struct FileInterfaceSnapshot {
     /// Closed ordinary-callable proof contracts (schema v63).
     pub eligibility_contracts: Vec<(Symbol, EligibilityContractWire)>,
-    /// Imported device contracts, retaining compiled-body policy (schema v64).
+    /// Imported device contracts, retaining compiled-body policy (schema v65).
     pub device_contracts: Vec<(Symbol, DeviceContractWire)>,
     pub exports: Vec<(Symbol, FileExportSnapshot)>,
     /// `@ nondum` gates of exported free functions, keyed by the
@@ -853,13 +853,18 @@ pub struct FunctionProvenanceTableWire {
 /// them a loaded unit misclassifies a selectively imported constant as a type
 /// member and cannot resolve a canonical library member name at all;
 /// schema-v62 artifacts fail closed because the snapshot struct gained fields.
-/// Version 64 carries the kernel-eligibility authority: mandatory
+/// Version 64 adds `kernel_head_defs` to the presentation: the definitions
+/// authored with the keyword kernel declaration head, which Faber re-emission
+/// preserves instead of re-spelling every kernel as the `@ nucleum` annotation
+/// line; schema-v63 artifacts fail closed because the presentation struct
+/// gained a field.
+/// Version 65 carries the kernel-eligibility authority: mandatory
 /// mode-independent proof facts per local callable (`HirArtifact::kernel_eligibility`,
 /// with structured reasons and complete direct call edges), imported device
 /// contracts retaining their compiled-body policy, and closed scalar-f32
 /// source proofs on imported ordinary callables in file-interface snapshots;
-/// schema-v63 artifacts fail closed.
-pub const SCHEMA_VERSION: u32 = 64;
+/// schema-v64 artifacts fail closed.
+pub const SCHEMA_VERSION: u32 = 65;
 
 /// Portable boundary where a retained runtime shape equality is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1354,7 +1359,7 @@ pub struct HirArtifact {
     /// Per-target inferred device requirements (schema v32).
     pub kernel_requirements: KernelRequirementsWire,
 
-    /// Mode-independent original typed-HIR proof facts (schema v64).
+    /// Mode-independent original typed-HIR proof facts (schema v65).
     pub kernel_eligibility: KernelEligibilityWire,
 
     /// Resolved edge-policy dispatch and generic provider facts (schema v33).
