@@ -11,6 +11,14 @@
 //! refusal is reported in the expected-failure bucket (a `rejects` pin stays
 //! `rejected`), never a pass, because the compile route — and so the refusal
 //! set — is the `clif` leg's own.
+//!
+//! No recipe is read and nothing is written: the lane only spawns `faber`
+//! children of this binary, up to four at a time (the same bound and
+//! row-ordering contract as the runner lane), and prints the shared
+//! JSON-lines stream — one `type: "case"` row per case, then the summary,
+//! with the human summary on stderr. Exit 0 only for a passing run. The
+//! shared judges, the `Case` records and the loaders live in the parent
+//! module; the JIT route itself in `crate::package`.
 
 use super::{Case, Judged, ms, run_bounded, summary_status};
 use serde_json::{Value, json};
@@ -29,6 +37,15 @@ mod clif_jit_test;
 /// or a program's own stderr never ends the stream with it.
 const REFUSAL_SENTINEL: &str = "compilation failed";
 
+/// Run every case through a `faber run --target clif-jit` child, then print
+/// the rows and the summary.
+///
+/// Workers pull cases from a shared index (each case an independent child,
+/// so the suite is bound by the sum of its children, not by this process)
+/// and rows are collected by case index, so the JSONL stream stays in suite
+/// order whatever the finishing order. `faber` is this binary; `discover_ms`
+/// and `started` feed the summary's timings. Exits the process, 0 only for
+/// a passing run.
 pub(super) fn execute(cases: &[Case], faber: &Path, discover_ms: f64, started: Instant) {
     let mut passed = 0;
     let mut rejected = 0;
@@ -144,6 +161,13 @@ fn refusal_reason(output: &Output) -> String {
     format!("clif-jit refuses the program: {diagnostic}")
 }
 
+/// Execute one case and judge it.
+///
+/// The goldens and the stdin fixture are read before the child starts (an
+/// unreadable one is this case's `fail` row, not a load error), the child
+/// runs bounded by the case's run timeout with its cwd at `Case::dir`. A
+/// compile refusal is judged by [`judge_refusal`]; everything else by the
+/// runner lane's own judges, because this lane judges runner expectations.
 fn run_case(case: &Case, faber: &Path) -> Value {
     let started = Instant::now();
     let Some(outcome) = case.target.outcome.judged() else {
@@ -272,6 +296,10 @@ fn judge_refusal(case: &Case, outcome: Judged, output: &Output) -> (&'static str
     )
 }
 
+/// A case row for trouble that is a fact about the harness or the
+/// environment — a golden that cannot be read, a child that cannot start or
+/// overran its bound — not a verdict about the program. Such a row fails the
+/// run: ignoring it would let a broken fixture pass as green.
 fn case_error(case: &Case, reason: String, started: Instant) -> Value {
     json!({
         "schema": 1, "type": "case", "case": case.id, "target": "clif-jit",

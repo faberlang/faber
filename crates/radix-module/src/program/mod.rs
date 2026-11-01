@@ -1,12 +1,23 @@
-//! Program-layer discovery and path compile helpers.
+//! Module-level entry points for path compilation and import discovery.
 //!
-//! Physical home is this crate because forma, codegen, and `Compiler::compile`
-//! call these helpers and `radix-module` cannot depend on `radix-program`.
-//! Public admission is `radix::program` / `radix_program`, not module analysis.
+//! The module driver and source emitters need import preparation without a
+//! dependency back to the package graph. This layer therefore owns the shared
+//! path helpers and syntax-level name/visibility inventories; `radix-program`
+//! owns package graph analysis, linking, and artifact assembly.
+//!
+//! Preparation couples a session with its `ModuleImportContract`, including
+//! namespace tiers, portable interfaces, and inferred binding names. Keep those
+//! inputs together when calling driver analysis. Path helpers may read sources,
+//! manifests, and locale packs and report load/compile failures; the pure AST
+//! queries in `default_import` and `export_surface` do not perform I/O.
 
+/// Path/source compilation, import-contract preparation, and package-mode policy.
 pub mod compile;
+/// Provider-region naming for inferred, unaliased imports.
 pub mod default_import;
+/// Syntax-level declaration/export inventories with effective visibility tiers.
 pub mod export_surface;
+/// Shared preparation and compilation APIs; contracts are owned by `compile`.
 pub use compile::{
     LibraryBindingsResolver, PreparedProgramModule, analyze_prepared_program_name, analyze_prepared_program_path,
     compile_cli_input, compile_cli_input_with_library_bindings, compile_cli_input_with_locale_pack,
@@ -16,9 +27,12 @@ pub use compile::{
     resolve_package_mode, should_treat_as_package,
 };
 
+/// In-memory inferred-name queries and rewriting from `default_import`.
 pub use default_import::{apply_default_import_names, import_takes_default_name, program_region_name};
+/// Declaration and importable-name maps from `export_surface`.
 pub use export_surface::{program_declaration_surface, program_export_surface};
 
+/// Library-home settings and package-root discovery owned by `crate::import_resolve`.
 pub use crate::import_resolve::{
     configured_library_home_setting, find_package_root, find_package_root_with_session, library_home,
     set_configured_library_home,

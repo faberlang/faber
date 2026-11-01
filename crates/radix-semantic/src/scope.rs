@@ -1,33 +1,34 @@
-//! Lexical scope tree and definition identity registry.
+//! Lexical name binding and semantic definition metadata for one analyzed module.
 //!
-//! Name binding in Radix has two related responsibilities: find the closest
-//! visible declaration for a source name, and preserve stable [`DefId`] metadata
-//! once that declaration has been found. This module keeps those concerns
-//! separate. Scopes store name-to-definition bindings for lexical lookup, while
-//! the resolver's symbol table stores the metadata later passes need after the
-//! original scope may no longer be current.
+//! Collection and resolution in `crate::passes` populate this resolver; HIR lowering in
+//! `crate::lower` and subsequent analyses read the same definition and import facts. This module
+//! owns the scope arena, name indexes, variant membership, conversion rows, and consumer-local
+//! file-interface metadata. It does not walk syntax, typecheck bodies, or decide phase admission.
+//! Portable type remapping lives in `crate::file_interface`; source spelling projection uses
+//! `crate::locale`, and import visibility policy lives in `crate::passes::import_seam`.
 //!
-//! PASS ROLE
-//! =========
-//! Collection defines top-level symbols into the global scope. Resolution then
-//! enters and exits lexical scopes while binding local names, parameters, and
-//! references. HIR lowering and later HIR analyses consume the resulting
-//! definition identities instead of re-resolving source names.
+//! Callers supply symbols from one interner, types from the accompanying type table, and explicit
+//! namespace visibility/package metadata. Keep those tables with the resolver: [`ScopeId`] is an
+//! arena index, [`DefId`] identifies a definition within the analysis, and [`TypeId`] is not a
+//! portable type number. Imported nominal shells are installed across all namespaces before
+//! payloads are remapped, allowing signatures and fields to refer to later namespaces.
 //!
-//! CONTROL-FLOW CONTEXT
-//! ====================
-//! Scope kinds are semantic context markers as well as lookup containers.
-//! `in_loop` deliberately stops at a function boundary so `break` and
-//! `continue` inside nested functions do not inherit an enclosing loop.
+//! Resolver-managed scopes form an append-only tree rooted at index zero. Entering creates a
+//! child; exiting restores the nearest-name index but retains definitions and frames for later
+//! consumers. Value lookup uses that index; type lookup walks frames independently. Function
+//! boundaries stop loop/breakable-context searches, but not lexical name lookup. Callers must
+//! keep bound identities, cached binding kinds, and symbol metadata consistent; the separate
+//! binding and metadata APIs do not enforce that relationship.
 //!
-//! INVARIANTS
-//! ==========
-//! - `ScopeId` indexes `Resolver::scopes`; the global scope is always `0`.
-//! - Each scope parent points to an earlier scope, forming a tree rooted at
-//!   global.
-//! - Every `DefId` stored in a scope's symbol map has corresponding metadata in
-//!   `Resolver::symbols`.
-//! - `current_scope` always points at a valid scope and never exits past global.
+//! This module mutates only in-memory state and the supplied interner/type table. Duplicate
+//! bindings and conversion conflicts return data for caller-owned diagnostics. File-interface
+//! installation normally reports unsupported members as skipped records while retaining usable
+//! siblings; some partial-import helpers silently omit unsupported metadata. Allocation limits
+//! are described on the allocation methods. No files are read and no tools are launched.
+//!
+//! With `hir-fhir`, snapshots retain an emission-facing subset, not a resumable resolution walk:
+//! visibility tiers and several semantic side tables are lost. Restored resolvers must accompany
+//! the artifact's matching arenas and must not allocate new source definitions or resolve imports.
 
 use super::types::{FuncSig, Type, TypeId, TypeTable};
 use crate::file_interface::{
@@ -45,27 +46,39 @@ use radix_lexer::{Span, Symbol as LexSymbol};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-/// One provider/file-interface member that could not be installed at the
-/// consumer locale boundary.
+/// Diagnostic context for an export or nested member omitted during interface installation.
+///
+/// The installer returns these records instead of emitting diagnostics itself. An empty identity
+/// component means the portable interface did not supply it, not that it names the current module.
+/// `export`/`canonical_name` and `reason`/`remap_reason` are duplicate diagnostic argument pairs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileInterfaceSkippedExport {
     /// Import binding name retained for the existing WARN014 surface.
     pub namespace: String,
     /// Canonical member name retained for the existing WARN014 surface.
     pub export: String,
-    /// Stable debug spelling retained for the existing WARN014 surface.
+    /// Omission reason retained for the existing WARN014 diagnostic argument.
     pub reason: String,
+    /// Provider identifier, or an empty string when no library identity was supplied.
     pub provider: String,
+    /// Provider package name, or an empty string when absent.
     pub package: String,
+    /// Provider module path joined with `::`, or an empty string when absent.
     pub module: String,
+    /// Enclosing nominal name for a field or method; empty for a top-level export.
     pub owner: String,
+    /// Member category as a lowercase diagnostic label, such as `function` or `field`.
     pub kind: String,
+    /// Unprojected member name; top-level re-exports may retain a dotted export path.
     pub canonical_name: String,
+    /// Authorized consumer spellings; empty when a strict locale pack lists none.
     pub projected_surfaces: Vec<String>,
+    /// Omission reason: a fixed policy label or the debug spelling of a remapping error.
     pub remap_reason: String,
 }
 
 impl FileInterfaceSkippedExport {
+    /// Normalize optional provenance without inventing a missing identity.
     fn new(
         namespace: &str,
         identity: Option<&InterfaceLibraryIdentity>,
@@ -101,6 +114,7 @@ impl FileInterfaceSkippedExport {
         }
     }
 
+    /// Retain remapper failure detail for the caller-owned diagnostic.
     fn from_error(
         namespace: &str,
         identity: Option<&InterfaceLibraryIdentity>,
@@ -122,6 +136,7 @@ impl FileInterfaceSkippedExport {
     }
 }
 
+/// Stable category labels shared by policy omissions and remapping failures.
 fn interface_member_kind_name(kind: InterfaceMemberKind) -> &'static str {
     match kind {
         InterfaceMemberKind::Function => "function",
@@ -133,6 +148,7 @@ fn interface_member_kind_name(kind: InterfaceMemberKind) -> &'static str {
     }
 }
 
+/// Copy an availability gate without applying target policy.
 #[cfg(feature = "hir-fhir")]
 fn interface_unavailable_to_wire(gate: &InterfaceUnavailable) -> radix_hir_fhir::UnavailableWire {
     radix_hir_fhir::UnavailableWire {
@@ -141,6 +157,7 @@ fn interface_unavailable_to_wire(gate: &InterfaceUnavailable) -> radix_hir_fhir:
     }
 }
 
+/// Restore a gate as metadata; callers still decide whether a use is allowed.
 #[cfg(feature = "hir-fhir")]
 fn interface_unavailable_from_wire(gate: radix_hir_fhir::UnavailableWire) -> InterfaceUnavailable {
     InterfaceUnavailable {
@@ -149,6 +166,7 @@ fn interface_unavailable_from_wire(gate: radix_hir_fhir::UnavailableWire) -> Int
     }
 }
 
+/// Encode folded values recursively; integer halves preserve all signed 128-bit payload bits.
 #[cfg(feature = "hir-fhir")]
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn interface_const_value_to_wire(value: &InterfaceConstValue) -> radix_hir_fhir::ConstValueWire {
@@ -167,6 +185,7 @@ fn interface_const_value_to_wire(value: &InterfaceConstValue) -> radix_hir_fhir:
     }
 }
 
+/// Reassemble signed integer halves and recursively restore owned folded values.
 #[cfg(feature = "hir-fhir")]
 fn interface_const_value_from_wire(value: radix_hir_fhir::ConstValueWire) -> InterfaceConstValue {
     use radix_hir_fhir::ConstValueWire;
@@ -186,6 +205,7 @@ fn interface_const_value_from_wire(value: radix_hir_fhir::ConstValueWire) -> Int
     }
 }
 
+/// Translate the wire nominal category without resolving any identity.
 #[cfg(feature = "hir-fhir")]
 fn interface_nominal_kind_from_wire(kind: radix_hir_fhir::NominalKind) -> InterfaceNominalKind {
     match kind {
@@ -195,6 +215,7 @@ fn interface_nominal_kind_from_wire(kind: radix_hir_fhir::NominalKind) -> Interf
     }
 }
 
+/// Translate a semantic nominal category without serializing arena-local metadata.
 #[cfg(feature = "hir-fhir")]
 fn interface_nominal_kind_to_wire(kind: InterfaceNominalKind) -> radix_hir_fhir::NominalKind {
     match kind {
@@ -204,6 +225,7 @@ fn interface_nominal_kind_to_wire(kind: InterfaceNominalKind) -> radix_hir_fhir:
     }
 }
 
+/// Order nominal categories explicitly so snapshot order does not depend on enum layout.
 #[cfg(feature = "hir-fhir")]
 fn nominal_kind_wire_sort_key(kind: radix_hir_fhir::NominalKind) -> u8 {
     match kind {
@@ -213,7 +235,11 @@ fn nominal_kind_wire_sort_key(kind: radix_hir_fhir::NominalKind) -> u8 {
     }
 }
 
-/// Stable index into the resolver's scope arena.
+/// Index into one resolver's append-only scope arena, not a persistent source identity.
+///
+/// The public tuple field `0` is the zero-based index; zero denotes the global frame. Constructing
+/// a value does not validate it. Only indices allocated by that resolver may be used with its
+/// scope-dependent state; indices from independent analyses are not interchangeable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ScopeId(pub u32);
 
@@ -226,7 +252,7 @@ pub enum ScopeKind {
     /// Root scope for declarations visible at compilation-unit level.
     Global,
 
-    /// Reserved module boundary for package/import-aware resolution.
+    /// Declaration container used for nominal members and module-like resolution contexts.
     Module,
 
     /// Function body boundary; loop checks do not search past it.
@@ -238,20 +264,22 @@ pub enum ScopeKind {
     /// Loop body where `break` and `continue` are valid.
     Loop,
 
-    /// Breakable block (`fac`, closure `fac`, future `meus` / `tuus` arms).
+    /// Block that permits `rumpe` but does not itself permit `perge` (plain `fac`).
     Breakable,
 
-    /// Pattern-match arm scope for bindings introduced by a case.
+    /// Pattern-match context or isolated alternative-pattern frame; arms may use child blocks.
     Match,
 }
 
 /// One name binding inside a lexical frame.
 ///
-/// `kind` is stored at define time so type-namespace lookup can decide
-/// type-vs-value with a single map probe per frame (no second `symbols` hash).
+/// `kind` is stored at binding time so type lookup can classify a candidate without probing
+/// the heavier symbol-metadata map. Saved reader-pack aliases use a separate per-frame map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScopeEntry {
+    /// Definition whose metadata is held separately in the resolver's symbol table.
     pub def_id: DefId,
+    /// Cached declaration category; must agree with the associated symbol's kind.
     pub kind: SymbolKind,
 }
 
@@ -262,18 +290,29 @@ pub struct ScopeEntry {
 /// `DefId` after leaving the scope where it was declared.
 #[derive(Clone, Debug)]
 pub struct Scope {
+    /// This frame's index in its owning resolver; standalone construction does not reserve it.
     pub id: ScopeId,
+    /// Enclosing frame, or `None` for the root. Resolver-created parents have smaller indices.
     pub parent: Option<ScopeId>,
+    /// Control-flow context marker; it does not change ordinary lexical lookup rules.
     pub kind: ScopeKind,
+    /// Current bindings in this frame only, keyed by names from the analysis interner.
     pub symbols: FxHashMap<LexSymbol, ScopeEntry>,
     /// Reader-pack type spellings displaced from `symbols` by a value binding of
     /// the same name in this frame. They stay reachable from type syntax.
     pub shadowed_types: FxHashMap<LexSymbol, ScopeEntry>,
-    /// Prior nearest-name values for bindings introduced in this frame.
+    /// Undo log for the resolver's nearest-name index, in binding order.
+    ///
+    /// Each `None` means the name was previously absent. Exiting replays this list backwards
+    /// and empties it, so repeated bindings in one frame restore the original outer state.
     pub shadow_deltas: Vec<(LexSymbol, Option<DefId>)>,
 }
 
 impl Scope {
+    /// Construct an empty, detached frame with caller-supplied identity and parent.
+    ///
+    /// Does not insert it into a resolver or check index validity, parent ordering, or root kind.
+    /// All maps and the undo log start empty; use the resolver's scope APIs for an active walk.
     #[must_use]
     pub fn new(id: ScopeId, parent: Option<ScopeId>, kind: ScopeKind) -> Self {
         Self {
@@ -295,21 +334,31 @@ impl Scope {
 /// span needed for diagnostics.
 #[derive(Clone, Debug)]
 pub struct Symbol {
+    /// Identity allocated for this declaration in the current analysis.
     pub def_id: DefId,
+    /// Declaration spelling in the accompanying interner, not necessarily an import alias.
     pub name: LexSymbol,
+    /// Semantic category used by lookup and downstream checks.
     pub kind: SymbolKind,
+    /// Type in the accompanying table, or `None` when no type has been attached.
+    /// Absence alone does not distinguish pending inference from unavailable type information.
     pub ty: Option<TypeId>,
+    /// Whether this binding permits mutation; not a substitute for access/borrow checking.
     pub mutable: bool,
+    /// Declaration's source byte range; injected and imported symbols may use a default span.
     pub span: Span,
 }
 
 /// Qualified source spellings for imported nominal exports, keyed by type id
 /// (type positions) and by definition id (struct-literal expressions).
+///
+/// Missing keys have no spelling supplied by this resolver. Several aliases can denote one
+/// identity; this carrier does not promise which alias wins when maps are built from exports.
 #[derive(Debug, Clone, Default)]
 pub struct ImportedSpellings {
     /// `TypeId` → `base.Vector3` for nominal type references.
     pub by_type: FxHashMap<TypeId, String>,
-    /// `DefId` → `base.Vector3` for nominal construction expressions.
+    /// `DefId` → qualified nominal construction or two-part variant expression spelling.
     pub by_def: FxHashMap<DefId, String>,
     /// `DefId` → `base.Kind.VARIANT` for `casu` pattern arms. Pattern
     /// position accepts (and ambiguity requires) the union-qualified
@@ -328,14 +377,14 @@ pub struct ImportedFileInterface {
     /// resolver and exists only to key semantic call obligations.
     tensor_edge_policy_requirements:
         FxHashMap<LexSymbol, (DefId, Vec<TensorEdgePolicyRequirement>)>,
-    /// Canonical source names accepted in addition to the consumer-locale
-    /// spelling. The exported table stays surface-keyed for check/resolve.
-    /// Target emit (Rust/TS) must write the canonical name: the generated
-    /// library module is compiled from the library's native source.
+    /// Canonical name → primary consumer surface for names changed by projection.
+    /// Source lookup accepts this fallback only outside strict packs; post-HIR lookup uses it
+    /// unconditionally because source spelling admission has already happened.
     canonical_exports: FxHashMap<LexSymbol, LexSymbol>,
     /// Non-`la` pack declared rows for this identity: only pack surfaces
     /// resolve. Canonical names are not aliases unless listed as identity rows.
     strict_members: bool,
+    /// Provider identity when supplied; absent identities cannot support alias unification.
     identity: Option<InterfaceLibraryIdentity>,
     /// Const data-member export names. Distinct from type exports: only
     /// consts are first-class value references (`module.CONST`), resolved by
@@ -362,10 +411,13 @@ enum ImportedFileExport {
     /// `SemanticParamMode::Owned`, so the flags travel beside it rather
     /// than being lost at the import boundary.
     Function(FuncSig, Vec<bool>),
+    /// Type payload for aliases, nominal enums/interfaces, and const members.
     Type(ImportedFileType),
+    /// Struct identity plus its successfully remapped construction/member contract.
     Struct(ImportedFileStruct),
 }
 
+/// Shared type payload; `def_id` is absent for aliases and consts installed from live interfaces.
 #[derive(Debug, Clone)]
 struct ImportedFileType {
     ty: TypeId,
@@ -381,6 +433,7 @@ struct ImportedFileType {
 /// types materialized into this file's type table.
 #[derive(Debug, Clone, Copy)]
 pub struct ImportedAdRoute {
+    /// Route spelling in the consumer interner; no namespace qualification is added here.
     pub route: LexSymbol,
     /// Handler parameter type, or `nihil`.
     pub opener: TypeId,
@@ -388,6 +441,10 @@ pub struct ImportedAdRoute {
     pub reply: TypeId,
 }
 
+/// Callable member remapped into consumer arenas, retaining native and source-facing names.
+///
+/// Live installation allocates a callback identity without adding a lexical binding. Snapshot
+/// restoration preserves that identity but does not rebuild all analysis-time metadata.
 #[derive(Debug, Clone)]
 pub struct ImportedFileInterfaceMethod {
     /// Consumer-local definition identity for this imported callback. It is
@@ -399,9 +456,10 @@ pub struct ImportedFileInterfaceMethod {
     pub name: LexSymbol,
     /// Consumer-locale spelling accepted at the source boundary.
     pub surface_name: LexSymbol,
+    /// Remapped parameter/result contract in the consumer type table.
     pub sig: FuncSig,
-    /// Declared `axis` markers in parameter order; empty when the exporter
-    /// predates the flag or the method declares none.
+    /// Declared `axis` markers in parameter order. Live imports include one flag per parameter;
+    /// artifact restoration supplies an empty vector because the wire representation lacks it.
     pub axis: Vec<bool>,
     /// Member visibility for `genus` methods; public elsewhere.
     pub visibility: radix_syntax::MemberVisibility,
@@ -409,6 +467,7 @@ pub struct ImportedFileInterfaceMethod {
     pub unavailable: Vec<InterfaceUnavailable>,
 }
 
+/// Struct shell filled after all imported nominal identities have been installed.
 #[derive(Debug, Clone)]
 struct ImportedFileStruct {
     is_json: bool,
@@ -426,20 +485,31 @@ struct ImportedFileStruct {
     type_params: Vec<LexSymbol>,
 }
 
+/// Successfully remapped struct or variant field, preserving exporter declaration order.
+///
+/// Omitted fields are not represented by placeholder types. Defaults, when present, are imported
+/// HIR expressions that must be interpreted with the same consumer arenas.
 #[derive(Debug, Clone)]
 pub struct ImportedFileStructField {
+    /// Canonical field spelling in the consumer interner; not a projected locale alias.
     pub name: LexSymbol,
+    /// Field type in the consumer table.
     pub ty: TypeId,
+    /// Whether the declaration marked the field optional.
     pub optional: bool,
+    /// Whether construction requires the field, as recorded by the exporter.
     pub required: bool,
-    /// Authored genus field modifier, carried across the interface.
+    /// Authored genus field modifier; `None` for an unmarked or variant payload field.
     pub modifier: Option<radix_syntax::FieldModifier>,
     /// Member visibility, carried across the interface.
     pub visibility: radix_syntax::MemberVisibility,
+    /// Remapped initializer, or `None` when no portable default was exported.
     pub init: Option<HirExpression>,
 }
 
-/// One imported file struct: its def id, fields, interface methods, and type parameters.
+/// Owned struct metadata tuple: consumer definition, ordered fields, ordered methods, and
+/// ordered generic parameter names. Empty lists represent no successfully imported members or
+/// no declaration parameters; they do not prove that the exporter declared none.
 pub type ImportedFileStructEntry = (
     DefId,
     Vec<ImportedFileStructField>,
@@ -447,9 +517,12 @@ pub type ImportedFileStructEntry = (
     Vec<LexSymbol>,
 );
 
+/// One installed type export with a consumer-local nominal definition.
 #[derive(Debug, Clone, Copy)]
 pub struct ImportedFileTypeExport {
+    /// Consumer-visible export key in the analysis interner.
     pub member: LexSymbol,
+    /// Nominal definition; live type aliases and consts without a definition are excluded.
     pub def_id: DefId,
 }
 
@@ -470,13 +543,15 @@ struct ImportedNominalKey {
 /// Consumer-side enum variant metadata.
 #[derive(Debug, Clone)]
 pub struct ImportedEnumVariant {
+    /// Consumer-local variant definition, distinct from its parent enum's definition.
     pub def_id: DefId,
+    /// Canonical variant spelling in the consumer interner.
     pub name: LexSymbol,
     /// Payload fields in declaration order (consumer type table); empty for
     /// unit variants.
     pub fields: Vec<ImportedFileStructField>,
-    /// True when at least one payload field failed consumer-side remap and is
-    /// omitted from `fields`. The row stays visible so the commune projection
+    /// True when at least one payload field's type or default failed consumer-side remap and
+    /// that field is omitted from `fields`. The row stays visible so the commune projection
     /// can arm the variant (its pattern binds only the shared field), but
     /// [`Resolver::variant_child`] excludes the row so the package-MIR merge
     /// still fails closed on the unknown payload identity.
@@ -489,8 +564,11 @@ pub struct ImportedEnumVariant {
 /// payload. Member access on the union type looks them up here.
 #[derive(Debug, Clone, Copy)]
 pub struct CommuneField {
+    /// Shared field spelling in the analysis interner.
     pub name: LexSymbol,
+    /// Shared payload type in the accompanying type table.
     pub ty: TypeId,
+    /// Declaration byte range, or a default span for imported metadata.
     pub span: Span,
 }
 
@@ -500,11 +578,17 @@ pub struct CommuneField {
 /// both ends must be concrete `TypeId`s by the time a row is enrolled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ConversionPair {
+    /// Input type in the registry's accompanying type table.
     pub source: TypeId,
+    /// Result type in the same table; reversing the pair selects a different conversion.
     pub destination: TypeId,
 }
 
 impl ConversionPair {
+    /// Form a directional lookup key without validating concreteness or normalizing types.
+    ///
+    /// Callers must establish that both IDs belong to the same table and satisfy conversion
+    /// admission rules. Equal source and destination IDs are representable by this constructor.
     #[must_use]
     pub fn new(source: TypeId, destination: TypeId) -> Self {
         Self {
@@ -516,11 +600,13 @@ impl ConversionPair {
 
 /// One row of the conversion coherence registry.
 ///
-/// Builtin and user rows share this shape and the same ordered-pair identity.
-/// A builtin row carries no user `fn_def_id` and enrolls in the global scope,
-/// so it is visible from every scope and can never be shadowed.
+/// Builtin and user rows share this shape and the same ordered-pair identity. A builtin row carries
+/// no user `fn_def_id` and enrolls in the global scope. Seeded before user enrollment, it is
+/// visible everywhere and rejects later user rows for its pair. Public fields are descriptive data;
+/// constructing a row does not validate these relationships.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConversionRow {
+    /// Concrete directional type key; both IDs belong to the accompanying type table.
     pub pair: ConversionPair,
     /// Owning callable; `None` marks a compiler-shipped builtin row.
     pub fn_def_id: Option<DefId>,
@@ -541,13 +627,16 @@ pub struct ConversionRow {
 /// check's `first_span` / `second_span` shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConversionRowConflict {
-    /// The ordered pair is already enrolled in the same scope.
+    /// The ordered pair is already enrolled in the same scope (or is a second builtin row).
+    /// `first_span` identifies the installed row; `second_span` identifies the rejected row.
     Duplicate { first_span: Span, second_span: Span },
     /// The ordered pair is owned by a compiler-shipped builtin row; a user row
-    /// may not shadow it in any scope.
+    /// may not shadow it in any scope. `builtin_span` locates the installed builtin and
+    /// `user_span` locates the rejected declaration.
     BuiltinShadow { builtin_span: Span, user_span: Span },
 }
 
+/// Classify a portable export for locale projection; nominal declarations use type rows.
 fn exported_member_kind(export: &FileExportKind) -> InterfaceMemberKind {
     match export {
         FileExportKind::Function(_) => InterfaceMemberKind::Function,
@@ -568,6 +657,7 @@ fn export_contains_def_id(export: &ImportedFileExport, def_id: DefId) -> bool {
     }
 }
 
+/// Choose listed locale surfaces, falling back to the canonical name outside admission checks.
 fn projected_member_names(
     locale_pack: Option<&LocalePack>,
     identity: Option<&InterfaceLibraryIdentity>,
@@ -617,10 +707,12 @@ fn reexport_context(
     (Some(child_identity), canonical.to_owned())
 }
 
+/// Treat no pack and the Latin pack as identity-spelling modes.
 fn is_identity_locale_pack(locale_pack: Option<&LocalePack>) -> bool {
     locale_pack.is_none_or(|pack| pack.metadata.id == "la")
 }
 
+/// Require explicit pack ownership before applying a total member-spelling boundary.
 fn pack_defines_library_identity(
     locale_pack: Option<&LocalePack>,
     identity: Option<&InterfaceLibraryIdentity>,
@@ -651,6 +743,7 @@ fn install_localized_member(
         .is_some()
 }
 
+/// A non-Latin pack is strict only for library identities it explicitly defines.
 fn strict_library_members(
     locale_pack: Option<&LocalePack>,
     identity: Option<&InterfaceLibraryIdentity>,
@@ -692,18 +785,29 @@ fn skipped_member_surfaces(
 /// symbol kinds preserves enough provenance for member lookup and diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolKind {
+    /// Local or module-level value binding.
     Local,
     /// Compiler-injected `@ nucleum lane "name"` binding.
     Lane,
+    /// Runtime function or method parameter binding.
     Param,
+    /// Free callable declaration, including injected callable bindings.
     Function,
+    /// Callable member declaration retained separately from free functions.
     Method,
+    /// Nominal struct (`genus`) declaration usable in type syntax.
     Struct,
+    /// Nominal enum or union (`discretio`) declaration usable in type syntax.
     Enum,
+    /// Enum/union constructor identity, indexed separately by parent and name.
     Variant,
+    /// Named data member of a nominal declaration.
     Field,
+    /// Nominal interface (`implendum`) declaration usable in type syntax.
     Interface,
+    /// Alias declaration or reader-pack spelling for a semantic type.
     TypeAlias,
+    /// Generic type parameter binding, not a runtime value.
     TypeParam,
     /// Compile-time size/index parameter (`magnitudo N`).
     IndexParam,
@@ -712,11 +816,15 @@ pub enum SymbolKind {
     /// a genus: the schema carries ordered relational column metadata, never a
     /// field list, and is never a runtime value.
     Schema,
+    /// Import namespace binding used to route qualified member lookup.
     Module,
 }
 
 impl SymbolKind {
-    /// Return whether this symbol can be named from type syntax.
+    /// Return whether this category participates in lexical type lookup.
+    ///
+    /// Index parameters are not types. This classification alone does not ensure a type has
+    /// been attached to the symbol or that a particular type application is valid.
     #[must_use]
     pub fn is_type(self) -> bool {
         matches!(
@@ -730,7 +838,10 @@ impl SymbolKind {
         )
     }
 
-    /// Return whether this symbol is a reasonable value-name suggestion.
+    /// Return whether this category can contribute a value-name diagnostic suggestion.
+    ///
+    /// This is a suggestion filter, not proof that a definition is a callable or readable value;
+    /// modules and member categories also pass the filter.
     #[must_use]
     pub fn is_value_name(self) -> bool {
         !matches!(
@@ -749,16 +860,18 @@ impl SymbolKind {
 /// Result of a bare-name variant lookup through the per-union namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BareVariantLookup {
-    /// No union in scope defines this variant name.
+    /// No registered candidate defines this variant name.
     None,
-    /// Exactly one union defines it — unambiguous bare resolution.
+    /// One candidate remains after local precedence; the payload is its variant definition.
     Single(DefId),
-    /// Two or more unions define it — bare use is an ambiguity.
+    /// Two or more candidate unions define it — bare use is an ambiguity.
+    /// `defining_unions` counts candidates after preferring local declarations.
     Ambiguous { defining_unions: usize },
 }
 
 impl BareVariantLookup {
-    /// Return the resolved variant when the bare name is unambiguous.
+    /// Return the sole candidate identity, or `None` for both a miss and ambiguity.
+    /// Inspect the enum itself when diagnostics must distinguish those two failures.
     #[must_use]
     pub fn def_id(self) -> Option<DefId> {
         match self {
@@ -777,7 +890,7 @@ impl BareVariantLookup {
 /// union.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QualifiedVariantPathLookup {
-    /// Not a qualified imported variant path: no module namespace prefix, the
+    /// Not a qualified imported variant path: too few segments, no module namespace prefix, the
     /// penultimate segment names no type export, or the type export carries
     /// no variants. Callers keep the legacy bare fallback.
     NotQualified,
@@ -788,17 +901,24 @@ pub enum QualifiedVariantPathLookup {
     UnknownVariant,
 }
 
+/// Start of resolver-allocated declaration IDs; owned by `radix_types` alongside `DefId` ranges.
 pub use radix_types::USER_DEF_ID_BASE;
+/// Zero is not allocated: builtin registration begins at the first nonzero identity.
 const BUILTIN_DEF_ID_BASE: u32 = 0x0000_0001;
 
 /// Mutable name-resolution state shared by collection, resolution, and HIR lowering.
 ///
 /// The resolver behaves like a stack while walking syntax, but stores scopes in
 /// an arena so `ScopeId` and `DefId` values remain stable after traversal moves
-/// elsewhere. Def-id ranges are partitioned so compiler-injected builtins (low
-/// range) never collide with user declarations (high range). This keeps user
-/// def ids stable regardless of how many builtins register before user
-/// collection.
+/// elsewhere. Independent counters start in builtin and user ID ranges, so adding builtins
+/// does not shift user IDs. Range exhaustion is not checked here: callers must not allocate
+/// across the bands defined by `radix_types::DefId`.
+///
+/// A resolver is meaningful only with its analysis interner and type table. Binding APIs trust
+/// caller-provided IDs and cached kinds; they do not validate symbol-table coherence. Public
+/// import queries distinguish source surfaces from post-HIR canonical names. Enumeration APIs
+/// over hash maps have unspecified order and may repeat identities installed under aliases
+/// unless their own contract says otherwise. No query emits diagnostics or performs I/O.
 #[derive(Clone)]
 pub struct Resolver {
     scopes: Vec<Scope>,
@@ -885,9 +1005,8 @@ pub struct Resolver {
     /// aggregates).
     imported_enum_variants: FxHashMap<DefId, Vec<ImportedEnumVariant>>,
     /// `@ commune` fields keyed by the union's `DefId` (local after lowering,
-    /// imported after file-interface install). Runtime-only: FHIR snapshots
-    /// rebuild imported rows from the interface; HIR carries the region on
-    /// local enums for emission.
+    /// imported after file-interface install). Not restored from FHIR snapshots;
+    /// local HIR carries its shared-field region separately for emission.
     commune_fields: FxHashMap<DefId, Vec<CommuneField>>,
     /// Conversion coherence registry keyed by the ordered concrete pair
     /// `(source → destination)`. Builtin and user rows share this one
@@ -951,7 +1070,11 @@ pub struct Resolver {
 }
 
 impl Resolver {
-    /// Build a resolver with an empty global scope.
+    /// Build a resolver with one empty global frame and independent definition counters.
+    ///
+    /// No builtin definitions, import contracts, or auxiliary analysis facts are installed.
+    /// Semantic setup registers builtins before collecting user definitions; an empty resolver
+    /// alone is not sufficient input to HIR lowering or typechecking.
     #[must_use]
     pub fn new() -> Self {
         let global = Scope::new(ScopeId(0), None, ScopeKind::Global);
@@ -1013,6 +1136,10 @@ impl Resolver {
     /// Record scribe-family surfaces from the active reader pack.
     ///
     /// An empty set (no pack) keeps registry-direct Latin detection.
+    ///
+    /// Replaces the previous set with canonical spellings and aliases of the four family keywords.
+    /// A pack with no matching entries also leaves the set empty and uses registry-direct
+    /// detection.
     pub fn load_scribe_family_surfaces(&mut self, pack: Option<&LocalePack>) {
         self.scribe_family_surfaces.clear();
         let Some(pack) = pack else {
@@ -1047,6 +1174,10 @@ impl Resolver {
 
     /// Install package-supplied file-namespace exports (name → tier) using this
     /// compilation's interner.
+    ///
+    /// Replaces the export-tier table, including when `exports` is empty. Does not create lexical
+    /// module bindings or install typed file interfaces. Install declaration tiers separately for
+    /// visibility rejection queries; all interned keys must share this resolver's interner.
     pub fn set_namespace_exports_from_strings(
         &mut self,
         exports: &BTreeMap<String, BTreeMap<String, VisibilityTier>>,
@@ -1064,6 +1195,10 @@ impl Resolver {
     }
 
     /// Install per-binding same-package flags for the import-seam check.
+    ///
+    /// Replaces all prior flags and interns namespace keys. Missing entries are treated as
+    /// cross-package; this method does not discover package roots or validate supplied
+    /// relationships.
     pub fn set_namespace_seams_from_strings(
         &mut self,
         seams: &BTreeMap<String, bool>,
@@ -1077,6 +1212,9 @@ impl Resolver {
     }
 
     /// Install all target declaration tiers, including module-private names.
+    ///
+    /// Replaces all prior declaration rows and interns their keys. This is metadata for visibility
+    /// checks, not a lexical binding operation; callers must keep it coherent with export tiers.
     pub fn set_namespace_declarations_from_strings(
         &mut self,
         declarations: &BTreeMap<String, BTreeMap<String, VisibilityTier>>,
@@ -1100,12 +1238,15 @@ impl Resolver {
     /// a generic or unknown nominal in a multi-export module) must not block
     /// sibling plain exports such as `solum.carpe` / `solum.exstat`.
     ///
-    /// Returns skipped export records so callers can emit non-fatal diagnostics.
+    /// Returns skipped export records so callers can emit non-fatal diagnostics. Uses the same
+    /// setup, mutation, and partial-import rules as
+    /// `set_file_interfaces_from_snapshots_with_locale`, with no locale projection. The resolver,
+    /// interner, and type table must share one analysis.
     ///
     /// # Errors
     ///
-    /// Returns [`FileInterfaceError`] when a nominal type identity cannot be
-    /// resolved or is ambiguous across imported namespaces.
+    /// The current installer catches remapping failures and returns them as skipped records;
+    /// it has no path returning `Err`. The result type retains the fallible API boundary.
     pub fn set_file_interfaces_from_snapshots(
         &mut self,
         interfaces: &BTreeMap<String, FileInterface>,
@@ -1115,13 +1256,28 @@ impl Resolver {
         self.set_file_interfaces_from_snapshots_with_locale(interfaces, interner, types, None)
     }
 
-    /// Install portable file interfaces and project public member spellings
-    /// through the consumer locale pack when a stable library identity exists.
+    /// Install portable file interfaces, optionally projecting source spellings through a locale.
+    ///
+    /// All nominal shells are created before payload remapping across namespaces. Identity-bearing
+    /// imports under different aliases reuse nominal identities; ambiguous short nominal names
+    /// are removed from name-only lookup. The supplied interner and type table must be those used
+    /// by this resolver. Register any required builtin frame types before installing interfaces.
+    ///
+    /// Replaces the installed namespace map and imported route list, but adds to existing nominal,
+    /// symbol, and other side tables; this is analysis setup, not a transactional refresh API.
+    /// Unsupported exports, fields/defaults, and methods become skipped records without blocking
+    /// siblings. Enum payload failures instead flag retained variant rows; unsupported shared
+    /// fields, implemented contracts, and route types can be silently omitted.
+    ///
+    /// With no pack, Latin, or an identity the pack does not define, canonical surfaces remain
+    /// usable. A non-Latin pack that defines the identity admits only listed top-level surfaces.
+    /// Same-package method imports bypass that omission gate; field payload presence is never
+    /// gated by locale rows. No diagnostics are emitted here.
     ///
     /// # Errors
     ///
-    /// Returns [`FileInterfaceError`] when a nominal type identity cannot be
-    /// resolved or is ambiguous across imported namespaces.
+    /// The current implementation collects or omits every remapping failure rather than returning
+    /// `Err`. The result type is retained for the fallible installation boundary.
     pub fn set_file_interfaces_from_snapshots_with_locale(
         &mut self,
         interfaces: &BTreeMap<String, FileInterface>,
@@ -1568,11 +1724,20 @@ impl Resolver {
     }
 
     /// Conversation types of routes served by imported files.
+    ///
+    /// The slice contains only routes whose opener and reply both remapped. Missing authored types
+    /// use the primitive fallbacks noted on `ImportedAdRoute`; an empty slice is not evidence that
+    /// no routes were exported. Installation replaces the list and does not deduplicate route
+    /// names.
     #[must_use]
     pub fn imported_ad_routes(&self) -> &[ImportedAdRoute] {
         &self.imported_ad_routes
     }
 
+    /// Install a nominal shell without a lexical binding, reusing identity-bearing duplicates.
+    ///
+    /// The caller supplies a matching symbol kind and type constructor. Provenance-free imports
+    /// allocate independently so the legacy short-name collision guard can reject ambiguity.
     fn import_nominal_file_export(
         &mut self,
         name: LexSymbol,
@@ -1982,7 +2147,10 @@ impl Resolver {
             .collect()
     }
 
-    /// Import struct fields, skipping any field whose type cannot be remapped.
+    /// Import struct fields, skipping any field whose type or portable default cannot be remapped.
+    ///
+    /// Payload fields retain canonical names even when the diagnostic context lists projected
+    /// surfaces. Locale membership controls namespace admission, not struct payload completeness.
     fn import_struct_fields_partial(
         &self,
         namespace: &str,
@@ -2060,9 +2228,15 @@ impl Resolver {
         (imported, skipped)
     }
 
-    /// Return whether a namespace member is exportable, or unrestricted when no
-    /// table exists. `@ interna` is importable only for same-package consumers;
-    /// module-private names never are.
+    /// Test namespace membership after applying any known import-visibility rejection.
+    ///
+    /// Known `@ interna` declarations require a same-package seam; known module-private names
+    /// are rejected. Missing visibility metadata is not itself a rejection.
+    ///
+    /// This is an admission query, not a typed member lookup. An installed nonempty interface can
+    /// supply a member even if it is absent from the export-name table. With neither a nonempty
+    /// interface nor an export table, unknown names are unrestricted; visibility rejections win
+    /// first.
     #[must_use]
     pub fn namespace_exports_member(&self, namespace: LexSymbol, member: LexSymbol) -> bool {
         if self
@@ -2089,6 +2263,10 @@ impl Resolver {
             .is_none_or(|members| members.contains_key(&member))
     }
 
+    /// Return whether any interface was installed under this namespace key.
+    ///
+    /// An empty or partially remapped interface still counts; this does not prove that a requested
+    /// member exists or that a lexical module binding was introduced.
     #[must_use]
     pub fn namespace_has_file_interface(&self, namespace: LexSymbol) -> bool {
         self.file_interfaces.contains_key(&namespace)
@@ -2100,6 +2278,9 @@ impl Resolver {
     ///
     /// The identity names the *provider*, not the consumer's binding, so it
     /// stays stable under any import alias.
+    ///
+    /// Returns `None` for both an unknown namespace and an installed interface without provenance.
+    /// The returned reference is borrowed from resolver-owned metadata.
     #[must_use]
     pub fn namespace_file_identity(
         &self,
@@ -2111,6 +2292,11 @@ impl Resolver {
     }
 
     /// Record that a selective import binding names an imported type export.
+    ///
+    /// Replaces any previous route for `binding`; does not bind a lexical name or validate the
+    /// member. `path` is an installed namespace key and `member` its source-facing export spelling,
+    /// both from the consumer interner. Later queries can still return `None` if that route is
+    /// unusable.
     pub fn bind_selective_type_import(
         &mut self,
         binding: DefId,
@@ -2121,6 +2307,10 @@ impl Resolver {
     }
 
     /// The imported type a selective import binding names, if it binds one.
+    ///
+    /// Returns `None` if no route was recorded, the member is absent/non-type, or visibility
+    /// rejects it. Uses the source-facing type-payload lookup, which also stores const export
+    /// payloads.
     #[must_use]
     pub fn selective_import_type(&self, binding: DefId) -> Option<TypeId> {
         let (path, member) = self.selective_type_imports.get(&binding)?;
@@ -2136,6 +2326,10 @@ impl Resolver {
 
     /// Declaration parameter kinds of the imported type the visible name
     /// `name` binds through a selective import.
+    ///
+    /// Returns an owned list in declaration order. `None` covers a missing/shadowed selective
+    /// binding, a rejected member, or missing metadata; an empty list is a recorded
+    /// nongeneric/fallback row.
     #[must_use]
     pub fn lookup_selective_import_decl_param_kinds(
         &self,
@@ -2147,8 +2341,12 @@ impl Resolver {
 
     /// Return the remapped function signature for an imported file namespace member.
     ///
-    /// `@ interna` signatures are offered only when the import-seam policy
-    /// allows the reference (same package).
+    /// Known `@ interna` signatures are refused across packages. This depends on the
+    /// caller-supplied declaration-tier metadata; missing tiers do not cause rejection.
+    ///
+    /// Returns `None` for an unknown namespace/member, a non-function, a strict-pack spelling miss,
+    /// or an import-seam rejection. Availability annotations are separate metadata: a signature
+    /// here does not establish that calling the function is permitted on the selected target.
     #[must_use]
     pub fn namespace_file_function(
         &self,
@@ -2195,8 +2393,13 @@ impl Resolver {
         interface.exports.contains_key(&surface).then_some(surface)
     }
 
-    /// Whether a post-HIR canonical member name is an installed file-interface
-    /// member of `namespace` (type, function, or const).
+    /// Test namespace membership using a post-HIR canonical member name.
+    ///
+    /// Accepts installed type/function/const payloads and the package export-name fallback.
+    ///
+    /// Bypasses source-spelling admission but retains known visibility rejections. Like the source
+    /// query, it can fall back to package export names and allows unknown names when no
+    /// constraining table exists; it is not proof that a typed file-interface payload is installed.
     #[must_use]
     pub fn namespace_exports_member_canonical(
         &self,
@@ -2228,6 +2431,10 @@ impl Resolver {
     }
 
     /// Remapped function signature for a post-HIR canonical file-interface member.
+    ///
+    /// Requires a canonical name already admitted through source resolution. Returns `None` for
+    /// missing/non-function members or known visibility rejection; does not apply availability
+    /// gates.
     #[must_use]
     pub fn namespace_file_function_canonical(
         &self,
@@ -2254,7 +2461,8 @@ impl Resolver {
     /// Declared `axis` markers of the imported function a post-HIR canonical
     /// member names, in parameter order. `None` when the member is not an
     /// imported function; a shorter vector than the signature's parameter
-    /// count is treated as all-false by the call checker.
+    /// count is treated as all-false by the call checker. Missing namespaces/members and known
+    /// visibility rejections also return `None`; artifact-restored functions have empty flags.
     #[must_use]
     pub fn namespace_file_axis_params_canonical(
         &self,
@@ -2280,6 +2488,9 @@ impl Resolver {
 
     /// `@ nondum` gates of the imported function a source-spelled namespace
     /// member names; `None` when the member is unmarked or not a function.
+    ///
+    /// Does not perform an import-tier rejection check; callers must establish accessibility
+    /// separately. A present empty slice means a gate row was stored with no restrictions.
     #[must_use]
     pub fn namespace_file_unavailable(
         &self,
@@ -2294,6 +2505,9 @@ impl Resolver {
     /// Device (`@ nucleum`) contract of the imported function a post-HIR
     /// canonical member name resolves to; `None` for an ordinary function or
     /// a member that is not a function.
+    ///
+    /// Missing namespaces/members, known visibility rejections, and artifact-restored interfaces
+    /// also return `None`. Presence is an imported contract, not target qualification.
     #[must_use]
     pub fn namespace_file_device_contract_canonical(
         &self,
@@ -2313,6 +2527,9 @@ impl Resolver {
 
     /// `@ nondum` gates of the imported function a post-HIR canonical member
     /// name resolves to; `None` when the member is unmarked or not a function.
+    ///
+    /// Does not recheck visibility or source spelling. `None` also covers an unknown namespace or
+    /// missing gate row; a present empty slice is a recorded row with no restrictions.
     #[must_use]
     pub fn namespace_file_unavailable_canonical(
         &self,
@@ -2325,17 +2542,26 @@ impl Resolver {
     }
 
     /// Record that a selective import binding names an `@ nondum` function.
+    ///
+    /// Replaces the stored gate list without checking the binding or function identity. Empty lists
+    /// are retained and still make `has_unavailable_bindings` true.
     pub fn bind_unavailable_import(&mut self, binding: DefId, gates: Vec<InterfaceUnavailable>) {
         self.unavailable_bindings.insert(binding, gates);
     }
 
     /// `@ nondum` gates of the function a selective import binding names.
+    ///
+    /// `None` means no row was recorded; `Some(&[])` is an explicitly stored empty gate list.
+    /// This accessor neither evaluates target restrictions nor establishes lexical visibility.
     #[must_use]
     pub fn binding_unavailable(&self, binding: DefId) -> Option<&[InterfaceUnavailable]> {
         self.unavailable_bindings.get(&binding).map(Vec::as_slice)
     }
 
     /// Whether any selective import binding names an `@ nondum` function.
+    ///
+    /// Checks for stored rows, including empty gate lists; does not inspect whether any gate
+    /// applies to the selected target or whether its binding is currently visible.
     #[must_use]
     pub fn has_unavailable_bindings(&self) -> bool {
         !self.unavailable_bindings.is_empty()
@@ -2346,6 +2572,10 @@ impl Resolver {
     /// The returned identity is a resolver-local key, never a producer
     /// `DefId`; requirement payload types have already been remapped into the
     /// consumer's arena.
+    ///
+    /// `None` means no obligations row was installed, the canonical member is missing, or
+    /// visibility rejects it. Live installation creates rows only for nonempty requirements;
+    /// artifact restoration does not restore this table.
     #[must_use]
     pub fn namespace_file_tensor_edge_policy_requirements_canonical(
         &self,
@@ -2365,6 +2595,10 @@ impl Resolver {
     }
 
     /// Remapped value type for a post-HIR canonical file-interface CONST member.
+    ///
+    /// `None` covers missing namespaces, non-consts, and absent installed payloads. Does not apply
+    /// import-tier or availability checks; callers must establish admission before using the
+    /// payload.
     #[must_use]
     pub fn namespace_file_const_canonical(
         &self,
@@ -2389,6 +2623,9 @@ impl Resolver {
     /// only its listed surface spellings resolve, even though post-HIR
     /// canonical lookups could resolve the installed member. Identity and
     /// non-strict surfaces accept the names as written.
+    ///
+    /// Outside strict interfaces this returns true even for unknown members or namespaces; it is a
+    /// spelling gate only, not membership or visibility validation.
     #[must_use]
     pub fn namespace_member_surface_valid(&self, namespace: LexSymbol, member: LexSymbol) -> bool {
         match self.file_interfaces.get(&namespace) {
@@ -2398,6 +2635,9 @@ impl Resolver {
     }
 
     /// Visibility tier of an imported namespace member, if present.
+    ///
+    /// `None` means no row for this exact namespace/member key. It does not distinguish unknown
+    /// members from missing caller-supplied metadata, and does not apply locale projection.
     #[must_use]
     pub fn namespace_export_tier(
         &self,
@@ -2412,6 +2652,10 @@ impl Resolver {
 
     /// Effective declaration tier, including module-private names absent from
     /// the export surface.
+    ///
+    /// Returns `None` immediately if the namespace has no declaration table. Within an existing
+    /// namespace table, a missing member falls back to its export-tier row. Keys are matched
+    /// exactly; no source/canonical spelling conversion occurs.
     #[must_use]
     pub fn namespace_declaration_tier(
         &self,
@@ -2435,6 +2679,10 @@ impl Resolver {
     }
 
     /// Structured import-seam issue when `member` exists but is not importable.
+    ///
+    /// Returns `None` both for admitted declarations and for missing tier metadata. This classifies
+    /// visibility only; callers still check member existence and surface admission. Missing seam
+    /// flags are cross-package, and no diagnostic is emitted here.
     #[must_use]
     pub fn namespace_member_rejection_issue(
         &self,
@@ -2452,6 +2700,8 @@ impl Resolver {
         )
     }
 
+    /// Prefer a directly installed source surface; only non-strict interfaces admit a canonical
+    /// projection fallback. This lookup does not itself enforce declaration visibility.
     fn file_interface_export_key(
         interface: &ImportedFileInterface,
         member: LexSymbol,
@@ -2466,6 +2716,9 @@ impl Resolver {
     }
 
     /// All member names exported by an installed file interface (types + functions).
+    ///
+    /// Includes consts as well as types/functions and uses installed consumer surface keys. Returns
+    /// an empty list for an unknown namespace; order is unspecified and visibility is not filtered.
     #[must_use]
     pub fn namespace_file_export_names(&self, namespace: LexSymbol) -> Vec<LexSymbol> {
         self.file_interfaces
@@ -2475,6 +2728,9 @@ impl Resolver {
     }
 
     /// Function exports installed for a file namespace binding.
+    ///
+    /// Returns installed consumer surface keys and borrowed signatures in unspecified order,
+    /// without visibility or availability filtering. An absent namespace gives an empty list.
     #[must_use]
     pub fn namespace_file_function_exports(
         &self,
@@ -2493,8 +2749,13 @@ impl Resolver {
 
     /// Return the remapped type payload for an imported file namespace member.
     ///
-    /// `@ interna` type payloads are offered only when the import-seam policy
-    /// allows the reference (same package).
+    /// Known `@ interna` type payloads are refused across packages. Missing caller-supplied
+    /// declaration-tier metadata does not itself cause rejection.
+    ///
+    /// Returns `None` for missing/non-type payloads, a source spelling miss, or visibility
+    /// rejection. Const exports share the type-payload representation and can also return a type
+    /// here; callers that require a declared type rather than a const must establish that
+    /// distinction separately.
     #[must_use]
     pub fn namespace_file_type(&self, namespace: LexSymbol, member: LexSymbol) -> Option<TypeId> {
         if self
@@ -2514,9 +2775,13 @@ impl Resolver {
         }
     }
 
-    /// Ordered declaration parameter kinds for an imported file namespace
-    /// type member (`module.Type`), from the interface's `{name, kind}` export
-    /// metadata. `None` when the member is not a type export.
+    /// Ordered declaration parameter kinds for an imported namespace's type payload.
+    ///
+    /// Uses the interface's declaration metadata for `module.Type`; function exports return `None`.
+    ///
+    /// An empty list is a recorded nongeneric or artifact-degraded row, not proof of a fully known
+    /// declaration. Consts use the shared type representation and return an empty list. `None` also
+    /// covers visibility rejection, unknown namespaces/members, and missing struct metadata.
     #[must_use]
     pub fn namespace_file_decl_param_kinds(
         &self,
@@ -2547,6 +2812,9 @@ impl Resolver {
     /// first-class value references; type exports (aliases/structs/interfaces)
     /// and functions resolve to `None` so they keep their existing type-check
     /// failure modes.
+    ///
+    /// An unknown namespace/member or unaccepted source spelling also returns `None`. Does not
+    /// perform import-tier rejection; accessibility must already have been checked by the caller.
     #[must_use]
     pub fn namespace_file_const(&self, namespace: LexSymbol, member: LexSymbol) -> Option<TypeId> {
         let interface = self.file_interfaces.get(&namespace)?;
@@ -2563,6 +2831,9 @@ impl Resolver {
     /// Folded compile-time value of a post-HIR canonical file-interface CONST
     /// member, when its exporter folded one. `None` for a const whose
     /// initializer did not fold, and for every non-const member.
+    ///
+    /// Does not apply visibility or availability policy; this retrieves already-installed folding
+    /// metadata rather than evaluating source or rechecking access.
     #[must_use]
     pub fn namespace_file_const_value_canonical(
         &self,
@@ -2577,6 +2848,10 @@ impl Resolver {
     /// Return qualified source spellings for every imported nominal export,
     /// keyed both by type id and by definition id, so HIR backends can print
     /// imported types in type positions and struct-literal expressions.
+    ///
+    /// Use the same interner as installation. Maps are built from surface-keyed exports without
+    /// visibility filtering; const payloads and type aliases also enter the type map. Aliases
+    /// sharing an identity overwrite one another in unspecified export traversal order.
     #[must_use]
     pub fn imported_spellings(&self, interner: &radix_lexer::Interner) -> ImportedSpellings {
         let mut by_type = FxHashMap::default();
@@ -2636,6 +2911,9 @@ impl Resolver {
     /// emitter's DefId→name table cannot recover them; carrying the spelling
     /// here lets backends print companion call targets instead of the `def_N`
     /// fallback.
+    ///
+    /// Uses `DefId::is_companion` to filter symbol metadata; no callability or body check is made.
+    /// The supplied interner must resolve this analysis's symbol names.
     #[must_use]
     pub fn generated_companion_spellings(
         &self,
@@ -2650,6 +2928,11 @@ impl Resolver {
         spellings
     }
 
+    /// Return the name-only nominal type when installation left an unambiguous entry.
+    ///
+    /// `None` means absent or removed because distinct types shared the same kind/name. Consult
+    /// `imported_nominal_type_is_ambiguous` to distinguish those cases, or prefer identity-based
+    /// lookup when provider provenance is available.
     #[must_use]
     pub fn imported_nominal_type(
         &self,
@@ -2660,6 +2943,9 @@ impl Resolver {
     }
 
     /// Whether a nested nominal snapshot cannot be resolved by name alone.
+    ///
+    /// A true result records a short-name collision between distinct imported types. Identity-based
+    /// queries can still succeed; absence from this set alone does not prove the nominal exists.
     #[must_use]
     pub fn imported_nominal_type_is_ambiguous(
         &self,
@@ -2674,6 +2960,9 @@ impl Resolver {
     /// same module identity + kind + name → the unified consumer `TypeId`.
     /// Distinct module identities stay distinct even when their short names
     /// coincide.
+    ///
+    /// `None` means no exact key was installed, including on snapshot-restored resolvers. An absent
+    /// identity is a separate provenance-free key, never a wildcard for all modules.
     #[must_use]
     pub fn imported_nominal_type_by_identity(
         &self,
@@ -2693,6 +2982,9 @@ impl Resolver {
     /// Consumer `DefId` for a canonical nominal key (the unified import), so
     /// the merge-time remap can rewrite source nominal/variant definitions to
     /// the entry's identities.
+    ///
+    /// `None` means no exact key was installed. `identity == None` selects only the provenance-free
+    /// key; it does not fall back from a known identity to a short-name match.
     #[must_use]
     pub fn imported_nominal_def_id(
         &self,
@@ -2715,6 +3007,9 @@ impl Resolver {
     /// when it maps a linked library's nominal to the caller's entry-side
     /// `DefId`, so this variant resolves the key's symbol through `interner`
     /// instead of requiring a fresh `intern`.
+    ///
+    /// Returns `None` for no exact kind/identity/name-text match. Use this analysis's interner;
+    /// missing identity is not a wildcard. This scans keys rather than interning or mutating state.
     #[must_use]
     pub fn imported_nominal_def_id_by_name(
         &self,
@@ -2746,6 +3041,7 @@ impl Resolver {
             .any(|key| key.identity.as_ref() == Some(identity))
     }
 
+    /// Require both a nominal type and definition entry before reusing an imported shell.
     fn canonical_nominal_for(
         &self,
         kind: Option<InterfaceNominalKind>,
@@ -2763,10 +3059,13 @@ impl Resolver {
         Some((ty, def_id))
     }
 
-    /// The canonical module-qualified identity of the module that exports the
-    /// nominal with `def_id`, when it is an imported nominal in this analysis
-    /// (used by the snapshot side to attach home-module identity to nested
-    /// nominal snapshots).
+    /// Find a recorded namespace identity for an imported nominal definition.
+    ///
+    /// Interface snapshot construction uses this to attach module provenance to nested nominals.
+    ///
+    /// Searches installed namespace exports and returns the first matching namespace's recorded
+    /// identity, not a reconstruction from the nominal's canonical key. `None` covers unexported or
+    /// provenance-free definitions. For facade re-exports this can be the facade's module identity.
     #[must_use]
     pub fn nominal_module_identity(&self, def_id: DefId) -> Option<InterfaceLibraryIdentity> {
         self.file_interfaces.values().find_map(|interface| {
@@ -2779,6 +3078,9 @@ impl Resolver {
         })
     }
 
+    /// Maintain ownership, canonical lookup, and legacy short-name ambiguity together. Once the
+    /// legacy key is marked ambiguous, later registrations cannot silently restore a name-only
+    /// winner.
     fn register_imported_nominal_type(
         &mut self,
         kind: InterfaceNominalKind,
@@ -2819,6 +3121,9 @@ impl Resolver {
             .insert(canonical_key, def_id);
     }
 
+    /// Iterate installed structs marked for JSON construction in their portable interface.
+    ///
+    /// Order is unspecified and aliases may yield the same definition more than once.
     pub fn imported_json_structs(&self) -> impl Iterator<Item = DefId> + '_ {
         self.file_interfaces
             .values()
@@ -2831,6 +3136,9 @@ impl Resolver {
 
     /// The declared `implet` contracts of every imported struct that names
     /// any, keyed by the struct's consumer-local identity.
+    ///
+    /// Clones only successfully remapped contracts and omits structs with empty lists. Outer order
+    /// is unspecified and alias exports can repeat the same consumer definition.
     #[must_use]
     pub fn imported_struct_contracts(&self) -> Vec<(DefId, Vec<radix_types::ContractRef>)> {
         self.file_interfaces
@@ -2856,6 +3164,10 @@ impl Resolver {
         )
     }
 
+    /// Clone every installed struct's consumer-local field, method, and parameter metadata.
+    ///
+    /// Only successfully remapped members appear. Export aliases can repeat a definition; outer
+    /// order is unspecified, but each member/parameter vector retains declaration order.
     #[must_use]
     pub fn imported_file_structs(&self) -> Vec<ImportedFileStructEntry> {
         self.file_interfaces
@@ -2874,6 +3186,10 @@ impl Resolver {
     /// owner nominal and imported module binding beside the exact exported
     /// method name so consumers can route the identity without borrowing a
     /// producer arena or guessing from a fallback spelling.
+    ///
+    /// Each tuple is `(callback_def, owner_def, namespace, owner_surface, canonical_method)`.
+    /// Only struct methods are enumerated, not interface methods. Order is unspecified and aliases
+    /// may repeat callback identities.
     #[must_use]
     pub fn imported_file_method_identities(
         &self,
@@ -2908,6 +3224,10 @@ impl Resolver {
 
     /// Export name of each imported `genus` and `discretio` (the display
     /// name `print` renders as a construction literal).
+    ///
+    /// Includes interface nominals as well as structs/enums when their type payload has a
+    /// definition. Names are installed consumer surface keys; order is unspecified and aliases are
+    /// retained.
     #[must_use]
     pub fn imported_file_nominal_names(&self) -> Vec<(DefId, LexSymbol)> {
         self.file_interfaces
@@ -2924,6 +3244,10 @@ impl Resolver {
     /// Imported `genus` declarations reached through a cross-package
     /// namespace binding: their `@ interna` members are inaccessible across
     /// that package boundary.
+    ///
+    /// Missing seam flags count as cross-package. The result is not deduplicated or sorted; a
+    /// struct reached through both package relationships can appear here via its cross-package
+    /// binding.
     #[must_use]
     pub fn imported_cross_package_structs(&self) -> Vec<DefId> {
         self.file_interfaces
@@ -2937,6 +3261,10 @@ impl Resolver {
             .collect()
     }
 
+    /// Clone struct metadata for one installed namespace, or return an empty list if absent.
+    ///
+    /// Like `imported_file_structs`, this enumerates export keys rather than deduplicating
+    /// identities; member order is retained, while export order is unspecified.
     #[must_use]
     pub fn imported_file_structs_for_namespace(
         &self,
@@ -2954,6 +3282,9 @@ impl Resolver {
     }
 
     /// Declaration parameter names of an imported implendum.
+    ///
+    /// Names retain declaration order. `None` means no imported contract row was recorded, whereas
+    /// an empty slice is a recorded zero-parameter contract.
     #[must_use]
     pub fn imported_contract_type_params(&self, def_id: DefId) -> Option<&[LexSymbol]> {
         self.imported_contract_type_params
@@ -2962,6 +3293,9 @@ impl Resolver {
     }
 
     /// Declaration parameter names of an imported generic enum.
+    ///
+    /// Names retain declaration order. `None` also occurs for nongeneric imported enums because
+    /// live installation records this table only for parameterized enum declarations.
     #[must_use]
     pub fn imported_enum_type_params(&self, enum_def: DefId) -> Option<&[LexSymbol]> {
         self.imported_enum_type_params
@@ -2970,6 +3304,9 @@ impl Resolver {
     }
 
     /// `@ radix contract` role of an imported implendum.
+    ///
+    /// `None` means no role was recorded, including for non-contract or snapshot-restored
+    /// definitions. The string is stored exporter metadata, not a role validated by this query.
     #[must_use]
     pub fn imported_contract_role(&self, def_id: DefId) -> Option<&str> {
         self.imported_contract_roles
@@ -2977,6 +3314,10 @@ impl Resolver {
             .map(String::as_str)
     }
 
+    /// Clone callable-member lists of imported type exports that have a nominal definition.
+    ///
+    /// Returns only nonempty lists, in unspecified export order. Struct methods are provided by
+    /// `imported_file_structs` instead; aliases and consts without nominal definitions are omitted.
     #[must_use]
     pub fn imported_file_interfaces(&self) -> Vec<(DefId, Vec<ImportedFileInterfaceMethod>)> {
         self.file_interfaces
@@ -2991,11 +3332,17 @@ impl Resolver {
     }
 
     /// Record `@ commune` fields for a union definition.
+    ///
+    /// Replaces the whole row, retaining caller order. IDs and field types must use this analysis's
+    /// arenas; this setter does not check parent kind, duplicate names, or field types.
     pub fn register_commune_fields(&mut self, enum_def: DefId, fields: Vec<CommuneField>) {
         self.commune_fields.insert(enum_def, fields);
     }
 
     /// Commune fields declared on `enum_def`, empty when the union has no region.
+    ///
+    /// An unknown definition also gives an empty slice; absence is not distinguished from an empty
+    /// row.
     #[must_use]
     pub fn commune_fields(&self, enum_def: DefId) -> &[CommuneField] {
         self.commune_fields
@@ -3004,6 +3351,10 @@ impl Resolver {
     }
 
     /// Lookup one commune field by name.
+    ///
+    /// Returns a copied descriptor for the first matching name, or `None` for absent rows/members.
+    /// Duplicate field names are not rejected by storage; callers validate declarations before
+    /// recording.
     #[must_use]
     pub fn commune_field(&self, enum_def: DefId, name: LexSymbol) -> Option<CommuneField> {
         self.commune_fields(enum_def)
@@ -3018,10 +3369,14 @@ impl Resolver {
     /// reject any later user row for the same ordered pair. Registering the
     /// same builtin pair twice is a duplicate conflict carrying both spans.
     ///
+    /// Seed builtins before user enrollment. This method checks only for another builtin row; it
+    /// does not reject an earlier user row. Pair concreteness and arena coherence are caller
+    /// duties.
+    ///
     /// # Errors
     ///
-    /// Returns [`ConversionRowConflict::Duplicate`] when a builtin row for the
-    /// pair is already enrolled.
+    /// Returns [`ConversionRowConflict::Duplicate`] when a builtin row for the pair is already
+    /// enrolled. No row is appended on conflict.
     pub fn register_builtin_conversion(
         &mut self,
         pair: ConversionPair,
@@ -3051,11 +3406,15 @@ impl Resolver {
     /// (non-shadowing, builtin + user spans). At most one row per pair per
     /// scope.
     ///
+    /// Outer-scope user rows may be shadowed. This method enforces only registry conflicts: the
+    /// caller validates concrete types, callable signature, purity, non-self conversion, and
+    /// ownership. Successful enrollment does not create a symbol or lexical binding.
+    ///
     /// # Errors
     ///
-    /// Returns [`ConversionRowConflict::BuiltinShadow`] when a builtin row owns
-    /// the pair, or [`ConversionRowConflict::Duplicate`] when the current scope
-    /// already holds a row for it.
+    /// Returns [`ConversionRowConflict::BuiltinShadow`] when a builtin row owns the pair, or
+    /// [`ConversionRowConflict::Duplicate`] when the current scope already holds a row for it.
+    /// On conflict no row is appended and no diagnostic is emitted.
     pub fn register_user_conversion(
         &mut self,
         pair: ConversionPair,
@@ -3106,17 +3465,20 @@ impl Resolver {
     }
 
     /// All enrolled rows for one ordered pair, builtin and user alike.
+    ///
+    /// Returns an empty slice for an absent pair, otherwise enrollment order for that pair.
+    /// Includes rows from non-visible/exited scopes; no lexical selection is performed.
     #[must_use]
     pub fn conversion_rows_for(&self, pair: ConversionPair) -> &[ConversionRow] {
         self.conversion_rows.get(&pair).map_or(&[], Vec::as_slice)
     }
 
-    /// Every enrolled row, builtin and user alike, in enrollment order.
+    /// Every enrolled row, including rows in scopes that are no longer current.
     ///
-    /// Whole-registry consumers (MIR lowering's direct-only conversion
-    /// recovery) flatten scope visibility deliberately: production analysis
-    /// enrolls all rows in the global scope, so the flat walk and
-    /// [`Self::conversion_row_for`] agree on the live unit.
+    /// Order is unspecified across pairs because the registry is a hash map; rows for each pair
+    /// retain enrollment order. This deliberately ignores visibility, unlike
+    /// [`Self::conversion_row_for`]. Consumers that flatten the registry must establish that
+    /// enrollment was global or otherwise select the appropriate scope themselves.
     pub fn conversion_rows(&self) -> impl Iterator<Item = ConversionRow> + '_ {
         self.conversion_rows.values().flatten().copied()
     }
@@ -3139,6 +3501,10 @@ impl Resolver {
     /// non-visible scope still names a callable the author can select
     /// explicitly. Returns the function's declared name symbol when such a
     /// row exists; the caller renders it through its interner.
+    ///
+    /// Does not require the row to be invisible or the pair lookup to have failed. Takes the first
+    /// user callable in pair enrollment order, then looks up its symbol; if that symbol is missing,
+    /// returns `None` without searching later rows. Builtin-only and absent pairs return `None`.
     #[must_use]
     pub fn conversion_name_suggestion(
         &self,
@@ -3158,6 +3524,11 @@ impl Resolver {
     /// Enums install as `Type` exports; the variant metadata lives in the
     /// resolver's `imported_enum_variants` table keyed by the consumer enum
     /// `DefId`.
+    ///
+    /// Returns owned `(enum_def, enum_type, variants)` rows in unspecified export order; aliases
+    /// can repeat the same enum. Variant order is declaration order and includes unresolved payload
+    /// rows. An empty result also occurs after artifact restoration, which does not restore the
+    /// variant table.
     #[must_use]
     pub fn imported_file_enums(&self) -> Vec<(DefId, TypeId, Vec<ImportedEnumVariant>)> {
         self.file_interfaces
@@ -3187,6 +3558,9 @@ impl Resolver {
     /// A member declared by more than one exported enum is ambiguous and
     /// resolves to `None`; the qualified form (`module.Enum.member`, see
     /// [`Resolver::namespace_file_type_variant`]) names the intended enum.
+    ///
+    /// Does not apply declaration-tier or source-spelling policy to enum exports. Accessibility
+    /// must already be established; `None` also covers unknown namespaces or absent variant names.
     #[must_use]
     pub fn namespace_file_variant(
         &self,
@@ -3235,6 +3609,10 @@ impl Resolver {
     /// carrying variant metadata, so the two declarations share this path.
     /// As in [`Resolver::namespace_file_variant`], a variant flagged
     /// `payload_unresolved` is excluded.
+    ///
+    /// `None` covers missing namespaces/types, unaccepted source spellings, missing variant
+    /// metadata, and unresolved payloads. This query does not separately enforce import-tier
+    /// visibility.
     #[must_use]
     pub fn namespace_file_type_variant(
         &self,
@@ -3268,6 +3646,10 @@ impl Resolver {
     /// imported parent at all return
     /// [`QualifiedVariantPathLookup::NotQualified`] so callers keep the
     /// legacy single-segment policy.
+    ///
+    /// Middle prefix segments are checked as ordinary lexical module bindings; lookup still uses
+    /// the first segment's installed interface rather than descending through nested namespaces.
+    /// Empty and shorter-than-three-segment paths return `NotQualified`; no diagnostic is emitted.
     #[must_use]
     pub fn qualified_variant_path(&self, path: &[LexSymbol]) -> QualifiedVariantPathLookup {
         let Some((&variant_name, init)) = path.split_last() else {
@@ -3314,6 +3696,9 @@ impl Resolver {
     /// Return the consumer `DefId` of an imported file namespace type member
     /// (`module.Type`). Type aliases, structs, enums, and unions all install
     /// as `Type`/`Struct` exports.
+    ///
+    /// Returns `None` for unknown members, functions, and live aliases/consts without a nominal
+    /// identity. Interface nominals can return a definition too. Does not apply import-tier policy.
     #[must_use]
     pub fn namespace_file_type_def(
         &self,
@@ -3333,6 +3718,9 @@ impl Resolver {
     /// Consumer-local `DefId` of an imported struct (genus) export, `None` for
     /// every other export kind. A `module.Tab.Z` static read names the genus
     /// through this definition.
+    ///
+    /// Missing namespaces, unaccepted source spellings, and absent members also return `None`.
+    /// This retrieves an identity without applying declaration-tier visibility checks.
     #[must_use]
     pub fn namespace_file_struct_def(
         &self,
@@ -3354,6 +3742,11 @@ impl Resolver {
         self.imported_enum_variants.contains_key(&def_id)
     }
 
+    /// List consumer-visible export keys that carry a nominal definition in this namespace.
+    ///
+    /// Includes structs and nominal type exports, but not live aliases or consts lacking a
+    /// definition. An absent namespace gives an empty list; order is unspecified and aliases are
+    /// not deduplicated.
     #[must_use]
     pub fn imported_file_type_exports(&self, namespace: LexSymbol) -> Vec<ImportedFileTypeExport> {
         self.file_interfaces
@@ -3380,6 +3773,9 @@ impl Resolver {
     /// Transitive library leaves are installed on the consumer during
     /// `set_file_interfaces_from_snapshots` (so signatures can name them) but
     /// have no HIR import binding. Emit walks this to register those `DefIds`.
+    ///
+    /// Returns `None` for no exact namespace text match. The supplied interner must be the one used
+    /// at installation; finding a namespace does not prove that a lexical module binding exists.
     #[must_use]
     pub fn file_interface_namespace(
         &self,
@@ -3394,6 +3790,9 @@ impl Resolver {
 
     /// Every installed file-interface namespace, including transitive library
     /// leaves that have no consumer HIR import binding.
+    ///
+    /// Iteration order is unspecified; each namespace key occurs once regardless of its export
+    /// count.
     pub fn file_interface_namespaces(&self) -> impl Iterator<Item = LexSymbol> + '_ {
         self.file_interfaces.keys().copied()
     }
@@ -3402,6 +3801,9 @@ impl Resolver {
     ///
     /// Target backends write this name. The library module is emitted from
     /// native source, so `Visus` must become `View`.
+    ///
+    /// Returns the supplied surface unchanged when the namespace or reverse projection is absent.
+    /// Only the primary projected surface is reverse-indexed; this does not validate the spelling.
     #[must_use]
     pub fn imported_export_canonical_name(
         &self,
@@ -3422,6 +3824,9 @@ impl Resolver {
     ///
     /// Package-MIR linking keys library call targets by the library's native
     /// (canonical) export name. The consumer HIR uses the projected surface.
+    ///
+    /// Returns the canonical input unchanged when the namespace/projection is absent. The result
+    /// is the primary installed surface where a projection exists, not all accepted aliases.
     #[must_use]
     pub fn imported_export_surface_name(
         &self,
@@ -3436,6 +3841,9 @@ impl Resolver {
 
     /// Recover the canonical imported method identity for a consumer-locale
     /// spelling and receiver definition.
+    ///
+    /// Matches either the method's primary surface or its canonical name. `None` means no installed
+    /// method on this receiver matched; this performs no visibility/availability check.
     #[must_use]
     pub fn imported_method_canonical_name(
         &self,
@@ -3465,22 +3873,35 @@ impl Resolver {
     }
 
     /// Mark a namespace binding as used from type or value namespace syntax.
+    ///
+    /// Idempotently records the supplied key without checking interface or lexical binding
+    /// existence. Marks survive lexical scope exit and are included in snapshots.
     pub fn mark_namespace_used(&mut self, namespace: LexSymbol) {
         self.used_namespaces.insert(namespace);
     }
 
     /// Return whether a namespace binding was referenced outside the import declaration.
+    ///
+    /// False means no mark was recorded; this method does not inspect syntax or infer usage itself.
     #[must_use]
     pub fn namespace_used(&self, namespace: LexSymbol) -> bool {
         self.used_namespaces.contains(&namespace)
     }
 
-    /// Insert an existing definition into the current lexical scope.
+    /// Bind an existing definition and cached category under a name in the current frame.
+    ///
+    /// The caller must separately register matching symbol metadata. Aliases may use a different
+    /// name from that metadata; this method does not allocate an ID or update the symbol record.
+    /// Success updates the nearest-name index and records enough undo state for scope exit.
+    ///
+    /// Functions and locals may replace a reader-pack type alias in the same frame, retaining
+    /// the displaced alias for type lookup. A module binding may replace any type-kind entry in
+    /// the same frame; that case does not retain the displaced type in `shadowed_types`.
     ///
     /// # Errors
     ///
-    /// Returns the duplicate `name` symbol if the name is already bound in the
-    /// current scope.
+    /// Returns `Err(name)` for a same-frame collision other than these exceptions, without
+    /// changing the binding or nearest-name index. Shadowing an outer frame is allowed.
     pub fn bind_name_in_current_scope(
         &mut self,
         name: LexSymbol,
@@ -3507,12 +3928,9 @@ impl Resolver {
                 return Ok(());
             }
 
-            // A module import lives in the value namespace and may shadow a
-            // reader-pack type spelling that occupies the same name in the
-            // same scope frame (e.g. `importa ex "norma:json" json`
-            // vs the en pack's `json` type). Type resolution still reaches
-            // builtin types through the registry fallback, so the module
-            // binding replaces the type entry without losing the type.
+            // Module bindings can replace type entries in this frame. Unlike the reader-pack
+            // function/local case above, this does not save a displaced type here; builtin
+            // type spelling recovery relies on the type resolver's separate registry fallback.
             if !(kind == SymbolKind::Module && existing.kind.is_type()) {
                 return Err(name);
             }
@@ -3525,18 +3943,24 @@ impl Resolver {
     }
 
     /// Return the reserved builtin `forma` genus id when registered.
+    ///
+    /// `None` means builtin registration has not recorded this identity.
     #[must_use]
     pub fn builtin_forma_def_id(&self) -> Option<DefId> {
         self.builtin_forma_def_id
     }
 
     /// Return the builtin `forma.template` field symbol when registered.
+    ///
+    /// `None` means registration has not supplied the field; `Some` uses the analysis interner.
     #[must_use]
     pub fn builtin_forma_template_field(&self) -> Option<LexSymbol> {
         self.builtin_forma_template_field
     }
 
     /// Return the builtin `forma.params` field symbol when registered.
+    ///
+    /// `None` means registration has not supplied the field; `Some` uses the analysis interner.
     #[must_use]
     pub fn builtin_forma_params_field(&self) -> Option<LexSymbol> {
         self.builtin_forma_params_field
@@ -3556,26 +3980,31 @@ impl Resolver {
         self.builtin_forma_params_field = Some(params_field);
     }
 
+    /// Return the registered builtin scrinium frame definition, or `None` before registration.
     #[must_use]
     pub fn builtin_scrinium_def_id(&self) -> Option<DefId> {
         self.builtin_scrinium_def_id
     }
 
+    /// Return the registered builtin status enum definition, or `None` before registration.
     #[must_use]
     pub fn builtin_status_def_id(&self) -> Option<DefId> {
         self.builtin_status_def_id
     }
 
+    /// Return the registered builtin conversation definition, or `None` before registration.
     #[must_use]
     pub fn builtin_sermo_def_id(&self) -> Option<DefId> {
         self.builtin_sermo_def_id
     }
 
+    /// Return the registered builtin outgoing-frame definition, or `None` before registration.
     #[must_use]
     pub fn builtin_meus_def_id(&self) -> Option<DefId> {
         self.builtin_meus_def_id
     }
 
+    /// Return the registered builtin incoming-frame definition, or `None` before registration.
     #[must_use]
     pub fn builtin_tuus_def_id(&self) -> Option<DefId> {
         self.builtin_tuus_def_id
@@ -3602,6 +4031,9 @@ impl Resolver {
     /// snapshotting an interface, so builtin frame declarations travel as
     /// portable builtin identities instead of carrying a provider module
     /// identity they do not have.
+    ///
+    /// Returns `None` if the ID is not registered as a frame nominal or the supplied nominal kind
+    /// differs.
     #[must_use]
     pub fn builtin_nominal_for_def_id(
         &self,
@@ -3625,6 +4057,8 @@ impl Resolver {
     }
 
     /// Builtin `trapped<R, T>` genus definition id.
+    ///
+    /// Returns `None` until registration; presence does not mean the program applied the genus.
     #[must_use]
     pub fn builtin_trapped_def_id(&self) -> Option<DefId> {
         self.builtin_trapped_def_id
@@ -3648,6 +4082,9 @@ impl Resolver {
         self.builtin_trapped_applied = true;
     }
 
+    /// Record the builtin scrinium identity and its declaration-ordered field symbols.
+    ///
+    /// Replaces any previous registration; symbols must belong to this analysis interner.
     pub(crate) fn register_builtin_scrinium(
         &mut self,
         def_id: DefId,
@@ -3657,26 +4094,34 @@ impl Resolver {
         self.builtin_scrinium_field_symbols = field_symbols;
     }
 
+    /// Borrow registered scrinium field names in declaration order; empty before registration.
     pub(crate) fn builtin_scrinium_field_symbols(&self) -> &[LexSymbol] {
         &self.builtin_scrinium_field_symbols
     }
 
+    /// Record the builtin status enum identity, replacing any earlier registration.
     pub(crate) fn register_builtin_status(&mut self, def_id: DefId) {
         self.builtin_status_def_id = Some(def_id);
     }
 
+    /// Record the builtin conversation nominal identity, replacing any earlier registration.
     pub(crate) fn register_builtin_sermo(&mut self, def_id: DefId) {
         self.builtin_sermo_def_id = Some(def_id);
     }
 
+    /// Record the builtin outgoing-frame nominal identity, replacing any earlier registration.
     pub(crate) fn register_builtin_meus(&mut self, def_id: DefId) {
         self.builtin_meus_def_id = Some(def_id);
     }
 
+    /// Record the builtin incoming-frame nominal identity, replacing any earlier registration.
     pub(crate) fn register_builtin_tuus(&mut self, def_id: DefId) {
         self.builtin_tuus_def_id = Some(def_id);
     }
 
+    /// Link a registered status variant to its parent and append its name to declaration order.
+    ///
+    /// The symbol must already exist. Register each variant once to avoid duplicate index entries.
     pub(crate) fn register_builtin_status_variant(
         &mut self,
         enum_def_id: DefId,
@@ -3688,6 +4133,7 @@ impl Resolver {
             .push((variant_def_id, variant_name));
     }
 
+    /// Clone ordered builtin status variants, or return an empty list for another parent.
     pub(crate) fn builtin_status_variants(&self, enum_def_id: DefId) -> Vec<(DefId, LexSymbol)> {
         if self.builtin_status_def_id == Some(enum_def_id) {
             self.builtin_status_variants.clone()
@@ -3696,6 +4142,10 @@ impl Resolver {
         }
     }
 
+    /// Record parent membership and index the variant name when symbol metadata already exists.
+    ///
+    /// Call once per variant after storing its symbol. Repeated calls append duplicate bare-name
+    /// candidates; changing the parent does not remove old index entries.
     pub(crate) fn register_variant_parent(&mut self, variant_def_id: DefId, enum_def_id: DefId) {
         self.variant_parents.insert(variant_def_id, enum_def_id);
         if let Some(symbol) = self.symbols.get(&variant_def_id) {
@@ -3713,12 +4163,16 @@ impl Resolver {
     ///
     /// Variant identity is scoped by the parent (`parent::variant`): the symbol
     /// record is stored in the resolver symbol table and linked through
-    /// [`Self::register_variant_parent`], but the bare name is NOT entered into
+    /// `Self::register_variant_parent`, but the bare name is NOT entered into
     /// any scope frame. Two unions in one module may therefore declare the same
     /// variant name without colliding. Same-parent duplicates still fail
     /// (per-union uniqueness), which keeps SEM005 at the collection site.
     ///
     /// Returns `None` when the parent already owns a variant with this name.
+    ///
+    /// The caller supplies an existing parent in this analysis; parent kind and existence are not
+    /// validated here. A new symbol is immutable and initially untyped (`ty == None`). The returned
+    /// identity comes from `fresh_def_id`, with the same allocation limits.
     pub fn define_variant(
         &mut self,
         parent_def_id: DefId,
@@ -3741,6 +4195,10 @@ impl Resolver {
     /// user id and user declarations keep starting at [`USER_DEF_ID_BASE`].
     ///
     /// Returns `None` when the parent already owns a variant with this name.
+    ///
+    /// The caller must provide a valid parent and stay within the builtin allocation band.
+    /// Successful insertion creates an immutable, initially untyped symbol without a lexical name
+    /// binding.
     pub fn define_builtin_variant(
         &mut self,
         parent_def_id: DefId,
@@ -3776,6 +4234,11 @@ impl Resolver {
         self.variants_by_name.entry(name).or_default().push(def_id);
     }
 
+    /// Find one declared variant under a specific enum/union definition.
+    ///
+    /// Returns `None` for an unknown parent/name or an imported variant with unresolved payload.
+    /// Imported membership comes from the remapped payload table, not just the parent-name index;
+    /// local and builtin variants use the parent-name index.
     #[must_use]
     pub fn variant_child(&self, enum_def_id: DefId, variant_name: LexSymbol) -> Option<DefId> {
         // Imported enums' variant membership is the `imported_enum_variants`
@@ -3795,24 +4258,17 @@ impl Resolver {
             .copied()
     }
 
-    /// Resolve a bare variant name against the per-union variant namespace.
+    /// Resolve a bare variant name from registered parent/name indexes, preferring local parents.
     ///
-    /// Returns the variant definition when exactly one visible union defines
-    /// the name, an ambiguity marker when two or more do, and `None` when no
-    /// union does. Per-union uniqueness means each union owns at most one
-    /// variant of a given name, so the count is also the number of defining
-    /// unions. The bare scope table is deliberately NOT consulted here:
-    /// callers resolve ordinary names through [`Self::lookup`] first so
-    /// locals, functions, and builtins keep shadowing variant names.
+    /// A parent absent from the imported-enum table counts as local, including builtin parents.
+    /// If any local candidate exists, imported candidates do not contribute to ambiguity.
+    /// Otherwise the imported candidates participate. Under the once-per-variant registration
+    /// invariant, each candidate represents one defining union: zero is a miss, one is a single
+    /// identity, and more than one is ambiguity.
     ///
-    /// The current unit's OWN unions shadow imported namespaces' unions: a
-    /// local discretio's variant resolves bare even when an imported union
-    /// defines the same name — the imported variant is reachable only through
-    /// its qualified namespace, so it must not collapse the local bare name
-    /// into a false `variant_ambiguous` (gradus tensor.fab / shape.fab
-    /// `ElementaMismatch` shape). Imported unions' variants participate in
-    /// bare resolution only when no local union defines the name; two or more
-    /// defining unions remain an explicit ambiguity, never a silent pick.
+    /// This does not filter by lexical scope or imported `payload_unresolved` flags. Callers
+    /// resolve ordinary names through [`Self::lookup`] first so values and other ordinary
+    /// bindings can shadow variants; qualified membership/payload admission is a separate query.
     #[must_use]
     pub fn lookup_variant_bare(&self, name: LexSymbol) -> BareVariantLookup {
         let mut local_variant: Option<DefId> = None;
@@ -3835,10 +4291,9 @@ impl Resolver {
                 }
             }
         }
-        // A local union's variant is the only bare-visible one: imported
-        // unions' variants are reachable only qualified, so they never turn a
-        // local bare name into an ambiguity. The loop guarantees the
-        // single-union arm also carries the defining local variant.
+        // Prefer local declarations before counting imported candidates; otherwise an import
+        // with a coincidentally matching variant would make a local bare use ambiguous. The
+        // single-local arm also carries that variant's identity because the loop sets both.
         if local_unions > 0 {
             return match local_variant {
                 Some(def_id) if local_unions == 1 => BareVariantLookup::Single(def_id),
@@ -3857,15 +4312,15 @@ impl Resolver {
         }
     }
 
-    /// Variant lists, in declaration order, for enums that have no local HIR
-    /// item: imported enums and the builtin status enum. Exhaustiveness needs
-    /// the closed variant set of every enum a `discerne` can scrutinize, and
-    /// local HIR only carries the enums this unit declares.
+    /// Variant lists for exhaustiveness checks on imported enums and the builtin status enum.
     ///
-    /// An imported variant whose payload failed consumer-side remap is left
-    /// out, matching [`Self::variant_child`]: the consumer cannot name it in a
-    /// pattern, so coverage is proven over the partial remap and codegen
-    /// synthesizes a fallback arm.
+    /// These parents have no source-local HIR enum item for the checker to inspect. Imported
+    /// variants with unresolved payloads are excluded, matching [`Self::variant_child`]; this is
+    /// the remapped subset, not a claim that every producer variant was imported successfully.
+    /// This method only supplies membership lists and does not synthesize fallback match arms.
+    ///
+    /// Outer order is unspecified; each inner variant list retains declaration order and can be
+    /// empty.
     #[must_use]
     pub fn non_local_enum_variants(&self) -> Vec<(DefId, Vec<DefId>)> {
         let mut lists: Vec<(DefId, Vec<DefId>)> = self
@@ -3895,6 +4350,9 @@ impl Resolver {
     /// (local enums and imported enum variants). Used by the package-MIR
     /// merge to remap a source unit's variant definitions to the consumer
     /// analysis's identities.
+    ///
+    /// Order is unspecified. Includes registered builtin and unresolved imported variant parent
+    /// links; this enumeration does not establish that each variant is currently nameable.
     #[must_use]
     pub fn variant_parents_all(&self) -> Vec<(DefId, DefId)> {
         self.variant_parents
@@ -3903,6 +4361,7 @@ impl Resolver {
             .collect()
     }
 
+    /// Keep the identity map and first-registration-order mirror coherent on insert or update.
     pub(crate) fn register_gpu_builtin(
         &mut self,
         def_id: DefId,
@@ -3919,11 +4378,18 @@ impl Resolver {
         }
     }
 
+    /// Return the registered kernel intrinsic for this definition, or `None` if unregistered.
+    ///
+    /// This is identity lookup, not proof that the selected target can execute the intrinsic.
     #[must_use]
     pub fn gpu_builtin(&self, def_id: DefId) -> Option<radix_types::MirKernelBuiltin> {
         self.gpu_builtins.get(&def_id).copied()
     }
 
+    /// Borrow all registered kernel intrinsic bindings in first-registration order.
+    ///
+    /// Re-registering a definition updates its existing slot; an empty slice means none were
+    /// installed. The slice and the identity lookup describe the same registrations.
     #[must_use]
     pub fn gpu_builtins(&self) -> &[(DefId, radix_types::MirKernelBuiltin)] {
         &self.gpu_builtins_order
@@ -3934,6 +4400,15 @@ impl Resolver {
     /// User ids start at [`USER_DEF_ID_BASE`] so builtin registration cannot
     /// shift them. Allocation is separate from [`Self::define`] so passes can
     /// prepare symbol records before inserting them into the current scope.
+    ///
+    /// Imported nominal/callback shells also use this counter. Freshness applies to normal
+    /// allocation within this resolver, not to manually registered IDs or snapshot-restored state.
+    /// The caller must stay below `radix_types::HIR_SYNTHETIC_DEF_ID_BASE`; the counter has no
+    /// band-exhaustion check.
+    ///
+    /// # Panics
+    ///
+    /// Panics on `u32` counter overflow when overflow checks are enabled; otherwise it wraps.
     pub fn fresh_def_id(&mut self) -> DefId {
         let id = DefId(self.next_def_id);
         self.next_def_id += 1;
@@ -3944,6 +4419,14 @@ impl Resolver {
     ///
     /// Builtin ids occupy the low range below [`USER_DEF_ID_BASE`] and are
     /// assigned sequentially during builtin registration.
+    ///
+    /// Does not install a symbol or binding. The caller must stop before reaching
+    /// `USER_DEF_ID_BASE`; there is no guard against crossing into the user band or colliding with
+    /// manually installed IDs.
+    ///
+    /// # Panics
+    ///
+    /// Panics on `u32` counter overflow when overflow checks are enabled; otherwise it wraps.
     pub fn fresh_builtin_def_id(&mut self) -> DefId {
         let id = DefId(self.next_builtin_def_id);
         self.next_builtin_def_id += 1;
@@ -3954,8 +4437,8 @@ impl Resolver {
     ///
     /// # Panics
     ///
-    /// Panics if the number of live scopes exceeds `u32::MAX`, since the new
-    /// scope cannot be addressed by [`ScopeId`].
+    /// Panics if the total number of allocated frames exceeds `u32::MAX`, since the next index
+    /// cannot be represented by [`ScopeId`]. Exited frames still count toward this limit.
     pub fn enter_scope(&mut self, kind: ScopeKind) -> ScopeId {
         let id = ScopeId(u32::try_from(self.scopes.len()).expect("scope stack fits u32"));
         let scope = Scope::new(id, Some(self.current_scope), kind);
@@ -3966,6 +4449,10 @@ impl Resolver {
     }
 
     /// Exit the current scope, staying at global if there is no parent.
+    ///
+    /// Replays binding undo records in reverse order and clears that frame's undo log. Frames,
+    /// symbol metadata, and conversion rows remain allocated, but their bindings no longer affect
+    /// the active lookup chain. Repeated exit at the global frame is a no-op.
     pub fn exit_scope(&mut self) {
         let dropped_scope = self.current_scope;
         if let Some(parent) = self.scopes[dropped_scope.0 as usize].parent {
@@ -3984,16 +4471,17 @@ impl Resolver {
         }
     }
 
-    /// Define a symbol in the current scope.
+    /// Bind a symbol's name in the current frame and store its definition metadata.
     ///
-    /// Duplicate names are rejected only within the current lexical frame;
-    /// shadowing outer scopes remains representable and is handled by pass
-    /// policy when it wants to warn.
+    /// Uses [`Self::bind_name_in_current_scope`], including its same-frame type-spelling
+    /// replacement exceptions. Outer-scope shadowing is allowed; warning policy belongs to
+    /// callers. Supply a fresh or deliberately reused definition identity from this analysis:
+    /// an existing metadata record with the same ID is overwritten without checking aliases.
     ///
     /// # Errors
     ///
-    /// Returns the duplicate `name` symbol if the name is already bound in the
-    /// current scope.
+    /// Returns `Err(symbol.name)` on a disallowed same-frame collision. Metadata is inserted
+    /// only after binding succeeds, so a duplicate-name failure leaves both tables unchanged.
     pub fn define(&mut self, symbol: Symbol) -> Result<DefId, LexSymbol> {
         let def_id = symbol.def_id;
         self.bind_name_in_current_scope(symbol.name, def_id, symbol.kind)?;
@@ -4008,6 +4496,10 @@ impl Resolver {
     /// the symbols-map entry exists only so `check_path` can read the stored
     /// type by `DefId`. Unlike [`Self::define`], a same-name binding elsewhere
     /// is not an error — each minted parameter owns a fresh def.
+    ///
+    /// The supplied ID must belong to this analysis. An existing record with that ID is replaced;
+    /// no nearest-name index or cached scope category is updated. Consumers can query the record
+    /// after its original scope has been exited.
     pub fn register_unbound_symbol(&mut self, symbol: Symbol) -> DefId {
         let def_id = symbol.def_id;
         self.symbols.insert(def_id, symbol);
@@ -4015,12 +4507,18 @@ impl Resolver {
     }
 
     /// Look up the nearest visible definition for a source name.
+    ///
+    /// Returns `None` if no active binding has that spelling. This nearest-name query does not
+    /// filter symbol kinds, inspect the variant-only namespace, or enforce declaration visibility.
     #[must_use]
     pub fn lookup(&self, name: LexSymbol) -> Option<DefId> {
         self.lookup_shadow.get(&name).copied()
     }
 
     /// Record that a builtin-claimed expression is shadowed by a value binding.
+    ///
+    /// Replaces any previous decision for the parsed node. Both the node and definition must belong
+    /// to this analysis; scope exit does not remove the decision needed by HIR lowering.
     pub fn record_shadowed_builtin(&mut self, node: radix_syntax::NodeId, def_id: DefId) {
         self.shadowed_builtins.insert(node, def_id);
     }
@@ -4032,22 +4530,33 @@ impl Resolver {
     }
 
     /// Record per-position `iuncta` labels for a binding.
+    ///
+    /// Replaces the previous row. Vector order is tuple position; each `None` is an unlabeled slot.
+    /// This metadata does not alter tuple type identity or validate vector length against a type.
     pub fn record_tuple_element_labels(&mut self, def_id: DefId, labels: Vec<Option<LexSymbol>>) {
         self.tuple_element_labels.insert(def_id, labels);
     }
 
     /// Per-position `iuncta` labels for a binding, if an annotation was recorded.
+    ///
+    /// The outer `None` means no row was recorded; `Some(&[])` is a recorded zero-position tuple.
+    /// Inner `None` entries denote unlabeled positions, not missing analysis for the whole binding.
     #[must_use]
     pub fn tuple_element_labels(&self, def_id: DefId) -> Option<&[Option<LexSymbol>]> {
         self.tuple_element_labels.get(&def_id).map(Vec::as_slice)
     }
 
     /// Record the closed-set member names a binding's annotation names.
+    ///
+    /// Replaces the row while preserving caller order and spellings. No membership validation or
+    /// deduplication is performed; this is diagnostic context, not the semantic union type itself.
     pub fn record_subject_member_set(&mut self, def_id: DefId, members: Vec<String>) {
         self.subject_member_sets.insert(def_id, members);
     }
 
     /// Closed-set member names recorded for a binding, if an annotation was seen.
+    ///
+    /// `None` means no row was recorded; an empty slice is a stored row with no member spellings.
     #[must_use]
     pub fn subject_member_set(&self, def_id: DefId) -> Option<&[String]> {
         self.subject_member_sets.get(&def_id).map(Vec::as_slice)
@@ -4075,8 +4584,10 @@ impl Resolver {
     /// shadow a value lookup without making `name { ... }` or `fixum name ...`
     /// stop referring to an outer genus, implendum, or alias in type position.
     ///
-    /// One map probe per scope frame: `ScopeEntry.kind` avoids a second
-    /// `symbols` table hash for the type check.
+    /// Non-type entries do not stop the search. A saved reader-pack alias in the current frame
+    /// takes precedence over types in parents. `None` means neither current nor ancestor frames
+    /// supply a type-kind entry; this does not consult imported selective-type or builtin fallback
+    /// registries. Cached `ScopeEntry.kind` avoids fetching full symbol metadata per candidate.
     #[must_use]
     pub fn lookup_type(&self, name: LexSymbol) -> Option<DefId> {
         let mut scope_id = Some(self.current_scope);
@@ -4098,17 +4609,29 @@ impl Resolver {
     }
 
     /// Get symbol metadata by definition identity.
+    ///
+    /// Returns `None` if no metadata was stored, even if a caller separately bound that ID in a
+    /// frame.
     #[must_use]
     pub fn get_symbol(&self, def_id: DefId) -> Option<&Symbol> {
         self.symbols.get(&def_id)
     }
 
     /// Get mutable symbol metadata by definition identity.
+    ///
+    /// Returns `None` when metadata is absent. Mutations do not synchronize cached scope kinds,
+    /// nearest-name bindings, variant indexes, or allocation counters. Callers changing identity,
+    /// name, or kind must preserve those relationships themselves; attaching a type does not
+    /// rebind.
     pub fn get_symbol_mut(&mut self, def_id: DefId) -> Option<&mut Symbol> {
         self.symbols.get_mut(&def_id)
     }
 
     /// Record ordered generic parameter kinds for one declaration identity.
+    ///
+    /// Replaces any existing row in iterator order, including an empty nongeneric row. The identity
+    /// must denote the intended declaration; no symbol existence or parameter validation is
+    /// performed.
     pub fn register_generic_param_kinds(
         &mut self,
         def_id: DefId,
@@ -4119,6 +4642,9 @@ impl Resolver {
     }
 
     /// Return ordered generic parameter kinds for a declaration identity.
+    ///
+    /// `None` means no row was registered; an empty slice is a recorded zero-parameter declaration.
+    /// Order is declaration order, not sorted by parameter kind.
     #[must_use]
     pub fn generic_param_kinds(&self, def_id: DefId) -> Option<&[radix_syntax::GenericParamKind]> {
         self.generic_param_kinds.get(&def_id).map(Vec::as_slice)
@@ -4126,6 +4652,10 @@ impl Resolver {
 
     /// Record ordered generic descriptors, including declaration defaults, for
     /// a named type identity.
+    ///
+    /// Replaces any previous row in declaration order. Caller-provided defaults/types must belong
+    /// to the same analysis and already satisfy generic-declaration checks; storage does not
+    /// validate.
     pub fn register_generic_param_descriptors(
         &mut self,
         def_id: DefId,
@@ -4136,6 +4666,10 @@ impl Resolver {
     }
 
     /// Return ordered generic descriptors for a named type identity.
+    ///
+    /// `None` means unregistered metadata; an empty slice records no generic parameters. Defaults
+    /// remain attached to their declaration positions and are not expanded or applied by this
+    /// getter.
     #[must_use]
     pub fn generic_param_descriptors(
         &self,
@@ -4148,6 +4682,10 @@ impl Resolver {
 
     /// Register the resolved relational schema metadata for a schema
     /// definition.
+    ///
+    /// Replaces the definition's previous schema row. The resolve pass constructs validated column
+    /// metadata; this setter does not check definition kind, schema consistency, or symbol
+    /// existence.
     pub fn register_schema(&mut self, def_id: DefId, schema: crate::SchemaDef) {
         self.schemas.insert(def_id, schema);
     }
@@ -4159,16 +4697,24 @@ impl Resolver {
     }
 
     /// Record one locale-pack `[types]` surface as a builtin `TypeAlias` def.
+    ///
+    /// Replaces the recorded surface for the identity. The caller must also register the type-alias
+    /// symbol and binding; this side table alone neither defines a type nor checks its spelling.
     pub fn record_locale_pack_type_alias(&mut self, def_id: DefId, name: LexSymbol) {
         self.locale_pack_type_aliases.insert(def_id, name);
     }
 
     /// Builtin `TypeAlias` defs installed from the reader-locale pack.
+    ///
+    /// Order is unspecified. Each recorded definition occurs once, even if its binding was
+    /// displaced.
     pub fn locale_pack_type_alias_defs(&self) -> impl Iterator<Item = DefId> + '_ {
         self.locale_pack_type_aliases.keys().copied()
     }
 
     /// Surface spellings for locale-pack `TypeAlias` defs, for emit-table names.
+    ///
+    /// The interner must be the analysis interner; returns owned strings without changing bindings.
     #[must_use]
     pub fn locale_pack_type_alias_names(
         &self,
@@ -4211,7 +4757,10 @@ impl Resolver {
 
     /// Return whether `rumpe` may target an enclosing breakable scope.
     ///
-    /// Loops and breakable blocks both qualify; `perge` still requires [`in_loop`].
+    /// Loops and breakable blocks both qualify; `perge` still requires `in_loop`.
+    ///
+    /// Like `in_loop`, stops at the first function frame, so an enclosing function's loop or
+    /// breakable block cannot authorize control transfer out of a nested function/closure.
     #[must_use]
     pub fn in_breakable(&self) -> bool {
         let mut scope_id = Some(self.current_scope);
@@ -4231,6 +4780,9 @@ impl Resolver {
     }
 
     /// Return whether the current context is inside a function scope.
+    ///
+    /// True only when the current parent chain contains `ScopeKind::Function`; no syntax is
+    /// inspected.
     #[must_use]
     pub fn in_function(&self) -> bool {
         let mut scope_id = Some(self.current_scope);
@@ -4248,10 +4800,17 @@ impl Resolver {
 
     /// Reconstruct resolver import state from a serialized snapshot.
     ///
-    /// Builtin `DefId` values are re-derived from compiler constants — NOT
-    /// deserialized from the snapshot. Walk-state fields (`scopes`,
-    /// `current_scope`, `lookup_shadow`) and GPU builtin registrations are
-    /// initialized empty/default.
+    /// Intended for artifact emission, not continued source resolution. IDs in the snapshot
+    /// already refer to its companion HIR, interner, and type table; no remapping or validation
+    /// is performed here. Other state starts as [`Self::new`]: one empty global frame, reset
+    /// counters, no builtin registrations, and no ordinary symbol metadata. Only serialized
+    /// module bindings receive unbound symbol records.
+    ///
+    /// Conversion rows are restored at global scope without checking coherence. Export tiers
+    /// become public; package seams, strict locale admission, method axis flags, canonical
+    /// nominal indexes, enum payload tables, shared fields, routes, device/edge-policy contracts,
+    /// and generic declaration metadata are not restored. Callers must not allocate against
+    /// these reset counters or perform new import resolution with the degraded state.
     #[cfg(feature = "hir-fhir")]
     #[must_use]
     pub fn from_snapshot(snapshot: radix_hir_fhir::ResolverSnapshot) -> Self {
@@ -4463,11 +5022,15 @@ impl Resolver {
     /// Produce a serializable snapshot of resolver import state for the HIR
     /// artifact wire format.
     ///
-    /// Collects the import-facing fields codegen reads from the resolver:
-    /// namespace exports, file interfaces, used namespaces, imported nominal
-    /// types, and the conversion coherence registry rows. Runtime-only state
-    /// — scopes, shadow map, builtins, GPU builtins, insertion-order mirrors —
-    /// is excluded and rebuilt during loading.
+    /// Captures namespace export names, file-interface payloads and projections, used namespaces,
+    /// name-keyed nominal types and ambiguities, conversion rows, and module binding identities.
+    /// Hash-map-derived rows are sorted by numeric keys for reproducibility, not source order.
+    /// Referenced IDs remain local to the matching artifact arenas.
+    ///
+    /// This is a lossy emission-facing snapshot: it omits lexical frames, most symbol metadata,
+    /// builtin registrations, package/visibility policy, method axis flags, semantic side tables,
+    /// and canonical nominal unification indexes. [`Self::from_snapshot`] does not rebuild those
+    /// analysis facts. Conversion scope IDs are omitted, so all restored rows become global.
     #[cfg(feature = "hir-fhir")]
     #[must_use]
     pub fn to_snapshot(&self) -> radix_hir_fhir::ResolverSnapshot {
@@ -4657,6 +5220,7 @@ impl Resolver {
 }
 
 impl Default for Resolver {
+    /// Construct the same empty resolver as `Resolver::new`, without registering builtins.
     fn default() -> Self {
         Self::new()
     }

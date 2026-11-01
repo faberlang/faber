@@ -8,8 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use radix_module::codegen::Target;
 use radix_module::driver::Config;
+use radix_module::driver::WarnPolicy;
 
-use crate::c::{CPackageOptions, build_package_c};
+use crate::c::{CPackageOptions, build_package_c, build_package_c_from_graph};
 
 fn temp_dir(label: &str) -> PathBuf {
     let nonce = SystemTime::now()
@@ -67,6 +68,66 @@ fn build_two_file(dir: &Path) -> crate::c::CPackageBuild {
         &crate::test_support::test_analysis_seams(),
     )
     .expect("package C build")
+}
+
+/// Write a package whose manifest entry is `src/main.fab` and whose units are
+/// the given `(file name, source)` pairs under `src/`.
+fn write_units(dir: &Path, units: &[(&str, &str)]) -> PathBuf {
+    let src = dir.join("src");
+    fs::create_dir_all(&src).expect("create src");
+    for (name, source) in units {
+        let path = src.join(name);
+        fs::create_dir_all(path.parent().expect("parent")).expect("create nested dir");
+        fs::write(&path, source).expect("write unit");
+    }
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "c-units"
+version = "1.0.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+"#,
+    )
+    .expect("write manifest");
+    src.join("main.fab")
+}
+
+/// Build the C unit set for a package written by [`write_units`], under the
+/// given config.
+fn build_units(
+    dir: &Path,
+    config: &Config,
+) -> Result<crate::c::CPackageBuild, Vec<radix_module::diagnostics::Diagnostic>> {
+    let input = dir.join("src").join("main.fab");
+    build_package_c(
+        config,
+        &input,
+        &CPackageOptions::new(dir.join("target").join("c-units")),
+        &crate::test_support::test_analysis_seams(),
+    )
+}
+
+/// The issue arg of a package diagnostic, for refusal-identity assertions.
+fn issue_of(diagnostics: &[radix_module::diagnostics::Diagnostic]) -> String {
+    diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.is_error())
+        .and_then(|diagnostic| {
+            diagnostic
+                .args
+                .iter()
+                .find(|arg| arg.name == "issue")
+                .map(|arg| arg.value.clone())
+        })
+        .unwrap_or_default()
 }
 
 #[test]
@@ -148,4 +209,304 @@ fn a_renamed_module_does_not_leave_its_stale_unit_behind() {
     .expect("package C build after rename");
     assert!(!build.output_dir.join("util.c").exists());
     assert!(build.output_dir.join("adjutor.c").is_file());
+}
+
+/// A1: an importer's private function with the same source spelling as an
+/// imported function must not replace it. The import keeps the agreed symbol
+/// `f_double` (the exporter defines it); the private function takes a
+/// distinct C name, so the import call runs the imported body.
+#[test]
+fn a_private_function_sharing_an_imported_name_cannot_replace_it() {
+    let dir = temp_dir("a1-private-replaces-import");
+    write_units(
+        &dir,
+        &[
+            (
+                "util.fab",
+                "@ public\nfn double(int n) → int {\n    return n * 2\n}\n",
+            ),
+            (
+                "main.fab",
+                "import from \"./util\" util as u\n\nfn double(int n) → int {\n    return n * 3\n}\n\nmain {\n    print u.double(21)\n    print double(5)\n}\n",
+            ),
+        ],
+    );
+    let build =
+        build_units(&dir, &Config::default().with_target(Target::HirC)).expect("package C build");
+    let entry = fs::read_to_string(&build.entry_path).expect("read entry unit");
+    assert!(
+        entry.contains("int64_t f_double(int64_t);\n"),
+        "the import's prototype keeps the agreed symbol: {entry}"
+    );
+    assert!(
+        entry.contains("f_double(INT64_C(21))"),
+        "the namespace call reaches the imported body: {entry}"
+    );
+    assert!(
+        entry.contains("static int64_t f_double_1(int64_t p_n)"),
+        "the private function takes a distinct C name: {entry}"
+    );
+    assert!(
+        entry.contains("f_double_1(INT64_C(5))"),
+        "the local call reaches the local body: {entry}"
+    );
+}
+
+/// A2: a parameter that shadows the import alias keeps the namespace call's
+/// resolution — the typechecker recovers the namespace from the Path's source
+/// spelling (`path_namespace_name`), and the C assembly recovers it the same
+/// way instead of typing the call as a method on the parameter.
+#[test]
+fn a_namespace_call_through_a_shadowed_parameter_stays_an_import() {
+    let dir = temp_dir("a2-shadowed-parameter");
+    write_units(
+        &dir,
+        &[
+            (
+                "util.fab",
+                "@ public\nfn double(int n) → int {\n    return n * 2\n}\n",
+            ),
+            (
+                "main.fab",
+                "import from \"./util\" util as u\n\nfn scale(int u) → int {\n    return u.double(21)\n}\n\nmain {\n    print scale(0)\n}\n",
+            ),
+        ],
+    );
+    let build = build_units(&dir, &Config::default().with_target(Target::HirC))
+        .expect("the shadowed-alias call is an import, not a refusal");
+    let entry = fs::read_to_string(&build.entry_path).expect("read entry unit");
+    assert!(
+        entry.contains("f_double(INT64_C(21))"),
+        "the call through the shadowed parameter names the export's symbol: {entry}"
+    );
+}
+
+/// A3: the package-wide arena decision re-emits every unit, including one
+/// that uses nothing from the runtime; the arena type lives in `faber.h`, so
+/// the forced arena forces the include.
+#[test]
+fn a_package_wide_arena_forces_the_runtime_include_on_every_unit() {
+    let dir = temp_dir("a3-arena-include");
+    write_units(
+        &dir,
+        &[
+            (
+                "util.fab",
+                "@ public\nfn greeting() → string {\n    return \"hello\" + \" world\"\n}\n",
+            ),
+            (
+                "main.fab",
+                "import from \"./util\" util as u\n\nmain {\n}\n",
+            ),
+        ],
+    );
+    let build =
+        build_units(&dir, &Config::default().with_target(Target::HirC)).expect("package C build");
+    let entry = fs::read_to_string(&build.entry_path).expect("read entry unit");
+    assert!(
+        entry.contains("faber_arena"),
+        "the sibling's allocation threads the arena through the entry: {entry}"
+    );
+    assert!(
+        entry.contains("#include \"faber.h\""),
+        "a unit the arena alone reaches still includes the runtime header: {entry}"
+    );
+}
+
+/// A4: two units whose module keys spell one C file name refuse by name —
+/// the second write would silently replace the first unit's translation unit.
+#[test]
+fn two_units_spelling_one_c_file_name_refuse_by_name() {
+    let dir = temp_dir("a4-unit-file-collision");
+    write_units(
+        &dir,
+        &[
+            (
+                "a_b.fab",
+                "@ public\nfn first() → int {\n    return 11\n}\n",
+            ),
+            (
+                "a/b.fab",
+                "@ public\nfn second() → int {\n    return 22\n}\n",
+            ),
+            (
+                "main.fab",
+                "import from \"./a_b\" flat\nimport from \"./a/b\" nested\n\nmain {\n    print flat.first()\n    print nested.second()\n}\n",
+            ),
+        ],
+    );
+    let diagnostics = build_units(&dir, &Config::default().with_target(Target::HirC))
+        .expect_err("a unit file collision must refuse");
+    assert_eq!(
+        issue_of(&diagnostics),
+        "package_c_unit_file_collision",
+        "{diagnostics:#?}"
+    );
+}
+
+/// A5: the C package lane answers the warn policy like every package lane —
+/// a warning the policy denies refuses the build.
+#[test]
+fn the_c_package_lane_applies_the_warn_policy() {
+    let dir = temp_dir("a5-warn-policy");
+    write_units(
+        &dir,
+        &[
+            (
+                "util.fab",
+                "@ public\nfn double(int n) → int {\n    return n * 2\n}\n\nfn unused_helper(int n) → int {\n    return n + 1\n}\n",
+            ),
+            (
+                "main.fab",
+                "import from \"./util\" util as u\n\nmain {\n    print u.double(21)\n}\n",
+            ),
+        ],
+    );
+    build_units(&dir, &Config::default().with_target(Target::HirC))
+        .expect("a warning nobody denies builds");
+    let diagnostics = build_units(
+        &dir,
+        &Config::default()
+            .with_target(Target::HirC)
+            .with_warn_policy(WarnPolicy {
+                deny_all_warnings: true,
+                deny_codes: Vec::new(),
+            }),
+    )
+    .expect_err("a denied warning refuses the C package build");
+    assert!(
+        diagnostics.iter().any(
+            |diagnostic| diagnostic.code.as_deref() == Some("WARN003") && diagnostic.is_error()
+        ),
+        "the denied warning is promoted to an error: {diagnostics:#?}"
+    );
+}
+
+/// A5: a warning nobody denies rides the successful build instead of
+/// vanishing — the product prints what the analysis said.
+#[test]
+fn a_surviving_warning_rides_the_build() {
+    let dir = temp_dir("a5-warning-carried");
+    write_units(
+        &dir,
+        &[
+            (
+                "util.fab",
+                "@ public\nfn double(int n) → int {\n    return n * 2\n}\n\nfn unused_helper(int n) → int {\n    return n + 1\n}\n",
+            ),
+            (
+                "main.fab",
+                "import from \"./util\" util as u\n\nmain {\n    print u.double(21)\n}\n",
+            ),
+        ],
+    );
+    let build =
+        build_units(&dir, &Config::default().with_target(Target::HirC)).expect("package C build");
+    assert!(
+        build
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_deref() == Some("WARN003")
+                && !diagnostic.is_error()),
+        "the surviving warning rides the build: {:#?}",
+        build.diagnostics
+    );
+}
+
+/// Two units exporting one C symbol refuse by name before any file is
+/// written: the linker would see one symbol defined twice.
+#[test]
+fn two_units_exporting_one_c_symbol_refuse_by_name() {
+    let dir = temp_dir("refusal-export-collision");
+    write_units(
+        &dir,
+        &[
+            (
+                "one.fab",
+                "@ public\nfn double(int n) → int {\n    return n * 2\n}\n",
+            ),
+            (
+                "two.fab",
+                "@ public\nfn double(int n) → int {\n    return n * 3\n}\n",
+            ),
+            (
+                "main.fab",
+                "import from \"./one\" one\nimport from \"./two\" two\n\nmain {\n    print one.double(1)\n    print two.double(2)\n}\n",
+            ),
+        ],
+    );
+    let diagnostics = build_units(&dir, &Config::default().with_target(Target::HirC))
+        .expect_err("an export collision must refuse");
+    assert_eq!(
+        issue_of(&diagnostics),
+        "package_c_export_collision",
+        "{diagnostics:#?}"
+    );
+}
+
+/// A library import names a module no unit of this package provides: the
+/// interface's identity carries a provider and a module path, and package
+/// emission links only its own units, so the export's home is missing.
+#[test]
+fn a_library_imported_export_refuses_its_missing_home_by_name() {
+    let dir = temp_dir("refusal-export-home-missing");
+    write_units(
+        &dir,
+        &[(
+            "main.fab",
+            "import from \"norma:math\" math\n\nmain {\n    print math.add(1.0, 2.0)\n}\n",
+        )],
+    );
+    let diagnostics = build_units(
+        &dir,
+        &Config::default()
+            .with_target(Target::HirC)
+            .with_library_home(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib")),
+    )
+    .expect_err("a library import has no home unit in this package");
+    assert_eq!(
+        issue_of(&diagnostics),
+        "package_c_export_home_missing",
+        "{diagnostics:#?}"
+    );
+}
+
+/// A unit set with no entry unit refuses by name: exactly one translation
+/// unit may carry `main`.
+#[test]
+fn a_unit_set_without_an_entry_unit_refuses_by_name() {
+    let dir = temp_dir("refusal-entry-missing");
+    let input = write_units(
+        &dir,
+        &[
+            (
+                "util.fab",
+                "@ public\nfn double(int n) → int {\n    return n * 2\n}\n",
+            ),
+            (
+                "main.fab",
+                "import from \"./util\" util as u\n\nmain {\n    print u.double(21)\n}\n",
+            ),
+        ],
+    );
+    let config = Config::default().with_target(Target::HirC);
+    let mut package = crate::analyze::analyze_package(
+        &config,
+        &input,
+        &crate::test_support::test_analysis_seams(),
+    )
+    .expect("package analysis");
+    for (_, node) in package.nodes.iter_mut() {
+        node.is_entry = false;
+    }
+    let diagnostics = build_package_c_from_graph(
+        &package,
+        &CPackageOptions::new(dir.join("target").join("c-units")),
+    )
+    .expect_err("a unit set without an entry must refuse");
+    assert_eq!(
+        issue_of(&diagnostics),
+        "package_c_entry_missing",
+        "{diagnostics:#?}"
+    );
 }
