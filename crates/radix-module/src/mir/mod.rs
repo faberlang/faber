@@ -351,6 +351,10 @@ mod capability_tests;
 mod capped_store_tests;
 
 #[cfg(test)]
+#[path = "cli_record_fields_test.rs"]
+mod cli_record_fields_tests;
+
+#[cfg(test)]
 #[path = "commune_stepper_test.rs"]
 mod commune_stepper_tests;
 #[cfg(test)]
