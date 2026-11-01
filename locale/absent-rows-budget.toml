@@ -12,10 +12,21 @@
 # `locale_pack_completeness_translated_packs_have_no_unbudgeted_absent_rows`
 # in crates/radix-module/src/locale_test.rs.
 
+# The six translated packs still lack both message and help for these 13
+# device/cluster PKG001 issue rows: E_INVALID_ARGS, E_DEVICE_NONE_ADMITTED,
+# E_DEVICE_UNAVAILABLE, E_DEVICE_BUDGET_EXCEEDED, E_DEVICE_OUT_OF_MEMORY,
+# E_DEVICE_UNSUPPORTED, E_DEVICE_INVALID_HANDLE, E_DEVICE_KERNEL_FAULT,
+# E_INTERNAL, E_FORBIDDEN, E_TIMEOUT, cluster_configuration_invalid, and
+# device_run_failed. These specialized runtime/backend failures are not yet
+# translated; keeping their issue rows absent lets diagnostics use each
+# pack's available PKG001 base template rather than shipping invented or
+# misleading translations. The exact +26 per-pack budget records their message
+# and help fields as translation debt until reviewed translations are added.
+#
 [budget]
-ar = 815
-hi = 881
-"th-TH" = 881
-vi = 887
-"zh-Hans" = 887
-"zh-Hant" = 887
+ar = 841
+hi = 907
+"th-TH" = 907
+vi = 913
+"zh-Hans" = 913
+"zh-Hant" = 913
