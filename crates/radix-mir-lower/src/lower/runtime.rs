@@ -4667,11 +4667,8 @@ impl FunctionBuilder<'_> {
                 .chain(shape.as_ref().map(|(_, ty)| *ty))
                 .collect();
             let value_ty = MirType::semantic(self.types.primitive(Primitive::Valor));
-            let Some((helper, default_args)) =
-                self.push_conversio_helper(&param_tys, target, params, ty, value_ty, &struct_defaults, expr.span)
-            else {
-                return None;
-            };
+            let (helper, default_args) =
+                self.push_conversio_helper(&param_tys, target, params, ty, value_ty, &struct_defaults, expr.span)?;
             let args: Vec<MirOperand> = std::iter::once(source)
                 .chain(shape.map(|(operand, _)| operand))
                 .chain(default_args)
@@ -5034,7 +5031,25 @@ impl FunctionBuilder<'_> {
         if !seen.insert(def_id) {
             return Some(());
         }
-        let fields = self.materialize_struct_fields(def_id, &[], &aggregate::StructFieldFill::Construction, span)?;
+        // Only a declared default travels with the conversion. A bare
+        // optional's nil is not a default: absence already decodes to nil
+        // through the optional metadata, and on a failable conversion edge
+        // the defaults become call arguments that must carry the field's
+        // type, which an untyped nil cannot.
+        let mut fields = Vec::new();
+        if let Some(field_defs) = self.context.structs.get(&def_id).cloned() {
+            for field in field_defs {
+                if let Some(init) = &field.init {
+                    let value = self.lower_expr_value(init)?;
+                    fields.push(MirNamedOperand { name: field.name, value });
+                }
+            }
+        } else if let Some(imported) = self.context.imported_struct_defaults.get(&def_id).cloned() {
+            for (name, init) in imported {
+                let value = self.lower_expr_value(&init)?;
+                fields.push(MirNamedOperand { name, value });
+            }
+        }
         if !fields.is_empty() {
             defaults.push(MirStructFieldDefaults { def_id, fields });
         }
