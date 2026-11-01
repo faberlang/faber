@@ -1,28 +1,33 @@
-//! Traversal contracts for HIR analyses and tree rewrites.
+//! Structural traversal for HIR analyses and tree rewrites.
 //!
-//! This module centralizes the recursive shape of HIR so analysis passes do not
-//! each re-encode which child nodes belong to which construct. The default
-//! visitor methods are pre-order at the semantic boundary: declaration hooks
-//! fire when a definition is encountered, then walking proceeds into the
-//! lowered children in source/evaluation order where that order is meaningful.
+//! Semantic passes, shared emission gates, and MIR item selection use these
+//! hooks to inspect HIR without each maintaining its own recursive dispatch.
+//! The input may be untyped or partially analyzed: traversal does not certify
+//! successful semantic analysis. Nodes and lowering rules live elsewhere, in
+//! this crate's node model and `radix-semantic`, respectively.
 //!
-//! INVARIANTS
-//! ==========
-//! - Walkers visit HIR children, not type arena contents or symbol interner
-//!   data. `TypeId` and `Symbol` values are references into other compiler
-//!   state, not subtrees.
-//! - `visit_def` is called for definitions introduced by items, parameters,
-//!   locals, patterns, imports, methods, fields, handlers, and loop bindings.
-//! - Read-only and mutable walkers should preserve the same traversal shape.
-//! - Walkers do not perform semantic validation; they only expose traversal
-//!   order for passes that choose to validate, collect, or mutate.
+//! Recursive hooks generally delegate to a matching `walk_*` function; walkers
+//! invoke hooks for children, not for their own root. An override must preserve
+//! that descent explicitly or call the walker to continue. Hooks may instead
+//! prune a subtree, keep state, or record errors. There is no built-in error
+//! channel, early-exit result, scope stack, definition deduplication, or
+//! reachability analysis.
 //!
-//! TRADE-OFFS
-//! ==========
-//! The walkers are intentionally explicit `match` statements instead of a macro
-//! or generated visitor. HIR changes are compiler phase changes, and reviewing
-//! traversal updates beside new variants is more valuable than hiding the shape
-//! behind abstraction.
+//! Order is structural, not a general execution-order or lexical-scope model:
+//! both branches and all pattern alternatives are visited. Definition events
+//! usually precede child payloads, but item annotations precede the item event
+//! and range-loop bounds precede their bindings. Walkers do not dereference
+//! type arenas, interners, or analysis/presentation tables. Scalar metadata and
+//! structural block ends are not child nodes; method annotations are currently
+//! not traversed by the default method walkers.
+//!
+//! Read-only and mutable walkers expose corresponding child shapes. Mutation
+//! does not rebuild IDs or repair companion facts: callers must preserve their
+//! coherence or update them in the owning transformation. Walkers themselves
+//! emit no diagnostics and perform no I/O; effects and failure policy belong to
+//! visitor hooks. Recursive descent uses the Rust call stack without a depth
+//! limit. Downstream HIR emission and HIR-to-MIR lowering still apply their own
+//! semantic prerequisites and rejection gates.
 
 use crate::nodes::{
     DefId, HirAnnotation, HirAnnotationValue, HirArrayElement, HirBlock, HirCallArg, HirCape,
@@ -37,29 +42,48 @@ use radix_lexer::Symbol;
 // Read-only traversal
 // ---------------------------------------------------------------------------
 
-/// Read-only visitor over HIR.
+/// Read-only hooks for structural traversal of a module or HIR subtree.
 ///
-/// Override the narrowest hook needed by the analysis. Default implementations
-/// recursively walk children, so a pass can observe only expressions, only
-/// definitions, or only a specific declaration kind without duplicating the
-/// rest of the tree traversal.
+/// Override the narrowest hook needed. Where a public walker exists, call it
+/// to descend; inline hooks such as `visit_param` must preserve their child
+/// visits explicitly. Omitting descent prunes the subtree; calling the hook
+/// again on the same root recurses into the override itself. Definition-only
+/// hooks report their binding through `visit_def`. The default `visit_def` does
+/// nothing, so an implementation with no overrides simply traverses without
+/// collecting a result.
+///
+/// No type arena or interner is required for traversal. Analyses interpreting
+/// copied IDs and symbols must use companion state from the same HIR. Hooks
+/// own any diagnostics, stopping policy, scope management, and accumulated data.
 pub trait HirVisitor: Sized {
+    /// Visit a module; the default delegates to [`walk_program`].
     fn visit_program(&mut self, program: &HirModule) {
         walk_program(self, program);
     }
 
+    /// Visit a declaration; the default delegates to [`walk_item`].
     fn visit_item(&mut self, item: &HirItem) {
         walk_item(self, item);
     }
 
+    /// Visit a function payload through [`walk_function`].
+    ///
+    /// The enclosing item or method reports its definition; this payload hook
+    /// does not report a second function definition.
     fn visit_function(&mut self, function: &HirFunction) {
         walk_function(self, function);
     }
 
+    /// Report a generic parameter definition, including size parameters.
+    ///
+    /// The default does not inspect constraint or default-value metadata.
     fn visit_type_param(&mut self, type_param: &HirTypeParam) {
         self.visit_def(type_param.def_id, type_param.name);
     }
 
+    /// Report a parameter definition, then visit its default expression if present.
+    ///
+    /// `None` means there is no default subtree; parameter types are arena handles.
     fn visit_param(&mut self, param: &HirParam) {
         self.visit_def(param.def_id, param.name);
         if let Some(default) = &param.default {
@@ -67,72 +91,102 @@ pub trait HirVisitor: Sized {
         }
     }
 
+    /// Visit a product-type field through [`walk_field`].
     fn visit_field(&mut self, field: &HirField) {
         walk_field(self, field);
     }
 
+    /// Visit a product-type method through [`walk_method`].
+    ///
+    /// The default does not visit the method's annotation list.
     fn visit_method(&mut self, method: &HirMethod) {
         walk_method(self, method);
     }
 
+    /// Report an enum variant definition without descending into payload types.
+    ///
+    /// Variant fields carry type handles, not expression subtrees.
     fn visit_variant(&mut self, variant: &HirVariant) {
         self.visit_def(variant.def_id, variant.name);
     }
 
+    /// Report the imported binding with its local alias, or its original name.
+    ///
+    /// This observes the resolved `def_id`; it does not load or traverse the provider.
     fn visit_import_item(&mut self, item: &HirImportItem) {
         self.visit_def(item.def_id, item.alias.unwrap_or(item.name));
     }
 
+    /// Visit statements and an optional tail through [`walk_block`].
     fn visit_block(&mut self, block: &HirBlock) {
         walk_block(self, block);
     }
 
+    /// Visit the children of a statement through [`walk_stmt`].
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         walk_stmt(self, stmt);
     }
 
+    /// Visit a local definition and its optional initializer through [`walk_local`].
     fn visit_local(&mut self, local: &HirLocal) {
         walk_local(self, local);
     }
 
+    /// Visit an expression's owned children through [`walk_expr`].
+    ///
+    /// Override this hook to observe the expression itself, including leaf values.
     fn visit_expr(&mut self, expr: &HirExpression) {
         walk_expr(self, expr);
     }
 
+    /// Visit an error-handler binding and body through [`walk_cape`].
     fn visit_cape(&mut self, cape: &HirCape) {
         walk_cape(self, cape);
     }
 
+    /// Visit a match arm through [`walk_casu_arm`].
     fn visit_casu_arm(&mut self, arm: &HirCasuArm) {
         walk_casu_arm(self, arm);
     }
 
+    /// Visit pattern bindings and nested patterns through [`walk_pattern`].
     fn visit_pattern(&mut self, pattern: &HirPattern) {
         walk_pattern(self, pattern);
     }
 
+    /// Visit a conversion/object entry through [`walk_object_field`].
     fn visit_object_field(&mut self, field: &HirObjectField) {
         walk_object_field(self, field);
     }
 
+    /// Visit expression-valued annotation fields through [`walk_annotation`].
     fn visit_annotation(&mut self, annotation: &HirAnnotation) {
         walk_annotation(self, annotation);
     }
 
-    /// Observe a definition introduced by the current subtree.
+    /// Observe a definition event with its resolved identity and interned local name.
     ///
-    /// This hook is intentionally lighter than visiting a declaration node:
-    /// locals, pattern bindings, handler bindings, imported aliases, and loop
-    /// variables also introduce `DefId` values and should be visible to passes
-    /// that build definition indexes.
+    /// Defaults report declarations, generic/value parameters, locals, pattern
+    /// and handler bindings, imported aliases, and loop bindings. Path uses are
+    /// not definition events. IDs/names refer to the matching resolver/interner;
+    /// no lookup is performed here. The default is a no-op.
+    ///
+    /// Events are not deduplicated: repeated visits and alternative patterns
+    /// can report the same binding more than once. An event is not a lexical
+    /// scope-entry notification, and no paired scope-exit hook is provided.
     fn visit_def(&mut self, _def_id: DefId, _name: Symbol) {}
 }
 
-/// Walk a whole HIR program in item order, then entry-block order.
+/// Walk module items in vector order, then entry annotations and the optional entry block.
+///
+/// Entry annotations are visited even when `entry` is `None`. Empty collections
+/// produce no callbacks, and `entry_args_name` is not reported as a definition.
+/// This does not invoke `visit_program` on the root.
 pub fn walk_program<V: HirVisitor>(visitor: &mut V, program: &HirModule) {
     for item in &program.items {
         visitor.visit_item(item);
     }
+    // Entry annotations are module-owned and remain meaningful without an entry body.
     for annotation in &program.entry_annotations {
         visitor.visit_annotation(annotation);
     }
@@ -141,8 +195,14 @@ pub fn walk_program<V: HirVisitor>(visitor: &mut V, program: &HirModule) {
     }
 }
 
-/// Item-level definitions are reported before child signatures/bodies so
-/// definition collectors can see the outer declaration before nested bindings.
+/// Walk item annotations, then its definition and kind-specific children.
+///
+/// Functions expose their payload; product types expose generic parameters,
+/// fields, and methods; enums expose generic parameters and variants. Interface
+/// methods report definitions directly and visit parameters without a method
+/// hook. Type aliases expose generic parameters, constants expose their value,
+/// schemas only report their definition, and imports report their bindings
+/// rather than the import item's own `def_id`. No type metadata is traversed.
 pub fn walk_item<V: HirVisitor>(visitor: &mut V, item: &HirItem) {
     for annotation in &item.annotations {
         visitor.visit_annotation(annotation);
@@ -206,6 +266,11 @@ pub fn walk_item<V: HirVisitor>(visitor: &mut V, item: &HirItem) {
     }
 }
 
+/// Walk generic parameters, value parameters, optional CLI parameter, and optional body.
+///
+/// Vector order is retained. `None` for the body means no body subtree, not a
+/// traversal error. Return/error types and posture flags are metadata; the
+/// enclosing declaration is responsible for reporting the function definition.
 pub fn walk_function<V: HirVisitor>(visitor: &mut V, function: &HirFunction) {
     for type_param in &function.type_params {
         visitor.visit_type_param(type_param);
@@ -221,6 +286,10 @@ pub fn walk_function<V: HirVisitor>(visitor: &mut V, function: &HirFunction) {
     }
 }
 
+/// Report a product field definition, then visit its initializer and annotations.
+///
+/// A missing initializer contributes no expression. The field type is an arena
+/// handle, not a child; annotations are visited after the initializer.
 pub fn walk_field<V: HirVisitor>(visitor: &mut V, field: &HirField) {
     visitor.visit_def(field.def_id, field.name);
     if let Some(init) = &field.init {
@@ -231,7 +300,11 @@ pub fn walk_field<V: HirVisitor>(visitor: &mut V, field: &HirField) {
     }
 }
 
-/// Only `HirAnnotationValue::Expr` owns a HIR subtree; other payloads are side-table references.
+/// Visit expression-valued annotation fields in stored field order.
+///
+/// Only `HirAnnotationValue::Expr` owns a subtree. Constant payloads and type or
+/// symbol handles are leaves; raw authored arguments and contract IDs are not
+/// traversed. Empty fields produce no callbacks.
 pub fn walk_annotation<V: HirVisitor>(visitor: &mut V, annotation: &HirAnnotation) {
     for field in &annotation.fields {
         if let HirAnnotationValue::Expr(expr) = &field.value {
@@ -240,13 +313,21 @@ pub fn walk_annotation<V: HirVisitor>(visitor: &mut V, annotation: &HirAnnotatio
     }
 }
 
-/// Walk a method as both a method definition and a function payload.
+/// Report the method definition, then visit its shared function payload.
+///
+/// The function payload has no separate definition event. Receiver metadata
+/// and the method's annotation list are not traversed; passes that need method
+/// annotation expressions must explicitly visit them in their method override.
 pub fn walk_method<V: HirVisitor>(visitor: &mut V, method: &HirMethod) {
     visitor.visit_def(method.def_id, method.func.name);
     visitor.visit_function(&method.func);
 }
 
-/// Walk a block in execution order, with the tail expression last.
+/// Visit statements in stored order, followed by the optional tail expression.
+///
+/// Structural block ends are not statements and have no callback. `None` for
+/// the tail adds no expression. Traversal continues after returns and breaks;
+/// this order does not imply that every visited statement executes.
 pub fn walk_block<V: HirVisitor>(visitor: &mut V, block: &HirBlock) {
     for stmt in &block.statements {
         visitor.visit_stmt(stmt);
@@ -256,6 +337,12 @@ pub fn walk_block<V: HirVisitor>(visitor: &mut V, block: &HirBlock) {
     }
 }
 
+/// Visit the expressions, locals, and blocks owned by a statement.
+///
+/// Return/thread-return values are optional; break, continue, and no-op forms
+/// are leaves. Guard clauses visit each condition before its body in stored
+/// order without deciding which clause executes. The root statement hook is
+/// not invoked again.
 pub fn walk_stmt<V: HirVisitor>(visitor: &mut V, stmt: &HirStatement) {
     match &stmt.kind {
         HirStatementKind::Local(local) => visitor.visit_local(local),
@@ -276,6 +363,11 @@ pub fn walk_stmt<V: HirVisitor>(visitor: &mut V, stmt: &HirStatement) {
     }
 }
 
+/// Report a local definition before visiting its optional initializer.
+///
+/// No initializer means no expression callback. Reporting the definition first
+/// supports definition collectors; it does not establish source-level scope
+/// or make self-reference in an initializer legal.
 pub fn walk_local<V: HirVisitor>(visitor: &mut V, local: &HirLocal) {
     visitor.visit_def(local.def_id, local.name);
     if let Some(init) = &local.init {
@@ -283,13 +375,25 @@ pub fn walk_local<V: HirVisitor>(visitor: &mut V, local: &HirLocal) {
     }
 }
 
-/// Walk an expression's child expressions, blocks, patterns, and introduced bindings.
+/// Visit an expression's owned expressions, blocks, patterns, and binding events.
 ///
-/// Leaf values such as resolved paths, literals, and type references are not
-/// walked because they point into semantic side tables rather than owning HIR
-/// subtrees.
+/// The root expression hook is not invoked. Operands and aggregate elements
+/// generally follow stored order; callees/receivers precede arguments, and
+/// conditions/scrutinees precede their branch payloads. All branches are walked,
+/// including short-circuit operands, recovery expressions, and handler bodies.
+/// This is traversal order, not evaluation or binding-scope validation.
+///
+/// Ordinary and lockstep loops report bindings before their sources, while
+/// range loops visit bounds before bindings. Reductions/scans report bindings
+/// before source/group/body payloads; sorts visit the source before bindings.
+/// See the explicit arms for the interleaving required by a particular analysis.
+///
+/// Paths, literals, recovery `Error` nodes, and other childless forms produce
+/// no child callbacks. Type arguments, resolved IDs, symbols, and inferred-array
+/// placeholders are metadata, not subtrees. Visiting `Error` does not reject it.
 #[allow(clippy::too_many_lines)]
 pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
+    // Keep this exhaustive: a new HIR variant needs an explicit traversal decision.
     match &expr.kind {
         HirExpressionKind::Path(_)
         | HirExpressionKind::Literal(_)
@@ -601,12 +705,18 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
     }
 }
 
+/// Report an error-handler binding before visiting its body block.
+///
+/// Binding type metadata is not traversed, and no scope-exit event is emitted.
 pub fn walk_cape<V: HirVisitor>(visitor: &mut V, cape: &HirCape) {
     visitor.visit_def(cape.binding_def_id, cape.binding_name);
     visitor.visit_block(&cape.body);
 }
 
-/// Walk one pattern arm: patterns first, then body.
+/// Visit an arm's patterns in stored order, then its body expression.
+///
+/// Empty patterns add no callbacks. This does not decide whether an arm matches
+/// or establish a lexical scope for bindings reported by its patterns.
 pub fn walk_casu_arm<V: HirVisitor>(visitor: &mut V, arm: &HirCasuArm) {
     for pattern in &arm.patterns {
         visitor.visit_pattern(pattern);
@@ -614,6 +724,12 @@ pub fn walk_casu_arm<V: HirVisitor>(visitor: &mut V, arm: &HirCasuArm) {
     visitor.visit_expr(&arm.body);
 }
 
+/// Report pattern bindings and recursively visit aliases, alternatives, and payload patterns.
+///
+/// Alias definitions precede their nested pattern. Type tests report an optional
+/// binding but do not traverse type/candidate metadata; wildcards and literal
+/// patterns are leaves. All alternatives are visited without deduplicating
+/// shared binding identities or checking their consistency.
 pub fn walk_pattern<V: HirVisitor>(visitor: &mut V, pattern: &HirPattern) {
     match pattern {
         HirPattern::Wildcard | HirPattern::Literal(_) | HirPattern::NegatedLiteral(_) => {}
@@ -640,6 +756,10 @@ pub fn walk_pattern<V: HirVisitor>(visitor: &mut V, pattern: &HirPattern) {
     }
 }
 
+/// Visit computed/spread keys before an entry's optional value expression.
+///
+/// Identifier and string keys have no subtree. A missing value contributes no
+/// callback, including entries whose expression is entirely carried by the key.
 pub fn walk_object_field<V: HirVisitor>(visitor: &mut V, field: &HirObjectField) {
     match &field.key {
         HirObjectKey::Ident(_) | HirObjectKey::String(_) => {}
@@ -650,6 +770,10 @@ pub fn walk_object_field<V: HirVisitor>(visitor: &mut V, field: &HirObjectField)
     }
 }
 
+/// Visit only index/argument subtrees after the receiver was visited by `walk_expr`.
+///
+/// Member names are handles, not expressions, so member-only chains have no
+/// additional child. Traversal does not model optional short-circuit execution.
 fn walk_optional_chain<V: HirVisitor>(visitor: &mut V, chain: &HirOptionalChainKind) {
     match chain {
         HirOptionalChainKind::Member(_) => {}
@@ -658,6 +782,10 @@ fn walk_optional_chain<V: HirVisitor>(visitor: &mut V, chain: &HirOptionalChainK
     }
 }
 
+/// Visit index/argument subtrees after the receiver, without resolving member names.
+///
+/// Bare-value and member-only assertions have no additional child; the assertion
+/// does not perform a runtime null check while walking.
 fn walk_non_null<V: HirVisitor>(visitor: &mut V, chain: &HirNonNullKind) {
     match chain {
         HirNonNullKind::Value | HirNonNullKind::Member(_) => {}
@@ -666,6 +794,10 @@ fn walk_non_null<V: HirVisitor>(visitor: &mut V, chain: &HirNonNullKind) {
     }
 }
 
+/// Visit argument expressions in stored order, ignoring call-site metadata.
+///
+/// Names, spread flags, and access markers do not own more HIR children. No
+/// parameter matching, default insertion, or spread expansion happens here.
 fn walk_call_args<V: HirVisitor>(visitor: &mut V, args: &[HirCallArg]) {
     for arg in args {
         visitor.visit_expr(&arg.expr);
@@ -676,29 +808,47 @@ fn walk_call_args<V: HirVisitor>(visitor: &mut V, args: &[HirCallArg]) {
 // Mutable traversal
 // ---------------------------------------------------------------------------
 
-/// Mutable visitor over HIR.
+/// Mutable hooks with the same structural coverage and order as [`HirVisitor`].
 ///
-/// This mirrors [`HirVisitor`] but grants mutable access to nodes that own HIR
-/// children. Use it for normalization and repair passes that preserve node
-/// identity and tree shape contracts; rebuilding IDs or redefining semantic
-/// ownership belongs in lowering or a dedicated transformation phase.
+/// Override a hook to rewrite its node, then call its public walker where one
+/// exists to descend into the resulting children. Inline hooks must preserve
+/// their child visits explicitly; omitting descent prunes the subtree. Defaults
+/// only traverse and do not normalize or validate HIR. `visit_def` observes
+/// copied IDs/names rather than lending mutable identities.
+///
+/// Hooks still receive mutable node fields, so the API cannot enforce identity
+/// preservation. Rewrites must preserve or deliberately repair the matching
+/// resolver, type, analysis, and presentation facts. No automatic reanalysis,
+/// rollback, or error propagation is provided; a failing hook can leave earlier
+/// edits in place.
 pub trait HirVisitorMut: Sized {
+    /// Visit a mutable module through [`walk_program_mut`].
     fn visit_program_mut(&mut self, program: &mut HirModule) {
         walk_program_mut(self, program);
     }
 
+    /// Visit a mutable declaration through [`walk_item_mut`].
     fn visit_item_mut(&mut self, item: &mut HirItem) {
         walk_item_mut(self, item);
     }
 
+    /// Visit a mutable function payload through [`walk_function_mut`].
+    ///
+    /// Its enclosing item or method, not this hook, reports the function definition.
     fn visit_function_mut(&mut self, function: &mut HirFunction) {
         walk_function_mut(self, function);
     }
 
+    /// Report the generic parameter's copied definition identity and name.
+    ///
+    /// The default does not traverse constraints or default-value metadata.
     fn visit_type_param_mut(&mut self, type_param: &mut HirTypeParam) {
         self.visit_def(type_param.def_id, type_param.name);
     }
 
+    /// Report the parameter definition, then visit its mutable default expression.
+    ///
+    /// A missing default has no subtree; parameter types are not traversed.
     fn visit_param_mut(&mut self, param: &mut HirParam) {
         self.visit_def(param.def_id, param.name);
         if let Some(default) = &mut param.default {
@@ -706,71 +856,99 @@ pub trait HirVisitorMut: Sized {
         }
     }
 
+    /// Visit a mutable product-type field through [`walk_field_mut`].
     fn visit_field_mut(&mut self, field: &mut HirField) {
         walk_field_mut(self, field);
     }
 
+    /// Visit a mutable product-type method through [`walk_method_mut`].
+    ///
+    /// The default does not visit the method's annotation list.
     fn visit_method_mut(&mut self, method: &mut HirMethod) {
         walk_method_mut(self, method);
     }
 
+    /// Report the variant's copied definition identity and name.
+    ///
+    /// Payload fields contain type handles and are not recursively visited.
     fn visit_variant_mut(&mut self, variant: &mut HirVariant) {
         self.visit_def(variant.def_id, variant.name);
     }
 
+    /// Report the imported binding using its alias when present.
+    ///
+    /// The copied identity/name hook does not rewrite imports or load their provider.
     fn visit_import_item_mut(&mut self, item: &mut HirImportItem) {
         self.visit_def(item.def_id, item.alias.unwrap_or(item.name));
     }
 
+    /// Visit mutable statements and an optional tail through [`walk_block_mut`].
     fn visit_block_mut(&mut self, block: &mut HirBlock) {
         walk_block_mut(self, block);
     }
 
+    /// Visit a statement's mutable children through [`walk_stmt_mut`].
     fn visit_stmt_mut(&mut self, stmt: &mut HirStatement) {
         walk_stmt_mut(self, stmt);
     }
 
+    /// Visit a local definition and mutable initializer through [`walk_local_mut`].
     fn visit_local_mut(&mut self, local: &mut HirLocal) {
         walk_local_mut(self, local);
     }
 
+    /// Visit an expression's mutable children through [`walk_expr_mut`].
+    ///
+    /// The walker descends into the node's current kind, including edits made
+    /// by this hook before delegation.
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         walk_expr_mut(self, expr);
     }
 
+    /// Visit a mutable error-handler binding and body through [`walk_cape_mut`].
     fn visit_cape_mut(&mut self, cape: &mut HirCape) {
         walk_cape_mut(self, cape);
     }
 
+    /// Visit a mutable match arm through [`walk_casu_arm_mut`].
     fn visit_casu_arm_mut(&mut self, arm: &mut HirCasuArm) {
         walk_casu_arm_mut(self, arm);
     }
 
+    /// Visit mutable nested patterns and copied bindings through [`walk_pattern_mut`].
     fn visit_pattern_mut(&mut self, pattern: &mut HirPattern) {
         walk_pattern_mut(self, pattern);
     }
 
+    /// Visit mutable conversion/object entry children through [`walk_object_field_mut`].
     fn visit_object_field_mut(&mut self, field: &mut HirObjectField) {
         walk_object_field_mut(self, field);
     }
 
+    /// Visit mutable expression-valued annotation fields through [`walk_annotation_mut`].
     fn visit_annotation_mut(&mut self, annotation: &mut HirAnnotation) {
         walk_annotation_mut(self, annotation);
     }
 
-    /// Observe a definition introduced by the current subtree.
+    /// Observe a copied definition identity/name with the same events as [`HirVisitor`].
     ///
-    /// The hook receives copied identity/name data rather than mutable access
-    /// because changing definitions in place would invalidate resolver/typecheck
-    /// side tables.
+    /// The default does nothing. Copies discourage rewriting identity through
+    /// this hook: changes would require coordinated resolver/typecheck updates.
+    /// Node hooks can still mutate fields, so coherence remains the caller's
+    /// responsibility. Events are neither deduplicated nor paired with scope exits.
     fn visit_def(&mut self, _def_id: DefId, _name: Symbol) {}
 }
 
-/// Mutably walk a whole HIR program in item order, then entry-block order.
+/// Visit mutable items, entry annotations, and the optional entry block in that order.
+///
+/// Matches [`walk_program`], including annotations without an entry body and no
+/// definition event for `entry_args_name`. Only hooks mutate; no side tables
+/// are updated.
 pub fn walk_program_mut<V: HirVisitorMut>(visitor: &mut V, program: &mut HirModule) {
     for item in &mut program.items {
         visitor.visit_item_mut(item);
     }
+    // Keep the same annotation coverage even for declaration-only modules.
     for annotation in &mut program.entry_annotations {
         visitor.visit_annotation_mut(annotation);
     }
@@ -779,6 +957,11 @@ pub fn walk_program_mut<V: HirVisitorMut>(visitor: &mut V, program: &mut HirModu
     }
 }
 
+/// Visit mutable item annotations and declaration children in [`walk_item`] order.
+///
+/// Definition hooks receive copied identities/names. Interface signatures use
+/// direct definition and parameter callbacks, not product-method hooks; type
+/// metadata is not traversed. Hooks own repairs to facts invalidated by edits.
 pub fn walk_item_mut<V: HirVisitorMut>(visitor: &mut V, item: &mut HirItem) {
     for annotation in &mut item.annotations {
         visitor.visit_annotation_mut(annotation);
@@ -842,6 +1025,10 @@ pub fn walk_item_mut<V: HirVisitorMut>(visitor: &mut V, item: &mut HirItem) {
     }
 }
 
+/// Visit mutable generic/value parameters, optional CLI parameter, and optional body.
+///
+/// Matches [`walk_function`]; absent options have no child and this walker does
+/// not report the enclosing function definition or inspect return/error types.
 pub fn walk_function_mut<V: HirVisitorMut>(visitor: &mut V, function: &mut HirFunction) {
     for type_param in &mut function.type_params {
         visitor.visit_type_param_mut(type_param);
@@ -857,6 +1044,10 @@ pub fn walk_function_mut<V: HirVisitorMut>(visitor: &mut V, function: &mut HirFu
     }
 }
 
+/// Report a field definition, then visit its mutable initializer and annotations.
+///
+/// Matches [`walk_field`]. A missing initializer contributes no child, and the
+/// field's type handle is not traversed.
 pub fn walk_field_mut<V: HirVisitorMut>(visitor: &mut V, field: &mut HirField) {
     visitor.visit_def(field.def_id, field.name);
     if let Some(init) = &mut field.init {
@@ -867,7 +1058,11 @@ pub fn walk_field_mut<V: HirVisitorMut>(visitor: &mut V, field: &mut HirField) {
     }
 }
 
-/// Only `HirAnnotationValue::Expr` owns a HIR subtree; other payloads are side-table references.
+/// Visit mutable expression-valued annotation fields in stored order.
+///
+/// Matches [`walk_annotation`]: constants, handles, raw authored arguments, and
+/// contract IDs are not recursively traversed. Hooks must keep changed payloads
+/// coherent with any retained semantic or presentation facts.
 pub fn walk_annotation_mut<V: HirVisitorMut>(visitor: &mut V, annotation: &mut HirAnnotation) {
     for field in &mut annotation.fields {
         if let HirAnnotationValue::Expr(expr) = &mut field.value {
@@ -876,12 +1071,20 @@ pub fn walk_annotation_mut<V: HirVisitorMut>(visitor: &mut V, annotation: &mut H
     }
 }
 
+/// Report a copied method definition, then visit its mutable function payload.
+///
+/// Matches [`walk_method`], including its omission of receiver metadata and
+/// method annotations. An override needing annotation expressions must visit
+/// them explicitly.
 pub fn walk_method_mut<V: HirVisitorMut>(visitor: &mut V, method: &mut HirMethod) {
     visitor.visit_def(method.def_id, method.func.name);
     visitor.visit_function_mut(&mut method.func);
 }
 
-/// Mutably walk a block in execution order, with the tail expression last.
+/// Visit mutable statements in order, then the optional tail expression.
+///
+/// Matches [`walk_block`]: structural ends are not statement callbacks and
+/// traversal does not stop after control transfers. No tail means no tail hook.
 pub fn walk_block_mut<V: HirVisitorMut>(visitor: &mut V, block: &mut HirBlock) {
     for stmt in &mut block.statements {
         visitor.visit_stmt_mut(stmt);
@@ -891,6 +1094,10 @@ pub fn walk_block_mut<V: HirVisitorMut>(visitor: &mut V, block: &mut HirBlock) {
     }
 }
 
+/// Visit mutable statement children with the coverage and order of [`walk_stmt`].
+///
+/// Absent return values and childless control statements add no callbacks.
+/// Guard conditions precede their bodies; no reachability check is performed.
 pub fn walk_stmt_mut<V: HirVisitorMut>(visitor: &mut V, stmt: &mut HirStatement) {
     match &mut stmt.kind {
         HirStatementKind::Local(local) => visitor.visit_local_mut(local),
@@ -911,6 +1118,10 @@ pub fn walk_stmt_mut<V: HirVisitorMut>(visitor: &mut V, stmt: &mut HirStatement)
     }
 }
 
+/// Report a copied local definition before visiting its mutable initializer.
+///
+/// Matches [`walk_local`]. A missing initializer is valid and adds no callback;
+/// this order is not a lexical-scope or self-reference check.
 pub fn walk_local_mut<V: HirVisitorMut>(visitor: &mut V, local: &mut HirLocal) {
     visitor.visit_def(local.def_id, local.name);
     if let Some(init) = &mut local.init {
@@ -918,13 +1129,15 @@ pub fn walk_local_mut<V: HirVisitorMut>(visitor: &mut V, local: &mut HirLocal) {
     }
 }
 
-/// Mutably walk an expression's child expressions, blocks, patterns, and bindings.
+/// Visit mutable expression children and copied binding events in [`walk_expr`] order.
 ///
-/// Leaf values such as resolved paths, literals, and type references are not
-/// walked because they point into semantic side tables rather than owning HIR
-/// subtrees.
+/// The root hook is not invoked again. Traversal follows the node's current
+/// kind, visits all branch/recovery payloads, and does not reject `Error` leaves.
+/// Leaf metadata and arena handles are not recursively visited. Hooks must
+/// preserve IDs and companion facts or arrange their coordinated replacement.
 #[allow(clippy::too_many_lines)]
 pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression) {
+    // An explicit match keeps mutable child coverage reviewable beside `walk_expr`.
     match &mut expr.kind {
         HirExpressionKind::Path(_)
         | HirExpressionKind::Literal(_)
@@ -1236,12 +1449,19 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
     }
 }
 
+/// Report a copied handler binding before visiting its mutable body.
+///
+/// Matches [`walk_cape`]; binding type metadata is not traversed and there is
+/// no paired scope-exit notification.
 pub fn walk_cape_mut<V: HirVisitorMut>(visitor: &mut V, cape: &mut HirCape) {
     visitor.visit_def(cape.binding_def_id, cape.binding_name);
     visitor.visit_block_mut(&mut cape.body);
 }
 
-/// Mutably walk one pattern arm: patterns first, then body.
+/// Visit mutable patterns in stored order, then the mutable arm body.
+///
+/// Matches [`walk_casu_arm`]. Empty patterns add no callbacks; binding scope
+/// and match reachability remain the consumer's responsibility.
 pub fn walk_casu_arm_mut<V: HirVisitorMut>(visitor: &mut V, arm: &mut HirCasuArm) {
     for pattern in &mut arm.patterns {
         visitor.visit_pattern_mut(pattern);
@@ -1249,6 +1469,11 @@ pub fn walk_casu_arm_mut<V: HirVisitorMut>(visitor: &mut V, arm: &mut HirCasuArm
     visitor.visit_expr_mut(&mut arm.body);
 }
 
+/// Visit mutable nested patterns and copied definitions in [`walk_pattern`] order.
+///
+/// All alternatives are visited without deduplication. Optional type-test
+/// bindings may be absent; type/candidate metadata and literal values have no
+/// recursive hook. Edits are not checked for binding consistency.
 pub fn walk_pattern_mut<V: HirVisitorMut>(visitor: &mut V, pattern: &mut HirPattern) {
     match pattern {
         HirPattern::Wildcard | HirPattern::Literal(_) | HirPattern::NegatedLiteral(_) => {}
@@ -1275,6 +1500,10 @@ pub fn walk_pattern_mut<V: HirVisitorMut>(visitor: &mut V, pattern: &mut HirPatt
     }
 }
 
+/// Visit mutable computed/spread keys before the optional mutable value.
+///
+/// Matches [`walk_object_field`]. Identifier/string keys and absent values add
+/// no child callback; this does not rewrite key symbols through an interner.
 pub fn walk_object_field_mut<V: HirVisitorMut>(visitor: &mut V, field: &mut HirObjectField) {
     match &mut field.key {
         HirObjectKey::Ident(_) | HirObjectKey::String(_) => {}
@@ -1285,6 +1514,9 @@ pub fn walk_object_field_mut<V: HirVisitorMut>(visitor: &mut V, field: &mut HirO
     }
 }
 
+/// Visit mutable chain indices/arguments after the receiver, as in `walk_optional_chain`.
+///
+/// Keeping member-only chains childless avoids treating interned names as HIR.
 fn walk_optional_chain_mut<V: HirVisitorMut>(visitor: &mut V, chain: &mut HirOptionalChainKind) {
     match chain {
         HirOptionalChainKind::Member(_) => {}
@@ -1293,6 +1525,9 @@ fn walk_optional_chain_mut<V: HirVisitorMut>(visitor: &mut V, chain: &mut HirOpt
     }
 }
 
+/// Visit mutable assertion indices/arguments after the receiver, as in `walk_non_null`.
+///
+/// Value/member-only assertions contain no further expression to rewrite.
 fn walk_non_null_mut<V: HirVisitorMut>(visitor: &mut V, chain: &mut HirNonNullKind) {
     match chain {
         HirNonNullKind::Value | HirNonNullKind::Member(_) => {}
@@ -1301,6 +1536,9 @@ fn walk_non_null_mut<V: HirVisitorMut>(visitor: &mut V, chain: &mut HirNonNullKi
     }
 }
 
+/// Visit mutable argument expressions without expanding spread or default arguments.
+///
+/// Matches `walk_call_args`; names and access markers remain call-site metadata.
 fn walk_call_args_mut<V: HirVisitorMut>(visitor: &mut V, args: &mut [HirCallArg]) {
     for arg in args {
         visitor.visit_expr_mut(&mut arg.expr);
