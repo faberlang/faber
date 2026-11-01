@@ -283,6 +283,13 @@ fn the_echo_route_opens_and_answers_the_opener_as_one_item() {
 }
 
 #[test]
+fn text_materialization_concatenates_string_replies_like_the_runner() {
+    let mut conversation = Conversation::open("runtime:echo")
+        .with_opener(&[Opener::Strs(vec!["alpha".to_owned(), "beta".to_owned()])]);
+    assert_eq!(conversation.text(), Ok("alphabeta".to_owned()));
+}
+
+#[test]
 fn echo_answers_the_complete_opener_list() {
     let mut conversation = Conversation::open("runtime:echo")
         .with_opener(&[Opener::Str("first".to_owned()), Opener::Int(2)]);

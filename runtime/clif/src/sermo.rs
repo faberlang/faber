@@ -321,6 +321,9 @@ impl Conversation {
     pub fn text(&mut self) -> Result<String, Fault> {
         match self.materialize()? {
             Reply::Str(value) => Ok(value.clone()),
+            // The runner expands `Strs` to successive text frames, and text
+            // materialization concatenates those frames without separators.
+            Reply::Strs(values) => Ok(values.concat()),
             _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
         }
     }
