@@ -1,285 +1,455 @@
+//! Structured failures for device-program construction and validation consumers.
+//!
+//! This module owns [`DeviceProgramError`] and diagnostic formatting, including readable buffer,
+//! launch, and prepared-region IDs. Checks live in `program.rs`, `helpers.rs`, `device_semantics`,
+//! and `device_program_plans`; ABI/plan construction failures are wrapped separately by
+//! `DeviceProgramBuildError` in `constructor.rs`. The error records the failed invariant and
+//! relevant IDs or conflicting facts, not a source span or a repaired program.
+//!
+//! Validators return these values to stop acceptance; this module performs no validation,
+//! emits no diagnostics, and does no file or process I/O. Callers choose how to report a failure.
+//! `Display` adds human-readable context without changing the structured payload.
+
 use super::types::{BufferId, BufferLifetime, BufferRole, LaunchId, ObservationCadence, RegionId};
+use crate::MirFunctionId;
 use crate::abi::MirKernelResourceAccess;
 use crate::device_semantics::{DependencyEdge, DeviceEffectBoundaryKind, SemanticValueId};
 use crate::kernel_plan::PlanValidationError;
 use radix_hir::DefId;
+use radix_lexer::Span;
 use std::fmt;
+
+/// One host call of a kernel that a dependency-cycle witness names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CycleHostCall {
+    /// The host function containing the call.
+    pub host: MirFunctionId,
+    /// The call statement's byte span (body-relative; the defining file is
+    /// the host function's own source, which the MIR does not name).
+    pub span: Span,
+    /// Whether `host` is the package's entry function: the entry function
+    /// is defined in the entry source file by construction, so the span is
+    /// entry-file provenanced exactly when this holds. A span of any other
+    /// host function may belong to an imported file and must never be
+    /// attached to the entry file.
+    pub in_entry_function: bool,
+}
+
+/// One kernel call named by a [`DependencyCycleWitness`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CycleCallSite {
+    /// The kernel function the cycle's launch runs.
+    pub function: MirFunctionId,
+    /// The kernel's source name, resolved at construction; `None` only for
+    /// a function that carries no symbol.
+    pub function_name: Option<String>,
+    /// The first host call of this kernel in program order, when the kernel
+    /// is reached by a direct host `Call` at all.
+    pub host_call: Option<CycleHostCall>,
+}
+
+/// A deterministic producer/consumer cycle witness: the buffer whose value
+/// flows around the loop (when one edge of the loop names it) and the
+/// writing and reading kernel calls that close the loop.
+///
+/// Spans are byte ranges in each defining file's own coordinates. The MIR
+/// carries no multi-file definition→path map, so a span is file-qualified
+/// only through [`CycleHostCall::in_entry_function`]; anything else must be
+/// reported without a file rather than guessed onto the entry file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyCycleWitness {
+    /// The buffer whose content flows around the cycle, with its logical
+    /// name. `None` when the cycle's edges carry host call order only and
+    /// no single buffer names the loop.
+    pub buffer: Option<(BufferId, String)>,
+    /// The launch whose kernel writes the buffer (the cycle's first
+    /// producer when no buffer names it).
+    pub writer: CycleCallSite,
+    /// The launch whose kernel reads it.
+    pub reader: CycleCallSite,
+}
 
 /// Device-program validation failure (see [`DeviceProgram::validate`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceProgramError {
-    /// The program declares no kernels.
+    /// The program contains no kernel declarations.
     EmptyKernels,
-    /// The program declares kernels but no ordered launch sequence.
+    /// The program has kernels but no execution sequence.
     EmptyLaunches,
-    /// A kernel has an empty entry name.
+    /// A kernel entry name is empty.
+    ///
+    /// - `kernel`: Zero-based index into the program's kernel vector.
     EmptyEntryName { kernel: usize },
-    /// The kernel's collection-op plan failed its own validation.
+    /// A kernel plan failed its own structural validation.
     Plan {
-        /// The underlying plan failure.
+        /// The underlying plan failure; this variant does not retain the kernel index.
         error: PlanValidationError,
     },
-    /// A kernel binds the same (group, binding) slot twice.
+    /// A kernel repeats a `(group, binding)` resource slot.
     RepeatedBinding {
+        /// Zero-based index of the kernel with duplicate slots.
         kernel: usize,
+        /// ABI binding-group number containing the repeated slot.
         group: u32,
+        /// ABI binding number repeated within that group.
         binding: u32,
     },
-    /// A resource or result references version 0 (the reserved unset value).
+    /// A resource or result uses the reserved unset content version.
+    ///
+    /// - `buffer`: Program-local buffer whose version is unset.
+    /// - `version`: Rejected content-version number; this check reports 0.
     ZeroVersion { buffer: BufferId, version: u32 },
-    /// A slot's access contradicts the buffer's program role.
+    /// A slot access contradicts the buffer's program-wide role.
     RoleAccessMismatch {
+        /// Program-local buffer whose access is incompatible.
         buffer: BufferId,
+        /// Declared buffer role, distinct from an individual ABI slot's role.
         role: BufferRole,
+        /// Rejected read, write, or read-write access of the resource slot.
         access: MirKernelResourceAccess,
     },
-    /// A launch references a kernel index outside the kernel list.
+    /// A launch references a kernel vector index that does not exist.
     LaunchOutOfRange {
+        /// Program-local ID of the launch carrying the reference.
         launch: LaunchId,
+        /// Rejected zero-based kernel index, not a MIR function ID.
         kernel_index: usize,
+        /// Kernel vector length; valid indices must be smaller than this value.
         kernel_count: usize,
     },
-    /// A launch id appears more than once in the ordered sequence.
+    /// Two positions in the execution sequence reuse one launch ID.
+    ///
+    /// - `launch`: Program-local launch ID that occurs more than once.
     RepeatedLaunchId { launch: LaunchId },
-    /// A result names a producing launch that does not exist.
+    /// A result names a producing launch absent from the execution sequence.
     AbsentProducingLaunch {
+        /// Zero-based index into the program's result vector.
         result: usize,
+        /// Program-local launch ID claimed by that result.
         produced_by: LaunchId,
     },
-    /// A result's role is neither output nor in-out.
+    /// A result has an input-only role, which cannot describe a device readback.
+    ///
+    /// - `result`: Zero-based result index.
+    /// - `role`: Rejected observation role; accepted roles are output and in-out.
     ResultRole { result: usize, role: BufferRole },
-    /// A result's observation role disagrees with its buffer's identity role.
+    /// A result's observation role differs from its repeated buffer identity.
     ResultBufferRoleMismatch {
+        /// Zero-based index of the contradictory result row.
         result: usize,
+        /// Role on the result row.
         role: BufferRole,
+        /// Role carried in the result's buffer identity.
         buffer_role: BufferRole,
     },
-    /// A result's observation cadence contradicts its buffer's lifetime class
-    /// (S5A-U1): a `PerStep` readback is valid only for an `ObservationPoint`
-    /// buffer; an `EndOfRun` readback only for `PerStep` or `PerProgram` buffers.
+    /// A result's observation cadence is incompatible with its allocation lifetime.
+    /// `PerStep` requires `ObservationPoint`; `EndOfRun` requires `PerStep` or
+    /// `PerProgram` storage.
     ResultCadenceMismatch {
+        /// Zero-based result index.
         result: usize,
+        /// Program-local buffer selected for readback.
         buffer: BufferId,
+        /// Declared readback cadence.
         cadence: ObservationCadence,
+        /// Allocation lifetime that cannot support the declared cadence.
         lifetime: BufferLifetime,
     },
-    /// A result's named producing launch does not actually write the version.
+    /// The result's named launch does not write its exact buffer/content-version pair.
     ResultNotProduced {
+        /// Zero-based result index.
         result: usize,
+        /// Existing launch claimed as the writer.
         produced_by: LaunchId,
+        /// Program-local buffer that must be written.
         buffer: BufferId,
+        /// Nonzero content version that must be written, not a semantic generation.
         version: u32,
     },
-    /// Two references to the same buffer id disagree on an identity fact.
+    /// References to one buffer ID disagree on name, role, storage, or lifetime.
     BufferIdentityConflict {
+        /// Program-local buffer with contradictory identity facts.
         buffer: BufferId,
+        /// Name of the identity field that disagrees.
         field: &'static str,
+        /// Rendered field value from the first recorded reference.
         first: String,
+        /// Rendered field value from the conflicting reference.
         second: String,
     },
-    /// Two references to the same (buffer, version) disagree on the shape —
-    /// a shape change must be a new version (no in-place reinterpretation).
+    /// References to one buffer/content-version pair disagree on element type, count, or
+    /// reduced projection. A changed shape requires a new content version. This check does not
+    /// compare literal dimension vectors; its rendered descriptions include only type and count.
     VersionShapeConflict {
+        /// Program-local buffer whose version has contradictory facts.
         buffer: BufferId,
+        /// Content-version number shared by both references.
         version: u32,
+        /// Rendered element type/count of the first reference, even for a projection conflict.
         first: String,
+        /// Rendered element type/count of the conflicting reference.
         second: String,
     },
-    // ── Stage 3R carried-semantics contract (F1–F7) ────────────────────────
-    /// A semantic value repeats with conflicting carried facts (F1).
+    /// Rows for one semantic value ID disagree on name, element type/count, or origin.
     SemanticIdentityConflict {
+        /// Program-local semantic value ID with contradictory facts.
         value: SemanticValueId,
+        /// Name of the conflicting semantic identity field.
         field: &'static str,
+        /// Rendered value from the first recorded row.
         first: String,
+        /// Rendered value from the conflicting row.
         second: String,
     },
-    /// Two distinct semantic values are minted from the same carried origin —
-    /// they would silently alias (F1).
+    /// Distinct semantic value IDs claim the same carried origin.
     SemanticOriginAliased {
+        /// One of the distinct program-local semantic value IDs.
         first: SemanticValueId,
+        /// The other value ID claiming that origin.
         second: SemanticValueId,
+        /// Rendered shared origin, such as a function-local pair or synthetic label.
         origin: String,
     },
-    /// A value id is referenced that no [`SemanticValue`](crate::device_semantics::SemanticValue)
-    /// declares (F1).
+    /// A binding or generation names no declared semantic value.
+    ///
+    /// - `value`: Program-local semantic value ID absent from the value rows.
     AbsentSemanticValue { value: SemanticValueId },
-    /// A semantic value is bound to more than one buffer (F1).
+    /// One semantic value is bound to distinct buffers; an identical repeated binding is allowed.
     RepeatedValueBinding {
+        /// Semantic value ID with conflicting buffer assignments.
         value: SemanticValueId,
+        /// One of the claimed program-local buffers, not necessarily the later one.
         buffer: BufferId,
     },
-    /// Two different values claim the same buffer (F1).
+    /// Distinct semantic values are bound to one buffer.
     BufferHoldsMultipleValues {
+        /// Program-local buffer claimed by both values.
         buffer: BufferId,
+        /// One of the values bound to this buffer.
         first: SemanticValueId,
+        /// The other semantic value ID bound to this buffer.
         second: SemanticValueId,
     },
-    /// A write carries generation 0 — the reserved unset sentinel (F2).
+    /// A logical write carries generation 0, the reserved unset sentinel.
+    ///
+    /// - `value`: Semantic value ID whose generation row is unset.
     UnsetValueGeneration { value: SemanticValueId },
-    /// A second producer claims an existing (value, generation) (F2).
+    /// A `(value, generation)` pair occurs more than once, even if both rows name the same
+    /// producer. Every logical write needs its own generation; generation numbers are separate
+    /// from buffer content versions.
     RepeatedGenerationProducer {
+        /// Program-local semantic value written more than once under one generation.
         value: SemanticValueId,
+        /// Nonzero generation number repeated by the rows.
         generation: u32,
     },
-    /// A root names a launch that does not exist (F3).
+    /// A dependency root is not a declared launch.
+    ///
+    /// - `root`: Program-local launch ID absent from the supplied launch set.
     IllegalRoot { root: LaunchId },
-    /// A root appears more than once (F3).
+    /// A launch is declared as a dependency root more than once.
+    ///
+    /// - `root`: Repeated program-local launch ID.
     RepeatedRoot { root: LaunchId },
-    /// A dependency edge runs from a launch to itself (F3).
+    /// A dependency edge names one launch as both producer and consumer.
+    ///
+    /// - `launch`: Program-local launch ID at both endpoints.
     SelfDependency { launch: LaunchId },
-    /// A dependency edge names a launch that does not exist (F3).
+    /// A dependency edge names an undeclared producer or consumer.
+    ///
+    /// - `launch`: Program-local launch ID missing from the supplied launch set.
     AbsentDependencyEndpoint { launch: LaunchId },
-    /// The same dependency edge is declared twice (F3).
+    /// An exact dependency row repeats, including its buffer and content version.
+    /// Distinct buffers or versions between the same launch endpoints are not duplicates.
     RepeatedDependencyEdge {
+        /// Program-local producer launch ID of the repeated row.
         producer: LaunchId,
+        /// Program-local consumer launch ID of the repeated row.
         consumer: LaunchId,
     },
-    /// The carried dependency graph contains a cycle (F3).
+    /// The carried dependency graph contains a cycle.
+    ///
+    /// - `edge`: A dependency edge witnessing the cycle, not a complete cycle path.
     DependencyCycle { edge: DependencyEdge },
-    /// A generation producer is not reachable from any root — a missing
-    /// dependency (F3).
+    /// A semantic generation's producer is not reachable from any declared root.
     AbsentDependency {
+        /// Unreachable producer launch ID.
         launch: LaunchId,
+        /// Semantic value ID produced by the unreachable generation row.
         value: SemanticValueId,
     },
-    /// A relation row is malformed (primal equals companion, duplicate
-    /// selected positions, …) (F4).
+    /// A companion relation repeats selected positions or uses one definition for both sides.
+    ///
+    /// - `primal`: Primal definition identity of the malformed relation.
+    /// - `reason`: Static explanation of the failed row invariant.
     IllegalRelationRow { primal: DefId, reason: &'static str },
-    /// Two relation rows name the same primal with identical facts (F4).
+    /// Identical companion rows repeat the same `(primal, derivative kind)` identity key.
+    ///
+    /// - `primal`: Primal definition identity in the repeated key.
     RepeatedRelationRow { primal: DefId },
-    /// Two relation rows for the same primal disagree on a fact (F4).
+    /// Companion rows share a `(primal, derivative kind)` key but disagree on another fact.
     ContradictoryRelationRow {
+        /// Primal definition identity in the contradictory key.
         primal: DefId,
+        /// Name of the first conflicting relation field.
         field: &'static str,
+        /// Rendered value from one relation row.
         first: String,
+        /// Rendered value from the conflicting relation row.
         second: String,
     },
-    /// Two initialization facts for the same buffer disagree (F5).
+    /// One buffer has distinct initialization policies; identical repeated policies are allowed.
     ContradictoryInitialization {
+        /// Program-local buffer with incompatible initialization facts.
         buffer: BufferId,
+        /// Diagnostic spelling of one declared initialization policy.
         first: String,
+        /// Diagnostic spelling of the conflicting initialization policy.
         second: String,
     },
-    /// An observation names a launch that does not exist (F5/F6).
+    /// An observation names a launch absent from the supplied launch set.
+    ///
+    /// - `launch`: Program-local launch ID at the declared observation point.
     ObservationOutOfRange { launch: LaunchId },
-    /// An observation names a buffer no value is bound to (F6).
+    /// An observation names a buffer without any semantic value binding.
+    ///
+    /// - `buffer`: Program-local buffer ID absent from the binding rows.
     AbsentObservationBuffer { buffer: BufferId },
-    /// A result row has no explicit observation fact in the carried
-    /// semantics — a writable intermediate exposed as a result without being
-    /// declared observed (F6).
+    /// A result has no observation fact matching its buffer, content version, and producing launch.
     ResultWithoutObservationFact {
+        /// Zero-based index of the result lacking a matching fact.
         result: usize,
+        /// Program-local buffer exposed by that result.
         buffer: BufferId,
+        /// Content version selected for readback.
         version: u32,
     },
-    /// An observation fact has no declared result row — a readback the host
-    /// would never be told to perform (F6).
+    /// An observation fact has no result row matching its buffer, version, and launch.
     UndeclaredObservationFact {
+        /// Program-local buffer declared observed by the fact.
         buffer: BufferId,
+        /// Content version declared observed.
         version: u32,
+        /// Launch ID at which observation is declared.
         at_launch: LaunchId,
     },
-    // ── DDCP1-U2: stable identity + explicit generations + scheduling ──────
-    /// A non-root launch has no incoming dependency edge — a dangling
-    /// consumer with no justifying producer (F3 / contract scheduling rule 2).
+    /// A launch is neither a declared root nor the consumer of any dependency edge.
+    ///
+    /// - `launch`: Program-local launch ID without a scheduling justification.
     DanglingConsumer { launch: LaunchId },
-    /// A dependency edge flows a buffer no semantic value is bound to — the
-    /// consumer cannot inherit a value identity (F3 / contract rule 3).
+    /// A dependency edge carries a buffer with no semantic value binding.
+    ///
+    /// - `buffer`: Program-local buffer that cannot identify a flowing value.
     UnboundEdgeBuffer { buffer: BufferId },
-    /// A consumer edge references a value its producer launch never writes —
-    /// a missing producer (F3 / contract scheduling rule 3).
+    /// A dependency's named producer lacks the value generation or buffer-version write it
+    /// claims. The semantic check requires a generation; coupled program validation also checks
+    /// the actual resource write and its content version.
     AbsentProducer {
+        /// Program-local launch ID claimed as producer.
         producer: LaunchId,
+        /// Semantic value ID that producer must write.
         value: SemanticValueId,
     },
-    /// A consumer edge's flowing buffer version has a different shape than
-    /// the producer's carried generation for the value — the consumer cannot
-    /// bind a consistent generation (contract rule 3).
+    /// The producer has generations for the value, but none match the edge version's type/count.
     EdgeGenerationShapeMismatch {
+        /// Semantic value ID flowing through the dependency.
         value: SemanticValueId,
+        /// Launch ID whose generations fail to match the flowing version.
         producer: LaunchId,
+        /// Buffer content-version number on the edge; the buffer is not retained here.
         version: u32,
     },
-    /// A producer writes the value in more than one generation matching one
-    /// flowing buffer version — the consumer binding is ambiguous (contract
-    /// rule 3).
+    /// Multiple producer generations match one flowing buffer version's element type/count.
     AmbiguousEdgeGeneration {
+        /// Semantic value ID whose consumer binding is ambiguous.
         value: SemanticValueId,
+        /// Launch ID carrying the matching generations.
         producer: LaunchId,
+        /// Buffer content-version number that cannot select exactly one generation.
         version: u32,
     },
-    // ── DDCP1-U3: resource axes + explicit observations + per-output ───────
-    /// A buffer is read by a kernel before any initialization is declared —
-    /// a first read before initialization (contract §Resource axes rule 1).
+    /// A read or read-write resource lacks a declared initialization policy.
+    /// This check requires a fact for the buffer; it does not simulate initialization timing.
+    ///
+    /// - `buffer`: Program-local buffer read without an initialization fact.
+    /// - `launch`: First launch using that kernel, or `LaunchId(0)` if the kernel is never
+    ///   launched.
     UninitializedBufferRead { buffer: BufferId, launch: LaunchId },
-    /// A buffer declares the read-back lifetime class (`ObservationPoint`)
-    /// but is never declared observed — a use outside the declared
-    /// allocation lifetime (contract §Resource axes rule 3).
+    /// A resource uses `ObservationPoint` storage but no result row observes its buffer.
+    ///
+    /// - `buffer`: Program-local buffer with no declared readback result.
     ObservationPointBufferNotObserved { buffer: BufferId },
-    /// A kernel output's own bounds/index domain is not covered by the
-    /// shared dispatch extent — an under-fill of a heterogeneous or single
-    /// output (contract §Per-output bounds rules 1–3).
+    /// An output's element domain exceeds the coverage computed from its kernel launch plan.
+    /// Coverage accounts for collective row reductions; single-lane plans are exempt because
+    /// one lane executes the complete body rather than one output element.
     OutputExtentUnderfilled {
+        /// Zero-based index of the kernel with insufficient coverage.
         kernel: usize,
+        /// ABI group of the underfilled output binding.
         group: u32,
+        /// ABI binding number of that output within the group.
         binding: u32,
+        /// Output domain size in elements.
         element_count: u64,
+        /// Computed output coverage in elements, not necessarily raw hardware lane count.
         dispatched: u64,
     },
-    // ── DDCP1-U4: companion identity + coexistence ─────────────────────────
-    /// A companion relation carries an upstream gradient shape incompatible
-    /// with the primal output it differentiates — a contradictory companion
-    /// fact vs the primal's recorded facts (contract rule 4).
+    /// A selected output's upstream gradient type differs from its recorded primal output type.
     ContradictoryCompanionFact {
+        /// Primal definition identity of the relation with incompatible types.
         primal: DefId,
+        /// Name of the contradictory companion field.
         field: &'static str,
+        /// Rendered primal-side type fact.
         first: String,
+        /// Rendered incompatible upstream-gradient type fact.
         second: String,
     },
-    /// A consumer binds an OLDER generation of a value while the producer
-    /// carries a newer one, in a companion-bearing program — a stale
-    /// companion consuming superseded primal state (contract rule 5).
+    /// With companion relations present, an edge binds an older generation than another
+    /// carried by that same producer for the same value. Forward-only programs skip this check.
     StaleCompanionFact {
+        /// Semantic value ID whose bound generation is stale.
         value: SemanticValueId,
+        /// Generation uniquely matching the flowing version's element type/count.
         bound_generation: u32,
+        /// Largest generation carried by that producer for this value.
         latest_generation: u32,
     },
-    /// A declared companion references no companion facts (no selected
-    /// inputs and no selected outputs) — a missing companion fact. A
-    /// forward-only program declares no companions and needs none; the rule
-    /// applies only where companion outputs are actually referenced (contract
-    /// rule 6/7). Graph-direction references (a launch consuming a companion
-    /// output with no relation) are proven by the independent oracle
-    /// (G6 `KernelSequence`).
+    /// A declared relation contains neither selected inputs nor selected outputs.
+    /// An empty relation list is valid for a forward-only program; this error does not discover
+    /// undeclared companions by inspecting kernel data flow.
+    ///
+    /// - `primal`: Primal definition identity of the empty relation.
+    /// - `reason`: Static explanation of the missing selected facts.
     AbsentCompanionFact { primal: DefId, reason: &'static str },
-    // ── DDCP1-U5: prepared submission regions ────────────────────────────
-    /// A prepared submission region contains a declared observation point in
-    /// its interior — the host would have to read back between members, a
-    /// CPU observation the region's single host call forbids (contract
-    /// §Prepared submission regions rule 3).
+    /// A prepared submission region observes a launch before its final member.
+    ///
+    /// - `region`: Prepared-region ID containing the interior observation.
+    /// - `launch`: Observed launch ID that must instead end a region.
     RegionCrossesBoundary { region: RegionId, launch: LaunchId },
-    /// A prepared submission region's members are not path-connected through
-    /// the carried dependency graph — a candidate group spanning disconnected
-    /// launches (contract rule 1).
+    /// A prepared region's members are disconnected in the undirected dependency graph.
+    ///
+    /// - `region`: Prepared-region ID whose launch members do not form one connected group.
     RegionMembersDisconnected { region: RegionId },
-    /// A launch is not assigned to exactly one prepared submission region —
-    /// an incomplete or overlapping region partition (contract rules 1/4).
+    /// A launch is missing from the region partition or occurs more than once among its members.
+    ///
+    /// - `launch`: Program-local launch ID with missing or repeated membership.
     RegionUnassignedLaunch { launch: LaunchId },
-    // ── DDCP1-U6: device/AIR legality ────────────────────────────────────
-    /// A device effect-boundary fact names a launch outside the device
-    /// program — a malformed legality record (DDCP1-U6).
+    /// A device-effect fact names a launch outside the device program.
+    ///
+    /// - `launch`: Undeclared launch ID referenced by the legality fact.
     AbsentDeviceEffectLaunch { launch: LaunchId },
-    /// A device function (launch) carries a device-hostile effect — `ad`,
-    /// Sermo, cancellation, or an unresolved host (CPU) effect. Stable
-    /// structured rejection with the named effect (DDCP1-U6 / contract
-    /// §ad/Sermo legality).
+    /// A device launch carries an effect forbidden by the separate device-legality check.
     DeviceFunctionHostileEffect {
+        /// Existing program-local launch ID carrying the forbidden effect.
         launch: LaunchId,
+        /// Named effect category: differentiation, Sermo, cancellation, or unresolved host effect.
         kind: DeviceEffectBoundaryKind,
     },
 }
 
 impl fmt::Display for DeviceProgramError {
+    /// Render the invariant and its recorded context; do not perform validation or reporting.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyKernels => write!(f, "device program declares no kernels"),
@@ -442,7 +612,9 @@ impl fmt::Display for DeviceProgramError {
             ),
             Self::DependencyCycle { edge } => write!(
                 f,
-                "dependency graph contains a cycle through launch {consumer} (edge {producer} → {consumer})",
+                "dependency graph contains a cycle through launch {consumer} over buffer {} \
+                 (edge {producer} → {consumer})",
+                edge.buffer,
                 producer = edge.producer,
                 consumer = edge.consumer,
             ),
@@ -598,18 +770,21 @@ impl fmt::Display for DeviceProgramError {
 impl std::error::Error for DeviceProgramError {}
 
 impl fmt::Display for BufferId {
+    /// Preserve the ID namespace in diagnostics rather than printing a bare integer.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "BufferId({})", self.0)
     }
 }
 
 impl fmt::Display for LaunchId {
+    /// Preserve the ID namespace in diagnostics rather than printing a bare integer.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "LaunchId({})", self.0)
     }
 }
 
 impl fmt::Display for RegionId {
+    /// Preserve the ID namespace in diagnostics rather than printing a bare integer.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "RegionId({})", self.0)
     }

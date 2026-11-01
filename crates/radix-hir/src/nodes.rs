@@ -2593,6 +2593,15 @@ pub struct HirPresentation {
     /// source statement; this records which modifier introduced it so Faber
     /// re-emission writes the modifier back into the signature.
     pub function_modifier_bindings: Vec<HirFunctionModifierBinding>,
+
+    /// Definitions authored with the keyword kernel declaration head
+    /// (`kernel name(..) [mode] ..`) rather than an authored `@ nucleum`
+    /// annotation line (operator ruling 2026-10-30). Kernel semantics stay on
+    /// the nucleum annotation both heads carry; this list is presentation
+    /// data only, so Faber re-emission preserves the head the author wrote,
+    /// and the explicit normalization emits the keyword head for every
+    /// kernel. Decl ids of functions and methods of this unit.
+    pub kernel_head_defs: Vec<DefId>,
 }
 
 /// Which function modifier introduced a runtime-provided binding local.

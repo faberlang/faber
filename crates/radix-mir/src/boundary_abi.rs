@@ -1,69 +1,27 @@
-//! Versioned host→device call ABI + compile-time boundary validation (NGAB1-U2).
+//! Typed host/device region-call metadata, descriptor identity, and boundary checks.
 //!
-//! The NGAB0 §Abi boundary is a **versioned typed surface**: one host call →
-//! one prepared submission region containing one or more kernels, the region —
-//! not the kernel — being the call's submission unit (NGAB0-R1 amendment).
-//! This module owns that surface and its enforcement:
+//! `derive_boundary_calls` groups each non-kernel function's ordinary calls to known
+//! kernels into one prepared region. The submission identity is the region, not an
+//! individual kernel; membership preserves first encounter in block/statement vector
+//! order and is deduplicated. This is a static scan, not a dynamic execution schedule.
+//! `crate::host_partition` derives these calls after constructing a device program and
+//! runs `validate_boundary_abi` before handing the partition to consumers.
 //!
-//! - [`HOST_CALL_ABI_VERSION`] — the boundary's own version ratchet. It
-//!   **rides the accepted wire version** (the MD2-W1 sibling-field precedent:
-//!   a sibling field with its own ratchet, no
-//!   `WIRE_DEVICE_PROGRAM_VERSION` bump); the faber wire seam asserts
-//!   `HOST_CALL_ABI_VERSION == DEVICE_RUN_PLAN_VERSION`.
-//! - [`PreparedRegion`] + [`BoundaryCall`] — the amended granularity: one
-//!   host function invokes one prepared region containing the kernels its
-//!   call statements target.
-//! - [`validate_boundary_abi`] — the compile-time gate: invalid cross-boundary
-//!   values (wrong type, shape, lifetime, mutation of a read-only resource,
-//!   observation of unlaunched work) are rejected with a typed
-//!   [`BoundaryAbiError`] before any launch. The checks consume typed MIR
-//!   facts only (the call statement's callee, operands, destination, and the
-//!   kernel's declared param types) — never emitted text (§Partition/§Abi
-//!   "never reconstructed").
+//! Validation reads already validated MIR and its matching type/layout context. It
+//! checks recognized direct-call shapes, arity, exact carried element types, known
+//! boundary extents, simple output lifetime/aliasing, and reuse of a kernel's earlier
+//! result as its own input. It returns the first typed `BoundaryAbiError`; it is not
+//! general alias analysis, CFG dataflow, or semantic typechecking. Missing function
+//! IDs, unresolved operand types, and unknown declared extents are skipped, so the
+//! coherent validated input and derived call-list preconditions matter.
 //!
-//! # The five boundary classes
-//!
-//! Each class is a typed diagnostic named in the NGAB1-U2 `done_when`:
-//!
-//! - **Type** — a crossing value's element type does not exactly equal the
-//!   kernel's declared boundary element type. The boundary is typed-exact
-//!   (§Abi: every value crossing carries its type fact); implicit widening a
-//!   host call is allowed to do in ordinary MIR does not happen at the
-//!   boundary, so a widened value is rejected here.
-//! - **Shape** — a crossing value's element count does not equal the kernel's
-//!   declared boundary element count (or the count is not statically
-//!   resolvable). The boundary is static-typed: a shape the compiler cannot
-//!   prove is a shape violation.
-//! - **Lifetime** — the boundary call's output is written into a host
-//!   **function parameter**: the region's output would land in caller-owned
-//!   storage, escaping the program's session lifetime (`§ResourceIdentity`: no
-//!   resource outlives its session; the region owns its outputs). At the
-//!   source level the semantic analyzer already blocks parameter writes
-//!   (SEM020); the gate guards MIR-level producers.
-//! - **Mutation** — the boundary call's output is routed into the storage of
-//!   a read-only input value: the kernel's output lands in the same storage
-//!   that held a crossing input (the device program binds the input and
-//!   output as distinct buffers; one storage cannot hold a read-only input
-//!   AND a written output). Direct destination aliasing and the value-flow
-//!   `_1 = %t` copy (a call's temp output assigned into an argument local)
-//!   are both rejected.
-//! - **Observation** — a boundary call passes the output of an earlier call
-//!   to the same kernel as an input: the host observes the region's declared
-//!   result buffer while the program's single launch for that kernel is the
-//!   producer — the observed work is not launched ahead of the consuming
-//!   input (§Abi cross-boundary validity: invalid values fail at compile
-//!   time for static facts; never silently reach launch).
-//!
-//! # Enforcement surface
-//!
-//! Every class is enforced with a typed [`BoundaryAbiError`] from
-//! [`validate_boundary_abi`], which `derive_host_partition` runs after the
-//! device program derives — the compile-time gate before any composite
-//! build/link or launch. The faber seam maps the classes onto
-//! `E_DEVICE_BOUNDARY_ABI` diagnostics (`class` arg); the source-reachable
-//! classes (type, mutation, observation) are proven by faber negative
-//! fixtures on the NGAB0-U11 shape, and the typed diagnostics of every class
-//! are proven by the radix-mir unit tests.
+//! `derive_host_device_calls` projects partition/record facts into preparation data:
+//! one-based region identity, member entry names, resource bindings, numeric argument
+//! layout, and recorded effects. `crate::artifact_completeness` cross-checks selected
+//! fields against packet facts; projection alone is not a completeness certificate.
+//! Descriptor hashing covers an ordered subset of these facts, not artifact content.
+//! All operations are in-memory: no diagnostics are published, emitted text parsed,
+//! files written, tools launched, or device work submitted here.
 
 use crate::abi::device_view_element_count;
 use crate::device_program::{BufferRole, LaunchId};
@@ -80,69 +38,65 @@ use radix_types::Type;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// The versioned host→device call-ABI ratchet (NGAB0 §Abi — "Versioned").
+/// Accepted version of the host-to-prepared-region call contract.
 ///
-/// The boundary is a versioned surface with its own ratchet that **rides the
-/// accepted wire version** (the MD2-W1 sibling-field precedent: no
-/// `WIRE_DEVICE_PROGRAM_VERSION` bump). The faber wire seam asserts
-/// `HOST_CALL_ABI_VERSION == DEVICE_RUN_PLAN_VERSION`, so a wire-version bump
-/// moves this constant in lockstep.
+/// This is a distinct compatibility field from the enclosing device-program wire
+/// version. Wire consumers require the accepted call version; packet preparation
+/// must agree with this contract before invoking a region.
 pub const HOST_CALL_ABI_VERSION: u32 = 8;
 
-/// One prepared submission region — the call's submission unit (NGAB0-R1).
+/// Ordered kernel membership of one prepared submission region.
 ///
-/// One host call submits one region containing one or more kernels; the
-/// one-kernel case is the minimal prepared region, not a separate ABI shape.
+/// Derived regions are nonempty and deduplicated. Public construction does not enforce
+/// those invariants; an empty vector is representable but is not a derived submission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedRegion {
-    /// The kernels the region submits, in the host call's invocation order.
+    /// Program-local kernel IDs in first call-statement encounter order. This is not
+    /// a list of dynamic invocations: repeated calls to one kernel contribute one ID.
     pub kernels: Vec<MirFunctionId>,
 }
 
 impl PreparedRegion {
-    /// Whether the region is the minimal one-kernel case.
+    /// Test for exactly one member; empty regions are not considered minimal.
     #[must_use]
     pub fn is_minimal(&self) -> bool {
         self.kernels.len() == 1
     }
 }
 
-/// One declared cross-boundary call: a host function invoking one prepared
-/// submission region (NGAB0 §Partition/§Abi — one host call → one region).
+/// One host function's statically discovered region of device kernel calls.
+///
+/// This groups all discovered calls in the function; it does not identify one source
+/// callsite or preserve repeated dynamic submissions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundaryCall {
-    /// The calling host-side function.
+    /// Calling host function ID in the same program as the region's members.
     pub host: MirFunctionId,
-    /// The prepared submission region the call submits.
+    /// Prepared submission membership derived from this host function's statements.
     pub region: PreparedRegion,
 }
 
-/// The typed diagnostic class of one invalid cross-boundary value.
+/// Stable diagnostic category of a rejected host/device boundary call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundaryAbiKind {
-    /// A crossing value's element type does not equal the declared boundary
-    /// element type.
+    /// A resolved carried element type differs from the declared element type.
     Type,
-    /// A crossing value's element count does not equal the declared count.
+    /// Wrong argument count, or a carried extent differs from a known declared extent.
     Shape,
-    /// The boundary call writes into caller-owned parameter storage.
+    /// Output storage is a plain host parameter local.
     Lifetime,
-    /// The boundary call mutates a read-only input resource.
+    /// Output storage aliases a plain local used as a read-only input.
     Mutation,
-    /// The host observes a region result before its producing work launched.
+    /// A call reads a tracked earlier result of the same kernel.
     Observation,
-    /// The boundary call's callee shape cannot be lowered to the prepared
-    /// region's direct call — a `Definition` or non-function `Value` callee
-    /// targeting a device kernel. The direct region call is the ONLY emitted
-    /// boundary form (DDCP3-U5 / gate 6); the gate admits exactly the
-    /// direct-call shapes (`Function`, a function-constant `Value`, or a
-    /// `Closure`) and rejects a callsite the lane cannot map to that form
-    /// before emission.
+    /// A discovered callee cannot be represented by the direct prepared-region call.
+    /// Direct function IDs, constant-function operands, and closures are admitted;
+    /// semantic-definition callees are rejected after their kernel targets resolve.
     CallsiteShape,
 }
 
 impl BoundaryAbiKind {
-    /// The stable diagnostic spelling.
+    /// Return the fixed diagnostic spelling, including `callsite-shape`; no localization.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -156,102 +110,96 @@ impl BoundaryAbiKind {
     }
 }
 
-/// A fail-closed typed diagnostic for one invalid cross-boundary value.
+/// First boundary-call violation, carrying program-local host/kernel identities.
 ///
-/// Every variant names the host function, the kernel, and the typed fact that
-/// failed — nothing is text-parsed.
+/// Argument positions are zero-based. These errors do not publish diagnostics; callers
+/// choose how to render the category from `class()` and the structured fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoundaryAbiError {
-    /// The call's argument count does not equal the kernel's declared param
-    /// count (a malformed call shape).
+    /// Argument count differs from the kernel declaration; classified as `Shape`.
     Arity {
-        /// The calling host-side function.
+        /// Calling host MIR function ID.
         host: MirFunctionId,
-        /// The invoked device kernel.
+        /// Target device kernel MIR function ID.
         kernel: MirFunctionId,
-        /// Expected parameter count.
+        /// Declared kernel parameter count.
         expected: usize,
-        /// Actual argument count.
+        /// Actual number of passed arguments.
         found: usize,
     },
-    /// A crossing value's element type does not exactly equal the kernel's
-    /// declared boundary element type.
+    /// Both element types resolve but are not semantically equal; no implicit
+    /// widening is applied to carried values at this boundary.
     Type {
-        /// The calling host-side function.
+        /// Calling host MIR function ID.
         host: MirFunctionId,
-        /// The invoked device kernel.
+        /// Target device kernel MIR function ID.
         kernel: MirFunctionId,
-        /// The declared param position (0-based).
+        /// Zero-based declared parameter position.
         position: usize,
-        /// The kernel's declared boundary element type.
+        /// Kernel's declared boundary element type.
         expected: MirType,
-        /// The crossing value's carried element type.
+        /// Carried argument's resolved boundary element type.
         found: MirType,
     },
-    /// A crossing value's element count does not equal the kernel's declared
-    /// boundary element count, or the count is not statically resolvable.
+    /// A known declared element count differs from the carried count, including
+    /// an unresolvable carried count. Unknown declared counts are not rejected here.
     Shape {
-        /// The calling host-side function.
+        /// Calling host MIR function ID.
         host: MirFunctionId,
-        /// The invoked device kernel.
+        /// Target device kernel MIR function ID.
         kernel: MirFunctionId,
-        /// The declared param position (0-based).
+        /// Zero-based declared parameter position.
         position: usize,
-        /// The kernel's declared boundary element count.
+        /// Statically resolved declared element count.
         expected_count: u64,
-        /// The crossing value's carried element count, when resolvable.
+        /// Resolved carried count; `None` means the carried extent could not be resolved.
         found_count: Option<u64>,
     },
-    /// The boundary call writes its output into a host function parameter —
-    /// the region's output escapes into caller-owned storage.
+    /// A direct output, or a tracked temp-to-local output copy, targets a host
+    /// parameter local and would write caller-owned storage.
     Lifetime {
-        /// The calling host-side function.
+        /// Calling host MIR function ID.
         host: MirFunctionId,
-        /// The invoked device kernel.
+        /// Target device kernel MIR function ID.
         kernel: MirFunctionId,
-        /// The parameter local the output is written into.
+        /// Host parameter local receiving the output.
         parameter: MirLocalId,
     },
-    /// The boundary call's destination aliases an argument place — the
-    /// kernel's output is written into the storage of a read-only input
-    /// value.
+    /// A direct output or tracked copy targets the same plain local as an input.
+    /// This is storage-ID tracking, not a general projected-place alias proof.
     Mutation {
-        /// The calling host-side function.
+        /// Calling host MIR function ID.
         host: MirFunctionId,
-        /// The invoked device kernel.
+        /// Target device kernel MIR function ID.
         kernel: MirFunctionId,
-        /// The aliased local.
+        /// Plain local used both as an input and as output storage.
         local: MirLocalId,
     },
-    /// A boundary call passes the output of an earlier call to the same
-    /// kernel as an input — the host observes the region's result buffer
-    /// while the program's single launch for that kernel is the producer.
+    /// A call argument is a tracked earlier result of this same kernel. The
+    /// device-program model has one producing launch, so that result cannot serve
+    /// as a separately launched earlier input.
     Observation {
-        /// The calling host-side function.
+        /// Calling host MIR function ID.
         host: MirFunctionId,
-        /// The invoked device kernel.
+        /// Target device kernel MIR function ID.
         kernel: MirFunctionId,
-        /// The local holding the earlier call's output.
+        /// Tracked host local. For a direct pending-temp observation this carries the
+        /// temp number wrapped as `MirLocalId`, not an actual local identity.
         local: MirLocalId,
     },
-    /// A boundary call whose callee the direct region-call ABI cannot lower
-    /// — a `Definition` or non-function `Value` callee targeting a device
-    /// kernel. The host-partition lane emits exactly ONE boundary form (the
-    /// direct call to the prepared-region symbol); only the direct-call
-    /// shapes (`Function`, a function-constant `Value`, or a `Closure` —
-    /// each mapping to the kernel id) lower to that form, so any other
-    /// callee is rejected before emission (DDCP3-U5 / gate 6) — never a
-    /// malformed module with a call to a never-emitted kernel body.
+    /// A discovered kernel call uses a callee form that the direct region-call
+    /// consumer cannot lower. Rejection prevents referencing a non-emitted kernel
+    /// body rather than the prepared-region entry.
     UnlowerableCallsiteShape {
-        /// The calling host-side function.
+        /// Calling host MIR function ID.
         host: MirFunctionId,
-        /// The invoked device kernel.
+        /// Target device kernel MIR function ID.
         kernel: MirFunctionId,
     },
 }
 
 impl BoundaryAbiError {
-    /// The typed class of this diagnostic.
+    /// Map to the diagnostic category; malformed arity is a shape error, not a type error.
     #[must_use]
     pub fn class(&self) -> BoundaryAbiKind {
         match self {
@@ -343,12 +291,16 @@ impl fmt::Display for BoundaryAbiError {
 
 impl std::error::Error for BoundaryAbiError {}
 
-/// Derive the declared cross-boundary calls: every host function's prepared
-/// submission region, containing the device kernels its call statements
-/// target (in invocation order, deduplicated).
+/// Discover one nonempty prepared region per non-kernel function.
 ///
-/// The call surface is a typed MIR fact (the call statement's callee), never
-/// reconstructed from emitted text or naming conventions.
+/// `device_kernels` must identify the admitted kernels in `program`. Function,
+/// block, and statement vector order determines output and member order; repeated
+/// kernel targets within a host function are deduplicated. Only ordinary `Call`
+/// statements participate, not `TryCall` terminators or transitive host calls.
+/// `callee_function_ids` resolves supported callee identities; unresolved value
+/// callees contribute no targets. No matching calls yields an empty vector.
+///
+/// This is discovery only: it neither validates the boundary nor allocates resources.
 #[must_use]
 pub fn derive_boundary_calls(
     program: &MirProgram,
@@ -359,6 +311,8 @@ pub fn derive_boundary_calls(
         if device_kernels.contains(&function.id) {
             continue;
         }
+        // Retain first encounter order, not numeric function-ID order: the region
+        // records the producer's static call sequence while merging repetitions.
         let mut region = Vec::new();
         for block in &function.blocks {
             for statement in &block.statements {
@@ -382,48 +336,42 @@ pub fn derive_boundary_calls(
     calls
 }
 
-// ── DDCP3-U4: the typed `§ArtifactPacket` `HostDeviceCall` surface ──────────
-
-/// The bounded numeric invocation-field layout of one prepared region's
-/// direct call (the typed `§ArtifactPacket` `HostDeviceCall` argument-layout
-/// fact; `§HotPathGate` rules 1 + 3). The layout is **bounded numeric fields
-/// only** — the direct call carries the dispatch extent against the static
-/// region symbol, never a string, map, `Valor`, route/backend tag, or tensor
-/// payload. Every field value is fixed at preparation time.
+/// Numeric invocation fields for the direct call to a prepared region.
+///
+/// Entry names and resources are resolved during preparation, not encoded as dynamic
+/// route strings or tensor payloads in this argument record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegionArgumentLayout {
-    /// The region's dispatch extent (total work-items) — the bounded numeric
-    /// invocation field the direct call carries.
+    /// First member's x-axis `workgroup_count * workgroup_width`, including padding.
+    /// Not a three-axis volume or the sum of member extents. Projection uses zero when
+    /// no first member is found; this field alone does not certify valid geometry.
     pub dispatch_extent: u64,
 }
 
-/// One member kernel/entrypoint identity of a typed [`HostDeviceCall`]
-/// (DDCP3-U4): the region's member kernels plus their typed logical
-/// entrypoint identities — carried facts, never reconstructed from emitted
-/// text.
+/// Kernel identity and logical entry name used while preparing a region.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberKernel {
-    /// The member kernel's MIR function identity.
+    /// Member MIR function ID within the partition's program.
     pub kernel: MirFunctionId,
-    /// The member kernel's logical entrypoint identity (typed fact).
+    /// Logical entry identity from the device kernel unit; packet facts map it to an
+    /// emitted symbol. Projection copies this string without checking for emptiness.
     pub entry: String,
 }
 
-/// The program-level role of one typed [`CallBinding`] — the wire/typed
-/// mirror of [`BufferRole`] (DDCP3-U4).
+/// Program-level buffer role, mirroring `BufferRole` rather than per-slot access mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CallBindingRole {
-    /// Host-provided input; every slot accesses it read-only.
+    /// Host-provided input, used read-only by device slots.
     Input,
-    /// Device-produced result; read back at an observation point.
+    /// Device-produced result eligible for declared readback.
     Output,
     /// Device-resident intermediate shared across kernels.
     InOut,
 }
 
 impl CallBindingRole {
-    /// Short diagnostic spelling.
+    /// Return the fixed kebab-case role spelling, matching the serialized role name.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -433,7 +381,7 @@ impl CallBindingRole {
         }
     }
 
-    /// The canonical domain tag used by the execution-descriptor bytes.
+    /// Stable descriptor-byte tag, independent of Rust enum discriminants.
     fn domain_tag(self) -> u8 {
         match self {
             Self::Input => 1,
@@ -453,44 +401,42 @@ impl From<BufferRole> for CallBindingRole {
     }
 }
 
-/// One typed input/output/resource binding of a call's prepared region
-/// (DDCP3-U4 / `§ArtifactPacket` `HostDeviceCall` — typed input/output/resource
-/// bindings; nothing on the `§HotPathGate` ABI denylist). Typed facts, never
-/// reconstructed from emitted text.
+/// One member resource slot flattened into a region's preparation record.
+///
+/// Rows retain member/resource encounter order. Shared buffers may occur repeatedly;
+/// the list is not deduplicated, and it carries no allocated device handle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallBinding {
-    /// The program buffer identity (`BufferId` value — the identity key,
-    /// never the buffer name).
+    /// Numeric program `BufferId`, not a resource vector index or buffer name.
     pub buffer: u32,
-    /// The buffer's program role.
+    /// Program-level buffer role, distinct from a kernel slot's read/write access.
     pub role: CallBindingRole,
-    /// The slot's target-neutral first-level binding index.
+    /// Target-neutral first-level binding group.
     pub group: u32,
-    /// The slot's second-level binding index within the group.
+    /// Second-level binding number within the group.
     pub binding: u32,
-    /// The slot's element count (shape fact).
+    /// Buffer-version element count copied from the device-program shape fact.
     pub element_count: u64,
-    /// The slot's element type (semantic type id — a typed fact).
+    /// Semantic `TypeId` number in the originating arena, not a portable type code.
     pub element_type: u32,
 }
 
-/// The recorded failure/cancellation behavior of a typed call (DDCP3-U4 /
-/// `§ArtifactPacket` `HostDeviceCall` — failure/cancellation behavior):
-/// recorded and decided before the hot loop, never on the hot path.
+/// Recorded policy for preparation misses, chosen before repeated invocation.
+///
+/// This enum records policy only; this module does not implement a cache, cancellation,
+/// or fallback execution. `derive_host_device_calls` always selects preparation outside
+/// the hot loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CallFailureBehavior {
-    /// The region is prepared outside the hot loop; a cache miss prepares
-    /// before the hot call (`§ArtifactPacket` cache-miss behavior; `§HotPathGate`
-    /// rules 3 + 5).
+    /// Complete preparation outside repeated invocation, including on a cache miss.
     PrepareOutsideHotLoop,
-    /// The hot call fails closed on a miss — the hot path never interprets a
-    /// kernel on a cache miss (`§ArtifactPacket`; `§HotPathGate` rule 5).
+    /// Refuse an invocation whose preparation is missing; do not interpret on a miss.
     FailClosed,
 }
 
 impl CallFailureBehavior {
-    /// The canonical domain tag used by the execution-descriptor bytes.
+    /// Stable descriptor-byte tag, independent of Rust enum discriminants.
     fn domain_tag(self) -> u8 {
         match self {
             Self::PrepareOutsideHotLoop => 1,
@@ -499,55 +445,53 @@ impl CallFailureBehavior {
     }
 }
 
-/// The execution-descriptor domain tag — the typed call/region-descriptor
-/// identity domain (`§IdentityDomains` row 4; CTO9-5). Folded into the
-/// canonical descriptor bytes so the execution-descriptor domain can never
-/// collide with an artifact digest domain (`content_sha256`/`packet_sha256`).
+/// Prefix for call-descriptor bytes, distinguishing their purpose from artifact bytes.
+///
+/// The versioned prefix participates in hashing; it does not itself prove the rest of
+/// the encoding is injective or make unrelated digest strings type-safe.
 const EXECUTION_DESCRIPTOR_DOMAIN_TAG: &[u8] = b"faber.execution-descriptor.v1\0";
 
-/// The typed `§ArtifactPacket` `HostDeviceCall` shape (radix side; DDCP3-U4).
+/// Preparation-time metadata for one derived boundary region.
 ///
-/// The frozen field table as typed facts (ddcp0-contract `§ArtifactPacket`):
-/// host callsite identity (static — no route string, `Valor`, descriptor
-/// map, backend tag, or kernel name on the hot path), prepared
-/// submission-region identity, typed input/output/resource bindings (nothing
-/// on the `§HotPathGate` ABI denylist), the bounded numeric argument layout,
-/// the recorded effect/observation boundary, and the failure/cancellation
-/// behavior (recorded and decided before the hot loop). The `region`
-/// identity is the compiler-owned stable region index — the SAME index the
-/// host-partition lane's direct region symbols carry
-/// (`__faber_prepared_region_{index}`, DDCP3-U2).
+/// The region index associates this row with a prepared-region entry. Strings and
+/// resource rows are preparation facts, not dynamic direct-call arguments; only
+/// `argument_layout` describes those numeric invocation fields. Public construction
+/// and deserialization do not validate the record or implement its failure policy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostDeviceCall {
-    /// Host callsite identity (the stable (host, block, statement) identity —
-    /// the region's first callsite in the partition record; the canonical
-    /// callsite of the boundary call).
+    /// First recorded callsite for this region: host function, block ID, and
+    /// statement position. Derivation uses maximum block/statement sentinels if absent.
     pub callsite: CallsiteId,
-    /// Prepared submission-region identity (stable 1-based region index).
+    /// One-based boundary-call position within this partition; conversion to `u32`
+    /// saturates at `u32::MAX`. Not a cross-program persistent identity.
     pub region: u32,
-    /// The region's member kernel/entrypoint identities (typed facts).
+    /// Kernel/logical-entry pairs in region order. Missing kernel units are skipped
+    /// by projection, so this list alone does not prove complete membership.
     pub members: Vec<MemberKernel>,
-    /// Typed input/output/resource bindings of the region.
+    /// Resource-slot facts in member/resource order; duplicates are preserved.
     pub bindings: Vec<CallBinding>,
-    /// The bounded numeric argument layout of the region's direct call
-    /// (fixed at preparation; `§HotPathGate` rule 3).
+    /// Numeric direct-call argument fields fixed from the first member's launch.
     pub argument_layout: RegionArgumentLayout,
-    /// The recorded effect/observation boundary kinds of the region's member
-    /// launches (empty for a legal program — the fail-closed envelope; a
-    /// prepared region never crosses `ad`/Sermo/observation/cancellation).
+    /// Recorded effect-boundary kinds for member launches, preserving record order.
+    /// Empty means no matching recorded rows, not independently proven legality.
     pub effect_boundary: Vec<DeviceEffectBoundaryKind>,
-    /// Failure/cancellation behavior — recorded and decided before the hot
-    /// loop.
+    /// Preparation-miss policy. Derivation selects `PrepareOutsideHotLoop`; execution
+    /// and cancellation are outside this data model.
     pub failure_behavior: CallFailureBehavior,
 }
 
 impl HostDeviceCall {
-    /// The canonical descriptor bytes of this typed call — the
-    /// canonical-descriptor-equality substrate (`§IdentityDomains` rule 6 /
-    /// `§HotPathGate` rule 6) and the input to
-    /// [`execution_descriptor_hash`]. The bytes begin with the
-    /// execution-descriptor domain tag, so the execution-descriptor domain is
-    /// type-level distinct from the artifact digest domains.
+    /// Encode the descriptor-covered fields deterministically, preserving vector order.
+    ///
+    /// Bytes contain the domain prefix, region, dispatch extent, ordered members,
+    /// ordered bindings, ordered effect spellings, then the failure-policy tag.
+    /// Integers are little-endian; entry/effect strings have `u32` byte-length prefixes.
+    /// Collection lengths are not encoded and `callsite` is excluded. Thus identical
+    /// covered fields give identical bytes; this is not general record serialization
+    /// or an identity for every field of `HostDeviceCall`.
+    ///
+    /// String lengths must fit `u32` for exact prefixes. The helper saturates longer
+    /// lengths without truncating the data. This method allocates only an owned vector.
     #[must_use]
     pub fn canonical_descriptor_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -573,11 +517,11 @@ impl HostDeviceCall {
         bytes
     }
 
-    /// The typed execution-descriptor identity of this call — the distinct
-    /// typed domain of `§IdentityDomains` row 4 (CTO9-5). Computed over the
-    /// canonical descriptor bytes; identical typed calls always produce
-    /// identical descriptors (canonical), and the digest is a
-    /// collision-resistant SHA-256 — never FNV.
+    /// Hash the descriptor-covered fields into an opaque typed SHA-256 identity.
+    ///
+    /// Delegates to `canonical_descriptor_bytes` and `execution_descriptor_hash`.
+    /// Changing only `callsite` leaves the descriptor unchanged. This identifies call
+    /// preparation metadata, not compiled artifact bytes or loaded device handles.
     #[must_use]
     pub fn execution_descriptor(&self) -> ExecutionDescriptor {
         ExecutionDescriptor(execution_descriptor_hash(
@@ -586,35 +530,27 @@ impl HostDeviceCall {
     }
 }
 
-/// The typed execution-descriptor identity of one host→device call
-/// (CTO9-5 / `§IdentityDomains` row 4 — `execution_descriptor_hash`).
+/// Opaque `sha256:<64-hex>` identity of descriptor-covered call metadata.
 ///
-/// **Type-level distinction from artifact identity:** this is a newtype over
-/// the descriptor digest, never a bare artifact-digest string — it can never
-/// be passed where a `content_sha256`/`packet_sha256` artifact identity is
-/// expected (and vice versa). The descriptor identifies the typed call/region
-/// descriptor (its call semantics); artifact materialization can never change
-/// its call semantics. Loaded-module + artifact cache/session identity
-/// consumes `content_sha256`/`packet_sha256` — never this type and never FNV.
+/// The private field prevents direct construction and distinguishes this identity
+/// from ordinary artifact digest strings. Equality is digest equality; the wrapper
+/// does not add integrity validation or an artifact-cache/session lifetime proof.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ExecutionDescriptor(String);
 
 impl ExecutionDescriptor {
-    /// The canonical `sha256:<64-hex>` digest spelling.
+    /// Borrow the canonical `sha256:<64-hex>` spelling without recomputation or allocation.
     #[must_use]
     pub fn digest(&self) -> &str {
         &self.0
     }
 }
 
-/// The collision-resistant digest of the execution-descriptor domain
-/// (CTO9-5 / `§IdentityDomains` row 4): a SHA-256 over the canonical descriptor
-/// bytes, canonical `sha256:<64-hex>` spelling — never FNV. The
-/// execution-descriptor identity is a **distinct typed domain/purpose** from
-/// artifact identity (`content_sha256`/`packet_sha256`): it identifies the
-/// typed call/region descriptor so artifact materialization can never change
-/// its call semantics; loaded-module + artifact cache/session identity
-/// consumes `content_sha256`/`packet_sha256`, never this value and never FNV.
+/// Return SHA-256 of the supplied bytes as `sha256:<64-hex>`.
+///
+/// No domain prefix is added or checked here. Pass `canonical_descriptor_bytes()`
+/// when hashing a host call; arbitrary byte slices are accepted but do not thereby
+/// acquire the call descriptor's encoding or domain guarantees. No I/O occurs.
 #[must_use]
 pub fn execution_descriptor_hash(canonical_descriptor_bytes: &[u8]) -> String {
     format!(
@@ -623,16 +559,21 @@ pub fn execution_descriptor_hash(canonical_descriptor_bytes: &[u8]) -> String {
     )
 }
 
-/// Length-prefixed canonical byte encoding of one descriptor field (the
-/// canonical-descriptor-equality substrate).
+/// Append a `u32` little-endian byte length followed by the full field bytes.
+///
+/// Lengths above `u32::MAX` saturate in the prefix; the payload is not truncated.
+/// Descriptor producers must bound strings if they require an exact length prefix.
 fn push_len_prefixed_bytes(out: &mut Vec<u8>, field: &[u8]) {
     let len = u32::try_from(field.len()).unwrap_or(u32::MAX);
     out.extend_from_slice(&len.to_le_bytes());
     out.extend_from_slice(field);
 }
 
-/// The launch ids of the member kernels of a prepared region (typed launch
-/// facts — the observation/effect-boundary mapping source).
+/// Collect launch IDs whose indexed kernel unit belongs to the region.
+///
+/// Preserves launch order and repeated member launches; unknown kernel indexes are
+/// skipped rather than diagnosed. Callers use the result to select observations and
+/// effect-boundary rows, so device-program integrity must already be established.
 pub(crate) fn region_launch_ids(
     partition: &HostPartition,
     member_kernels: &[MirFunctionId],
@@ -652,17 +593,24 @@ pub(crate) fn region_launch_ids(
         .collect()
 }
 
-/// Derive the typed `§ArtifactPacket` `HostDeviceCall` rows of a partition
-/// (DDCP3-U4): one row per derived boundary call, from typed partition +
-/// record facts — never reconstructed from emitted text. The bounded numeric
-/// argument layout (dispatch extent), member kernel/entrypoint identities,
-/// typed bindings, callsite identity, and the recorded effect-boundary kinds
-/// all come from the typed surfaces. The callsite fallback (the boundary
-/// call's host function with a sentinel block/statement) and the zero extent
-/// are recorded defensive defaults for a record/partition that are
-/// inconsistent with each other — the completeness gate
-/// ([`crate::artifact_completeness::check_preparation_completeness`])
-/// rejects such a shape; derived partitions always carry the real facts.
+/// Project one preparation row per boundary call from a coherent partition/record.
+///
+/// Member and binding order comes from the partition. The first member's padded
+/// x-axis coverage becomes `dispatch_extent`. The first record callsite is used;
+/// absent callsites get the host ID and `u32::MAX` block/statement sentinels. Missing
+/// kernel units are skipped and an absent first member leaves zero extent. Effect
+/// kinds come from recorded member-launch rows, and failure policy is always
+/// `PrepareOutsideHotLoop`. An empty boundary-call list yields an empty vector.
+///
+/// Projection is infallible, not validation. `check_preparation_completeness` in
+/// `crate::artifact_completeness` checks membership, argument layout, and callsite
+/// presence, but not every field or every defensive default. Retain the validated
+/// partition and record invariants before preparing executable resources.
+///
+/// # Panics
+///
+/// In overflow-checking builds, the first member's x-axis coverage multiplication
+/// can panic if the product does not fit `u64`. Callers must bound launch geometry.
 #[must_use]
 pub fn derive_host_device_calls(
     partition: &HostPartition,
@@ -698,8 +646,8 @@ pub fn derive_host_device_calls(
                 });
             }
             if position == 0 {
-                // The bounded numeric dispatch extent of the region's first
-                // member kernel launch (the DDCP3-U2-frozen direct-call ABI).
+                // The ABI argument uses only the first member's padded x coverage;
+                // full geometry is retained in the device program for preparation.
                 dispatch_extent =
                     unit.launch.workgroup_count.x * u64::from(unit.launch.workgroup.x);
             }
@@ -736,17 +684,25 @@ pub fn derive_host_device_calls(
     calls
 }
 
-/// Validate the cross-boundary call surface of a host/device partition.
+/// Check recognized host-to-kernel call statements using validated MIR facts.
 ///
-/// Runs after general MIR validation, so the call's MIR signature already
-/// type-checks; this gate rejects the cross-boundary violations the general
-/// validator cannot see (typed-exact boundary element types, statically
-/// provable shapes, output lifetime/aliasing, and observation of the region's
-/// own result). Fails closed with the first [`BoundaryAbiError`] — the
-/// compile-time rejection is the NGAB0 §Abi contract; nothing reaches launch.
+/// `program` and `validation` must be the same coherent snapshot; `calls` should be
+/// produced by `derive_boundary_calls`. Missing host/kernel IDs are silently skipped,
+/// not diagnosed. The pass follows call/member vector order and host block/statement
+/// order, returning the first violation. It does not inspect `TryCall` terminators.
+///
+/// Exact-type/extent checks skip literal constants and unresolved operand types.
+/// Element types are compared when both resolve; extents are compared only when
+/// the declared extent resolves. Output checks track unprojected locals/temps and
+/// one temp-to-local copy, not arbitrary aliases or CFG-sensitive reaching values.
+/// Consequently success proves these checks found no violation under the validated
+/// input assumptions, not general lifetime safety or packet completeness.
 ///
 /// # Errors
-/// Returns a [`BoundaryAbiError`] for the first invalid cross-boundary value.
+///
+/// Returns the first `BoundaryAbiError` for unsupported discovered callee shape,
+/// arity, resolved type/extent mismatch, tracked lifetime/mutation, or observation.
+/// No program or context mutation occurs.
 pub fn validate_boundary_abi(
     program: &MirProgram,
     calls: &[BoundaryCall],
@@ -767,13 +723,13 @@ pub fn validate_boundary_abi(
     Ok(())
 }
 
-/// Validate every call statement a host function makes into one kernel.
+/// Scan one host function for ordinary calls into one kernel and simple result flow.
 ///
-/// The host lowering is value-flow: a boundary call's result lands in a temp
-/// (`%t = call kernel(_0)`) and a later `Assign` copies it into a local
-/// (`_1 = %t`). The checks therefore track where a kernel's output flows:
-/// a temp pending its local destination, and the locals that hold a kernel's
-/// output. Direct local destinations (hand-built MIR) follow the same rules.
+/// Pending temp outputs remember the call's argument locals for later mutation
+/// checks; output-holding locals detect reuse as this same kernel's input. These
+/// facts persist across block-vector order, without CFG joins or dominance analysis.
+/// Statement-value type facts are block-local and cleared at each block boundary.
+/// Only plain locals/temps and a direct `Local <- Temp` copy are tracked.
 fn validate_host_calls(
     host: &MirFunction,
     kernel: &MirFunction,
@@ -781,15 +737,13 @@ fn validate_host_calls(
     validation: &MirValidationContext<'_>,
 ) -> Result<(), BoundaryAbiError> {
     let scope = HostFunctionScope::new(host);
-    // Call-destination temps whose output has not yet been assigned into a
-    // local: temp → (call args' base locals). A call's output is read-only
-    // until the host moves it into fresh storage.
+    // Lowering commonly writes calls into temps before copying into locals. Keep
+    // the original argument locals until that copy to detect delayed input mutation.
     let mut pending_outputs: FxHashMap<MirTempId, Vec<MirLocalId>> = FxHashMap::default();
-    // Locals that hold a kernel's output (from an earlier boundary call into
-    // this kernel): observing one of them as a call input is an observation
-    // of unlaunched work — the program's single launch is the producer.
     let mut local_holds_output: Vec<MirLocalId> = Vec::new();
     for block in &host.blocks {
+        // MIR value IDs are block-local; carrying this map across blocks would
+        // accept references that general MIR validation forbids.
         let mut values: FxHashMap<MirValueId, MirType> = FxHashMap::default();
         for statement in &block.statements {
             match &statement.kind {
@@ -804,15 +758,8 @@ fn validate_host_calls(
                     }
                     let destination_local = destination.as_ref().and_then(place_base_local);
 
-                    // ── Unsupported callsite shape (DDCP3-U5 / gate 6) ─────
-                    // The host-partition lane emits exactly ONE boundary form
-                    // (the direct call to the prepared-region symbol with
-                    // bounded numeric fields). A boundary call whose callee
-                    // is not a direct-call shape — `Function`, a
-                    // function-constant value, or a closure — cannot be
-                    // lowered to that form, so it fails closed here, before
-                    // emission, instead of producing a module that calls a
-                    // never-emitted kernel body.
+                    // A resolved semantic definition is not an emitted kernel body.
+                    // Reject it before the consumer attempts a direct region call.
                     if !matches!(
                         callee,
                         MirCallee::Function(_)
@@ -825,7 +772,8 @@ fn validate_host_calls(
                         });
                     }
 
-                    // ── Wrong call shape (arity) ────────────────────────────
+                    // Establish arity before per-argument code indexes parameters;
+                    // this also fixes error precedence ahead of type/shape checks.
                     if args.len() != kernel.params.len() {
                         return Err(BoundaryAbiError::Arity {
                             host: host.id,
@@ -835,7 +783,6 @@ fn validate_host_calls(
                         });
                     }
 
-                    // ── Per-argument boundary checks (type + shape) ─────────
                     let arg_locals = args.iter().map(operand_base_local).collect::<Vec<_>>();
                     check_call_argument_boundary(args, kernel, host, validation, &values, &scope)?;
 
@@ -850,8 +797,6 @@ fn validate_host_calls(
 
                     check_call_destination(destination_local, &arg_locals, &scope, host, kernel)?;
 
-                    // Record the call's pending output for the value-flow
-                    // checks (the temp destination, or the direct local).
                     match destination.as_ref().and_then(place_base_temp) {
                         Some(temp) => {
                             pending_outputs
@@ -867,10 +812,6 @@ fn validate_host_calls(
                     }
                 }
                 MirStatementKind::Assign { place, value } => {
-                    // The value-flow copy: `_1 = %t` moves a call's pending
-                    // output into a local. Routing the output into a read-only
-                    // input value's storage is a mutation; a host parameter
-                    // destination escapes the region's lifetime.
                     let Some(local) = place_base_local(place) else {
                         values.insert(value.id, value.ty);
                         continue;
@@ -897,14 +838,11 @@ fn validate_host_calls(
                         }
                         continue;
                     }
-                    // A non-call-output assignment overwrites the local: it no
-                    // longer holds a kernel output, so a later boundary call
-                    // cannot observe stale region work through it.
+                    // A non-output assignment ends the tracked local's output
+                    // provenance, avoiding a stale observation refusal on reuse.
                     values.insert(value.id, value.ty);
                     local_holds_output.retain(|candidate| *candidate != local);
                 }
-                // `RuntimeCall`/`Construct` produce no call-output or
-                // statement-value facts — nothing to record here.
                 _ => {}
             }
         }
@@ -912,8 +850,11 @@ fn validate_host_calls(
     Ok(())
 }
 
-/// Per-argument boundary checks: each carried (non-literal) argument's element
-/// type and element count must match the kernel's declared boundary param.
+/// Compare non-literal carried element types and statically known declared counts.
+///
+/// The caller has already checked arity before indexing `kernel.params`. Unknown
+/// operand types are skipped. An unresolved carried count is an error only when
+/// the declared count resolves; unresolved element types skip exact comparison.
 fn check_call_argument_boundary(
     args: &[MirOperand],
     kernel: &MirFunction,
@@ -923,11 +864,8 @@ fn check_call_argument_boundary(
     scope: &HostFunctionScope<'_>,
 ) -> Result<(), BoundaryAbiError> {
     for (position, argument) in args.iter().enumerate() {
-        // Constant literals carry their plain primitive in MIR
-        // and the general validator already gated them against
-        // the declared param type at the call site — the
-        // boundary's exact-type check applies to carried
-        // *values*, not literals.
+        // Literal compatibility is left to general MIR validation. Boundary
+        // equality deliberately concerns carried values rather than literal widths.
         if matches!(argument, MirOperand::Constant(_)) {
             continue;
         }
@@ -936,9 +874,6 @@ fn check_call_argument_boundary(
         };
         let declared = &kernel.params[position];
 
-        // Wrong type: the crossing value's element type must
-        // exactly equal the kernel's declared boundary element
-        // type.
         let argument_element = element_type_of(argument_ty, validation);
         let declared_element = element_type_of(declared.ty, validation);
         if let (Some(found), Some(expected)) = (argument_element, declared_element)
@@ -955,10 +890,6 @@ fn check_call_argument_boundary(
             });
         }
 
-        // Wrong shape: the crossing value's element count must
-        // equal the kernel's declared boundary element count.
-        // An aggregate or unresolvable count is a shape
-        // violation — the boundary is static-typed.
         let argument_count = element_count_of(argument_ty, validation);
         let declared_count = element_count_of(declared.ty, validation);
         if let Some(expected_count) = declared_count
@@ -976,8 +907,11 @@ fn check_call_argument_boundary(
     Ok(())
 }
 
-/// Observation checks: no call input may hold this kernel's own earlier output
-/// (the region result observed before its launch ran).
+/// Reject direct local or temp inputs holding this kernel's tracked earlier result.
+///
+/// This models one launch per kernel, not a dependency on a separately submitted
+/// prior invocation. A temp violation uses its numeric ID in the diagnostic's local
+/// field; projected operands and general copy chains are not resolved here.
 fn check_call_observation(
     args: &[MirOperand],
     host: &MirFunction,
@@ -995,9 +929,8 @@ fn check_call_observation(
             });
         }
     }
-    // A direct temp argument that is still an un-assigned call
-    // output (`scale_kernel(scale_kernel(x))` shape) observes
-    // the producing launch's result as an input.
+    // Nested kernel calls can feed a still-pending temp directly into another
+    // invocation, without the temp-to-local copy that the local check observes.
     for argument in args {
         if let MirOperand::Temp(temp) = argument
             && pending_outputs.contains_key(temp)
@@ -1012,8 +945,11 @@ fn check_call_observation(
     Ok(())
 }
 
-/// Destination checks: the call's output must not land in a host parameter
-/// (a lifetime escape) nor be routed into the storage of a read-only input.
+/// Reject plain-local outputs into a host parameter or one of the argument locals.
+///
+/// Parameter lifetime takes precedence over alias mutation. `None` means no tracked
+/// plain-local destination (including projected or temp destinations); it is not
+/// itself a violation, since temps are handled by the later copy scan.
 fn check_call_destination(
     destination_local: Option<MirLocalId>,
     arg_locals: &[Option<MirLocalId>],
@@ -1021,8 +957,6 @@ fn check_call_destination(
     host: &MirFunction,
     kernel: &MirFunction,
 ) -> Result<(), BoundaryAbiError> {
-    // ── Lifetime: the output must not land in a host
-    //    parameter (direct local destination). ─────────────
     if let Some(local) = destination_local
         && scope.parameter_local(local)
     {
@@ -1033,9 +967,6 @@ fn check_call_destination(
         });
     }
 
-    // ── Mutation: the output must not be routed into the
-    //    storage of a read-only input value (direct aliasing
-    //    or the value-flow `_1 = %t` pattern). ─────────────
     if let Some(local) = destination_local
         && arg_locals.contains(&Some(local))
     {
@@ -1048,10 +979,10 @@ fn check_call_destination(
     Ok(())
 }
 
-/// Resolve a call argument's MIR type from the host function's locals, temps,
-/// and per-block statement values. Constant operands never reach here — the
-/// caller skips them before resolving (the boundary's exact-type check applies
-/// to carried values, not literals).
+/// Resolve a non-literal operand's carried type in the current host/block scope.
+///
+/// `None` means the slot/value is unknown, or a constant was passed despite the
+/// caller's literal skip. Place lookup uses the base slot type, not projection types.
 fn operand_ty(
     scope: &HostFunctionScope<'_>,
     values: &FxHashMap<MirValueId, MirType>,
@@ -1065,11 +996,10 @@ fn operand_ty(
     }
 }
 
-/// The element type of a boundary value, from its MIR type: a scalar carries
-/// itself; a device view carries its tensor element type. Anything else has
-/// no statically-resolvable crossing element type (`None` — the boundary
-/// shape/type checks skip unresolved values; the general validator already
-/// constrained the full type at the call site).
+/// Extract a scalar's own type or a device-view tensor's aliased element type.
+///
+/// Layout lookup errors and unsupported layout kinds return `None`, causing the
+/// exact-element-type comparison to be skipped rather than emitting an error.
 fn element_type_of(ty: MirType, validation: &MirValidationContext<'_>) -> Option<MirType> {
     let layout = validation.layouts.layout_for_type(ty).ok()?;
     match layout.kind {
@@ -1079,8 +1009,10 @@ fn element_type_of(ty: MirType, validation: &MirValidationContext<'_>) -> Option
     }
 }
 
-/// The element count of a boundary value: 1 for a scalar, the literal tensor
-/// extent for a device view, otherwise unresolvable (`None`).
+/// Return one for a scalar or the statically resolved device-view element count.
+///
+/// Unsupported layouts, layout errors, and unresolvable device-view extents yield
+/// `None`; the caller distinguishes unknown declared counts from unknown arguments.
 fn element_count_of(ty: MirType, validation: &MirValidationContext<'_>) -> Option<u64> {
     let layout = validation.layouts.layout_for_type(ty).ok()?;
     match layout.kind {
@@ -1090,7 +1022,10 @@ fn element_count_of(ty: MirType, validation: &MirValidationContext<'_>) -> Optio
     }
 }
 
-/// The tensor element type of a device-view type, unwrapping aliases.
+/// Unwrap semantic aliases recursively until a tensor supplies its element type.
+///
+/// Non-tensor types return `None`. This assumes a valid type arena with no alias
+/// cycles; cycle detection is not performed by this boundary helper.
 fn tensor_element_type(ty: MirType, validation: &MirValidationContext<'_>) -> Option<MirType> {
     match validation.types.get(ty.semantic_id()) {
         Type::Tensor(element, _) => Some(MirType::semantic(*element)),
@@ -1099,9 +1034,7 @@ fn tensor_element_type(ty: MirType, validation: &MirValidationContext<'_>) -> Op
     }
 }
 
-/// The base local of a place, when the place is a plain local (no projection
-/// and no temp base) — the storage identity the boundary tracks for
-/// lifetime/mutation/observation aliasing.
+/// Recognize only an unprojected local place; temps and projected storage return `None`.
 fn place_base_local(place: &MirPlace) -> Option<MirLocalId> {
     match place.base {
         MirPlaceBase::Local(local) if place.projections.is_empty() => Some(local),
@@ -1109,8 +1042,7 @@ fn place_base_local(place: &MirPlace) -> Option<MirLocalId> {
     }
 }
 
-/// The base temp of a place, when the place is a plain temp — the value-flow
-/// destination a boundary call's output lands in before its `Assign` copy.
+/// Recognize only an unprojected temp place for deferred result-copy tracking.
 fn place_base_temp(place: &MirPlace) -> Option<MirTempId> {
     match place.base {
         MirPlaceBase::Temp(temp) if place.projections.is_empty() => Some(temp),
@@ -1118,7 +1050,7 @@ fn place_base_temp(place: &MirPlace) -> Option<MirTempId> {
     }
 }
 
-/// The base local of an operand, when it is a plain local place.
+/// Recognize a plain local-place operand; constants, values, temps, and projections are ignored.
 fn operand_base_local(operand: &MirOperand) -> Option<MirLocalId> {
     match operand {
         MirOperand::Place(place) => place_base_local(place),
@@ -1126,14 +1058,16 @@ fn operand_base_local(operand: &MirOperand) -> Option<MirLocalId> {
     }
 }
 
-/// Type lookup over one host function's params, locals, and temps — the
-/// minimal scope the boundary validation needs to resolve crossing values.
+/// Borrowed declaration scope for base-slot type lookup and parameter ownership.
+///
+/// This is not a projection resolver or a mutable value-flow environment.
 struct HostFunctionScope<'a> {
     function: &'a MirFunction,
     parameter_locals: Vec<MirLocalId>,
 }
 
 impl<'a> HostFunctionScope<'a> {
+    /// Cache the parameter-local IDs while borrowing the same function for slot lookup.
     fn new(function: &'a MirFunction) -> Self {
         Self {
             function,
@@ -1141,12 +1075,15 @@ impl<'a> HostFunctionScope<'a> {
         }
     }
 
-    /// Whether a local is a host function parameter.
+    /// Test whether a local belongs to the caller-owned parameter set.
     #[must_use]
     fn parameter_local(&self, local: MirLocalId) -> bool {
         self.parameter_locals.contains(&local)
     }
 
+    /// Look up a base slot's declared type, preferring locals over parameter entries.
+    ///
+    /// Projections are not applied. `None` means no declaration for the base slot.
     #[must_use]
     fn place_ty(&self, place: &MirPlace) -> Option<MirType> {
         match place.base {
@@ -1157,8 +1094,6 @@ impl<'a> HostFunctionScope<'a> {
                 .find(|candidate| candidate.id == local)
                 .map(|candidate| candidate.ty)
                 .or_else(|| {
-                    // Parameters are modeled as locals; the boundary resolves
-                    // a param place's type through the param list.
                     self.function
                         .params
                         .iter()

@@ -16,7 +16,7 @@
 //! type distinctions erased by the snapshot cannot be recovered. It stops at the first mismatch
 //! and accepts finite float differences within the fixed tolerance or a supplied reference-side
 //! reduction allowance. A matching trace proves agreement only for the captured observations,
-//! not complete program equivalence. See [`compare_traces`] for check order and exclusions.
+//! not complete program equivalence. See `compare_traces` for check order and exclusions.
 
 use crate::value::{TensorValue, Value};
 use crate::{RunnerError, kernel_dispatch};
