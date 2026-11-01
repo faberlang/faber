@@ -70,6 +70,46 @@ fn eval_collection(op: MirCollectionOp, values: Vec<Value>) -> Result<Value, Run
     )
 }
 
+#[test]
+fn text_slice_preserves_character_offsets_and_clamped_windows() {
+    let slice = |text: &str, start: i64, end: i64| {
+        eval_collection(
+            MirCollectionOp::Slice,
+            vec![
+                Value::Str(text.to_owned()),
+                Value::Int(start),
+                Value::Int(end),
+            ],
+        )
+        .expect("text slice")
+    };
+
+    assert_eq!(slice("abcdef", 1, 4), Value::Str("bcd".into()));
+    assert_eq!(slice("abcdef", 2, 99), Value::Str("cdef".into()));
+    assert_eq!(slice("abcdef", 99, 100), Value::Str(String::new()));
+    assert_eq!(slice("abcdef", 4, 2), Value::Str(String::new()));
+
+    let unicode = "aé犬🧭z";
+    assert_eq!(slice(unicode, 1, 4), Value::Str("é犬🧭".into()));
+    assert_eq!(slice(unicode, 2, 3), Value::Str("犬".into()));
+    assert_eq!(slice(unicode, 3, 99), Value::Str("🧭z".into()));
+    assert_eq!(slice(unicode, 99, 100), Value::Str(String::new()));
+    assert_eq!(slice(unicode, 4, 2), Value::Str(String::new()));
+    assert_eq!(slice(unicode, 2, 2), Value::Str(String::new()));
+    assert_eq!(slice("", 0, 99), Value::Str(String::new()));
+
+    let decomposed = "e\u{301}x";
+    assert_eq!(slice(decomposed, 0, 1), Value::Str("e".into()));
+    assert_eq!(slice(decomposed, 1, 2), Value::Str("\u{301}".into()));
+    assert_eq!(slice(decomposed, 0, 2), Value::Str("e\u{301}".into()));
+
+    let long_ascii = "a".repeat(1_048_576);
+    assert_eq!(
+        slice(&long_ascii, 1_048_572, 1_048_580),
+        Value::Str("aaaa".into())
+    );
+}
+
 fn set(values: &[i64]) -> Value {
     Value::Set(Rc::new(RefCell::new(
         values
