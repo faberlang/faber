@@ -284,6 +284,34 @@ fn write_failures_exit_73() {
             let (code, stderr) = faber(&["emit", "-t", "clif", "-o", output, &good]);
             assert_eq!(code, Some(CANT_CREATE), "emit -o {output}:\n{stderr}");
         }
+        // The build route takes an out-dir, not -o; an out-dir under a file
+        // fails the same class before any link step runs.
+        let under_file_dir = format!("{blocker}/build");
+        let (code, stderr) = faber(&[
+            "build",
+            "--target",
+            "clif",
+            "--out-dir",
+            &under_file_dir,
+            &good,
+        ]);
+        assert_eq!(
+            code,
+            Some(CANT_CREATE),
+            "build --out-dir {under_file_dir}:\n{stderr}"
+        );
+    }
+    // The default rust build leg needs the private rust leaf: a build without
+    // it (the public cut) refuses `build` with PKG001 before writing anything.
+    #[cfg(feature = "hir-rust")]
+    {
+        let under_file_dir = format!("{blocker}/build");
+        let (code, stderr) = faber(&["build", "--out-dir", &under_file_dir, &good]);
+        assert_eq!(
+            code,
+            Some(CANT_CREATE),
+            "build --out-dir {under_file_dir}:\n{stderr}"
+        );
     }
     let (code, stderr) = faber(&["init", &format!("{blocker}/pkg")]);
     assert_eq!(code, Some(CANT_CREATE), "init:\n{stderr}");
