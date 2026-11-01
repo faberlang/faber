@@ -1,19 +1,21 @@
 //! Test-only package orchestration callbacks and temporary-directory ownership.
 //!
-//! These callbacks let package tests exercise the real source-analysis and MIR
-//! paths without importing product policy. They load workspace reader packs,
-//! configure an optional `Config::library_home` while retaining the resolver's
-//! in-tree library fallback, and attach manifest dependencies and lock entries.
-//! Strict product manifest validation is skipped; compiler-view manifest and
-//! lock parsing still happen in the resolver.
+//! Compiled only for this crate's tests, not exposed as a downstream fixture API.
+//! These callbacks let tests exercise the real source-analysis and MIR paths
+//! without importing product policy. They load workspace reader packs, configure
+//! an optional `Config::library_home` while retaining the resolver's in-tree
+//! library fallback, and attach manifest dependencies and lock entries. Strict
+//! product manifest validation is skipped; compiler-view manifest and lock
+//! parsing still happen in the resolver.
 //!
 //! With `package-mir`, the MIR callbacks supply a fixed test toolchain identity,
 //! no device configuration or device section, and a binary-FMIR target fallback.
+//! They neither check backend availability nor construct an execution host.
 //! Callback construction itself performs no I/O; invoking loaders/resolvers can
 //! read files and return diagnostics. Temporary directories are created eagerly
 //! and are removed by their owning guard on drop, subject to filesystem errors.
 //! These are fixture policies, not a complete model of product execution policy;
-//! the callback contracts are defined by `analyze::AnalysisSeams` and `mir::MirSeams`.
+//! callback contracts live in `analyze::AnalysisSeams` and `mir::MirSeams`.
 
 use std::collections::BTreeMap;
 use std::ops::Deref;
@@ -36,15 +38,17 @@ use crate::mir::{DeviceManifestConfig, MirSeams, PreparedPackageMir};
 /// File frontmatter is not inspected here; source loading passes any declared
 /// frontmatter locale through the explicit argument.
 ///
-/// Packs are read from the workspace locale tree, not an installed product
-/// layout. Success always returns `Some(pack)`; this callback never produces a
-/// pack-less success.
+/// Pack lookup starts at the workspace locale tree, not an installed product
+/// layout. Locale text is joined as a path fragment without validation; fixture
+/// callers must supply trusted identifiers, not paths intended to escape that
+/// tree. Success always returns `Some(pack)`, never a pack-less success. Each
+/// call loads afresh, without installing a global reader selection or cache.
 ///
 /// # Errors
 ///
-/// Returns a boxed lex-phase diagnostic when the selected pack cannot be read
-/// or parsed. The diagnostic has no file attachment; discovery/manifest failures
-/// are not returned through this channel.
+/// Returns a boxed lex-phase diagnostic when loading, inheritance resolution,
+/// parsing, or validation of the selected pack fails. The diagnostic has no file
+/// attachment; discovery/manifest failures are not returned through this channel.
 pub fn test_locale_pack(
     input: &Path,
     cli_locale: Option<&str>,
@@ -82,9 +86,11 @@ pub fn accept_manifest(_spec: &PackageSpec) -> Result<(), Box<Diagnostic>> {
 
 /// Attach manifest dependency policy and lock-backed interfaces to a test resolver.
 ///
-/// No manifest file means the config-rooted resolver is returned unchanged.
-/// Otherwise the compiler-view manifest and optional lock are read; lock entries
-/// take precedence over the source-root fallback for a package's own provider.
+/// No manifest file means the config-rooted resolver is returned unchanged,
+/// without consulting a standalone lock file. Otherwise the compiler-view
+/// manifest and optional lock are read; lock entries take precedence over the
+/// source-root fallback for a package's own provider. The fallback uses manifest
+/// paths as parsed, joining them to `package_root` without discovering sources.
 /// Lock diagnostics abort construction rather than silently resolving unlocked.
 /// This does not perform the strict product-view validation skipped by
 /// `accept_manifest`. Read, parse, or lock-index failures return diagnostics.
@@ -133,6 +139,8 @@ fn test_resolver_for_package(
 /// The returned function pointers own no fixture state and do no I/O until
 /// called. Product manifest validation is replaced with `accept_manifest`;
 /// resolver and locale-loading failures retain their ordinary diagnostic results.
+/// Callers must still supply a config and input paths suitable for package
+/// discovery; these callbacks do not create source fixtures or infer test roots.
 pub fn test_analysis_seams() -> AnalysisSeams {
     AnalysisSeams {
         locale_loader: test_locale_pack,
@@ -220,8 +228,9 @@ fn test_device_section_builder(
 ///
 /// Available only with `package-mir`. Uses `test_analysis_seams`, config-based
 /// library caching, and the enumerated-target-or-binary-FMIR fixture policy.
-/// The fixed `test-toolchain` version is recorded in images and used for decode
-/// compatibility checks; it is not the product version. Construction does no I/O.
+/// The fixed `test-toolchain` version is recorded in images; decoding tests must
+/// supply the same expected version for a compatible round trip. It is not the
+/// product version. Constructing these callbacks neither prepares MIR nor does I/O.
 #[cfg(feature = "package-mir")]
 pub fn test_mir_seams() -> MirSeams {
     MirSeams {
@@ -241,6 +250,7 @@ pub fn test_mir_seams() -> MirSeams {
 /// Dropping the guard asks `tempfile` to remove the tree; cleanup errors on drop
 /// are not reported. Keep the guard alive while fixtures or output paths are used.
 pub struct TestDir {
+    /// The cleanup owner; borrowed paths and copied `PathBuf`s carry no such ownership.
     inner: tempfile::TempDir,
 }
 
@@ -253,6 +263,7 @@ impl TestDir {
 }
 
 impl Deref for TestDir {
+    /// Expose path operations while keeping deletion responsibility in the guard.
     type Target = Path;
 
     fn deref(&self) -> &Path {
@@ -267,6 +278,7 @@ impl AsRef<Path> for TestDir {
 }
 
 impl From<&TestDir> for PathBuf {
+    // Copying a path does not keep the fixture alive; cleanup ownership stays in `TestDir`.
     fn from(dir: &TestDir) -> PathBuf {
         dir.path().to_path_buf()
     }
@@ -281,7 +293,9 @@ impl std::fmt::Debug for TestDir {
 /// Create a uniquely suffixed fixture directory under the system temp root.
 ///
 /// `label` is used verbatim in the `radix-program-{label}-` filename prefix
-/// and should not contain path separators. The returned guard owns cleanup.
+/// and should not contain path separators. The random suffix allows repeated
+/// labels without deliberately sharing fixture storage. The returned guard owns
+/// cleanup, including files later added beneath it; cleanup on drop is best-effort.
 /// This creates a directory but runs no tool.
 ///
 /// # Panics
