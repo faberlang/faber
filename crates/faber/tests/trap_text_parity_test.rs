@@ -303,13 +303,43 @@ fn the_runner_and_clif_print_the_same_trap_text_and_exit_with_the_same_status() 
     let _ = fs::remove_file(progress_log());
     let budget = Budget::start();
     let dir = tempfile::tempdir().expect("scratch");
-    for (name, text, expected) in cases() {
-        budget.check(name, "case");
-        let source = dir.path().join(format!("{name}.fab"));
-        fs::write(&source, text).expect("write source");
-        let runner = run_on_runner(&source, name, &budget);
-        let clif = run_on_clif(dir.path(), name, &source, &budget);
-        assert_eq!(runner, (Some(70), expected.to_owned()), "{name}: runner");
-        assert_eq!(clif, runner, "{name}: clif differs from the runner");
+    let cases = cases();
+    let fixtures = cases
+        .iter()
+        .map(|(name, text, expected)| {
+            let source = dir.path().join(format!("{name}.fab"));
+            fs::write(&source, text).expect("write source");
+            (*name, source, *expected)
+        })
+        .collect::<Vec<_>>();
+
+    // Fixtures are independent, but unrestricted parallelism would multiply
+    // compiler memory use. Three at a time removes the serial subprocess cost
+    // while keeping resource use bounded on the test host.
+    for batch in fixtures.chunks(3) {
+        let budget_ref = &budget;
+        let dir_path = dir.path();
+        let results = thread::scope(|scope| {
+            let jobs = batch
+                .iter()
+                .map(|(name, source, expected)| {
+                    let budget = budget_ref;
+                    let dir = dir_path;
+                    scope.spawn(move || {
+                        budget.check(name, "case");
+                        let runner = run_on_runner(source, name, budget);
+                        let clif = run_on_clif(dir, name, source, budget);
+                        (*name, *expected, runner, clif)
+                    })
+                })
+                .collect::<Vec<_>>();
+            jobs.into_iter()
+                .map(|job| job.join().expect("trap parity case thread"))
+                .collect::<Vec<_>>()
+        });
+        for (name, expected, runner, clif) in results {
+            assert_eq!(runner, (Some(70), expected.to_owned()), "{name}: runner");
+            assert_eq!(clif, runner, "{name}: clif differs from the runner");
+        }
     }
 }

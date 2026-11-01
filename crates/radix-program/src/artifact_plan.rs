@@ -213,8 +213,8 @@ impl ArtifactPlan {
 /// Manifest/lock metadata is reread on a best-effort basis; changes to those files
 /// can change the plan even if `package` is unchanged. Returned nodes and edges
 /// are sorted, and unsupported targets return `supported = false` with a reason
-/// rather than an error. Support is independent of compiled-in backend features
-/// and of the assembly routes offered by `emit`.
+/// rather than an error. Admission is independent of assembly routes, but may depend
+/// on features required to compute a target's artifact layout.
 #[must_use]
 pub fn plan_package(package: &AnalyzedProgram, target: Target) -> ArtifactPlan {
     let package_id = package_id_from_spec(&package.spec);
@@ -251,10 +251,17 @@ pub fn plan_package(package: &AnalyzedProgram, target: Target) -> ArtifactPlan {
             plan_c_artifacts(package, &package_id, &mut nodes, &mut edges, &mut seen_ids);
             (true, None, generated_entry_id(&nodes))
         }
+        #[cfg(feature = "hir-python")]
         Target::HirPython => {
             plan_python_artifacts(package, &package_id, &mut nodes, &mut edges, &mut seen_ids);
             (true, None, generated_entry_id(&nodes))
         }
+        #[cfg(not(feature = "hir-python"))]
+        Target::HirPython => (
+            false,
+            Some("package artifact planning requires the `hir-python` feature".to_owned()),
+            None,
+        ),
         Target::HirHaskell => {
             // A path layout alone cannot make sibling imports link. Reject
             // here because this target's import-identity support is missing.
@@ -917,6 +924,7 @@ fn plan_c_artifacts(
 
 /// Describe nested Python units and deduplicated parent `__init__.py` artifacts.
 /// These paths use source segments directly; the emitter owns identifier sanitization.
+#[cfg(feature = "hir-python")]
 fn plan_python_artifacts(
     package: &AnalyzedProgram,
     package_id: &PackageId,
