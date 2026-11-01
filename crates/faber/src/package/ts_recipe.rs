@@ -1,19 +1,15 @@
-//! TypeScript build recipe: data owned by the backend, changed by the project.
+//! Merge backend TypeScript defaults with project command and compiler-option overrides.
 //!
-//! The backend ships its default recipe as `recipe.toml` beside its runtime
-//! sources, inside the embedded runtime (a repository-shaped root; see
-//! `super::embedded_runtime`). A project's `faber.toml` `[target.ts]` states
-//! only its changes: `build` and `run` replace a command line, and each
-//! `compiler_options` key replaces the same key of the recipe. `faber` runs
-//! the merged recipe without knowing the target. Tools come from `PATH`; a
-//! missing one fails by name.
+//! `backend_default` reads `runtime/typescript/recipe.toml` from a repository-shaped embedded
+//! root. `with_project` applies an optional `[target.ts]` table: command vectors replace defaults
+//! wholesale, while compiler-option keys replace individual JSON values without a deep merge.
+//! Backend parsing rejects unknown schema keys and empty vectors. Project overrides and option
+//! meanings are not validated here; command lookup later rejects empty or missing tools.
 //!
-//! Everything here reads and merges data; no command is spawned by this
-//! module. The only input is the backend `recipe.toml`, and failures are
-//! package diagnostics (`PKG001`) carrying the issue `package_ts_recipe_invalid`
-//! (a bad recipe file) or `package_ts_tool_missing` (the shared tool lookup).
-//! Executing the merged commands belongs to `super::ts_build`; compiling the
-//! runtime they build against belongs to `super::ts_runtime`.
+//! Results are argument vectors, launcher substitution, and `tsconfig.json` text, never shell
+//! scripts. File reads and tool-existence probes can return `PKG001` diagnostics with
+//! `package_ts_recipe_invalid` or `package_ts_tool_missing`; no processes are launched here.
+//! `ts_build` executes the merged recipe, while `ts_runtime` separately compiles runtime sources.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -31,24 +27,28 @@ use serde_json::{Map, Value};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecipeFile {
+    /// Required literal build argv; parsing rejects an empty vector.
     build: Vec<String>,
+    /// Required literal run argv; parsing rejects an empty vector.
     run: Vec<String>,
+    /// Unchecked TypeScript option values; absent means no default options.
     #[serde(default)]
     compiler_options: Map<String, Value>,
 }
 
 /// The merged build recipe of one project: the backend defaults with the
-/// project's `[target.ts]` changes applied. Build it with
-/// [`Self::backend_default`] then [`Self::with_project`].
+/// project's `[target.ts]` changes applied. Build it with `backend_default` then `with_project`.
+/// Fields remain mutable: callers must resolve each command before indexing or executing it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TsRecipe {
     /// Build command line, run in the project root; the first word is the
-    /// tool, the rest its arguments.
+    /// tool, the rest its literal arguments. Empty overrides are retained until tool lookup.
     pub build: Vec<String>,
-    /// Run command line; `{launcher}` names the generated `bin/<name>.js`.
+    /// Run command line; `{launcher}` names the generated `bin/<name>.js`. Empty means
+    /// execution is unavailable; it is not a request to use the default command.
     pub run: Vec<String>,
     /// `compilerOptions` of the generated `tsconfig.json`, rendered verbatim
-    /// by [`Self::tsconfig`].
+    /// by `tsconfig`. Keys and values are not checked against a TypeScript compiler version.
     pub compiler_options: Map<String, Value>,
 }
 
@@ -79,7 +79,8 @@ impl TsRecipe {
 
     /// Parse recipe text. Both command lines must name a command: a recipe
     /// that cannot run is refused here rather than at build time, when the
-    /// project it was meant to build already half-exists.
+    /// project it was meant to build already half-exists. This checks vector length, not an
+    /// executable name's contents, permissions, or availability.
     fn parse(text: &str) -> Result<Self, String> {
         let file: RecipeFile = toml::from_str(text).map_err(|err| err.to_string())?;
         if file.build.is_empty() || file.run.is_empty() {
@@ -96,7 +97,8 @@ impl TsRecipe {
     /// `None` (no manifest, or no `[target.ts]` table) returns the recipe
     /// unchanged. `build` and `run` replace their command line wholesale, and
     /// each `compiler_options` key replaces the same key, leaving the rest of
-    /// the backend's options in place.
+    /// the backend's options in place. Nested JSON objects replace, rather than merge with,
+    /// their defaults. No validation or I/O occurs; even empty command overrides are accepted.
     pub(crate) fn with_project(mut self, project: Option<&ManifestTarget>) -> Self {
         let Some(project) = project else {
             return self;
@@ -115,7 +117,9 @@ impl TsRecipe {
 
     /// The project `tsconfig.json` text for this recipe: the merged options
     /// as `compilerOptions`, plus `include = ["src"]`, pretty-printed with a
-    /// trailing newline so the file behaves like a hand-written one.
+    /// trailing newline so the file behaves like a hand-written one. Other top-level tsconfig
+    /// keys cannot be overridden through this map. Serialization failure falls back to `{}`
+    /// plus a newline rather than returning an error.
     pub(crate) fn tsconfig(&self) -> String {
         let mut config = Map::new();
         config.insert(
@@ -131,7 +135,9 @@ impl TsRecipe {
 
     /// The run command line with `{launcher}` replaced by `launcher`'s
     /// display form in every word that contains it; other words pass through
-    /// verbatim. The result is a full command line: word zero is the tool.
+    /// verbatim. Replacement is literal, including within word zero; paths use their display
+    /// representation, with no quoting or shell splitting. An empty recipe yields an empty
+    /// result, which tool lookup rejects.
     pub(crate) fn run_argv(&self, launcher: &Path) -> Vec<String> {
         let launcher = launcher.display().to_string();
         self.run
@@ -151,22 +157,31 @@ const TS_TOOLCHAIN: Toolchain = Toolchain {
 
 // Tests probe for `tsc` directly instead of asserting on a diagnostic, so
 // they reuse the shared lookup rather than a copy of it.
+/// Test-only access to the shared file-existence lookup in `build_recipe`.
 #[cfg(test)]
 pub(crate) use super::build_recipe::find_tool;
 
-/// Resolve the program of a command line from `PATH`, or fail naming it.
+/// Resolve a command's first word through the shared `build_recipe` lookup.
+///
+/// Reads process `PATH` and probes files; a name containing the platform's main separator is
+/// checked directly instead. A match proves file existence, not executable permissions.
+/// Remaining words are ignored, and no process is spawned.
 ///
 /// # Errors
 ///
 /// A package diagnostic (`package_ts_tool_missing`) when the command line is
-/// empty or its first word is no file on `PATH`.
+/// empty or its first word resolves to no file. The latter diagnostic includes the tool name.
 pub(crate) fn require_tool(argv: &[String]) -> Result<PathBuf, Diagnostic> {
     require_tool_on(argv, std::env::var_os("PATH").as_deref())
 }
 
-/// [`require_tool`] against an explicit `PATH` value, so callers and tests
-/// can exercise the lookup without borrowing the ambient environment. Same
-/// failure surface as [`require_tool`].
+/// Resolve a command against an explicit search path without reading process `PATH`.
+///
+/// `None` disables search but still permits explicit tool paths. Uses the same file-only lookup
+/// as `require_tool`, including its lack of executable-permission or extension checks.
+///
+/// # Errors
+/// Returns `package_ts_tool_missing` for an empty vector or a first word resolving to no file.
 pub(crate) fn require_tool_on(
     argv: &[String],
     path: Option<&OsStr>,

@@ -1,15 +1,17 @@
 #![cfg(feature = "runner")]
 
-//! Exit/abort traps so interpreted Faber can return an [`ExitCode`] without
-//! terminating the embedder process.
+//! Adapt nonreturning interpreter exit/abort calls into returned process-style statuses.
 //!
-//! The runner ends a program through the [`Host`] methods `exit` and `abort`,
-//! both of which never return; the hosts shipped with the runner terminate
-//! the real process or panic. [`TrapHost`] overrides the two to raise
-//! [`HostTrap`] as a panic payload instead, and [`run_trapped`] catches
-//! exactly that payload and turns it back into an [`ExitCode`]. Any other
-//! panic passes through untouched, so a genuine bug still crashes the way it
-//! would without the trap.
+//! `TrapHost` borrows a caller-owned host and forwards ordinary I/O/capabilities, but raises a
+//! private `HostTrap` unwind payload for exit/abort. Native routes are served on the wrapper so
+//! route-based exit cannot bypass interception. Abort text is reported through the inner host
+//! before unwinding; failed reporting does not replace the abort. No other state is rolled back.
+//!
+//! `run_trapped` accepts an unwind-safe closure, catches only this payload, and returns an
+//! `ExitCode` or an unrelated panic payload. Its caller in `script` must resume foreign panics.
+//! Explicit exit uses the low eight bits; abort uses the runtime contract's reason classifier.
+//! Trapping requires unwinding and cannot catch a process abort or arbitrary native termination.
+//! This module launches no subprocess and owns no files or execution budget.
 
 use radix::module::mir::{Host, MirDiagnosticKind, MirProvider, RunnerError, Value, serve_route};
 use std::any::Any;
@@ -19,7 +21,7 @@ use std::process::ExitCode;
 /// Control-flow trap raised when interpreted Faber calls `exi` or aborts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HostTrap {
-    /// The requested process status (`processus:exi`).
+    /// Requested signed process status before the low-eight-bit normalization (`processus:exi`).
     Exit(i32),
     /// The abort reason text, already reported on the host's stderr channel
     /// by `TrapHost::abort`.
@@ -31,9 +33,12 @@ pub(crate) enum HostTrap {
 /// unchanged except `abort`, `exit`, and `sermo_route`: the first two raise
 /// the trap, and route serving must stay on the wrapper so an interpreted
 /// `processus:exi` reaches the trap rather than the inner host's process
-/// exit.
+/// exit. The inner host's custom `sermo_route` implementation is not called, even for
+/// non-exit routes: the shared route dispatcher decides support instead. The wrapper borrows
+/// state only for the run and does not undo I/O, environment, or working-directory changes.
 pub(crate) struct TrapHost<'a> {
-    /// The embedder's host; identical in behavior for every forwarded call.
+    /// Host receiving forwarded operations; its nonreturning exit/abort and custom route
+    /// method are deliberately bypassed, while its output/errors otherwise remain observable.
     pub inner: &'a mut dyn Host,
 }
 
@@ -131,7 +136,8 @@ impl Host for TrapHost<'_> {
 
 /// Raise `trap` by resuming an unwind. `resume_unwind` rather than `panic!`
 /// keeps the default panic hook quiet: the trap is control flow, not a bug
-/// to report with a backtrace.
+/// to report with a backtrace. The caller must already be inside the script's catch boundary;
+/// otherwise this payload escapes like any other unwind. Destructors run during the unwind.
 fn panic_trap(trap: HostTrap) -> ! {
     std::panic::resume_unwind(Box::new(trap));
 }
@@ -141,16 +147,18 @@ fn panic_trap(trap: HostTrap) -> ! {
 /// exit, and so is every multiple of 256.
 pub(crate) fn exit_code_from_i32(code: i32) -> ExitCode {
     // WHY: Unix wait status uses the low eight bits of the exit code.
-    // SAFETY: `& 0xff` confines the value to `u8` range before the cast.
+    // The mask bounds negative and oversized input to `u8` range before the narrowing cast.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let low = (code & 0xff) as u8;
     ExitCode::from(low)
 }
 
-/// Inverse of [`exit_code_from_i32`] for [`std::process::exit`]: the integer
-/// status an [`ExitCode`] stands for. `ExitCode` exposes no accessor, so the
-/// value is recovered by comparison; the final `1` is unreachable for any
-/// code this module produces (every value is 0..=255).
+/// Recover an [`ExitCode`] as the integer expected by [`std::process::exit`].
+///
+/// Matches every eight-bit status by comparison because `ExitCode` exposes no integer accessor.
+/// Returns 0 for success, 1 for failure, and the matching value for 2 through 255. A status not
+/// matching any of those values falls back to 1; all statuses this module constructs match.
+/// This is pure conversion and does not exit, print, or inspect an operating-system wait status.
 pub fn raw_exit_code(code: ExitCode) -> i32 {
     if code == ExitCode::SUCCESS {
         return 0;
@@ -166,7 +174,8 @@ pub fn raw_exit_code(code: ExitCode) -> i32 {
     1
 }
 
-/// The trap inside a panic payload, if the panic is one.
+/// Clone a recognized control-flow payload; `None` leaves an unrelated panic for its caller.
+/// Downcasting uses Rust type identity rather than matching a panic message.
 fn trap_from_payload(payload: &(dyn Any + Send)) -> Option<HostTrap> {
     payload.downcast_ref::<HostTrap>().cloned()
 }
@@ -178,7 +187,11 @@ fn trap_from_payload(payload: &(dyn Any + Send)) -> Option<HostTrap> {
 /// reason (the reason itself was already printed by `TrapHost::abort`).
 ///
 /// Returns a foreign panic payload when the closure panics for a reason other
-/// than [`HostTrap`]; callers resume it so real bugs keep crashing.
+/// than `HostTrap`; callers must resume it so failures are not silently converted to success.
+/// Side effects before either kind of unwind remain visible. `AssertUnwindSafe` is supplied
+/// by the caller: this boundary does not prove that partially mutated host state can be reused.
+/// The abort reason selects the shared runtime exit class; ordinary abort text has already
+/// been reported, while this catcher itself prints nothing.
 pub(crate) fn run_trapped<F>(run: AssertUnwindSafe<F>) -> Result<ExitCode, Box<dyn Any + Send>>
 where
     F: FnOnce(),

@@ -8,11 +8,15 @@
 //! decided by `crate::reference`, and indexing and lookup live in
 //! `crate::explain`.
 //!
-//! Every failure is an [`ExplainError`] whose message is prefixed with the
-//! exemplum's path (or `legacy-redirects.toml:<term>` for derived redirect
-//! entries): a corpus error is a build error, and nothing here recovers or
-//! defaults a malformed exemplum. Nothing is read from disk — the caller
-//! hands over a path label and the source text.
+//! Callers supply a path label, UTF-8 source, and selected term; no files are opened. Required
+//! metadata, kind spelling, nonempty syntax/body, and the presence of a `fab` fence are checked.
+//! Failures return `ExplainError` with the path label (or `legacy-redirects.toml:<term>`), never
+//! a partial entry. Optional metadata has defaults; unknown frontmatter keys are ignored.
+//!
+//! This is help-content extraction, not Faber parsing or Markdown validation. It neither compiles
+//! examples nor verifies grammar IDs, aliases, related terms, or canonical targets. `reference`
+//! supplies ownership and redirect targets; `explain` checks registry-wide integrity afterward.
+//! No diagnostics are printed and no process or external tool is started.
 
 use crate::explain::{Entry, ExplainError, Kind};
 use radix::module::driver::split_frontmatter;
@@ -32,22 +36,28 @@ struct ExemplaFrontmatter {
     category: Option<String>,
     /// Whether this term is current syntax; absent means `true`.
     canonical: Option<bool>,
-    /// Replacement term for a non-canonical entry.
+    /// Replacement term for a non-canonical entry; absent is retained as `None`. Registry
+    /// construction, not this parser, enforces that a replacement is present and canonical.
     canonical_term: Option<String>,
     /// Reader locale the example source is written in; `en` (the default)
-    /// needs no marker.
+    /// needs no marker. Absent also leaves the extracted source unmarked; other values are
+    /// inserted literally without checking that the locale exists.
     locale: Option<String>,
-    /// One-sentence summary; normalized to end with a period.
+    /// Summary text, required but normalized before validation by trimming and appending
+    /// a period. This does not enforce one sentence or nonempty prose.
     summary: Option<String>,
-    /// Compact syntax-contract line.
+    /// Compact syntax-contract text; required and nonempty after trimming for validation,
+    /// but stored verbatim and not parsed as language syntax.
     syntax: Option<String>,
-    /// Grammar production ids the exemplum exercises.
+    /// Grammar production IDs the author associates with this entry; empty means none.
+    /// These are copied without checking the grammar.
     #[serde(default)]
     grammar: Vec<String>,
     /// Alternate queries that resolve to the primary term.
     #[serde(default)]
     aliases: Vec<String>,
-    /// Cross-reference terms.
+    /// Cross-reference keys, copied in authored order. Empty means no related keys; registry
+    /// construction checks that supplied keys exist.
     #[serde(default)]
     related: Vec<String>,
 }
@@ -59,14 +69,21 @@ struct ExemplaFrontmatter {
 /// is the table's, not necessarily the frontmatter's own `term`. The
 /// frontmatter's aliases are kept only when its `term` equals the override —
 /// aliases belong to the file's primary term and must not attach to every
-/// term the file happens to mention.
+/// term the file happens to mention. This function does not require the override to appear in
+/// `explains`, so its caller owns that association. `path_label` is only error context.
+///
+/// Leading blank/`#` lines become prose; the remainder becomes one fenced source example. A
+/// non-`en` locale is preserved in synthesized example frontmatter, not used to parse the text.
+/// `canonical` defaults to true; absent alias/grammar/related lists are empty. Structured
+/// `examples` and `legacy` lists are always empty because examples live in `Entry::body`.
 ///
 /// # Errors
 ///
 /// Returns an error when the frontmatter is missing or cannot be split, when it
 /// does not parse as TOML, when it lacks the `kind`, `category`, `summary` or
 /// `syntax` field, when `kind` is unknown, or when the assembled entry fails
-/// validation.
+/// local content checks (nonempty syntax/body and a recognizable example fence). Success
+/// does not prove registry references resolve or that the example compiles.
 pub fn entry_from_exempla(
     path_label: &str,
     source: &str,
@@ -136,10 +153,17 @@ pub fn entry_from_exempla(
 
 /// Build a legacy explain entry from a redirect row and its canonical target.
 ///
+/// The caller must pair `canonical` with the matching `canonical_entry`; neither name agreement
+/// nor the entry's canonical flag is checked here. Category, syntax, and related keys are cloned;
+/// the body uses the first canonical `fab` block, falling back to its whole nonempty body.
+/// The result is non-canonical `Kind::Legacy` with `canonical_term = Some(canonical)` and empty
+/// alias/grammar/structured-example/legacy lists. Inputs are not mutated.
+///
 /// # Errors
 ///
 /// Returns an error if the constructed entry fails validation: empty syntax or
-/// summary, an empty body, or a body without a fab code example.
+/// summary after normalization, an empty body, or a body without a recognizable `fab` fence.
+/// Errors carry `legacy-redirects.toml:<redirect_term>`; registry-wide validation happens later.
 pub fn legacy_entry_from_redirect(
     redirect_term: &str,
     canonical: &str,
@@ -192,6 +216,8 @@ fn build_entry_body(comment_header: &str, fab_source: &str, locale: Option<&str>
 /// Prefix the example with a source frontmatter when the exemplum declares a
 /// non-en reader locale, so the extracted block is a complete file that
 /// selects its own reader locale from frontmatter instead of parsing as en.
+/// `None` leaves the text unchanged. The caller has already filtered out `en`; this helper
+/// interpolates any supplied locale literally, without TOML escaping or locale validation.
 fn with_source_locale_frontmatter(source: &str, locale: Option<&str>) -> String {
     match locale {
         Some(locale) => format!("+++\nlocale = \"{locale}\"\n+++\n{source}"),
@@ -267,8 +293,9 @@ fn comment_header_to_prose(header: &str) -> String {
 }
 
 /// The trimmed code inside the first fenced `fab` block of `body`, or `None`
-/// when there is none. Used both to extract examples and to check that an
-/// entry carries one.
+/// when the opening marker, following newline, or closing marker is missing. Used both to
+/// extract examples and to check their presence. This is a substring search, not Markdown
+/// parsing: it accepts fence-tag prefixes and does not require nonempty code.
 fn first_fab_block(body: &str) -> Option<&str> {
     let start = body.find("```fab")?;
     let code_start = body[start..].find('\n')? + start + 1;
@@ -276,8 +303,9 @@ fn first_fab_block(body: &str) -> Option<&str> {
     Some(body[code_start..code_end].trim())
 }
 
-/// Ensure the summary reads as one sentence ending in a period, whatever the
-/// corpus author wrote.
+/// Trim the summary and append a period unless it already ends in one.
+/// This does not enforce a single sentence or nonempty prose: whitespace-only input becomes
+/// `.` and other punctuation still receives a trailing period.
 fn normalize_summary(summary: &str) -> String {
     let summary = summary.trim().to_owned();
     if summary.ends_with('.') {
@@ -309,8 +337,9 @@ fn parse_exempla_kind(path_label: &str, value: &str) -> Result<Kind, ExplainErro
 }
 
 /// The minimum every corpus entry must carry: a syntax line, a summary, and
-/// a body containing at least one fenced `fab` example — so each explain
-/// output teaches both the shape and a working example.
+/// a body containing a recognizable fenced `fab` example. These are help-content shape
+/// checks, not proof of a working example, a nonempty code block, valid metadata references,
+/// or compiler acceptance. Callers normalize summaries before this check.
 fn validate_exempla_entry(path_label: &str, entry: &Entry) -> Result<(), ExplainError> {
     if entry.syntax.trim().is_empty() {
         return Err(ExplainError::new(format!(

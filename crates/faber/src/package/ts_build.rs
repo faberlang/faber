@@ -4,7 +4,8 @@
 //! plan through package analysis, merges the embedded backend recipe with `[target.ts]`,
 //! prepares a compiled runtime through `ts_runtime`, writes the project, and runs its build
 //! command. The default tools are `tsc` and `node`; recipe overrides remain argument vectors,
-//! not shell scripts, and executable lookup uses `PATH`.
+//! not shell scripts. Executable lookup searches `PATH` or checks an explicitly supplied path;
+//! finding a file does not establish that it can be executed.
 //!
 //! The build-owned tree is rooted at the layout's `target/faber/ts`:
 //!
@@ -79,6 +80,8 @@ fn run_scratch_root(process_id: u32) -> PathBuf {
 /// Analyze and emit `input`, write its Node project, and run the merged build recipe.
 ///
 /// Requires a TypeScript-target `config` and a layout whose target tree may be overwritten.
+/// `input` and `layout` must identify the same program; their agreement is not checked here.
+/// Use absolute layout paths so the launcher remains valid when the child changes directory.
 /// Provider modules are appended to the local file plan. A present package manifest can
 /// override recipe commands/options; absence uses the embedded default. The build tool is
 /// resolved before project writes, although analysis and embedded-runtime materialization
@@ -96,6 +99,8 @@ pub(crate) fn build_ts_program(
     input: &Path,
     layout: &BuildLayout,
 ) -> Result<TsProgram, Vec<Diagnostic>> {
+    // The seam returns a fallible file plan inside a fallible package analysis. Keep both
+    // error layers: neither an analysis failure nor a source-emission failure permits a build.
     let files = radix::program::emit::package_rust_runtime_plan(
         config,
         input,
@@ -128,7 +133,8 @@ pub(crate) fn build_ts_program(
                 .and_then(|manifest| manifest.target.get("ts")),
         );
 
-    // Name a missing build tool before any file is written.
+    // Resolve before replacing the project so a missing tool preserves the previous build.
+    // Earlier analysis and embedded-runtime extraction may already have touched their caches.
     let build_tool = require_tool(&recipe.build).map_err(|diag| vec![diag])?;
 
     let name = sanitize_file_stem(layout.binary_name());
@@ -198,6 +204,8 @@ fn write_project(
     }
     install_runtime(compiled_runtime_dir, root)?;
 
+    // ES-module imports are relative to the launcher, not the caller's current directory.
+    // Keep this path aligned with the recipe's default src-to-dist compiler layout.
     let entry_js = files.entry.with_extension("js");
     let launcher = format!(
         "#!/usr/bin/env node\nimport \"../dist/{}\";\n",
@@ -269,7 +277,7 @@ pub(crate) fn run_ts_program(
 /// working directory. Signal termination is mapped by `exit_code_of` rather than re-raised.
 ///
 /// Configuration, discovery, build, and launch failures are rendered in `diagnostic_mode` and
-/// exit through the package diagnostic classifier. This function never returns or unwinds;
+/// exit through the package diagnostic classifier. This function exits rather than returning;
 /// neither persistent projects nor manifestless scratch trees are cleaned up here.
 pub fn cmd_run_ts(
     input: &Path,
@@ -288,8 +296,6 @@ pub fn cmd_run_ts(
                 diagnostic_mode,
             ),
         };
-    // A single `.fab` file has no package of its own: its project goes to a
-    // scratch directory instead of beside the source.
     // A manifestless file has no package-owned target tree. Keep concurrent
     // `faber run` processes from clearing one another's generated projects.
     let scratch = run_scratch_root(std::process::id());
