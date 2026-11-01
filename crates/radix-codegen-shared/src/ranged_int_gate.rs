@@ -7,7 +7,7 @@
 //! range and change what a store does. This gate rejects any module whose type
 //! table names a ranged integer before an emitter runs, naming the type and the
 //! target. A target that gains the store lowering is added to
-//! [`Target::lowers_ranged_int`].
+//! `Target::lowers_ranged_int`.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;

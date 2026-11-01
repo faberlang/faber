@@ -6,7 +6,7 @@
 //! print a bounded primitive for it, which is a wrong program, not a missing
 //! one. This gate rejects any module whose type table names `inf` before a
 //! HIR emitter runs, naming the target, so no backend can miscompile it
-//! silently. A target that gains a carrier is added to [`target_admits_inf`].
+//! silently. A target that gains a carrier is added to `target_admits_inf`.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
