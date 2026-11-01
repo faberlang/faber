@@ -11,7 +11,7 @@
 //! analyses and the AIR reverse-mode differentiation pass consume one
 //! implementation; this module only re-exports it, giving `radix-semantic`
 //! consumers one import site beside the unifier it mirrors. The alignment
-//! rule mirrors [`super::IndexUnifier::unify_broadcast`]: left-pad the
+//! rule mirrors `super::IndexUnifier::unify_broadcast`: left-pad the
 //! shorter shape with literal `1` dims, then mark every axis where the
 //! operand has literal `1` and the result does not.
 //!
