@@ -1,198 +1,280 @@
-//! Canonical compiler-owned receiver intrinsic catalog.
+//! Immutable signature recipes for compiler-owned methods and constructors.
 //!
-//! Each row is the single source of truth for Faber spellings, arity, semantic
-//! return/param shapes, and MIR classification. Backends keep target-specific
-//! lowering adapters; they must not grow parallel string tables for promoted
-//! intrinsics.
+//! Rows own canonical names, declared arities, parameter/result recipes, diagnostic issue
+//! overrides, and lowering tags. They contain no arena-local type IDs: semantic analysis
+//! interprets the recipes using the receiver's type components and its own inference state.
+//! Directional conversation views have a separate name-only catalog because their typing is
+//! bespoke. Locale spellings, final shape constraints, and target implementations live elsewhere.
+//!
+//! Method keys are `(receiver, name, generic count, value count)`; namespace keys substitute
+//! an owner string for the receiver. Value counts exclude the receiver and generics, and
+//! parameter recipes are in argument order. Catalog invariant tests check complete-key
+//! uniqueness and require namespace rows to declare generics. Construction here does not
+//! validate arbitrary public row values, emit diagnostics, access files, or launch processes.
+//!
+//! `lib.rs` owns indexes and lookup ambiguity policy. Semantic recipe interpretation lives in
+//! `radix-semantic/src/passes/typecheck/intrinsics.rs`; namespace constructors are handled in
+//! its neighbouring `call.rs` and `tensor_type_directed.rs`. Lowering tags guide consumers such
+//! as `radix-mir-lower/src/lower/runtime.rs`, but a row is not a target-support guarantee.
 
 use radix_types::{GenericParamSort, MirAtomicOp, MirCollectionOp, MirMathFunction};
 
-/// Compiler-owned intrinsic receiver families.
+/// A dispatch family for compiler-owned receiver methods, not a complete semantic type.
+///
+/// Bounded forms and some distinct semantic types share a family. The ordered mapping is owned
+/// by `receivers_for_type` in `lib.rs`; element, shape, access, and target restrictions remain
+/// consumer checks. A family alone neither authorizes a source spelling nor proves a call valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntrinsicReceiver {
+    /// List methods, also shared by byte buffers; capacity and length ranges stay in the type.
     Lista,
+    /// Map methods parameterized by key and value types; callers adapt ledger receivers here.
     Tabula,
+    /// Set methods parameterized by the element type.
     Copia,
+    /// Text methods, also used after the ASCII family for bounded ASCII receivers.
     Textus,
-    /// Bare `ascii` cord. Owns `cursor` only — do not route through Textus.
+    /// ASCII cursor methods; bare ASCII uses only this family, not the text family.
     Ascii,
-    /// Shared `numerus` and `fractus` surface (`absolutum`, `signum`, ...).
+    /// Shared integer/float methods; float and modular-word restrictions are checked elsewhere.
     Numeric,
-    /// `fractus`-only rounding helpers.
+    /// Float-specific rounding and scalar math, tried before the shared numeric family.
     Fractus,
-    /// Indexed `tensor<T, Figura>` container (any element type; arithmetic gated separately).
+    /// Tensor methods whose element/shape legality is established during semantic analysis.
     Tensor,
-    /// Register-class `matrix<T, [R, C]>` value (numeric elements).
+    /// Fixed-shape, rank-two register values; numeric element and shape rules are separate.
     Matrix,
-    /// Sparse `sparsa<T, Figura>` container (numeric-only in v1).
+    /// Sparse tensor methods; semantic analysis requires numeric elements.
     Sparsa,
-    /// Register-class `vector<T, size N>` (numeric elements).
+    /// Fixed-length register vectors; element and lane constraints are checked by consumers.
     Vector,
-    /// Numeric `intervallum<T>` interval.
+    /// Numeric interval queries and algebra; stride restrictions are not encoded here.
     Intervallum,
-    /// Storage-sensitive `atomic<T>` cell operations.
+    /// Atomic-cell operations; payload and storage support are not implied by this tag.
     Atomic,
-    /// FIFO `queue<T[, N]>` collection.
+    /// FIFO queue methods for plain and capacity-bounded receivers.
     Queue,
-    /// LIFO `stack<T[, N]>` collection.
+    /// LIFO stack methods for plain and capacity-bounded receivers.
     Stack,
-    /// `regex` pattern carrier (compile-time literal; `consentit` match verb).
+    /// Compiled regex methods operating on text, including matching and replacement.
     Regex,
-    /// One regex match (RD-3: no source type name; reached only through
-    /// `regex.inventa` results). Owns the accessor family.
+    /// Regex match accessors; the match type is reached through inference, not a source type name.
     Match,
 }
 
-/// Parameter slot shape relative to the receiver's element/key/value types.
+/// A value-parameter recipe interpreted in the receiver's semantic type context.
+///
+/// Recipes are not type IDs or runtime layouts. Element/key/value components must be available
+/// where required; scalar `Inner` falls back to the receiver type. Callback and tensor recipes
+/// need specialized inference or shape checks rather than a fixed monomorphic signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntrinsicParamKind {
+    /// Receiver element type, or the whole receiver type for a scalar numeric method.
     Inner,
+    /// Map key type `K`; requires keyed receiver context.
     Key,
+    /// Map value type `V`; requires keyed receiver context.
     Value,
+    /// A `numerus` index/count/axis slot; bounds and marker rules are checked separately.
     NumerusIndex,
+    /// A text value, independent of the receiver element type.
     Textus,
-    /// A `textus` or a one-parameter closure from the receiver's match to
-    /// `textus` (RX-5, RD-5): the regex `muta` replacement slot. Typecheck picks
-    /// the form by the argument expression; both forms return `textus`.
+    /// Regex replacement: text, or a syntactic one-argument match-to-text closure.
+    /// The checker selects callback typing from the argument expression; this is not an
+    /// ordinary union of text and function types.
     TextusOrReplacer,
+    /// A set of the receiver element type, for set algebra and subset tests.
     SetInner,
+    /// A one-argument element-to-boolean callback for filtering, testing, or searching.
     Predicate,
+    /// An element-to-inferred-result callback, also used to infer a sort key.
     Mapper,
+    /// A two-argument `(accumulator, element) -> accumulator` callback.
+    /// Specialized higher-order checking relates its accumulator type to the seed slot.
     Reducer,
+    /// The seed value sharing the reducer accumulator type, not a receiver element by default.
     Accumulator,
-    /// `lista<numerus>` shape or index vectors for tensor methods.
+    /// A numeric list used for shape, offset, or coordinate arguments.
+    /// Tensor-family checking admits integer element widths structurally; rank, bounds, and
+    /// allowed shape holes depend on the method rather than this recipe alone.
     NumerusArray,
-    /// `lista<T>` where `T` is the receiver element type (tensor flat data).
+    /// A list of the receiver element type, used for flat tensor data and list extension.
     ElementArray,
-    /// `tensor<u32, [n]>` row-id vector for `gather`: a rank-1 `u32` tensor
-    /// whose extent `n` travels with the value (campaign rule 11) and becomes
-    /// the result's row count. Never a `lista`: an unbounded collection is not
-    /// a kernel buffer (rule 12.3).
+    /// A rank-one `u32` tensor of row IDs for `gather`, with an inferred extent `n`.
+    /// The extent determines the result row count. A list is not interchangeable with this
+    /// tensor operand; shape constraints relate the argument to the gather result.
     TensorIndexIds,
-    /// Another value of the same receiver type (`intervallum` algebra operands).
+    /// The whole receiver type, used for interval and register-value operands.
+    /// Specialized matrix/vector checking can refine this placeholder, for example to accept
+    /// a vector in matrix `applica` or a scalar in vector multiplication.
     ReceiverSelf,
-    /// `tensor<same element, fresh shape>` peer operand for broadcast elementwise
-    /// arithmetic. The element is strict-unified against the receiver element; the
-    /// shape is left unconstrained so broadcast can form the result shape.
+    /// A tensor with the receiver element type and an independent shape hole.
+    /// Element compatibility is strict; broadcasting and method-specific shape constraints
+    /// must be checked separately rather than forcing the peer shape equal to the receiver.
     TensorPeer,
-    /// `tensor<same element, fresh shape>` peer operand for rank-2 `matmul`.
-    /// The element is strict-unified against the receiver element; the shape is
-    /// constrained by contraction semantics (not broadcast) in the typecheck path.
+    /// A same-element tensor with an independent shape hole for matrix contraction.
+    /// The checker constrains rank two and matching inner dimensions, not broadcasting.
     TensorMatmulPeer,
-    /// Atomic operation value with the same element type as the receiver cell.
+    /// Exactly the atomic cell payload type; no scalar-receiver fallback applies.
     AtomicElement,
 }
 
-/// Return-type shape resolved against receiver element/key/value context.
+/// A result-type recipe, resolved during semantic analysis rather than by this catalog.
+///
+/// The receiver provides element/key/value types. Mapper and reducer results require callback
+/// inference; shape-changing methods can refine nominally receiver-preserving recipes. These
+/// tags describe value results, independently of a row's alternate-exit policy. Optional reads
+/// use ordinary nullable types, not sentinel indices or an extra layer of optionality.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntrinsicReturnKind {
+    /// No value result (`vacuum`); the mutation classifier treats this as an in-place method.
     Vacuum,
+    /// A boolean predicate result.
     Bool,
+    /// A bare `numerus` result, commonly a length, count, rank, or match offset.
     Numerus,
+    /// A text result, not the receiver element type.
     Textus,
+    /// The receiver element or atomic payload type; sparse reads use zero for absent entries.
     Inner,
-    /// The receiver's map value type `V` (`tabula.apud`: the checked read).
+    /// The map value type `V`, used for the checked `tabula.apud` read.
     Value,
+    /// The numeric receiver element type; nonnumeric elements are diagnosed by the checker.
     NumericInner,
-    /// Element type for floats; the 64-bit cap by the range rule for integers
-    /// (d11-6 ruling 21), the same typing as the `summa` construct.
+    /// Numeric reduction total, using the same typing helper as the `summa` construct.
+    /// Host bounded integers widen to signed/unsigned 64-bit totals; float, unbounded, and
+    /// device-function elements retain their type. This is not a runtime overflow policy.
     NumericSum,
+    /// An element or `nihil` when an optional read/removal/search finds nothing.
+    /// Existing nullable elements are not wrapped again. The checker returns the element
+    /// directly for list-end reads on length-ranged arrays; predicate searches stay nullable.
     OptionInner,
+    /// A map value or `nihil` for a missing key; already-nullable values are not rewrapped.
     OptionValue,
+    /// A list of receiver elements, normally unbounded.
+    /// For tensor/sparse `magnitudines`, the checker instead produces numeric extents and
+    /// bounds the list by rank when rank is statically known.
     ArrayInner,
+    /// A list of map keys; iteration order is not specified by this result recipe.
     ArrayKey,
+    /// A list of map values; iteration order is not specified by this result recipe.
     ArrayValue,
+    /// A set of receiver elements, as for set filtering or algebra.
     SetInner,
+    /// The receiver type unless specialized checking computes a changed shape.
+    /// Shape-changing tensor methods use fresh shape inference; matrix transpose and matrix
+    /// application also refine their result rather than copying the receiver type blindly.
     SameAsReceiver,
-    /// `receiver ∪ nihil` for fallible interval algebra (`inter`, `union`).
+    /// A receiver-shaped result or `nihil`, for partial interval algebra or matrix inversion.
     OptionReceiver,
-    /// `numerus ∪ nihil` — the argmax/argmin index-or-nihil shape (LSR-W0):
-    /// the winning index, or `nihil` for an empty source (never a −1
-    /// sentinel). Requires an ordered numeric element.
+    /// A numeric extremum index, or `nihil` for an empty source; never a `-1` sentinel.
+    /// Semantic analysis requires numeric elements. Tie and floating-point selection behavior
+    /// belong to the `MirCollectionOp` extrema operations, not to this type recipe.
     OptionNumerus,
+    /// A bare `numerus` result for float rounding; the input float width is not preserved.
     NumerusFromFractus,
-    /// `fractus<f64>` for `numerus` elements, else the matching `fractus<W>` width.
-    /// Used by tensor `media` to dodge the integer-division trap.
+    /// Float mean result: `fractus<f64>` for integer elements, matching width for floats.
+    /// Unsupported elements/widths are rejected by the checker rather than using integer division.
     FractusFromElement,
-    /// `tensor<same element, same shape>` for sparsa `densata` materialization.
+    /// A dense tensor retaining the sparse receiver element type and shape.
     DenseFromSparsa,
-    /// `tensor<same element, [n, last-of-receiver]>` row-gather result, where
-    /// `n` is the extent of the `tensor<u32, [n]>` ids operand. Resolved to a
-    /// fresh-shape tensor in the typecheck path and pinned to
-    /// `[n, last-of-receiver]` by the tensor shape constraints; the MIR
-    /// `TensorGather` op is shape-transforming (not `TensorGet`/`TensorSlice`).
+    /// A tensor retaining the element type with gather-derived shape `[n, last extent]`.
+    /// The result initially has a fresh shape hole; tensor constraints relate `n` to the
+    /// rank-one ID tensor. This recipe alone does not validate row indices or dimensions.
     GatherShape,
+    /// A list of the inferred mapper result type, resolved in the higher-order checker.
     MapperArray,
-    /// `set<U>` where `U` is the mapper return type (`copia.mappata`).
+    /// A set of the inferred mapper result type, not a list (`copia.mappata`).
     MapperSet,
+    /// The inferred accumulator type shared by the seed and reducer result.
     ReducerInfer,
-    /// `lista` of prefix results for a serial higher-order scan.
+    /// A list of inferred accumulator values for a serial prefix scan.
+    /// The seed is not included: one updated value is appended per source element, so an empty
+    /// source yields an empty list.
     ReducerArray,
+    /// A list of text segments, as for text or regex splitting.
     TextusArray,
-    /// `match ∪ nihil` — the `regex.inventa` result (RD-3: the match type has
-    /// no source name; it is only ever read through this option and inference).
+    /// An inferred regex match or `nihil` when no match exists; no source type name is required.
     OptionMatch,
-    /// `lista<match>` — the `regex.collecta` result (RD-3: no source name for
-    /// the element type).
+    /// A list of inferred regex matches; an empty list means no matches.
     MatchArray,
-    /// `textus ∪ nihil` — a capture group's text, or `nihil` when the group did
-    /// not participate or does not exist.
+    /// Text or `nihil` for an unavailable read/capture.
+    /// For capture groups, absence includes both a nonexistent group and a nonparticipating one.
     OptionTextus,
-    /// `cursor<littera>` — the `ascii.cursor()` / `textus.cursor()` scalar walk (D10.1).
+    /// A `cursor<littera>` for walking text or ASCII scalars, not byte offsets.
     CursorLittera,
-    /// The bound type of the first Typus generic (`formata`).
+    /// The type bound to the first declared type generic, validated as a tensor for `formata`.
     GenericTypus,
 }
 
-/// How MIR should treat a promoted intrinsic, when applicable.
+/// A dispatch tag for lowering, not a proof of target availability.
+///
+/// Direct operations can be extracted without interpretation. Higher-order and special tags
+/// require dedicated lowering paths. `CodegenOnly` means no direct operation is recorded here;
+/// it does not prohibit a MIR consumer from implementing a special expansion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntrinsicMirKind {
+    /// A direct collection/math operation; arguments and result still require validated types.
     Collection(MirCollectionOp),
+    /// A direct atomic operation; receiver storage and payload legality are checked elsewhere.
     Atomic(MirAtomicOp),
+    /// Short-circuit predicate conjunction over a list; empty input is true.
     HigherOrderAll,
+    /// Short-circuit predicate disjunction over a list; empty input is false.
     HigherOrderAny,
-    /// `reperta` (en `find`): the first element, in list order, whose
-    /// predicate holds, as `T ∪ nihil`. Stops at the first match like `quilibet`.
+    /// First list element satisfying the predicate, or `nihil`; stops at the first match.
     HigherOrderFind,
-    /// `extende` (en `extend`): append every element of another list of the
-    /// same element type, in order, in place. Lowered as one element-wise
-    /// append per argument element; it has no single MIR collection op.
+    /// Append each source element in order, in place, through a dedicated loop expansion.
+    /// There is no callback and no single collection operation for the whole join.
     ListExtend,
+    /// Callback-based filtering of a list or set, preserving the collection family.
     HigherOrderFiltrata,
+    /// Callback-based mapping with an inferred output element type for lists or sets.
     HigherOrderMap,
+    /// Seeded serial fold with a shared accumulator type and one final result.
     HigherOrderReduce,
-    /// Stable sort by a key selector (D1.7): `ordina(key)` in place,
-    /// `ordinata(key)` as a new `lista`. Keys are numbers or `textus`.
+    /// Key-selector sorting, with numeric or text keys.
+    /// The catalog retains both in-place and copy-result rows; current semantic checking
+    /// accepts the in-place form and rejects keyed copy-sort as `sorted_key_retired`.
     HigherOrderSortBy,
-    /// Base-lane target-codegen scan; MIR has no lista scan op yet.
+    /// Seeded serial prefix scan, expanded by MIR lowering into collection operations.
     HigherOrderCumulata,
-    /// Lowered directly in target codegen without a MIR collection op.
+    /// No direct MIR operation recorded in this row.
+    /// Consumers may implement specialized lowering (for example numeric operators or SiLU)
+    /// or refuse the method; this tag alone establishes neither support nor refusal.
     CodegenOnly,
-    /// Lowered as `MirIntrinsic::TensorLimes` with a resolved edge-policy payload.
+    /// A tensor edge-policy operation requiring a resolved policy payload during MIR lowering.
     TensorLimes,
 }
 
-/// Static `=` default for a catalog generic. Interned at typecheck.
+/// An arena-independent default for a declared catalog generic.
+///
+/// Semantic analysis interns the represented type in its own arena before generic binding;
+/// the catalog stores neither a type ID nor an inference variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogGenericDefault {
-    /// `valor` — the sermo view payload default.
+    /// The primitive `valor` payload default for an untyped conversation view.
     Valor,
 }
 
-/// Static catalog generic declaration.
+/// An ordered generic declaration stored without arena-local symbols or types.
 ///
-/// Catalog rows cannot hold interned [`radix_types::GenericParamDescriptor`]
-/// values at static init. Typecheck interns these names into descriptors and
-/// then uses the shared generic binder. An empty list on a row means explicit
-/// angle-bracket arguments are illegal.
+/// Semantic setup must intern the name before typechecking translates it to a descriptor and
+/// uses the shared generic binder. This type stores declarations only: constructors do not
+/// validate names or sort/default compatibility. An empty generic slice on a method row means
+/// explicit angle-bracket arguments are not accepted by semantic checking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CatalogGenericParam {
+    /// Canonical binder name, pre-interned by semantic setup; not a localized source spelling.
     pub name: &'static str,
+    /// Whether binding supplies a type, a magnitude, or another supported generic sort.
     pub sort: GenericParamSort,
+    /// Default when the caller omits this argument; `None` makes the declaration required.
     pub default: Option<CatalogGenericDefault>,
 }
 
 impl CatalogGenericParam {
+    /// Declare a required type generic with `name` stored verbatim and no interning or validation.
     #[must_use]
     pub const fn typus(name: &'static str) -> Self {
         Self {
@@ -202,6 +284,9 @@ impl CatalogGenericParam {
         }
     }
 
+    /// Declare a type generic defaulting to primitive `valor` when omitted.
+    ///
+    /// Stores `name` verbatim; semantic analysis resolves the default in its own type arena.
     #[must_use]
     pub const fn typus_default_valor(name: &'static str) -> Self {
         Self {
@@ -211,6 +296,7 @@ impl CatalogGenericParam {
         }
     }
 
+    /// Declare a required magnitude generic, such as a tensor rotation dimension.
     #[must_use]
     pub const fn magnitudo(name: &'static str) -> Self {
         Self {
@@ -221,48 +307,70 @@ impl CatalogGenericParam {
     }
 }
 
-/// One compiler-owned intrinsic method row.
+/// One compiler-owned receiver signature and its checking/lowering policy.
+///
+/// Catalog rows have `arg_count == params.len()`, ordered generic declarations, and a unique
+/// complete lookup key `(receiver, faber_name, generic.len(), arg_count)`. Public fields allow
+/// synthetic rows, so constructing this type does not enforce those invariants. Typechecking
+/// interprets recipes and applies method-specific refinements; this is not a complete `FuncSig`
+/// or a certificate that any source call or target implementation is valid.
 #[derive(Debug, Clone, Copy)]
 pub struct MethodIntrinsic {
+    /// Family under which lookup indexes this row; concrete receiver type details live elsewhere.
     pub receiver: IntrinsicReceiver,
+    /// Exact canonical method identity; reader packs authorize and translate source spellings.
     pub faber_name: &'static str,
+    /// Ordered call-local generic declarations; an empty slice forbids explicit generics.
+    /// Defaults reduce the required count but remain part of declared generic arity.
     pub generic: &'static [CatalogGenericParam],
+    /// Number of value arguments, excluding the receiver and explicit generic arguments.
     pub arg_count: usize,
+    /// One recipe per value argument in source order; empty exactly for a zero-value signature.
     pub params: &'static [IntrinsicParamKind],
+    /// Value-result recipe, independent of the alternate-exit channel.
     pub return_kind: IntrinsicReturnKind,
+    /// Lowering classification; not a guarantee of support on a particular target.
     pub mir_kind: IntrinsicMirKind,
+    /// Diagnostic issue override for too few explicit generic arguments.
+    /// `None` uses the checker's ordinary wrong-type-argument-count issue.
     pub missing_generic_issue: Option<&'static str>,
+    /// Diagnostic issue override for too many explicit generic arguments.
+    /// `None` uses the ordinary wrong-type-argument-count issue; strings are identities, not prose.
     pub excess_generic_issue: Option<&'static str>,
+    /// Diagnostic issue override when a zero-value row receives value arguments.
+    /// `None` uses ordinary wrong-arity reporting. Nonzero arity errors are checked later by
+    /// signature-specific paths, not by this override alone.
     pub value_arity_issue: Option<&'static str>,
-    /// The row declares a `⇥ textus` alternate exit: a call needs a handler, a
-    /// `⊥` default or an enclosing `⇥` (D17.8), exactly like a user function that
-    /// declares `⇥`. The failure value is the runtime failure text.
+    /// Whether the row declares a `textus` alternate exit.
+    /// Semantic checking requires a local handler, a permitted default, or compatible enclosing
+    /// error propagation unless a static access proof removes failure. `false` is not a blanket
+    /// infallibility guarantee: bounded growth and minimum-length removals add failure from the
+    /// receiver type even when the shared row has no alternate exit.
     pub failable: bool,
-    /// A failable row's index-argument position. When a static range proof
-    /// shows that argument within the receiver's extents, the call cannot
-    /// fail and needs no handler (the "a literal proven to fit cannot fail"
-    /// rule of numeric conversion); a provably out-of-range index is a
-    /// compile-time `index_provably_out_of_bounds`. `None` on rows that are
-    /// not failable or have no provable range.
+    /// Zero-based index-vector argument considered for a static range proof on a failable row.
+    /// A proven in-range tensor/matrix access needs no handler; proven out-of-range access
+    /// reports `index_provably_out_of_bounds`. Unknown ranges retain the alternate-exit check.
+    /// `None` means this row supplies no such index slot, not that all bounds are safe.
     pub range_checked_arg: Option<usize>,
-    /// A row whose argument at this index is an `axis` marker slot (need
-    /// bc775857): the call declares it with the `axis` word, and the word on
-    /// any other argument is `axis_marker_unexpected`. `None` on rows with no
-    /// axis argument.
+    /// Zero-based argument position requiring the `axis` marker; `None` declares no axis slot.
+    /// The checker requires the marker there and rejects it on any other argument. This field
+    /// does not validate the axis value or rank, and must index `params` when present.
     pub axis_arg: Option<usize>,
 }
 
 impl MethodIntrinsic {
+    /// Return the declared generic count, including defaults; zero denotes a nongeneric row.
     #[must_use]
     pub fn generic_arity(&self) -> usize {
         self.generic.len()
     }
 
-    /// Whether this row reads or removes an end of a list: `primus`,
-    /// `ultimus`, `decapita`, `detrahe`. On a list length range whose
-    /// minimum is one or more (`list<T, size 1…∞>`, need) the list is
-    /// never empty, so these return `T` instead of `T ∪ none`; the removals
-    /// report a violated minimum on `⇥`.
+    /// Whether the canonical name is a first/last read or removal.
+    ///
+    /// Tests only `primus`, `ultimus`, `decapita`, and `detrahe`, not the family or signature.
+    /// Semantic checking combines this with length-ranged list context to remove nullable
+    /// end results; removal can still fail when it would violate the receiver's minimum.
+    /// Predicate search is deliberately excluded because a nonempty list need not match.
     #[must_use]
     pub fn reads_list_end(&self) -> bool {
         matches!(
@@ -272,9 +380,10 @@ impl MethodIntrinsic {
     }
 }
 
-/// One catalog row with every policy field at its macro default. Arms of
-/// [`intrinsic!`] supply only the MIR classification; a row that needs a
-/// non-default policy field spells that field explicitly instead.
+/// Build a nongeneric row with no diagnostic overrides, alternate exit, range slot, or axis slot.
+///
+/// Keeping policy defaults in one place prevents classification-specific macro arms from
+/// drifting. Rows needing exceptions use explicit fields plus struct update syntax.
 macro_rules! intrinsic_row {
     ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, $mir_kind:expr) => {
         MethodIntrinsic {
@@ -295,6 +404,10 @@ macro_rules! intrinsic_row {
     };
 }
 
+/// Translate compact catalog notation into a row with a fully typed lowering classification.
+///
+/// Scalar and tensor math use distinct operation wrappers even when the function is the same.
+/// The supplied arity and parameter slice must agree; expansion does not check that invariant.
 macro_rules! intrinsic {
     ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, collection $op:ident) => {
         intrinsic_row!(
@@ -348,11 +461,12 @@ macro_rules! intrinsic {
     };
 }
 
-/// The type-expression constructor's dispatch row. The Tensor receiver row
-/// retired (tensor-conversions C3), but the constructor path — check lane,
-/// MIR `collection_method_op`, Rust emit — still lowers through
-/// `TensorCreate` and needs this entry's param/return contract. Not in
-/// [`INTRINSICS`]: the method surface stays retired.
+/// An isolated signature recipe for type-expression tensor construction.
+///
+/// The two value slots describe initial data and a numeric shape, with a receiver-shaped
+/// result and `TensorCreate` operation. Constructor adapters can reuse this classification
+/// without registering `crea` as a tensor receiver method: the row is deliberately absent
+/// from [`INTRINSICS`] and therefore cannot be found by ordinary method lookup.
 pub static TENSOR_CONSTRUCTOR_ENTRY: MethodIntrinsic = intrinsic!(
     Tensor,
     "crea",
@@ -362,9 +476,13 @@ pub static TENSOR_CONSTRUCTOR_ENTRY: MethodIntrinsic = intrinsic!(
     collection TensorCreate
 );
 
-/// Full promoted intrinsic catalog. Rows stay grouped by receiver; order
-/// within a receiver is presentation only, because every lookup keys on
-/// `(receiver, name, generic arity, value arity)`.
+/// The immutable catalog of compiler-owned receiver method signatures.
+///
+/// Rows are grouped by family for review, not sorted for lookup. Complete keys must be unique;
+/// name-only and value-arity lookups can still be ambiguous across overloads. `lib.rs` preserves
+/// row order within indexed buckets: exact generic lookup selects the first match, whereas
+/// other lookups refuse duplicates. Changes here do not supply locale rows, argument checking,
+/// or target implementations automatically; each consumer must interpret or reject the recipe.
 pub static INTRINSICS: &[MethodIntrinsic] = &[
     // atomic
     intrinsic!(
@@ -382,22 +500,17 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Lista, "accipe", 1, &[IntrinsicParamKind::NumerusIndex], OptionInner, collection Index),
     intrinsic!(Lista, "addita", 1, &[IntrinsicParamKind::Inner], ArrayInner, collection AppendImmutable),
     intrinsic!(Lista, "appende", 1, &[IntrinsicParamKind::Inner], Vacuum, collection Append),
-    // The sinking contract's method form: `xs.sink(v)` is one
-    // identity with the `⇜` operator twin, and it lowers to the same append.
+    // The sink method shares append's parameter, mutation, and lowering contract rather than
+    // introducing a second storage operation.
     intrinsic!(Lista, "immerge", 1, &[IntrinsicParamKind::Inner], Vacuum, collection Append),
-    // need: the `at` read (la `apud`). `c[i]` dies, `c.get(i)` is
-    // `T ∪ none`, `c.at(i)` reports an out-of-range index / missing key on `⇥`
-    // (default form `⊥`). The error payload is the runtime failure text, the
-    // same `textus` the tensor `accipe` row declares (enum code: need).
+    // Optional and checked reads share Index, but not their result/failure contracts. `apud`
+    // returns the element directly and uses an alternate exit instead of nullable absence.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(Lista, "apud", 1, &[IntrinsicParamKind::NumerusIndex], Inner, collection Index)
     },
-    // LSR-W0-SEMANTIC: the argmax/argmin method twins beside the reduction
-    // family. First-index tie law (also the parallel-combine law), empty →
-    // nihil composing with `vel`/`coalesce`, NaN law pinned to `max from`'s
-    // implemented `f64::max` fold — stated once in the `ArgMax`/`ArgMin`
-    // `MirCollectionOp` docs and pinned by the owning-crate contract tests.
+    // Extrema indices use ordinary nullable typing so empty input composes with coalescing.
+    // Selection and tie behavior belong to MirCollectionOp::ArgMax/ArgMin, not another name table.
     intrinsic!(Lista, "argmaxima", 0, &[], OptionNumerus, collection ArgMax),
     intrinsic!(Lista, "argminima", 0, &[], OptionNumerus, collection ArgMin),
     intrinsic!(Lista, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection Contains),
@@ -418,10 +531,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         ArrayInner,
         HigherOrderFiltrata
     ),
-    // `reperta` (en `find`): predicate search. Its own name and one signature;
-    // `primus` (the unconditional first element) is unchanged. The result is
-    // `T ∪ nihil` even for a bounded list of minimum size one: a match is not
-    // guaranteed.
+    // A nonempty list does not guarantee a predicate match, so search cannot share the
+    // nonnullable refinement used by unconditional first/last reads.
     intrinsic!(
         Lista,
         "reperta",
@@ -430,9 +541,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         OptionInner,
         HigherOrderFind
     ),
-    // `extende` (en `extend`): the list join. One signature: another list of the
-    // receiver's element type (a bounded list joins an unbounded one). It
-    // mutates the receiver, so the receiver must be `mut`.
+    // Extension accepts a list, not one element. Its dedicated checker restricts the growing
+    // receiver to an unbounded list/byte buffer; source lists can be bounded.
     intrinsic!(
         Lista,
         "extende",
@@ -481,9 +591,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         ArrayInner,
         HigherOrderSortBy
     ),
-    // need: the `take` trim (`prima`) reports an out-of-range count
-    // on `⇥`, the same fault family as the `at` read: the payload is data
-    // (count and list length), never prose.
+    // Taking too many elements is a recoverable bounds failure, not an implicit clamp.
+    // The explicit policy override is needed even though Take is a shared collection op.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(Lista, "prima", 1, &[IntrinsicParamKind::NumerusIndex], ArrayInner, collection Take)
@@ -506,10 +615,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         HigherOrderReduce
     ),
     intrinsic!(Lista, "detrahe", 0, &[], OptionInner, collection RemoveLast),
-    // need: the `slice` window (`sectio`) reports out-of-range
-    // bounds on `⇥`, the same fault family as the `at` read: the payload is
-    // data (start, end, list length), never prose. `Textus "sectio"` below
-    // reports the same way (Q-B3).
+    // List and text windows share a Slice op and an alternate-exit bounds contract. The row
+    // must retain failability rather than silently returning a clamped window.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(
@@ -527,8 +634,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Lista, "vacua", 0, &[], Bool, collection IsEmpty),
     // tabula
     intrinsic!(Tabula, "accipe", 1, &[IntrinsicParamKind::Key], OptionValue, collection Index),
-    // need: `apud` is the checked read; a missing key reports on `⇥`
-    // (default form `⊥`). The lista row above states the read split and payload.
+    // A missing key is an alternate exit for this checked read, not the nullable result
+    // carried by `accipe`, even though both rows classify as Index.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(Tabula, "apud", 1, &[IntrinsicParamKind::Key], Value, collection Index)
@@ -580,8 +687,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Ascii, "cursor", 0, &[], CursorLittera, collection CordCursor),
     // textus
     intrinsic!(Textus, "accipe", 1, &[IntrinsicParamKind::NumerusIndex], OptionTextus, collection Index),
-    // need: `apud` is the checked read; an out-of-range index reports
-    // on `⇥` (default form `⊥`). The lista row above states the read split and payload.
+    // Text follows the same optional/checked read split as lists: a checked result is text,
+    // while an out-of-range index uses the alternate exit.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(Textus, "apud", 1, &[IntrinsicParamKind::NumerusIndex], Textus, collection Index)
@@ -597,9 +704,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Textus, "munita", 0, &[], Textus, collection TextEscape),
     intrinsic!(Textus, "muta", 2, &[IntrinsicParamKind::Textus, IntrinsicParamKind::Textus], Textus, collection Replace),
     intrinsic!(Textus, "recide", 0, &[], Textus, collection Trim),
-    // Q-B3 (operator ruling 2026-10-15): the text window reports an
-    // out-of-range bound on `⇥` exactly like the `lista` window above; it no
-    // longer clamps.
+    // Text slicing retains the list window's recoverable bounds contract; a shared Slice
+    // operation alone would not distinguish it from an infallible signature.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(
@@ -849,10 +955,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Fractus, "rotunda", 0, &[], NumerusFromFractus, collection Round),
     intrinsic!(Fractus, "tectum", 0, &[], NumerusFromFractus, collection Ceiling),
     intrinsic!(Fractus, "trunca", 0, &[], NumerusFromFractus, collection Truncate),
-    // Scalar built-in math functions on a float (the kernel spelling
-    // `x.sqrt()`, `x.sin()`): the same functions, Latin names and IEEE
-    // semantics as the tensor lift below. Scalar `absolutum` is the numeric
-    // row above.
+    // Scalar float and lifted tensor math share function identities, but use distinct MIR
+    // wrappers so a consumer can distinguish scalar evaluation from elementwise lifting.
+    // Scalar absolute value already belongs to the shared Numeric family.
     intrinsic!(Fractus, "radix", 0, &[], SameAsReceiver, scalar_math Sqrt),
     intrinsic!(Fractus, "radix_cubica", 0, &[], SameAsReceiver, scalar_math Cbrt),
     intrinsic!(Fractus, "exponentia", 0, &[], SameAsReceiver, scalar_math Exp),
@@ -876,9 +981,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         collection SparseSet
     ),
     // tensor
-    // Q-X1 (operator ruling 2026-10-15): `longitudo` is the element count on
-    // every collection; the number of extents and the Euclidean norm are the
-    // named methods `rank` and `norm`.
+    // Length counts elements, not axes or Euclidean magnitude; rank and norm therefore need
+    // separate identities and operations despite all three having no value arguments.
     intrinsic!(Tensor, "longitudo", 0, &[], Numerus, collection Length),
     intrinsic!(Tensor, "rank", 0, &[], Numerus, collection TensorRank),
     intrinsic!(Tensor, "norm", 0, &[], Inner, collection TensorNorm),
@@ -891,9 +995,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         collection TensorReshape
     ),
-    // K11-b: the method form is the checked read; an out-of-range index is
-    // reported on `⇥` (default form `⊥`). The index form (`t[i]`) shares the MIR
-    // op but has no error channel.
+    // Checked tensor reads return the element, not an option. The index-vector slot permits
+    // static proof to remove failure; otherwise bounds errors use the alternate exit.
     MethodIntrinsic {
         failable: true,
         range_checked_arg: Some(0),
@@ -914,10 +1017,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         collection TensorAdd
     ),
-    // S6-C2: the bounded bias-broadcast add. Same tensor-peer surface as the
-    // general `addita`, but the result shape is the receiver shape and the
-    // explicit rank-extension contract ([B,D] + [D]) is enforced at the
-    // HIR→AIR construction site (lower.rs `validate_addita_bias_contract`).
+    // Bias addition shares the TensorAdd operation and peer recipe with general addition.
+    // Keep its distinct method identity for consumers that apply a narrower broadcast policy;
+    // device-specific admission is not verified here by the catalog.
     intrinsic!(
         Tensor,
         "addita_bias",
@@ -970,9 +1072,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Tensor, "minimus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Minimum),
     intrinsic!(Tensor, "summa", 0, &[], NumericSum, collection Sum),
     intrinsic!(Tensor, "media", 0, &[], FractusFromElement, collection TensorMean),
-    // K11: the method form is the checked store; an out-of-range index is
-    // reported on `⇥`. The index form (`t[i] ← v`) shares the MIR op but has no
-    // error channel.
+    // A store has no value result but can still fail. The same static index proof used by
+    // checked reads controls whether a handler is required for this write.
     MethodIntrinsic {
         failable: true,
         range_checked_arg: Some(0),
@@ -993,11 +1094,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         arg_count: 0,
         params: &[],
         return_kind: IntrinsicReturnKind::GenericTypus,
-        // Q-X10: the zero-arg generic view is a live reshape — the receiver's
-        // literal extents lower to the `lista<numerus>` shape operand the
-        // runner's `tensor_reshape` expects (ERR_FORMA_RESHAPE_COUNT guards
-        // the element count). The one-arg `forma(shape)` method keeps its own
-        // path through the shared op.
+        // A complete type argument supplies the target shape without a value argument.
+        // MIR lowering synthesizes the shape operand from that result type; the shared reshape
+        // operation still checks element count at runtime when it cannot be proven statically.
         mir_kind: IntrinsicMirKind::Collection(MirCollectionOp::TensorReshape),
         missing_generic_issue: Some("tensor_formata_complete_type_arg_required"),
         excess_generic_issue: None,
@@ -1007,11 +1106,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         axis_arg: None,
     },
     intrinsic!(Tensor, "planata", 0, &[], ArrayInner, collection TensorFlatten),
-    // CCI-1: the bounded common-case intrinsic rows (RMSNorm, RoPE, row
-    // gather). Source spellings/signatures frozen in
-    // docs/archived/common-case-intrinsics/common-case-intrinsics-contract.md;
-    // typed fail-closed contracts enforced at the HIR→AIR construction site
-    // (air/lower.rs + radix-air-nodes/src/nodes.rs validate_*_contract).
+    // Gather derives a new shape from its ID tensor, whereas normalization/rotation keep the
+    // receiver recipe and carry axis or magnitude policy. These tags alone do not establish
+    // that a target implements the specialized operation.
     intrinsic!(
         Tensor,
         "gather",
@@ -1079,15 +1176,12 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         collection TensorGelu
     ),
-    // GI3-1: SiLU is lowered by composition (`x / (1 + exp(-x))`) through
-    // existing tensor elementwise operations; it owns no MIR collection op.
+    // SiLU composes existing tensor operations as x / (1 + exp(-x)); it does not need a new
+    // collection op. Its special MIR expansion is why CodegenOnly is not a support verdict.
     intrinsic!(Tensor, "silu", 0, &[], SameAsReceiver, CodegenOnly),
-    // K5 (gpu-reset rule 15): the built-in scalar math functions lifted
-    // elementwise over a tensor. IEEE per element (domain miss is NaN,
-    // overflow is infinity); `absolutum` takes any numeric element, the rest
-    // take float elements only. User functions are never lifted. `radix`,
-    // `exponentia` and `logarithmus` are the names the AIR lane already
-    // carries for sqrt, exp and ln.
+    // Only cataloged built-in functions are lifted elementwise, not arbitrary user functions.
+    // MirMathFunction owns their identities and float-only classification: absolute value
+    // also permits integer elements, while the transcendental functions require floats.
     intrinsic!(Tensor, "absolutum", 0, &[], SameAsReceiver, math Abs),
     intrinsic!(Tensor, "radix", 0, &[], SameAsReceiver, math Sqrt),
     intrinsic!(Tensor, "radix_cubica", 0, &[], SameAsReceiver, math Cbrt),
@@ -1279,8 +1373,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         CodegenOnly
     ),
-    // `applica` param/return types are specialized in typecheck (vector peer /
-    // vector result from matrix rows×columns); registry row only owns spelling.
+    // Matrix application needs a vector peer/result derived from rows and columns. Its
+    // specialized checker replaces these placeholder receiver recipes, rather than admitting
+    // a matrix argument merely because ReceiverSelf appears in the row.
     intrinsic!(
         Matrix,
         "applica",
@@ -1289,7 +1384,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         CodegenOnly
     ),
-    // Square 2×2 / 4×4 affine inverse; singular → nihil (OptionReceiver).
+    // Inversion can be singular, so its value result is nullable independently of the
+    // alternate-exit mechanism. Concrete shape support is a consumer restriction.
     intrinsic!(Matrix, "inversa", 0, &[], OptionReceiver, CodegenOnly),
     // Rank-2 transpose: [R, C] → [C, R]. The return type is specialized in
     // typecheck (SameAsReceiver would keep the receiver shape).
@@ -1311,13 +1407,11 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         CodegenOnly
     ),
-    // Q-X1: `longitudo` is the element count (rows times columns).
+    // Matrix length is rows times columns, not the number of rows or axes.
     intrinsic!(Matrix, "longitudo", 0, &[], Numerus, collection Length),
-    // Ruling 2026-10-15 / need: the three Matrix coordinate reads.
-    // `m.get([r, c])` is the nullable read (`T ∪ none`, see the lista
-    // `accipe` above); `m.at([r, c])` and `m.set([r, c], v)` report an
-    // out-of-range coordinate on `⇥` and share the Tensor `TensorGet` /
-    // `TensorSet` MIR ops.
+    // Matrix coordinate access reuses tensor operations. Optional `accipe` differs from the
+    // checked `apud`/`ponde` contracts through its nullable result and absent alternate exit,
+    // not through a different get operation.
     intrinsic!(
         Matrix,
         "accipe",
@@ -1417,7 +1511,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         CodegenOnly
     ),
-    // Q-X1: `longitudo` is the lane count; the Euclidean norm is `norm`.
+    // Vector length is its lane count; a Euclidean norm must not share that identity.
     intrinsic!(Vector, "longitudo", 0, &[], Numerus, CodegenOnly),
     intrinsic!(Vector, "norm", 0, &[], Inner, CodegenOnly),
     intrinsic!(Vector, "normalizata", 0, &[], SameAsReceiver, CodegenOnly),
@@ -1451,23 +1545,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     ),
     intrinsic!(Intervallum, "longitudo", 0, &[], Numerus, collection IntervalLength),
     // regex
-    // G12: `consentit` (consentire, "to agree/match") — 3rd-person match verb
-    // on the `regex` receiver, same pattern as the textus predicates
-    // (`continet`/`initium`/`finis`). Spelling recorded in the G12-U1 unit
-    // report (Open Q #3 default).
+    // Matching a pattern produces a predicate, while finding retains a match object for
+    // accessors. Keeping separate identities avoids discarding that result distinction.
     intrinsic!(Regex, "consentit", 1, &[IntrinsicParamKind::Textus], Bool, collection RegexMatches),
-    // RX-3b: `find` and the match accessors. Latin names per L-6: `inventa`
-    // (ruled), then the accepted defaults `inventum`, `principium`, `terminus`,
-    // `coetus`, `nominatus`.
     intrinsic!(Regex, "inventa", 1, &[IntrinsicParamKind::Textus], OptionMatch, collection RegexFind),
-    // RX-4a: the two bulk ops. `collecta` is the accepted default; `divide` is
-    // the existing Latin name on a new receiver.
     intrinsic!(Regex, "collecta", 1, &[IntrinsicParamKind::Textus], MatchArray, collection RegexFindAll),
     intrinsic!(Regex, "divide", 1, &[IntrinsicParamKind::Textus], TextusArray, collection RegexSplit),
-    // RX-4b: literal replace on the `regex` receiver (the existing Latin name
-    // `muta` on a new receiver). RX-5 (RD-5): the second slot also accepts a
-    // `(match) → textus` closure; one row, the form is picked by the argument.
-    // `escape` is a method on `textus` (RD-6), the accepted default `munita`.
+    // Literal and callback replacement share one row; syntax-directed checking chooses the
+    // second slot's form. Text escaping is a text method, not a regex replacement mode.
     intrinsic!(Regex, "muta", 2, &[IntrinsicParamKind::Textus, IntrinsicParamKind::TextusOrReplacer], Textus, collection RegexReplace),
     // match
     intrinsic!(Match, "inventum", 0, &[], Textus, collection MatchText),
@@ -1477,57 +1562,81 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Match, "nominatus", 1, &[IntrinsicParamKind::Textus], OptionTextus, collection MatchNamed),
 ];
 
-/// How a namespace/struct catalog row publishes its result after generic binding.
+/// A namespace/struct result recipe interpreted after generic binding.
+///
+/// These calls are separate from receiver-method lookup. A tensor constructor returns the
+/// bound target type; conversation methods form a directional view of the bound payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NamespaceReturnKind {
-    /// The bound first Typus argument (`tensor.creata` / `tensor.structa`).
+    /// The first bound type argument, validated as the complete target tensor type.
     GenericTypus,
-    /// `tuus<T>` directional view.
+    /// An inbound `tuus<T>` conversation view with the bound or inferred payload type.
     SermoTuus,
-    /// `meus<T>` directional view.
+    /// An outbound `meus<T>` conversation view with the bound or inferred payload type.
     SermoMeus,
 }
 
-/// Compiler-owned namespace or named-struct intrinsic row.
+/// A constructor or conversation-view signature keyed by canonical owner and method name.
 ///
-/// Namespace constructors are not fake receivers. They share the catalog
-/// generic descriptor shape and binder with [`MethodIntrinsic`].
+/// These rows share generic descriptors with [`MethodIntrinsic`] but have no ordinary receiver
+/// parameter recipes or MIR tag. Consumers own value-argument checking and construction. The
+/// static namespace catalog requires nonempty generic declarations and unique complete keys;
+/// arbitrary public struct construction does not enforce either requirement.
 #[derive(Debug, Clone, Copy)]
 pub struct NamespaceIntrinsic {
+    /// Canonical catalog owner (`tensor` or `sermo`), not an interned definition ID.
     pub namespace: &'static str,
+    /// Canonical constructor/view identity; not necessarily the authored locale spelling.
     pub faber_name: &'static str,
+    /// Ordered generic declarations, including defaults; must be nonempty in the static catalog.
     pub generic: &'static [CatalogGenericParam],
+    /// Value-argument count excluding generics and, for conversation views, the receiver.
     pub arg_count: usize,
+    /// Issue override for too few generics; `None` uses ordinary type-argument arity reporting.
     pub missing_generic_issue: Option<&'static str>,
+    /// Issue override for too many generics; `None` uses ordinary type-argument arity reporting.
     pub excess_generic_issue: Option<&'static str>,
+    /// Issue override for value arguments on a zero-value row; `None` uses ordinary arity
+    /// reporting. Other value arities are checked by the constructor/view-specific checker.
     pub value_arity_issue: Option<&'static str>,
+    /// Qualified method label used by selected arity diagnostics, not a lookup key.
+    /// `None` omits the excess-generic diagnostic's method argument; conversation value-arity
+    /// reporting falls back to `faber_name`.
     pub diagnostic_method: Option<&'static str>,
+    /// How the bound generic type becomes the constructor result or directional view payload.
     pub return_kind: NamespaceReturnKind,
 }
 
-/// Directional views of a `sermo` conversation (`meus` outbound, `tuus`
-/// inbound).
+/// Direction of a conversation view, used to scope locale-projected method names.
+///
+/// This is a naming identity, not the nominal view type or its payload. Semantic analysis
+/// keeps the corresponding type, route, and send/receive permissions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SermoViewKind {
+    /// Outbound/send view (`meus`), whose projected catalog method closes the view.
     Meus,
+    /// Inbound/receive view (`tuus`), with receive, cursor, drain, and close method names.
     Tuus,
 }
 
-/// One locale-projected method of a directional sermo view.
+/// A directional-view method identity participating in reader-locale projection.
 ///
-/// These methods have bespoke typing in the checker, so the row carries only
-/// the canonical Latin name: it is the identity the reader packs' `[intrinsics]`
-/// rows key on (an en file writes `t.get()`, never `t.accipe()`).
-///
-/// `da` (the send view's push) is deliberately absent: the Sink<T> rename owns
-/// it, and until then it keeps its single spelling in every locale.
+/// The checker types these methods separately, so this row deliberately has no arity or type
+/// recipes. Locale `[intrinsics]` rows use the canonical name; the view scopes reverse lookup.
+/// The send verb `da` is absent from this table and is not projected through it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SermoViewMethod {
+    /// Direction in which this canonical name is registered; identical names can occur in both.
     pub view: SermoViewKind,
+    /// Canonical Latin identity used as the locale-pack key and canonicalized HIR method name.
     pub faber_name: &'static str,
 }
 
-/// Locale-projected methods of the directional sermo views.
+/// Name-only catalog for locale-projected methods of directional conversation views.
+///
+/// The checker and Faber re-emitter share these identities with locale-pack validation and
+/// reverse-name caches. Entries are scoped by view; they do not register generic namespace
+/// constructors or replace the bespoke method signatures in semantic checking.
 pub static SERMO_VIEW_METHODS: &[SermoViewMethod] = &[
     SermoViewMethod {
         view: SermoViewKind::Meus,
@@ -1551,7 +1660,12 @@ pub static SERMO_VIEW_METHODS: &[SermoViewMethod] = &[
     },
 ];
 
-/// Namespace and sermo-view catalog. Empty generic lists are illegal here.
+/// Generic tensor constructors and conversation-view constructors, keyed by owner and name.
+///
+/// Each row must declare generics even when defaults allow an empty explicit argument list.
+/// The invariant tests require unique complete keys, while namespace lookup in `lib.rs` ignores
+/// generic count and returns only a unique matching row. No receiver-method index includes
+/// these rows; the `sermo` owner routes conversation methods through the same descriptor shape.
 pub static NAMESPACE_INTRINSICS: &[NamespaceIntrinsic] = &[
     NamespaceIntrinsic {
         namespace: "sermo",

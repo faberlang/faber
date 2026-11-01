@@ -1,8 +1,21 @@
-//! The two module kinds a program is lowered into: a relocatable object for the
-//! system linker, and an in-memory JIT image for `clif-jit`.
+//! Host-native object and in-memory JIT assembly around the shared MIR lowerer.
 //!
-//! Both run the same [`lower_module`](super::lower_module); only the module the
-//! functions are defined in, the ISA flags and the entry shims differ.
+//! Both routes consume `ProgramInput`: a coherent MIR program, type table, interner, struct and
+//! closure metadata, optional entry, and display tokens. The public `emit_object`/`emit_jit`
+//! adapters in `emit.rs` prepare these from validated MIR and classify reachable capabilities;
+//! these lower-level routines do not repeat validation or capability classification.
+//!
+//! `lower_module` defines reachable functions and the appropriate entry shims. The object route
+//! returns relocatable bytes with C `main`; the JIT route finalizes executable mappings and exposes
+//! an arena-taking incipit without `main`. Neither route executes the program, writes an artifact
+//! file, or launches a linker. Cranelift can write a profiling map on Unix when `PERF_BUILDID_DIR`
+//! is set. Runtime launch/setup belongs to the caller and `runtime/clif`.
+//!
+//! Unsupported MIR and reported Cranelift errors return `Decline`; dependency panics are not caught.
+//! JIT finalization also requires every named imported function declaration to appear in the supplied
+//! runtime table or built-in libcall table. This name check is not address/signature validation and
+//! does not disable Cranelift's platform lookup fallback for symbols introduced internally during
+//! code generation.
 
 use cranelift_codegen::isa::TargetIsa;
 use cranelift_codegen::settings::{self, Configurable, Flags};
@@ -13,12 +26,12 @@ use handroll::FxHashSet;
 
 use super::{Decline, ProgramInput, cranelift_error, lower_module};
 
-/// How the program's entry is reached once the module is built.
+/// Select the exported host entry surface, without changing MIR function lowering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryMode {
-    /// A linked executable: the object also exports the C `main`.
+    /// Emit both the arena-taking incipit and C `main`, which delegates setup to the runtime.
     Process,
-    /// An in-memory image: the host calls `faber_clif_incipit` itself.
+    /// Emit only the incipit; the embedding host supplies runtime setup and the root arena.
     InProcess,
 }
 
@@ -32,8 +45,11 @@ pub(crate) enum EntryMode {
 /// compilation with "Too many return values to fit in registers". The hidden
 /// pointer is a Cranelift-internal convention: it applies to calls between
 /// functions this module compiles. Every signature crossing into the Rust
-/// runtime returns at most one value, which [`lower_module`](super::lower_module)
-/// refuses by name should that ever change.
+/// runtime returns at most one value; `lower_module` refuses any non-local
+/// declaration with multiple returns should that ever change.
+///
+/// Returns `Decline` when host ISA construction or flag configuration fails.
+/// This selects the running host, not a caller-supplied cross-compilation target.
 fn host_isa(position_independent: bool) -> Result<std::sync::Arc<dyn TargetIsa>, Decline> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(cranelift_error)?;
@@ -51,6 +67,7 @@ fn host_isa(position_independent: bool) -> Result<std::sync::Arc<dyn TargetIsa>,
         .set("enable_multi_ret_implicit_sret", "true")
         .map_err(cranelift_error)?;
     if !position_independent {
+        // JIT helpers need not be near generated code, so do not assume a colocated libcall target.
         flags
             .set("use_colocated_libcalls", "false")
             .map_err(cranelift_error)?;
@@ -61,11 +78,18 @@ fn host_isa(position_independent: bool) -> Result<std::sync::Arc<dyn TargetIsa>,
         .map_err(cranelift_error)
 }
 
-/// Lower `input` to relocatable object bytes for the host triple.
+/// Lower prepared MIR to relocatable object bytes for the running host.
+///
+/// `input` must describe validated, capability-qualified MIR with IDs, symbols, types, and layout
+/// metadata from the same program. This internal entry does not enforce those upstream proofs.
+/// Only functions reached from the optional entry are emitted; no entry produces inert shims.
+/// The result includes C `main` and runtime imports, not a linked executable. No files are written
+/// and no external tools run; linking the matching runtime is the product layer's responsibility.
 ///
 /// # Errors
 ///
-/// Returns the [`Decline`] naming the first shape the lowering cannot emit.
+/// Returns `Decline` for the first unsupported shape reached during lowering, host ISA or module
+/// construction errors, and Cranelift definition or object-serialization failures.
 pub fn lower_program(input: &ProgramInput<'_>) -> Result<Vec<u8>, Decline> {
     let isa = host_isa(true)?;
     let builder = ObjectBuilder::new(isa, "radix-mir-clif", default_libcall_names())
@@ -75,20 +99,38 @@ pub fn lower_program(input: &ProgramInput<'_>) -> Result<Vec<u8>, Decline> {
     module.finish().emit().map_err(cranelift_error)
 }
 
-/// A program compiled into this process's memory.
+/// A finalized native image whose entry can be called in the compiling process.
 ///
-/// The code lives as long as the image; dropping it leaves the mapped code in
-/// place (the JIT memory is not freed), so a pointer taken from
-/// [`JitProgram::incipit`] stays callable, but the contract is to keep the
-/// image alive for as long as the program may run.
+/// Construction resolves relocations and marks code executable; it does not run MIR. Keep the
+/// image and all supplied runtime symbols alive throughout every invocation of
+/// [`JitProgram::incipit`]. The current Cranelift system memory provider retains code/data mappings
+/// on drop, and this wrapper does not call its explicit memory-release API. That implementation
+/// detail is not permission to detach execution from the image's lifetime.
+///
+/// Invocation uses the runtime's process-wide state and may terminate the process on a trap;
+/// owning an image does not establish isolation, reentrancy, or safe concurrent execution.
 pub struct JitProgram {
+    /// Owns finalized code/data and the declarations used to retrieve entry addresses.
     module: Box<JITModule>,
+    /// Module-local ID of the exported arena-taking entry, finalized before construction.
     incipit: FuncId,
 }
 
 impl JitProgram {
-    /// The program's `faber_clif_incipit`: installs the output words, runs the
-    /// entry and returns the process exit status the entry hands back.
+    /// Return the emitted C-ABI entry pointer without executing it.
+    ///
+    /// Calling it installs display tokens, runs the selected MIR entry if one exists, and returns
+    /// an `i32` status (zero for no entry or a unit entry). A runtime trap may terminate the process.
+    /// Keep this image and its runtime symbol providers alive until the call completes.
+    ///
+    /// # Safety of the returned pointer
+    ///
+    /// The returned function is unsafe to call: its arena argument must point to a live root arena
+    /// compatible with the linked CLIF runtime, and that runtime's execution state must be set up
+    /// for the entire call. `run_program` in `runtime/clif/src/lib.rs` supplies that setup for the
+    /// product route. A null or arbitrary pointer is not an empty/default arena.
+    ///
+    /// The accessor itself is safe: successful image construction has finalized the incipit.
     #[must_use]
     pub fn incipit(&self) -> unsafe extern "C" fn(*const std::ffi::c_void) -> i32 {
         let code = self.module.get_finalized_function(self.incipit);
@@ -102,10 +144,11 @@ impl JitProgram {
     }
 }
 
-/// Libc and libm routines Cranelift may call for an operation the target has
-/// no instruction for. The explicit table replaces the dynamic-symbol lookup
-/// the JIT would otherwise fall back on, so an image resolves exactly what is
-/// listed and nothing else.
+/// Supply known libc/libm addresses for Cranelift's lowered memory and floating-point operations.
+///
+/// These addresses avoid relying on dynamic lookup for the listed helpers and also satisfy the
+/// explicit import-name check. `JITBuilder::with_isa` still retains its platform lookup fallback;
+/// registering this table does not constrain all compiler-generated relocation targets.
 fn libcall_symbols() -> Vec<(&'static str, *const u8)> {
     use std::ffi::c_void;
     unsafe extern "C" {
@@ -142,16 +185,31 @@ fn libcall_symbols() -> Vec<(&'static str, *const u8)> {
     ]
 }
 
-/// Lower `input` into this process's memory.
+/// Compile prepared MIR into a finalized image for the running host, without invoking its entry.
 ///
-/// `runtime` is the explicit table of the runtime's `extern "C"` entry points:
-/// every imported runtime symbol must be in it, and a symbol it lacks ends the
-/// compile with a named [`Decline`] instead of a failed lookup at run time.
+/// `input` has the same coherent, validated/capability-qualified precondition as object lowering.
+/// `runtime` supplies names and addresses of the matching runtime's C-ABI entry points. Every
+/// named imported function declaration must be present there or in the built-in libcall table.
+/// Duplicate names use the last supplied address; runtime entries can override built-in helpers.
+/// Null addresses and ABI mismatches are not checked. Providers must keep the supplied code valid
+/// throughout execution; successful compilation proves name coverage, not pointer safety.
+///
+/// Finalization allocates executable code/data and applies relocations in this process. It does
+/// not create an artifact file, launch tools, or install runtime execution state. Cranelift may
+/// append a profiling map on Unix if `PERF_BUILDID_DIR` is set. The returned image exposes its
+/// entry through [`JitProgram::incipit`].
 ///
 /// # Errors
 ///
-/// Returns the [`Decline`] naming the first shape the lowering cannot emit, or
-/// the runtime symbol the table does not provide.
+/// Returns `Decline` for unsupported MIR, host/module construction or definition errors, a named
+/// imported function missing from both tables, or a Cranelift finalization error. The explicit
+/// name check does not cover every internally generated libcall or remove platform lookup.
+///
+/// # Panics
+///
+/// Cranelift can panic on an unresolved relocation target, including a compiler-generated helper
+/// outside the checked declarations, or if its enabled profiling map cannot be opened. This
+/// wrapper does not catch dependency panics or turn them into `Decline`.
 pub fn lower_program_jit(
     input: &ProgramInput<'_>,
     runtime: &[(&str, *const u8)],
@@ -167,6 +225,8 @@ pub fn lower_program_jit(
         .map(|(name, _)| *name)
         .chain(libcall_symbols().into_iter().map(|(name, _)| name))
         .collect();
+    // Refuse missing declared imports before relocation; do not let platform lookup silently
+    // supply a runtime entry that the embedding host did not explicitly provide.
     for (_, declaration) in module.declarations().get_functions() {
         if declaration.linkage == Linkage::Import
             && let Some(name) = declaration.name.as_deref()
