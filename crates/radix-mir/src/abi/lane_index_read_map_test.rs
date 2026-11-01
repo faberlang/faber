@@ -676,6 +676,26 @@ fn guarded_radius_one_reads_produce_a_symmetric_lane_window_and_keep_bounds_guar
 }
 
 #[test]
+fn a_conditional_store_does_not_prove_full_lane_coverage() {
+    let mut fixture = fixture(false);
+    fixture.function.blocks[4].statements.clear();
+    let validation = MirValidationContext::new(&fixture.types);
+    assert!(
+        lane_write_maps(
+            &fixture.function,
+            &validation,
+            &fixture.signature,
+            MirLocalId(0),
+        )
+        .is_some()
+    );
+    assert!(
+        analyze(&fixture).is_none(),
+        "the path that skips the output store must refuse private partition admission"
+    );
+}
+
+#[test]
 fn dynamic_read_index_does_not_become_a_bounded_footprint() {
     let fixture = fixture(true);
     assert!(analyze(&fixture).is_none());
@@ -805,6 +825,22 @@ fn analyze_identity_sum(
 fn identity_grid_sum_returns_its_source_binding() {
     let (types, program, signature) = identity_sum_fixture(true, false, false);
     assert_eq!(analyze_identity_sum(&types, &program, &signature), Some(0));
+}
+
+#[test]
+fn overwriting_a_tensor_extent_invalidates_its_extent_proof() {
+    let (types, mut program, signature) = identity_sum_fixture(true, false, false);
+    let function = &mut program.functions[0];
+    function.blocks[0].statements.insert(
+        1,
+        assign(
+            MirPlace::temp(MirTempId(0)),
+            MirValueId(20),
+            function.temps[0].ty,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(8))),
+        ),
+    );
+    assert!(analyze_identity_sum(&types, &program, &signature).is_none());
 }
 
 #[test]

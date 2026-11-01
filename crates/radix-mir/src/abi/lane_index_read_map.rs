@@ -29,8 +29,8 @@ pub struct LaneReadMap {
     /// Declared ABI access mode.
     pub access: MirKernelResourceAccess,
     /// Whether this binding has a statically proven, complete lane-domain
-    /// write. A write resource without this proof makes the whole analysis
-    /// unknown.
+    /// write on every in-range lane path. A write resource without this proof
+    /// makes the whole analysis unknown.
     pub writes_full_lane_domain: bool,
     /// Whether the existing index proof requires a runtime bounds guard for
     /// at least one read of this resource. The footprint never removes it.
@@ -110,7 +110,8 @@ pub fn lane_read_maps(
         if resource.access == MirKernelResourceAccess::Read && has_store {
             return None;
         }
-        let writes_full_lane_domain = writes.iter().any(|write| write.binding == resource.binding);
+        let writes_full_lane_domain = writes.iter().any(|write| write.binding == resource.binding)
+            && every_lane_path_writes(function, &proof, local);
         if resource.access != MirKernelResourceAccess::Read && !writes_full_lane_domain {
             return None;
         }
@@ -129,6 +130,79 @@ pub fn lane_read_maps(
         });
     }
     Some(maps)
+}
+
+/// Prove that every in-range lane path stores to `local` before it exits.
+///
+/// `lane_write_maps` has already checked that every store through the resource
+/// is a recognized lane-coordinate write. This CFG walk supplies the missing
+/// coverage fact: one conditional store is not enough when another path can
+/// leave without writing. The entry's out-of-range return is excluded by
+/// starting at its continuing branch.
+fn every_lane_path_writes(
+    function: &MirFunction,
+    proof: &LaneIndexProof<'_>,
+    local: MirLocalId,
+) -> bool {
+    let Some(entry) = function.blocks.first() else {
+        return false;
+    };
+    let MirTerminatorKind::Branch { else_block, .. } = &entry.terminator.kind else {
+        return false;
+    };
+    let mut pending = std::collections::VecDeque::from([(*else_block, false)]);
+    let mut visited = std::collections::BTreeSet::new();
+    while let Some((id, wrote)) = pending.pop_front() {
+        if !visited.insert((id, wrote)) {
+            continue;
+        }
+        let Some(block) = function.block_by_id(id) else {
+            return false;
+        };
+        let wrote = wrote
+            || block.statements.iter().any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign { place, .. }
+                        if proof.addressed_tensor(place).is_some_and(|(target, _)| target == local)
+                )
+            });
+        let mut enqueue = |target| pending.push_back((target, wrote));
+        match &block.terminator.kind {
+            MirTerminatorKind::Return(_)
+            | MirTerminatorKind::ReturnThread
+            | MirTerminatorKind::ReturnError(_) => {
+                if !wrote {
+                    return false;
+                }
+            }
+            MirTerminatorKind::Goto(target) => enqueue(*target),
+            MirTerminatorKind::Branch {
+                then_block,
+                else_block,
+                ..
+            } => {
+                enqueue(*then_block);
+                enqueue(*else_block);
+            }
+            MirTerminatorKind::Switch { cases, default, .. } => {
+                for case in cases {
+                    enqueue(case.target);
+                }
+                enqueue(*default);
+            }
+            MirTerminatorKind::TryCall {
+                ok_block,
+                error_block,
+                ..
+            } => {
+                enqueue(*ok_block);
+                enqueue(*error_block);
+            }
+            MirTerminatorKind::Unreachable => {}
+        }
+    }
+    true
 }
 
 /// Prove that a one-dimensional integer grid sum is exactly an unmodified
@@ -291,9 +365,10 @@ pub fn lane_identity_sum(
                         return None;
                     }
                     let key = base_key(place)?;
-                    if extent_definitions
-                        .insert(key, (source_local, *axis))
-                        .is_some()
+                    if copies.contains_key(&key)
+                        || extent_definitions
+                            .insert(key, (source_local, *axis))
+                            .is_some()
                     {
                         return None;
                     }
@@ -314,7 +389,9 @@ pub fn lane_identity_sum(
                 }
                 let destination = base_key(place)?;
                 let source = operand_key(operand)?;
-                if copies.insert(destination, source).is_some() {
+                if extent_definitions.contains_key(&destination)
+                    || copies.insert(destination, source).is_some()
+                {
                     return None;
                 }
             }
