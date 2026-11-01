@@ -19,8 +19,7 @@
 
 use super::exact_int::{exact_neg, float_floor_rem, int_value};
 use super::value::{
-    Value, compare_values, effective_width, ieee_maximum, ieee_minimum, numeric_binop, round_float,
-    values_equal,
+    Value, compare_values, ieee_maximum, ieee_minimum, numeric_binop, round_float, values_equal,
 };
 use super::{Runner, RunnerError};
 use radix_lexer::Span;
@@ -149,7 +148,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let width = element
-            .and_then(|ty| effective_width(self.types, ty))
+            .and_then(|ty| self.prepared.width_facts.effective(self.types, ty))
             .unwrap_or(NumericWidth::I64);
         let computed = match op {
             MirLiftOp::Add => numeric_binop(
