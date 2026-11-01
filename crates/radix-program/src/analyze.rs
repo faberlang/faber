@@ -55,7 +55,7 @@ use crate::test_source_filter::TestSourceFilter;
 use crate::{LibraryImportBinding, PackageFile};
 use radix_module::program::{program_declaration_surface, program_export_surface};
 
-/// Reused [`artifact_plan::ModuleId`] — the one module identity in this crate.
+/// Reused `artifact_plan::ModuleId` — the one module identity in this crate.
 pub use crate::artifact_plan::ModuleId;
 
 /// Resolved local and library import edges for an [`AnalyzedProgram`].
@@ -1223,7 +1223,7 @@ fn interface_bears_device(interface: &radix_module::file_interface::FileInterfac
 /// Session-less entry (product harnesses, tests): one call mints its own
 /// driver-run session, so its memo scope ends with the load. The package
 /// analysis run threads its own shared session through
-/// [`load_package_with_session`] instead (ARCH-U3).
+/// `load_package_with_session` instead (ARCH-U3).
 /// # Errors
 /// Returns an error when the input or persisted artifact is invalid.
 pub fn load_package_with_config(
