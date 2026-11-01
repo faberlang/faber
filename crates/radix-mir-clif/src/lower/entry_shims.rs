@@ -1,7 +1,10 @@
 //! The program entry shims: `faber_clif_incipit` and, for a linked
 //! executable, the C `main`.
 
-use super::*;
+use super::{
+    AbiParam, DataId, EntryMode, FuncId, FunctionBuilder, FunctionBuilderContext, InstBuilder,
+    Linkage, Lowered, ModuleState, abi, cranelift_error, types,
+};
 
 /// `faber_clif_incipit` (tokens, then the program entry), and in
 /// [`EntryMode::Process`] the C `main`. Returns the id of the incipit.

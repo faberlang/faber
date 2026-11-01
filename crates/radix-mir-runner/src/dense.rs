@@ -1,21 +1,21 @@
 //! Host-side tensor element storage, scalar byte transport, and fixed-layout record rows.
 //!
-//! `TensorValue::data` shares a [`DenseCell`]; shapes, strides, residency, and device scheduling
+//! `TensorValue::data` shares a `DenseCell`; shapes, strides, residency, and device scheduling
 //! live in `value.rs` and `kernel_dispatch.rs`, not in this backing array. Constructors accept
-//! runner [`Value`] elements or a scalar kind; [`RecordLayout::resolve`] additionally needs the
+//! runner [`Value`] elements or a scalar kind; `RecordLayout::resolve` additionally needs the
 //! matching MIR type and struct-field metadata. Retained definition IDs and field symbols belong
 //! to that context's arenas.
 //!
 //! Scalar reads widen floats to `Value::Float` and integers to `Value::Int`, except `U64`, which
 //! uses `Value::UInt`. Explicit typed writes may round floats or range-check integers;
-//! [`DenseStorage::from_values_exact`] instead preserves read carriers and finite float bits.
+//! `DenseStorage::from_values_exact` instead preserves read carriers and finite float bits.
 //! Record rows use MIR device-layout offsets and little-endian bytes, including padding. Direct
 //! variant construction must preserve row and lane metadata; this is not a Rust struct ABI.
 //!
 //! Invalid indices, carriers, and encodings normally return `None` or `false`, not diagnostics.
 //! Deferred zeros avoid allocating an array until a write or a cell's typed slice view; rejected
 //! writes may still allocate it. Allocation and borrow panics are not converted to runner errors.
-//! No files, processes, or devices are accessed. See [`DenseCell`] for the externally maintained
+//! No files, processes, or devices are accessed. See `DenseCell` for the externally maintained
 //! aliasing discipline and the limits of its debug-only checks.
 
 use crate::value::Value;
