@@ -866,9 +866,9 @@ pub(crate) fn encode(artifact: &RunStatsArtifact) -> io::Result<String> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// Exit for a statistics emission failure: [`exit_status::SOFTWARE`] when the
+/// Exit for a statistics emission failure: `exit_status::SOFTWARE` when the
 /// artifact could not be serialized (`encode` marks that with a
-/// `serde_json::Error`), [`exit_status::CANT_CREATE`] when the file or stdout
+/// `serde_json::Error`), `exit_status::CANT_CREATE` when the file or stdout
 /// could not be written.
 pub(crate) fn exit_for_emit_error(what: &str, error: &io::Error) -> ! {
     eprintln!("error: could not write {what}: {error}");
