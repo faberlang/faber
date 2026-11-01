@@ -128,6 +128,40 @@ pub struct MirError {
     pub definition_span: Option<Span>,
 }
 
+/// Why an otherwise relevant helper was not admitted to an inferred device variant.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KernelEligibilityRejectionReason {
+    /// The body failed the explicit scalar MIR representation whitelist.
+    UnsupportedRepresentation,
+    /// A required direct call could not be resolved to another admitted candidate.
+    Dependency(MirCallee),
+    /// The source function did not carry the semantic eligibility proof.
+    NotProven,
+    /// The function was eligible but no authored eligible-scope call requested it.
+    NotRequested,
+    /// Optional tensor-body lowering failed; host lowering remains authoritative.
+    TensorLowering(Vec<MirError>),
+    /// Optional tensor variant allocation could not assign a synthetic function id.
+    FunctionIdExhaustion,
+    /// The tensor signature lacked the return type required to construct a variant.
+    MissingReturnType,
+    /// Eligibility demand had no corresponding host MIR body to clone.
+    MissingHostBody,
+}
+
+/// Attributable, non-fatal reason an inferred kernel candidate was omitted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KernelEligibilityRejection {
+    /// Original source definition, when the candidate came from named HIR.
+    pub source: Option<DefId>,
+    /// Original MIR function id; absent only when no host MIR body was available.
+    pub function: Option<MirFunctionId>,
+    /// Primary source location for the rejected body.
+    pub span: Span,
+    /// Stable machine-readable rejection category and relevant edge/details.
+    pub reason: KernelEligibilityRejectionReason,
+}
+
 impl From<super::fragment_instantiation::FragmentInstantiationError> for MirError {
     fn from(error: super::fragment_instantiation::FragmentInstantiationError) -> Self {
         Self {
@@ -236,6 +270,8 @@ pub struct LoweredMirUnit<'a> {
     /// Explicit device role, origin, visibility, and refusal facts.
     /// Never infer these from `source == None`.
     pub device_function_metadata: MirDeviceFunctionMetadataMap,
+    /// Non-fatal reasons eligible helpers were not materialized or registered.
+    pub kernel_eligibility_rejections: Vec<KernelEligibilityRejection>,
     /// Generic bodies removed from executable MIR, retained for later package specializations.
     pub generic_templates: Vec<MirFunction>,
     /// Declaration-order template parameters keyed by source definition; package linking remaps the
@@ -278,6 +314,7 @@ impl LoweredMirUnit<'_> {
             monomorphizations,
             closure_environments,
             device_function_metadata,
+            kernel_eligibility_rejections,
             generic_templates,
             generic_params,
             tensor_edge_policy_metadata,
@@ -293,6 +330,7 @@ impl LoweredMirUnit<'_> {
             monomorphizations,
             closure_environments,
             device_function_metadata,
+            kernel_eligibility_rejections,
             generic_templates,
             generic_params,
             tensor_edge_policy_metadata,
@@ -313,6 +351,7 @@ impl std::fmt::Debug for LoweredMirUnit<'_> {
             .field("monomorphizations", &self.monomorphizations)
             .field("closure_environments", &self.closure_environments)
             .field("device_function_metadata", &self.device_function_metadata)
+            .field("kernel_eligibility_rejections", &self.kernel_eligibility_rejections)
             .field("generic_templates", &self.generic_templates)
             .field("generic_params", &self.generic_params)
             .field("tensor_edge_policy_metadata", &self.tensor_edge_policy_metadata)
@@ -512,6 +551,7 @@ pub fn lower_analyzed_unit(
         functions: Vec::new(),
         closure_environments: Vec::new(),
         device_function_metadata: MirDeviceFunctionMetadataMap::default(),
+        kernel_eligibility_rejections: Vec::new(),
         pending_tensor_limes: Arc::new(Mutex::new(Vec::new())),
         deferred_tensor_limes: Vec::new(),
         struct_field_types: None,
@@ -533,6 +573,7 @@ pub fn lower_analyzed_unit(
         let functions = std::mem::take(&mut lowerer.functions);
         let closure_environments = std::mem::take(&mut lowerer.closure_environments);
         let mut device_function_metadata = std::mem::take(&mut lowerer.device_function_metadata);
+        let mut kernel_eligibility_rejections = std::mem::take(&mut lowerer.kernel_eligibility_rejections);
         let lowering_interner = interner.clone();
         drop(lowerer);
         let mut program = MirProgram { functions };
@@ -543,7 +584,12 @@ pub fn lower_analyzed_unit(
         // fragments.
         if kernel_lowering == KernelLowering::Device {
             if infer_kernel_helpers {
-                kernel_eligibility::materialize(unit, &types, &mut program, &mut device_function_metadata)?;
+                kernel_eligibility_rejections.extend(kernel_eligibility::materialize(
+                    unit,
+                    &types,
+                    &mut program,
+                    &mut device_function_metadata,
+                )?);
             }
             apply_device_form_lowering(
                 unit,
@@ -555,7 +601,12 @@ pub fn lower_analyzed_unit(
                 &generic_templates,
             )?;
         } else if infer_kernel_helpers {
-            kernel_eligibility::register_reference_candidates(unit, &types, &program, &mut device_function_metadata);
+            kernel_eligibility_rejections.extend(kernel_eligibility::register_reference_candidates(
+                unit,
+                &types,
+                &program,
+                &mut device_function_metadata,
+            ));
         }
         attach_backend_refusals(unit, &program, &mut device_function_metadata);
         // The display tokens the file holding the unit prints through: its own locale pack's words.
@@ -567,6 +618,7 @@ pub fn lower_analyzed_unit(
             monomorphizations,
             closure_environments,
             device_function_metadata,
+            kernel_eligibility_rejections,
             generic_templates,
             generic_params,
             tensor_edge_policy_metadata: MirTensorEdgePolicyMetadata {
@@ -1346,6 +1398,7 @@ struct MirLowerer<'a> {
     functions: Vec<MirFunction>,
     closure_environments: Vec<MirClosureEnvironment>,
     device_function_metadata: MirDeviceFunctionMetadataMap,
+    kernel_eligibility_rejections: Vec<KernelEligibilityRejection>,
     /// Custom policy callbacks are resolved after all source callables have MIR ids. Nested
     /// builders share this queue; final MIR carries MIDs only.
     pending_tensor_limes: Arc<Mutex<Vec<PendingTensorLimes>>>,
