@@ -11,10 +11,10 @@
 //!
 //! The emit-target row set is **derived** (defect-audit S09-3 / B3-2), never
 //! hand-typed: the universe is the CLI grammar's own enumeration
-//! ([`FaberCliTarget::value_variants`], minus the hidden `scena`, `clif-jit`
+//! (`FaberCliTarget::value_variants`, minus the hidden `scena`, `clif-jit`
 //! and `runner` spellings),
-//! row names come from [`Target`]'s `Display` (the CLI spellings), and each
-//! row's feature gate from [`Target::required_feature`] with the documented
+//! row names come from `Target`'s `Display` (the CLI spellings), and each
+//! row's feature gate from `Target::required_feature` with the documented
 //! faber-specific overrides below. A target added to the CLI joins this
 //! report by construction.
 
@@ -114,7 +114,7 @@ const FABER_CAPABILITY_ROWS: &[(&str, &str, &str)] = &[(
 /// reaches are the device routes selected by `--device`
 /// ([`DeviceChoice::run_target_spelling`], the same match that maps a device
 /// choice to its route) and the compiled targets `--target` builds and runs
-/// ([`RunTarget`]). A built FMIR image, a FHIR envelope, a native host
+/// (`RunTarget`). A built FMIR image, a FHIR envelope, a native host
 /// executable and a Rust package are build outputs, never `faber run` inputs.
 fn faber_run_reaches(target: Target) -> bool {
     let name = target.to_string();
