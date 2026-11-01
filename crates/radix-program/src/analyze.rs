@@ -1,31 +1,19 @@
 //! Package source loading and graph-wide composition of single-module analysis.
 //!
-//! Discovery in `discovery.rs` supplies a `PackageSpec`; this module validates
-//! its manifest, loads local sources, expands library imports, plans mounted
-//! commands, and analyzes local dependencies before their importers. Parsing,
-//! semantic analysis, and target qualification remain with the module driver,
-//! entered through `analyze_source_with_kernel_template_admissions`.
+//! This is the production analysis spine for a package source graph: load
+//! package files, resolve imports/libraries, extract cross-unit file
+//! interfaces, and analyze every unit through the radix driver
+//! (`analyze_source_with_kernel_template_admissions` with an
+//! `AnalyzeRequest` and the unit's package kernel-template admissions →
+//! `AnalyzedModule`).
+//! The production `AnalyzedProgram` contract is radix-program-owned; Faber's
+//! package consumers use it directly.
 //!
-//! Public entry points accept configuration and explicit product callbacks in
-//! [`AnalysisSeams`]. Path inputs should already be absolute; graph keys are
-//! lexically normalized, not filesystem-canonicalized. Loaded module names must
-//! be unique and local imports acyclic before unit analysis starts. Each node
-//! in the returned [`AnalyzedProgram`] keeps its HIR and companion arenas in one
-//! [`AnalyzedModule`]; namespace contracts, portable file interfaces, import
-//! identities, provider analyses, routes, and the prepared resolver travel with
-//! the graph. A shared `Session` preserves memo identity across per-file configs.
-//!
-//! Error diagnostics prevent a partial graph from escaping. Independent modules
-//! can still be checked after a provider fails; its importers are skipped without
-//! adding misleading missing-interface errors. Retained warnings accompany
-//! successful analysis. Test analysis checks a cooperative deadline between phases
-//! and units, not within a running loader or analysis call.
-//!
-//! Loading and delegated analysis read sources, manifests, lockfiles, and locale
-//! or library data. With `runner`, deferred compile-time initializers may link
-//! and execute over a local import closure. This module does not write artifacts
-//! or launch external tools itself; product callbacks own their effects. Source
-//! assembly continues in `emit.rs`, and package MIR preparation in `mir/driver.rs`.
+//! Product orchestration stays faber-side and enters here through explicit
+//! `AnalysisSeams` (the `RP2c` `LocaleLoader` posture): reader-locale pack
+//! loading, strict product-view manifest validation, `--library-home` /
+//! `[paths] library_home` and workspace probing, and the G4 linked-crate map
+//! from faber's artifact plan. Nothing here reads the ambient environment.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -72,10 +60,7 @@ use crate::test_source_filter::TestSourceFilter;
 use crate::{LibraryImportBinding, PackageFile};
 use radix_module::program::{program_declaration_surface, program_export_surface};
 
-/// Package-qualified graph identity shared with artifact planning.
-///
-/// The definition and its segment rules live in [`crate::artifact_plan::ModuleId`];
-/// this is a re-export, not a separate identity namespace.
+/// Reused `artifact_plan::ModuleId` — the one module identity in this crate.
 pub use crate::artifact_plan::ModuleId;
 
 /// Resolved local and library import edges for an [`AnalyzedProgram`].
@@ -1425,6 +1410,10 @@ fn interface_bears_device(interface: &radix_module::file_interface::FileInterfac
 /// and manifest callbacks are used; the resolver is already supplied. Filesystem
 /// reads occur, but no output files or external tool processes are created here.
 ///
+/// Session-less entry (product harnesses, tests): one call mints its own
+/// driver-run session, so its memo scope ends with the load. The package
+/// analysis run threads its own shared session through
+/// `load_package_with_session` instead (ARCH-U3).
 /// # Errors
 /// Returns manifest, I/O, lex/parse, import/library, locale-merge, module-name
 /// collision, or cycle diagnostics. Load failures accumulate where possible;
