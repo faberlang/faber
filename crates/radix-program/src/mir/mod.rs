@@ -16,7 +16,7 @@
 //! runtime model, and unsupported package shapes return diagnostics.
 //!
 //! Faber product surfaces stay faber-side and enter here through explicit
-//! [`MirSeams`] (the RP4 `EmissionSeams` posture): executed-lane target
+//! `MirSeams` (the RP4 `EmissionSeams` posture): executed-lane target
 //! resolution, library resolver/cache construction, the `[device]` manifest
 //! projection, the device-section builder, the host-construction route
 //! policy. Nothing here reads the ambient
