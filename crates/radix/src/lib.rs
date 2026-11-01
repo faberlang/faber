@@ -51,6 +51,8 @@ pub mod program {
         prepare_program_module_for_name, set_configured_library_home,
     };
     pub use radix_module::{CompileResult, Compiler};
+    #[cfg(feature = "hir-c")]
+    pub use radix_program::c;
     #[cfg(feature = "mir-llvm")]
     pub use radix_program::llvm;
     #[cfg(any(feature = "mir-fmir", feature = "runner", feature = "device"))]
