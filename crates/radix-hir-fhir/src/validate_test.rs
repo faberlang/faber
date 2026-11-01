@@ -2263,6 +2263,7 @@ fn artifact_with_compiled_device_contract(
     artifact.resolver.file_interfaces.push((
         Symbol(0),
         FileInterfaceSnapshot {
+            identity: None,
             const_members: Vec::new(),
             canonical_exports: Vec::new(),
             exports: vec![(

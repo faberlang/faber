@@ -1437,6 +1437,7 @@ fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
         snapshot.file_interfaces.push((
             LexSymbol(2),
             FileInterfaceSnapshot {
+                identity: None,
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
                 exports: Vec::new(),
@@ -1496,6 +1497,7 @@ fn ordinary_eligibility_contract_survives_resolver_snapshot() {
     snapshot.file_interfaces.push((
         LexSymbol(2),
         FileInterfaceSnapshot {
+            identity: None,
             const_members: Vec::new(),
             canonical_exports: Vec::new(),
             exports: Vec::new(),
