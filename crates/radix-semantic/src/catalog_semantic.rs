@@ -7,7 +7,7 @@
 //!
 //! Keep code assignments independent of enum order. The inventories below feed
 //! [`crate::all_diagnostic_specs`] for locale-pack validation; adding an enum variant also
-//! requires maintaining its inventory. [`semantic_help`] is independent of [`semantic_spec`]:
+//! requires maintaining its inventory. `semantic_help` is independent of [`semantic_spec`]:
 //! it neither supplies the spec's default on a miss nor constructs a diagnostic.
 //!
 //! Argument lookup uses the first exact name match. Values are opaque strings: empty values
