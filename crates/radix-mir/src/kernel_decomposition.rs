@@ -1,62 +1,28 @@
-//! Fusion-group decomposition (S5-U1): multi-recipe device-resident bodies →
-//! subchain kernels with explicit data-flow.
+//! Decompose straight-line device MIR into recipe or elementwise kernel subchains.
 //!
-//! The one-contract-per-kernel limit (`device_program_plans.rs`): a kernel
-//! carries exactly ONE [`CollectionKernelPlan`] under its dispatch contract,
-//! and [`kernel_plan_for_function`](crate::device_program_plans::kernel_plan_for_function)
-//! fails on a body whose complete op set mixes distinct recipes. But the MLP
-//! device-resident bodies mix recipes by construction: the forward lane
-//! `mlp_loss` carries 2×`MatMul` + `Mean`, and the matmul-VJP companion carries
-//! `Transpose` + `MatMul` + elementwise chains. This module is the MIR-level
-//! decomposition pass that splits such bodies at recipe boundaries into
-//! **subchain kernels** — each carrying exactly one recipe (or an
-//! elementwise-only body) — with explicit carried data-flow edges between
-//! them (the campaign risk row: "model subchains/multiple resources
-//! explicitly").
+//! The shared planner in `device_program_plans` resolves one collection recipe per kernel. This
+//! module chooses statement groups, records local-based producer/consumer edges and output sets,
+//! and reconstructs synthetic functions for that planner and downstream emission. It does not
+//! differentiate programs, choose a target runtime, or emit device code.
 //!
-//! # The decomposition contract
+//! Callers provide a device candidate and the matching `MirValidationContext`: local, temp, and
+//! semantic type IDs must belong to those inputs. Exactly one block is required. Collection
+//! operations must be recognized by the shared recipe/elementwise classifiers; other statements
+//! are grouped by their reads, not independently proven device-safe here. Device classification
+//! and emission remain separate gates.
 //!
-//! A device-resident function body decomposes when:
-//! - it is **single-block** (straight-line statements; control flow cannot
-//!   be sliced into an ordered kernel chain);
-//! - every statement is either a recipe op (`Sum` / `TensorMean` /
-//!   `TensorMatMul` / `TensorTranspose` / `TensorSumAxis` / `TensorSoftmax`
-//!   / `TensorLayerNorm` — the S6-P1 transformer ops are recipe boundaries
-//!   like the others — plus the GI3-1 inference recipes
-//!   `TensorRmsNorm` / `TensorRope` / `TensorGather` /
-//!   `TensorCausalMaskedSoftmax`, which follow the same
-//!   `from_transformer_op`-sibling admission path), an elementwise transform
-//!   ([`is_elementwise_collection_op`](crate::device_program_plans::is_elementwise_collection_op)),
-//!   or elementwise value math (Assign / Construct / Call);
-//! - every **live** recipe op resolves its own dispatch contract and plan.
+//! Outputs retain source statement indices and local/temp IDs. Groups are ordered, but need not
+//! be contiguous: dead recipes may be omitted and constant definitions copied into their readers.
+//! Every `consumes` index points backward. Multi-output reconstruction needs tuple types interned
+//! in a mutable copy of the matching type table before using `subchain_function`; reconstructed
+//! functions reuse the source function ID and are not independently validated program members.
 //!
-//! A body that stores into an explicit output parameter (the indexed-view
-//! kernel shape `y ⇇ d`) is carried by its FINAL subchain: that subchain is
-//! built as the indexed-view kernel the source is, so its output IS the
-//! parameter and the fused tail behind its recipe is emitted
-//! ([`KernelSubchain::output_param`]). A store to an output parameter in any
-//! earlier subchain, a second output parameter, or a read of the output
-//! parameter fails closed with a typed [`PlanMappingError`]; no path drops the
-//! store.
-//!
-//! The pass slices the statement stream at recipe-op boundaries: consecutive
-//! elementwise statements fold into the adjacent recipe subchain (the
-//! S3-B1 mul-mean forward folds its mul into the reduction load), and a new
-//! recipe op after a recipe-bearing slice starts a new subchain. Dead recipe
-//! statements (S3-A5: the destination is never read) are dropped — they are
-//! not part of the kernel's semantics and must not force a recipe boundary.
-//!
-//! Each subchain resolves its plan through the shared plan pass
-//! ([`resolve_subchain_plan`](crate::device_program_plans::resolve_subchain_plan))
-//! — the single source of recipe truth — and records which earlier
-//! subchains it consumes (its data-flow inputs). A body that cannot
-//! decompose (control flow, an unplannable op, a recipe subchain that
-//! cannot resolve) fails with a **typed** [`PlanMappingError`] — never a
-//! silent `Elementwise`.
-//!
-//! AIR remains the differentiation authority (A1): this pass only slices
-//! and re-labels existing MIR statements; it never introduces a GPU-specific
-//! AIR node or relowers semantics.
+//! Unsupported grouping, recipe/shape resolution, packed admission, explicit-output stores, or
+//! bounded storage-budget splitting return `PlanMappingError`. Elementwise expression-planning
+//! barriers instead leave an absent optional payload. Inputs are not mutated; the explicit tuple
+//! interning helper alone mutates its supplied type table. There are no diagnostics, files,
+//! processes, or launches here. The `device_program` constructor consumes these subchains, while
+//! `device::safe` uses the structural result-aggregation slot analysis.
 
 use crate::abi::{DEFAULT_STORAGE_BUFFER_LIMIT, StorageBufferLimitRecord};
 use crate::device_program_plans::{
@@ -71,101 +37,88 @@ use crate::{
     MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType,
     MirValidationContext, MirValueKind,
 };
-// The decomposition's own scan helpers moved to `crate::collection_ops`; the
-// collection-op types remain in scope for the `#[path]` test module.
+// Tests build collection-call fixtures through the same types used by the shared classifiers.
 #[cfg(test)]
 use crate::{MirCollectionOp, MirIntrinsic, MirRuntimeCall};
 use handroll::FxHashSet;
 use radix_types::{Type, TypeId, TypeTable};
 use std::collections::{BTreeMap, BTreeSet};
 
+// Bound cut search work even when many adjacent statement boundaries cannot satisfy the ABI.
 const PD18_MAX_CANDIDATES: usize = 25;
 
-/// One decomposed kernel subchain: a contiguous statement slice of the
-/// source function carrying exactly one recipe (or an elementwise-only
-/// body), plus the data-flow edges that connect it to the rest of the chain.
+/// One ordered group of source statements and the data-flow facts needed to emit it.
+///
+/// A group resolves to one recipe plan or `Elementwise`. Indices refer to the same source
+/// function's sole block; constant sinking and dead-recipe removal can make them non-contiguous.
+/// Public fields can be constructed or changed by callers, so these invariants describe derived
+/// values, not validation enforced by the type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KernelSubchain {
-    /// Statement indices into the source function's single block, in order
-    /// (the slice this kernel lowers from).
+    /// Source-block statement indices, in source order; constants can appear in multiple groups.
     pub statements: Vec<usize>,
-    /// The single plan this subchain carries (elementwise-only subchains
-    /// carry [`CollectionKernelPlan::Elementwise`]).
+    /// Shared collection classification; `Elementwise` does not itself prove device-safe
+    /// emission.
     pub plan: CollectionKernelPlan,
-    /// Typed elementwise expression plan for a legal elementwise-only
-    /// subchain. `None` when [`Self::plan`] is a recipe or when the slice
-    /// hits a typed [`crate::elementwise_plan::ElementwiseBarrierError`]. The
-    /// collection-plan classification is unchanged: this is additive
-    /// payload, not a replacement for [`CollectionKernelPlan::Elementwise`].
+    /// Expression payload for an elementwise group that passed `plan_elementwise`. `None` means
+    /// either a recipe plan or a rejected elementwise candidate; the barrier error is not
+    /// retained and the collection classification remains `Elementwise`.
     pub elementwise_plan: Option<ElementwisePlan>,
-    /// Indices into [`KernelDecomposition::subchains`] whose produced local
-    /// this subchain reads — its explicit carried data-flow inputs.
+    /// Earlier subchain indices whose written locals intersect this group's external inputs.
+    /// Derived in ascending index order without duplicates; empty for an independent root. This
+    /// tracks all matching earlier writers, not a general reaching-definitions analysis.
     pub consumes: Vec<usize>,
-    /// The local this subchain produces — the destination of the last
-    /// destination-writing statement in the slice — when a later subchain
-    /// consumes it.
+    /// Last local destination in statement order, or `None` if no statement writes a local. This
+    /// is recorded even if no later group consumes it; use `outputs` for exposed buffer locals.
     pub produced: Option<MirLocalId>,
-    /// The locals this subchain must expose as kernel outputs (D-2a): the
-    /// recipe result (the subchain's primary/current output) plus every
-    /// local it writes that a LATER subchain of the same function reads.
-    /// The last subchain's output set is the function's return local
-    /// (unchanged). Deterministic order: primary first, then the additional
-    /// consumed locals by ascending local id.
-    ///
-    /// D-2b-1 materializes this set on the synthetic subchain function: an
-    /// intermediate subchain with additional outputs returns a TUPLE of
-    /// `outputs` (`[primary, extra_outputs...]`), which the emission
-    /// signature carries as `extra_outputs` and the emitters' multi-output
-    /// tuple-tail paths lower.
+    /// Locals exposed as kernel outputs, with primary output first where applicable. An
+    /// intermediate recipe keeps its result first, then later-consumed writes in ascending local
+    /// ID order; an intermediate elementwise group exposes later-consumed writes in that order.
+    /// The final group exposes written return-tuple fields in tuple order, or its written return
+    /// local. The vector can be empty, including for a purely explicit-output-parameter shape.
+    /// Multi-output synthetic returns flatten into distinct ABI output resources.
     pub outputs: Vec<MirLocalId>,
-    /// The source function's explicit output parameter (the `varia` tensor
-    /// parameter of an indexed-view kernel, `y ⇇ d`) this subchain stores
-    /// into. Only the LAST subchain can carry it: the final store is the
-    /// kernel's output, so that subchain is built as a whole-function
-    /// indexed-view kernel whose output IS this parameter (its synthetic
-    /// declares the parameter and the source's trailing index parameters)
-    /// instead of a contract-shaped kernel that binds the recipe result as
-    /// its output and would write a dead local.
+    /// Explicit mutable output parameter carried by the final group's indexed-view ABI, if
+    /// needed. `None` means no override: no parameter store, or the return/recipe ABI already
+    /// binds it. An earlier store, multiple stored output parameters, or a statement read of the
+    /// selected output parameter rejects decomposition rather than silently losing the write.
     pub output_param: Option<MirLocalId>,
 }
 
 impl Eq for KernelSubchain {}
 
 impl KernelSubchain {
-    /// The typed elementwise expression plan when this subchain is a legal
-    /// elementwise-only candidate.
+    /// Borrow the optional expression payload without retrying planning.
+    ///
+    /// `None` has the same recipe-or-barrier meaning as [`Self::elementwise_plan`].
     #[must_use]
     pub fn expression_plan(&self) -> Option<&ElementwisePlan> {
         self.elementwise_plan.as_ref()
     }
 }
 
-/// The ordered subchain kernels of one decomposed device-resident function.
+/// Ordered subchain plan for one source function; empty when no statements survive grouping.
+///
+/// It stores indices rather than an owned source copy. Reconstruct using the same source snapshot
+/// and compatible type table; editing the source invalidates those indices and facts.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct KernelDecomposition {
-    /// Ordered subchain kernels (each carries exactly one recipe or an
-    /// elementwise-only body; a subchain at index `i` may consume the
-    /// produced local of any earlier subchain).
+    /// Groups in derived order; each dependency in `consumes` refers to an earlier position. An
+    /// empty vector is not a refusal: empty bodies and bodies containing only skipped dead
+    /// recipes can produce it. The constructor decides how to materialize such a body.
     pub subchains: Vec<KernelSubchain>,
 }
 
-/// Decompose a device-resident function body into fusion-group subchain
-/// kernels (S5-U1).
+/// Group one device candidate using the shared conservative storage-buffer limit.
 ///
-/// The pass slices the statement stream at recipe-op boundaries, folds
-/// elementwise statements into the adjacent subchain, drops dead recipe
-/// statements (S3-A5), resolves each subchain's plan through the shared
-/// plan pass, attaches a typed [`ElementwisePlan`] to a legal
-/// elementwise-only subchain, and records the explicit data-flow edges
-/// (which earlier subchain's produced local each subchain consumes).
-///
-/// Fail-closed: a multi-block (control-flow) body, a statement with a
-/// collection op that is neither recipe nor elementwise, or a recipe
-/// subchain whose contract/plan cannot resolve is a typed
-/// [`PlanMappingError`] — never a silent `Elementwise`.
+/// Delegates to [`decompose_kernel_function_with_limit`]. The context must resolve this source's
+/// types and layouts; single-block shape is checked here, but device safety is not revalidated.
+/// No source statements or context tables are changed.
 ///
 /// # Errors
-/// Returns [`PlanMappingError`] on any of the fail-closed conditions above.
+///
+/// Returns [`PlanMappingError`] for unsupported grouping, plan resolution, packed admission,
+/// explicit-output use, or an oversized elementwise body that the bounded splitter cannot admit.
 pub fn decompose_kernel_function(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -173,20 +126,32 @@ pub fn decompose_kernel_function(
     decompose_kernel_function_with_limit(function, validation, DEFAULT_STORAGE_BUFFER_LIMIT)
 }
 
-/// Decompose a device-resident function body against an explicit lane-owned
-/// storage-buffer capacity. The default wrapper keeps the shared conservative
-/// minimum across admitted lanes.
+/// Group a device candidate using an explicit target storage-buffer capacity.
+///
+/// Splits at recipe boundaries and independent producer lineages, skips recipe statements whose
+/// local destination is never read, sinks eligible constants, and derives plans and local-based
+/// edges from the resulting groups. Returned tuple assembly is an ABI boundary, not a new join.
+///
+/// `function` and `validation` must describe the same typed device candidate. This pass does not
+/// validate arbitrary calls or terminators as device-safe. The limit applies to splitting an
+/// oversized single-group elementwise body returning a reconstructible tuple; it is not a final
+/// ABI capacity proof for every recipe or already-multigroup body. Consumers still synthesize and
+/// validate each group's emission signature. An elementwise planning barrier is represented by
+/// `None` in `elementwise_plan`, not an error from this function.
 ///
 /// # Errors
-/// Returns [`PlanMappingError`] on any fail-closed decomposition condition.
+///
+/// Returns [`PlanMappingError`] for zero or multiple blocks, unsupported collection operations,
+/// unresolved recipe contracts/plans, packed-operation refusal, unsupported mutable-output use,
+/// or an oversized elementwise body with no admitted split. The splitter examines at most 25
+/// candidate ends per cut; refusal need not mean that no possible partition exists.
 pub fn decompose_kernel_function_with_limit(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
     limit: StorageBufferLimitRecord,
 ) -> Result<KernelDecomposition, PlanMappingError> {
-    // The closed lineages a statement's reads resolve to (params and the
-    // open slice's own writes contribute nothing; temps resolve to the
-    // slice containing their definition).
+    // Ignore source inputs and current-group definitions: only reads from already closed
+    // producers can require a new group boundary. Temps carry lineage for call/forward pairs.
     fn cross_reads(
         statement: &MirStatement,
         current_writes: &BTreeSet<MirLocalId>,
@@ -215,10 +180,8 @@ pub fn decompose_kernel_function_with_limit(
         cross
     }
 
-    // Close the open slice: its writes and temp definitions take the
-    // closed slice's lineage for the rest of the walk.
-    // Foreign-arity note (kcm Unit 1A): allowed as-is; flagged by stage 2
-    // while authored-form closeout ran — not part of that goal.
+    // Keep lineage publication and all open-slice state resets together: a partial close would
+    // make subsequent reads appear to depend on a still-open producer.
     #[allow(clippy::too_many_arguments)]
     fn close_current(
         slices: &mut Vec<Vec<usize>>,
@@ -244,7 +207,7 @@ pub fn decompose_kernel_function_with_limit(
         *current_has_recipe = false;
     }
 
-    // Record one statement's writes into the open slice's sets.
+    // Local and temp writes both hide earlier lineage until this group closes.
     fn record_writes(
         statement: &MirStatement,
         current_writes: &mut BTreeSet<MirLocalId>,
@@ -265,19 +228,8 @@ pub fn decompose_kernel_function_with_limit(
     }
     let block = &function.blocks[0];
 
-    // Slice the statement stream at recipe boundaries AND along producer
-    // lineages. `current` holds the source statement indices of the open
-    // subchain; `current_has_recipe` tracks whether it adopted a recipe;
-    // `current_lineage` tracks the closed subchains whose written locals the
-    // open slice reads. Source adjacency is not a dependency: an elementwise
-    // statement folds into the open slice only when it introduces no NEW
-    // lineage — an elementwise join of an independent producer lineage
-    // becomes its own elementwise subchain (fork/join truth, so the plan
-    // never manufactures an edge between independent roots). A recipe
-    // arriving at a lineage-carrying slice starts a new subchain instead of
-    // adopting the completed join; the lineage-free elementwise prefix
-    // still folds into the recipe it feeds (S3-B1). The returned tuple
-    // assembly folds by ABI contract (D-6), not by adjacency.
+    // Track producer lineage separately from source adjacency. A new lineage can require an
+    // elementwise join group instead of fusion into a recipe that happens to precede it.
     let mut slices: Vec<Vec<usize>> = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     let mut current_has_recipe = false;
@@ -287,8 +239,7 @@ pub fn decompose_kernel_function_with_limit(
     let mut lineage_of_local: BTreeMap<MirLocalId, usize> = BTreeMap::new();
     let mut lineage_of_temp: BTreeMap<MirTempId, usize> = BTreeMap::new();
 
-    // The returned place base: the tuple-return assembly is the ABI's
-    // output boundary, not a schedulable join.
+    // Match by base so both local- and temp-return tuple assembly share the output-boundary rule.
     let returned_base: Option<MirPlaceBase> = match &block.terminator.kind {
         MirTerminatorKind::Return(Some(MirOperand::Place(place))) => Some(place.base.clone()),
         MirTerminatorKind::Return(Some(MirOperand::Temp(temp))) => Some(MirPlaceBase::Temp(*temp)),
@@ -311,22 +262,16 @@ pub fn decompose_kernel_function_with_limit(
         )
     };
 
-    // Walk the statement stream. An elementwise statement (value math or
-    // an elementwise collection op) folds into the open slice only when its
-    // cross-reads stay within the slice's lineage; the first statement that
-    // reads a NEW producer lineage closes the open slice and starts an
-    // elementwise JOIN slice whose lineage is the union of everything it
-    // reads — later elementwise statements accumulate into that join (a
-    // fan-in of any arity is one join child). A recipe closes a join slice
-    // and opens a fresh recipe slice; the lineage-free elementwise prefix
-    // still folds into the recipe it feeds (S3-B1). Source adjacency never
-    // manufactures an edge between independent roots.
+    // A recipe closes any recipe-bearing or lineage-carrying group. A lineage-free prefix can
+    // still fuse into its first recipe. Elementwise statements with new producer reads open a
+    // join unless the open group is already a join, in which case it absorbs the extra lineage.
+    // Returned tuple assembly is handled separately because it defines the ABI output boundary.
     let mut index = 0usize;
     while index < block.statements.len() {
         let statement = &block.statements[index];
         if let Some(op) = crate::collection_ops::statement_collection_op(statement) {
             if is_recipe_op(op) {
-                // S3-A5: a recipe op whose result is never read is dead — not
+                // A recipe op whose local result is never read is treated as dead — not
                 // part of the kernel semantics, and it must not force a recipe
                 // boundary or a contract the live plan does not carry.
                 if statement_destination_is_dead(function, statement) {
@@ -358,7 +303,7 @@ pub fn decompose_kernel_function_with_limit(
                 )));
             }
         } else if is_return_assembly(statement) {
-            // D-6: the returned tuple assembly folds into the open slice
+            // The returned tuple assembly folds into the open slice
             // by ABI contract — it is the output boundary, not a join.
             current.push(index);
             record_writes(statement, &mut current_writes, &mut current_temp_defs);
@@ -375,13 +320,13 @@ pub fn decompose_kernel_function_with_limit(
             &lineage_of_temp,
         );
         if cross.is_subset(&current_lineage) {
-            // Plain fold into the open slice.
+            // Existing producer dependencies suffice; no extra launch boundary is needed.
         } else if !current_lineage.is_empty() && !current_has_recipe {
             // An open JOIN slice absorbs a further producer lineage —
             // fan-in of any arity is one join child.
             current_lineage.extend(&cross);
         } else {
-            // Close the open slice and start a join with this lineage.
+            // A recipe cannot absorb an unrelated producer's elementwise join.
             if !current.is_empty() {
                 close_current(
                     &mut slices,
@@ -414,13 +359,9 @@ pub fn decompose_kernel_function_with_limit(
         );
     }
 
-    // The per-kernel storage-buffer budget: a whole body whose emission
-    // signature exceeds it (train_step_bert_linear: 24 tensor params + the
-    // lr scalar + a 12-tuple return = 37 buffers; Metal's `[[buffer(N)]]`
-    // maximum is 31) cannot be emitted as ONE kernel. An elementwise-only
-    // body splits into consecutive elementwise sub-slices so every subchain
-    // kernel fits the budget, preserving the plan semantics (the carried
-    // data-flow edges between the subchains carry the same values).
+    // Constant sinking must precede budget splitting: otherwise a shared broadcast constant
+    // becomes an artificial cross-group buffer. The budget helper handles only the remaining
+    // single-group elementwise case; signature synthesis still gates other group shapes.
     let slices = sink_constant_statements(function, block, slices);
     let slices = split_oversized_elementwise_body(function, block, slices, validation, limit)?;
 
@@ -475,19 +416,19 @@ pub fn decompose_kernel_function_with_limit(
                 validation.types.as_table(),
             );
         }
-        // The S3-A5 dead filter resolves reads against the SOURCE function
+        // The dead filter resolves reads against the source function
         // (the subchain's produced local is consumed by a later subchain,
         // invisible inside the slice itself).
         let plan = resolve_subchain_plan(&synthetic, function, validation)?;
         crate::kernel_plan::confirm_packed_admission(&synthetic, &plan)
             .map_err(|error| PlanMappingError::mapping(error.to_string()))?;
         // Additive payload: a legal elementwise-only subchain carries the
-        // OF-1 expression plan. Recipe classification stays
+        // expression plan. Recipe classification stays
         // `resolve_subchain_plan` / `kernel_plan/` — this never re-derives
         // it, and a typed `ElementwiseBarrierError` leaves the collection plan
         // as payload-less `Elementwise` (existing gates stay closed). The
         // elementwise planning synthetic is rebuilt with the join child's
-        // product-return (Unit 1A) so the planner's liveness sees the
+        // product-return so the planner's liveness sees the
         // cross-kernel read.
         let elementwise_plan = match &plan {
             CollectionKernelPlan::Elementwise => {
@@ -528,7 +469,7 @@ pub fn decompose_kernel_function_with_limit(
             }
         });
 
-        // Data-flow: subchains whose produced local this subchain reads.
+        // Dependency edges use every written local, not just the recorded last destination.
         let mut consumes = Vec::new();
         for (prior, prior_written) in written_by.iter().enumerate() {
             if prior_written.iter().any(|local| inputs.contains(local)) {
@@ -550,18 +491,10 @@ pub fn decompose_kernel_function_with_limit(
         });
     }
 
-    // The consumed-output sets (D-2a): each subchain must expose every local
-    // it writes that a LATER subchain of the same function reads (or the
-    // function returns). The recipe result stays the primary output; the
-    // consumed elementwise destinations are the additional outputs. The last
-    // subchain's output set is the function's return local — plus, for a
-    // tuple-return function (D-6), every return-tuple field local the last
-    // subchain writes: the return-tuple `Construct` binds full-tuple index
-    // `i` → local, and a gradient local assembled inside the last subchain
-    // has no distinct kernel buffer (no gradient slot to alias) unless it is
-    // exposed here as an extra output. Walk backwards accumulating each
-    // later subchain's external inputs (its synthetic params) — exactly the
-    // locals a later subchain reads from outside itself.
+    // Walk backward so every intermediate group sees the union of later external inputs.
+    // Exposing all consumed writes, not just the recipe result, gives a folded elementwise
+    // value its own buffer when a later group reads it. The final group uses the source return
+    // local or the tuple fields it writes; the tuple aggregate itself is not a device resource.
     let return_tuple_fields = source_return_tuple_fields(function);
     let mut later_inputs: BTreeSet<MirLocalId> = BTreeSet::new();
     for position in (0..subchains.len()).rev() {
@@ -569,7 +502,7 @@ pub fn decompose_kernel_function_with_limit(
         let mut outputs: Vec<MirLocalId> = Vec::new();
         if position + 1 == subchains.len() {
             if let Some(fields) = &return_tuple_fields {
-                // D-6: a tuple-return LAST subchain exposes the return-tuple
+                // A tuple-return last subchain exposes the return-tuple
                 // fields it writes (in full-tuple index order) as its output
                 // set. The return-tuple LOCAL itself is never a kernel output
                 // — the ABI flattens tuple returns into per-field device-view
@@ -613,42 +546,23 @@ pub fn decompose_kernel_function_with_limit(
     Ok(KernelDecomposition { subchains })
 }
 
-/// Split an elementwise-only body whose whole-function storage-buffer count
-/// exceeds the selected lane's storage-buffer capacity into consecutive elementwise
-/// sub-slices, each with an emission signature at or under the budget.
+/// Split only a single elementwise group when its whole-function buffer count exceeds `limit`.
 ///
-/// Only the single-slice elementwise-only shape splits (the whole-function
-/// plan gate in `kernel_plan_for_function` routes an oversized body here):
-/// the body has no recipe op, so every sub-slice stays elementwise-only and
-/// the D-2a consumed-output pass decides each subchain's output set.
+/// Counts non-vacuum parameters plus tuple fields (or one non-tuple output). Recipe-bearing and
+/// already-multigroup bodies pass through unchanged. The oversized case requires a recognized
+/// return-tuple construction and at least one written field.
 ///
-/// # Split structure
-///
-/// The statement stream is partitioned at the FIRST return-tuple
-/// field-writing statement (a statement whose destination is one of the
-/// function's return-tuple field locals):
-///
-/// 1. **Pre sub-slices** — the statements before the first field-writing
-///    statement (the `train_step` fills + scaled-grad muls). They produce
-///    the intermediate values (the scaled grads) and never alias the
-///    result-tuple output slots, so they are split greedily by the buffer
-///    budget alone.
-/// 2. **Field sub-slices** — the field-writing statements grouped in
-///    full-tuple order, plus (in the LAST sub-slice) the source return
-///    assembly (the tuple Construct + Return). Grouping the field writers
-///    separately keeps each field subchain's output-set tuple indices
-///    aligned with the full result-tuple indices, so the caller's
-///    result-tuple output slots (the S5-U5 `update_output` aliasing) stay
-///    correct: an intermediate field subchain whose outputs are fields
-///    `0..=k` aliases the params `0..=k` exactly, and the last subchain
-///    (which keeps the source return assembly) aliases the params whose
-///    update statements it carries.
+/// The pre-field and field-writing ranges are split separately so the synthetic output ordering
+/// remains compatible with caller tuple-slot aliasing. Temp call/forward pairs must stay
+/// together. Each intermediate cut exposes later-read, buffer-representable locals; multi-field
+/// sources need at least two such outputs to avoid an ambiguous single-output tuple ABI. The last
+/// group keeps the source return assembly and accounts for the full return-tuple output count.
 ///
 /// # Errors
-/// Returns [`PlanMappingError`] when the body exceeds the budget but cannot
-/// be split (no return-tuple fields written in the body, or a statement
-/// after the first field writer that is neither a field writer nor part of
-/// the return assembly).
+///
+/// Returns [`PlanMappingError`] for an unrecognized tuple return, no written field, a non-field
+/// local write in the field range (except tuple construction), no fitting cut, or exhaustion of
+/// the 25-candidate search window. This is a bounded greedy search, not an optimal partitioner.
 fn split_oversized_elementwise_body(
     function: &MirFunction,
     block: &MirBlock,
@@ -730,9 +644,8 @@ fn split_oversized_elementwise_body(
         .map(|&index| statement_temp_sets(&block.statements[index]))
         .collect();
 
-    // Precomputed suffix aggregates keep the tail check O(1) in the number
-    // of statements. `suffix_reads[k]` is the union of reads at positions
-    // >= k; the other sets describe the same range's writes and params.
+    // Cache suffix facts so candidate checks reuse sets instead of rescanning statements.
+    // Set intersections and cloning still cost work proportional to the stored IDs.
     let mut suffix_reads = vec![BTreeSet::new(); n + 1];
     let mut suffix_written = vec![BTreeSet::new(); n + 1];
     let mut suffix_params = vec![BTreeSet::new(); n + 1];
@@ -840,10 +753,8 @@ fn split_oversized_elementwise_body(
         if consumed_count == 0 {
             return false;
         }
-        // A tuple-return source's intermediate subchain must expose at
-        // least TWO consumed outputs: a single-output intermediate returns
-        // nothing (Return(None)) with the source's tuple return type, which
-        // the ABI would misread as the FULL result tuple.
+        // Require a multi-output intermediate for a multi-field source so it takes the explicit
+        // output-set tuple path, rather than retaining the source's full-tuple ABI posture.
         if fields.len() > 1 && consumed_count < 2 {
             return false;
         }
@@ -972,11 +883,12 @@ fn split_oversized_elementwise_body(
     Ok(split)
 }
 
-/// The temps a statement DEFINES (a temp destination) and REFERENCES (a temp
-/// operand) — a cut must never separate a collection call's temp result
-/// from the forward that copies it into a local (the local-based read
-/// analysis cannot see the temp linkage, so the splitter enforces it
-/// directly).
+/// Collect the temp links this splitter recognizes, as `(defined, referenced)` sets.
+///
+/// Call/runtime destinations and aggregate temp destinations are definitions; direct temp args,
+/// plain operand forwards, and ordered aggregate operand fields are references. This is narrower
+/// than full MIR use/def analysis: it does not recurse through computed values or projections. It
+/// keeps recognized call/forward pairs together when local-only dependency analysis cannot.
 fn statement_temp_sets(statement: &MirStatement) -> (BTreeSet<MirTempId>, BTreeSet<MirTempId>) {
     let mut defined = BTreeSet::new();
     let mut referenced = BTreeSet::new();
@@ -1037,6 +949,11 @@ fn statement_temp_sets(statement: &MirStatement) -> (BTreeSet<MirTempId>, BTreeS
     (defined, referenced)
 }
 
+/// Counted local/temp facts for a candidate statement range during descending cut search.
+///
+/// Counts preserve set membership when removing one statement with a repeated read or write.
+/// `params` is the set of read locals not written in the range, not an alias or liveness proof.
+/// The add walk grows ranges backward; removal shrinks the right end of a saved window.
 #[derive(Clone, Default)]
 struct SplitRangeState {
     read_counts: BTreeMap<MirLocalId, usize>,
@@ -1050,6 +967,11 @@ struct SplitRangeState {
 }
 
 impl SplitRangeState {
+    /// Add one statement to a backward-growing range; a range write suppresses that local's
+    /// input.
+    ///
+    /// Read counts are retained even for written locals so removing the final writer can restore
+    /// input membership. Temp definition/reference counts have independent membership sets.
     fn add(
         &mut self,
         written: Option<MirLocalId>,
@@ -1078,6 +1000,7 @@ impl SplitRangeState {
         }
     }
 
+    /// Remove one statement from a candidate range and restore membership from remaining counts.
     fn remove(
         &mut self,
         written: Option<MirLocalId>,
@@ -1114,6 +1037,7 @@ impl SplitRangeState {
         }
     }
 
+    /// Treat a local as an input exactly when the range reads it but contains no write to it.
     fn refresh_param(&mut self, local: MirLocalId) {
         if self.read_counts.contains_key(&local) && !self.written.contains(&local) {
             self.params.insert(local);
@@ -1123,6 +1047,7 @@ impl SplitRangeState {
     }
 }
 
+/// Remove zero-count entries so map membership can stand for presence in the current range.
 fn decrement_count<K: Ord>(counts: &mut BTreeMap<K, usize>, key: &K) {
     if let Some(count) = counts.get_mut(key) {
         if *count > 1 {
@@ -1133,6 +1058,10 @@ fn decrement_count<K: Ord>(counts: &mut BTreeMap<K, usize>, key: &K) {
     }
 }
 
+/// Cache every range `[start, max_end)` by walking backward from a fixed candidate endpoint.
+///
+/// The caller supplies parallel per-statement tables of at least `max_end` entries. Saved states
+/// let each cut search start from its largest candidate without rescanning all its statements.
 fn split_window_states(
     max_end: usize,
     written_at: &[Option<MirLocalId>],
@@ -1154,7 +1083,9 @@ fn split_window_states(
     states
 }
 
-/// The temp operand of an operand, if the operand is a plain temp.
+/// Return an operand's temp ID when directly represented as a temp or temp-based place.
+///
+/// Place projections are not inspected; constants, value IDs, and local-based places give `None`.
 fn operand_temp(operand: &MirOperand) -> Option<MirTempId> {
     match operand {
         MirOperand::Temp(temp) => Some(*temp),
@@ -1166,7 +1097,7 @@ fn operand_temp(operand: &MirOperand) -> Option<MirTempId> {
     }
 }
 
-/// The temp operand of a value, if the value is a plain temp forward.
+/// Recognize only operand-forward values; computed values yield no temp link to the splitter.
 fn value_temp(value: &crate::MirValue) -> Option<MirTempId> {
     match &value.kind {
         crate::MirValueKind::Operand(operand) => operand_temp(operand),
@@ -1174,11 +1105,11 @@ fn value_temp(value: &crate::MirValue) -> Option<MirTempId> {
     }
 }
 
-/// The return-tuple field locals in full-tuple order, for a function whose
-/// return is an ordered non-spread tuple `Construct` of plain local places —
-/// resolving the local-return and the temp-return (the real lowering's
-/// shape: the terminator returns a tuple TEMP built by a tuple `Construct`).
-/// `None` when the function does not return such a tuple.
+/// Find returned tuple fields for buffer-budget splitting, in tuple order.
+///
+/// Requires one block, a place/temp return, and a matching tuple `Construct` with ordered local
+/// place operands. Matching uses destination base only; field projections are reduced to their
+/// local bases. `None` means that this structural shape was not found, not a type error.
 fn return_tuple_field_locals(function: &MirFunction) -> Option<Vec<MirLocalId>> {
     if function.blocks.len() != 1 {
         return None;
@@ -1224,29 +1155,26 @@ fn return_tuple_field_locals(function: &MirFunction) -> Option<Vec<MirLocalId>> 
 }
 
 impl KernelDecomposition {
-    /// Build the synthetic single-recipe function the subchain at `index`
-    /// emits from (S5-U1b emitter seam).
+    /// Reconstruct one synthetic function from this decomposition and the original source.
     ///
-    /// Slices the source function's statement stream to the subchain's
-    /// statements and rebuilds the params from the subchain's data-flow
-    /// inputs — exactly the function the pass resolved the subchain's plan
-    /// from — so the emitters can lower a decomposed kernel from the same
-    /// typed facts. A scalar-return last subchain keeps the source return
-    /// terminator (the scalar-return reduction shape survives the slice). A
-    /// buffer-producing subchain returns a TUPLE of its output set
-    /// (`[primary, extra_outputs...]`) when it carries additional outputs
-    /// (D-2b-1) — or, for a tuple-return LAST subchain (D-6), when its
-    /// exposed return-tuple fields are its output set — so the emitters'
-    /// multi-output tuple-tail paths can materialize them as extra kernel
-    /// outputs; a single-output intermediate subchain returns nothing.
+    /// Retains source function/block IDs, flags, and full local/temp declarations, while
+    /// selecting statements and rebuilding input parameters. It is an emission view, not a fresh
+    /// uniquely identified program function or a new `ValidatedMir` token. Use the same source
+    /// snapshot as decomposition and a type table preserving its IDs.
+    ///
+    /// Multiple outputs return a freshly constructed tuple; a final tuple-field group also uses a
+    /// tuple even for one exposed field. Otherwise the final group keeps the source terminator,
+    /// an intermediate elementwise group returns its last local destination, and an intermediate
+    /// recipe group returns nothing with the source return type. `output_param` retains the
+    /// explicit output and trailing invocation-index parameters when an indexed-view ABI override
+    /// is needed.
     ///
     /// # Panics
-    /// Panics when `index` is out of range (callers validate against
-    /// [`Self::subchains`]), or when a multi-output subchain's tuple return
-    /// type is not interned in `types` (the caller must intern
-    /// `Type::Tuple([...])` of the output element types before building the
-    /// synthetic — the tuple element types come from the source function's
-    /// locals, which the synthetic keeps).
+    ///
+    /// Panics for an out-of-range subchain or source statement index, a source with no first
+    /// block, or a missing synthetic output-tuple type in `types`. Call
+    /// [`Self::intern_output_tuple_types`] on a compatible mutable table before reconstruction.
+    /// IDs must resolve in that table.
     #[must_use]
     pub fn subchain_function(
         &self,
@@ -1270,15 +1198,14 @@ impl KernelDecomposition {
         )
     }
 
-    /// Pre-intern the tuple return types of every multi-output intermediate
-    /// subchain into `types` (D-2b-2). `subchain_function` holds only
-    /// `&TypeTable` and fails closed when a multi-output subchain's tuple
-    /// type is missing, so callers run this (idempotent — interning is
-    /// hash-consed, and the element types come from the source function's
-    /// locals, which the synthetics keep) on the mutable table the subchain
-    /// derivation uses before building any synthetic. A multi-output LAST
-    /// subchain (a tuple-return function whose return-tuple fields are
-    /// exposed as extra outputs, D-6) is interned the same way.
+    /// Intern every tuple type needed by [`Self::subchain_function`] into a compatible type
+    /// table.
+    ///
+    /// Includes multi-output intermediate groups and final tuple-field groups, including
+    /// one-field tuples. Hash-consing makes repeated calls idempotent. Existing semantic IDs must
+    /// still resolve as in `source`; callers commonly extend a snapshot of the source type table.
+    /// This changes only the supplied table, not the source, statements, or decomposition.
+    /// Missing local types use the same source-return-type fallback as reconstruction.
     pub fn intern_output_tuple_types(&self, source: &MirFunction, types: &mut TypeTable) {
         for (position, subchain) in self.subchains.iter().enumerate() {
             let is_last = position + 1 == self.subchains.len();
@@ -1294,35 +1221,26 @@ impl KernelDecomposition {
         }
     }
 
-    /// The FULL result-tuple → local field bindings of a tuple-return
-    /// function (D-6): the return-tuple `Construct` binds full-tuple index
-    /// `i` → the local carrying that field. The last subchain keeps the
-    /// source return assembly, so these bindings describe the decomposition's
-    /// result tuple exactly as the caller's full-tuple gradient slots index
-    /// it — a companion's `gradient_slot` is a FULL result-tuple index (the
-    /// selected input's param position), never any subchain's local output
-    /// index.
+    /// Return the source tuple's field-local bindings in full result-tuple order.
     ///
-    /// `None` when the function does not return a tuple built by an ordered
-    /// non-spread `Construct` of plain local places (a scalar return, a bare
-    /// local return, or an aggregate the caller cannot index by plain local
-    /// field).
+    /// This structural scan does not use `self`. It recognizes a single-block place/temp return
+    /// and an ordered tuple `Construct` of local places with the same destination base;
+    /// projections are not rejected, and fields are reduced to local bases. `None` means an
+    /// unrecognized return shape; a recognized empty construction yields an empty vector.
+    ///
+    /// These full-tuple positions differ from a subchain's local output positions. Consumers map
+    /// a field local through [`Self::producer_position`] to find an exposed output slot.
     #[must_use]
     pub fn return_tuple_fields(&self, source: &MirFunction) -> Option<Vec<MirLocalId>> {
         source_return_tuple_fields(source)
     }
 
-    /// The producer resolution (D-6): which subchain kernel's output produces
-    /// a given local, as `(subchain index, output position in that subchain's
-    /// `outputs`)`. The output position doubles as the subchain kernel's
-    /// output-slot tuple index (the emission signature's `output` is position
-    /// 0 and each `extra_outputs` element follows), so the caller can look up
-    /// the produced buffer by `(subchain index, position)`.
+    /// Find the first exposed output for `local` as `(subchain index, output index)`.
     ///
-    /// `None` when no subchain exposes the local as an output — the local is
-    /// internal to its subchain (never read by a later subchain, so the
-    /// D-2a consumed-output pass did not expose it) and has no distinct
-    /// kernel buffer to alias.
+    /// Output positions follow each group's `outputs` ordering, the ordering used by flattened
+    /// ABI output slots. `None` means the local is not exposed by any group; it need not mean the
+    /// local was never written. With repeated output writers the first match wins, not the last
+    /// definition.
     #[must_use]
     pub fn producer_position(&self, local: MirLocalId) -> Option<(usize, usize)> {
         self.subchains
@@ -1338,19 +1256,21 @@ impl KernelDecomposition {
     }
 }
 
-/// The output-set tuple aggregation slots of a multi-output subchain
-/// (S5A-U4): the locals and temps that hold the result-tuple aggregation the
-/// ABI flattens into DISTINCT output resources.
+/// Function-local tuple storage admitted as structural result aggregation by device safety.
+///
+/// Sets name local/temp bases, not tuple values or field indices. Empty sets mean no recognized
+/// aggregation storage; recognition is structural and does not prove general tuple computation is
+/// supported on a device.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ResultAggregationSlots {
-    /// Tuple-typed locals that are the output-set tuple aggregation.
+    /// Non-empty-tuple local bases recognized as own or retained result aggregation.
     pub locals: FxHashSet<MirLocalId>,
-    /// Tuple-typed temps that are the output-set tuple aggregation.
+    /// Non-empty-tuple temp bases recognized as own or retained result aggregation.
     pub temps: FxHashSet<MirTempId>,
 }
 
 impl ResultAggregationSlots {
-    /// Whether a place base is one of the result-aggregation slots.
+    /// Whether this local/temp base is in the recognized sets; projections are not examined.
     #[must_use]
     pub fn contains(&self, base: &MirPlaceBase) -> bool {
         match base {
@@ -1360,53 +1280,23 @@ impl ResultAggregationSlots {
     }
 }
 
-/// The output-set tuple aggregation slots of one function (S5A-U4) — the
-/// device-safety gate's tuple allowance, replacing the program-level
-/// multi-output source `DefId` set (radix `ce36c1285`).
+/// Recognize result-aggregation tuple storage for the per-function device-safety gate.
 ///
-/// A slot is a result-aggregation slot — the ONLY tuple-typed
-/// local/temp/value the gate admits — when the decomposition records it as
-/// the explicit output-set tuple a multi-output subchain aggregates:
+/// Uses `types` from the same function snapshot. If the return type is a non-empty tuple, the
+/// first block's return operand can identify the function's own tuple local/temp. Missing slot
+/// types fall back to the declared return type for this check.
 ///
-/// 1. **Own result aggregation** — the function's return type is a non-empty
-///    tuple and it returns that tuple through the base of the terminator's
-///    return operand. This covers a plain tuple-return device function AND a
-///    D-2b-1 subchain synthetic whose return IS the output-set tuple (the
-///    tuple built into its fresh tuple temp by `build_subchain_function`).
+/// Also admits retained non-empty-tuple declarations when the function returns a non-empty tuple
+/// or any block returns nothing: non-parameter locals must be unread, temps must not be directly
+/// read, and each slot must either have a tuple-construction destination or no recorded write.
+/// This is a structural heuristic, not provenance stored by the decomposition or a proof that a
+/// slot was written only by tuple construction. Live unrelated tuples are not admitted by this
+/// retained-slot rule. The input function and type table are not changed.
 ///
-/// 2. **Kept source result-tuple local** — a tuple-typed local the subchain
-///    synthetics keep from the source's full local table
-///    (`build_subchain_function` clones it): the local the source's
-///    return-tuple `Construct` wrote into (D-6), which every subchain of the
-///    decomposed multi-output source declares even when the fragment's own
-///    return is the output-set tuple (the last subchain) or Vacuum (a
-///    single-output intermediate subchain — the CUDA artifact override). The
-///    local is admitted when it is never READ in the fragment (the kept
-///    aggregation is never consumed — the return assembly was replaced by
-///    the synthetic's tuple-temp construct) and the fragment returns a
-///    non-empty tuple or nothing — exactly the two synthetic shapes a
-///    decomposed multi-output source produces. An unrelated LIVE tuple
-///    aggregate in a tuple-returning source is read somewhere and stays
-///    fail-closed.
+/// # Panics
 ///
-/// Within rule 2, an intermediate subchain's kept local is never written
-/// either; a last subchain's kept local is written by the source's kept
-/// Tuple `Construct` (which survives the slice). Both are covered by
-/// admitting locals that are written only by a Tuple `Construct` (or not
-/// written at all). A local written by an ordinary `Assign`/`RuntimeCall`
-/// is not a kept aggregation and stays fail-closed even when dead.
-///
-/// 3. **Kept source result-tuple temp** — the temp analog of rule 2: a
-///    tuple-typed TEMP the subchain synthetics keep from the source's full
-///    temp table (`build_subchain_function` clones `source.temps`). A
-///    reverse-AD companion whose result aggregation lowers into a TEMP
-///    (the bert-tiny backward gradient tuple, `Return(Some(Temp(..)))`))
-///    keeps that temp in every subchain, but the synthetic's own return is a
-///    FRESH tuple temp (`needs_synthetic_tuple_return`), so the kept source
-///    tuple temp is never READ and is written only by the source's Tuple
-///    `Construct` (the last subchain) or not written at all (an intermediate
-///    subchain). It is admitted under the identical structural conditions as
-///    the kept local — and an unrelated LIVE tuple temp stays fail-closed.
+/// Panics when a non-empty-tuple-returning function has no blocks, since own-result recognition
+/// indexes the first block. Semantic type IDs must be valid in `types`.
 #[must_use]
 pub fn multi_output_result_aggregation_slots(
     function: &MirFunction,
@@ -1414,9 +1304,8 @@ pub fn multi_output_result_aggregation_slots(
 ) -> ResultAggregationSlots {
     let mut slots = ResultAggregationSlots::default();
 
-    // Rule 1: the function's OWN result aggregation — the local/temp base of
-    // the terminator's return operand when the return type is a non-empty
-    // tuple.
+    // Returning a tuple names its aggregation storage directly; keep this separate from the
+    // unread retained declarations that survive cloning a source function's full slot tables.
     if is_non_empty_tuple_type(types, function.return_ty)
         && let MirTerminatorKind::Return(Some(operand)) = &function.blocks[0].terminator.kind
     {
@@ -1460,12 +1349,18 @@ pub fn multi_output_result_aggregation_slots(
         }
     }
 
-    // Rule 2: the KEPT source result-tuple local (D-6) and its temp analog.
+    // Retained declarations need a separate rule because cloning source slot tables keeps
+    // the original aggregation even when this fragment returns a new output-set tuple.
     collect_kept_result_aggregation_slots(function, types, &mut slots);
 
     slots
 }
 
+/// Admit unread tuple declarations retained when a synthetic clones all source slots.
+///
+/// The function's return posture enables this heuristic. A tuple `Construct` destination is
+/// sufficient even if other writes exist; write sets are not partitioned by statement kind. Local
+/// reads use the shared read analysis, while temp reads use its direct-read predicate.
 fn collect_kept_result_aggregation_slots(
     function: &MirFunction,
     types: &TypeTable,
@@ -1480,7 +1375,7 @@ fn collect_kept_result_aggregation_slots(
     if returns_tuple_or_nothing {
         let mut written: FxHashSet<MirLocalId> = FxHashSet::default();
         let mut tuple_construct_destinations: FxHashSet<MirLocalId> = FxHashSet::default();
-        // S5A-U4 (rule 3): the kept source result-tuple TEMP — the temp
+        // The kept source result-tuple temp — the temp
         // analog of the kept result-tuple local. A reverse-AD companion
         // whose result aggregation lowers into a temp keeps that temp in
         // every subchain synthetic; the synthetic's own return is a FRESH
@@ -1527,12 +1422,9 @@ fn collect_kept_result_aggregation_slots(
             {
                 continue;
             }
-            // A kept source tuple temp admitted only when written solely by a
-            // Tuple `Construct` (the last subchain) or not written at all (an
-            // intermediate subchain) — mirroring the kept-local rule. A temp
-            // written by an ordinary `Assign`/`RuntimeCall` is not a kept
-            // aggregation and stays fail-closed even when dead; a LIVE tuple
-            // temp (read somewhere) is excluded above by `temp_directly_read`.
+            // Mirror the local heuristic: an unread tuple-construction destination or an
+            // unwritten tuple declaration can be retained source aggregation. The sets record
+            // presence, not exclusivity of tuple writes; this is not a general provenance proof.
             if tuple_construct_temp_destinations.contains(&temp.id)
                 || !written_temps.contains(&temp.id)
             {
@@ -1542,7 +1434,8 @@ fn collect_kept_result_aggregation_slots(
     }
 }
 
-/// Whether a type is a non-empty tuple (the S3-A1 result-tuple contract).
+/// Whether this exact semantic type is a tuple with at least one field; aliases are not
+/// unwrapped.
 fn is_non_empty_tuple_type(types: &TypeTable, ty: MirType) -> bool {
     matches!(
         types.get(ty.semantic_id()),
@@ -1550,11 +1443,10 @@ fn is_non_empty_tuple_type(types: &TypeTable, ty: MirType) -> bool {
     )
 }
 
-/// The destination temp of a statement, when it writes a temp place — the
-/// temp analog of [`crate::read_analysis::statement_destination`] (which
-/// tracks only [`MirPlaceBase::Local`]). Used by the S5A-U4 kept
-/// result-tuple temp admission (rule 3 of
-/// [`multi_output_result_aggregation_slots`]).
+/// Find a statement destination's temp base, including projected destinations.
+///
+/// Calls without a destination and local-based destinations return `None`. Complements the shared
+/// local-destination scan for retained result-aggregation recognition.
 fn statement_destination_temp(statement: &MirStatement) -> Option<MirTempId> {
     let destination: Option<&MirPlace> = match &statement.kind {
         MirStatementKind::Assign { place, .. }
@@ -1570,13 +1462,11 @@ fn statement_destination_temp(statement: &MirStatement) -> Option<MirTempId> {
     })
 }
 
-/// The FULL result-tuple → local field bindings of a tuple-return function
-/// (D-6): the return-tuple `Construct` binds full-tuple index `i` → the
-/// local carrying that field. The last subchain keeps the source return
-/// assembly, so these bindings describe the decomposition's result tuple
-/// exactly as the caller's full-tuple gradient slots index it. `None` when
-/// the function does not return a tuple built by an ordered non-spread
-/// `Construct` of plain local places.
+/// Find the source return's ordered tuple-field local bases, or `None` for other shapes.
+///
+/// Requires one block and matches tuple construction to a place/temp return by base ID, without
+/// checking projections. Both local and temp return assemblies must resolve so final subchains
+/// can expose field buffers instead of a nested tuple resource.
 fn source_return_tuple_fields(source: &MirFunction) -> Option<Vec<MirLocalId>> {
     if source.blocks.len() != 1 {
         return None;
@@ -1588,7 +1478,7 @@ fn source_return_tuple_fields(source: &MirFunction) -> Option<Vec<MirLocalId>> {
     // The returned place base: the local-return assembly resolves through the
     // local; a TEMP-return assembly (the `return tuple<..> [...]` lowering
     // constructs into a result temp) resolves through the same construct.
-    // Both shapes must resolve — a temp-shaped assembly the D-6 pass cannot
+    // Both shapes must resolve — a temp-shaped assembly the field scan cannot
     // see leaves a tuple-return last subchain without its field output set,
     // and the kept live source assembly is then an aggregate the emitters
     // refuse (the same two shapes the ABI's result-tuple scan and the
@@ -1627,11 +1517,10 @@ fn source_return_tuple_fields(source: &MirFunction) -> Option<Vec<MirLocalId>> {
     })
 }
 
-/// Whether a subchain's synthetic returns a TUPLE of its output locals (the
-/// multi-output contract): a multi-output intermediate subchain, or — D-6 —
-/// a tuple-return LAST subchain whose exposed return-tuple fields are its
-/// output set (even a single exposed field returns the 1-tuple so the ABI's
-/// result-tuple flattening stays consistent with the field buffers).
+/// Whether reconstruction must return an output-set tuple for ABI flattening.
+///
+/// Every multi-output group qualifies. A final group exposing fields of a recognized source tuple
+/// also qualifies with one output; an empty output set never triggers that special case.
 fn needs_synthetic_tuple_return(
     outputs: &[MirLocalId],
     is_last: bool,
@@ -1643,33 +1532,19 @@ fn needs_synthetic_tuple_return(
     is_last && !outputs.is_empty() && source_return_tuple_fields(source).is_some()
 }
 
-/// Build the synthetic kernel function for one subchain slice.
+/// Clone a source group into the emission-shaped synthetic used by shared planning.
 ///
-/// Params = the subchain's external inputs in read order: every local the
-/// slice reads that it does not write (source params plus locals produced by
-/// earlier subchains — the data-flow). The synthetic function keeps the
-/// SOURCE function's full local/temp tables (ids and types preserved), so
-/// every typed lookup (`operand_local_ty`, the contract resolver's shape
-/// scan) resolves exactly as it does in the source body. The last subchain
-/// returns the source function's return local (preserving the scalar-return
-/// reduction shape); an intermediate subchain returns nothing when its
-/// output set is the single recipe result, and a TUPLE of its output set
-/// (`[primary, extra_outputs...]` in `outputs` order) when it carries
-/// additional consumed outputs (D-2b-1). An ELEMENTWISE join child (Unit 1A
-/// fork/join) instead returns its last destination local: its product is the
-/// cross-kernel output, and the return makes the elementwise planner's
-/// liveness see that read while the full-ABI synthesis binds the join's
-/// output buffer.
-///
-/// `output_param` (the LAST subchain of a source that stores into an explicit
-/// output parameter) makes the synthetic an indexed-view kernel like the
-/// source: its params are the slice's inputs, then the output parameter, then
-/// the source's trailing index parameters — see
-/// [`explicit_output_subchain_params`].
+/// Keeps the source IDs and full declaration tables so existing operands and layout lookups keep
+/// their meaning. Inputs come from the statement read/write scan; an explicit-output override
+/// adds the source output and trailing unread parameters. The synthetic's return posture depends
+/// on output count, final-group status, and elementwise classification, not just the source
+/// return.
 ///
 /// # Panics
-/// Panics when an intermediate subchain carries additional outputs but the
-/// caller has not interned the tuple return type in `types`.
+///
+/// Panics for missing block/statement indices or a synthetic tuple type not already in `types`.
+/// The new tuple temp uses the declaration count as its ID, saturating to `u32::MAX`; uniqueness
+/// therefore relies on the source's temp-ID allocation convention.
 fn build_subchain_function(
     source: &MirFunction,
     indices: &[usize],
@@ -1691,21 +1566,10 @@ fn build_subchain_function(
         .map(|&index| block.statements[index].clone())
         .collect();
 
-    // D-2b-1: the return carries the subchain's consumed-output set. A
-    // multi-output subchain (an intermediate subchain with ADDITIONAL
-    // consumed outputs, or — D-6 — a tuple-return LAST subchain whose
-    // return-tuple fields are exposed as its output set) returns a TUPLE of
-    // the output locals (`[primary, extra_outputs...]` in the subchain's
-    // `outputs` order) — the multi-output contract the ABI recognizes via
-    // `result_tuple_count` (`abi.rs`). The tuple element types come from the
-    // source function's locals (the synthetic keeps the source local tables);
-    // the tuple TYPE must already be interned in `types` (mirroring the
-    // reverse-AD `find_tuple` pattern, where the gradient-tuple walk holds
-    // only `&TypeTable`). A single-output last subchain keeps the source
-    // return terminator — the return local keeps its original id, so the
-    // scalar-return reduction shape survives the slice — and a single-output
-    // intermediate subchain is a buffer-producing kernel that returns
-    // nothing.
+    // Tuple returns expose each consumed output as a distinct ABI resource. Preserve output
+    // order and source local types; interning here is impossible through the borrowed table.
+    // A final scalar group retains the source terminator, while an intermediate elementwise
+    // join needs an explicit return so the expression planner sees its cross-kernel product.
     let mut temps = source.temps.clone();
     let (terminator, return_ty) = if needs_synthetic_tuple_return(outputs, is_last, source) {
         let element_ids: Vec<TypeId> = outputs
@@ -1790,6 +1654,12 @@ fn build_subchain_function(
     }
 }
 
+/// Build owned input parameters in first-read order from the selected statements.
+///
+/// Records each statement's destination before scanning its reads, and suppresses inputs already
+/// written in the group. Names are cleared and modes become `Owned`. This is not general mutable
+/// read/write analysis: the device candidate must have a compatible straight-line shape. Missing
+/// local types use `source_local_ty`'s return-type fallback.
 fn subchain_params(source: &MirFunction, indices: &[usize]) -> Vec<MirParam> {
     let block = &source.blocks[0];
     let mut written: BTreeSet<MirLocalId> = BTreeSet::new();
@@ -1818,19 +1688,16 @@ fn subchain_params(source: &MirFunction, indices: &[usize]) -> Vec<MirParam> {
         .collect()
 }
 
-/// Move a constant statement to the subchains that read it.
+/// Copy eligible constant definitions into every group that reads them, removing unused holders.
 ///
-/// A constant (`_30 = const float 0.5`, typed as a tensor so it broadcasts) has
-/// no operands, so the slicing walk folds it into whatever slice is open. When
-/// a LATER slice reads it, it becomes an extra output of that kernel at the
-/// tensor's full extent. A recipe kernel dispatches over its own result's
-/// extent, so such an output can be larger than the dispatch covers (a
-/// `[512,16]` matmul carrying five `[512,512]` constants). The constant needs
-/// no producer: each subchain that reads one computes it, and the slice that
-/// merely held it drops it.
+/// Without sinking, a broadcast constant read by a later group becomes a cross-kernel tensor
+/// output. Its full extent can exceed the producer recipe's dispatch, leaving part unwritten.
+/// Recomputing a pure constant at each reader avoids that artificial buffer dependency.
 ///
-/// Only a constant written once, read by a slice other than the one holding it,
-/// and not returned moves; every other statement keeps its place.
+/// Candidates are unprojected constant assignments to non-parameter locals written exactly once,
+/// excluding the direct return local recognized by shared read analysis. Tuple fields are not
+/// separately excluded by that direct-return test. A definition moves only if some other group
+/// reads it; inserted indices are sorted back into source order and empty groups are removed.
 fn sink_constant_statements(
     function: &MirFunction,
     block: &MirBlock,
@@ -1892,22 +1759,20 @@ fn sink_constant_statements(
     slices
 }
 
-/// The source function's explicit output parameter, when its body stores into
-/// one (the indexed-view kernel shape `y ⇇ d`, a `varia` parameter).
+/// Identify a stored mutable-reference parameter that only the final group may write.
 ///
-/// The final store to `y` is the kernel's output, so the subchain holding it
-/// must be built as an indexed-view kernel whose output IS `y`; the
-/// contract-shaped subchain signature binds the recipe result as the output
-/// instead, and the store to `y` (with the fused tail behind the recipe) is
-/// lost. Only the LAST subchain can be that kernel, and it must be the only
-/// writer of `y`: an earlier subchain's store to `y` would leave a later
-/// subchain nothing to bind it to, and a read of `y` makes it an input as well
-/// as the output. Those shapes fail closed rather than drop the store.
+/// The indexed-view ABI must carry a fused tail's final store, rather than merely bind a dead
+/// recipe-result local. A direct return or recipe-forward shape may already bind the parameter;
+/// the caller decides whether an indexed-view override is needed after this check.
+///
+/// Only `MutRef` parameters are considered. No matching store yields `None`. Statement reads of
+/// the chosen parameter are refused because its boundary resource is write-only; returning that
+/// parameter through the terminator is not tested as a statement read.
 ///
 /// # Errors
-/// Returns [`PlanMappingError`] when a store to an output parameter sits in a
-/// subchain other than the last, when two output parameters are stored to, or
-/// when an output parameter is read.
+///
+/// Returns [`PlanMappingError`] for a store before the final group, stores to two distinct
+/// mutable parameters, or a statement read of the stored parameter.
 fn explicit_output_param(
     function: &MirFunction,
     block: &MirBlock,
@@ -1965,12 +1830,12 @@ fn explicit_output_param(
     Ok(Some(output))
 }
 
-/// The params of the final subchain that stores into the explicit output
-/// parameter `output`: the slice's external inputs in read order, then the
-/// output parameter, then the source's trailing parameters that its body never
-/// reads (the invocation-index parameter of the indexed-view shape
-/// `(inputs…, output, index)`). Names and modes are the source's, so the
-/// subchain's ABI synthesis reads the same indexed-view surface as the source.
+/// Append the explicit output and trailing unread source parameters to a group's inputs.
+///
+/// Ordinary external inputs come from `subchain_params` with cleared names and `Owned` modes. The
+/// output parameter and the final contiguous run of parameters not read by source statements are
+/// cloned with their source names/modes, retaining the indexed-view invocation-index shape. If
+/// `output` is not a source parameter, return the ordinary inputs without that local.
 fn explicit_output_subchain_params(
     source: &MirFunction,
     indices: &[usize],
@@ -2004,18 +1869,18 @@ fn explicit_output_subchain_params(
     params
 }
 
+/// Expose an intermediate elementwise group's last local write to planner liveness and ABI.
+///
+/// If no local destination exists, keep the source return type but return nothing. The returned
+/// local need not be a recipe result, since joins can consist entirely of elementwise math.
 fn elementwise_subchain_return(
     source: &MirFunction,
     block: &MirBlock,
     indices: &[usize],
 ) -> (MirTerminator, MirType) {
     let span = source.span;
-    // Unit 1A fork/join: an elementwise join child's product is its
-    // cross-kernel output. The synthetic returns the slice's last
-    // destination so the elementwise planner's liveness sees the
-    // cross-kernel read (the D-2a output set exposes exactly this
-    // local) and the full-ABI synthesis binds the join's output
-    // buffer.
+    // The join's product is consumed outside this synthetic; an explicit return prevents the
+    // elementwise planner from treating that last write as dead inside the isolated group.
     let last_local = indices
         .iter()
         .rev()
@@ -2039,22 +1904,20 @@ fn elementwise_subchain_return(
     }
 }
 
-/// The MIR type of a local in the source function (params, then locals) —
-/// the synthetic subchain param type. Temps are not referenced by plain
-/// local operands (the decomposition's read analysis only tracks
-/// [`MirPlaceBase::Local`]), so they never appear as a subchain param.
+/// Resolve a source parameter/local type for synthetic inputs and outputs.
 ///
-/// Falls back to the source function's return type when the local is neither
-/// a param nor a declared local (the decomposition's W5 fallback; the shared
-/// lookup returns `None` and this wrapper applies the return-type fallback).
+/// Uses the shared local lookup, falling back to `source.return_ty` when the ID is undeclared.
+/// Temp IDs are a separate namespace and are never synthetic parameters through this helper.
 fn source_local_ty(source: &MirFunction, local: MirLocalId) -> MirType {
     crate::local_ty::local_ty(source, local).unwrap_or(source.return_ty)
 }
 
-/// Whether a statement's destination is never read anywhere in the source
-/// function (the S3-A5 dead-op filter). A destination that IS a function
-/// param (a side-effect write, e.g. a matmul writing its output-buffer
-/// param) is always live.
+/// Whether a recipe's local destination is absent from all source reads.
+///
+/// Parameter destinations are always live to preserve side-effect writes. No local destination
+/// also means not dead, so a temp-producing recipe is retained. Reads include statements and
+/// terminators across the entire source, not merely the candidate group; this is not transitive
+/// dead-code elimination.
 fn statement_destination_is_dead(function: &MirFunction, statement: &MirStatement) -> bool {
     let Some(destination) = crate::read_analysis::statement_destination(statement) else {
         return false;
