@@ -165,9 +165,10 @@ fn write_python_file(
 ///
 /// The record — not the directory listing — names what may go: a `.py` the
 /// record does not list (a user's file in a shared `--out-dir`) is never
-/// touched, a record this build cannot read cleans nothing, and a recorded
+/// touched, a record this build cannot read cleans nothing, a recorded
 /// name cleanup cannot confine to the output root (absolute, `..`, or
-/// symlinked out of it) deletes nothing.
+/// symlinked out of it) deletes nothing, and a recorded name that has
+/// become a symlink unlinks the link itself, never the file it points at.
 fn remove_previously_owned_python_files(
     output_dir: &Path,
     owned: &BTreeSet<String>,
@@ -191,11 +192,17 @@ fn remove_previously_owned_python_files(
         // output root — a hand-edited record naming anything else (a
         // `C:\victim.py`, a `link/victim.py` under a planted parent
         // symlink) deletes nothing.
-        let Some(path) = confined_owned_file(&root, output_dir, &file) else {
+        let Some((path, parent)) = confined_owned_file(&root, output_dir, &file) else {
             continue;
         };
-        if !path.is_file() {
-            continue;
+        // The recorded name is unlinked, never dereferenced: a stale module
+        // name that has become a symlink loses the link, and the file it
+        // now names (the previous build never wrote a symlink) keeps its
+        // bytes. A directory or other non-file at a recorded name is not
+        // this build's output and stays.
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() || meta.is_symlink() => {}
+            _ => continue,
         }
         fs::remove_file(&path).map_err(|err| {
             crate::package_diagnostic_error(format!(
@@ -209,9 +216,7 @@ fn remove_previously_owned_python_files(
                 crate::exit_status::CLASS_CANT_CREATE,
             )
         })?;
-        if let Some(parent) = path.parent() {
-            emptied_dirs.push(parent.to_path_buf());
-        }
+        emptied_dirs.push(parent);
     }
     // Deepest first, so a nested module directory disappears before its
     // parent is judged empty. The output root itself is never removed.
@@ -246,14 +251,16 @@ fn remove_previously_owned_python_files(
     Ok(())
 }
 
-/// Resolve one recorded file to the path cleanup may delete: a plain
-/// relative `.py` name — every component `Normal`, no backslash — whose
-/// canonical location stays inside the canonical output root. Anything
-/// else a hand-edited record might name (an absolute path, a `..` walk, a
-/// Windows drive such as `C:\victim.py`, or a segment such as `link/`
-/// that symlinks out of the root) is not this build's output and deletes
-/// nothing.
-fn confined_owned_file(root: &Path, output_dir: &Path, file: &str) -> Option<PathBuf> {
+/// Resolve one recorded file to what cleanup may delete: a plain relative
+/// `.py` name — every component `Normal`, no backslash — whose canonical
+/// location stays inside the canonical output root. Returns the recorded
+/// path itself, so a name turned into a symlink unlinks the link and never
+/// what it points at, plus the canonical directory the link lives in for
+/// empty-directory cleanup. Anything else a hand-edited record might name
+/// (an absolute path, a `..` walk, a Windows drive such as `C:\victim.py`,
+/// or a segment such as `link/` that symlinks out of the root) is not this
+/// build's output and deletes nothing.
+fn confined_owned_file(root: &Path, output_dir: &Path, file: &str) -> Option<(PathBuf, PathBuf)> {
     if file.is_empty() || !file.ends_with(".py") || file.contains('\\') {
         return None;
     }
@@ -263,9 +270,11 @@ fn confined_owned_file(root: &Path, output_dir: &Path, file: &str) -> Option<Pat
     {
         return None;
     }
-    let canonical = fs::canonicalize(output_dir.join(file)).ok()?;
+    let path = output_dir.join(file);
+    let canonical = fs::canonicalize(&path).ok()?;
     canonical.strip_prefix(root).ok()?;
-    Some(canonical)
+    let parent = fs::canonicalize(path.parent()?).ok()?;
+    Some((path, parent))
 }
 
 /// The owned-file record's path inside the output directory:

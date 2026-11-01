@@ -4234,15 +4234,7 @@ impl FunctionBuilder<'_> {
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
 
         self.switch_to(increment_id);
-        let next = self.binary_temp(
-            MirBinOp::Add,
-            MirOperand::Place(MirPlace::local(index)),
-            MirOperand::Place(MirPlace::local(step_local)),
-            index_ty,
-            range.span,
-        );
-        self.assign(MirPlace::local(index), next, index_ty, range.span);
-        self.terminate_current(MirTerminatorKind::Goto(cond_id), range.span);
+        self.lower_guarded_range_increment(index, step_local, cond_id, after_id, bivalens, index_ty, range.span);
 
         self.switch_to(after_id);
         Some(())
@@ -4513,15 +4505,15 @@ impl FunctionBuilder<'_> {
         }
 
         self.switch_to(increment_id);
-        let next = self.binary_temp(
-            MirBinOp::Add,
-            MirOperand::Place(MirPlace::local(range_axis.index)),
-            MirOperand::Place(MirPlace::local(range_axis.step)),
+        self.lower_guarded_range_increment(
+            range_axis.index,
+            range_axis.step,
+            cond_id,
+            loop_after_id,
+            bivalens,
             numerus,
             span,
         );
-        self.assign(MirPlace::local(range_axis.index), next, numerus, span);
-        self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
 
         self.switch_to(loop_after_id);
         self.terminate_open_current(MirTerminatorKind::Goto(continuation), span);
@@ -5477,15 +5469,29 @@ impl FunctionBuilder<'_> {
         continuation: MirBlockId,
     ) -> Option<()> {
         let (coordinate_def, coordinate_name) = iter.coordinates[level];
-        let numerus = MirType::semantic(
+        let coordinate_ty = if self.device_role == Some(MirDeviceRole::Kernel) && !self.air_coordinates {
+            // Kernel coordinates are declared i32 even when an individual
+            // body use is implicitly widened. Recovering the declaration
+            // from that use makes the counter depend on statement order.
+            let Some(coordinate) = self
+                .types
+                .find_sized_numeric(Primitive::Numerus, NumericWidth::I32)
+            else {
+                self.errors
+                    .push(MirError::missing_type(iter.span, "kernel coordinate carrier"));
+                return None;
+            };
+            coordinate
+        } else {
             coordinate_type(iter.body, coordinate_def)
                 .or_else(|| {
                     iter.coordinates
                         .iter()
                         .find_map(|(def, _)| coordinate_type(iter.body, *def))
                 })
-                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus)),
-        );
+                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+        };
+        let numerus = MirType::semantic(coordinate_ty);
         let coordinate = self.next_local_id();
         self.locals.push(MirLocalDecl {
             id: coordinate,
@@ -6121,6 +6127,124 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
     }
 
+    /// Inclusive edges of a range counter's integer carrier, at the counter's
+    /// own width. A sized signed `numerus` width guards at its own edges so a
+    /// device kernel coordinate (an `i32` carrier) never materializes a
+    /// constant its width cannot represent; the unbounded integer, plain
+    /// `numerus`, and every width whose range does not fit the `i64`
+    /// constant carrier widen to the `i64` edges.
+    fn range_carrier_edges(&self, ty: MirType) -> (i64, i64) {
+        let (_, carrier) = self.types.peel_access_marker(ty.semantic_id());
+        match self.types.get(carrier) {
+            Type::SizedNumeric(Primitive::Numerus, width) => width
+                .integer_range()
+                .and_then(|(min, max)| Some((i64::try_from(min).ok()?, i64::try_from(max).ok()?)))
+                .unwrap_or((i64::MIN, i64::MAX)),
+            _ => (i64::MIN, i64::MAX),
+        }
+    }
+
+    /// Advance a range counter by its stride without ever leaving the
+    /// counter's own integer carrier.
+    ///
+    /// The admission test already accepted the current value, so at the
+    /// increment the counter sits inside the bound. Adding the stride can
+    /// still leave the carrier at an edge bound (past-the-end inclusive
+    /// steps at the carrier's top edge) and every native backend traps that
+    /// add even though the walk is about to exit. Split the advance by stride
+    /// sign and test the carrier headroom first — `max - step` with a
+    /// positive stride and `min - step` with a negative one never
+    /// overflow, at the counter's own width — so the add runs only in range.
+    /// A candidate past the carrier
+    /// edge is also past the bound (the bound lives in the same carrier), so
+    /// the walk leaves through `exit` without storing an out-of-carrier
+    /// counter; the math stays unbounded and only in-carrier stores are
+    /// observed.
+    ///
+    /// Ends with the current block terminated; callers continue from
+    /// `exit`.
+    fn lower_guarded_range_increment(
+        &mut self,
+        index: MirLocalId,
+        step: MirLocalId,
+        cond_id: MirBlockId,
+        exit_id: MirBlockId,
+        bivalens: MirType,
+        index_ty: MirType,
+        span: Span,
+    ) {
+        let ascending_id = self.fresh_block(span);
+        let descending_id = self.fresh_block(span);
+        let advance_id = self.fresh_block(span);
+        let (carrier_min, carrier_max) = self.range_carrier_edges(index_ty);
+
+        let step_is_positive = self.binary_temp(
+            MirBinOp::Gt,
+            MirOperand::Place(MirPlace::local(step)),
+            MirOperand::Constant(MirConstant::Int(0)),
+            bivalens,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch {
+                condition: step_is_positive,
+                then_block: ascending_id,
+                else_block: descending_id,
+            },
+            span,
+        );
+
+        self.switch_to(ascending_id);
+        let headroom = self.assign_temp(
+            MirValueKind::Binary {
+                op: MirBinOp::Sub,
+                lhs: MirOperand::Constant(MirConstant::Int(carrier_max)),
+                rhs: MirOperand::Place(MirPlace::local(step)),
+            },
+            index_ty,
+            span,
+        );
+        let fits_ascending = self.binary_temp(
+            MirBinOp::LtEq,
+            MirOperand::Place(MirPlace::local(index)),
+            headroom,
+            bivalens,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: fits_ascending, then_block: advance_id, else_block: exit_id },
+            span,
+        );
+
+        self.switch_to(descending_id);
+        let floor = self.assign_temp(
+            MirValueKind::Binary {
+                op: MirBinOp::Sub,
+                lhs: MirOperand::Constant(MirConstant::Int(carrier_min)),
+                rhs: MirOperand::Place(MirPlace::local(step)),
+            },
+            index_ty,
+            span,
+        );
+        let fits_descending =
+            self.binary_temp(MirBinOp::GtEq, MirOperand::Place(MirPlace::local(index)), floor, bivalens, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: fits_descending, then_block: advance_id, else_block: exit_id },
+            span,
+        );
+
+        self.switch_to(advance_id);
+        let next = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(index)),
+            MirOperand::Place(MirPlace::local(step)),
+            index_ty,
+            span,
+        );
+        self.assign(MirPlace::local(index), next, index_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
+    }
+
     pub(super) fn binary_temp(
         &mut self,
         op: MirBinOp,
@@ -6324,3 +6448,7 @@ fn handled_body_is_omnia(body: &HirBlock) -> bool {
             Some(HirExpressionKind::Block(inner) | HirExpressionKind::Loop(inner)) if omnia_block(inner)
         )
 }
+
+#[cfg(test)]
+#[path = "control_test.rs"]
+mod control_tests;

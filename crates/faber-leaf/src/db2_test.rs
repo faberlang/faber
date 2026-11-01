@@ -5,6 +5,8 @@ use crate::test_support::handle_table_guard;
 use crate::value::{Arg, Reply};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::sync_channel;
+use std::time::Duration;
 
 fn database(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!("faber-db2-{label}-{}.sqlite", std::process::id()))
@@ -913,5 +915,184 @@ fn ordinary_execute_rejects_returning_before_any_mutation() {
         0
     );
     invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    cleanup(&path);
+}
+
+fn begin(connection: i64, mode: &str) -> i64 {
+    match invoke(
+        "db:begin",
+        vec![Arg::Int(connection), Arg::Str(mode.to_owned())],
+    ) {
+        Ok(Reply::Int(token)) => token,
+        other => panic!("unexpected begin reply: {other:?}"),
+    }
+}
+
+fn prepare_statement(connection: i64, owner: i64, sql: &str) -> i64 {
+    match invoke(
+        "db:prepare",
+        vec![
+            Arg::Int(connection),
+            Arg::Int(owner),
+            Arg::Str(sql.to_owned()),
+        ],
+    ) {
+        Ok(Reply::Int(token)) => token,
+        other => panic!("unexpected prepare reply: {other:?}"),
+    }
+}
+
+fn prepared_execute(
+    connection: i64,
+    owner: i64,
+    statement: i64,
+    values: Vec<Arg>,
+) -> Result<Reply, LeafError> {
+    invoke(
+        "db:prepared_execute",
+        vec![
+            Arg::Int(connection),
+            Arg::Int(owner),
+            Arg::Int(statement),
+            Arg::List(values),
+        ],
+    )
+}
+
+fn item_count(connection: i64) -> i64 {
+    invoke(
+        "db:query",
+        vec![
+            Arg::Int(connection),
+            Arg::Str("SELECT COUNT(*) AS count FROM item".to_owned()),
+            empty(),
+        ],
+    )
+    .unwrap();
+    first_cell_int(&invoke("db:next", vec![Arg::Int(connection)]).unwrap())
+}
+
+#[test]
+fn engine_rollback_ends_the_transaction_token_before_the_next_statement() {
+    let _guard = handle_table_guard();
+    let path = database("engine-rollback");
+    let connection = open(&path);
+    execute(
+        connection,
+        "CREATE TABLE item (id INTEGER PRIMARY KEY, value INTEGER)",
+    )
+    .unwrap();
+    execute(connection, "INSERT INTO item VALUES (1, 10)").unwrap();
+    let tx = begin(connection, "Immediate");
+    let stmt = prepare_statement(
+        connection,
+        tx,
+        "INSERT OR ROLLBACK INTO item(id,value) VALUES (?1,?2)",
+    );
+    let conflict =
+        prepared_execute(connection, tx, stmt, vec![Arg::Int(1), Arg::Int(20)]).unwrap_err();
+    assert_eq!(
+        conflict.database_fault().map(|fault| fault.kind.as_str()),
+        Some("Constraint")
+    );
+    // The engine already rolled the transaction back: the token is dead and
+    // the next statement must not run in autocommit and silently commit.
+    let after = prepared_execute(connection, tx, stmt, vec![Arg::Int(2), Arg::Int(20)]);
+    assert!(
+        after.is_err(),
+        "a rolled-back transaction token must refuse further statements: {after:?}"
+    );
+    // The dead token cleans up idempotently and refuses to commit.
+    invoke("db:tx_cleanup", vec![Arg::Int(connection), Arg::Int(tx)]).unwrap();
+    assert!(
+        invoke("db:commit", vec![Arg::Int(connection), Arg::Int(tx)]).is_err(),
+        "a rolled-back transaction token must refuse to commit"
+    );
+    assert_eq!(item_count(connection), 1);
+    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    let reopened = open(&path);
+    assert_eq!(item_count(reopened), 1);
+    invoke("db:close", vec![Arg::Int(reopened)]).unwrap();
+    cleanup(&path);
+}
+
+#[test]
+fn a_failed_commit_keeps_the_session_and_its_handle_alive() {
+    let _guard = handle_table_guard();
+    let path = database("failed-commit");
+    let connection = open(&path);
+    execute(connection, "CREATE TABLE item (id INTEGER PRIMARY KEY)").unwrap();
+    execute(connection, "INSERT INTO item VALUES (1)").unwrap();
+    let tx = begin(connection, "Immediate");
+    let stmt = prepare_statement(connection, tx, "INSERT OR ROLLBACK INTO item VALUES (?1)");
+    assert!(
+        prepared_execute(connection, tx, stmt, vec![Arg::Int(1)]).is_err(),
+        "the conflicting insert fails"
+    );
+    let failed = invoke("db:commit", vec![Arg::Int(connection), Arg::Int(tx)]).unwrap_err();
+    assert_eq!(
+        failed.database_fault().map(|fault| fault.kind.as_str()),
+        Some("Closed"),
+        "a token the engine rolled back is no longer active"
+    );
+    // The failed commit must not kill the session owner or strand its
+    // registry entry: the connection keeps working and close stays valid.
+    execute(connection, "INSERT INTO item VALUES (3)").unwrap();
+    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    let reopened = open(&path);
+    assert_eq!(item_count(reopened), 2);
+    invoke("db:close", vec![Arg::Int(reopened)]).unwrap();
+    cleanup(&path);
+}
+
+#[test]
+fn a_cancelled_session_runs_no_queued_commit() {
+    let _guard = handle_table_guard();
+    let path = database("cancel-commit");
+    let connection = open(&path);
+    execute(connection, "CREATE TABLE item (id INTEGER PRIMARY KEY)").unwrap();
+    execute(connection, "INSERT INTO item VALUES (1)").unwrap();
+    let tx = begin(connection, "Immediate");
+    let stmt = prepare_statement(connection, tx, "INSERT INTO item VALUES (?1)");
+    let (parked_sender, parked) = sync_channel(1);
+    let (release, release_receiver) = sync_channel::<()>(1);
+    start(
+        "db:prepared_execute",
+        vec![
+            Arg::Int(connection),
+            Arg::Int(tx),
+            Arg::Int(stmt),
+            Arg::List(vec![Arg::Int(2)]),
+        ],
+        Box::new(move |result| {
+            assert!(result.is_ok());
+            let _ = parked_sender.send(());
+            let _ = release_receiver.recv();
+        }),
+    )
+    .unwrap();
+    parked
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the owner parks inside its reply callback");
+    let (commit_sender, committed) = sync_channel(1);
+    start(
+        "db:commit",
+        vec![Arg::Int(connection), Arg::Int(tx)],
+        Box::new(move |result| {
+            let _ = commit_sender.send(result);
+        }),
+    )
+    .unwrap();
+    cancel(connection).expect("cancel the session");
+    release.send(()).expect("release the parked owner");
+    let result = committed
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the queued commit is answered exactly once");
+    let error = result.expect_err("a cancelled session must not run its queued commit");
+    assert_eq!(error.kind().variant_name(), "Cancelled");
+    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    let reopened = open(&path);
+    assert_eq!(item_count(reopened), 1);
+    invoke("db:close", vec![Arg::Int(reopened)]).unwrap();
     cleanup(&path);
 }

@@ -14,9 +14,9 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{
     DefId, HirArrayElement, HirBinOp, HirBlock, HirCape, HirCasuArm, HirConst, HirConversioTarget, HirExpression,
-    HirExpressionKind, HirField, HirFunction, HirItem, HirItemKind, HirIteraMode, HirLiteral, HirLocal, HirMethod,
-    HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind, HirParamMode, HirPattern, HirRangeKind,
-    HirScribeKind, HirStatement, HirStatementKind, HirStruct, HirTypeParam, HirUnOp,
+    HirExpressionKind, HirField, HirFunction, HirId, HirItem, HirItemKind, HirIteraMode, HirLiteral, HirLocal,
+    HirMethod, HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind, HirParamMode, HirPattern,
+    HirRangeKind, HirScribeKind, HirStatement, HirStatementKind, HirStruct, HirTypeParam, HirUnOp,
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, is_public_entry};
@@ -2082,6 +2082,7 @@ impl<'a> MirLowerer<'a> {
             config.device_role,
             shader_stage,
         );
+        builder.air_coordinates = self.unit.radix_lanes.lane_for(config.def_id) == Some(radix_semantic::RadixLane::Air);
         builder.function_shape_relations = function_shape_relations;
         builder.formal_parameter_offset = formal_parameter_offset;
         builder.size_params = size_param_names(&callable.type_params);
@@ -2901,6 +2902,9 @@ pub struct FunctionBuilder<'a> {
     bound_methods: FxHashMap<(Symbol, Symbol), DefId>,
     parent_function_id: MirFunctionId,
     device_role: Option<MirDeviceRole>,
+    /// AIR's shape-derived coordinate carrier takes precedence over the
+    /// portable kernel carrier, as it does during semantic checking.
+    air_coordinates: bool,
     pub shader_stage: Option<MirKernelShaderStage>,
     /// `copy` parameters: `(param local, owned duplicate local, type,
     /// span)`. The body binds the duplicate; entry emits the deep copy.
@@ -2964,6 +2968,7 @@ impl<'a> FunctionBuilder<'a> {
             bound_methods: FxHashMap::default(),
             parent_function_id,
             device_role,
+            air_coordinates: false,
             shader_stage,
             copy_param_entries: Vec::new(),
             function_shape_relations: Vec::new(),

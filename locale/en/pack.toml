@@ -6265,6 +6265,22 @@ help = "the reason names what the device limits; change the program or select an
 message = "the {device} device failed while running this program: {reason}"
 help = "the reason names what the device returned; check the device and the kernel's inputs, then run again"
 
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "building a C package needs a C compiler (`cc`, `gcc` or `clang`) on PATH, and none was found"
+help = "install GCC or Clang, or make sure one of `cc`, `gcc`, `clang` is on PATH, then build again"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "the embedded C runtime could not be materialized: {detail}"
+help = "this faber binary embeds the C runtime header; report the failure as a packaging defect"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "{step} with '{compiler}' failed: {detail}"
+help = "the C compiler rejected the emitted unit; the detail is the compiler's own output"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "{step} with '{compiler}' failed: {detail}"
+help = "the C compiler could not link the binary; the detail is the linker's own output"
+
 # Advice rows (info severity, never an error): "serialized by the backend".
 # `faber check --device D [--partitions N]` names each kernel D runs
 # serialized; `kernel`, `entry`, `device`, `partitions` and `reason` are args.

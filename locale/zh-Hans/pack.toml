@@ -4387,6 +4387,22 @@ help = "原因指明了设备的限制；修改程序或选择其他设备"
 message = "{device} 设备在运行此程序时失败：{reason}"
 help = "原因指明设备返回的内容；检查设备和内核的输入，然后重新运行"
 
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "构建 C 软件包需要 PATH 上有 C 编译器（`cc`、`gcc` 或 `clang`），但未找到任何一个"
+help = "请安装 GCC 或 Clang，或确保 `cc`、`gcc`、`clang` 之一位于 PATH 上，然后重新构建"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "无法实例化内嵌的 C 运行时：{detail}"
+help = "本 faber 二进制内嵌了 C 运行时头文件；请将此失败作为打包缺陷报告"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "使用 '{compiler}' 进行{step}失败：{detail}"
+help = "C 编译器拒绝了生成的编译单元；详情为编译器自身的输出"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "使用 '{compiler}' 进行{step}失败：{detail}"
+help = "C 编译器无法链接二进制文件；详情为链接器自身的输出"
+
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]

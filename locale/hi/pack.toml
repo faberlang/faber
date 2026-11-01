@@ -4399,6 +4399,22 @@ help = "कारण बताता है कि डिवाइस क्य�
 message = "{device} डिवाइस इस प्रोग्राम को चलाते समय विफल हुआ: {reason}"
 help = "कारण बताता है कि डिवाइस ने क्या लौटाया; डिवाइस और कर्नेल के इनपुट जाँचें, फिर दोबारा चलाएँ"
 
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "C पैकेज बिल्ड करने के लिए PATH पर C कंपाइलर (`cc`, `gcc` या `clang`) चाहिए, और कोई नहीं मिला"
+help = "GCC या Clang इंस्टॉल करें, या सुनिश्चित करें कि `cc`, `gcc`, `clang` में से कोई एक PATH पर है, फिर दुबारा बिल्ड करें"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "एम्बेडेड C रनटाइम को तैयार नहीं किया जा सका: {detail}"
+help = "यह faber बाइनरी C रनटाइम हेडर एम्बेड करती है; इस विफलता को पैकेजिंग दोष के रूप में रिपोर्ट करें"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "'{compiler}' के साथ {step} विफल रहा: {detail}"
+help = "C कंपाइलर ने उत्सर्जित यूनिट अस्वीकार कर दी; विवरण स्वयं कंपाइलर का आउटपुट है"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "'{compiler}' के साथ {step} विफल रहा: {detail}"
+help = "C कंपाइलर बाइनरी लिंक नहीं कर सका; विवरण स्वयं लिंकर का आउटपुट है"
+
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]

@@ -4531,6 +4531,22 @@ help = "يحدد السبب ما يقيده الجهاز؛ غيّر البرنا
 message = "فشل جهاز {device} أثناء تشغيل هذا البرنامج: {reason}"
 help = "يحدد السبب ما أعاده الجهاز؛ تحقق من الجهاز ومدخلات النواة ثم أعد التشغيل"
 
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "بناء حزمة C يحتاج إلى مصرِّف C (`cc` أو `gcc` أو `clang`) على PATH، ولم يُعثر على أيٍّ منها"
+help = "ثبِّت GCC أو Clang، أو تأكَّد من أن أحد `cc` أو `gcc` أو `clang` موجود على PATH، ثم أعِد البناء"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "تعذَّر تجهيز runtime C المضمَّن: {detail}"
+help = "هذه الثنائية faber تضمِّن ترويسة runtime C؛ أبلِغ عن هذا الفشل بوصفه عيب تغليف"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "فشلت خطوة {step} بـ '{compiler}': {detail}"
+help = "رفض مصرِّف C الوحدة المُصدَّرة؛ التفاصيل هي مخرجات المصرِّف نفسه"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "فشلت خطوة {step} بـ '{compiler}': {detail}"
+help = "تعذَّر على مصرِّف C ربط الثنائية؛ التفاصيل هي مخرجات الرابط نفسه"
+
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]

@@ -80,7 +80,7 @@ fn fail(message: &str) -> ! {
 
 /// Terminate after a compile that produced no output; the diagnostics were
 /// already printed.
-fn fail_compilation(diagnostics: &[radix::module::Diagnostic]) -> ! {
+pub fn fail_compilation(diagnostics: &[radix::module::Diagnostic]) -> ! {
     eprintln!("compilation failed");
     crate::exit_status::exit_for_compile_failure(diagnostics);
 }
@@ -111,7 +111,7 @@ fn exit_runner_feature_unavailable() -> ! {
 }
 
 /// Report a diagnostic's message and terminate.
-fn fail_with_diagnostic(diag: &radix::module::Diagnostic) -> ! {
+pub fn fail_with_diagnostic(diag: &radix::module::Diagnostic) -> ! {
     let has_path_context = ["path", "base", "artifact"]
         .iter()
         .all(|name| diag.args.iter().any(|arg| arg.name == *name));
@@ -142,7 +142,7 @@ fn report_diagnostics_and_exit(
     crate::exit_status::exit_for_diagnostics(diagnostics);
 }
 
-fn report_diagnostics_and_exit_mode(
+pub fn report_diagnostics_and_exit_mode(
     diagnostics: &[radix::module::Diagnostic],
     locale_pack: Option<&radix::module::locale::LocalePack>,
     message: &str,
@@ -189,7 +189,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         );
         crate::exit_status::exit_usage();
     }
-    let is_package = use_package_compiler(target, &raw_input_path, command.package);
+    let is_package = use_package_compiler_for_build(target, &raw_input_path, command.package);
     let input_path = if is_package {
         super::absolutize_path(&raw_input_path)
     } else {
@@ -489,6 +489,36 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
                 &layout,
                 format,
                 linter,
+                locale_pack.as_ref(),
+                command.diagnostic_mode,
+            ) {
+                Ok(program) => {
+                    println!("{}", program.binary.display());
+                    return;
+                }
+                Err(failure) => failure.exit(locale_pack.as_ref(), command.diagnostic_mode),
+            }
+        }
+    }
+
+    // Package C builds write one translation unit per module under
+    // target/faber/c and produce a native binary with the host C compiler
+    // (GCC or Clang) against the embedded header-only runtime. Output must
+    // match the runner: the C target's own law.
+    if is_package && target == Target::HirC {
+        #[cfg(not(feature = "hir-c"))]
+        super::target_gate::exit_target_not_in_this_build(target);
+        #[cfg(feature = "hir-c")]
+        {
+            let layout = match discover_build_layout(&input_path, &command.out_dir) {
+                Ok(l) => l,
+                Err(d) => fail_with_diagnostic(&d),
+            };
+            match super::c_build::build_c_program(
+                &config,
+                &input_path,
+                &layout,
+                command.release,
                 locale_pack.as_ref(),
                 command.diagnostic_mode,
             ) {
@@ -821,13 +851,16 @@ fn should_treat_as_package(path: &std::path::Path) -> bool {
         || path.extension().is_some_and(|ext| ext == "fab")
 }
 
-/// Target-aware package routing for emit/build.
+/// Target-aware package routing shared by emit, check, and the corpus
+/// emitters.
 ///
 /// Single `.fab` files use the package loader for Rust, package-image, and
 /// metal-text targets so `norma:*` imports resolve through the package graph
 /// and metal-text sees the merged consumer's imported device registrations.
 /// MIR probe targets and HIR inspection targets (`go`, `ts`) use the radix
-/// single-file path, matching `radix emit`.
+/// single-file path, matching `radix emit`. The `clif` object emitter takes
+/// an import-declaring file through the package-MIR object route (see
+/// [`use_package_compiler_for_build`] for the `c` build's wider rule).
 pub fn use_package_compiler(target: Target, path: &std::path::Path, force_package: bool) -> bool {
     if force_package {
         return true;
@@ -849,17 +882,42 @@ pub fn use_package_compiler(target: Target, path: &std::path::Path, force_packag
         ) {
             return true;
         }
-        // A lone file that imports a sibling module is package-shaped for the
-        // native `clif` lanes: a single-file object carries no linked sibling
-        // code, so the imported call would decline as CODEGEN001
-        // `external definition call`. The package-MIR emitter links the import
-        // graph, the same route `faber run` already interprets such files
-        // through. Files without such imports keep the single-file route.
+        // A lone file that imports a sibling module is package-shaped for
+        // the native `clif` lane: a single-file object carries no linked
+        // sibling code, so the imported call would decline as CODEGEN001
+        // (`external definition call`). The package emitter links the
+        // import graph, the same route `faber run` already interprets such
+        // files through. Files without such imports keep the single-file
+        // route. The `c` target keeps its single-file emit route and its
+        // named import refusal here; only `faber build` widens the rule
+        // ([`use_package_compiler_for_build`]).
         if target == Target::MirClif && super::manifestless_file_declares_non_kernel_import(path) {
             return true;
         }
     }
     false
+}
+
+/// Build-only package routing: [`use_package_compiler`] plus the C build's
+/// wider rule.
+///
+/// `faber build --target c` sends a lone importing `.fab` to the C package
+/// builder, because a build must link: a single translation unit carries no
+/// sibling code, so the imported call would decline as CODEGEN001
+/// (`import (library modules)`) and no binary could come out. Emit and check
+/// keep the shared single-file route and its named refusal — emission is an
+/// inspection surface, not a link step.
+pub fn use_package_compiler_for_build(
+    target: Target,
+    path: &std::path::Path,
+    force_package: bool,
+) -> bool {
+    if use_package_compiler(target, path, force_package) {
+        return true;
+    }
+    target == Target::HirC
+        && path.extension().is_some_and(|ext| ext == "fab")
+        && super::manifestless_file_declares_non_kernel_import(path)
 }
 
 /// CLI-argument variant of [`use_package_compiler`].
@@ -892,6 +950,16 @@ pub fn should_treat_as_package_from_args(input: &[String]) -> bool {
     should_treat_as_package(&path)
 }
 
+/// Command-layer hook for the `check --target T` refusal step.
+///
+/// The step runs the compilation a build or emit for the target would run,
+/// reports its diagnostics, and exits like a refused build — so it lives in
+/// the command layer (the binary), and the check driver calls it after
+/// analysis passes and before `ok`. A function pointer, in the seam style of
+/// `radix::program::emit::EmissionSeams`.
+pub type CheckTargetRefusalStep =
+    fn(Target, &radix::services::CheckCommand, &Path, Option<&radix::module::locale::LocalePack>);
+
 /// Execute the package-aware `faber check` command.
 ///
 /// The permissive mode intentionally downgrades only unresolved/import-driven
@@ -902,12 +970,28 @@ pub fn should_treat_as_package_from_args(input: &[String]) -> bool {
 /// `kernel_complexity_budget` the `--kernel-complexity-budget` one (the
 /// advisory kernel-entry budget). Each falls back independently to its
 /// manifest `[check]` key, then to the driver's baked-in default.
+///
+/// `check_target` is the `--target T` CLI override. When it names a target,
+/// the analysis config uses it (beating a declared `[build] target`, exactly
+/// as in `faber build`), and after analysis passes the target-refusal step
+/// runs the compilation a build or emit for T would run. Without the flag a
+/// manifest-declared `[build] target` is still refusal-checked, so plain
+/// check cannot pass a package its own manifest forbids — except on a
+/// library (`kind = "lib"`), whose declaration names the lane its consumers
+/// link it under rather than an artifact build of the library, so plain
+/// check on a library stays analysis-only under its declared target; a
+/// defaulted target (no flag, no declaration) keeps plain check
+/// analysis-only. The refusal step itself arrives as `refusal_step`: the
+/// command layer owns printing and exiting, so it hands the hook in and the
+/// driver calls it after analysis passes and before `ok`.
 pub fn cmd_check_package(
     command: radix::services::CheckCommand,
     complexity_budget: Option<u32>,
     kernel_complexity_budget: Option<u32>,
     lower: bool,
     device: Option<DeviceAdviceRequest>,
+    check_target: Option<Target>,
+    refusal_step: Option<CheckTargetRefusalStep>,
 ) {
     if command.input.is_empty() || command.input[0] == "-" {
         eprintln!("error: package checking requires a path input");
@@ -921,12 +1005,50 @@ pub fn cmd_check_package(
     // targets (e.g. fmir-text) do not trigger TARGETLANE001.
     // A manifest that cannot be read or names an unsupported target is fatal,
     // exactly as in `faber build`; a package with no manifest checks as
-    // `Target::HirRust`.
-    let check_target = match manifest_build_target_for_input(&input_path) {
-        Ok(Some(target)) => target,
-        Ok(None) => Target::HirRust,
+    // `Target::HirRust`. An explicit `--target` beats the manifest; a manifest
+    // read failure is fatal even when the CLI overrides, also as in `build`.
+    let manifest_target = match manifest_build_target_for_input(&input_path) {
+        Ok(target) => target,
         Err(diag) => fail_with_diagnostic(&diag),
     };
+    // The refusal step needs a target in play: the CLI flag, or a target the
+    // manifest actually declares (a defaulted implicit target never triggers
+    // compilation, so plain check on a declaration-less manifest stays
+    // analysis-only). A library's declaration is exempt: `faber build`
+    // produces no fmir/scena image from a package with no entry unit (the
+    // entry-unit refusal is about the image shape, not the library's code),
+    // and the library routes build does have (the rust rlib, the fhir
+    // package) pass whatever passes analysis — so for a library the declared
+    // target stays what analysis runs under, and plain check keeps the
+    // verdict `faber check <lib>` always gave (the `scripta/check-compile`
+    // contract of the green libraries). An explicit `--target` keeps the
+    // full refusal surface and agrees with `faber build --target T` for the
+    // same input, library or not.
+    let refusal_target = match check_target {
+        Some(target) => Some(target),
+        None => {
+            let declared = match super::manifest_declared_build_target(&input_path) {
+                Ok(declared) => declared,
+                Err(diag) => fail_with_diagnostic(&diag),
+            };
+            match declared {
+                Some(target) => {
+                    let library = match super::manifest_declares_library(&input_path) {
+                        Ok(library) => library,
+                        Err(diag) => fail_with_diagnostic(&diag),
+                    };
+                    if library { None } else { Some(target) }
+                }
+                None => None,
+            }
+        }
+    };
+    if let Some(target) = refusal_target
+        && !super::target_gate::target_compiled_in(target)
+    {
+        super::target_gate::exit_target_not_in_this_build(target);
+    }
+    let check_target = check_target.or(manifest_target).unwrap_or(Target::HirRust);
 
     let (config, locale_pack) = match config_with_locale(
         check_target,
@@ -937,7 +1059,9 @@ pub fn cmd_check_package(
         Ok((config, pack)) => {
             let config = config.with_warn_policy(radix::module::driver::WarnPolicy {
                 deny_all_warnings: command.deny_warnings,
-                deny_codes: command.deny_codes,
+                // Cloned: the target-refusal step rebuilds the same policy
+                // from `command` after analysis.
+                deny_codes: command.deny_codes.clone(),
             });
             // Each CLI flag beats its manifest `[check]` key, which beats the baked
             // default; the two budgets never borrow each other's layers.
@@ -1051,6 +1175,15 @@ pub fn cmd_check_package(
             command.diagnostic_mode,
             locale_pack.as_ref(),
         );
+    }
+
+    if fatal_errors == 0
+        && let (Some(target), Some(step)) = (refusal_target, refusal_step)
+    {
+        // The target-refusal step is command glue (it prints and exits), so
+        // the command layer owns it and hands it in as a seam, in the style
+        // of `EmissionSeams`.
+        step(target, &command, &input_path, locale_pack.as_ref());
     }
 
     if fatal_errors == 0 {
@@ -1543,60 +1676,83 @@ pub fn compile_clif_package_input(input: &Path) -> CompileResult {
 /// module driver's text-target handoff does. Local entry roles come from the
 /// lowered unit's explicit metadata carrier, never from name inference.
 ///
+/// The item exists in every build so public callers reach it without naming
+/// the backend's feature; the compile itself is feature-gated, and the
+/// target gate refuses the target before any routing in builds without the
+/// backend. A caller that reaches it anyway gets the gate's
+/// `target_not_in_this_build` refusal for the config's target: every route
+/// to this function selects the metal-text target when it builds its
+/// config, so the refusal names the backend exactly as the gate's does.
+///
 /// Returns the generated Metal Shading Language source.
-#[cfg(feature = "mir-metal")]
-pub(super) fn compile_package_metal_text(
+///
+/// WHY the unused-variable allowance is unconditional: the usual
+/// `cfg_attr(not(feature = …), allow)` spelling quotes the backend's cargo
+/// feature, and the open-core boundary gate counts every quoted private
+/// feature name in the public set. The allowance is inert when the backend
+/// is compiled in, where both parameters are used.
+#[allow(unused_variables)]
+pub fn compile_package_metal_text(
     config: &radix::module::Config,
     input_path: &Path,
 ) -> Result<String, Vec<radix::module::Diagnostic>> {
-    radix::program::mir::with_interpreted_lowered_package_mir(
-        config,
-        input_path,
-        &super::mir::faber_mir_seams(),
-        |lowered| -> Result<String, Vec<radix::module::Diagnostic>> {
-            let mut local_entry_roles = radix::module::semantic::FxHashMap::default();
-            for function in &lowered.validated.program().functions {
-                if let Some(source) = function.source
-                    && let Some(role) = lowered
-                        .device_function_metadata
-                        .get(&function.id)
-                        .and_then(radix_mir::device::MirDeviceFunctionMetadata::entry_role)
-                {
-                    local_entry_roles.insert(source, role);
+    #[cfg(not(feature = "mir-metal"))]
+    {
+        Err(vec![super::target_gate::target_not_in_this_build(
+            config.target,
+        )])
+    }
+    #[cfg(feature = "mir-metal")]
+    {
+        radix::program::mir::with_interpreted_lowered_package_mir(
+            config,
+            input_path,
+            &super::mir::faber_mir_seams(),
+            |lowered| -> Result<String, Vec<radix::module::Diagnostic>> {
+                let mut local_entry_roles = radix::module::semantic::FxHashMap::default();
+                for function in &lowered.validated.program().functions {
+                    if let Some(source) = function.source
+                        && let Some(role) = lowered
+                            .device_function_metadata
+                            .get(&function.id)
+                            .and_then(radix_mir::device::MirDeviceFunctionMetadata::entry_role)
+                    {
+                        local_entry_roles.insert(source, role);
+                    }
                 }
-            }
-            let device_roles = radix_mir::device::merge_imported_entry_roles(
-                local_entry_roles,
-                &radix::program::mir::imported_entry_facts(lowered),
-                lowered.validated.program(),
-            )
-            .map_err(|error| {
-                vec![
-                    crate::package_diagnostic_error(error.message())
-                        .with_file(input_path.display().to_string())
-                        .with_arg("issue", error.issue()),
-                ]
-            })?;
-            radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
-                &device_roles,
-                &lowered.device_function_metadata,
-                &lowered.validated,
-                &lowered.interner,
-            )
-            .map(|output| output.source)
-            .map_err(|error| {
-                vec![
-                    crate::package_diagnostic_error(error.message)
-                        .with_file(input_path.display().to_string())
-                        .with_arg("issue", error.issue)
-                        .with_arg("shape", error.shape),
-                ]
-            })
-        },
-    )?
+                let device_roles = radix_mir::device::merge_imported_entry_roles(
+                    local_entry_roles,
+                    &radix::program::mir::imported_entry_facts(lowered),
+                    lowered.validated.program(),
+                )
+                .map_err(|error| {
+                    vec![
+                        crate::package_diagnostic_error(error.message())
+                            .with_file(input_path.display().to_string())
+                            .with_arg("issue", error.issue()),
+                    ]
+                })?;
+                radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
+                    &device_roles,
+                    &lowered.device_function_metadata,
+                    &lowered.validated,
+                    &lowered.interner,
+                )
+                .map(|output| output.source)
+                .map_err(|error| {
+                    vec![
+                        crate::package_diagnostic_error(error.message)
+                            .with_file(input_path.display().to_string())
+                            .with_arg("issue", error.issue)
+                            .with_arg("shape", error.shape),
+                    ]
+                })
+            },
+        )?
+    }
 }
 
-fn compile_package_input(
+pub fn compile_package_input(
     input: &[String],
     force_package: bool,
     target: Target,

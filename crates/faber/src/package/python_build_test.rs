@@ -462,6 +462,127 @@ main {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "12\n");
 }
 
+/// A recorded module name that has become a symlink unlinks the link and
+/// never the file it points at: a stale `planum.py` repointed at a user's
+/// `notes.txt` loses the link and `notes.txt` keeps its bytes, while a
+/// stale name symlinked out of the output root still deletes nothing.
+#[cfg(unix)]
+#[test]
+fn python_cleanup_unlinks_a_symlinked_stale_name_never_its_target() {
+    use std::os::unix::fs::symlink;
+
+    let dir = test_temp_dir("python-cleanup-symlink");
+    fs::create_dir_all(dir.join("src")).expect("src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "python-symlink"
+version = "0.1.0"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("manifest");
+    fs::write(
+        dir.join("src/planum.fab"),
+        r#"
+module geometry
+
+@ public
+fn area(int width, int height) → int {
+    return width * height
+}
+"#,
+    )
+    .expect("sibling");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./planum"
+
+main {
+    print geometry.area(3, 4)
+}
+"#,
+    )
+    .expect("entry");
+
+    let (_, module_root) = build(&dir);
+    assert!(module_root.join("planum.py").is_file());
+
+    // A user file the build never wrote, with the stale module's name
+    // repointed at it, plus a link aiming outside the root the record will
+    // also name.
+    fs::write(module_root.join("notes.txt"), "# user notes\n").expect("user notes");
+    fs::remove_file(module_root.join("planum.py")).expect("drop stale module");
+    symlink("notes.txt", module_root.join("planum.py")).expect("repoint stale name");
+    let outside = dir.join("outside");
+    fs::create_dir_all(&outside).expect("outside dir");
+    fs::write(outside.join("keep.py"), "# outside target\n").expect("outside target");
+    symlink(&outside.join("keep.py"), module_root.join("escaped.py")).expect("outside link");
+    let record = serde_json::json!({
+        "files": ["main.py", "planum.py", "escaped.py"]
+    });
+    fs::write(
+        module_root.join(".faber-python-modules.json"),
+        format!("{record}\n"),
+    )
+    .expect("rewrite record");
+
+    // Rename the unit so `planum.py` is stale and cleanup runs.
+    fs::rename(dir.join("src/planum.fab"), dir.join("src/planum2.fab")).expect("rename");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./planum2"
+
+main {
+    print geometry.area(3, 4)
+}
+"#,
+    )
+    .expect("entry again");
+    let (entry, module_root) = build(&dir);
+
+    assert!(
+        !module_root.join("planum.py").exists(),
+        "a symlinked stale name must lose the link itself"
+    );
+    assert_eq!(
+        fs::read_to_string(module_root.join("notes.txt")).expect("target bytes"),
+        "# user notes\n",
+        "cleanup must never delete the file a stale symlink points at"
+    );
+    assert!(
+        fs::symlink_metadata(module_root.join("escaped.py"))
+            .expect("outside link")
+            .is_symlink(),
+        "a link out of the output root deletes nothing, so the link stays"
+    );
+    assert!(
+        outside.join("keep.py").is_file(),
+        "a link out of the output root must not reach its target"
+    );
+    assert!(
+        module_root.join("planum2.py").is_file(),
+        "the renamed unit's module must land"
+    );
+
+    let run = Command::new("python3")
+        .arg(&entry)
+        .output()
+        .expect("run python3");
+    assert!(
+        run.status.success(),
+        "python3 failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "12\n");
+}
+
 /// Colliding module names are refused by name, and nothing is written:
 /// `main_.fab` sanitizes to the entry's own `main.py` (the writer emits
 /// modules first and the entry last, so the sibling would be overwritten),
