@@ -13,7 +13,7 @@
 //! operation's invalid-input case.
 //!
 //! KEEP IN SYNC: `radix-hir-rust/src/runtime_contract_sparsa.rs` and
-//! `runtime/rust/src/contract/sparsa.rs`
+//! its generated runtime copy
 //! (verified by `radix-hir-rust/tests/runtime_contract_crosscheck.rs` and the
 //! text-pinning tests in this file).
 

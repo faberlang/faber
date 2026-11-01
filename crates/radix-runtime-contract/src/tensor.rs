@@ -18,7 +18,7 @@
 //! failure, never a wrap or a panic.
 //!
 //! KEEP IN SYNC: `radix-hir-rust/src/runtime_contract_tensor.rs` and
-//! `runtime/rust/src/contract/tensor.rs`
+//! its generated runtime copy
 //! (verified by `radix-hir-rust/tests/runtime_contract_crosscheck.rs` and the
 //! text-pinning tests in this file).
 

@@ -11,7 +11,7 @@
 //! (`radix-hir-go/src/frame_shim.rs`). The tests in this file pin this copy's
 //! order and classification.
 //!
-//! KEEP IN SYNC: `runtime/rust/src/contract/frame.rs` and
+//! KEEP IN SYNC: its generated runtime copy and
 //! `STATUS_VARIANTS` in `radix-semantic/src/builtins/frame_types.rs`.
 
 /// Frame lifecycle status for stream `ad` conversations.
@@ -30,9 +30,9 @@ pub enum FrameStatus {
     Item,
     /// A content frame carrying raw bytes (the runtime sends it as `Octeti`).
     Byte,
-    /// The third content shape of the lifecycle. Not verified: no runtime
-    /// helper in `runtime/rust/src/frame.rs` sends it, so the payload it
-    /// names is not established from the sources read.
+    /// The third content shape of the lifecycle. Not verified: no Rust
+    /// runtime frame helper sends it, so the payload it names is not
+    /// established from the sources read.
     Bulk,
     /// Terminal: the conversation ended successfully (an empty payload).
     Done,
