@@ -143,7 +143,7 @@ pub fn cmd_run_clif_jit(
 /// and no program code has run — and the caller must then interpret the input
 /// exactly as `--target runner` does. The fallback is decided only from that
 /// compile-time result: a program that accepted and then trapped or exited
-/// nonzero on the JIT owns its process inside [`run_image`] and is never
+/// nonzero on the JIT owns its process inside `run_image` and is never
 /// re-run, so there is no double output and no second side effect.
 ///
 /// `note` (the run `--debug` switch) names the engine on stderr; stdout is
