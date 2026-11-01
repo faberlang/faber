@@ -592,12 +592,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
-        let missing_policy =
-            if matches!(self.types.get(source_ty), Type::Primitive(Primitive::Json)) {
-                MissingFieldPolicy::Json
-            } else {
-                MissingFieldPolicy::Valor
-            };
+        let missing_policy = if matches!(
+            self.types.get(self.resolve_conversion_target(source_ty)),
+            Type::Primitive(Primitive::Json)
+        ) {
+            MissingFieldPolicy::Json
+        } else {
+            MissingFieldPolicy::Valor
+        };
         match value {
             Value::Struct(source_def, cell) if source_def == def_id => {
                 Ok(Value::Struct(source_def, cell))
