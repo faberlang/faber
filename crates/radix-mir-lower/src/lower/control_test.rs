@@ -7,8 +7,11 @@
 //! `counter + stride` at the endpoint aborts a loop that is about to exit.
 //!
 //! The pins here assert the emitted CFG shape, never prose: the advance add
-//! is dominated by a carrier-headroom guard per stride sign, and a guard's
-//! exit edge leaves the loop without reaching the add again.
+//! is dominated by a carrier-headroom guard per stride sign, a guard's
+//! exit edge leaves the loop without reaching the add again, and the
+//! guard's loop-invariant parts (the stride's sign and each carrier edge
+//! reduced by the stride) are computed once before the walk, so no back
+//! edge re-derives them.
 
 use super::*;
 use radix_hir::HirId;
@@ -193,50 +196,25 @@ fn advance_block(builder: &FunctionBuilder<'_>) -> (usize, MirLocalId, MirLocalI
     (index, counter, stride)
 }
 
-/// One guard predecessor of the advance block: its branch condition compares
-/// the counter against a carrier edge reduced by the stride, and its other
-/// successor leaves the loop.
+/// One guard predecessor of the advance block: its branch condition tests
+/// the counter strictly past the shared brink local (`Gt` when the stride is
+/// positive, `Lt` when negative), and its other successor leaves the loop.
 #[derive(Debug)]
 struct Guard {
-    /// `i64::MAX` (ascending) or `i64::MIN` (descending) carrier edge.
-    edge: i64,
+    /// The past-the-brink test the guard makes.
+    op: MirBinOp,
+    /// The block that guards the add.
+    block: usize,
     /// The successor that leaves the loop instead of advancing.
     exit: usize,
 }
 
-/// The carrier edge a guard reduces by the stride: the block must subtract
-/// the stride local from an `i64::MAX`/`i64::MIN` constant into `headroom`.
-fn reduced_edge(block: &OpenBlock, headroom: &MirTempId, stride: MirLocalId) -> Option<i64> {
-    block.statements.iter().find_map(|statement| {
-        let MirStatementKind::Assign {
-            place: MirPlace { base: MirPlaceBase::Temp(reduced), projections: reduced_projections },
-            value:
-                MirValue {
-                    kind:
-                        MirValueKind::Binary {
-                            op: MirBinOp::Sub,
-                            lhs: MirOperand::Constant(MirConstant::Int(edge)),
-                            rhs:
-                                MirOperand::Place(MirPlace {
-                                    base: MirPlaceBase::Local(subtracted),
-                                    projections: sub_projections,
-                                }),
-                        },
-                    ..
-                },
-        } = &statement.kind
-        else {
-            return None;
-        };
-        (reduced_projections.is_empty() && reduced == headroom && sub_projections.is_empty() && *subtracted == stride)
-            .then_some(*edge)
-    })
-}
-
-/// Both stride-sign guards feeding the advance block.
-fn guards_of(builder: &FunctionBuilder<'_>, advance: usize, counter: MirLocalId, stride: MirLocalId) -> Vec<Guard> {
+/// Both stride-sign guards feeding the advance block, with the shared brink
+/// local they read.
+fn guards_of(builder: &FunctionBuilder<'_>, advance: usize, counter: MirLocalId) -> (Vec<Guard>, MirLocalId) {
     let block_id = MirBlockId(u32::try_from(advance).expect("block id fits u32"));
     let mut guards = Vec::new();
+    let mut brink = None;
     for (index, block) in builder.blocks.iter().enumerate() {
         if !block_successors(block).contains(&block_id) {
             continue;
@@ -250,7 +228,7 @@ fn guards_of(builder: &FunctionBuilder<'_>, advance: usize, counter: MirLocalId,
         let MirOperand::Temp(condition) = condition else {
             panic!("branch condition is a temp");
         };
-        let edge = block
+        let guard = block
             .statements
             .iter()
             .find_map(|statement| {
@@ -260,13 +238,17 @@ fn guards_of(builder: &FunctionBuilder<'_>, advance: usize, counter: MirLocalId,
                         MirValue {
                             kind:
                                 MirValueKind::Binary {
-                                    op: MirBinOp::LtEq | MirBinOp::GtEq,
+                                    op: op @ (MirBinOp::Gt | MirBinOp::Lt),
                                     lhs:
                                         MirOperand::Place(MirPlace {
                                             base: MirPlaceBase::Local(lhs),
                                             projections: lhs_projections,
                                         }),
-                                    rhs: MirOperand::Temp(headroom),
+                                    rhs:
+                                        MirOperand::Place(MirPlace {
+                                            base: MirPlaceBase::Local(edge),
+                                            projections: edge_projections,
+                                        }),
                                 },
                             ..
                         },
@@ -274,38 +256,143 @@ fn guards_of(builder: &FunctionBuilder<'_>, advance: usize, counter: MirLocalId,
                 else {
                     return None;
                 };
-                if compared_projections.is_empty()
+                (compared_projections.is_empty()
                     && compared == condition
                     && lhs_projections.is_empty()
                     && *lhs == counter
-                {
-                    return reduced_edge(block, headroom, stride);
-                }
-                None
+                    && edge_projections.is_empty())
+                .then(|| (*op, *edge))
             })
-            .unwrap_or_else(|| panic!("advance predecessor {index} guards the add with a headroom comparison"));
+            .unwrap_or_else(|| panic!("advance predecessor {index} guards the add with a past-the-brink comparison"));
+        let (op, edge) = guard;
+        match brink {
+            Some(known) => assert_eq!(known, edge, "both guards read the same brink local"),
+            None => brink = Some(edge),
+        }
         let exit = if then_block == &block_id {
             else_block
         } else {
             then_block
         };
-        guards.push(Guard { edge, exit: usize::try_from(exit.0).expect("block id fits usize") });
+        guards.push(Guard { op, block: index, exit: usize::try_from(exit.0).expect("block id fits usize") });
     }
-    guards
+    (
+        guards,
+        brink.unwrap_or_else(|| panic!("the guards compare against a brink local")),
+    )
 }
 
-fn assert_guarded_walk(builder: &FunctionBuilder<'_>) {
+/// The carrier-edge constants the brink local is initialized from, one per
+/// stride sign, before the walk reduces it by the stride.
+fn brink_edges(builder: &FunctionBuilder<'_>, brink: MirLocalId) -> Vec<i64> {
+    let mut edges = Vec::new();
+    for block in &builder.blocks {
+        for statement in &block.statements {
+            let MirStatementKind::Assign {
+                place: MirPlace { base: MirPlaceBase::Local(initialized), projections },
+                value: MirValue { kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(edge))), .. },
+            } = &statement.kind
+            else {
+                continue;
+            };
+            if projections.is_empty() && *initialized == brink {
+                edges.push(*edge);
+            }
+        }
+    }
+    edges
+}
+
+/// The block reducing the brink by the stride — a temp computed as
+/// `brink - stride` and stored back into the brink — when exactly one
+/// statement of the walk computes that subtraction.
+fn brink_reduction(builder: &FunctionBuilder<'_>, brink: MirLocalId, stride: MirLocalId) -> Option<usize> {
+    let mut reductions = builder
+        .blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, block)| {
+            block.statements.iter().any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign {
+                        place: MirPlace { base: MirPlaceBase::Temp(_), projections: reduced_projections },
+                        value: MirValue {
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Sub,
+                                lhs: MirOperand::Place(MirPlace { base: MirPlaceBase::Local(lhs), projections: lhs_projections }),
+                                rhs: MirOperand::Place(MirPlace { base: MirPlaceBase::Local(rhs), projections: rhs_projections }),
+                            },
+                            ..
+                        },
+                    } if reduced_projections.is_empty()
+                        && lhs_projections.is_empty()
+                        && *lhs == brink
+                        && rhs_projections.is_empty()
+                        && *rhs == stride
+                )
+            })
+        });
+    let first = reductions.next().map(|(index, _)| index);
+    (reductions.next().is_none()).then_some(first?)
+}
+
+/// The block defining a temp, when exactly one block defines it.
+fn defining_block(builder: &FunctionBuilder<'_>, temp: &MirTempId) -> Option<usize> {
+    let mut definers = builder.blocks.iter().enumerate().filter(|(_, block)| {
+        block.statements.iter().any(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Assign {
+                    place: MirPlace { base: MirPlaceBase::Temp(defined), projections },
+                    ..
+                } if projections.is_empty() && defined == temp
+            )
+        })
+    });
+    let first = definers.next().map(|(index, _)| index);
+    (definers.next().is_none()).then_some(first?)
+}
+
+/// The walk's stride-sign branch that feeds the guards: the block whose
+/// successors are exactly the two guard blocks. Returns `(branch block,
+/// sign temp)`; the temp's definition must live in another block (the
+/// hoisted sign), which [`assert_guarded_walk`] pins.
+fn guard_sign_branch(builder: &FunctionBuilder<'_>, guards: &[Guard]) -> (usize, MirTempId) {
+    let guard_blocks: Vec<usize> = guards.iter().map(|guard| guard.block).collect();
+    let mut found: Vec<(usize, MirTempId)> = Vec::new();
+    for (index, block) in builder.blocks.iter().enumerate() {
+        let Some(terminator) = block.terminator.as_ref() else {
+            continue;
+        };
+        let MirTerminatorKind::Branch { condition: MirOperand::Temp(temp), then_block, else_block } = &terminator.kind
+        else {
+            continue;
+        };
+        let then_index = usize::try_from(then_block.0).expect("block id fits usize");
+        let else_index = usize::try_from(else_block.0).expect("block id fits usize");
+        if guard_blocks.contains(&then_index) && guard_blocks.contains(&else_index) {
+            found.push((index, *temp));
+        }
+    }
+    let [(index, temp)] = found[..] else {
+        panic!("exactly one sign branch feeds both guards, got {found:?}");
+    };
+    (index, temp)
+}
+
+fn assert_guarded_at_edges(builder: &FunctionBuilder<'_>, carrier_min: i64, carrier_max: i64) {
     let (advance, counter, stride) = advance_block(builder);
     assert_ne!(counter, stride, "the counter and stride are distinct locals");
-    let guards = guards_of(builder, advance, counter, stride);
+    let (guards, brink) = guards_of(builder, advance, counter);
     assert_eq!(guards.len(), 2, "the add is guarded once per stride sign");
     assert!(
-        guards.iter().any(|guard| guard.edge > 0),
-        "one guard reduces the ascending carrier edge i64::MAX: {guards:?}"
+        guards.iter().any(|guard| matches!(guard.op, MirBinOp::Gt)),
+        "the ascending guard tests the counter past the brink: {guards:?}"
     );
     assert!(
-        guards.iter().any(|guard| guard.edge < 0),
-        "one guard reduces the descending carrier edge i64::MIN: {guards:?}"
+        guards.iter().any(|guard| matches!(guard.op, MirBinOp::Lt)),
+        "the descending guard tests the counter past the brink: {guards:?}"
     );
     for guard in &guards {
         assert!(
@@ -313,6 +400,58 @@ fn assert_guarded_walk(builder: &FunctionBuilder<'_>) {
             "a guard exit leaves the walk without reaching the add again"
         );
     }
+    // The guard's loop-invariant parts are computed once, before the walk:
+    // the brink starts at each carrier edge (the stride's sign picks which)
+    // and is reduced by the stride exactly once, in a block the loop's
+    // cycle never re-enters, so the guards only read the settled brink.
+    let edges = brink_edges(builder, brink);
+    assert_eq!(edges.len(), 2, "the brink is initialized once per stride sign: {edges:?}");
+    assert!(
+        edges.contains(&carrier_max),
+        "the ascending brink starts at the carrier's top edge: {edges:?}"
+    );
+    assert!(
+        edges.contains(&carrier_min),
+        "the descending brink starts at the carrier's bottom edge: {edges:?}"
+    );
+    let reduction = brink_reduction(builder, brink, stride)
+        .unwrap_or_else(|| panic!("the brink is reduced by the stride exactly once"));
+    assert!(
+        !reaches(builder, advance, reduction),
+        "the brink reduction sits outside the walk's cycle"
+    );
+    for guard in &guards {
+        let statements = &builder.blocks[guard.block].statements;
+        assert!(
+            statements.iter().all(|statement| {
+                !matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign {
+                        place: MirPlace { base: MirPlaceBase::Local(assigned), .. },
+                        value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Sub, .. }, .. },
+                        ..
+                    } if *assigned == brink
+                )
+            }),
+            "guard block {} only reads the settled brink, never re-derives it",
+            guard.block
+        );
+    }
+    let (sign_branch, sign_temp) = guard_sign_branch(builder, &guards);
+    let sign_defined = defining_block(builder, &sign_temp)
+        .unwrap_or_else(|| panic!("the guard's sign temp {sign_temp:?} has exactly one definition"));
+    assert_ne!(
+        sign_branch, sign_defined,
+        "the sign branch reads a hoisted sign, not a local test"
+    );
+    assert!(
+        !reaches(builder, advance, sign_defined),
+        "the guard's stride-sign test sits outside the walk's cycle"
+    );
+}
+
+fn assert_guarded_walk(builder: &FunctionBuilder<'_>) {
+    assert_guarded_at_edges(builder, i64::MIN, i64::MAX);
 }
 
 #[test]
@@ -347,7 +486,7 @@ fn range_increment_stops_before_out_of_bound() {
 }
 
 /// An `i32`-carried walk guards at its own carrier edges. A device kernel
-/// coordinate counter walks an `i32` carrier, where an `i64`-edge headroom
+/// coordinate counter walks an `i32` carrier, where an `i64`-edge brink
 /// constant is not representable: a backend that truncates it flips the
 /// guard's sign, and the walk rejects every advance.
 #[test]
@@ -355,28 +494,11 @@ fn range_increment_guards_at_the_counter_s_own_carrier_width() {
     let mut types = TypeTable::new();
     let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
     let walk = lower_range_walk(&types, 0, 3, None, HirRangeKind::Exclusive, Some(i32_ty), true);
-    let (advance, counter, stride) = advance_block(&walk);
-    assert_ne!(counter, stride, "the counter and stride are distinct locals");
-    let guards = guards_of(&walk, advance, counter, stride);
-    assert_eq!(guards.len(), 2, "the add is guarded once per stride sign");
-    assert!(
-        guards.iter().any(|guard| guard.edge == i64::from(i32::MAX)),
-        "the ascending guard reduces the i32 carrier edge: {guards:?}"
-    );
-    assert!(
-        guards.iter().any(|guard| guard.edge == i64::from(i32::MIN)),
-        "the descending guard reduces the i32 carrier edge: {guards:?}"
-    );
-    for guard in &guards {
-        assert!(
-            !reaches(&walk, guard.exit, advance),
-            "a guard exit leaves the walk without reaching the add again"
-        );
-    }
+    assert_guarded_at_edges(&walk, i64::from(i32::MIN), i64::from(i32::MAX));
 }
 
 /// Whether any block of the walk materializes an `i64::MAX`/`i64::MIN`
-/// constant (the widened carrier-edge guard's headroom operands).
+/// constant (the hoisted brink's edge operands).
 fn mentions_i64_edge(builder: &FunctionBuilder<'_>) -> bool {
     builder.blocks.iter().any(|block| {
         block.statements.iter().any(|statement| {
