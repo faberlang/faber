@@ -1,7 +1,7 @@
 //! Faber type emission at the HIR-to-source boundary.
 //!
 //! Authored type forms retain per-occurrence spellings through the target
-//! keyword surface; semantic [`Type`] values supply the canonical fallback
+//! keyword surface; semantic `Type` values supply the canonical fallback
 //! when presentation is absent. Declarations elsewhere in the backend rely
 //! on both paths to produce source-level type syntax without inferring types.
 

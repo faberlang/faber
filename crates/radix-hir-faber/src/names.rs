@@ -1,6 +1,6 @@
 //! Source spelling recovery for canonical Faber emission.
 //!
-//! HIR references definitions by [`DefId`], while emitted Faber source must use
+//! HIR references definitions by `DefId`, while emitted Faber source must use
 //! identifiers. This module builds the small DefId-to-Symbol table that lets the
 //! pretty-printer recover source spellings from the shared interner.
 //!
