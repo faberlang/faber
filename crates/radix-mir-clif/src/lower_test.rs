@@ -360,6 +360,73 @@ fn sermo_lower_identity_valor_opener_boxes_the_scalar() {
 }
 
 #[test]
+/// A nihil box unboxed into a map takes the failed path without trapping
+/// under the nil: the payload read is the null-safe `opt_bits_or`, never
+/// the trapping `opt_bits` unwrap.
+#[test]
+fn sermo_lower_nil_valor_to_map_unbox_reads_the_payload_null_safely() {
+    let mut types = TypeTable::new();
+    let valor = ty(&types, Primitive::Valor);
+    let textus = types.primitive(Primitive::Textus);
+    let map = MirType::semantic(types.map(textus, textus));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, valor), local(1, map.clone())],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Nil)),
+                        ty: valor,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: valor,
+                    target_ty: map,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                map,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("the nihil valor-to-map unbox lowers");
+
+    let name = b"__faber_clif_v1_opt_bits_or";
+    let named = object
+        .bytes
+        .windows(name.len())
+        .any(|window| window == name);
+    assert!(named, "the object names the null-safe payload read");
+}
+
+#[test]
 fn sermo_lower_scalar_materialization_emits_the_leaf_call() {
     let (program, types, interner) = open_then_convert(Primitive::Numerus);
     let object = emit_program(

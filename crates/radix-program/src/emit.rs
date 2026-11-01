@@ -532,16 +532,6 @@ fn compile_package_python(
     }
 }
 
-/// Emit a native object or JIT image from merged, validated package MIR.
-///
-/// The configured [`radix_module::ClifEngine`] picks the object (for the linker)
-/// or the in-memory image (`clif-jit`); both run the same lowering.
-/// [`radix_mir_clif::emit_object`] runs the CLIF capability classifier itself,
-/// so a package shape outside the CLIF subset fails here with its named gap —
-/// the caller never classifies again.
-/// # Errors
-/// Returns no output and the decline diagnostics when the package-MIR link or
-/// the CLIF lowering fails.
 /// Refuse a native effect leaf the `clif` target does not declare, before
 /// the capability classifier runs.
 ///
@@ -564,6 +554,18 @@ fn clif_leaf_gate(lowered: &crate::mir::LoweredMirUnit<'_>, input: &Path) -> Opt
         })
 }
 
+/// Compile a package `.fab` entry to a native object through the interpreted
+/// merged package MIR.
+///
+/// The configured [`radix_module::ClifEngine`] picks the object (for the linker)
+/// or the in-memory image (`clif-jit`); both run the same lowering.
+/// [`radix_mir_clif::emit_object`] runs the CLIF capability classifier itself,
+/// so a package shape outside the CLIF subset fails here with its named gap —
+/// the caller never classifies again.
+///
+/// # Errors
+/// Returns no output and the decline diagnostics when the package-MIR link or
+/// the CLIF lowering fails.
 #[cfg(feature = "mir-clif")]
 #[must_use]
 pub fn compile_package_clif(

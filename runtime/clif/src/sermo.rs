@@ -686,42 +686,54 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_f64(
     }
 }
 
-/// Materialize conversation `handle` as a `textus`.
+/// Materialize conversation `handle` as a `textus`, or reply `fallback`.
 ///
-/// A leaf fault is recorded on the slot and answers an empty text; the
-/// generated code reads the fault before the value. An unknown handle
-/// answers an empty text and records nothing.
+/// Every element crosses as its text handle, so a caller's `⊥` recovery
+/// crosses as the text it lowered. A leaf fault is recorded on the slot and
+/// answers `fallback` (null is the empty text, the shape a fault-reporting
+/// crossing discards); an unknown handle answers `fallback` and records
+/// nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_materialize_text(
     arena: *const super::Arena,
     handle: i64,
+    fallback: *const u8,
 ) -> *const u8 {
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let text = match slot(&mut table, handle) {
-        Some(open) => record(open, Conversation::text).unwrap_or_default(),
-        None => String::new(),
+        Some(open) => record(open, Conversation::text).ok(),
+        None => None,
     };
-    super::text_new(arena, text.as_bytes())
+    match text {
+        Some(text) => super::text_new(arena, text.as_bytes()),
+        None => fallback,
+    }
 }
 
 /// Materialize conversation `handle` as a `lista<b8>`.
 ///
 /// Every element crosses as a `b8` pattern, the element carrier a byte
 /// literal lowers to, so list equality compares a leaf reply against source
-/// literals. A leaf fault is recorded on the slot and answers an empty list.
+/// literals. A leaf fault is recorded on the slot and answers `fallback`
+/// (null is the empty list); an unknown handle answers `fallback` and
+/// records nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
     arena: *const super::Arena,
     handle: i64,
+    fallback: *mut super::List,
 ) -> *mut super::List {
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let bytes = match slot(&mut table, handle) {
-        Some(open) => record(open, Conversation::bytes).unwrap_or_default(),
-        None => Vec::new(),
+        Some(open) => record(open, Conversation::bytes).ok(),
+        None => None,
+    };
+    let Some(bytes) = bytes else {
+        return fallback;
     };
     super::list_new_from(
         arena,
@@ -734,18 +746,23 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
 
 /// Materialize conversation `handle` as a `lista<textus>`.
 ///
-/// A leaf fault is recorded on the slot and answers an empty list.
+/// A leaf fault is recorded on the slot and answers `fallback` (null is the
+/// empty list); an unknown handle answers `fallback` and records nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
     arena: *const super::Arena,
     handle: i64,
+    fallback: *mut super::List,
 ) -> *mut super::List {
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let texts = match slot(&mut table, handle) {
-        Some(open) => record(open, Conversation::strs).unwrap_or_default(),
-        None => Vec::new(),
+        Some(open) => record(open, Conversation::strs).ok(),
+        None => None,
+    };
+    let Some(texts) = texts else {
+        return fallback;
     };
     super::list_new_from(
         arena,
@@ -857,18 +874,21 @@ fn reply_map(arena: *const super::Arena, fields: &[(String, Reply)]) -> *mut sup
 /// The reply crosses as its tagged payload; a map reply (`solum:status`,
 /// `processus:captura`, the `processus:lege` carrier) is the runtime map
 /// boxed under the map tag, the shape the `valor ↦ tabula` unboxing reads. A
-/// leaf fault is recorded on the slot and answers the null (nihil) box; a
-/// `Nil` reply (SQL NULL) crosses as the same none valor.
+/// leaf fault is recorded on the slot and answers `fallback`; an unknown
+/// handle answers `fallback` and records nothing. A `Nil` reply (SQL NULL)
+/// crosses as the none valor regardless of the fallback — NULL is a value,
+/// not a fault.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_materialize_valor(
     arena: *const super::Arena,
     handle: i64,
+    fallback: *mut super::Present,
 ) -> *mut super::Present {
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(open) = slot(&mut table, handle) else {
-        return std::ptr::null_mut();
+        return fallback;
     };
     match record(open, Conversation::reply) {
         Ok(reply) => match reply_element(arena, &reply) {
@@ -879,7 +899,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_valor(
             Some((super::TAG_OPT, 0)) | None => std::ptr::null_mut(),
             Some((tag, bits)) => arena.put(super::Present { tag, bits }),
         },
-        Err(_) => std::ptr::null_mut(),
+        Err(_) => fallback,
     }
 }
 
