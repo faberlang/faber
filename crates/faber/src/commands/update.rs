@@ -1,6 +1,8 @@
-//! `faber update` — resolve, verify, and install a public release binary.
+//! Release discovery and managed binary installation for update/uninstall/versions commands.
 //!
-//! The install layout is one file per version plus a symlink:
+//! This is product tooling, not compiler analysis or a language-package resolver. CLI argument
+//! records arrive from clap; release metadata and assets arrive from GitHub or an explicit asset
+//! mirror. The managed layout uses versioned binaries and a relative active symlink:
 //!
 //! ```text
 //! <prefix>/bin/faber-1.14.0
@@ -8,15 +10,24 @@
 //! <prefix>/bin/faber -> faber-1.14.0
 //! ```
 //!
-//! The versioned file is the receipt: the symlink target says which version is
-//! active, and rolling back is another symlink swap. There is no install
-//! metadata, no version lane, and no downloaded script. The updater resolves
-//! the release itself, verifies the archive SHA-256 before extraction, and
-//! replaces the symlink atomically.
+//! Without a prefix, directory resolution requires a sibling `faber` symlink beside the running
+//! executable; an explicit prefix selects its `bin` subdirectory without that check. Release-list
+//! selection ignores drafts/prereleases and compares semver within a bounded page scan. An exact
+//! version bypasses discovery; an existing versioned file is reused without re-verification.
 //!
-//! `faber update --check` is offline-independent of the install: it compares
-//! `CARGO_PKG_VERSION` with the newest public `faber-v*` release and exits 1
-//! when an update is available.
+//! New assets are buffered, their SHA-256 is compared to the companion checksum before any install
+//! writes, and only the archive's regular `bin/faber` member is extracted. The checksum is an
+//! integrity check against the chosen asset source, not an independent signature or executable
+//! validation. A staged binary rename precedes a separately atomic Unix symlink rename; the whole
+//! operation is not transactional or locked against concurrent updaters. No downloaded script or
+//! external tool is executed. HTTP requests can use process credentials; local mirrors read files.
+//!
+//! Helpers return message/status errors, while command dispatch prints progress/errors and may
+//! terminate the process. Install destination writes use `CANT_CREATE`; local read failures use
+//! `NO_INPUT`; other update failures normally use `FAILURE`. Uninstall can leave partial removals.
+//! Check mode still uses the network but never inspects or changes the install: it exits 1 when a
+//! newer release exists, 2 on lookup/version failure, and otherwise returns success. CLI dispatch
+//! lives in the neighbouring command module; compiler/package flows do not participate here.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -27,17 +38,19 @@ use handroll::sha256_hex;
 use semver::Version;
 use serde::Deserialize;
 
-/// An updater failure and the exit status that names its class. A failure
-/// with no known class (`From<String>`) is [`FAILURE`](faber_cli::exit_status::FAILURE);
-/// a file or directory the install could not write is
-/// [`CANT_CREATE`](faber_cli::exit_status::CANT_CREATE).
+/// An updater failure and the exit status that names its class. A failure with no known class
+/// (`From<String>`) is [`FAILURE`](faber_cli::exit_status::FAILURE); a file or directory the
+/// install could not write is [`CANT_CREATE`](faber_cli::exit_status::CANT_CREATE).
 #[derive(Debug)]
 pub(crate) struct UpdateError {
+    /// Process class chosen by the handler; this error does not itself exit or print.
     status: i32,
+    /// User-facing cause, without an `error:` prefix.
     message: String,
 }
 
 impl UpdateError {
+    /// Keep destination write failures distinct from download, checksum, and archive failures.
     fn cant_create(message: String) -> Self {
         Self {
             status: faber_cli::exit_status::CANT_CREATE,
@@ -71,61 +84,81 @@ impl std::ops::Deref for UpdateError {
 
 /// Release repository that hosts the public `faber-v*` releases.
 const RELEASES_REPO: &str = "faberlang/releases";
-/// GitHub release list endpoint for [`RELEASES_REPO`].
+/// GitHub release list endpoint for the public release repository.
 const RELEASES_API: &str = "https://api.github.com/repos/faberlang/releases/releases";
 /// Download base for a release tag (`<base>/<tag>/<asset>`).
 const DOWNLOAD_BASE: &str = "https://github.com/faberlang/releases/releases/download";
 /// Release tags for this component start with this prefix.
 const TAG_PREFIX: &str = "faber-v";
-/// The release list is paginated; walk a bounded number of pages so a repo
-/// that also carries other components cannot hide the newest faber release.
+/// Bound release-list requests while looking past unrelated component releases. More recent Faber
+/// releases outside these pages are not discovered.
 const MAX_RELEASE_PAGES: usize = 5;
-/// Largest release artifact (archive or checksum) the updater will buffer.
-/// A prebuilt archive is a few tens of MiB; the bound exists so a hostile
-/// mirror cannot exhaust memory, not because real releases approach it.
+/// Maximum buffered HTTP response body in bytes, including release-list pages and assets. Limits
+/// download buffering, not local-file reads or decompressed archive size.
 const MAX_DOWNLOAD_BYTES: usize = 256 << 20;
 
-/// Arguments for `faber update`.
+/// Command-line policy for release checking or installation.
+///
+/// Clap rejects `check` with `version`; direct Rust construction does not enforce that conflict.
+/// Check mode ignores all install/mirror options. Otherwise the handler resolves a version, selects
+/// a supported host triple, stages missing binaries, and switches the active link.
 #[derive(Args, Debug)]
 pub struct UpdateArgs {
-    /// Report whether a newer public release exists; do not install
+    /// Report whether a newer public release exists; do not install. Uses the running binary's
+    /// build version and the public release API, not the active symlink.
     #[arg(long, conflicts_with = "version")]
     pub check: bool,
 
-    /// Install this exact version (also used to switch versions or roll back)
+    /// Install this exact semver version, including switching versions or rolling back. `None`
+    /// selects the newest stable release visible in the bounded public release-list scan. Supplied
+    /// versions are parsed as-is; tags/prefixes are not stripped.
     #[arg(long, value_name = "VERSION")]
     pub version: Option<String>,
 
-    /// Release asset base URL or directory (default: the public release host)
+    /// Release asset base URL or directory (default: the public release host). `None` uses GitHub
+    /// downloads; `<base>/faber-v<version>/<asset>` is appended. This changes asset retrieval only,
+    /// not latest-release discovery or check mode.
     #[arg(long = "base-url", value_name = "URL")]
     pub base_url: Option<String>,
 
-    /// Install prefix; `faber-<version>` and the `faber` symlink live under
-    /// `<PREFIX>/bin` (default: the running binary's directory)
+    /// Install prefix; `faber-<version>` and the `faber` symlink live under `<PREFIX>/bin`. `None`
+    /// uses the running executable's parent only if a sibling `faber` symlink is present; it does
+    /// not guess a prefix for an unmanaged binary.
     #[arg(long, value_name = "DIR")]
     pub prefix: Option<PathBuf>,
 }
 
-/// Arguments for `faber uninstall`.
+/// Selection and location of managed binaries to remove.
+///
+/// Clap rejects `all` with `version`. With neither supplied, the active symlink's semver filename
+/// is selected; removal does not automatically activate another remaining version.
 #[derive(Args, Debug)]
 pub struct UninstallArgs {
-    /// Remove one installed version
+    /// Remove one exact semver version; `None` selects the active version unless `all` is set. An
+    /// already missing versioned file is reported but not treated as an error.
     #[arg(long, value_name = "VERSION")]
     pub version: Option<String>,
 
-    /// Remove every installed version and the `faber` symlink
+    /// Remove all recognized versioned files and the `faber` symlink. Leaves an ordinary file named
+    /// `faber` alone. Direct Rust construction with both selectors set gives `all` precedence,
+    /// though clap rejects that combination.
     #[arg(long, conflicts_with = "version")]
     pub all: bool,
 
-    /// Install prefix (default: the running binary's directory)
+    /// Install prefix whose `bin` directory is examined. `None` requires a sibling `faber` symlink
+    /// beside the running executable.
     #[arg(long, value_name = "DIR")]
     pub prefix: Option<PathBuf>,
 }
 
-/// Arguments for `faber versions`.
+/// Location of the managed install to list, without network access or modifications.
+///
+/// Lists recognized semver filenames newest first and marks the active symlink basename when it
+/// matches. An unreadable/missing directory appears as an empty inventory.
 #[derive(Args, Debug)]
 pub struct VersionsArgs {
-    /// Install prefix (default: the running binary's directory)
+    /// Install prefix whose `bin` directory is examined. `None` requires a sibling `faber` symlink
+    /// beside the running executable.
     #[arg(long, value_name = "DIR")]
     pub prefix: Option<PathBuf>,
 }
@@ -133,24 +166,33 @@ pub struct VersionsArgs {
 /// One release row from the GitHub release list.
 #[derive(Debug, Deserialize)]
 pub(crate) struct ReleaseJson {
+    /// Tag spelling; only `faber-v` followed by parseable semver is considered.
     pub(crate) tag_name: String,
     #[serde(default)]
+    /// Draft marker; absent JSON fields default to false.
     pub(crate) draft: bool,
     #[serde(default)]
+    /// Host prerelease marker; semver prerelease suffixes are also rejected independently.
     pub(crate) prerelease: bool,
     #[serde(default)]
+    /// Human-facing release URL used for check-mode output; absent fields default to empty.
     pub(crate) html_url: String,
 }
 
-/// The newest public stable `faber-v*` release.
+/// Selected stable release metadata; the version and tag describe the same accepted list row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PublicRelease {
+    /// Semver parsed from the component tag, with no prerelease suffix.
     pub(crate) version: Version,
+    /// Original component-prefixed tag, retained for user output.
     pub(crate) tag: String,
+    /// Host-provided release page URL, possibly empty; not used for asset retrieval.
     pub(crate) url: String,
 }
 
-/// Dispatch `faber update`.
+/// Dispatch check/install policy, printing progress and errors. Check mode has its own 0/1/2
+/// outcome contract; install failures exit with `UpdateError`'s class. Success returns normally.
+/// Does not unwind on explicit process exit.
 pub(crate) fn cmd_update(args: &UpdateArgs) {
     if args.check {
         check_for_update();
@@ -162,7 +204,8 @@ pub(crate) fn cmd_update(args: &UpdateArgs) {
     }
 }
 
-/// Dispatch `faber uninstall`.
+/// Run removal policy, printing errors and exiting with the returned failure class. Successful or
+/// already-missing removals return normally; earlier removals are not rolled back.
 pub(crate) fn cmd_uninstall(args: &UninstallArgs) {
     if let Err(error) = run_uninstall(args) {
         eprintln!("error: {error}");
@@ -170,7 +213,9 @@ pub(crate) fn cmd_uninstall(args: &UninstallArgs) {
     }
 }
 
-/// Dispatch `faber versions`.
+/// Print descending installed versions and mark a matching active symlink basename with `*`.
+/// Resolution failure exits 1; unreadable inventories print as empty rather than failing. Does not
+/// read release metadata or modify the install.
 pub(crate) fn cmd_versions(args: &VersionsArgs) {
     let bin_dir = match managed_bin_dir(args.prefix.as_deref()) {
         Ok(bin_dir) => bin_dir,
@@ -198,6 +243,8 @@ pub(crate) fn cmd_versions(args: &VersionsArgs) {
     println!("directory: {}", bin_dir.display());
 }
 
+/// Compare build-time semver with public release metadata independently of the install layout. A
+/// newer release is outcome 1, a lookup/version error is 2, and equal/ahead returns normally.
 fn check_for_update() {
     let current = match current_version() {
         Ok(current) => current,
@@ -229,6 +276,9 @@ fn check_for_update() {
     }
 }
 
+/// Resolve the target and destination, stage only a missing versioned file, then switch the link.
+/// Reuses any existing file at the versioned path without checksum or executable validation. Prints
+/// progress; any failure after staging may leave an inactive installed binary behind.
 fn run_update(args: &UpdateArgs) -> Result<(), UpdateError> {
     let current = current_version()?;
     let target = match args.version.as_deref() {
@@ -267,6 +317,15 @@ fn run_update(args: &UpdateArgs) -> Result<(), UpdateError> {
     Ok(())
 }
 
+/// Remove all, explicit, or active versioned files, reporting missing files without failing.
+///
+/// `all` removes only a symlink at `bin/faber`; single-version removal unlinks `bin/faber` when its
+/// previously read target basename matches. No replacement version is activated.
+///
+/// # Errors
+///
+/// Resolution, selection, inspection, or removal failures return a generic `UpdateError` and can
+/// leave partial changes; already missing versioned files and links are not errors.
 pub(crate) fn run_uninstall(args: &UninstallArgs) -> Result<(), UpdateError> {
     let bin_dir = managed_bin_dir(args.prefix.as_deref())?;
     let active = active_version(&bin_dir);
@@ -344,9 +403,17 @@ pub(crate) fn run_uninstall(args: &UninstallArgs) -> Result<(), UpdateError> {
     Ok(())
 }
 
-/// Resolve the newest public `faber-v*` release. Other components in the
-/// shared release repository (`radix-v*`, `cista-v*`) and prereleases are
-/// ignored, and the winner is chosen by semver rather than list order.
+/// Resolve the newest public `faber-v*` release. Other components in the shared release repository
+/// (`radix-v*`, `cista-v*`) and prereleases are ignored, and the winner is chosen by semver rather
+/// than list order.
+///
+/// Scans at most `MAX_RELEASE_PAGES` pages of 100 rows, stopping on an empty page. This is the
+/// newest eligible release observed, not a guarantee over arbitrarily long repository history.
+/// Performs no install writes.
+///
+/// # Errors
+///
+/// Returns a message for network/status/JSON errors or when no eligible row was observed.
 pub(crate) fn latest_release() -> Result<PublicRelease, String> {
     let mut best = None;
     for page in 1..=MAX_RELEASE_PAGES {
@@ -364,7 +431,9 @@ pub(crate) fn latest_release() -> Result<PublicRelease, String> {
     best.ok_or_else(|| format!("no public faber release found in {RELEASES_REPO}"))
 }
 
-/// Fold one release row into the current best stable `faber-v*` release.
+/// Fold one release row into the current best stable `faber-v*` release without I/O. Drafts,
+/// prerelease flags/suffixes, wrong prefixes, and malformed semver leave `best` unchanged. `None`
+/// accepts the first eligible row; equal versions keep the earlier row and its URL.
 pub(crate) fn consider_release(best: &mut Option<PublicRelease>, release: &ReleaseJson) {
     if release.draft || release.prerelease {
         return;
@@ -375,8 +444,8 @@ pub(crate) fn consider_release(best: &mut Option<PublicRelease>, release: &Relea
     let Ok(version) = Version::parse(raw) else {
         return;
     };
-    // A semver prerelease (for example `faber-v2.0.0-rc.1`) is not a stable
-    // public release even when GitHub's prerelease flag is unset.
+    // A semver prerelease (for example `faber-v2.0.0-rc.1`) is not a stable public release even
+    // when GitHub's prerelease flag is unset.
     if !version.pre.is_empty() {
         return;
     }
@@ -392,6 +461,9 @@ pub(crate) fn consider_release(best: &mut Option<PublicRelease>, release: &Relea
     }
 }
 
+/// Fetch a bounded body with GitHub request headers and the first nonempty token, when present.
+/// Non-2xx responses are errors; 403/429 add token/rate-limit guidance. The same headers, including
+/// authorization, are used for arbitrary caller-supplied asset hosts, not just the public API.
 fn http_get(url: &str) -> Result<Vec<u8>, String> {
     let mut headers = vec![
         (
@@ -427,14 +499,22 @@ fn http_get(url: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Prefer nonempty `GITHUB_TOKEN` over `GH_TOKEN`; absent/non-Unicode values are ignored.
 fn github_token() -> Option<String> {
     ["GITHUB_TOKEN", "GH_TOKEN"]
         .iter()
         .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
 }
 
-/// Read a release asset from an HTTP(S) URL or a local directory path. Local
-/// paths keep the updater and its tests usable against a mirror or fixture.
+/// Read a release asset from an HTTP(S) URL or a local directory path. Local paths keep the updater
+/// and its tests usable against a mirror or fixture.
+///
+/// Any `://` substring selects the HTTP helper; this does not decode `file://` URLs. HTTP bodies
+/// use the shared size bound, while local files are read in full. No install files are modified.
+///
+/// # Errors
+///
+/// HTTP failures return a generic update error; local read failures carry `NO_INPUT`.
 pub(crate) fn fetch_location(location: &str) -> Result<Vec<u8>, UpdateError> {
     if location.contains("://") {
         return Ok(http_get(location)?);
@@ -445,8 +525,19 @@ pub(crate) fn fetch_location(location: &str) -> Result<Vec<u8>, UpdateError> {
     })
 }
 
-/// Download, verify, and stage one release binary inside `bin_dir`. Nothing is
-/// written beside the target until the checksum matches.
+/// Download, verify, and stage one release binary inside `bin_dir`. Nothing is written beside the
+/// target until the checksum matches.
+///
+/// `base` must already have trailing slashes removed; asset paths append `faber-v<version>` and the
+/// version/triple archive name. Validates the checksum token before creating `bin_dir`, writes a
+/// fixed sibling staging path, then renames it to `faber-<version>`. Does not switch the symlink,
+/// verify executable contents, or lock concurrent installs. Rename failure cleans up staging on a
+/// best-effort basis; extraction failure can leave a partial staging file.
+///
+/// # Errors
+///
+/// Download, checksum, archive, and filesystem errors return `UpdateError`; destination writes
+/// use `CANT_CREATE`, local asset reads use `NO_INPUT`, and other failures are generic.
 pub(crate) fn install_release(
     base: &str,
     version: &Version,
@@ -484,7 +575,18 @@ pub(crate) fn install_release(
     Ok(())
 }
 
-/// Extract exactly `bin/faber` from the release archive.
+/// Copy the first matching `bin/faber` member of a gzip tar archive if it is a regular file.
+///
+/// Also accepts a `./` prefix, ignores unrelated members, and never unpacks their paths. Does not
+/// verify a checksum itself; the caller must do so before invoking it for an install. `dest` is
+/// created/truncated and made mode 0755 on Unix. A failed copy can leave partial destination data;
+/// duplicate matching members and decompressed size are not validated.
+///
+/// # Errors
+///
+/// Missing/non-regular members, malformed archives, and permission/metadata failures return an
+/// `UpdateError`; destination write failures carry `CANT_CREATE`, while archive/read failures
+/// are generic.
 pub(crate) fn extract_bin(archive: &[u8], dest: &Path) -> Result<(), UpdateError> {
     let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(archive));
     let mut tar = tar::Archive::new(decoder);
@@ -519,6 +621,7 @@ pub(crate) fn extract_bin(archive: &[u8], dest: &Path) -> Result<(), UpdateError
         .into())
 }
 
+/// Set the extracted regular file's Unix mode to 0755; metadata/write errors are returned.
 #[cfg(unix)]
 fn set_executable(path: &Path) -> Result<(), UpdateError> {
     use std::os::unix::fs::PermissionsExt;
@@ -531,13 +634,21 @@ fn set_executable(path: &Path) -> Result<(), UpdateError> {
     })
 }
 
+/// Non-Unix extraction has no executable-bit step; activation is rejected separately.
 #[cfg(not(unix))]
 fn set_executable(_path: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-/// Point `<bin_dir>/faber` at `faber-<version>` with an atomic rename of a
-/// freshly created symlink. The target is relative so the prefix can move.
+/// Point `<bin_dir>/faber` at `faber-<version>` with an atomic rename of a freshly created symlink.
+/// The target is relative so the prefix can move.
+///
+/// Assumes `bin_dir` exists and does not verify the target file. Uses a fixed staging name, so
+/// this atomic replacement does not serialize simultaneous updater invocations.
+///
+/// # Errors
+///
+/// Creation/rename errors carry `CANT_CREATE`; rename failure removes the staged link best-effort.
 #[cfg(unix)]
 pub(crate) fn point_symlink(bin_dir: &Path, version: &Version) -> Result<(), UpdateError> {
     let link = bin_dir.join("faber");
@@ -556,6 +667,12 @@ pub(crate) fn point_symlink(bin_dir: &Path, version: &Version) -> Result<(), Upd
     Ok(())
 }
 
+/// Refuse activation on non-Unix platforms rather than installing a different link layout.
+/// Does not modify the filesystem.
+///
+/// # Errors
+///
+/// Always returns a generic update failure explaining the Unix symlink requirement.
 #[cfg(not(unix))]
 pub(crate) fn point_symlink(_bin_dir: &Path, _version: &Version) -> Result<(), UpdateError> {
     Err("faber updates require a Unix filesystem (symlinks)"
@@ -563,14 +680,18 @@ pub(crate) fn point_symlink(_bin_dir: &Path, _version: &Version) -> Result<(), U
         .into())
 }
 
-/// The active version's file name, read from the `faber` symlink.
+/// Return the active link target's UTF-8 basename without validating semver or target existence.
+/// `None` covers non-symlinks, read errors, missing basenames, and non-UTF-8 names. Absolute or
+/// out-of-directory targets are accepted; only the basename is returned to inventory/removal code.
 pub(crate) fn active_version(bin_dir: &Path) -> Option<String> {
     fs::read_link(bin_dir.join("faber"))
         .ok()
         .and_then(|target| target.file_name()?.to_str().map(str::to_owned))
 }
 
-/// Installed versioned binaries, newest first.
+/// List `faber-<semver>` entries whose paths resolve to files, sorted newest first. Does not
+/// inspect executable contents or mode, and follows symlinks for the file check. An
+/// unreadable/missing directory yields an empty list; bad names and failed entries are skipped.
 pub(crate) fn installed_versions(bin_dir: &Path) -> Vec<Version> {
     let mut versions = Vec::new();
     let Ok(entries) = fs::read_dir(bin_dir) else {
@@ -596,10 +717,19 @@ pub(crate) fn installed_versions(bin_dir: &Path) -> Vec<Version> {
     versions
 }
 
-/// Resolve the directory that holds `faber-<version>` and the `faber` symlink.
-/// Without an explicit prefix the running binary must be part of a managed
-/// install (a `faber` symlink beside it); a cargo-installed or ad-hoc binary
-/// is refused instead of silently replaced.
+/// Resolve the directory that holds `faber-<version>` and the `faber` symlink. Without an explicit
+/// prefix the running binary must be part of a managed install (a `faber` symlink beside it); a
+/// cargo-installed or ad-hoc binary is refused instead of silently replaced.
+///
+/// The managed-layout check only tests sibling symlink metadata, not its target or the executable's
+/// filename. Explicit `prefix` bypasses it and returns `<prefix>/bin` even if missing. With no
+/// prefix, `exe` must be supplied and have a parent. Relative paths are retained as provided;
+/// this helper does not canonicalize them or write files.
+///
+/// # Errors
+///
+/// Returns a message if executable location/parent is unavailable or its parent lacks a `faber`
+/// symlink when no prefix was supplied.
 pub(crate) fn resolve_bin_dir(
     prefix: Option<&Path>,
     exe: Option<&Path>,
@@ -622,20 +752,24 @@ pub(crate) fn resolve_bin_dir(
     ))
 }
 
+/// Best-effort executable discovery; an explicit prefix can succeed even if discovery fails.
 fn managed_bin_dir(prefix: Option<&Path>) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().ok();
     resolve_bin_dir(prefix, exe.as_deref())
 }
 
+/// Use the running binary's build version, not the active install symlink's target version.
 fn current_version() -> Result<Version, String> {
     parse_version(env!("CARGO_PKG_VERSION"))
 }
 
+/// Require a bare semver spelling; no tag prefix stripping or whitespace normalization.
 fn parse_version(raw: &str) -> Result<Version, String> {
     Version::parse(raw).map_err(|err| format!("{raw} is not a semver version: {err}"))
 }
 
-/// The two triples that publish a prebuilt faber binary.
+/// Map the running OS/architecture to one of the two published prebuilt archive triples. Other
+/// hosts return an error before installation; this does not probe ABI or libc compatibility.
 fn current_triple() -> Result<&'static str, String> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Ok("aarch64-apple-darwin"),
@@ -647,6 +781,13 @@ fn current_triple() -> Result<&'static str, String> {
     }
 }
 
+/// Parse the first whitespace-delimited UTF-8 token as exactly 64 ASCII hex digits.
+/// Returns lowercase SHA-256 text. Any trailing filename or extra tokens are ignored, so this
+/// checks the digest shape, not asset identity.
+///
+/// # Errors
+///
+/// Empty, non-UTF-8, or malformed digest input returns a message without changing any files.
 pub(crate) fn parse_checksum(bytes: &[u8]) -> Result<String, String> {
     let text = std::str::from_utf8(bytes)
         .map_err(|err| format!("the checksum file is not UTF-8: {err}"))?;
