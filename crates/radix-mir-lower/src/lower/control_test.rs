@@ -71,12 +71,13 @@ fn lower_range_walk(
         })
         .unwrap_or_else(|| HirBlock::simple(Vec::new(), None, Span::default()));
 
+    let range_ty = binder_ty.unwrap_or(numerus);
     let iter = HirExpression {
         id: HirId(3),
         kind: HirExpressionKind::Intervallum {
-            start: Box::new(int_literal(start, numerus, HirId(1))),
-            end: Box::new(int_literal(end, numerus, HirId(2))),
-            step: step.map(|stride| Box::new(int_literal(stride, numerus, HirId(5)))),
+            start: Box::new(int_literal(start, range_ty, HirId(1))),
+            end: Box::new(int_literal(end, range_ty, HirId(2))),
+            step: step.map(|stride| Box::new(int_literal(stride, range_ty, HirId(5)))),
             kind,
         },
         ty: Some(binder_ty.unwrap_or(numerus)),
@@ -495,6 +496,50 @@ fn range_increment_guards_at_the_counter_s_own_carrier_width() {
     let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
     let walk = lower_range_walk(&types, 0, 3, None, HirRangeKind::Exclusive, Some(i32_ty), true);
     assert_guarded_at_edges(&walk, i64::from(i32::MIN), i64::from(i32::MAX));
+}
+
+#[test]
+fn range_increment_guards_at_the_unsigned_u64_edge() {
+    let mut types = TypeTable::new();
+    let u64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U64);
+    for step in [None, Some(2)] {
+        let walk = lower_range_walk(
+            &types,
+            u64::MAX - 1,
+            u64::MAX,
+            step,
+            HirRangeKind::Inclusive,
+            Some(u64_ty),
+            true,
+        );
+        let (advance, counter, stride) = advance_block(&walk);
+        assert_ne!(counter, stride);
+        let (guards, brink) = guards_of(&walk, advance, counter);
+        assert_eq!(guards.len(), 2, "both stride directions guard the add");
+        let edges = walk
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|statement| match &statement.kind {
+                MirStatementKind::Assign {
+                    place: MirPlace { base: MirPlaceBase::Local(local), projections },
+                    value: MirValue { kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(edge))), .. },
+                } if *local == brink && projections.is_empty() => Some(*edge),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let mut edges = edges;
+        edges.sort_unstable();
+        assert_eq!(edges, [0, u64::MAX], "u64 edges must use unsigned MIR constants");
+        assert!(
+            !reaches(
+                &walk,
+                advance,
+                brink_reduction(&walk, brink, stride).expect("one brink reduction")
+            ),
+            "the guard setup stays outside the increment cycle"
+        );
+    }
 }
 
 /// Whether any block of the walk materializes an `i64::MAX`/`i64::MIN`
