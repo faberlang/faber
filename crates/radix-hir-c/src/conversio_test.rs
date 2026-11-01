@@ -58,6 +58,27 @@ fn a_bounded_list_conversion_with_recovery_takes_the_fallback() {
 }
 
 #[test]
+fn conversion_recovery_effect_is_sequenced_with_its_sibling() {
+    let code = emitted(
+        "fn recover() → int {\n    print \"recovery\"\n    return 7\n}\nfn sibling() → int {\n    print \"sibling\"\n    return 8\n}\nfn combine(int left, int right) → int {\n    return left\n}\nmain {\n    print combine(\"x\" ↦ int ⊥ recover(), sibling())\n}",
+    );
+    let conversion = code
+        .find("int64_t faber_t1 = (__extension__")
+        .unwrap_or_else(|| panic!("{code}"));
+    let sibling = code
+        .find("int64_t faber_t2 = f_sibling();")
+        .unwrap_or_else(|| panic!("{code}"));
+    let combine = code
+        .find("f_combine(faber_t1, faber_t2);")
+        .unwrap_or_else(|| panic!("{code}"));
+    assert!(conversion < sibling && sibling < combine, "{code}");
+    assert!(
+        code.contains("f_recover()"),
+        "the fallback remains lazy:\n{code}"
+    );
+}
+
+#[test]
 fn a_radix_hint_reads_digits_of_that_radix() {
     let code = emitted("main {\n    print \"ff\" ↦ i32 via Hex\n}");
     assert!(code.contains("faber_try_text_int(\"ff\", 16,"), "{code}");

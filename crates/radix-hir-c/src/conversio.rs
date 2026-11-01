@@ -791,7 +791,8 @@ impl Emitter<'_> {
     /// A `Hex`, `Bin`, or `Oct` hint is required; the last recognized hint wins and other symbols
     /// are ignored. Negative values and digits exceeding capacity select text recovery or call
     /// `faber_conv_fail`. The recovery must emit `Value::Text`; boundedness is an upstream type
-    /// obligation. Returns hint, expression, or recovery-class errors and preserves source effects.
+    /// obligation. Returns hint, expression, or recovery-class errors and preserves effects from
+    /// both the source and a potentially effectful recovery.
     fn ascii_pack(
         &mut self,
         value: &Operand,
@@ -820,12 +821,14 @@ impl Emitter<'_> {
             "faber_try_ascii_pack(faber_a, {}, {radix}, {capacity}, &{s})",
             value.text
         );
+        let mut effect = value.effect;
         let tail = match recovery {
             Some(recovery) => {
                 let fallback = self.expr(recovery)?;
                 if fallback.value != Value::Text {
                     return Err(unsupported("recovery value of a different class"));
                 }
+                effect |= fallback.effect;
                 format!("{s} == 0 ? {v} : {};", fallback.text)
             }
             None => {
@@ -833,15 +836,15 @@ impl Emitter<'_> {
             }
         };
         let text = format!("(__extension__ ({{ int {s} = 0; faber_text {v} = {call}; {tail} }}))");
-        Ok(Operand::new(text, Value::Text).with_effect(value.effect))
+        Ok(Operand::new(text, Value::Text).with_effect(effect))
     }
 
     /// Check a text value against a bounded-ASCII capacity without copying the counted text.
     ///
     /// The generated temporary evaluates the source once. Capacity is checked in code points
     /// with `faber_text_length`, not a byte count or a fresh ASCII-content validation. A text-class
-    /// recovery is evaluated only when too long; absent recovery, the program traps. Recovery
-    /// type/content guarantees beyond the text value class belong to analysis.
+    /// recovery is evaluated only when too long; absent recovery, the program traps. The result
+    /// preserves source and recovery effects; content guarantees belong to analysis.
     fn ascii_resize(
         &mut self,
         value: &Operand,
@@ -852,12 +855,14 @@ impl Emitter<'_> {
         let n = self.temps;
         self.temps += 1;
         let (v, s) = (format!("faber_v{n}"), format!("faber_s{n}"));
+        let mut effect = value.effect;
         let tail = match recovery {
             Some(recovery) => {
                 let fallback = self.expr(recovery)?;
                 if fallback.value != Value::Text {
                     return Err(unsupported("recovery value of a different class"));
                 }
+                effect |= fallback.effect;
                 format!("{s} ? {v} : {};", fallback.text)
             }
             None => format!(
@@ -868,7 +873,7 @@ impl Emitter<'_> {
             "(__extension__ ({{ faber_text {v} = {}; bool {s} = faber_text_length({v}) <= {capacity}; {tail} }}))",
             value.text
         );
-        Ok(Operand::new(text, Value::Text).with_effect(value.effect))
+        Ok(Operand::new(text, Value::Text).with_effect(effect))
     }
 
     /// Decode a byte list through the runtime's UTF-8 validation and allocate counted text.
@@ -949,9 +954,9 @@ impl Emitter<'_> {
     ///
     /// The caller has checked that source and target element classes match `elem`. The runtime
     /// helper writes the new pointer only on success. Recovery must be `Value::List(elem)`;
-    /// absent recovery, failure traps. The result is marked stored as that list class; the
-    /// dispatcher reapplies the source effect flag. Expression and element-spelling errors
-    /// propagate, and fallback-class mismatches reject emission.
+    /// absent recovery, failure traps. The result is marked stored as that list class and carries
+    /// source and recovery effects. Expression and element-spelling errors propagate, and
+    /// fallback-class mismatches reject emission.
     fn bounded_list(
         &mut self,
         value: &Operand,
@@ -969,12 +974,14 @@ impl Emitter<'_> {
             self.elem_suffix(elem)?,
             value.text
         );
+        let mut effect = value.effect;
         let tail = match recovery {
             Some(recovery) => {
                 let fallback = self.expr(recovery)?;
                 if fallback.value != Value::List(elem) {
                     return Err(unsupported("recovery value of a different class"));
                 }
+                effect |= fallback.effect;
                 format!("{s} ? {v} : {};", fallback.text)
             }
             None => format!(
@@ -983,7 +990,7 @@ impl Emitter<'_> {
         };
         let text =
             format!("(__extension__ ({{ {c_type} {v} = NULL; bool {s} = {call}; {tail} }}))");
-        let mut operand = Operand::new(text, Value::List(elem));
+        let mut operand = Operand::new(text, Value::List(elem)).with_effect(effect);
         operand.stored = Some(Ty::List(elem));
         Ok(operand)
     }
@@ -1182,9 +1189,10 @@ impl Emitter<'_> {
     ///
     /// Recovery is emitted lazily and settled to the target class, widening an integer fallback
     /// when the result uses the exact carrier. Without recovery, status failure calls
-    /// `faber_conv_fail`. Success marks the result stored to avoid a second narrowing check.
-    /// Invalid targets, hint refusals, and incompatible recovery classes return emission errors;
-    /// the dispatcher, not this helper, restores the source effect flag.
+    /// `faber_conv_fail`. Success marks the result stored to avoid a second narrowing check. A
+    /// potentially effectful recovery marks the result effectful for sibling sequencing; the
+    /// dispatcher adds the source effect. Invalid targets, hint refusals, and incompatible
+    /// recovery classes return emission errors.
     fn fallible_int(
         &mut self,
         value: &Operand,
@@ -1227,10 +1235,12 @@ impl Emitter<'_> {
             ("int64_t", Value::Int)
         };
         let converted = format!("(({cast}){v})");
+        let mut effect = false;
         let tail = match recovery {
             Some(recovery) => {
                 let fallback = self.expr(recovery)?;
                 let fallback = self.settle(fallback, class)?;
+                effect |= fallback.effect;
                 let fallback_text = match (fallback.value, form) {
                     (given, wanted) if given == wanted => fallback.text,
                     // A `u64` result is an exact value; a recovery that fits
@@ -1246,7 +1256,7 @@ impl Emitter<'_> {
             ),
         };
         let text = format!("(__extension__ ({{ faber_i128 {v}; int {s} = {attempt}; {tail} }}))");
-        let mut operand = Operand::new(text, form);
+        let mut operand = Operand::new(text, form).with_effect(effect);
         operand.stored = Some(class);
         Ok(operand)
     }
@@ -1255,8 +1265,8 @@ impl Emitter<'_> {
     ///
     /// Comparisons use `strcmp`; no whitespace or case normalization is performed here.
     /// A truth-class fallback is placed only in the unmatched branch; without it, the generated
-    /// program calls `faber_conv_fail` with a syntax status. Token/expression errors and another
-    /// recovery class reject emission. The dispatcher restores the source effect flag.
+    /// program calls `faber_conv_fail` with a syntax status. Wrong recovery classes or expression
+    /// errors reject emission. The dispatcher adds the source effect flag.
     fn text_to_bool(
         &mut self,
         value: &Operand,
@@ -1271,12 +1281,14 @@ impl Emitter<'_> {
         let n = self.temps;
         self.temps += 1;
         let (t, v) = (format!("faber_t{n}"), format!("faber_v{n}"));
+        let mut effect = false;
         let tail = match recovery {
             Some(recovery) => {
                 let fallback = self.expr(recovery)?;
                 if fallback.value != Value::Truth {
                     return Err(unsupported("recovery value of a different class"));
                 }
+                effect |= fallback.effect;
                 format!("else {{ {v} = {}; }}", fallback.text)
             }
             None => "else { faber_conv_fail(FABER_CONV_TEXT_BOOL, FABER_CONV_SYNTAX); }".to_owned(),
@@ -1287,7 +1299,7 @@ impl Emitter<'_> {
              else if (strcmp({t}, {no}) == 0) {{ {v} = false; }} {tail} {v}; }}))",
             value.text
         );
-        Ok(Operand::new(text, Value::Truth))
+        Ok(Operand::new(text, Value::Truth).with_effect(effect))
     }
 
     /// Parse text as binary64 and optionally narrow the result for a binary32 target.
@@ -1295,7 +1307,7 @@ impl Emitter<'_> {
     /// `float_value` must be `Value::Float` or `Value::Float32`. Parsing supplies a status so
     /// failure selects a same-class lazy fallback or calls `faber_conv_fail`. The narrowing cast
     /// is not a second checked conversion. Wrong recovery classes or expression errors reject
-    /// emission. The dispatcher restores the source effect flag on the returned operand.
+    /// emission. The dispatcher adds the source effect flag.
     fn text_to_float(
         &mut self,
         value: &Operand,
@@ -1313,12 +1325,14 @@ impl Emitter<'_> {
         } else {
             v.clone()
         };
+        let mut effect = false;
         let tail = match recovery {
             Some(recovery) => {
                 let fallback = self.expr(recovery)?;
                 if fallback.value != float_value {
                     return Err(unsupported("recovery value of a different class"));
                 }
+                effect |= fallback.effect;
                 format!("{s} == 0 ? {narrowed} : {};", fallback.text)
             }
             None => format!(
@@ -1330,7 +1344,7 @@ impl Emitter<'_> {
             "(__extension__ ({{ double {v} = 0.0; int {s} = faber_try_text_float({}, &{v}); {tail} }}))",
             value.text
         );
-        Ok(Operand::new(text, float_value))
+        Ok(Operand::new(text, float_value).with_effect(effect))
     }
 }
 
