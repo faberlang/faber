@@ -1468,7 +1468,7 @@ fn collect_transitive_same_package_interfaces(
         if !path_allowed {
             continue;
         }
-        let Some(binding) = import_binding(&interner, &decl.kind) else {
+        let Some(binding) = import_binding(interner, &decl.kind) else {
             continue;
         };
         // An unparsable transitive target contributes no interface here; the
