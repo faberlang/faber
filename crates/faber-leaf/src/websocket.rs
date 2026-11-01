@@ -1,9 +1,10 @@
 //! Blocking WebSocket connections and HTTP upgrades for `websocket:*`.
 //!
 //! Positional `Arg` values identify URLs, payloads, or this module's process-global socket ids;
-//! replies carry ids, receive records, or unit. tungstenite owns frame processing. The shared HTTP
-//! stream carrier supports plain TCP and rustls, while `http::take_upgrade` transfers a pending
-//! server request into this module. HTTP listener ownership remains in `http.rs`.
+//! replies carry ids, receive records, or unit. tungstenite owns frame processing with its default
+//! WebSocket configuration. The shared HTTP stream carrier supports plain TCP and rustls, while
+//! `http::take_upgrade` transfers a pending server request into this module. HTTP listeners stay
+//! in `http.rs`; TCP-leaf handles do not transfer transport ownership into this table.
 //!
 //! A socket is either a pending split client handshake or a ready framed connection. Ordinary
 //! I/O temporarily removes ready sockets from the table, avoiding a lock across blocking reads
@@ -14,8 +15,10 @@
 //! TCP streams have 60-second read/write timeouts, not a whole-operation deadline; DNS/connect
 //! have no explicit deadline. Secure clients use bundled roots plus optional PEM roots and no
 //! client certificate. The split client and server upgrade paths perform only the checks described
-//! below, not full handshake validation. Errors become `LeafError`, never compiler diagnostics;
-//! `lib.rs` owns registration and resets. TLS setup can install a process-wide crypto provider.
+//! below, not full handshake validation. Errors become [`LeafError`], never compiler diagnostics;
+//! [`crate::serve`] owns registration and [`crate::reset_execution_state`] coordinates resets.
+//! The `lib/norma/src/websocket.fab` wrapper reads `text`/`done`; raw binary replies also carry
+//! `bytes`. TLS setup can read PEM roots and install a process-wide crypto provider.
 
 #[cfg(test)]
 #[path = "websocket_test.rs"]
@@ -46,6 +49,7 @@ enum Socket {
     /// Framed connection whose role was established by a client or server upgrade.
     Ready(Box<WebSocket<HttpStream>>),
     /// Stream after request transmission plus the exact base64 key needed to check its response.
+    /// Closing or resetting this state drops the transport without sending a WebSocket close.
     ClientPending(Box<HttpStream>, String),
 }
 
@@ -62,6 +66,7 @@ fn with_handles<T>(f: impl FnOnce(&mut HashMap<i64, Socket>) -> T) -> T {
 }
 
 /// Publish a ready connection under a new id in the WebSocket namespace.
+/// The relaxed counter reserves ids; the table mutex publishes socket state to other callers.
 fn insert(socket: WebSocket<HttpStream>) -> i64 {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     with_handles(|map| {
@@ -102,8 +107,11 @@ pub fn is_route(route: &str) -> bool {
 /// `connect(url, ca_path?)` performs a blocking client handshake and returns a socket id.
 /// `connect_open` uses the same arguments but returns a pending id after writing the request;
 /// `connect_finish(id)` reads the response and changes that id to ready, returning unit. Missing
-/// or non-text CA slots add no roots. `accept(request_id)` consumes a string request id from the
-/// HTTP leaf and returns a new ready server socket id; it does not accept a TCP listener id.
+/// or non-text CA slots add no roots; plaintext `ws` ignores the CA path entirely.
+/// `accept(request_id)` consumes a string request id from the HTTP leaf and returns a new ready
+/// server socket id; it does not accept a TCP listener id. Callers should supply well-formed
+/// `ws://` or `wss://` URLs: the splitter does not normalize userinfo, fragments, or query-only
+/// request targets.
 ///
 /// `send(id, text)` and `send_bytes(id, data)` return unit after a framed send; binary data may
 /// be `Arg::Bytes` or UTF-8 text. `receive(id)` returns `{text, done}`, adding `bytes` only for a
@@ -117,6 +125,8 @@ pub fn is_route(route: &str) -> bool {
 /// ordinary ready-socket I/O restores the socket after success or an error. Finishing a handshake
 /// consumes its entry before validation and does not restore it on failure, including a mistaken
 /// call on an already ready socket. Receiving a close does not remove the entry automatically.
+/// Copying or dropping the returned integer does not close the socket; use `close` or a quiescent
+/// execution reset. Socket ids and HTTP request ids belong to separate tables.
 ///
 /// # Errors
 ///
@@ -248,7 +258,10 @@ fn connect(args: &[Arg]) -> Result<Reply, LeafError> {
 
 /// Send a manually formed upgrade request and retain its random key with the pending stream.
 /// Unlike `connect`, this returns before reading any response so the caller can sequence work
-/// between request transmission and `connect_finish`. Randomness comes from `entropy.rs`.
+/// between request transmission and `connect_finish`, including accepting a local server request
+/// on the same thread. This split is a protocol state transition, not a background handshake.
+/// Randomness comes from `entropy.rs`; `fill_random` can fall back to a PRNG on entropy failure,
+/// so this path does not guarantee a cryptographically unpredictable nonce on every host.
 fn connect_open(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "websocket:connect_open";
     let Peer {
@@ -320,6 +333,9 @@ fn connect_finish(args: &[Arg]) -> Result<Reply, LeafError> {
 /// Read through CRLF-CRLF and retain any coalesced frame bytes separately from the headers.
 /// Parsing permits at most 64 header entries and decodes values lossily. The 64 KiB guard applies
 /// only while a terminator has not been found; a terminating read bypasses that size guard.
+/// Premature EOF is `Closed`, transport errors keep their I/O classification, and incomplete or
+/// invalid HTTP parsing is `InvalidArgument`. The first response must be the 101 response; this
+/// reader does not skip informational responses before the upgrade.
 fn read_response_head(stream: &mut HttpStream) -> Result<ResponseHead, LeafError> {
     const ROUTE: &str = "websocket:connect_finish";
     let mut buf = Vec::new();
@@ -363,6 +379,8 @@ fn read_response_head(stream: &mut HttpStream) -> Result<ResponseHead, LeafError
 /// Transfer one HTTP request stream, require a key, send 101, and install server framing.
 /// Taking the request is destructive even if the key or write subsequently fails. This path does
 /// not validate method, protocol version, or other upgrade headers before accepting the key.
+/// The transferred carrier contains only a stream and headers, not the HTTP method or buffered
+/// post-header bytes; this path does not pass an over-read tail into tungstenite.
 fn accept(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "websocket:accept";
     let request_id = expect_str(ROUTE, args, 0, "id")?;
@@ -447,7 +465,7 @@ fn receive(args: &[Arg]) -> Result<Reply, LeafError> {
     })
 }
 
-/// A frame with no text payload; `done` marks a peer close.
+/// A record with no text payload; `done` distinguishes closure from an ignored control message.
 fn empty_text_frame(done: bool) -> Reply {
     Reply::Map(vec![
         ("text".to_owned(), Reply::Str(String::new())),
