@@ -438,8 +438,9 @@ enum ChildError {
     /// The process could not be spawned or polled; carrying the io::Error
     /// keeps the "cannot start" phrasing distinct from a case verdict.
     Io(io::Error),
-    /// The bound that was exceeded; the case is failed, the child is killed.
-    Timeout(Duration),
+    /// The bound that was exceeded; the child is killed, with any output
+    /// already collected retained so batched builds can identify completed work.
+    Timeout(Duration, Option<Output>),
 }
 
 impl ChildError {
@@ -448,11 +449,29 @@ impl ChildError {
     fn describe(&self, what: &str) -> String {
         match self {
             Self::Io(error) => format!("cannot start {what}: {error}"),
-            Self::Timeout(limit) => {
+            Self::Timeout(limit, _) => {
                 format!("timeout: {what} did not finish within {}s", limit.as_secs())
             }
         }
     }
+
+    /// Output collected before a timed-out process was killed.
+    fn partial_output(&self) -> Option<&Output> {
+        match self {
+            Self::Timeout(_, output) => output.as_ref(),
+            Self::Io(_) => None,
+        }
+    }
+
+    /// Whether the child exceeded its wall-clock bound, even if reaping failed.
+    fn is_timeout(&self) -> bool {
+        matches!(self, Self::Timeout(..))
+    }
+}
+
+enum DrainMessage {
+    Data(usize, Vec<u8>),
+    Closed(usize),
 }
 
 /// Run `command` to completion or kill it at `limit`. The child leads its own process
@@ -476,8 +495,21 @@ fn run_bounded(command: &mut Command, stdin: Stdio, limit: Duration) -> Result<O
             Ok(None) if Instant::now() >= deadline => {
                 kill_process_group(child.id());
                 child.kill().ok();
-                child.wait().ok();
-                return Err(ChildError::Timeout(limit));
+                let status = child.wait().ok();
+                let mut parts = [None, None];
+                let mut closed = [false, false];
+                collect_drains(
+                    &receiver,
+                    &mut parts,
+                    &mut closed,
+                    Instant::now() + DRAIN_GRACE,
+                );
+                let partial = status.map(|status| Output {
+                    status,
+                    stdout: parts[0].take().unwrap_or_default(),
+                    stderr: parts[1].take().unwrap_or_default(),
+                });
+                return Err(ChildError::Timeout(limit, partial));
             }
             Ok(None) => thread::sleep(Duration::from_millis(2)),
             Err(error) => return Err(ChildError::Io(error)),
@@ -489,8 +521,9 @@ fn run_bounded(command: &mut Command, stdin: Stdio, limit: Duration) -> Result<O
     // after the deadline still needs a fresh grace floor for in-flight drain sends;
     // with the deadline still ahead of that floor the bound is unchanged.
     let mut parts = [None, None];
+    let mut closed = [false, false];
     let collected = deadline.max(Instant::now() + DRAIN_GRACE);
-    if collect_drains(&receiver, &mut parts, collected) {
+    if collect_drains(&receiver, &mut parts, &mut closed, collected) {
         return Ok(Output {
             status,
             stdout: parts[0].take().unwrap_or_default(),
@@ -504,43 +537,65 @@ fn run_bounded(command: &mut Command, stdin: Stdio, limit: Duration) -> Result<O
     // joined; dropping the receiver makes their final send fail harmlessly.
     kill_process_group(child.id());
     child.wait().ok();
-    collect_drains(&receiver, &mut parts, Instant::now() + DRAIN_GRACE);
-    Err(ChildError::Timeout(limit))
+    collect_drains(
+        &receiver,
+        &mut parts,
+        &mut closed,
+        Instant::now() + DRAIN_GRACE,
+    );
+    Err(ChildError::Timeout(
+        limit,
+        Some(Output {
+            status,
+            stdout: parts[0].take().unwrap_or_default(),
+            stderr: parts[1].take().unwrap_or_default(),
+        }),
+    ))
 }
 
-/// Read a child pipe on its own detached thread so a chatty child cannot fill it
-/// and stall; the buffer goes to `drained` tagged by stream once EOF is reached.
-fn drain(
-    pipe: Option<impl Read + Send + 'static>,
-    which: usize,
-    drained: Sender<(usize, Vec<u8>)>,
-) {
+/// Read each child pipe on its own detached thread so a chatty child cannot fill it
+/// and stall. Chunks are forwarded as they arrive, preserving useful progress
+/// messages when a bounded process is killed before its pipes reach EOF.
+fn drain(pipe: Option<impl Read + Send + 'static>, which: usize, drained: Sender<DrainMessage>) {
     thread::spawn(move || {
-        let mut bytes = Vec::new();
         if let Some(mut pipe) = pipe {
-            pipe.read_to_end(&mut bytes).ok();
+            let mut buffer = [0_u8; 16_384];
+            loop {
+                match pipe.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(count) => {
+                        if drained
+                            .send(DrainMessage::Data(which, buffer[..count].to_vec()))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
         }
-        drained.send((which, bytes)).ok();
+        drained.send(DrainMessage::Closed(which)).ok();
     });
 }
 
-/// Collect both drain results into `parts`, bounded by `deadline`. Returns whether
-/// both streams reported EOF in time.
-///
-/// The receiver is polled before the clock: a buffered result must never be
-/// discarded because the parent was scheduled late. `recv_timeout` with a zero
-/// remaining bound still delivers a buffered message, so results the drains
-/// already sent are collected even after the deadline passed, while a stream
-/// that has genuinely not reached EOF still times out.
+/// Collect both drain results, bounded by `deadline`. Returns whether both streams
+/// reached EOF before the deadline; bytes received before then remain available.
 fn collect_drains(
-    receiver: &Receiver<(usize, Vec<u8>)>,
+    receiver: &Receiver<DrainMessage>,
     parts: &mut [Option<Vec<u8>>; 2],
+    closed: &mut [bool; 2],
     deadline: Instant,
 ) -> bool {
-    while parts[0].is_none() || parts[1].is_none() {
+    while !closed[0] || !closed[1] {
         let remaining = deadline.saturating_duration_since(Instant::now());
         match receiver.recv_timeout(remaining) {
-            Ok((which, bytes)) => parts[which] = Some(bytes),
+            Ok(DrainMessage::Data(which, bytes)) => {
+                parts[which].get_or_insert_with(Vec::new).extend(bytes);
+            }
+            Ok(DrainMessage::Closed(which)) => {
+                closed[which] = true;
+                parts[which].get_or_insert_with(Vec::new);
+            }
             Err(_) => return false,
         }
     }
