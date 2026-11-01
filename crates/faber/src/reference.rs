@@ -232,7 +232,7 @@ impl ReferencePack {
     }
 
     /// Parse exempla entries and build a [`Registry`] projected through one
-    /// reader locale pack (see [`crate::explain_locale`]).
+    /// reader locale pack (see `crate::explain_locale`).
     ///
     /// # Errors
     ///

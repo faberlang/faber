@@ -485,7 +485,7 @@ pub fn manifest_format_width(
 ///
 /// # Errors
 /// Fails when the discovered manifest cannot be read, or when its `[format]
-/// width` value is invalid ([`manifest_format_width`]).
+/// width` value is invalid (`manifest_format_width`).
 pub fn resolve_format_width(
     cli: Option<std::num::NonZeroU32>,
     input_path: &Path,
@@ -676,7 +676,7 @@ pub fn resolve_cuda_libdevice(
 /// # Errors
 /// Fails when the flag is given for a selection other than `cpu`, when the
 /// discovered manifest cannot be read, or when its `[device] threads` value is
-/// invalid ([`manifest_device_threads`]).
+/// invalid (`manifest_device_threads`).
 #[cfg(feature = "runner")]
 pub fn resolve_cpu_threads(
     cli: Option<u32>,

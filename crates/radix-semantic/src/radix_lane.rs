@@ -1,9 +1,21 @@
-//! Compiler-owned `@ radix lane ...` metadata collection.
+//! Compiler-owned lane requests and backward-companion identities from parsed annotations.
 //!
-//! This pass interprets the token-backed `@ radix` annotation namespace after
-//! declaration collection has assigned stable `DefId`s, but before HIR/MIR/AIR
-//! routing decisions. The output is a semantic side table keyed by function
-//! identity so downstream phases never re-parse raw annotation tokens.
+//! `collect` runs after declaration collection, companion predeclaration, and name resolution,
+//! before AST-to-HIR lowering. The program, resolver, interner, and predeclared companion names
+//! must belong to the same analysis. The result maps primal function `DefId`s to lane requests
+//! and optional backward facts; companion symbols remain tied to that interner. Predeclared
+//! companion IDs are reused so source calls and later generated functions name the same definition.
+//!
+//! Collection checks top-level declarations and class-member placements, not arbitrary nested
+//! statements. It also checks malformed braced type-domain annotations and delegates contract
+//! marks to `radix_contract`. Any collected error discards the partial table and returns structured
+//! semantic diagnostics. A missing resolver binding is silently omitted: declaration identity is
+//! an upstream obligation. Inputs are borrowed; there is no file I/O or process execution.
+//!
+//! These facts do not prove target availability, type correctness, or differentiability. The
+//! semantic coordinator in `lib.rs` next lowers HIR and attaches companion signatures in
+//! `passes::companion_signature`; later semantic passes and the module driver enforce lane policy
+//! and generate bodies. This module neither selects a backend nor performs differentiation.
 
 use crate::passes::companion_predeclare::CompanionPredeclarations;
 use crate::{Resolver, SemanticError, SemanticErrorKind};
@@ -15,15 +27,24 @@ use radix_syntax::{
     StmtKind, braced_radix_lane_view_strict, braced_radix_typus_view_strict,
 };
 
-/// Compiler lane requested by `@ radix lane "..."`
+/// Requested compiler route for a function, not proof that a target supports that route.
+///
+/// Collection accepts only the spellings returned by [`Self::as_str`]. Compatibility with
+/// a selected target and the function's eligibility are checked outside this module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RadixLane {
+    /// Request AIR processing, including the route used to generate backward companions.
     Air,
+    /// Request the MIR-backed route rather than direct HIR source emission.
     Mir,
+    /// Request direct HIR processing without establishing backend support for the function.
     HirDirect,
 }
 
 impl RadixLane {
+    /// Return the canonical annotation value: `air`, `mir`, or `hir-direct`.
+    ///
+    /// The returned static string requires no interner and is also used in diagnostics.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -34,48 +55,74 @@ impl RadixLane {
     }
 }
 
-/// Backward companion annotation from `@ radix backward "name"`.
+/// Request to generate a named backward function for a primal function.
 ///
-/// Records the named companion function that the generated-gradient pipeline
-/// will produce for the annotated primal. Valid only when paired with
-/// [`RadixLane::Air`].
+/// [`collect`] accepts the statement annotation `@ radix backward "name"` only together
+/// with [`RadixLane::Air`]. This record carries identity and selection data, not a generated
+/// body or a checked gradient signature. Direct construction does not enforce that pairing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RadixBackward {
-    /// User-supplied symbol name for the generated backward function.
+    /// Generated function's name, resolved with the primal program's interner.
     pub companion_name: radix_lexer::Symbol,
-    /// Allocated definition identity for the companion function.
+    /// Companion identity in the primal's definition namespace, normally predeclared.
+    ///
+    /// `DefId::INVALID` requests allocation when passed to `insert_backward`; the parser
+    /// uses that sentinel until collection installs a predeclared or newly allocated ID.
     pub companion_def_id: DefId,
-    /// Explicit trainable inputs named by the annotation; `None` selects every
-    /// tensor input.
+    /// Explicit trainable parameter names in the same interner; `None` denotes all tensor inputs.
+    ///
+    /// `Some` carries an explicit list, which may be empty. The statement parser in this
+    /// module always produces `None`; insertion and snapshot loading do not validate names.
     pub selected_params: Option<Vec<radix_lexer::Symbol>>,
 }
 
-/// Semantic lane and backward facts keyed to function definitions.
+/// Lane requests and backward facts keyed by primal function identity within one analysis.
+///
+/// The default is an empty table with companion index zero. [`collect`] establishes the
+/// AIR/backward pairing, but the public mutators do not: callers extending or restoring
+/// metadata must preserve that relationship and use IDs from the same definition namespace.
+/// Companion symbols require the matching interner. Hash-map iteration order is unspecified.
 #[derive(Debug, Clone, Default)]
 pub struct RadixLaneMetadata {
+    /// Explicit requests only; absence does not select a default lane here.
     lanes: FxHashMap<DefId, RadixLane>,
+    /// Keyed by the primal, not by the generated companion.
     backward: FxHashMap<DefId, RadixBackward>,
-    /// Monotonic source for companion `DefId` allocation.
+    /// Next low-bit companion index; explicit IDs do not advance this wrapping counter.
     next_companion_id: u32,
 }
 
 impl RadixLaneMetadata {
+    /// Set a function's lane, replacing an earlier request without diagnosing a conflict.
+    ///
+    /// `def_id` must identify a function in the table's analysis. No resolver lookup or
+    /// target check occurs, and any existing backward row is left unchanged.
     pub fn insert(&mut self, def_id: DefId, lane: RadixLane) {
         self.lanes.insert(def_id, lane);
     }
 
+    /// Return the explicit lane request for this primal; `None` means no lane row exists.
+    ///
+    /// An absent row is not an error and does not imply any particular downstream default.
     #[must_use]
     pub fn lane_for(&self, def_id: DefId) -> Option<RadixLane> {
         self.lanes.get(&def_id).copied()
     }
 
+    /// Iterate explicit primal/lane pairs in unspecified order, or yield nothing if empty.
+    ///
+    /// Use [`Self::snapshot`] when numeric definition order is required.
     pub fn iter(&self) -> impl Iterator<Item = (DefId, RadixLane)> + '_ {
         self.lanes.iter().map(|(&def_id, &lane)| (def_id, lane))
     }
 
-    /// Deterministic lane snapshot for analyzed-HIR artifacts. Backward rows
-    /// are joined here because a rehydrated AIR unit needs both the lane and
-    /// its companion identity before it can run the concrete AIR pipeline.
+    /// Clone lane rows with their backward facts, sorted by ascending primal `DefId`.
+    ///
+    /// An analyzed-HIR artifact needs both the route and companion identity to resume
+    /// processing. `None` means that primal has no backward row. Backward-only rows are
+    /// omitted because the lane map drives this join; an empty lane map yields an empty
+    /// snapshot. The allocation counter is not included, and IDs/symbols still require
+    /// their companion definition namespace and interner when serialized or restored.
     #[must_use]
     pub fn snapshot(&self) -> Vec<(DefId, RadixLane, Option<RadixBackward>)> {
         let mut entries = self
@@ -87,7 +134,15 @@ impl RadixLaneMetadata {
         entries
     }
 
-    /// Rebuild lane metadata from the portable snapshot representation.
+    /// Restore lane and backward rows without validating IDs, symbols, or lane pairing.
+    ///
+    /// Entries are processed in input order using the insertion methods; callers should
+    /// provide unique primal IDs. `None` adds no backward row and does not clear an earlier
+    /// one for a repeated primal. An empty input returns the default table.
+    ///
+    /// Explicit companion IDs are preserved but do not advance the allocator. Before later
+    /// allocating companions, seed it with [`Self::set_next_companion_id`] past all restored
+    /// IDs. A carried `DefId::INVALID` instead triggers allocation during restoration.
     pub fn from_snapshot(
         entries: impl IntoIterator<Item = (DefId, RadixLane, Option<RadixBackward>)>,
     ) -> Self {
@@ -101,9 +156,15 @@ impl RadixLaneMetadata {
         metadata
     }
 
-    /// Record a backward annotation for a function definition.
+    /// Set a primal's backward facts, replacing any earlier row.
+    ///
+    /// `DefId::INVALID` in the record requests a companion ID from this table's counter;
+    /// any other ID is preserved without advancing the counter. The caller must seed the
+    /// counter past existing companions and keep it below `0x7fff_ffff` to avoid the invalid
+    /// sentinel or reuse. No collision, AIR-lane, parameter-name, or resolver check occurs.
     pub fn insert_backward(&mut self, def_id: DefId, mut backward: RadixBackward) {
-        // Allocate a fresh DefId for the companion if one hasn't been set.
+        // Predeclaration binds source calls before this pass. Preserve that identity;
+        // only synthesized or otherwise unallocated records need the local allocator.
         if backward.companion_def_id == DefId::INVALID {
             let companion_id = self.allocate_companion_def_id();
             backward.companion_def_id = companion_id;
@@ -111,50 +172,74 @@ impl RadixLaneMetadata {
         self.backward.insert(def_id, backward);
     }
 
-    /// Allocate a fresh `DefId` for a companion function.
+    /// Combine the counter with the companion high bit, then advance with wrapping arithmetic.
+    ///
+    /// This shares the predeclaration allocator's encoding, but has no global collision or
+    /// exhaustion check. Uniqueness depends on the caller's seed and available low-bit range.
     fn allocate_companion_def_id(&mut self) -> DefId {
         let id = DefId(self.next_companion_id | 0x8000_0000);
         self.next_companion_id = self.next_companion_id.wrapping_add(1);
         id
     }
 
-    /// Seed the companion-id counter so it continues past a pre-resolve
-    /// allocation batch without collision.
+    /// Replace the next low-bit companion index; this is not a full encoded `DefId`.
+    ///
+    /// Supply an unused index beyond every existing companion allocation and below
+    /// `0x7fff_ffff`. The value is stored unchecked, even if it moves the counter backwards.
+    /// Collection seeds it after predeclaration; restored tables need equivalent seeding
+    /// before allocating additional companions.
     pub fn set_next_companion_id(&mut self, id: u32) {
         self.next_companion_id = id;
     }
 
-    /// Look up the backward annotation for a function, if any.
+    /// Borrow the primal's backward facts, or return `None` when no row exists.
+    ///
+    /// This does not look up a companion by its own ID or check that the primal has a lane.
     #[must_use]
     pub fn backward_for(&self, def_id: DefId) -> Option<&RadixBackward> {
         self.backward.get(&def_id)
     }
 
-    /// Iterate over all backward-annotated function definitions.
+    /// Iterate primal IDs and borrowed backward facts in unspecified order.
+    ///
+    /// This visits backward-only rows too; an empty backward map yields no entries.
     pub fn iter_backward(&self) -> impl Iterator<Item = (DefId, &RadixBackward)> + '_ {
         self.backward
             .iter()
             .map(|(&def_id, backward)| (def_id, backward))
     }
 
-    /// Whether any function in this unit has a backward annotation.
+    /// Whether any backward row exists, regardless of lane rows or generated-body availability.
     #[must_use]
     pub fn has_backward(&self) -> bool {
         !self.backward.is_empty()
     }
 }
 
-/// Collect `@ radix lane` and `@ radix backward` annotations from the parsed AST.
+/// Collect lane and backward annotations into a new definition-keyed side table.
 ///
-/// Pre-allocated companion identities from
-/// [`CompanionPredeclarations`] are consumed idempotently: when the
-/// companion name matches a pre-allocated entry the pre-existing `DefId`
-/// is reused so MIR/driver identity stays stable.
+/// Provide a program whose declarations have been collected and resolved, its interner,
+/// and companion predeclarations from that same program. Function annotations on both the
+/// statement and declaration are examined. A matching predeclared companion name reuses
+/// its ID; otherwise the table allocates one after the predeclared range. Functions missing
+/// from the resolver are silently omitted, so success alone does not prove resolver completeness.
+///
+/// Only top-level statements are traversed. Classes have placement checks on their
+/// declaration, members, and method annotations; this is not a recursive body validator.
+/// No inputs are mutated. An annotation-free program returns an empty table.
 ///
 /// # Errors
 ///
-/// Returns [`SemanticError`]s for conflicting lanes, malformed annotations,
-/// unsupported placements, and backward annotations on non-AIR functions.
+/// Returns accumulated [`SemanticError`]s with `AnnotationInvalid` kind for malformed forms,
+/// duplicate lane/backward requests (even identical lanes), unsupported placements, unknown
+/// statement directives, invalid braced type-domain forms, and backward requests without
+/// an AIR lane. Contract-mark diagnostics are delegated to `radix_contract`. No partial
+/// metadata is returned on error; later type, target, and differentiation checks are separate.
+///
+/// # Panics
+///
+/// Panics if an inspected annotation symbol is outside `interner`'s range. A different
+/// interner with in-range symbols can instead silently misinterpret the annotations.
 pub fn collect(
     program: &Program,
     resolver: &Resolver,
@@ -181,8 +266,8 @@ pub fn collect(
                 let backward =
                     collect_backward_from_annotations(&annotations, interner, &mut errors);
 
-                // Catch-all: validate that every @ radix annotation uses a
-                // recognized directive (lane, backward, or braced typus).
+                // Lane and backward parsers deliberately skip other directives. Validate
+                // statement directive names separately so unknown ones cannot disappear.
                 validate_radix_directives_for_annotations(&annotations, interner, &mut errors);
                 crate::radix_contract::validate_declaration(
                     &stmt.annotations,
@@ -191,7 +276,8 @@ pub fn collect(
                     &mut errors,
                 );
 
-                // Backward annotation is valid only when paired with lane "air".
+                // A companion requires the AIR route; keep this relationship out of the
+                // independent parsers so predeclaration can reuse them without insertion.
                 if backward.is_some() && lane != Some(RadixLane::Air) {
                     errors.push(radix_backward_error(
                         stmt.span,
@@ -256,6 +342,10 @@ pub fn collect(
     }
 }
 
+/// Check class and member placements without descending into method bodies.
+///
+/// Lane/backward metadata is keyed to top-level functions, so class declarations and
+/// both annotation carriers on methods are rejection sites rather than collection sites.
 fn collect_class_annotations(
     stmt: &radix_syntax::Stmt,
     decl: &radix_syntax::ClassDecl,
@@ -295,6 +385,12 @@ fn collect_class_annotations(
     }
 }
 
+/// Parse all lane carriers, appending diagnostics for malformed forms and duplicates.
+///
+/// The first valid lane is retained after a duplicate diagnostic. A malformed lane or
+/// braced type-domain annotation suppresses the result entirely, even if another lane was
+/// valid. `None` can therefore mean absent or invalid; callers must inspect `errors`.
+/// Predeclaration reuses this parser but discards diagnostics; `collect` reports them.
 pub(crate) fn collect_lane_from_annotations(
     annotations: &[&Annotation],
     interner: &Interner,
@@ -338,6 +434,10 @@ pub(crate) fn collect_lane_from_annotations(
     }
 }
 
+/// Turn lane-parser matches and malformed forms into placement errors at their annotation span.
+///
+/// Valid non-lane directives are skipped; parser errors also count as matches, so a malformed
+/// `@ radix` statement can be rejected here without first identifying a valid lane value.
 fn reject_unsupported_radix_annotations(
     annotations: &[Annotation],
     interner: &Interner,
@@ -354,12 +454,17 @@ fn reject_unsupported_radix_annotations(
     }
 }
 
+/// Distinguish a lane value, a recognized malformed carrier, and an unrelated annotation.
 enum LaneParse {
     Parsed(RadixLane),
     Error(SemanticError),
     Skip,
 }
 
+/// Normalize statement, braced, and dedicated syntax carriers through the same value parser.
+///
+/// Strict braced views preserve malformed-field diagnostics instead of treating bad lane
+/// syntax as an absent annotation. Type-domain braced validation is handled separately.
 fn lane_from_annotation(annotation: &Annotation, interner: &Interner) -> LaneParse {
     match &annotation.kind {
         AnnotationKind::Statement(stmt) => {
@@ -385,6 +490,10 @@ fn lane_from_annotation(annotation: &Annotation, interner: &Interner) -> LanePar
     }
 }
 
+/// Return only malformed braced type-domain diagnostics; valid or unrelated forms yield `None`.
+///
+/// Lane collection must not publish a request from a declaration whose braced compiler
+/// metadata is malformed, even when that malformed annotation is not itself a lane request.
 fn invalid_radix_typus_annotation(
     annotation: &Annotation,
     interner: &Interner,
@@ -398,12 +507,17 @@ fn invalid_radix_typus_annotation(
     }
 }
 
+/// Statement-carrier parse result before the interned lane value is checked.
 enum StmtLaneParse {
     Parsed(radix_syntax::RadixLaneView),
     Error(SemanticError),
     Skip,
 }
 
+/// Recognize a statement family/directive and require one string-valued lane argument.
+///
+/// Non-radix families and other identifier directives are skips. Missing or non-identifier
+/// directives are errors; extra arguments share the non-string-value diagnostic.
 fn radix_lane_statement(
     annotation_span: Span,
     stmt: &radix_syntax::AnnotationStmt,
@@ -447,6 +561,7 @@ fn radix_lane_statement(
     }
 }
 
+/// Whether the lane parser claims the annotation, including its malformed-carrier cases.
 fn is_radix_lane_annotation(annotation: &Annotation, interner: &Interner) -> bool {
     matches!(
         lane_from_annotation(annotation, interner),
@@ -454,6 +569,7 @@ fn is_radix_lane_annotation(annotation: &Annotation, interner: &Interner) -> boo
     )
 }
 
+// Keep value validation independent of the syntax carrier that supplied the symbol.
 impl From<Result<RadixLane, SemanticError>> for LaneParse {
     fn from(result: Result<RadixLane, SemanticError>) -> Self {
         match result {
@@ -463,6 +579,7 @@ impl From<Result<RadixLane, SemanticError>> for LaneParse {
     }
 }
 
+/// Accept only the three canonical lane strings; unknown values carry their text in the error.
 fn parse_radix_lane_value(
     lane: radix_lexer::Symbol,
     span: Span,
@@ -476,18 +593,25 @@ fn parse_radix_lane_value(
     }
 }
 
+/// Give a lane failure its annotation-family argument while preserving the selected source span.
 fn radix_lane_error(span: Span, issue: &'static str) -> SemanticError {
     radix_annotation_error(span, issue, "@ radix lane")
 }
 
+/// Give a backward failure the same structured diagnostic shape as other radix metadata.
 fn radix_backward_error(span: Span, issue: &'static str) -> SemanticError {
     radix_annotation_error(span, issue, "@ radix backward")
 }
 
+/// Preserve the strict syntax view's span, issue, and annotation label in a semantic diagnostic.
 fn invalid_annotation_error(error: InvalidAnnotationView) -> SemanticError {
     radix_annotation_error(error.span, error.issue, error.annotation)
 }
 
+/// Construct an unrendered `AnnotationInvalid` diagnostic with named catalog arguments.
+///
+/// The braced type-domain example is supplied uniformly for diagnostic rendering; this
+/// helper neither formats localized prose nor emits the diagnostic itself.
 fn radix_annotation_error(
     span: Span,
     issue: &'static str,
@@ -506,13 +630,13 @@ fn radix_annotation_error(
 // Backward annotation parsing
 // ---------------------------------------------------------------------------
 
-/// Parse `@ radix backward "name"` annotations from a function's annotation set.
+/// Retain the first valid statement-form backward request and append all parser errors.
 ///
-/// Iterates all annotations looking for statement-form `@ radix backward "name"`
-/// annotations. Returns `None` when no backward annotation is present. Returns
-/// `Some(RadixBackward)` when exactly one valid backward annotation is found.
-/// Malformed backward annotations (non-string value, missing value) push errors
-/// into `errors` and return `None`.
+/// Later valid requests add `conflicting_backward` diagnostics, even for the same name.
+/// Malformed requests do not clear an earlier valid result, so `Some` is not proof of an
+/// error-free annotation set. `None` means no valid request was found, whether absent or
+/// malformed. Returned records still carry `DefId::INVALID`; collection establishes identity
+/// and checks the AIR pairing. Predeclaration reuses this parser without reporting errors.
 pub(crate) fn collect_backward_from_annotations(
     annotations: &[&Annotation],
     interner: &Interner,
@@ -542,12 +666,17 @@ pub(crate) fn collect_backward_from_annotations(
     backward
 }
 
+/// Separate a backward request from errors and annotations assigned to other directive parsers.
 enum BackwardParse {
     Parsed(RadixBackward),
     Error(SemanticError),
     Skip,
 }
 
+/// Classify statement annotations, treating other families/directives as non-error skips.
+///
+/// The statement parser reports those cases as structured errors; inspect its issue argument
+/// to distinguish them from a malformed backward request. Other syntax carriers are skipped.
 fn backward_from_annotation(annotation: &Annotation, interner: &Interner) -> BackwardParse {
     match &annotation.kind {
         AnnotationKind::Statement(stmt) => {
@@ -577,12 +706,12 @@ fn backward_from_annotation(annotation: &Annotation, interner: &Interner) -> Bac
     }
 }
 
-/// Parse a `@ radix backward "name"` statement annotation.
+/// Parse the `radix` family with exactly two argument tokens: `backward` and a string name.
 ///
-/// Expects exactly three tokens: `radix`, `backward`, `"name"`.
-/// Returns `Err` with `unknown_directive` issue when the annotation is not
-/// a backward annotation (the caller uses this to distinguish "not backward"
-/// from "malformed backward").
+/// Successful records request companion allocation and default to all tensor parameters.
+/// No parameter-selection syntax is parsed here. `unknown_annotation_family` and
+/// `unknown_directive` errors are classification signals consumed as skips by the caller;
+/// missing directives, missing names, extra arguments, and non-string names remain errors.
 fn radix_backward_statement(
     annotation_span: Span,
     stmt: &radix_syntax::AnnotationStmt,
@@ -623,8 +752,10 @@ fn radix_backward_statement(
     }
 }
 
-/// Emit unsupported-placement diagnostics for `@ radix backward` annotations
-/// found on non-function declarations.
+/// Append placement errors for parsed backward requests and malformed forms claimed by its parser.
+///
+/// The parser's missing-directive case also counts as a match; other directive names do not.
+/// Diagnostics stay in the caller's vector rather than being emitted here.
 fn reject_unsupported_radix_backward_annotations(
     annotations: &[Annotation],
     interner: &Interner,
@@ -641,11 +772,9 @@ fn reject_unsupported_radix_backward_annotations(
     }
 }
 
-/// Check whether an annotation is a `@ radix backward "..."` annotation.
+/// Whether the backward parser claims this annotation, including malformed radix statements.
 ///
-/// Returns `true` when the annotation parses successfully as a backward
-/// annotation, or when it parses to an error (malformed but structurally
-/// identified as backward). Returns `false` for non-backward annotations.
+/// `false` includes other directives, other families, and all non-statement carriers.
 fn is_radix_backward_annotation(annotation: &Annotation, interner: &Interner) -> bool {
     matches!(
         backward_from_annotation(annotation, interner),
@@ -657,19 +786,17 @@ fn is_radix_backward_annotation(annotation: &Annotation, interner: &Interner) ->
 // General radix directive validation
 // ---------------------------------------------------------------------------
 
-/// Validate that every `@ radix <directive>` annotation on a set of
-/// annotations uses a recognized directive.
+/// Reject unknown identifier directives in statement-form `@ radix` annotations.
 ///
-/// Recognized directives: `lane`, `backward`, and the braced form
-/// (`@ radix { ... }`). Unknown directives like `@ radix target "air"`
-/// produce an `unknown_directive` error.
+/// `lane`, `backward`, and `contract` are recognized; their arguments are checked by
+/// their owning parsers. Missing/non-identifier directives and all braced carriers are
+/// left to other checks. This function validates names, not the whole annotation namespace.
 fn validate_radix_directives_for_annotations(
     annotations: &[&Annotation],
     interner: &Interner,
     errors: &mut Vec<SemanticError>,
 ) {
     for annotation in annotations {
-        // Only validate statement-form @ radix annotations.
         let AnnotationKind::Statement(stmt) = &annotation.kind else {
             continue;
         };
@@ -687,7 +814,6 @@ fn validate_radix_directives_for_annotations(
         if matches!(directive_str, "lane" | "backward" | "contract") {
             continue;
         }
-        // Unrecognized directive on @ radix.
         errors.push(radix_annotation_error(
             directive.span,
             "unknown_directive",

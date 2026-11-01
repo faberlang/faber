@@ -1,9 +1,15 @@
-//! Text (`fmir-text`, TOML) and binary (`fmir`, postcard) FMIR codecs.
+//! In-memory TOML (`fmir-text`) and postcard (`fmir`) package-image codecs.
 //!
-//! All decode paths gate on the artifact version and target tag before
-//! returning the image, and the toolchain version is checked against the
-//! expected compiler version supplied by the caller (faber's crate version).
-//! Every failure is a structured [`FmirImageError`]; no path panics.
+//! Encoders accept wire structs as supplied; they do not validate versions or device
+//! facts. Decoders deserialize owned structs, check outer version, target, and the
+//! caller-supplied toolchain string, then admit any device section with the schema's
+//! default compatibility table. A missing device section skips device admission.
+//!
+//! Success preserves the image's program and companion type/interner data, but does
+//! not reconstruct arenas, parse the text image's nested MIR JSON, validate CPU MIR,
+//! check runtime capabilities, or rehash sources. `radix-program::mir::image` owns the
+//! next loading/revalidation boundary. Errors are [`FmirImageError`] values; no files,
+//! processes, diagnostics, or caller-owned data are changed here.
 
 use crate::error::FmirImageError;
 use crate::schema::{
@@ -12,37 +18,47 @@ use crate::schema::{
     check_version,
 };
 
-/// Serialize a text image to pretty TOML.
+/// Serialize the supplied text image as pretty TOML without changing it.
+///
+/// Returns an owned string; it neither admits the image nor parses `program.json`.
+/// The producer must supply coherent arenas, supported versions/tags, and valid device
+/// metadata if a later decode is expected to succeed. No file is written.
 ///
 /// # Errors
 ///
-/// Returns [`FmirImageError::Parse`] if the image shape cannot be
-/// serialized to TOML (e.g. unsupported field values).
+/// Returns [`FmirImageError::Parse`] if TOML serialization rejects a field value or
+/// shape. This variant is also used for encoding failures, not only parsing failures.
 pub fn encode_text_image(image: &FmirTextImageFile) -> Result<String, FmirImageError> {
     toml::to_string_pretty(image).map_err(|error| FmirImageError::Parse(error.to_string()))
 }
 
-/// Serialize a binary image to `postcard` bytes.
+/// Serialize the supplied binary image to an owned postcard byte vector.
+///
+/// Field order is the binary layout, including the leading version varint. This does
+/// not admit the image, recompute digests, or validate MIR; the producer must establish
+/// those facts separately. The borrowed image is unchanged and no file is written.
 ///
 /// # Errors
 ///
-/// Returns [`FmirImageError::Parse`] if the image shape cannot be
-/// serialized to `postcard` bytes.
+/// Returns [`FmirImageError::Parse`] on postcard serialization failure.
 pub fn encode_binary_image(image: &FmirBinaryImageFile) -> Result<Vec<u8>, FmirImageError> {
     postcard::to_allocvec(image).map_err(|error| FmirImageError::Parse(error.to_string()))
 }
 
-/// Decode and validate a text image.
+/// Parse TOML and admit the outer image and any present device section.
 ///
-/// The `expected_toolchain` is the compiler crate version the image must have
-/// been produced with (faber passes its own `CARGO_PKG_VERSION`).
+/// `expected_toolchain` is compared exactly with the recorded `faber_cli_version`;
+/// it is chosen by the caller, not inferred from this crate's version. The full TOML
+/// schema is deserialized before version, `fmir-text` tag, and toolchain checks, in
+/// that order. Device admission then uses the default compatibility table.
+///
+/// Returns owned wire data, retaining the nested MIR JSON as an unparsed string.
+/// No CPU MIR validation, arena reconstruction, source I/O, or execution occurs.
 ///
 /// # Errors
 ///
-/// Returns [`FmirImageError::Parse`] on TOML decode failure, and the
-/// version / target / toolchain / device-admission gate errors
-/// ([`FmirImageError::VersionMismatch`], target and toolchain
-/// mismatches) from the fail-closed admission checks.
+/// Returns [`FmirImageError::Parse`] on TOML/schema failure, then the first outer
+/// version/target/toolchain or device-admission error. No partial image is returned.
 pub fn decode_text_image(
     text: &str,
     expected_toolchain: &str,
@@ -58,17 +74,14 @@ pub fn decode_text_image(
     Ok(image)
 }
 
-/// Pre-scan the first wire field of a postcard image as a `u32` varint.
+/// Read a bounded postcard `u32` version prefix without deserializing the image.
 ///
-/// `version` is the first serialized field in both image formats. A full
-/// struct parse cannot report [`FmirImageError::VersionMismatch`] for a
-/// legacy-layout image (the layout diverges before the parse completes), so
-/// [`decode_binary_image`] pre-scans the varint to gate on the version first.
+/// The binary schema places `version` first. Reading it separately lets an older
+/// layout report a version mismatch even when a full struct parse could not finish.
+/// This is a prefix reader, not a minimal-encoding or full-message validator.
 ///
-/// Returns `None` when the prefix is not a well-formed `u32` varint (empty
-/// input, an unterminated continuation, or a fifth byte carrying more than
-/// the top four bits); the full decode is then still attempted and fails
-/// closed with [`FmirImageError::Parse`].
+/// `None` means empty input, unterminated continuation, or more than 32 payload bits.
+/// The caller still attempts postcard decoding in that case to obtain a parse error.
 fn read_version_varint(bytes: &[u8]) -> Option<u32> {
     let mut value: u32 = 0;
     for (shift, &byte) in bytes.iter().take(5).enumerate() {
@@ -86,29 +99,29 @@ fn read_version_varint(bytes: &[u8]) -> Option<u32> {
     None
 }
 
-/// Decode and validate a binary image.
+/// Decode postcard bytes and admit the outer image and any device section.
 ///
-/// The first wire field (`version`) is pre-scanned as a postcard varint so a
-/// legacy-layout image (e.g. version 3 without the device section, N1.7)
-/// fails with [`FmirImageError::VersionMismatch`] instead of a structural
-/// `Parse` error.
+/// A readable leading version is checked before structural decoding, so an older
+/// layout can report [`FmirImageError::VersionMismatch`] rather than a parse error.
+/// After deserialization the version is checked again, followed by the `fmir` tag,
+/// an exact comparison with `expected_toolchain`, and default-table device admission.
+/// The expected toolchain string is caller policy, not this crate's own version.
 ///
-/// The `expected_toolchain` is the compiler crate version the image must have
-/// been produced with (faber passes its own `CARGO_PKG_VERSION`).
+/// Returns an owned program with its serialized companion data, not validated MIR.
+/// Reconstructing arenas and execution metadata remains the loader's responsibility;
+/// this function performs no file I/O or execution.
 ///
 /// # Errors
 ///
-/// Returns [`FmirImageError::VersionMismatch`] when the pre-scanned
-/// version field does not match the supported artifact version,
-/// [`FmirImageError::Parse`] on postcard decode failure, and the target /
-/// toolchain / device-admission gate errors from the fail-closed checks.
+/// Returns [`FmirImageError::VersionMismatch`] for a readable unsupported prefix,
+/// [`FmirImageError::Parse`] for postcard/schema failure, or the first subsequent
+/// outer/device-admission error. No partial image is returned.
 pub fn decode_binary_image(
     bytes: &[u8],
     expected_toolchain: &str,
 ) -> Result<FmirBinaryImageFile, FmirImageError> {
-    // Gate on the version before the structural decode: a legacy image whose
-    // layout predates the optional device section (3→4 clean break, N1.7)
-    // must report UnsupportedVersion, not a generic Parse error.
+    // Older layouts may not deserialize under the current schema. Keep their
+    // version error specific instead of hiding it behind a structural failure.
     if let Some(actual) = read_version_varint(bytes)
         && actual != PACKAGE_MIR_ARTIFACT_VERSION
     {

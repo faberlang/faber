@@ -955,7 +955,9 @@ impl FunctionBuilder<'_> {
             (Some(binding), Some(body)) => {
                 // The analyzed block must already have compatible key returns.
                 // This visitor keeps the last visited return's optional type;
-                // it does not join branch types or stop at nested closure bodies.
+                // it does not join branch types. Nested closure bodies are
+                // pruned: their `redde` statements pick the closure's own
+                // return type, never the selector's key type.
                 /// Key-type probe for the synthesized selector; `None` is no usable type.
                 struct KeyType(Option<TypeId>);
                 impl HirVisitor for KeyType {
@@ -964,6 +966,13 @@ impl FunctionBuilder<'_> {
                             self.0 = value.ty;
                         }
                         radix_hir::visit::walk_stmt(self, stmt);
+                    }
+
+                    fn visit_expr(&mut self, expr: &HirExpression) {
+                        if matches!(expr.kind, HirExpressionKind::Clausura(..)) {
+                            return;
+                        }
+                        radix_hir::visit::walk_expr(self, expr);
                     }
                 }
                 let mut key = KeyType(None);

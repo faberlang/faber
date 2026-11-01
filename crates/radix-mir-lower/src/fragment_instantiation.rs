@@ -553,8 +553,10 @@ impl<'a> InstantiationChecker<'a> {
     }
 
     /// Prefer the first source/type-argument monomorphization, then the first same-source body.
-    /// Unlike composition's resolver, this fallback also applies to explicit unmatched type args;
-    /// shape arguments are not compared. `None` means unresolved or indirect, not a host role.
+    /// As in composition's resolver, the same-source fallback applies only to a callee without
+    /// explicit type arguments: explicit arguments that match no monomorphization are unresolved,
+    /// never a different same-source specialization. Shape arguments are not compared.
+    /// `None` means unresolved or indirect, not a host role.
     fn resolve_callee(&self, callee: &MirCallee) -> Option<(MirFunctionId, RoleKind, Span)> {
         let function = match callee {
             MirCallee::Function(id) => self.function_by_id(*id)?,
@@ -563,7 +565,15 @@ impl<'a> InstantiationChecker<'a> {
                 .iter()
                 .find(|mono| mono.key.source == *source && (type_args.is_empty() || &mono.key.type_args == type_args))
                 .and_then(|mono| self.function_by_id(mono.function))
-                .or_else(|| self.functions_by_source.get(source).copied())?,
+                .or_else(|| {
+                    // Only a callee without explicit type args names its source
+                    // plainly; explicit args that match no monomorphization are
+                    // unresolved, never an arbitrary same-source body.
+                    if !type_args.is_empty() {
+                        return None;
+                    }
+                    self.functions_by_source.get(source).copied()
+                })?,
             MirCallee::Closure(_) | MirCallee::Value(_) => return None,
         };
         Some((function.id, self.role_of_function(function), function.span))
