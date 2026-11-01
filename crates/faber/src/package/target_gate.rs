@@ -1,16 +1,15 @@
-//! Single decision point for "is this target compiled into THIS faber binary".
+//! Product feature-availability gate and early target-refusal diagnostics.
 //!
-//! The package build paths gate target leaves behind cargo features, so a
-//! target the compiler knows about can still be absent from the running
-//! binary. This module answers that question once and builds the one
-//! diagnostic (`PKG001:target_not_in_this_build`) for the absent case.
+//! A known `Target` is not necessarily compiled into this binary. This module maps every
+//! variant to product Cargo features before build/emit dispatch; it does not establish that
+//! a file, package, build, or run route is supported. Those capabilities belong to command
+//! routing and the compiler service tables. The exhaustive target match forces review when
+//! target identity grows; an unrecognized feature string fails closed.
 //!
-//! INVARIANTS
-//! ==========
-//! - `target_compiled_in` names every [`Target`] variant; a new variant is a
-//!   compile error here, never a silent `false`.
-//! - The diagnostic carries structured facts (`issue`, `target`, `feature`);
-//!   the help text is the only prose that differs by target class.
+//! Queries and diagnostic construction are side-effect free. Refusals carry
+//! `PKG001:target_not_in_this_build` plus `target` and `feature` facts; only the exit adapter
+//! writes stderr and terminates. Its rendering needs no loaded locale pack, allowing callers
+//! to reject unavailable targets before source or locale discovery.
 
 use radix::module::codegen::Target;
 use radix::module::diagnostics::Diagnostic;
@@ -18,8 +17,10 @@ use radix::module::diagnostics::Diagnostic;
 /// Diagnostic issue name for a target that this faber build does not contain.
 pub const TARGET_NOT_IN_THIS_BUILD: &str = "target_not_in_this_build";
 
-// WHY: the owner of this list is `radix-target/tests/full_targets_membership.rs`;
-// these features are default-off and not part of the official faber release.
+/// Feature-name bucket selecting the experimental/rebuild help text.
+///
+/// This list controls diagnostic wording only; availability comes from `cfg!` below, not
+/// membership here. Feature grouping is also exercised by the target membership tests.
 const EXPERIMENTAL_DEFAULT_OFF: [&str; 7] = [
     "mir-evm",
     "mir-basic",
@@ -33,7 +34,11 @@ const EXPERIMENTAL_DEFAULT_OFF: [&str; 7] = [
 /// Feature name reported for targets whose package path is gated on `runner`.
 const RUNNER_FEATURE: &str = "runner";
 
-/// Whether `target` is compiled into this faber binary.
+/// Report this binary's product feature gate for `target`, without probing external tools.
+///
+/// The stepper is always admitted; Scena and both FMIR encodings use `runner`. Other variants
+/// use their required feature, with missing or unknown feature names refused. `true` is not a
+/// promise of command-route support or acceptance of a particular program.
 #[must_use]
 pub fn target_compiled_in(target: Target) -> bool {
     match target {
@@ -67,6 +72,9 @@ pub fn target_compiled_in(target: Target) -> bool {
     }
 }
 
+/// Translate neutral target feature names into this product crate's compile-time flags.
+///
+/// Keep the mapping explicit: an unknown string must not accidentally enable a route.
 fn feature_compiled(feature: &str) -> bool {
     match feature {
         "hir-rust" => cfg!(feature = "hir-rust"),
@@ -94,7 +102,11 @@ fn feature_compiled(feature: &str) -> bool {
     }
 }
 
-/// The one diagnostic for a target that is not compiled into this build.
+/// Construct an unavailable-target diagnostic with build guidance and structured identity.
+///
+/// The caller must first establish unavailability; this constructor does not check it.
+/// Targets without a required feature are labelled `runner` for diagnostic purposes. No
+/// output is printed, and help wording is selected by the local feature-name bucket.
 #[must_use]
 pub fn target_not_in_this_build(target: Target) -> Diagnostic {
     let name = target.as_str();
@@ -117,7 +129,9 @@ pub fn target_not_in_this_build(target: Target) -> Diagnostic {
     .with_help(help)
 }
 
-/// `Ok(())` when `target` is compiled in, otherwise the gate diagnostic.
+/// Admit a target through this binary's feature gate, without loading or compiling input.
+///
+/// `Ok(())` establishes only `target_compiled_in(target)`, not backend or toolchain capability.
 ///
 /// # Errors
 /// Returns the `PKG001:target_not_in_this_build` diagnostic when this binary
@@ -150,8 +164,11 @@ fn render_gate_refusal(diag: &Diagnostic) -> String {
     out
 }
 
-/// Print the gate diagnostic for `target` to stderr and exit with
-/// [`UNAVAILABLE`](crate::exit_status::UNAVAILABLE).
+/// Print an unavailable-target diagnostic to stderr and terminate with status 69.
+///
+/// The caller must already know that `target` is unavailable: this adapter does not check
+/// the gate. It prints the diagnostic's own message/help without loading a locale pack and
+/// exits without unwinding, so stack-owned cleanup guards do not run.
 pub fn exit_target_not_in_this_build(target: Target) -> ! {
     let diag = target_not_in_this_build(target);
     eprintln!("{}", render_gate_refusal(&diag));

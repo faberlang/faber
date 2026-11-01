@@ -1,23 +1,39 @@
-//! Portable qualified identity for imports, exports, and annotation contracts.
+//! Portable declaration names and their mapping to analysis-local definitions.
 //!
-//! Local `DefId` values never cross unit boundaries. Portable identity carries
-//! provider/package/module/export components so package graphs and annotation
-//! handoff remain coherent across files.
+//! `LibraryRegistry` provenance supplies provider, package, module path, and original
+//! export spelling. This module copies those strings into target-neutral identities;
+//! it neither resolves imports nor checks export visibility. `DefId` keys belong to
+//! the registry's analysis, not to a portable identity or another module's arena.
+//!
+//! `build_qualified_identities` feeds the analyzed application carrier and the
+//! resolved-use index in `resolved_use`. Missing provenance produces no entry, not
+//! a diagnostic. Construction is in memory only, with no file or process effects.
+//! Reverse lookups use display strings rather than full structural identities;
+//! callers must account for the collision and replacement rules on the table.
 
 use handroll::FxHashMap;
 use radix_hir::{DefId, LibraryIdentity, LibraryItemKind, LibraryProvider, LibraryRegistry};
 use radix_lexer::Interner;
 use std::collections::BTreeMap;
 
-/// Declaration kind carried on a portable export identity.
+/// Semantic category of the declaration named by a portable identity.
+///
+/// This participates in structural identity equality, but not in its display key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QualifiedDeclKind {
+    /// A callable declaration exported by its provider.
     Function,
+    /// An exported type alias, distinct from a nominal type declaration.
     TypeAlias,
+    /// A nominal record or class declaration.
     Struct,
+    /// A nominal enum declaration, not an individual variant.
     Enum,
+    /// An interface declaration; also the category used for namespace bindings.
     Interface,
+    /// An exported constant value.
     Const,
+    /// An annotation contract identified independently of its local binding.
     AnnotationContract,
 }
 
@@ -36,17 +52,31 @@ impl From<LibraryItemKind> for QualifiedDeclKind {
 
 /// Target-neutral portable identity for one export or import binding.
 ///
-/// Local `DefId` is never part of this identity. Aliases do not change it.
+/// No `DefId` field is carried. Library item aliases retain the provider's export
+/// name; namespace fallbacks are described on `build_qualified_identities`.
+/// Fields are owned strings, so the value needs no interner to travel between
+/// analyses. Public fields are not validated here; producers must supply a
+/// coherent provenance tuple.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct QualifiedIdentity {
+    /// Provider tag: constructed as `builtin:<name>` or `package` for libraries.
     pub provider: String,
+    /// Package name for a package provider; `None` for a built-in provider.
     pub package: Option<String>,
+    /// Ordered provider-relative module segments; empty means no module prefix.
     pub module_path: Vec<String>,
+    /// Original exported declaration name, not the consumer's local alias.
     pub export_name: String,
+    /// Declaration category; omitted from the human-readable display key.
     pub kind: QualifiedDeclKind,
 }
 
 impl QualifiedIdentity {
+    /// Copy library provenance and attach the caller's original export name and kind.
+    ///
+    /// Built-in providers encode their name in `provider` and have no package;
+    /// package providers use the `package` tag and retain their package name.
+    /// Neither the export spelling nor its membership in the library is checked.
     pub fn from_library_identity(
         identity: &LibraryIdentity,
         export_name: impl Into<String>,
@@ -65,7 +95,11 @@ impl QualifiedIdentity {
         }
     }
 
-    /// Stable display key for diagnostics and tests.
+    /// Join provider, optional package, module segments, and export with `::`.
+    ///
+    /// No interner is required. The kind is omitted and segments are not escaped,
+    /// so this is a readable lookup key, not an injective encoding of the full
+    /// identity. Distinct kinds or strings containing `::` can share a key.
     #[must_use]
     pub fn display_key(&self) -> String {
         let mut parts = Vec::new();
@@ -79,51 +113,84 @@ impl QualifiedIdentity {
     }
 }
 
-/// Side table mapping unit-local definitions to portable identities.
+/// Side table mapping analysis-local definitions to portable identities.
+///
+/// Forward entries are keyed by `DefId`; reverse entries by `display_key()`.
+/// Several locals may share an identity, but reverse lookup retains only the
+/// last insertion for a key. This is not a bijection or a uniqueness validator.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QualifiedIdentityTable {
+    // Keep full identities for consumers that need more than a printable name.
     by_local_def: FxHashMap<DefId, QualifiedIdentity>,
+    // A key can name several aliases; only the last inserted local is retained.
     by_identity: BTreeMap<String, DefId>,
 }
 
 impl QualifiedIdentityTable {
+    /// Create an empty table with neither forward nor reverse entries.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Record an identity for a definition from this table's analysis.
+    ///
+    /// Replaces the forward entry for `local_def` and the reverse entry for the
+    /// new display key without reporting collisions. If the local previously
+    /// had a different key, its old reverse entry is not removed. Callers needing
+    /// coherent reverse lookup should not rebind a local to a different key.
     pub fn insert(&mut self, local_def: DefId, identity: QualifiedIdentity) {
         let key = identity.display_key();
         self.by_identity.insert(key, local_def);
         self.by_local_def.insert(local_def, identity);
     }
 
+    /// Borrow a local definition's identity, or `None` if it has no forward entry.
     #[must_use]
     pub fn get(&self, local_def: DefId) -> Option<&QualifiedIdentity> {
         self.by_local_def.get(&local_def)
     }
 
+    /// Return the last local inserted for an exact display key, or `None` if absent.
+    ///
+    /// The result belongs to this analysis. It is not necessarily the only alias
+    /// of the identity, nor proof that its current forward entry still has this key.
     #[must_use]
     pub fn local_for_key(&self, key: &str) -> Option<DefId> {
         self.by_identity.get(key).copied()
     }
 
+    /// Borrow all forward entries in unspecified hash-map order.
+    ///
+    /// Each local appears once; equal portable identities may appear repeatedly.
     pub fn iter(&self) -> impl Iterator<Item = (DefId, &QualifiedIdentity)> {
         self.by_local_def.iter().map(|(def, id)| (*def, id))
     }
 
+    /// Number of forward entries, not the number of distinct display keys.
     #[must_use]
     pub fn len(&self) -> usize {
         self.by_local_def.len()
     }
 
+    /// Whether no local definitions have forward entries.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.by_local_def.is_empty()
     }
 }
 
-/// Build portable identities from the unit's library provenance registry.
+/// Build a table from one analysis's library items and namespace bindings.
+///
+/// Items use their provider's exported name and declaration kind. A binding
+/// without an item entry uses its last module segment, or `binding-<DefId>`
+/// when the path is empty, and is categorized as an interface. That fallback
+/// includes a local ID and is not a stable cross-analysis name.
+///
+/// Items take precedence over bindings with the same local definition. Reverse
+/// key collisions follow `insert`; the source maps do not establish a stable
+/// winner order. Empty registries yield empty tables. `_interner` is unused:
+/// all names come from provenance, not local symbol spellings.
 #[must_use]
 pub fn build_qualified_identities(
     libraries: &LibraryRegistry,
@@ -141,8 +208,8 @@ pub fn build_qualified_identities(
     }
 
     for (def_id, binding) in &libraries.bindings {
-        // Namespace bindings use the last module segment as the export name when
-        // present; otherwise the local symbol name.
+        // Namespace bindings have no item export name. Keep the module's final
+        // segment when available; the ID-based fallback only distinguishes locals.
         let export_name = binding
             .identity
             .module_path
