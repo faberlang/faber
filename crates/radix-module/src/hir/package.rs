@@ -195,7 +195,7 @@ pub struct LoadedHirPackage {
 /// referential integrity + source-hash consistency), and the package-level
 /// module/dependency checks. This function then re-enters the unit codec for
 /// each module's unit bytes and reconstructs arenas via
-/// [`crate::hir::artifact::reconstruct_unit`] (U2.2), the same path the
+/// `crate::hir::artifact::reconstruct_unit` (U2.2), the same path the
 /// single-unit loader uses. Never panics on the load path (F7) and never
 /// invokes frontend phases.
 ///

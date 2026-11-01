@@ -4369,7 +4369,7 @@ help = "hãy kiểm tra clang hoạt động và kho lưu trữ runtime khớp v
 # plain source language — the kernel calls and buffers the reader wrote.
 [diagnostics.PKG001.issues.device_dependency_cycle]
 message = "các kernel này phụ thuộc lẫn nhau: `{writer}` ghi và `{reader}` đọc{?buffer| cùng `|`}."
-help = "{?writer_at|Lần ghi ở |. |}{?reader_at|Lần đọc ở |. |}Cho giá trị một tensor riêng giữa hai lần gọi, hoặc sắp xếp lại các lần gọi để lần đọc diễn ra trước lần ghi theo sau."
+help = "{?writer_at|Lần ghi ở |. }{?reader_at|Lần đọc ở |. }Cho giá trị một tensor riêng giữa hai lần gọi, hoặc sắp xếp lại các lần gọi để lần đọc diễn ra trước lần ghi theo sau."
 
 [diagnostics.PKG001.issues.device_buffer_uninitialized]
 message = "một kernel đọc `{buffer}` trước khi có giá trị nào được lưu vào nó"

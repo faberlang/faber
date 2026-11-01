@@ -4381,7 +4381,7 @@ help = "जाँचें कि clang काम करता है और र
 # plain source language — the kernel calls and buffers the reader wrote.
 [diagnostics.PKG001.issues.device_dependency_cycle]
 message = "ये कर्नेल एक-दूसरे पर निर्भर हैं: `{writer}` लिखता है और `{reader}` पढ़ता है{?buffer| वही `|`}."
-help = "{?writer_at|लेखन | पर है. |}{?reader_at|पढ़ना | पर है. |}दोनों कॉल के बीच मान को उसका अपना tensor दें, या कॉलों को इस क्रम में रखें कि पढ़ना उस लेखन से पहले हो जो बाद में आता है."
+help = "{?writer_at|लेखन | पर है. }{?reader_at|पढ़ना | पर है. }दोनों कॉल के बीच मान को उसका अपना tensor दें, या कॉलों को इस क्रम में रखें कि पढ़ना उस लेखन से पहले हो जो बाद में आता है."
 
 [diagnostics.PKG001.issues.device_buffer_uninitialized]
 message = "एक कर्नेल `{buffer}` को पढ़ता है जबकि उसमें कोई मान संग्रहित नहीं है"
