@@ -1,20 +1,18 @@
-//! The one export-visibility resolver (DECISIONS D5.1).
+//! Syntax-level declaration and export visibility for import discovery.
 //!
-//! Every importable-name surface — the radix file-namespace path
-//! (`compile.rs` import targets) and the package / library path
-//! (`radix-program` `analyze.rs`, `library.rs`) — is built here, so the tier
-//! rule cannot drift between them again:
+//! Given one parsed program and its interner, build owned, spelling-keyed tier
+//! maps for file namespaces and package/library imports. `Publica` names are
+//! importable everywhere; `Interna` names require a compatible package seam.
+//! This module records tiers, while the semantic import-seam checks enforce
+//! access. `Privata` and unmarked declarations appear only in the declaration
+//! map, so a consumer can distinguish inaccessible names from absent names.
 //!
-//! - `@ publica` — exported; importable by any consumer.
-//! - `@ interna` — importable by same-package consumers only (the import-seam
-//!   policy decides; the surface only carries the tier).
-//! - `@ privata` or unmarked — module-private; absent from the export surface,
-//!   present in the declaration surface so consumers get "exists but is not
-//!   importable" instead of "does not exist".
-//!
-//! A `publica` import re-exports its binding as `@ publica`. `@ radix backward`
-//! companions are compiler-generated and share their source declaration's
-//! tier.
+//! Apply default import names before building either map. Public imports expose
+//! a namespace binding, and backward companions inherit their function's tier.
+//! These are syntax inventories, not validated interfaces: duplicate keys are
+//! overwritten in traversal order, and malformed annotations are ignored here.
+//! No files are read and no diagnostics are produced; `program::compile` builds
+//! the corresponding typed import interfaces.
 
 use std::collections::BTreeMap;
 
@@ -24,6 +22,11 @@ use crate::syntax::{AnnotationKind, BindingPattern, ImportKind, Program, Stmt, S
 
 /// Every importable name of one file with its tier. Module-private
 /// declarations (unmarked or `@ privata`) are absent.
+///
+/// Uses `program_declaration_surface` and removes private tiers without applying
+/// the consumer's package-access policy. An empty map means no recognized
+/// importable names, not necessarily an empty or valid program. Symbols must
+/// belong to `interner`; the returned map is independent of its lifetime.
 #[must_use]
 pub fn program_export_surface(program: &Program, interner: &Interner) -> BTreeMap<String, VisibilityTier> {
     let mut surface = program_declaration_surface(program, interner);
@@ -32,7 +35,16 @@ pub fn program_export_surface(program: &Program, interner: &Interner) -> BTreeMa
 }
 
 /// Every named top-level declaration with its effective tier, including
-/// module-private names (tier [`VisibilityTier::Privata`]).
+/// module-private names (tier `VisibilityTier::Privata`).
+///
+/// Recognizes named declarations, identifier variable bindings, public namespace
+/// imports, and annotated backward companion names. Destructuring bindings and
+/// non-public imports contribute no names. The program must use `interner`, and
+/// inferred import names must already be rewritten to match their providers.
+///
+/// Keys are sorted spellings, not definition identities. Later insertions win
+/// collisions; this function neither diagnoses duplicates nor validates the
+/// companion annotation's full argument list.
 #[must_use]
 pub fn program_declaration_surface(program: &Program, interner: &Interner) -> BTreeMap<String, VisibilityTier> {
     let mut surface = BTreeMap::new();
@@ -59,6 +71,8 @@ fn statement_tier(stmt: &Stmt, interner: &Interner) -> Option<VisibilityTier> {
     Some(statement_export_tier(stmt, interner).unwrap_or(VisibilityTier::Privata))
 }
 
+/// Extract one recognized declaration's spelling; destructuring and statements
+/// without a namespace-visible name return `None`.
 fn declared_name(stmt: &Stmt, interner: &Interner) -> Option<String> {
     let symbol = match &stmt.kind {
         StmtKind::Func(decl) => decl.name.name,
@@ -81,7 +95,10 @@ fn declared_name(stmt: &Stmt, interner: &Interner) -> Option<String> {
     Some(interner.resolve(symbol).to_owned())
 }
 
-/// The local binding a re-export import introduces.
+/// Return the local namespace binding of a re-export, preferring its alias.
+///
+/// Selective imports return `None`: their members are value locals rather than
+/// one namespace. The symbols must come from `interner`.
 pub(crate) fn import_binding(interner: &Interner, kind: &ImportKind) -> Option<String> {
     match kind {
         ImportKind::Named { name, alias, .. } => Some(
@@ -90,8 +107,8 @@ pub(crate) fn import_binding(interner: &Interner, kind: &ImportKind) -> Option<S
                 .to_owned(),
         ),
         ImportKind::Wildcard { alias } => Some(interner.resolve(alias.name).to_owned()),
-        // EOT-2M: selective members are caller-owned value locals, never a
-        // re-exported namespace surface.
+        // Selective members are caller-owned value locals, not a namespace
+        // binding that this surface can re-export.
         ImportKind::Selective { .. } => None,
     }
 }

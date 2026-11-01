@@ -1,4 +1,30 @@
-// structural: numeric conversions between host value kinds in the runner.
+//! Collection conversion, recursive dynamic extraction, and struct defaults for the interpreter.
+//!
+//! The parent `conversio` dispatcher supplies evaluated values and semantic types. These routines
+//! use the runner's coherent type table/interner plus validation-context struct field types,
+//! optional-field sets, and wire-key overrides. Conversion-site `MirStructFieldDefaults` carry
+//! operands evaluated in the current frame; an empty slice means no declared defaults. Alias
+//! chains must be acyclic, and callers must not hold conflicting borrows of input cells.
+//!
+//! Most conversions allocate new outer `Rc<RefCell<_>>` cells but clone elements shallowly, so
+//! nested values can remain shared. Same-definition structs and tensor-to-tensor conversions
+//! preserve their existing cell. Cursor targets are eager arrays, not resumable streams. Matrix
+//! and vector data retain row-major/lane order; map/set snapshots have unspecified order and
+//! pass through the process-configured shuffle in `crate::shuffle`.
+//!
+//! Static element conversion and dynamic extraction are distinct paths: JSON-origin struct
+//! extraction recursively retains the stricter missing-field policy, whereas valor extraction
+//! can synthesize zero/empty defaults for selected types. Extra map keys are ignored. Missing
+//! required fields and incompatible contents fail conversion; absent struct metadata is an
+//! internal error rather than permission to invent a layout.
+//!
+//! Recovery is selected at collection boundaries, not independently for every element. Some
+//! wrappers replace inner errors with one conversion failure; metadata, shape construction, and
+//! conversation errors can also propagate directly. Errors are returned with spans, not rendered.
+//! Conversation materialization (`sermo.rs`) consumes replies, and recovery through
+//! `Runner::eval_recovery` in `lib.rs` may execute MIR and host effects. Local collection
+//! construction performs no file or process I/O. Scalar and byte codecs remain in sibling modules.
+
 #![allow(
     clippy::cast_lossless,
     clippy::match_same_arms,
@@ -8,8 +34,7 @@
     clippy::unused_self,
     clippy::wildcard_imports
 )]
-// Semantic numeric conversions between host value kinds during conversio
-// lowering (fractus promotion, lista length to tensor shape dimension).
+// Numeric representation bridges include list lengths used as tensor shape dimensions.
 #![expect(
     clippy::cast_possible_wrap,
     clippy::cast_precision_loss,
@@ -19,6 +44,18 @@
 use super::*;
 
 impl<H: super::super::Host + ?Sized> Runner<'_, H> {
+    /// Materialize an array from a supported collection, byte buffer, or conversation reply.
+    ///
+    /// `source_ty` selects element conversion or map key/value projection; `element` is the
+    /// target element type. Collection outputs have a fresh outer cell, not a deep clone.
+    /// Conversations contribute every content item, each dynamically extracted with valor
+    /// field policy. Opaque bytes have a separate u8-only row.
+    ///
+    /// # Errors
+    ///
+    /// Collection/element failures become one recoverable array-conversion failure. Conversation
+    /// consumption errors propagate directly; item-extraction failures recover. `None` recovery
+    /// means a conversion error, not an empty array. The byte row has its own recoverable check.
     pub(crate) fn convert_to_array(
         &mut self,
         value: Value,
@@ -57,10 +94,17 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// `lista<T> ↦ lista<T, magnitudo N>`: the store-time capacity check. A bounded
-    /// list is held as an ordinary `Value::Array`; a source longer than `N`
-    /// fails the conversion, and `⊥` recovery supplies the fallback, as for
-    /// the other failable conversions.
+    /// Convert a supported collection and retain it only when its length fits a literal capacity.
+    ///
+    /// Bounded lists keep the ordinary array carrier. The capacity id belongs to the runner's
+    /// type table and must name a literal; a literal not representable as usize is treated as
+    /// usize::MAX. Element conversion uses the same inner path as unbounded arrays, without
+    /// the byte-buffer and conversation entry rows of `convert_to_array`.
+    ///
+    /// # Errors
+    ///
+    /// A nonliteral capacity is an internal error without recovery. Inner conversion failure or
+    /// excess length evaluates the whole-list fallback, or returns a conversion error if absent.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn convert_to_bounded_array(
         &mut self,
@@ -96,9 +140,16 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// `lista<T> ↦ lista<T, magnitudo lo‥hi>`: the copied list is kept only
-    /// when its length lies inside `[min, max]`; any other length takes the
-    /// recovery value or fails the conversion, like the bounded list's overflow.
+    /// Convert a supported collection and require its element count to lie in an inclusive range.
+    ///
+    /// `min` and `max` count elements, not bytes; `None` for `max` means no upper bound. The
+    /// output is a fresh shallow array, with element conversion performed before the length test.
+    /// As with bounded arrays, only `convert_to_array_inner` source carriers are accepted.
+    ///
+    /// # Errors
+    ///
+    /// Inner conversion failures and out-of-range lengths evaluate recovery or return a
+    /// conversion error. A recovered value is returned directly rather than range-checked again.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn convert_to_ranged_array(
         &mut self,
@@ -127,6 +178,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Expand opaque bytes to nonnegative `Int` cells only for a direct sized-u8 element type.
+    /// Other element types take whole-list recovery; an empty byte buffer still checks the type.
     fn convert_octeti_to_lista_u8(
         &mut self,
         bytes: Vec<u8>,
@@ -152,6 +205,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         ))))
     }
 
+    /// Build a fresh outer array from supported collection carriers, without inline recovery.
+    ///
+    /// Arrays/registers apply typed element conversion; tensors expose logical values directly.
+    /// Sets expose keys and maps select keys or values by target element type. Their snapshots
+    /// are shuffled so stable hash iteration cannot accidentally become a sequence contract.
+    /// Opaque bytes and conversations are handled only by the outer unbounded-array entry point.
     fn convert_to_array_inner(
         &mut self,
         value: Value,
@@ -184,9 +243,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
             Value::Set(cell) => {
                 let mut items: Vec<Value> = cell.borrow().iter().map(MapKey::to_value).collect();
-                // D19.2/D19.6: copia order is unspecified; shuffle under the
-                // test-only seed so `copia ↦ lista<T>` cannot quietly pin the
-                // runner's FxHashSet order.
+                // Hash iteration is deterministic here, but set order is not a sequence
+                // contract. Use the configured process shuffle, including outside tests.
                 crate::shuffle::shuffle_unordered(&mut items);
                 items
             }
@@ -204,6 +262,15 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }))))
     }
 
+    /// Copy a map into a fresh outer cell, converting its values according to semantic types.
+    ///
+    /// The target key must be direct textus; keys themselves are preserved, not converted.
+    /// `struct_defaults` accompanies recursive value conversion. The result has no sequence order.
+    ///
+    /// # Errors
+    ///
+    /// All inner failures, including wrong source carrier or key type, become one map-conversion
+    /// failure with optional whole-map recovery. Recovery evaluation errors propagate.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn convert_to_map(
         &mut self,
@@ -221,6 +288,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Enforce the target text-key restriction and convert a map's values without recovery.
     fn convert_to_map_inner(
         &mut self,
         value: Value,
@@ -249,6 +317,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Require a direct textus key type; aliases are not resolved here. Failure is internal.
     fn require_textus_map_key(&self, key: TypeId, span: Span) -> Result<(), RunnerError> {
         if matches!(self.types.get(key), Type::Primitive(Primitive::Textus)) {
             return Ok(());
@@ -259,6 +328,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         ))
     }
 
+    /// Convert elements when `source_ty` identifies a recognized sequence/register element type.
+    ///
+    /// Unknown source forms or identical element ids return shallow copies unchanged. Dynamic
+    /// source elements use extraction with valor policy; other pairs use ordinary conversion
+    /// with empty hints and no per-element fallback. The first element error stops the operation.
     fn convert_array_elements(
         &mut self,
         items: &[Value],
@@ -307,6 +381,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             .collect()
     }
 
+    /// Preserve keys while applying value conversion, with no per-entry recovery or hints.
+    ///
+    /// A source not directly typed as a map, or an identical value type id, yields a shallow
+    /// clone. Dynamic source values extract recursively with valor missing-field policy.
     fn convert_map_values(
         &mut self,
         items: &handroll::FxHashMap<MapKey, Value>,
@@ -351,6 +429,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         Ok(out)
     }
 
+    /// Build a fresh set from array elements or existing set keys, deduplicating equal keys.
+    ///
+    /// `Value::to_key` determines admissible element carriers; this is not an element-type cast.
+    /// Empty input yields an empty set and ordering is unspecified. No fallback is accepted.
+    ///
+    /// # Errors
+    ///
+    /// Propagates non-keyable element errors; nonarray/nonset sources return an internal error.
     pub(crate) fn convert_to_set(&self, value: Value, span: Span) -> Result<Value, RunnerError> {
         let mut out = FxHashSet::default();
         match value {
@@ -370,11 +456,16 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Set(Rc::new(RefCell::new(out))))
     }
 
-    /// `lista ↦ queue` and `lista ↦ stack`: all three collections share one
-    /// array carrier, so the conversion keeps the carrier order — queue FIFO is
-    /// list order, and the stack top is the last element, matching `Append`
-    /// pushing at the end and `RemoveLast` popping it. A `copia` source keeps
-    /// failing closed; only an array carrier converts.
+    /// Copy an array into the shared array representation used by queues and stacks.
+    ///
+    /// Element conversion uses `source_ty` and `element` without hints or per-element recovery.
+    /// A fresh outer cell preserves list order: queue front is first, stack top is last, matching
+    /// append-at-end and remove-last operations. Nested cells may remain shared.
+    ///
+    /// # Errors
+    ///
+    /// Nonarray carriers, including sets, return unsupported errors rather than inventing an
+    /// order. Element failures propagate directly; there is no recovery operand on this API.
     pub(crate) fn convert_to_queue_stack(
         &mut self,
         value: Value,
@@ -401,6 +492,19 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Materialize tensor/sparse-tensor data or an eager array-backed cursor.
+    ///
+    /// `target_ty` must directly identify one of those targets. Existing tensors share their
+    /// cell unchanged; lists copy their cells into tensor storage without element conversion,
+    /// while vectors/matrices apply element conversion. For dense tensor targets, literal extents
+    /// constrain newly built tensor counts; sparse targets currently infer one flat dimension.
+    /// Cursor conversion copies arrays or tensor logical values into arrays.
+    ///
+    /// # Errors
+    ///
+    /// Unsupported targets/carriers are internal errors. Literal-shape mismatch can recover;
+    /// element conversion and tensor construction errors propagate directly. `recovery` is not
+    /// a general catch-all for this routine.
     pub(crate) fn convert_to_eager_sequence(
         &mut self,
         value: Value,
@@ -411,16 +515,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         match self.types.get(target_ty) {
-            // Sparse tensors use the same target-neutral in-memory carrier as
-            // dense tensors (`Value::Tensor`).  Representation is carried by
-            // the declared MIR type; converting between the two therefore
-            // preserves the tensor cell and its shape while sparse operations
-            // interpret zero-valued elements as absent entries.  Keeping this
-            // as a passthrough also mirrors the codegen lanes' `fromTensor`
-            // contract without inventing a second runtime carrier.
+            // Sparse and dense operations distinguish representation through the declared
+            // type. They can share one tensor cell rather than allocating a sparse carrier.
             Type::Tensor(element, _) | Type::Sparsa(element, _) => match value {
-                // BO-M-8: Tensor→Tensor passthrough shares the Rc instead of
-                // deep-copying data/shape into a fresh RefCell.
+                // A representation-only conversion must preserve the existing shared cell.
                 Value::Tensor(cell) => Ok(Value::Tensor(cell)),
                 Value::Array(cell) => {
                     let element = *element;
@@ -490,13 +588,13 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// `lista<E> ↦ tensor<E, [literal shape]>` through the generic Convert.
+    /// Copy list cells into a typed tensor, checking literal target extents before construction.
     ///
-    /// WHY: a conversio carrying a `⊥` recovery legitimately arrives here (the
-    /// typed no-recovery route lowers through `TensorFromFlat`), so the
-    /// element count is checked against the declared extents and a mismatch
-    /// takes the recovery instead of building a tensor of the wrong shape. A
-    /// shape that is not all-literal keeps the flat inference.
+    /// The generic conversion path supports recovery, so a count mismatch must select it here
+    /// rather than escape as a construction failure. Extent products use checked arithmetic;
+    /// overflow or unrepresentable extents count as mismatch. Nonliteral shapes infer one flat
+    /// dimension. Element values are cloned without conversion; later construction errors
+    /// propagate directly rather than taking recovery.
     fn convert_lista_to_tensor(
         &mut self,
         items: &Rc<RefCell<Vec<Value>>>,
@@ -527,6 +625,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// declared element conversion applied. A literal target shape must match
     /// the cell count; a mismatch takes the recovery instead of building a
     /// tensor of the wrong shape, as for `lista ↦ tensor`.
+    ///
+    /// Conversion precedes shape checking and has no element-level fallback. A nonliteral shape
+    /// infers one flat dimension. Element and construction errors propagate directly.
     #[allow(clippy::too_many_arguments)]
     fn convert_register_to_tensor(
         &mut self,
@@ -556,9 +657,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         crate::runtime::tensor_value_typed(self.types, data, Some(element), shape, span)
     }
 
-    /// `tabula<K, V> ↦ lista<T>`: the target element type picks the
-    /// projection (`T` is `K` → keys, `T` is `V` → values), matching the Rust
-    /// and LLVM lowerings. When `K` and `V` are the same type the keys win.
+    /// Select map keys or values by semantic equality with the target list element type.
+    ///
+    /// Keys win when both source types match. No element coercion occurs, and this helper uses
+    /// hash iteration order; the caller shuffles the snapshot before exposing a list. A source
+    /// not directly typed as a map, or a target matching neither side, returns an internal error.
     fn map_to_array(
         &self,
         map: &handroll::FxHashMap<MapKey, Value>,
@@ -583,6 +686,19 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         ))
     }
 
+    /// Extract a struct using validation-context field metadata and conversion-site defaults.
+    ///
+    /// A same-definition struct preserves its cell. A map is read by wire field keys, ignores
+    /// extra keys, and produces a new symbol-keyed struct cell. A direct JSON source selects
+    /// JSON missing-field policy; other source types select valor policy. `def_id` and symbols
+    /// must belong to this runner's context. Field traversal follows metadata iteration order,
+    /// not a promised declaration order.
+    ///
+    /// # Errors
+    ///
+    /// Wrong carriers, absent required fields, and field-conversion failures take whole-struct
+    /// recovery or return conversion errors. Missing field metadata is internal; default operand
+    /// evaluation errors propagate directly. An absent optional-field set means no optional fields.
     pub(crate) fn convert_to_struct(
         &mut self,
         value: Value,
@@ -592,12 +708,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
-        let missing_policy =
-            if matches!(self.types.get(source_ty), Type::Primitive(Primitive::Json)) {
-                MissingFieldPolicy::Json
-            } else {
-                MissingFieldPolicy::Valor
-            };
+        let missing_policy = if matches!(
+            self.types.get(self.resolve_conversion_target(source_ty)),
+            Type::Primitive(Primitive::Json)
+        ) {
+            MissingFieldPolicy::Json
+        } else {
+            MissingFieldPolicy::Valor
+        };
         match value {
             Value::Struct(source_def, cell) if source_def == def_id => {
                 Ok(Value::Struct(source_def, cell))
@@ -621,6 +739,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Extract declared fields, selecting static or dynamic field conversion from source policy.
+    ///
+    /// Explicit nil in an optional field is retained, not replaced by its default. For absent
+    /// fields, declared default operands win, then optional nil or policy-specific zero/empty
+    /// defaults. Recovery replaces the whole struct; no partial output escapes on failure.
     fn extract_struct_from_map(
         &mut self,
         def_id: radix_hir::DefId,
@@ -692,6 +815,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Struct(def_id, Rc::new(RefCell::new(out))))
     }
 
+    /// Extract every present field dynamically, retaining the origin policy at all nesting depths.
+    ///
+    /// Unlike `extract_struct_from_map`, this has no local recovery operand. It returns a field
+    /// failure to the enclosing conversion boundary; declared defaults and optional nil still
+    /// precede missing-field policy, and extra input keys remain ignored.
     fn extract_struct_from_dynamic_map(
         &mut self,
         def_id: radix_hir::DefId,
@@ -760,6 +888,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Struct(def_id, Rc::new(RefCell::new(out))))
     }
 
+    /// Return a struct field's configured JSON/wire key, or its interned name when none is set.
+    ///
+    /// `def_id` and `name` must use this context's identities. An override may be an empty string;
+    /// absence, not emptiness, selects the interner fallback. No input map is inspected or changed.
     pub(crate) fn struct_wire_field_key(&self, def_id: radix_hir::DefId, name: Symbol) -> String {
         self.context
             .json_struct_field_keys
@@ -769,6 +901,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             .unwrap_or_else(|| self.interner.resolve(name).to_owned())
     }
 
+    /// Convert a statically interpreted field with its target also used as the source type.
+    /// This intentionally uses no hints or local recovery and passes nested defaults through.
     fn convert_to_struct_field(
         &mut self,
         value: Value,
@@ -779,17 +913,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         self.convert_to_target(value, target, target, &[], None, struct_defaults, span)
     }
 
-    /// One field of a genus being built from a dynamic-source map. A
-    /// JSON-origin map (the `Json` missing-field policy) keeps dynamic
-    /// extraction at the field boundary: the field value is a fragment of a
-    /// JSON document, so a nested genus, `lista`, or `tabula` must keep the
-    /// JSON-origin policy at every depth, and a scalar must extract exactly
-    /// (a numeric `textus` payload, a `bivalens`, or a fractional `fractus`
-    /// never coerces into a number slot) instead of taking the static
-    /// conversion rows, which parse and truncate. A `valor`-origin map keeps
-    /// the static field conversion: `valor ↦ genus` documents zero-init for
-    /// defaultable fields and its scalars already extract through the dynamic
-    /// rows when the source is dynamic (`conversio.rs`).
+    /// Preserve JSON-origin extraction at field boundaries instead of applying static coercions.
+    ///
+    /// Recursive JSON lists, maps, and structs must keep required-field checks at every depth.
+    /// Valor policy instead uses the static field row, which may parse or truncate scalars.
+    /// Neither path supplies a field-local fallback; the enclosing struct handles failure.
     fn convert_struct_field_value(
         &mut self,
         value: Value,
@@ -812,6 +940,22 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Extract a typed value from dynamic carriers without general static parse/truncation rules.
+    ///
+    /// Target aliases are peeled. Accepted scalar carriers are target-specific: for example,
+    /// numerus does not parse strings, fractus can widen integers, and instans accepts its own
+    /// carrier, RFC3339 text, or an integer epoch. Arrays/maps/tensors recursively extract their
+    /// elements using `missing_policy`; structs additionally consult context fields/defaults.
+    /// Same-definition structs and unrestricted valor can pass through with shared storage.
+    /// The tensor arm selects literal or flat-inferred shape but does not compare its extent
+    /// product with the extracted element count.
+    ///
+    /// # Errors
+    ///
+    /// Incompatible supported carriers normally return conversion errors. Unsupported target
+    /// forms, absent metadata, nontext map keys, some invalid instant sources, and delegated
+    /// codec/construction failures can return internal or other errors. There is no recovery
+    /// operand here: callers choose whether to recover the enclosing conversion.
     pub(crate) fn extract_dynamic_value_for_type(
         &mut self,
         value: Value,
@@ -820,6 +964,22 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
         missing_policy: MissingFieldPolicy,
     ) -> Result<Value, RunnerError> {
+        // Nullable fields use the same nil carrier whether their semantic
+        // type is an Option, a nullable union, or an alias of either. Decode
+        // present payloads through the ordinary dynamic rules so invalid
+        // values still fail at this boundary.
+        if let Some(inner) = self.types.nullable_inner(target) {
+            return match value {
+                Value::Nil => Ok(Value::Nil),
+                value => self.extract_dynamic_value_for_type(
+                    value,
+                    inner,
+                    struct_defaults,
+                    span,
+                    missing_policy,
+                ),
+            };
+        }
         // An alias target decodes as the type it names, the same resolution
         // the static `↦` path applies before it reads its target row.
         let target = self.resolve_conversion_target(target);
@@ -838,8 +998,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     "valor to bivalens conversion failed",
                 )),
             },
-            // Ruling 40: `valor ↦ inf` takes every integer carrier, including
-            // one beyond 64 bits (Rust `Magnus::from_valor`).
+            // An unbounded target must accept every integer carrier without truncating it.
             Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf) => match value {
                 Value::Int(_) | Value::UInt(_) | Value::Magnus(_) => Ok(value),
                 _ => Err(RunnerError::conversion(
@@ -854,12 +1013,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     "valor to numerus conversion failed",
                 )),
             },
-            // Need (CTO ruling 2026-10-15): `valor ↦ numerus<W>`
-            // applies the same magnitude check as `int ↦ W`, so a payload that
-            // does not fit `W` (including a negative into an unsigned width)
-            // fails on the `⇥` channel, where `⊥` supplies the default. The
-            // `NumericWidth::Inf` arm above is untouched; every `i64` fits its
-            // `int_width_range` row.
+            // Dynamic extraction still checks bounded magnitude. Carrying an i64 does not
+            // prove that it fits a narrow or unsigned destination.
             Type::SizedNumeric(Primitive::Numerus, width) => match value {
                 Value::Int(value) if super::scalar::numerus_fits_width(value, *width) => {
                     Ok(Value::Int(value))
@@ -930,9 +1085,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     RunnerError::conversion(span, "valor to instans conversion failed")
                 })
             }
-            // A dynamic `valor` byte extracts as the unsigned `bN` cell it
-            // stands for; a negative or too-wide integer is recoverable
-            //.
+            // Dynamic bits extraction checks magnitude rather than reinterpreting negative
+            // integers; otherwise malformed host data could silently enter a narrow bits cell.
             Type::Bits(width) => {
                 let pattern = match value {
                     Value::UInt(pattern) => pattern,
@@ -953,8 +1107,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Ok(Value::UInt(pattern))
             }
             Type::Array(element) => {
-                // A host byte value extracts as the `lista<b8>` it stands
-                // for.
+                // Normalize opaque host bytes to the language-visible unsigned byte list.
                 if matches!(value, Value::Octeti(_))
                     && matches!(
                         self.types.get(self.resolve_conversion_target(*element)),
@@ -1062,6 +1215,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Find this conversion site's first matching struct/field default and evaluate its operand.
+    ///
+    /// `Ok(None)` means no operand was supplied, not that its value is nil. Evaluation errors
+    /// propagate; a declared default is not replaced with an implicit zero after failure.
     fn eval_struct_default(
         &mut self,
         def_id: radix_hir::DefId,
@@ -1081,6 +1238,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         self.eval_named_default(default, span).map(Some)
     }
 
+    /// Read a declared default in the active frame, preserving ordinary operand errors.
     fn eval_named_default(
         &mut self,
         default: &MirNamedOperand,
@@ -1089,19 +1247,33 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         self.eval_operand(&default.value, span)
     }
 
+    /// Synthesize a fresh empty/zero value only for the direct target forms listed below.
+    ///
+    /// JSON policy supplies only nihil/option nil. Valor policy also admits selected scalar and
+    /// collection zeros. `None` means the field is required without a declared default; it is
+    /// distinct from `Some(Value::Nil)`. Target aliases are not resolved by this helper.
     fn missing_struct_field_default(
         &self,
         target: TypeId,
         missing_policy: MissingFieldPolicy,
     ) -> Option<Value> {
+        let nullable = match missing_policy {
+            MissingFieldPolicy::Json => {
+                self.types.nullable_inner(target).is_some()
+                    || matches!(self.types.get(target), Type::Primitive(Primitive::Nihil))
+            }
+            MissingFieldPolicy::Valor => matches!(
+                self.types.get(target),
+                Type::Primitive(Primitive::Nihil) | Type::Option(_)
+            ),
+        };
+        if nullable {
+            return Some(Value::Nil);
+        }
         if matches!(missing_policy, MissingFieldPolicy::Json) {
-            return match self.types.get(target) {
-                Type::Primitive(Primitive::Nihil) | Type::Option(_) => Some(Value::Nil),
-                _ => None,
-            };
+            return None;
         }
         match self.types.get(target) {
-            Type::Primitive(Primitive::Nihil) | Type::Option(_) => Some(Value::Nil),
             Type::Primitive(Primitive::Bivalens) => Some(Value::Bool(false)),
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
                 Some(Value::Int(0))
@@ -1129,6 +1301,16 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Evaluate a conversion fallback lazily, or return a conversion error when it is absent.
+    ///
+    /// The caller invokes this only at the chosen failure boundary. `Some` delegates to
+    /// `Runner::eval_recovery`, which may execute a recovery region with host effects; the result
+    /// is returned without reconversion or validation here. `None` uses `message` and `span`.
+    ///
+    /// # Errors
+    ///
+    /// Without recovery, returns `RunnerError::conversion`. With recovery, propagates operand
+    /// or recovery-region execution errors, including missing-frame/region failures.
     pub(crate) fn recover_or_fail(
         &mut self,
         recovery: Option<&MirOperand>,
@@ -1148,6 +1330,10 @@ fn bits_pattern_fits_width(pattern: u64, width: radix_types::BitsWidth) -> bool 
     width.bits() == 64 || pattern < (1u64 << width.bits())
 }
 
+/// Preserve literal dense-tensor extents, otherwise infer one dimension from the flat count.
+///
+/// This does not validate count agreement. Static list/register entry points check it separately;
+/// dynamic extraction does not. Sparse targets are not recognized by the shared shape resolver.
 fn lista_to_tensor_shape(target_ty: TypeId, types: &TypeTable, flat_len: usize) -> Vec<i64> {
     match resolve_lista_to_tensor_shape(target_ty, types) {
         Some(ListaToTensorShape::Literal(dims)) => dims,

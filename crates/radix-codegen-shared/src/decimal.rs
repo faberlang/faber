@@ -1,9 +1,16 @@
-//! Shared decimal-carrier math for codegen tiers (decimal-widths D5).
+//! Decimal-carrier parsing and HIR classification shared by source emitters.
 //!
-//! Decimal widths ride the tier's signed-integer carrier (`d64` =
-//! `i64`×10⁻⁸) with round-half-even rescale. These pure helpers keep
-//! every emit tier on the same carrier math as the MIR runner without
-//! re-importing runner internals.
+//! `d64` uses a signed 64-bit carrier at scale eight. Parsing computes with checked
+//! `i128` intermediates and round-half-even rescaling, then checks the stored range.
+//! The HIR probes borrow expressions and the matching type arena; they classify
+//! arithmetic and branch tails without evaluating, rewriting, or typechecking them.
+//! Caller-supplied binding lookup recovers declared path types when needed.
+//!
+//! `Option` helpers decline absent types, nondecimal forms, unsupported widths, or
+//! unrepresentable values as documented below. The quotient helper also has a
+//! signed-division overflow precondition. No helper emits diagnostics, accesses
+//! files, or mutates the input arenas. Emitters own exact-expression evaluation
+//! and store placement; `radix-hir::tails` owns branch-tail enumeration.
 
 use radix_hir::{DefId, HirBinOp, HirExpression, HirExpressionKind, HirLiteral, HirUnOp};
 use radix_lexer::Symbol;
@@ -13,7 +20,9 @@ use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
 #[path = "decimal_test.rs"]
 mod tests;
 
-/// Decimal scale as an integer factor (`d64` = 10^8).
+/// Return the integer scale factor for a decimal width (`d64` is `10^8`).
+///
+/// Returns `None` for a nondecimal width or a power that does not fit `i128`.
 #[must_use]
 pub fn decimal_scale_factor(width: NumericWidth) -> Option<i128> {
     width
@@ -32,10 +41,10 @@ pub fn decimal_carrier_rust_type(width: NumericWidth) -> Option<&'static str> {
     }
 }
 
-/// The decimal width of a type id, when the type is a sized decimal numeric.
+/// Find a sized `numerus` decimal width after alias/access-marker peeling.
 ///
-/// WHY: an alias of `d64` (or a `ref` view of one) carries the same carrier as
-/// `d64`, so the type is peeled the way the other shared gates peel it.
+/// Views of the same payload must use the same carrier; an access marker must
+/// not accidentally select nondecimal emission. The ID must belong to `types`.
 fn decimal_width_of_type(ty: TypeId, types: &TypeTable) -> Option<NumericWidth> {
     match types.get(types.peel_access_marker(ty).1) {
         Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal() => Some(*width),
@@ -43,17 +52,20 @@ fn decimal_width_of_type(ty: TypeId, types: &TypeTable) -> Option<NumericWidth> 
     }
 }
 
-/// The decimal width of an expression, if its HIR type is decimal.
+/// Return the peeled decimal width of `expr` in its matching arena.
+///
+/// `None` means no HIR type or a type other than sized decimal `numerus`.
 #[must_use]
 pub fn decimal_expr_width(expr: &HirExpression, types: &TypeTable) -> Option<NumericWidth> {
     expr.ty.and_then(|ty| decimal_width_of_type(ty, types))
 }
 
-/// The decimal width of an arithmetic operation over decimal operands.
+/// Select an operand's decimal width for `+`, `-`, `*`, `/`, `÷`, or `%`.
 ///
-/// `÷` over decimal operands is `/` (d11-6 ruling 15), so it is decimal
-/// arithmetic here too; an integer `÷` has a float result and no decimal
-/// operand, so it never matches.
+/// Prefer the left decimal width, then the right. Returns `None` for another
+/// operator or when neither operand is typed decimal. This does not check that
+/// two widths agree or validate the result type; callers rely on analyzed HIR.
+/// `÷` is included because decimal operands retain decimal division.
 #[must_use]
 pub fn decimal_binop_width(
     op: HirBinOp,
@@ -77,7 +89,11 @@ pub fn decimal_binop_width(
     lhs_decimal.or(rhs_decimal)
 }
 
-/// The decimal literal payload and width, if `expr` is a decimal literal.
+/// Return a decimal `FloatText` literal's interned payload symbol and width.
+///
+/// Returns `None` for another expression shape, a missing type, or a nondecimal
+/// type. The symbol belongs to the expression's interner, not to `types`; this
+/// probe does not resolve text, parse digits, or check the carrier range.
 #[must_use]
 pub fn decimal_literal_payload(
     expr: &HirExpression,
@@ -90,7 +106,12 @@ pub fn decimal_literal_payload(
     Some((*text, width))
 }
 
-/// Resolve a decimal source width, recovering a path binding's declared type.
+/// Resolve a decimal source width, preferring a path binding's declared type.
+///
+/// `binding_type` must return IDs in `types` and is called only for paths.
+/// A returned binding type takes precedence even if nondecimal; only a missing
+/// binding type falls back to `expr.ty`. Returns `None` if the chosen type is
+/// missing or nondecimal.
 #[must_use]
 pub fn decimal_source_width<F>(
     expr: &HirExpression,
@@ -108,10 +129,16 @@ where
     decimal_width_of_type(ty, types)
 }
 
-/// Pure round-half-even quotient for values whose intermediate arithmetic has
-/// already been checked. Integer division truncates toward zero, so the
-/// remainder decides whether the quotient moves away from zero. A midpoint
-/// moves only when the truncated quotient is odd.
+/// Round a signed quotient to the nearest integer, choosing even at a midpoint.
+///
+/// Integer division truncates toward zero, so the remainder determines whether
+/// to move away from zero. Returns `None` for a zero denominator or checked
+/// overflow while comparing/adjusting the rounded quotient. The caller must
+/// separately exclude the signed-division overflow pair.
+///
+/// # Panics
+///
+/// Panics for `i128::MIN / -1`: the initial division is not checked.
 #[must_use]
 pub fn round_half_even_quotient(numerator: i128, denominator: i128) -> Option<i128> {
     if denominator == 0 {
@@ -140,12 +167,14 @@ pub fn round_half_even_quotient(numerator: i128, denominator: i128) -> Option<i1
     quotient.checked_add(step)
 }
 
-/// Convert decimal digit text into the scaled carrier for `width`, mirroring
-/// the MIR runner's `decimal_text_to_carrier` exactly (round-half-even when the
-/// text has more fractional digits than the width scale).
+/// Parse cleaned decimal text into a stored carrier using round-half-even.
 ///
-/// Accepts `4.2`, `1e-3`, `42`, `-0.5`; returns `None` for malformed text or a
-/// carrier outside the width's signed range.
+/// Accepts an optional sign, fractional digits, and a decimal exponent, such as
+/// `4.2`, `1e-3`, `42`, or `-0.5`; no whitespace or separator cleanup is done.
+/// Returns `None` for malformed text, a nondecimal width, checked intermediate
+/// overflow, or a carrier outside the supported signed range. A negative shift
+/// whose power of ten exceeds `i128` returns zero directly. Parsing the positive
+/// mantissa is delegated to `radix_types::numeric_width::decimal_text_to_scaled`.
 #[must_use]
 pub fn decimal_text_to_carrier(text: &str, width: NumericWidth) -> Option<i64> {
     let (negative, digits) = match text.strip_prefix('-') {
@@ -171,7 +200,10 @@ pub fn decimal_text_to_carrier(text: &str, width: NumericWidth) -> Option<i64> {
     carrier_in_width(carrier, width)
 }
 
-/// Whether an i128 carrier fits the signed range of `width`.
+/// Narrow a carrier to the signed stored range of `width`.
+///
+/// Returns the `i64` value for an in-range `D64` carrier, otherwise `None`.
+/// No rescaling is performed; all other widths are unsupported here.
 #[must_use]
 pub fn carrier_in_width(carrier: i128, width: NumericWidth) -> Option<i64> {
     let (lo, hi) = match width {
@@ -188,13 +220,12 @@ pub fn carrier_in_width(carrier: i128, width: NumericWidth) -> Option<i64> {
 /// Fraction digits of a stored `d64` (the scale every store node rounds to).
 pub const STORED_SCALE: u32 = 8;
 
-/// How an emit tier reads a decimal-typed expression (D11.7, ruling 19).
+/// Borrowed expression shape for an emitter's exact decimal evaluation.
 ///
-/// Decimal arithmetic is exact until the value lands in a slot, so an emit
-/// tier evaluates a computation as an exact `(carrier, scale)` pair and only
-/// rounds at the store. A leaf (path, literal, call, field, an already
-/// stored value) is a stored `d64` carrier at scale 8, or an integer at
-/// scale 0 when it joins decimal arithmetic.
+/// The classifier distinguishes arithmetic from already-stored leaves so an
+/// emitter can defer rounding until a store. This enum carries neither computed
+/// values nor scales; a leaf may also be an integer joining decimal arithmetic.
+/// Evaluation, range checking, and store rounding remain the consumer's work.
 pub enum ExactDecimal<'a> {
     /// `lhs op rhs` with `op` one of `+ - * / ÷ %`.
     Binary(HirBinOp, &'a HirExpression, &'a HirExpression),
@@ -204,7 +235,12 @@ pub enum ExactDecimal<'a> {
     Leaf(&'a HirExpression),
 }
 
-/// Classify `expr` for exact decimal evaluation.
+/// Classify a typed decimal binary arithmetic or unary negation expression.
+///
+/// Only the expression's own decimal type enables decomposition. All other
+/// shapes, including missing/nondecimal types and branch expressions, are
+/// `Leaf`. Returned operands borrow the input; no evaluation or recursive
+/// validation is performed.
 #[must_use]
 pub fn exact_decimal<'a>(expr: &'a HirExpression, types: &TypeTable) -> ExactDecimal<'a> {
     if decimal_expr_width(expr, types).is_some() {
@@ -232,13 +268,12 @@ pub fn is_decimal_computation(expr: &HirExpression, types: &TypeTable) -> bool {
     !matches!(exact_decimal(expr, types), ExactDecimal::Leaf(_))
 }
 
-/// Whether `expr` is a conditional, block or `discerne` of decimal type that
-/// yields unstored decimal arithmetic from some branch tail (n5c).
+/// Whether a decimal-typed branch expression has an exact-arithmetic tail.
 ///
-/// The tail set comes from [`radix_hir::tails::branch_tails`], the same
-/// enumerator typecheck uses to decide where a store rounds, so the store and
-/// the exact emission cannot disagree on which constructs are exact. Nested
-/// branching tails are followed.
+/// Uses [`radix_hir::tails::branch_tails`] and recursively follows nested branch
+/// tails. Returns false for nondecimal or untyped expressions, no branch tails,
+/// or tails containing only stored leaves. This shares the structural tail
+/// enumeration with analysis; it does not itself establish store placement.
 #[must_use]
 pub fn yields_exact_decimal_tail(expr: &HirExpression, types: &TypeTable) -> bool {
     decimal_expr_width(expr, types).is_some()
@@ -249,8 +284,11 @@ pub fn yields_exact_decimal_tail(expr: &HirExpression, types: &TypeTable) -> boo
             })
 }
 
-/// Scale of a leaf operand of decimal arithmetic: a decimal is stored at
-/// scale 8, anything else (an integer operand) is scale 0.
+/// Scale digits for an already-stored leaf used in decimal arithmetic.
+///
+/// Returns the typed decimal width's scale (eight for `d64`), or zero for every
+/// other case, including missing types. Callers must ensure such a nondecimal
+/// leaf is a legal integer operand; this is not an integer-type check.
 #[must_use]
 pub fn decimal_leaf_scale(expr: &HirExpression, types: &TypeTable) -> u32 {
     decimal_expr_width(expr, types)
