@@ -132,6 +132,14 @@ pub struct FaberCodegen<'a> {
     /// runtime-provided local each introduced: those locals re-emit as the
     /// signature modifier, not as body statements.
     pub(crate) function_modifier_bindings: FxHashMap<DefId, radix_hir::HirFunctionModifierKind>,
+    /// Definitions authored with the keyword kernel declaration head; exactly
+    /// these functions re-emit `kernel name(..) [mode]` instead of the
+    /// `@ nucleum` annotation line (operator ruling 2026-10-30).
+    pub(crate) kernel_head_defs: FxHashSet<DefId>,
+    /// Explicit normalization opt-in: every function carrying the kernel
+    /// marker re-emits the keyword head, whatever the authored form was.
+    /// Ordinary re-emission keeps both authored spellings and leaves this off.
+    pub(crate) kernel_head_normalization: bool,
     /// First malformed authored type form observed during emission.
     type_emission_error: RefCell<Option<CodegenError>>,
 }
@@ -193,6 +201,8 @@ impl<'a> FaberCodegen<'a> {
             insere_exprs: FxHashMap::default(),
             template_holes: FxHashMap::default(),
             function_modifier_bindings: FxHashMap::default(),
+            kernel_head_defs: FxHashSet::default(),
+            kernel_head_normalization: false,
             type_emission_error: RefCell::new(None),
         }
     }
@@ -222,6 +232,18 @@ impl<'a> FaberCodegen<'a> {
             .clone_from(imported_def_spellings);
         self.imported_pattern_spellings
             .clone_from(imported_pattern_spellings);
+        self
+    }
+
+    /// Opt in to the explicit kernel-head normalization: every function
+    /// carrying the nucleum marker re-emits the keyword declaration head
+    /// (`kernel name(..) [mode] ..`), whatever form the author wrote. The
+    /// ordinary re-emission this backend performs elsewhere keeps both
+    /// authored spellings; only an explicit normalization flips the
+    /// annotation-form kernels (operator ruling 2026-10-30).
+    #[must_use]
+    pub fn with_kernel_head_normalization(mut self, normalize: bool) -> Self {
+        self.kernel_head_normalization = normalize;
         self
     }
 }
@@ -264,6 +286,7 @@ pub fn empty_presentation() -> HirPresentation {
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        kernel_head_defs: Vec::new(),
         region: None,
     }
 }
@@ -437,6 +460,7 @@ impl FaberCodegen<'_> {
             .iter()
             .map(|binding| (binding.local, binding.kind))
             .collect();
+        self.kernel_head_defs = presentation.kernel_head_defs.iter().copied().collect();
     }
 
     /// Emit the `regio` header, then the top-level items — re-opening the
