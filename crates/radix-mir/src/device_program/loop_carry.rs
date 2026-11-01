@@ -1,47 +1,58 @@
-//! Loop-carry facts of the host call order.
+//! Control-flow evidence for distinguishing host-loop carries from within-step dependencies.
 //!
-//! WHY: a device program lists each kernel once, and its producer/consumer
-//! graph joins buffers across kernels. A host loop that updates a buffer in
-//! place -- `fwd(w, mut y)` then `upd(y, mut w)` -- makes that graph a cycle,
-//! though no launch waits on a later one: `upd`'s write of `w` is read by
-//! `fwd` only in the NEXT iteration. The host call order tells the two apart.
-//! This module is the pure analysis of one host function's control-flow graph;
-//! it decides nothing about buffers.
+//! A device program lists kernels once, but a host loop can read a buffer before a later kernel
+//! updates it for the next iteration. Treating that update as the earlier read's within-step
+//! producer creates a false cycle. This module supplies ordering facts; `host_wiring.rs` aggregates
+//! them and the constructor decides which buffer edges to omit.
 //!
-//! THE RULE. For kernels `a` and `b` called by the same host function:
+//! Input is one host `MirFunction` and direct kernel call sites addressed by block-vector index
+//! and statement position. Function block IDs are resolved separately through a map; the first
+//! block is the entry. Entry-reachable sites produce two existential relations: `before` uses
+//! reverse postorder plus statement position, while `reaches` uses actual CFG reachability after
+//! a site, including back edges. Reverse postorder alone can order mutually exclusive branches,
+//! so it is not a dominance or must-execute guarantee. These are structural paths, not a proof
+//! that branch conditions permit a path at runtime.
 //!
-//! - `a` is *before* `b` when some call site of `a` precedes some call site of
-//!   `b` in a reverse post-order of the CFG (one iteration of any loop);
-//! - `b` is *reachable after* `a` when some call site of `b` can execute after
-//!   some call site of `a` (through a loop's back edge or in straight code).
-//!
-//! `a`'s output reaches `b` only through the loop carry when `b` is reachable
-//! after `a` and `a` is never before `b`. Any other pair keeps its edge:
-//! unrelated branches and straight-line anti-dependences are not loop carry.
+//! Distinct kernel IDs can be classified as loop-carried by the caller when a reachable-after
+//! witness exists but no `before` witness exists. Empty functions/sites yield empty facts when
+//! site indices are valid. Malformed CFG targets are ignored, not diagnosed; sites must index the
+//! supplied function. Analysis changes no MIR, performs no I/O, and returns deterministic ordered
+//! sets rather than allocating buffers or submitting work.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{MirBlockId, MirFunction, MirFunctionId, MirTerminatorKind};
 
-/// One call site of a kernel inside a host function: block position and
-/// statement position.
+/// One recognized direct kernel call in a single host function.
+///
+/// Positions refer to vectors in that function, not numeric MIR block IDs. The collector supplies
+/// only statement calls; terminator calls are handled as opaque references elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct CallSite {
+    /// Selected kernel function ID; repeated calls share this ID.
     pub(super) kernel: MirFunctionId,
+    /// Index into the host function's `blocks` vector; must be in range.
     pub(super) block: usize,
+    /// Index into that block's statements, used to distinguish calls in one block.
     pub(super) statement: usize,
 }
 
-/// The ordered kernel pairs of one host function.
+/// Existential kernel-pair relations from entry-reachable call sites in one host function.
+///
+/// Equal kernel IDs are excluded. Both sets can contain opposing pairs when different call sites
+/// provide evidence in both directions; neither relation is a total execution order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct CallOrder {
-    /// `(a, b)`: a call site of `a` precedes a call site of `b` in one
-    /// iteration.
+    /// `(a, b)`: some site of `a` precedes some site of `b` by reverse-postorder rank and
+    /// statement position. May include unrelated branches; not sufficient alone for scheduling.
     pub(super) before: BTreeSet<(MirFunctionId, MirFunctionId)>,
     /// `(a, b)`: a call site of `b` can execute after a call site of `a`.
     pub(super) reaches: BTreeSet<(MirFunctionId, MirFunctionId)>,
 }
 
+/// Enumerate structural successors in terminator order, retaining both arms of failable calls.
+/// Return-like terminators, including the represented `ReturnThread`, contribute no CFG edge;
+/// legality of the terminator itself belongs to MIR validation.
 fn successors(kind: &MirTerminatorKind) -> Vec<MirBlockId> {
     match kind {
         MirTerminatorKind::Goto(target) => vec![*target],
@@ -67,8 +78,20 @@ fn successors(kind: &MirTerminatorKind) -> Vec<MirBlockId> {
     }
 }
 
-/// The call order of `sites` in `function`. Sites in blocks the entry block
-/// cannot reach are ignored.
+/// Derive ordering evidence for distinct kernels among `sites` in `function`.
+///
+/// Blocks must have unique IDs and sites must address this function's block/statement vectors.
+/// Unknown successor IDs are silently dropped rather than reported; MIR validation belongs
+/// upstream. Entry-unreachable sites are ignored. Same-block later statements count as reachable
+/// without an edge; earlier statements need a CFG cycle back to that block.
+///
+/// Reachability is computed once per block before comparing site pairs, so this trades storage
+/// for avoiding a graph traversal per pair. It does not mutate the function or validate arity.
+///
+/// # Panics
+///
+/// Panics when a site has an out-of-range block index and is compared with a different kernel.
+/// Statement positions are compared numerically, not bounds-checked.
 pub(super) fn call_order(function: &MirFunction, sites: &[CallSite]) -> CallOrder {
     let index_of: BTreeMap<MirBlockId, usize> = function
         .blocks
@@ -87,7 +110,8 @@ pub(super) fn call_order(function: &MirFunction, sites: &[CallSite]) -> CallOrde
         })
         .collect();
 
-    // Reverse post-order from the entry block (an iterative depth-first walk).
+    // An explicit DFS stack avoids recursion proportional to CFG depth. Keeping the next-edge
+    // cursor makes postorder deterministic in the terminator's successor order, even with cycles.
     let mut rank: Vec<Option<usize>> = vec![None; edges.len()];
     let mut post: Vec<usize> = Vec::new();
     if !edges.is_empty() {
@@ -110,7 +134,8 @@ pub(super) fn call_order(function: &MirFunction, sites: &[CallSite]) -> CallOrde
         rank[*block] = Some(position);
     }
 
-    // `after[b]`: the blocks reachable from `b` through at least one edge.
+    // Require at least one edge: a block reaches itself here only through a cycle. Otherwise
+    // an earlier call in the same block would incorrectly count as executing after a later one.
     let mut after: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); edges.len()];
     for (start, reached) in after.iter_mut().enumerate() {
         let mut frontier: Vec<usize> = edges[start].clone();
@@ -132,6 +157,8 @@ pub(super) fn call_order(function: &MirFunction, sites: &[CallSite]) -> CallOrde
                 continue;
             };
             let pair = (first.kernel, second.kernel);
+            // Keep RPO ordering separate from reachability: branch siblings can have different
+            // ranks even though neither site can execute after the other.
             if (first_rank, first.statement) < (second_rank, second.statement) {
                 order.before.insert(pair);
             }
