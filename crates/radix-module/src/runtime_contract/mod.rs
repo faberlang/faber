@@ -1,6 +1,13 @@
-//! Runtime contract types — re-exported from leaf `radix-runtime-contract`
-//! (display, frame, instans, sparsa, tensor).
+//! Runtime contract facade and reader-pack display-token adapter.
+//!
+//! Shared display, scalar, shape, and trap definitions live in
+//! `radix-runtime-contract`; this module keeps their module-driver paths stable.
+//! The local adapter copies canonical words from an already-loaded `LocalePack`
+//! into owned `DisplayTokens` for analyzed output/runtime consumers. Missing
+//! rows fall back independently to Latin; this is not diagnostic localization.
+//! No pack is loaded or validated here, and there is no I/O or execution.
 
+/// Shared runtime definitions; each re-exported module owns its own contract.
 pub use radix_runtime_contract::{display, display_tokens, frame, instans, sparsa, tensor, trap};
 
 use crate::locale::LocalePack;
@@ -11,7 +18,9 @@ use display_tokens::DisplayTokens;
 /// `true`/`false`/`tuple` come from the `[keywords]` rows `verum`/`falsum`/
 /// `iuncta`; `none` comes from the `[types]` row `nihil` (never the
 /// `[keywords]` `nihil` value-literal alias). A missing row falls back to the
-/// Latin word.
+/// Latin word. Only the canonical spelling is copied; aliases are not output
+/// spellings. The pack need not contain every row, and the returned tokens do
+/// not borrow it. This function does not validate the pack or report errors.
 #[must_use]
 pub fn display_tokens_from_pack(pack: &LocalePack) -> DisplayTokens {
     let latin = DisplayTokens::latin();

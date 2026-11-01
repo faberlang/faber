@@ -1,9 +1,17 @@
-//! Runtime shape relations retained for compiler boundaries.
+//! Shape equalities, generic size witnesses, and bounds proofs retained by typechecking.
 //!
-//! Typechecking discharges relations that are statically known. Relations
-//! whose equality depends on runtime extents remain here for MIR/backend
-//! lowering, where they must use the callable's existing recoverable error
-//! route.
+//! `passes::typecheck::index_infer` records equalities that cannot be discharged statically;
+//! `passes::typecheck::flow_range_index` records accesses whose bounds are proven. This file
+//! owns only the carriers, not inference, runtime checks, or diagnostic emission.
+//!
+//! Keep these tables with the HIR and `TypeTable` from the same analysis: HIR/definition keys
+//! and index-arena references are local identities, not persistent source IDs. Runtime extent
+//! provenance lives in the referenced index terms. Missing equality/witness rows mean no
+//! retained obligation; a missing bounds-proof row conservatively preserves the check.
+//!
+//! MIR lowering consumes the tables through the analyzed-application view and emits checks at
+//! the recorded boundaries, rejecting witnesses it cannot lower. Constructing these public
+//! records neither validates their identities nor performs I/O or executes checks.
 
 use crate::IndexId;
 use handroll::{FxHashMap, FxHashSet};
@@ -11,6 +19,9 @@ use radix_hir::{DefId, HirId};
 use radix_lexer::Span;
 
 /// Equality required between two dimension expressions at a runtime boundary.
+///
+/// Both IDs must belong to the accompanying type table's index arena. This is an obligation,
+/// not evidence that equality holds; `boundary` determines when lowering must check it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShapeRelation {
     /// Left dimension in the shared semantic index arena.
@@ -28,9 +39,12 @@ pub struct ShapeRelation {
 /// tells lowering where that parameter's value comes from for this invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeSizeBinding {
-    /// Ordinal in the complete generic descriptor list (type and size params).
+    /// Zero-based ordinal in the complete generic descriptor list, including type parameters.
+    /// This selects a size parameter, not a value-argument slot. Producers use `u32::MAX` if
+    /// the descriptor ordinal cannot be represented; that sentinel is not a usable ordinal.
     pub parameter: u32,
-    /// Runtime-origin dimension expression that witnesses this size.
+    /// Runtime-origin dimension expression in the accompanying type table's index arena.
+    /// Its provenance tells lowering which already-evaluated carrier to query.
     pub witness: IndexId,
     /// Declaration/call site that provides the witness.
     pub span: Span,
@@ -50,30 +64,36 @@ pub enum ShapeRelationBoundary {
     Store,
 }
 
-/// Runtime shape checks produced by typechecking.
+/// Runtime obligations and proven index accesses produced by one typechecking run.
 ///
-/// Call-site rows are keyed by the stable HIR expression identity. Function
-/// rows cover parameter-entry, field/record, and return boundaries and are
-/// keyed by the owning declaration identity. Dimension provenance stays in
-/// `IndexExpr::Runtime` terms referenced by each relation.
+/// Call/store keys are expression `HirId`s; function keys are owning declaration `DefId`s.
+/// Field/record axis provenance is encoded in the referenced `IndexExpr::Runtime` terms,
+/// not in a separate key namespace. Function rows distinguish entry and return via each
+/// relation's boundary. Vectors retain producer order; hash-map iteration is not source order.
+///
+/// Default construction leaves every collection empty. An absent key or empty vector carries
+/// no retained check/binding, not a proof that arbitrary shapes agree. Public fields permit
+/// assembly but do not check coherence with HIR or the index arena.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShapeObligationTable {
     /// Relations checked before a call is entered.
     pub calls: FxHashMap<HirId, Vec<ShapeRelation>>,
-    /// Per-call runtime witnesses for generic size parameters.
+    /// Per-call runtime witnesses for generic size parameters, keyed by call expression.
+    /// The checker retains at most one witness per descriptor ordinal in each vector.
     pub call_size_bindings: FxHashMap<HirId, Vec<RuntimeSizeBinding>>,
     /// Relations checked at function entry or before returning a value.
     pub functions: FxHashMap<DefId, Vec<ShapeRelation>>,
     /// Relations checked when a declaration store pins opaque initializer
     /// axes to the annotation's size terms; keyed by initializer expression.
     pub stores: FxHashMap<HirId, Vec<ShapeRelation>>,
-    /// Function-generic size values witnessed by formal tensor/record axes.
+    /// Function-generic size values witnessed by formal tensor/record axes, keyed by function.
+    /// The checker retains at most one witness per descriptor ordinal in each vector.
     pub function_size_bindings: FxHashMap<DefId, Vec<RuntimeSizeBinding>>,
-    /// Index accesses (`Index` expression ids) whose every component the
-    /// checker proved `0 <= i < bound` against its own container or axis at
-    /// the access point (need, slice 4). Absence is the conservative
-    /// default: an access not listed keeps its run-time bounds check. Lowering
-    /// carries a listed access as a proven projection; no consumer derives a
-    /// proof of its own.
+    /// `Index` expression IDs whose every component was proven `0 <= i < bound` against
+    /// its own container or tensor axis. Reads use facts at evaluation; store targets use
+    /// facts after checking the right-hand side, which may invalidate earlier bounds.
+    /// Absence preserves the runtime check. Lowering carries membership as a proven
+    /// projection, so a producer must not insert partial proofs or reuse IDs after a rewrite
+    /// that invalidates the evidence.
     pub proven_indexes: FxHashSet<HirId>,
 }
