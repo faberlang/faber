@@ -1,13 +1,13 @@
 //! HIR-to-MIR lowering for one semantically analyzed module.
 //!
-//! [`lower_analyzed_unit`] reads a coherent [`AnalyzedModuleApplicationView`]: HIR, resolver,
+//! [`lower_analyzed_unit`] reads a coherent `AnalyzedModuleApplicationView`: HIR, resolver,
 //! type/symbol arenas, shape obligations, imports, and device/CLI/display facts from one analysis.
 //! Required expression and callable types must already exist; this is not a typechecker. Types and
 //! symbols synthesized here extend owned clones, leaving the analyzed input unchanged.
 //!
 //! This file coordinates context collection, callable/entry construction, monomorphization, shape
 //! finalization, optional device composition, and validation. Child modules own expression,
-//! statement, place, aggregate, and runtime-call lowering. [`FunctionBuilder`] tracks each body's
+//! statement, place, aggregate, and runtime-call lowering. `FunctionBuilder` tracks each body's
 //! storage and control-flow frontier; unfinished blocks become `Unreachable` on extraction.
 //!
 //! Success returns [`LoweredMirUnit`]: a [`ValidatedMir`] program/context plus templates and side
@@ -15,7 +15,7 @@
 //! are function-local; semantic IDs and symbols require their matching arenas. Validation
 //! establishes MIR well-formedness, not support by every target or correctness of runtime effects.
 //!
-//! Unsupported input, missing facts, construction errors, and invalid MIR return [`MirError`]
+//! Unsupported input, missing facts, construction errors, and invalid MIR return `MirError`
 //! values, never a successful partial program. This module constructs data and diagnostics only: it
 //! does not read files, launch tools, render diagnostics, or execute runtime calls. Semantic
 //! analysis lives in `radix-semantic`; validation in `radix_mir::validate`; package merging in
