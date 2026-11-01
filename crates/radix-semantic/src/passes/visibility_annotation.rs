@@ -10,11 +10,14 @@
 //! are built in `radix-module`'s `program::export_surface` and consumed by package
 //! analysis in `radix-program`. Typecheck's `member_privacy` enforces member access.
 //! Helpers do not make conflicting input valid: their first-match behavior is
-//! recovery, not conflict resolution.
+//! recovery, not conflict resolution. Braced and statement carriers are recognized by family
+//! name only; visibility extraction does not validate their payload tokens.
 //!
 //! `check` returns all findings, including warnings, without mutating syntax or
 //! side tables and without I/O. The semantic coordinator runs it under the lint
 //! configuration gate and decides fatality by diagnostic severity, not `Err` alone.
+//! Disabling that gate skips this validation, not the extraction helpers or access checks.
+//! Invalid interner handles are internal misuse and can panic rather than become diagnostics.
 
 use crate::{SemanticError, SemanticErrorKind, WarningKind};
 use radix_lexer::{Interner, Span};
@@ -86,6 +89,10 @@ fn tier_spelling(tier: VisibilityTier) -> &'static str {
 /// are both module-private. This does not inspect declaration kind or resolve
 /// imports. On conflicting input it skips private markers and selects the first
 /// export marker; `check` must diagnose that conflict separately.
+///
+/// # Panics
+///
+/// Panics if an inspected braced/statement family symbol is outside `interner`.
 #[must_use]
 pub fn statement_export_tier(stmt: &Stmt, interner: &Interner) -> Option<VisibilityTier> {
     stmt.annotations.iter().find_map(|annotation| {
@@ -101,6 +108,10 @@ pub fn statement_export_tier(stmt: &Stmt, interner: &Interner) -> Option<Visibil
 /// a private marker. Library interface construction uses this distinction to keep
 /// unmarked nominal types available for public signature snapshots. Importability
 /// is decided separately by the package export filter.
+///
+/// # Panics
+///
+/// Panics if an inspected braced/statement family symbol is outside `interner`.
 #[must_use]
 pub fn has_private_visibility_annotation(stmt: &Stmt, interner: &Interner) -> bool {
     stmt.annotations
@@ -200,6 +211,12 @@ fn member_visibility_for_tier(tier: VisibilityTier) -> MemberVisibility {
 /// Symbols must belong to `interner`. Unmarked members, including an empty slice,
 /// are public. The first recognized marker wins; conflicting tiers and reserved
 /// markers require separate validation by `check`. No access decision is made here.
+/// The helper handles one carrier list; callers combining member and method lists must
+/// decide their precedence rather than expecting this function to merge them.
+///
+/// # Panics
+///
+/// Panics if an inspected braced/statement family symbol is outside `interner`.
 #[must_use]
 pub fn member_visibility(annotations: &[Annotation], interner: &Interner) -> MemberVisibility {
     annotations
@@ -214,6 +231,10 @@ pub fn member_visibility(annotations: &[Annotation], interner: &Interner) -> Mem
 /// Returns the first recognized tier, defaulting to public for an empty slice or
 /// no recognized marker. Raw argument tokens are not inspected. As with the AST
 /// helper, this does not diagnose conflicts or establish access permission.
+///
+/// # Panics
+///
+/// Panics if an inspected annotation family symbol is outside `interner`.
 #[must_use]
 pub fn hir_member_visibility(
     annotations: &[radix_hir::HirAnnotation],
@@ -241,7 +262,8 @@ pub fn member_visibility_spelling(visibility: MemberVisibility) -> &'static str 
 ///
 /// Class members and their method declarations each retain annotations; interfaces
 /// only receive the reserved-marker check on methods. Function bodies and nested
-/// statements are deliberately outside this scan's traversal.
+/// statements are deliberately outside this scan's traversal. Tiers on different carrier
+/// lists are not compared with one another, even when both lists describe the same method.
 fn check_stmt(stmt: &Stmt, interner: &Interner, errors: &mut Vec<SemanticError>) {
     check_declaration_visibility(&stmt.annotations, interner, errors);
     match &stmt.kind {
@@ -292,6 +314,11 @@ fn check_stmt(stmt: &Stmt, interner: &Interner, errors: &mut Vec<SemanticError>)
 /// failure. All visited lists are scanned; repeated same-tier markers are silent.
 /// Interface methods are checked only for the reserved marker, and public methods
 /// on contract classes do not receive the redundancy warning.
+///
+/// # Panics
+///
+/// Panics if annotation inspection reaches a symbol outside `interner`. Supplying another
+/// interner with in-range handles can silently select different marker names instead.
 pub fn check(program: &Program, interner: &Interner) -> Result<(), Vec<SemanticError>> {
     let mut errors = Vec::new();
     for stmt in &program.statements {

@@ -17,7 +17,9 @@
 //!
 //! `analyzed_application::AnalyzedApplication::build` carries these facts into the analyzed
 //! snapshot. Package and emission consumers use them to find referenced bindings, while
-//! `def_id_closure` compares those bindings with the definitions an emitter can name.
+//! `def_id_closure` compares those bindings with the definitions an emitter can name. The
+//! index is a snapshot, not a live HIR view: after rewriting or remapping definitions/types,
+//! callers must rebuild or coherently remap these records rather than reuse old lookups.
 
 use crate::qualified_identity::QualifiedIdentityTable;
 use crate::{Type, TypeId, TypeTable};
@@ -40,6 +42,8 @@ pub enum ResolvedUseKey {
     /// Exact `QualifiedIdentity::display_key` string, independent of a local import alias.
     ///
     /// Lookup uses string equality; this module does not parse, normalize, or validate the key.
+    /// Display keys omit declaration kind and do not escape separators, so equal keys need
+    /// not mean structurally equal qualified identities.
     Portable(String),
 }
 
@@ -103,7 +107,9 @@ pub struct ResolvedUse {
 /// order; each lookup follows the same relative order as [`Self::uses`]. Index positions
 /// always refer into that vector because construction and insertion build both together.
 /// No public mutation can invalidate the maps. IDs must still be interpreted with the
-/// original module or remapped together with its HIR when composing modules.
+/// original module or remapped together with its HIR when composing modules. Derived equality
+/// compares stored vectors and lookup maps, not unordered dependency sets: traversal order and
+/// duplicate records matter even if `locals_used()` would return the same set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResolvedUseIndex {
     /// Canonical stored records; snapshots copy this vector, not the lookup maps.
@@ -191,10 +197,9 @@ impl ResolvedUseIndex {
             if let ResolvedUseKey::Portable(key) = &use_site.key {
                 by_portable.entry(key.clone()).or_default().push(idx);
             }
-            // A declaration is not evidence of a local reference. Only portable declarations
-            // belong in a lookup map; local-only declarations remain in the record vector.
-            // Real references prefer their carried local binding, even with portable keys.
-            // Falling back to a local key also supports snapshots without that carried ID.
+            // The explicit association is authoritative, even for a declaration in a malformed
+            // snapshot. Kind filtering applies only to the fallback for older local-key records;
+            // loading builds indexes but deliberately does not validate snapshot semantics.
             let local = use_site.local.or(match &use_site.key {
                 ResolvedUseKey::Local(def) if use_site.kind != ResolvedUseKind::ImportBinding => {
                     Some(*def)
@@ -267,6 +272,8 @@ impl ResolvedUseIndex {
 /// `TypeId` is expanded only once module-wide, so `enclosing` is not an exhaustive per-owner
 /// dependency relation. Records have traversal order, not canonical or source-position order.
 /// Inputs are borrowed without mutation; the returned index owns all its records and keys.
+/// Traversal includes bodies regardless of reachability and does not follow calls into other
+/// declarations. This is a syntactic/semantic reference inventory, not a liveness analysis.
 ///
 /// # Panics
 ///
@@ -443,7 +450,8 @@ impl UseVisitor<'_> {
     /// Expand supported type children once and record nominal and alias definition references.
     ///
     /// Primitive, tuple, parameter, inference, marker, and error forms terminate this traversal;
-    /// size/index arguments do not contribute definition references here.
+    /// size/index arguments do not contribute definition references here. The visit set also
+    /// bounds recursive type-arena cycles; it does not diagnose them or validate their legality.
     fn record_type(&mut self, ty: TypeId) {
         // Mark before recursion to bound shared/cyclic arena traversal. This also means that
         // repeated mentions in another function do not add a new owner-specific type record.
@@ -520,6 +528,8 @@ impl UseVisitor<'_> {
             | Type::BoundedAscii { .. }
             | Type::BoundedOcteti { .. }
             | Type::TensorEdgePolicy(_)
+            // Tuple elements are not expanded by this match. This is a coverage limitation
+            // of the inventory, not evidence that tuple elements cannot name types.
             | Type::Tuple(_)
             | Type::Param(_)
             | Type::Infer(_)
