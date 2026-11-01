@@ -19,9 +19,9 @@
 //! recursive-kernel set and kernel call graph, and the typechecker's tensor
 //! edge-policy table (a custom `limes` policy names callback kernels whose
 //! bodies are folded into the caller's rows). Output is a
-//! [`KernelRequirementsReport`] — one [`KernelTargetRequirement`] row per
-//! kernel and per region for each entry of [`DEVICE_TARGETS`] — and, through
-//! [`language_errors`], the small failure subset that is a language rule
+//! `KernelRequirementsReport` — one `KernelTargetRequirement` row per
+//! kernel and per region for each entry of `DEVICE_TARGETS` — and, through
+//! `language_errors`, the small failure subset that is a language rule
 //! rather than a capability fact. The pass only constructs data: it mutates
 //! no input, performs no I/O, and never fails; every refusal is a recorded
 //! row.
