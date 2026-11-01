@@ -55,8 +55,6 @@ pub fn is_pure_read(route: &str) -> bool {
     )
 }
 
-/// Answer a `tempus:*` route. `None` means the route is not this leaf.
-
 /// Read a host clock or block for a one-shot sleep, according to `route`.
 ///
 /// Returns `None` for an unknown name without inspecting `args`. Clock routes return `Reply::Int`
