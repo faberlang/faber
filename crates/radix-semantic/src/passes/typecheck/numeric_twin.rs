@@ -115,7 +115,7 @@ const IN_PLACE_UNARY_TWINS: [(&str, HirUnOp); 2] =
     [("nega", HirUnOp::Neg), ("complementa", HirUnOp::BitNot)];
 
 /// The canonical binary twin method whose desugaring is `x op y`; the inverse
-/// of the rewrite in [`desugar_numeric_twin`], used by Faber re-emission to
+/// of the rewrite in `desugar_numeric_twin`, used by Faber re-emission to
 /// restore the authored method spelling.
 #[must_use]
 pub fn binary_twin_name(op: HirBinOp) -> Option<&'static str> {
@@ -133,7 +133,7 @@ pub fn unary_twin_name(op: HirUnOp) -> Option<&'static str> {
 }
 
 /// The canonical in-place twin method whose desugaring is `x ← x op y`; the
-/// inverse of the rewrite in [`desugar_numeric_twin`], used by Faber
+/// inverse of the rewrite in `desugar_numeric_twin`, used by Faber
 /// re-emission to restore the authored method spelling.
 #[must_use]
 pub fn in_place_binary_twin_name(op: HirBinOp) -> Option<&'static str> {

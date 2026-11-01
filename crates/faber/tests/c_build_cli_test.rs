@@ -171,6 +171,7 @@ fn single_file_emit_keeps_the_c_import_refusal() {
         "the single-file refusal must survive: {stdout}{stderr}"
     );
     assert!(
+        // ALLOW_DIAGNOSTIC_RENDER_TEXT: asserts the PKG001 code is absent, not message text.
         !stderr.contains("PKG001") && !stdout.contains("PKG001"),
         "emit must not enter the package lane: {stdout}{stderr}"
     );

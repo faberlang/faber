@@ -4276,6 +4276,9 @@ pub(crate) fn validate_referential_integrity(
         for def_id in &presentation.compile_time_locals {
             checks.check_def(*def_id)?;
         }
+        for def_id in &presentation.kernel_head_defs {
+            checks.check_def(*def_id)?;
+        }
         for binding in &presentation.function_modifier_bindings {
             checks.check_def(binding.local)?;
         }
@@ -4559,6 +4562,14 @@ pub(crate) fn validate_referential_integrity(
         for (canonical, projected) in &iface.canonical_exports {
             checks.check_symbol(*canonical)?;
             checks.check_symbol(*projected)?;
+        }
+        if let Some(identity) = &iface.identity
+            && (identity.provider.is_empty() || identity.module_path.is_empty())
+        {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "file interface identity",
+                detail: "a library identity names a provider and a module path".to_owned(),
+            });
         }
         for (sym, export) in &iface.exports {
             checks.check_symbol(*sym)?;
