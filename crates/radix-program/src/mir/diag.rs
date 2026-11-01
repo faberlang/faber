@@ -1,21 +1,46 @@
-//! Package-MIR diagnostic constructors.
+//! Convert package MIR preparation, lowering, validation, and runner failures into diagnostics.
+//!
+//! Constructors preserve the package code `PKG001`; lowering/validation adapters also mark the MIR
+//! phase and carry named issues when nonempty. `driver`, `lower`, and `image` choose when failures
+//! stop their operation. Rendering and process exit belong to callers, not this module.
+//!
+//! Span-bearing adapters expect body-relative byte offsets into the supplied unit's source. They
+//! reread UTF-8 files and peel frontmatter to attach raw-file spans and physical lines. Read
+//! failure keeps the original span without a line; peeling failure assumes zero body offset. A
+//! default span means no location. Validation only bounds-checks the shifted start, so a location
+//! is not proof of source-file provenance after merging. Runner conversion retains message and exit
+//! class, not the runner's original issue/span/arguments. No constructor writes files or emits
+//! output.
 
 use super::{Diagnostic, DiagnosticPhase, Path, RunnerError};
 use radix_mir_lower::lower::MirError;
 use radix_module::lexer::Span;
 
+/// Construct a file-scoped package error for MIR-related callers.
+///
+/// Returns error severity, the default tool phase, code `PKG001`, and the path's display spelling.
+/// The path is not read, normalized, or required to exist; empty messages are retained. Despite the
+/// name, no MIR phase, issue, span, or source line is assigned here. The caller may enrich or
+/// render the owned value.
 pub fn mir_diag(path: &Path, message: impl Into<String>) -> Diagnostic {
     crate::package_diagnostic_error(message).with_file(path.display().to_string())
 }
 
+/// Construct a package error explicitly attributed to MIR lowering or validation.
+///
+/// Adds the MIR phase to `mir_diag` without reading source, assigning an issue, or emitting output.
 pub(super) fn mir_lowering_diag(path: &Path, message: impl Into<String>) -> Diagnostic {
     mir_diag(path, message).with_phase(DiagnosticPhase::Mir)
 }
 
-/// Package-lowering diagnostic for one MIR lowering error: the unit file, the
-/// error span with its physical line (when the file is readable), the named
-/// issue, and the secondary definition span (byte offsets in the defining
-/// source) for call-site errors that name their callee.
+/// Convert one lowering error, retaining its message, optional issue, and definition byte range.
+///
+/// A nonempty issue becomes an `issue` argument. A definition span is stored unchanged as decimal
+/// `definition_start`/`definition_end` arguments, without source lookup or frontmatter adjustment.
+/// A default primary span leaves the diagnostic spanless and avoids file I/O. Otherwise a readable
+/// source supplies the body offset, physical line, and source line; an unreadable source retains
+/// the original body-relative span without line context. Primary-span bounds/provenance are not
+/// checked here: the caller must supply a span for `path` whose shifted offsets fit `u32`.
 pub(super) fn mir_error_diag(path: &Path, error: MirError) -> Diagnostic {
     let mut diagnostic = mir_lowering_diag(path, error.message);
     if !error.issue.is_empty() {
@@ -39,9 +64,11 @@ pub(super) fn mir_error_diag(path: &Path, error: MirError) -> Diagnostic {
     }
 }
 
-/// The unit's raw file text and the byte offset of its peeled body. MIR spans
-/// are body-relative (the lexer saw the body after the `+++` frontmatter), so
-/// they are shifted by this offset before they index the raw file.
+/// Read raw UTF-8 source and find the byte offset of the body seen by the lexer.
+///
+/// Returns `None` on any read/UTF-8 failure. A peeling error still returns the raw text with offset
+/// zero rather than adding a second diagnostic while reporting the original MIR failure. With valid
+/// frontmatter, the offset lets body-relative MIR spans index the physical file.
 fn read_unit_source(path: &Path) -> Option<(String, u32)> {
     let raw = std::fs::read_to_string(path).ok()?;
     let offset = radix_module::driver::peel_raw_source(&path.display().to_string(), &raw)
@@ -50,15 +77,24 @@ fn read_unit_source(path: &Path) -> Option<(String, u32)> {
     Some((raw, offset))
 }
 
+/// Translate a body-relative byte range into raw-file coordinates without changing its length.
+///
+/// The caller must ensure both sums fit `u32`; ordinary addition can panic on overflow when
+/// overflow checks are enabled. This does not check range order, UTF-8 boundaries, or file length.
 fn shift_span(span: Span, offset: u32) -> Span {
     Span::new(span.start + offset, span.end + offset)
 }
 
-/// Package-lowering diagnostic for one MIR validation error: the unit file,
-/// the named issue, and the span only when it maps into that file. A
-/// validation span can belong to a library module merged into the program, so
-/// one past the end of the unit source is kept as `span_start` / `span_end`
-/// args instead of naming a line the file does not have.
+/// Convert a validation failure without inventing a source line beyond the supplied file.
+///
+/// Preserves a nonempty issue and treats a default span as no location, avoiding I/O in that case.
+/// For readable source, attaches a shifted span/physical line only when its start is at or before
+/// EOF. A start beyond EOF instead becomes the unshifted decimal `span_start`/`span_end` arguments,
+/// leaving span and line unset. If reading fails, retains the original span without line context.
+///
+/// The EOF guard exists because merged MIR can carry another module's span, but it checks neither
+/// file identity nor the end offset. In-range foreign spans can still be attributed to `path`.
+/// Callers must ensure shifted offsets fit `u32`; this adapter does not validate malformed ranges.
 pub(super) fn mir_validation_diag(path: &Path, error: radix_mir::MirValidationError) -> Diagnostic {
     let mut diagnostic = mir_lowering_diag(path, error.message);
     if !error.issue.is_empty() {
@@ -82,6 +118,10 @@ pub(super) fn mir_validation_diag(path: &Path, error: radix_mir::MirValidationEr
     }
 }
 
+/// Construct a file-scoped package error with a caller-selected static issue key.
+///
+/// Like `mir_diag`, this adds no MIR phase, span, line, I/O, or rendering. The issue is stored even
+/// when empty; callers should supply a meaningful key for structured diagnostic consumers.
 pub(super) fn mir_issue_diag(
     path: &Path,
     issue: &'static str,
@@ -90,6 +130,12 @@ pub(super) fn mir_issue_diag(
     mir_diag(path, message).with_arg("issue", issue)
 }
 
+/// Convert runner failures to package errors in input order, preserving the process-exit class.
+///
+/// Each diagnostic carries the message, supplied file, package code, and decimal `exit_status`
+/// computed before consuming the runner error. The original runner code, issue, span, and named
+/// arguments are not copied; no MIR phase or source context is added. Empty input yields no
+/// diagnostics. This function does not invoke the host, render errors, or exit the process.
 pub(super) fn runner_diagnostics(path: &Path, errors: Vec<RunnerError>) -> Vec<Diagnostic> {
     errors
         .into_iter()
