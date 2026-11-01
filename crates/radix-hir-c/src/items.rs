@@ -412,7 +412,7 @@ impl Emitter<'_> {
                     items.initializers.push_str(&initializer);
                 }
                 ConstantSource::Class(genus_id, constant_id) => {
-                    let (declaration, initializer) = self.class_constant(genus_id, constant_id)?;
+                    let (declaration, initializer) = self.class_constants(genus_id, constant_id)?;
                     items.constants.push_str(&declaration);
                     items.initializers.push_str(&initializer);
                 }
