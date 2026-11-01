@@ -1,8 +1,18 @@
-//! `faber test` package-route input filter and bounded analysis.
+//! Package-test source selection and a timed wait for package analysis.
 //!
-//! An explicit `.proba` path is a source selection: the package route must
-//! not load sibling test files. Analysis itself is wall-clock bounded so a
-//! loader hang becomes a diagnostic that names the descent, not silence.
+//! The test command supplies a source path plus include/exclude filters. An explicit `.proba`
+//! path replaces includes but preserves excludes, restricting loaded test sources rather than
+//! merely filtering already-loaded test cases. `radix::program::analyze` owns graph discovery
+//! and semantic analysis; this adapter supplies product seams and returns its analyzed package.
+//!
+//! Before starting the timed worker, a best-effort discovery snapshot records selected and
+//! discovered test names for diagnostics. That snapshot is outside the budget. The worker uses
+//! a larger stack; timeout returns a diagnostic without cancelling the detached worker. Spawn
+//! failure uses the same refusal path, while a joined worker panic resumes on the caller.
+//! These helpers read source/manifest files and create a thread, but do not execute tests or
+//! print diagnostics; `commands::test` owns those later steps. Only the receiver wait is timed:
+//! input normalization, filter preparation, discovery, configuration cloning, and thread setup
+//! happen first. Joining a worker that has sent its result may also extend the overall call.
 
 use radix::module::diagnostics::Diagnostic;
 use radix::module::driver::Config;
@@ -14,13 +24,16 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-/// Outer wall-clock budget for package-route test analysis.
+/// Default 30-second wait for the analysis worker, excluding the descent snapshot.
 ///
-/// Radix-program also budgets between units; this bound covers a unit that
-/// never returns. The CLI sanity window is 120s; this is the inner cap.
+/// Unlike between-module budget checks, a receiver timeout can return even when one module
+/// never completes. It limits waiting for a result, not the worker's lifetime or the complete
+/// analysis adapter's elapsed time.
 pub(crate) const PACKAGE_TEST_ANALYZE_BUDGET: Duration = Duration::from_secs(30);
 
+/// Extra stack for recursive analysis, in bytes; independent of the wall-clock budget.
 const ANALYZE_THREAD_STACK_SIZE: usize = 8 * 1024 * 1024;
+/// Maximum source names rendered per diagnostic list; snapshots themselves remain complete.
 const MAX_DESCENT_NAMES: usize = 24;
 
 /// Build the `*.proba` load filter for a `faber test` input.
@@ -28,6 +41,12 @@ const MAX_DESCENT_NAMES: usize = 24;
 /// A named `.proba` file replaces `--include` so the package route cannot
 /// walk sibling suites. `--exclude` is preserved. Directory / package-root
 /// inputs keep the caller's include/exclude as given.
+///
+/// Returns `None` only for a non-`.proba` input with both lists empty, meaning no source filter.
+/// An explicit file always produces `Some`, even if an exclusion subsequently rejects it.
+/// Discovery chooses the source root, falling back to the input's parent on failure; discovery
+/// errors are not diagnosed here. The `.proba` classification is based on the path spelling;
+/// this helper does not require the named file to exist or enumerate individual test cases.
 pub fn test_source_filter_for_input(
     input: &Path,
     include: Vec<String>,
@@ -50,13 +69,22 @@ pub fn test_source_filter_for_input(
     ))
 }
 
-/// Analyze a package for `faber test` with auto-filter and a wall-clock budget.
+/// Analyze test sources into a package graph with explicit-file filtering and a timed wait.
+///
+/// `config` supplies compiler policy. `proba_filter == None` leaves directory selection
+/// unrestricted, but an explicit `.proba` input is restricted even without a filter. Excludes
+/// survive that restriction. Reads package/source files and uses a worker thread; does not
+/// run test bodies. Success returns the compiler's coherent analyzed package and companion
+/// arenas, not a claim that any test passed.
 ///
 /// # Errors
+/// Returns analysis diagnostics on compiler failure. Timeout or worker-spawn failure returns
+/// one `package_test_analyze_budget_exceeded` diagnostic with the discovery snapshot. The
+/// snapshot itself is not timed, and a timed-out worker is not cancelled. Analysis errors that
+/// arrive after timeout are discarded rather than replacing the already returned refusal.
 ///
-/// Returns the package analysis diagnostics when the package cannot be
-/// analyzed, or a single budget diagnostic when the wall-clock budget elapses
-/// before analysis completes.
+/// # Panics
+/// Resumes a worker panic if the worker is joined before returning.
 pub fn analyze_package_for_tests(
     config: &Config,
     input: &Path,
@@ -65,7 +93,17 @@ pub fn analyze_package_for_tests(
     analyze_package_for_tests_with_budget(config, input, proba_filter, PACKAGE_TEST_ANALYZE_BUDGET)
 }
 
-/// Same as [`analyze_package_for_tests`] with an explicit budget (tests).
+/// Use the same analysis route with a caller-selected worker wait duration.
+///
+/// Intended for focused timeout tests. The cloned configuration and filter belong to the
+/// worker so it may outlive this call. Caller-thread local state is not cloned into that
+/// thread; product analysis seams are constructed inside the worker.
+///
+/// # Errors
+/// Returns compiler diagnostics or the same budget/spawn refusal as `analyze_package_for_tests`.
+///
+/// # Panics
+/// Resumes a worker panic if joined before returning, as in the public adapter.
 pub(crate) fn analyze_package_for_tests_with_budget(
     config: &Config,
     input: &Path,
@@ -92,7 +130,19 @@ pub(crate) fn analyze_package_for_tests_with_budget(
     .unwrap_or_else(|()| Err(vec![bounded_analyze_diagnostic(budget, &descent)]))
 }
 
-/// Run `work` on a large-stack thread; `Err(())` means the budget elapsed.
+/// Run owned work on an 8 MiB-stack thread with a `budget` timeout on receiving its result.
+///
+/// A received result is joined before return; joining and thread teardown are outside the
+/// receiver timeout, so `budget` is not a strict elapsed-time bound for this function. On
+/// timeout the join handle is dropped, not cancelled: the worker may continue effects after
+/// this function returns. Each call has its own worker and budget, with no shared concurrency
+/// limit. The owned closure must be safe to finish even if its result is never observed.
+///
+/// # Errors
+/// `Err(())` conflates timeout, spawn failure, and disconnection after a normal worker exit.
+///
+/// # Panics
+/// Resumes the worker's panic when joining it, including after a disconnected result channel.
 pub(crate) fn run_with_analyze_budget<T, F>(budget: Duration, work: F) -> Result<T, ()>
 where
     T: Send + 'static,
@@ -113,6 +163,8 @@ where
             Ok(()) => Ok(value),
             Err(payload) => std::panic::resume_unwind(payload),
         },
+        // Dropping a JoinHandle detaches rather than cancels; the owned closure must remain
+        // valid after the caller has reported a timeout.
         Err(mpsc::RecvTimeoutError::Timeout) => Err(()),
         Err(mpsc::RecvTimeoutError::Disconnected) => match handle.join() {
             Ok(()) => Err(()),
@@ -121,14 +173,25 @@ where
     }
 }
 
+/// Best-effort source-discovery snapshot used only to explain an analysis refusal.
+///
+/// Empty name lists may mean no test files or a discovery error; this is not an analysis log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TestRouteDescent {
+    /// Display-form input path after product normalization, normally absolute.
     pub input: String,
+    /// Include patterns only; empty means no include restriction, not that excludes are empty.
     pub include: Vec<String>,
+    /// Discovered `.proba` paths admitted by the filter, relative to the selected source root.
     pub selected: Vec<String>,
+    /// All discovered `.proba` paths, including ones excluded from `selected`.
     pub discovered: Vec<String>,
 }
 
+/// Snapshot test-source names in discovery order without loading or analyzing test bodies.
+///
+/// Discovery diagnostics are suppressed to keep this explanatory step from replacing the
+/// actual analysis error. All names are retained here; truncation happens only at rendering.
 pub(crate) fn test_route_descent(
     input: &Path,
     filter: Option<&TestSourceFilter>,
@@ -163,6 +226,12 @@ pub(crate) fn test_route_descent(
     }
 }
 
+/// Build the budget refusal with millisecond duration and capped source lists as arguments.
+///
+/// An empty include list renders as `(all)`, which does not account for exclusions. Does not
+/// print, rerun discovery, or distinguish a worker-spawn failure from an elapsed budget. The
+/// lists explain source selection, not which module the worker reached before it stopped
+/// responding; the snapshot is taken before that worker starts.
 pub(crate) fn bounded_analyze_diagnostic(
     budget: Duration,
     descent: &TestRouteDescent,
@@ -188,6 +257,9 @@ pub(crate) fn bounded_analyze_diagnostic(
     .with_arg("discovered", join_capped(&descent.discovered))
 }
 
+/// Reassert explicit-file selection at analysis entry, even when the caller skipped filtering.
+///
+/// `None` means the input is not a `.proba` file and the existing filter should be reused.
 fn merge_explicit_proba_filter(
     input: &Path,
     existing: Option<&TestSourceFilter>,
@@ -202,6 +274,9 @@ fn merge_explicit_proba_filter(
     ))
 }
 
+/// Prefer package discovery's source root, otherwise use the input's parent (or `.`).
+///
+/// Errors are deliberately hidden here: the compiler analysis will diagnose invalid inputs.
 fn source_root_for_input(input: &Path) -> PathBuf {
     match super::discover_package(input) {
         Ok(spec) if spec.source_root.as_os_str().is_empty() => input
@@ -216,6 +291,10 @@ fn source_root_for_input(input: &Path) -> PathBuf {
     }
 }
 
+/// Render normal relative path components with `/` for portable source-list diagnostics.
+///
+/// A path outside `source_root` falls back to its own normal components, dropping root/prefix
+/// components; this display text is not a path to reopen or a confinement check.
 fn relative_display(source_root: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(source_root).unwrap_or(path);
     let mut parts = Vec::new();
@@ -227,6 +306,7 @@ fn relative_display(source_root: &Path, path: &Path) -> String {
     parts.join("/")
 }
 
+/// Render `(none)` or at most 24 names followed by a count of omitted entries.
 fn join_capped(names: &[String]) -> String {
     if names.is_empty() {
         return "(none)".to_owned();

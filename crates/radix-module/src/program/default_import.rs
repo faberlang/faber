@@ -1,22 +1,26 @@
-//! Default import names from a target's `regio` declaration (D7.7).
+//! Default import binding names derived from a provider's `regio` declaration.
 //!
-//! A path-inferred import (`importa ex "library:geo"` with no spelled name)
-//! binds the imported file's declared `regio` name when it has one, and the
-//! last path segment otherwise. The parser only sees the consumer, so it
-//! records the path segment; every program-layer walk that has the target in
-//! hand (the radix file-namespace contract in `compile.rs`, the package and
-//! library paths in `radix-program`) resolves the declared name and rewrites
-//! the consumer's inferred binding through [`apply_default_import_names`]
-//! before any binding-keyed surface is built. The driver applies the same map
-//! to its own parse through [`crate::driver::ModuleImportContract`], so the
-//! analyzed unit and the contract agree on every binding name.
+//! The parser sees only the consumer and initially uses the final path segment
+//! for an inferred name. Import discovery supplies a path-to-region-name map;
+//! this module applies it to the consumer AST before binding-keyed export and
+//! import surfaces are built. Explicit bindings and target-native imports are
+//! left alone. The driver's `ModuleImportContract` carries the same map when
+//! analysis parses the consumer again.
+//!
+//! Programs and symbols must share an interner. These helpers only inspect or
+//! mutate in-memory syntax and intern replacement names: they do not discover
+//! files, validate collisions, or emit diagnostics. Discovery lives in
+//! `program::compile`; semantic collection diagnoses conflicting bindings.
 
 use std::collections::BTreeMap;
 
 use crate::lexer::Interner;
 use crate::syntax::{ImportDecl, ImportKind, Program, StmtKind};
 
-/// The file's declared `regio` name, when it declares one.
+/// Return the authored `regio` name, or `None` when the program has no region.
+///
+/// `interner` must belong to this parsed program. The returned spelling is owned;
+/// this query does not infer a region from a path or validate its uniqueness.
 #[must_use]
 pub fn program_region_name(program: &Program, interner: &Interner) -> Option<String> {
     program
@@ -28,7 +32,8 @@ pub fn program_region_name(program: &Program, interner: &Interner) -> Option<Str
 /// Whether an import's binding is a default name nobody spelled.
 ///
 /// Only these imports take the target's declared name; an explicit name or
-/// `ut` alias always wins.
+/// `ut` alias always wins. This predicate tests the import kind only: callers
+/// applying a rename must separately exclude target-native imports.
 #[must_use]
 pub fn import_takes_default_name(decl: &ImportDecl) -> bool {
     matches!(decl.kind, ImportKind::Named { alias: None, inferred: true, .. })
@@ -37,7 +42,12 @@ pub fn import_takes_default_name(decl: &ImportDecl) -> bool {
 /// Rewrite default-named imports to the declared names in `names`.
 ///
 /// `names` maps an import path spelling to its target's `regio` name. Imports
-/// absent from the map keep their path-segment default.
+/// absent from the map keep their path-segment default. Keys are exact authored
+/// path spellings, not canonical filesystem paths; an empty map is a no-op.
+///
+/// Only top-level, non-target-native imports with inferred, unaliased named
+/// bindings are changed. `interner` must be the program's interner and receives
+/// the replacement symbols. Collision checking belongs to later collection.
 pub fn apply_default_import_names(program: &mut Program, interner: &mut Interner, names: &BTreeMap<String, String>) {
     if names.is_empty() {
         return;

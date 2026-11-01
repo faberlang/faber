@@ -1,22 +1,32 @@
-//! Lean proof source and recognizer for AIR gate/purity correspondence.
+//! Lean proof source and recognizer for the AIR gate/purity correspondence.
 //!
-//! The proof is deliberately structural (Line 3, v1 subset: scalar leaves,
-//! immutable `let` bindings, calls).  For each admitted translated
-//! declaration it establishes two things inside the Lean model: the term
-//! inhabits the pure type fragment (`Except Effect PureValue` landing in
-//! `ok`), and it carries no `IO` or monadic effect.  It claims nothing
-//! about semantic preservation, numerics, or execution.
+//! Ownership: the structural term model (`PurityTerm`) for one v1-admitted
+//! declaration body, the gate-hole findings, the shared Lean declarations
+//! every gate-purity theorem builds on, and the per-obligation theorem
+//! emitter. Aspect recognition into report records lives in `report`; running
+//! the generated Lean through the toolchain lives in `lean_checker`.
 //!
-//! The live gate (`radix-semantic` `air_purity.rs`) is strictly read-only
-//! here.  The recognizer mirrors its v1-relevant admission decisions and
-//! runs an independent model judgment; a shape the gate mirror would still
-//! admit while the model finds an effect surfaces as a **named gate-hole
-//! finding** — never as a downgraded, ignorable failed proof.
+//! The proof is deliberately structural and covers the v1 subset only:
+//! scalar leaves, immutable `let` bindings, and positional calls. For each
+//! admitted translated declaration it establishes two things inside the Lean
+//! model: the term inhabits the pure type fragment (`Except Effect PureValue`
+//! landing in `ok`), and it carries no `IO` or monadic effect. It claims
+//! nothing about semantic preservation, numerics, or execution.
+//!
+//! The live gate (`air_purity` in `radix-semantic`) is strictly read-only
+//! here. The recognizer mirrors its v1-relevant admission decisions and runs
+//! an independent model judgment; a shape the gate mirror would still admit
+//! while the model finds an effect surfaces as a **named gate-hole finding** —
+//! never as a downgraded, ignorable failed proof.
 //!
 //! Two such holes are expressible in v1 checked HIR and both are surfaced:
 //! the gate never inspects `HirLocal::is_await` (a monadic suspension bound
 //! through an otherwise-admissible `let`), and it silently accepts
 //! `HirExpressionKind::Error` nodes inside an otherwise-admissible body.
+//!
+//! Boundary and effects: the recognizer reads one `HirFunction` and returns a
+//! classification; the emitters return Lean source strings. No files, no
+//! processes, no execution — the checker owns those effects.
 
 use crate::hir::{HirExpression, HirExpressionKind, HirFunction, HirLiteral, HirLocal, HirStatementKind};
 
@@ -61,7 +71,7 @@ impl PurityTerm {
     }
 }
 
-/// Named gate-hole issues surfaced by the Line-3 recognizer.
+/// Named gate-hole issues surfaced by the gate-purity recognizer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateHoleIssue {
     /// A local bound with `is_await` — a monadic suspension the purity gate
@@ -83,14 +93,15 @@ impl GateHoleIssue {
     }
 }
 
-/// Classification of one function declaration against the Line-3 recognizer.
+/// Classification of one function declaration against the gate-purity
+/// recognizer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GatePurityFinding {
     /// Inside the v1 scalar/let/call subset with a complete pure term:
-    /// carries a Line-3 proof obligation.
+    /// carries a gate-purity proof obligation.
     Admitted(PurityTerm),
     /// Outside the v1 subset, or carrying a form the gate itself rejects:
-    /// no Line-3 obligation.
+    /// no gate-purity obligation.
     NoObligation,
     /// A shape the mirrored gate policy still admits while the model finds
     /// an IO/monadic effect.  A named gate-hole finding; it is never
@@ -98,15 +109,15 @@ pub enum GatePurityFinding {
     GateHole { issue: GateHoleIssue },
 }
 
-/// Classify one checked-HIR function declaration for the Line-3 subset.
+/// Classify one checked-HIR function declaration for the gate-purity subset.
 ///
 /// The gate mirror applies the v1-relevant `air_purity` decisions (no
 /// async/generator/cli-args/defaulted params; immutable, initialized,
-/// non-runtime-provided locals; no named/spread call arguments).  The model
+/// non-runtime-provided locals; no named/spread call arguments). The model
 /// judgment then admits only scalar leaves, immutable `let` bindings, and
-/// positional calls.  Anything else declines with no obligation — except a
-/// shape the gate mirror still admits while the model finds an effect,
-/// which is returned as a named gate hole.
+/// positional calls. Anything else declines with no obligation — except a
+/// shape the gate mirror still admits while the model finds an effect, which
+/// is returned as a named gate hole.
 #[must_use]
 pub fn gate_purity_finding(function: &HirFunction) -> GatePurityFinding {
     if function.is_async || function.is_generator || function.cli_args.is_some() {
@@ -290,12 +301,13 @@ fn walk_expr(expr: &HirExpression) -> ValueJudgment {
     }
 }
 
-/// Shared declarations used by every generated Line-3 theorem.
+/// Shared Lean declarations used by every generated gate-purity theorem.
 ///
 /// `Term` deliberately includes the effect forms (`ioOp`, `monadicBind`)
 /// that the gate must never admit: the correspondence theorem is therefore
-/// non-vacuous — it excludes a nonempty class of terms.  Translation lands
-/// in `Except Effect PureValue`: `ok` is the pure type fragment, `error` is an effect.
+/// non-vacuous — it excludes a nonempty class of terms. Translation lands
+/// in `Except Effect PureValue`: `ok` is the pure type fragment, `error` is
+/// an effect.
 pub const GATE_PURITY_PRELUDE: &str = r"-- Machine-checked structural evidence for the AIR gate/purity
 -- correspondence (Line 3, v1 scalar/let/call subset).  Structural only: no
 -- semantic-preservation claim, no numeric claim, no execution claim.

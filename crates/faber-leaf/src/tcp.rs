@@ -2,8 +2,10 @@
 //!
 //! Positional `Arg` values open resources or address this module's process-global integer handle
 //! table. Norma socket/listener values carry only ids; the table owns the OS resources and TLS
-//! state. Replies contain ids, bytes, endpoint records, or unit; host failures become `LeafError`.
-//! TLS setup constructs state here, but successful open/accept does not prove handshake completion.
+//! state. Replies contain ids, bytes, endpoint records, or unit; host failures become
+//! [`LeafError`]. Handle ids are opaque, not file descriptors, and have no ownership behavior when
+//! copied or dropped. Callers must supply an id from the correct leaf and close it explicitly or
+//! arrange a quiescent reset. TLS setup constructs state but does not finish a handshake.
 //!
 //! Accept clones a listener before blocking; reads and writes remove a stream and restore it after
 //! success or error. This keeps unrelated I/O off the table lock, but concurrent use of that id
@@ -11,10 +13,12 @@
 //! must quiesce users at execution boundaries. TLS close still flushes while holding the lock.
 //!
 //! Connected streams have 60-second read/write timeouts, not an end-to-end deadline. DNS/connect
-//! and listener accept have no explicit deadline. TLS clients use bundled Web PKI roots without
-//! client authentication; TLS listeners read PEM certificate/key files and request no client cert.
-//! `lib.rs` owns registration and execution resets; HTTP and WebSocket framing live in their own
-//! modules rather than sharing this table. TLS setup can install a process-wide crypto provider.
+//! and listener accept have no explicit deadline. TLS clients verify servers against bundled
+//! Web PKI roots and send no client certificate; listeners read PEM credentials and request no
+//! client certificate either. There is no application framing, half-close route, or async
+//! scheduler. See [`crate::serve`] for registration and [`crate::reset_execution_state`] for
+//! cleanup. Norma's `lib/norma/src/net/connection.fab` wrapper maps empty bytes to EOF; HTTP and
+//! WebSocket own separate tables and framing. TLS setup can install a process-wide crypto provider.
 
 #[cfg(test)]
 #[path = "tcp_test.rs"]
@@ -31,7 +35,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Allocate ids independently of table resets; relaxed ordering suffices under the table mutex.
+/// Allocate ids independently of table resets; the mutex publishes resources, not this atomic.
+/// Relaxed ordering gives distinct allocations until the signed counter eventually wraps.
 static NEXT_ID: AtomicI64 = AtomicI64::new(1);
 /// Lazy table of owned resources; absence also represents a temporarily borrowed stream.
 static HANDLES: Mutex<Option<HashMap<i64, Handle>>> = Mutex::new(None);
@@ -75,9 +80,10 @@ fn insert_handle(handle: Handle) -> i64 {
 
 /// Drop every resource currently in the table, leaving the id counter unchanged.
 ///
-/// This closes stored listeners and streams without reporting teardown failures. It does not
-/// cancel an accept using a cloned listener or I/O using a temporarily removed stream; those
-/// operations may publish handles afterward. Call only at a boundary where users are quiescent.
+/// This closes stored listeners and streams without a TLS closing handshake or reporting teardown
+/// failures. It does not cancel an accept using a cloned listener or I/O using a removed stream;
+/// those operations may publish handles afterward. Call only where users are quiescent. Already
+/// closed ids remain absent; callers must not reuse an old id as if reset opened a new resource.
 pub fn reset_handles() {
     with_handles(HashMap::clear);
 }
@@ -112,7 +118,9 @@ pub fn is_route(route: &str) -> bool {
 /// requests an ephemeral port. Both optional text paths enable TLS, neither selects plaintext,
 /// and only one is invalid. Non-text optional slots count as absent. `necte(host, port, secure?)`
 /// opens a stream, requiring port 1 through 65535; boolean true or a nonzero integer enables TLS.
-/// Other secure-slot values select plaintext. `accipe(listener_id)` returns a new stream id.
+/// Other secure-slot values select plaintext. `accipe(listener_id)` returns a new stream id,
+/// leaving the listener open. Plain streams carry bytes without message boundaries; a read may
+/// split one write or combine several writes. TLS does not change this byte-stream contract.
 ///
 /// `hauri(id, limit?)` returns a single possibly short byte read, with empty bytes for EOF.
 /// Missing, non-integer, or nonpositive limits select 65536 bytes; positive limits have no policy
@@ -135,7 +143,8 @@ pub fn is_route(route: &str) -> bool {
 /// # Panics
 ///
 /// Positive read limits are used for allocation without an upper bound. A limit beyond vector
-/// capacity can panic; allocation failure can terminate the process.
+/// capacity can panic; allocation failure can terminate the process. A panic after taking a stream
+/// drops it without restoring the table entry; only ordinary success/error paths restore it.
 #[must_use]
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
@@ -243,6 +252,8 @@ fn listen(args: &[Arg]) -> Result<Reply, LeafError> {
 
 /// Connect TCP and configure I/O timeouts before publishing plain or pending TLS state.
 /// TLS configuration uses the supplied host as the server name; no eager handshake is performed.
+/// TCP connect happens before server-name validation, so even an invalid TLS name can contact a
+/// peer. The host text is interpolated into `host:port` for resolution, not parsed as a URL.
 fn connect(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:necte";
     let host = expect_str(ROUTE, args, 0, "host")?;
@@ -332,6 +343,8 @@ fn read_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
         Some(Arg::Int(value)) if *value > 0 => usize::try_from(*value).unwrap_or(usize::MAX),
         _ => 65_536,
     };
+    // A read can block until its socket timeout. Owning the stream outside the table lets other
+    // resources progress, at the cost of making this id temporarily unavailable to all routes.
     let mut handle = take_stream(id, ROUTE)?;
     let mut buf = vec![0_u8; limit];
     let read = match &mut handle {
@@ -411,6 +424,7 @@ fn write_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
 /// Idempotently remove a resource and perform best-effort teardown.
 /// Plain streams receive shutdown-both; TLS streams only flush before drop, not an explicit
 /// TLS close-notify. Those TLS flushes occur under the table lock and can block other lookups.
+/// Removing a listener drops this table's ownership but cannot revoke a clone held by `accept`.
 fn close(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:claude";
     let id = expect_int(ROUTE, args, 0, "id")?;

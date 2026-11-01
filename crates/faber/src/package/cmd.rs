@@ -948,19 +948,13 @@ fn should_treat_as_package(path: &std::path::Path) -> bool {
 /// Target-aware package routing shared by emit, check, and the corpus
 /// emitters.
 ///
-/// `force_package`, an existing directory, or a path named `faber.toml` always selects package
-/// compilation. A `.fab` path selects it for Rust, package-image targets, `llvm-host`, `wasm-text`,
-/// and `metal-text`, allowing package import resolution and imported device registrations. Other
-/// targets keep the module compiler for `.fab` paths, except `clif` when the import probe finds a
-/// non-kernel, non-`norma:` import. See `use_package_compiler_for_build` for C's wider build
-/// rule.
-///
-/// This is routing, not validation: it does not establish that the file exists, its manifest is
-/// valid, or the target is available. Relative paths use the caller's filesystem context; the CLI
-/// wrappers absolutize them first. The `clif` import probe reads and parses source and returns
-/// false on read/preparation failures, leaving diagnostics to the eventual compiler. Forced mode
-/// bypasses all shape tests, including any stdin interpretation; use the argument wrapper to
-/// reject the `-` sentinel before calling this predicate.
+/// Single `.fab` files use the package loader for Rust, package-image, and
+/// metal-text targets so `norma:*` imports resolve through the package graph
+/// and metal-text sees the merged consumer's imported device registrations.
+/// MIR probe targets and HIR inspection targets (`go`, `ts`) use the radix
+/// single-file path, matching `radix emit`. The `clif` object emitter takes
+/// an import-declaring file through the package-MIR object route (see
+/// `use_package_compiler_for_build` for the `c` build's wider rule).
 pub fn use_package_compiler(target: Target, path: &std::path::Path, force_package: bool) -> bool {
     if force_package {
         return true;

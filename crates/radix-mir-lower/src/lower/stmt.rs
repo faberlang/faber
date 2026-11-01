@@ -1,15 +1,19 @@
 //! HIR statement traversal, lexical resource scopes, and context-sensitive return lowering.
 //!
-//! This module implements `HirVisitor` for `FunctionBuilder`. It consumes analyzed blocks with
-//! matching definition/type bindings, appends MIR through the builder's open frontier, and updates
-//! resource, breakable, and return-context stacks. Expression values belong to `expr.rs` and the
-//! builder's expression helpers; loop/handler CFG construction belongs to `control.rs`.
+//! This module specializes the block, statement, and expression hooks of `HirVisitor` for
+//! `FunctionBuilder`; it is not a complete program-lowering traversal. Callable/entry setup lives
+//! in `lower.rs`. These hooks consume analyzed blocks with matching definition/type bindings,
+//! append MIR through the builder's open frontier, and update resource, breakable, and return
+//! contexts. Expression values belong to `expr.rs` and the builder's expression helpers;
+//! loop/handler CFG construction belongs to `control.rs`.
 //!
 //! Ordinary block traversal stops when the frontier closes, skipping unreachable statements and
 //! the tail expression. Directly visiting a statement on a closed frontier instead records an
 //! error. `redde` may yield a captured term, fold a reduction, or return from the function, in that
 //! priority order. Fall-through scopes emit resource releases; handled and terminated edges defer
-//! cleanup to their handler or exit machinery. Assignment statements retain place-aware lowering.
+//! cleanup to their handler or exit machinery. Assignment expressions used as statements retain
+//! place-aware lowering. Lexical resource scopes are not binding-map snapshots: this visitor does
+//! not remove local definition bindings when a block ends; resolved HIR IDs distinguish the locals.
 //!
 //! Unsupported forms record errors, and delegated failures may leave partial construction. This
 //! visitor returns no success token and does not undo builder changes. `lower.rs` supplies body entry
@@ -17,7 +21,7 @@
 //! represented in MIR, not executed here; no files or processes are accessed.
 
 #[allow(clippy::wildcard_imports)]
-// parent module provides shared imports for lowering
+// Shared builder operations and HIR/MIR vocabulary are defined by the parent lowering module.
 use super::*;
 use radix_hir::visit::HirVisitor;
 
@@ -25,10 +29,11 @@ impl HirVisitor for FunctionBuilder<'_> {
     /// Lower a block for effects in source order while the MIR frontier remains open.
     ///
     /// Breakable blocks delegate before opening an ordinary lexical resource scope. Otherwise the
-    /// tail is visited only after all reachable statements and its value is discarded. An open exit
-    /// releases the scope; a closed handled/trapped exit preserves it for handler construction, and
-    /// other closed exits pop the bookkeeping scope without emitting another release. Child errors
-    /// remain on the builder; this hook does not produce the block's value or validate its MIR.
+    /// tail is visited only after all reachable statements and its value is discarded. No implicit
+    /// return is synthesized for that tail; function fall-through termination belongs to `lower.rs`.
+    /// An open exit releases the scope; a closed handled/trapped exit preserves it for handler
+    /// construction. Other closed exits pop the bookkeeping scope without emitting another release.
+    /// Child errors remain on the builder; this hook produces no block result and validates no MIR.
     fn visit_block(&mut self, block: &HirBlock) {
         if block.breakable.is_some() {
             self.lower_breakable_block(block, block.span);
@@ -81,6 +86,8 @@ impl HirVisitor for FunctionBuilder<'_> {
 
         match &stmt.kind {
             HirStatementKind::Local(local) => {
+                // Register after initialization so resource bookkeeping can use the installed
+                // binding and its resolved storage type, rather than the optional source annotation.
                 self.lower_local(local, stmt.span);
                 self.record_resource_local(local.def_id);
             }
@@ -94,6 +101,8 @@ impl HirVisitor for FunctionBuilder<'_> {
                         return;
                     };
                     self.assign(MirPlace::local(capture.term_result), value, capture.ty, stmt.span);
+                    // The enclosing collective installs this continuation alongside the capture.
+                    // Never substitute a function return if that construction context is missing.
                     match self
                         .breakables
                         .last()
@@ -146,6 +155,8 @@ impl HirVisitor for FunctionBuilder<'_> {
             HirStatementKind::Tacet => {}
             HirStatementKind::IncDec(inc_dec) => self.lower_inc_dec_stmt(stmt.span, inc_dec),
             HirStatementKind::Custodi(custodi) => {
+                // Each clause is a separate guarded statement, not an else-if arm. A terminating
+                // clause can close the frontier, so later clauses must observe it before lowering.
                 for clause in &custodi.clauses {
                     if !self.current_is_open() {
                         break;
@@ -166,6 +177,8 @@ impl HirVisitor for FunctionBuilder<'_> {
     /// Assignment and conversion-assignment use destination-aware paths so target projections and
     /// writebacks are preserved. All other forms delegate to value lowering. The caller must supply
     /// an open frontier and typed HIR; failures remain in builder state, not a visitor return value.
+    /// This hook adds no delivery check of its own: the enclosing `visit_stmt` supplies that boundary
+    /// so a nested expression is not itself treated as another statement.
     fn visit_expr(&mut self, expr: &HirExpression) {
         match expr.kind {
             HirExpressionKind::Assign(_, _) => {

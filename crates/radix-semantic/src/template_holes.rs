@@ -1,9 +1,11 @@
 //! Consumer-independent scanning and positional assignment of template holes.
 //!
 //! Input is UTF-8 literal content, without AST/HIR or interner state. Output owns hole rows
-//! in source order, a label-to-position map, and text with named syntax erased. Automatic
+//! in source order, a label-to-position map, and text for positional consumers. Automatic
 //! holes and first occurrences of labels share a counter; repeated labels reuse their first
-//! slot, while numbered holes leave that counter unchanged.
+//! slot, while numbered holes leave that counter unchanged. Positions are value-slot ordinals,
+//! not byte offsets; no source spans are retained. Every `§` is scanned as a marker, with no
+//! escape convention in this helper.
 //!
 //! Scanning is total and emits no diagnostics or I/O: malformed named syntax falls back to
 //! a bare automatic marker and continues scanning its suffix; oversized numeric indexes saturate
@@ -46,7 +48,8 @@ pub struct TemplateHoleAnalysis {
     /// position, matching the existing `§`/`§N` consumers.
     pub holes: Vec<Hole>,
     /// The position assigned to each label. A repeated label keeps the first
-    /// position it was assigned.
+    /// position it was assigned. Map iteration is lexical label order, not occurrence order;
+    /// use `holes` when source order matters. No named holes yields an empty map.
     pub label_positions: BTreeMap<String, usize>,
     /// Text with named-hole syntax erased to positional syntax. If any label repeats, every
     /// automatic/named occurrence is numbered to preserve its assigned slot; otherwise those
@@ -63,7 +66,7 @@ impl TemplateHoleAnalysis {
         self.label_positions.get(label).copied()
     }
 
-    /// The positional value slots a template application must supply.
+    /// Count required and distinct value slots from `holes`, independently of erased text.
     ///
     /// Returns `(required, distinct)`: the largest hole position plus one using saturating
     /// addition, and the number of distinct addressed positions. No holes yields `(0, 0)`.
@@ -83,7 +86,8 @@ impl TemplateHoleAnalysis {
     /// (`§`, `§{label}`) with numbered holes (`§N`).
     ///
     /// Automatic holes and first occurrences of labels count from zero independently of
-    /// numbered holes, so mixing the forms can alias value slots. Returns `None` unless
+    /// numbered holes, so mixing the forms can alias value slots. For example, `§0 §` reads
+    /// slot zero twice rather than two successive values. Returns `None` unless
     /// at least one numbered and one plain hole exist. Otherwise returns plain-hole reads
     /// in source order, spelled `<hole>=§<position>` (`§=§0`, `§{name}=§1`) and joined by
     /// `, `. Duplicate rendered entries, including repeated labels, are listed once.
@@ -136,8 +140,9 @@ impl TemplateHoleAnalysis {
 ///
 /// Named labels use the identifier predicate described on `HoleKind::Named`; malformed or
 /// unclosed labels fall back to an automatic marker and normal scanning of the suffix. Indexes use
-/// ASCII digits only; overflow becomes `usize::MAX` while the erased text keeps the digits.
-/// Automatic counter increments saturate as well. No argument-count/type check is performed.
+/// a maximal run of ASCII digits only; overflow becomes `usize::MAX` while the erased text
+/// keeps the digits, including leading zeros. Automatic counter increments saturate as well.
+/// No argument-count/type check is performed, and `erased` is not a source round trip.
 #[must_use]
 pub fn analyze_template(template: &str) -> TemplateHoleAnalysis {
     let mut holes = Vec::new();
@@ -182,6 +187,8 @@ pub fn analyze_template(template: &str) -> TemplateHoleAnalysis {
             continue;
         }
 
+        // Preserve the digit spelling separately from its parsed value: overflow must not
+        // truncate the literal payload, and leading zeros are not normalized by erasure.
         if let Some((digits, end)) = indexed_hole_at(template, marker_end) {
             let position = digits.parse::<usize>().unwrap_or(usize::MAX);
             holes.push(Hole {
@@ -240,6 +247,8 @@ fn flush_literal(pieces: &mut Vec<ErasePiece>, literal: &mut String) {
 
 /// Delay rendering until repeated labels are known: a later repeat requires earlier automatic
 /// holes to be numbered too, otherwise consumers would advance their counters differently.
+/// Fragments have no lexical separators added; a literal digit after an erased named hole can
+/// therefore become adjacent to its positional marker. This is textual erasure, not re-lexing.
 fn render_erased(pieces: &[ErasePiece], repeated_label: bool) -> String {
     let mut erased = String::new();
     for piece in pieces {

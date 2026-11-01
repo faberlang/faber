@@ -1,32 +1,41 @@
-//! Compilation pipeline boundary for `radix`.
+//! Single-module analysis, target qualification, and output dispatch.
 //!
-//! The driver is the narrow public entrypoint that turns one Faber source unit
-//! plus a [`Session`] into either target code or diagnostics. It owns phase
-//! ordering, diagnostic accumulation, target-policy checks that require parsed
-//! syntax, and the CLI-program handoff used by package builds. Individual
-//! compiler phases still own their domain models; this module decides when a
-//! later phase has enough trustworthy input to run.
+//! This driver accepts raw UTF-8 source, a [`Session`], and caller-resolved import contracts.
+//! It sequences source peeling, reader-pack selection, lexing, parsing, CLI analysis, semantic
+//! analysis, and target qualification. [`analyze_source`] returns an [`AnalyzedModule`];
+//! [`compile_analyzed`] consumes that carrier for emission, and [`compile`] joins the two.
+//! Package discovery and import-graph construction live in `crate::program` and `radix-program`;
+//! semantic passes live in `crate::semantic`, HIR emission in `crate::codegen`, and validated
+//! HIR-to-MIR lowering in `crate::mir` when the MIR features are enabled.
 //!
-//! INVARIANTS
-//! ==========
-//! - Lexing, parsing, CLI analysis, semantic analysis, and codegen run in that
-//!   order; later phases are skipped after errors from their prerequisites.
-//! - Diagnostics are accumulated through successful phases so warnings survive
-//!   into a successful [`CompileResult`].
-//! - Target-specific policy that depends on syntax is enforced before semantic
-//!   lowering, keeping unsupported constructs out of backends that cannot model
-//!   them safely.
-//! - CLI overrides supplied by package compilation are retargeted into the
-//!   current parser interner before semantic analysis observes them.
+//! # Boundaries and invariants
 //!
-//! ERROR STRATEGY
-//! ==============
-//! The driver returns diagnostics rather than panicking when a phase rejects user
-//! input. A "successful" phase that violates its internal contract, such as a
-//! parse result without a program, is converted into an explicit diagnostic so
-//! callers still receive the same failure surface.
+//! Import maps are authoritative, including when empty: a path-shaped source name does not
+//! authorize import discovery. Names, definition IDs, types, presentation, and semantic side
+//! tables must belong to the same analysis; numeric handles cannot be mixed across arenas.
+//! Package CLI overrides are re-interned into the current source's symbol table. Carried provider
+//! units let HIR emission use analyzed imports without reopening their source files.
+//!
+//! Lexical errors stop parsing. A recovered parse may continue through CLI and semantic analysis
+//! after damaged top-level items are removed, so independent errors can co-report; those parse
+//! errors still prevent an emitted result. Target-policy and CLI errors stop before semantics.
+//! Missing phase products become internal diagnostics rather than unchecked backend input.
+//! Warning promotion happens at compilation boundaries, not in the analysis-only entry points.
+//! Loaded analyzed carriers must be coherent too: their constructors do not validate them, and
+//! compilation applies target qualification rather than repeating the semantic front end.
+//!
+//! # Effects and failures
+//!
+//! Rejections return diagnostics or structured codegen errors, with no partial output exposed.
+//! Source spans remain body-relative after frontmatter peeling; the analysis wrapper adjusts
+//! displayed diagnostic lines back to the raw document. Reader-pack loading and `insere` embeds
+//! can read files; `name` supplies the embed root when it names an existing file. Qualification
+//! may evaluate build-time constants through the MIR runner. Provider access locks shared
+//! arenas, and Cranelift JIT emission can allocate executable code, but these entry points do
+//! not write artifacts, invoke external toolchains, or launch the compiled program.
 
 mod evm_contract;
+/// Source-preserving Faber formatting and re-emission entry points.
 #[cfg(feature = "hir-faber")]
 pub mod faber_format;
 mod file_frontmatter;
@@ -38,22 +47,32 @@ mod session;
 #[cfg(feature = "mir-core")]
 mod shader_contract;
 mod source;
+/// Source inventory and dependency extraction for program-layer contract discovery.
 pub(crate) mod source_inventory;
 mod target_bindings;
 mod target_policy;
 
+/// Analyzed-application views and package import identities owned by `crate::semantic`.
 pub use crate::semantic::{AnalyzedModuleApplicationView, PackageImportIdentities};
+/// Contract-environment and execution-target guards implemented in `evm_contract`.
 pub use evm_contract::{forbid_contract_environment, require_contract_execution_target};
+/// Re-emission results and operations owned by [`faber_format`].
 #[cfg(feature = "hir-faber")]
 pub use faber_format::{FaberReemitResult, emit_from_analyzed, reemit_faber};
+/// Parsed file metadata and its TOML reader, implemented in `file_frontmatter`.
 pub use file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
+/// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.
 pub use frontmatter::{FrontmatterError, SplitFrontmatter, split_frontmatter};
+/// Linked build-time constant evaluation operations implemented in `praefixum`.
 #[cfg(feature = "runner")]
 pub use praefixum::{evaluate_deferred, run_linked_function};
+/// Target qualification and authored-form policy implemented in `qualify`.
 pub use qualify::{evaluate_praefixum_for_importers, keeps_authored_form, qualify_for_target};
+/// Kernel-lowering posture owned by `radix_types`.
 pub use radix_types::KernelLowering;
 pub use session::{Config, DeviceMode, LocalePackLoader, Session, SessionMemos, WarnPolicy};
 pub use source::{PeeledSource, SourceFile, SourceLoadError, peel_raw_source, source_load_diagnostic};
+/// Caller-resolved target binding contracts implemented in `target_bindings`.
 pub use target_bindings::TargetBindings;
 
 use crate::CompileResult;
@@ -76,7 +95,9 @@ use crate::semantic::{self, PassConfig, Primitive, RadixLane, RadixLaneMetadata,
 use crate::syntax::*;
 use std::collections::BTreeMap;
 
+/// Internal diagnostic text when a parse result has no AST to analyze.
 pub(crate) const MISSING_PARSE_PROGRAM_MESSAGE: &str = "successful parse result missing program";
+/// Internal diagnostic text when a successful semantic result lacks HIR.
 const MISSING_SEMANTIC_HIR_MESSAGE: &str = "successful semantic result missing lowered HIR";
 
 /// Promote warning diagnostics to errors according to a [`WarnPolicy`].
@@ -96,31 +117,38 @@ pub fn apply_warn_policy(diags: &mut [Diagnostic], policy: &WarnPolicy) {
 /// Caller-supplied import contracts for fail-closed module analysis.
 ///
 /// Empty maps stay empty. Module analysis never derives seams, exports, or
-/// file interfaces from a path-shaped name.
+/// file interfaces from a path-shaped name. The caller must keep binding keys,
+/// visibility maps, and typed interfaces consistent with the same import graph;
+/// constructing this value does not check their agreement.
 #[derive(Debug, Clone, Default)]
 pub struct ModuleImportContract {
-    /// Importable names per binding, with their visibility tier.
+    /// Importable names per local namespace binding, with each name's visibility tier.
+    /// Missing entries provide no caller-supplied exports.
     pub namespace_exports:
         BTreeMap<String, BTreeMap<String, crate::semantic::passes::visibility_annotation::VisibilityTier>>,
-    /// Portable typed export interfaces keyed by import binding name.
+    /// Portable typed export interfaces keyed by local namespace binding name.
+    /// Absence means no typed interface was supplied for that binding.
     pub file_interfaces: BTreeMap<String, crate::file_interface::FileInterface>,
     /// Per-binding same-package flag. Missing bindings are cross-package.
     pub namespace_seams: BTreeMap<String, bool>,
-    /// All target top-level names including module-private, keyed by binding.
+    /// All imported-module top-level names, including private names, keyed by binding.
+    /// This wider inventory lets resolution distinguish hidden names from unknown ones.
     pub namespace_declarations:
         BTreeMap<String, BTreeMap<String, crate::semantic::passes::visibility_annotation::VisibilityTier>>,
-    /// Import path spelling → the target's declared `regio` name (D7.7).
+    /// Import path spelling mapped to the imported module's declared `regio` name.
     /// Default-named imports of these paths bind the declared name instead of
     /// the last path segment; the keys of every map above already use it.
+    /// Missing paths retain the parser's default binding spelling.
     pub default_import_names: BTreeMap<String, String>,
 }
 
-/// The analyzed facts HIR provider-module emission maps over (ARCH-U4 /
-/// S01-3): one import target's unit, analyzed once per driver run where the
-/// import-contract walk already parses it, under the contract codegen needs
-/// (bodyless functions + library-registry defaults). This is the same fact
-/// set the Rust provider-module emitter used to re-derive from disk at every
-/// codegen call.
+/// Analyzed provider-module facts retained for HIR import emission.
+///
+/// `crate::program::provider_unit_for_target` builds this reduced carrier using
+/// the importing session's configuration with bodyless functions allowed. All
+/// IDs must refer to these arenas, not the importer's. The codegen adapter
+/// supplies empty defaults for facts not retained here; this is not a complete
+/// analyzed-application view for arbitrary MIR lowering.
 pub struct ProviderUnit {
     /// Lowered program of the provider module.
     pub hir: HirModule,
@@ -138,10 +166,11 @@ pub struct ProviderUnit {
     /// emission fails closed when any is an error.
     pub diagnostics: Vec<Diagnostic>,
     /// Carried units for the provider's own nested namespace imports.
+    /// An empty view supplies no nested providers; emission does not discover them.
     pub nested: ProviderUnitView,
 }
 
-/// One analyzed provider module carried for HIR emission (ARCH-U4 / S01-3).
+/// A shared provider analysis or a retained failure for HIR emission.
 ///
 /// The unit is shared by every import edge that resolved to the same target
 /// in one driver run. It sits behind a [`std::sync::Mutex`] for one reason:
@@ -160,15 +189,19 @@ pub enum CarriedProviderUnit {
     /// Contract discovery or analysis failed for this target; `message` is
     /// the fail-closed emission error's tail clause.
     Failed {
-        /// What failed and the leading diagnostic message.
+        /// Discovery or analysis failure text, retained without its original
+        /// structured diagnostic bundle for the eventual emission refusal.
         message: String,
     },
 }
 
 impl CarriedProviderUnit {
-    /// Lock and borrow the analyzed unit, or `None` for a failed-carriage
-    /// marker. Poison-tolerant: a panic inside emission does not cascade
-    /// into later locks (the compile contract is single-threaded).
+    /// Lock and borrow the analyzed unit, or return `None` for a failure marker.
+    ///
+    /// Blocks until another guard releases the mutex. Poisoning is recovered by
+    /// taking the inner guard, not by re-analyzing or repairing the arenas. Avoid
+    /// locking the same shared unit recursively while holding its guard: this
+    /// API does not provide a reentrant lock.
     #[must_use]
     pub fn lock_unit(&self) -> Option<ProviderUnitGuard<'_>> {
         match self {
@@ -181,11 +214,14 @@ impl CarriedProviderUnit {
     }
 }
 
-/// Borrowed view of one carried provider unit (see
-/// [`CarriedProviderUnit::lock_unit`]).
+/// Borrowed provider view that holds its mutex until the guard is dropped.
+///
+/// Dereferences to [`ProviderUnit`]; obtained from [`CarriedProviderUnit::lock_unit`].
+/// The guard exposes read-only access and keeps the borrowed arenas alive.
 pub struct ProviderUnitGuard<'a>(std::sync::MutexGuard<'a, ProviderUnit>);
 
 impl std::ops::Deref for ProviderUnitGuard<'_> {
+    /// The reduced analyzed provider carrier borrowed through this guard.
     type Target = ProviderUnit;
 
     fn deref(&self) -> &ProviderUnit {
@@ -193,14 +229,13 @@ impl std::ops::Deref for ProviderUnitGuard<'_> {
     }
 }
 
-/// Per-module view of analyzed provider units, keyed by import-path spelling
-/// (ARCH-U4 / S01-3).
+/// Per-module provider analyses keyed by the importer's authored path spellings.
 ///
-/// One entry per direct import edge that resolved and parsed during this
-/// module's contract walk; the driver carries the view on the analyzed output
-/// and HIR emission maps over it instead of re-reading providers from disk —
-/// the O(consumers × providers) front-half re-runs end and the codegen tree
-/// loses its last filesystem dependency.
+/// The program layer populates direct import edges; HIR emission traverses this
+/// view rather than re-reading provider source. Different spellings can share
+/// one provider handle. Cloning shares those handles, and equality compares
+/// handle identity (or failure messages), not the contents of the arenas.
+/// Default construction carries no providers and performs no discovery.
 #[derive(Clone, Default)]
 pub struct ProviderUnitView {
     /// Carried units by import-path spelling as written by the importer.
@@ -208,21 +243,26 @@ pub struct ProviderUnitView {
 }
 
 impl ProviderUnitView {
-    /// The carried unit for one import-path spelling, when the edge resolved.
+    /// Look up an exact authored import-path spelling without normalization.
+    ///
+    /// `None` means no carriage was recorded, not that analysis failed: a
+    /// recorded failure is returned as `Some(CarriedProviderUnit::Failed { .. })`.
     #[must_use]
     pub fn get(&self, import_path: &str) -> Option<&CarriedProviderUnit> {
         self.units.get(import_path)
     }
 
-    /// Record the carried unit for one import edge. Writers are the
-    /// program-layer contract walk and the package-analysis carriage
-    /// (radix-program installs per-file views after minting through
-    /// [`crate::program::provider_unit_for_target`]).
+    /// Record or replace the carried unit for an exact import-path spelling.
+    ///
+    /// Program and package analysis populate this view; shared targets should
+    /// reuse a handle from [`crate::program::provider_unit_for_target`]. Existing
+    /// entries are overwritten without checking arena or graph consistency.
     pub fn insert(&mut self, import_path: &str, unit: CarriedProviderUnit) {
         self.units.insert(import_path.to_owned(), unit);
     }
 
-    /// Whether no provider units are carried (plain single-file units).
+    /// Whether no import edge has a carried unit or failure marker.
+    /// This says nothing about imports that the caller did not record.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.units.is_empty()
@@ -280,10 +320,11 @@ pub struct ModuleCompileRequest {
     /// Fail-closed import contract for the resolver.
     pub contract: ModuleImportContract,
     /// Package-local import identity facts, when already resolved.
+    /// `None` leaves module analysis without canonical package call identities.
     pub package_identities: Option<PackageImportIdentities>,
-    /// Analyzed provider units for this module's import edges (ARCH-U4 /
-    /// S01-3), carried from the program-layer contract walk so backend
-    /// emission maps over them instead of re-analyzing providers from disk.
+    /// Analyzed provider units for this module's import edges, carried from the
+    /// program-layer contract walk. Empty means no provider facts were supplied;
+    /// backend emission does not fill them by re-analyzing providers from disk.
     pub provider_units: ProviderUnitView,
 }
 
@@ -296,8 +337,17 @@ pub struct ModuleCompileRequest {
 /// tail to [`compile_analyzed`], which is also public for callers that
 /// already hold an analyzed module.
 ///
-/// Errors from any phase are returned as diagnostics with no output. Warnings
-/// collected before codegen are preserved on success.
+/// `source` includes any frontmatter. `name` identifies diagnostics and, for
+/// build-time embeds, an existing source file's root; it does not trigger import
+/// discovery. Reader-pack loading, embeds, and build-time evaluation have the
+/// same effects as [`analyze_source`]. Request side tables must describe this
+/// source's import graph; they are installed on successful analysis before emission.
+///
+/// # Errors
+///
+/// Returns a `CompileResult` with no output for front-end, qualification, CLI,
+/// target-availability, or emission failures, including warnings promoted by
+/// the session's warning policy. Non-promoted diagnostics survive on success.
 #[must_use]
 pub fn compile(session: &Session, name: &str, source: &str, request: ModuleCompileRequest) -> CompileResult {
     let ModuleCompileRequest { contract, package_identities, provider_units } = request;
@@ -317,17 +367,25 @@ pub fn compile(session: &Session, name: &str, source: &str, request: ModuleCompi
 
 /// Compile an already-analyzed module to output.
 ///
-/// This is the analysis-to-output tail of [`compile`]: the warn policy, target
-/// qualification ([`qualify_for_target`]), the CLI-program handoff, and backend
-/// generation, run over an [`AnalyzedModule`]
-/// from [`analyze_source`] (or loaded from an artifact). The result is
-/// identical to [`compile`] on the same analyzed facts, so callers that
-/// analyzed through a different route hand the module here instead of
-/// re-running the front half. The source text stays part of the contract: it
-/// only feeds diagnostic source context and CLI-program lowering.
+/// Consumes coherent facts from [`analyze_source`] or an analyzed-HIR artifact,
+/// promotes denied warnings, checks contract-target compatibility, and applies
+/// [`qualify_for_target`] before choosing CLI or ordinary emission. It does not
+/// repeat parsing, typechecking, or every source-analysis admission check.
+/// Public fields allow callers to mutate a carrier, so coherence remains the
+/// caller's obligation; borrowing a view is not a new semantic validation.
 ///
-/// Errors are returned as diagnostics with no output. Warnings collected
-/// before codegen are preserved on success.
+/// `name` and `source` supply diagnostic identity and source context, not a new
+/// program to analyze. Use matching source text when available; loaded artifacts
+/// may pass an empty source. Qualification may evaluate build-time constants;
+/// JIT emission may allocate code but does not execute the entry point. No
+/// artifact file is written here.
+///
+/// # Errors
+///
+/// Returns diagnostics with no output for existing or promoted errors,
+/// qualification failures, unsupported CLI shapes, unavailable targets, and
+/// lowering or emission failures. Warnings already carried by the module are
+/// preserved unless the warning policy promotes them.
 #[must_use]
 pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: AnalyzedModule) -> CompileResult {
     let mut analysis = analyzed;
@@ -343,9 +401,8 @@ pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: A
         return compile_codegen_error(analysis, name, source, error);
     }
 
-    // A unit that arrives here without passing through `analyze_source` (loaded
-    // from a FHIR artifact) is target-neutral until it is qualified; one that
-    // did is unchanged by a second pass.
+    // A loaded FHIR unit still needs target qualification. With the same
+    // configuration, repeating qualification on source-analyzed facts is a no-op.
     if let Err(qualify_errors) = qualify::qualify_for_target(&mut analysis, &session.config, name, source) {
         analysis.diagnostics.extend(qualify_errors);
         return CompileResult { output: None, diagnostics: analysis.diagnostics };
@@ -384,6 +441,7 @@ pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: A
     }
 }
 
+/// Report a missing CLI contract while retaining all prior diagnostics.
 fn missing_cli_program(analysis: AnalyzedModule, name: &str) -> CompileResult {
     compile_error(
         analysis,
@@ -391,6 +449,11 @@ fn missing_cli_program(analysis: AnalyzedModule, name: &str) -> CompileResult {
     )
 }
 
+/// Apply CLI capability gates, then dispatch a runnable entry contract.
+///
+/// HIR-direct targets use CLI-specific emitters; enabled MIR targets reuse
+/// ordinary lowering with the carried CLI program. Unknown or feature-disabled
+/// routes hit a refusal backstop, never ordinary module emission.
 fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: AnalyzedModule) -> CompileResult {
     let target = config.target;
     let no_fuse = config.no_fuse;
@@ -402,14 +465,9 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
     }
 
     match target {
-        // Wasm text: the shared MIR CLI-program lowering (P1, a5e4b69f1)
-        // already produced the CLI entry/argv/exit shapes in MIR, so the
-        // CLI program routes through the ordinary wasm emit path
-        // (wasm-host-parity P1 residual — the ten CLI fixtures emit and
-        // wasm-tools validate). The emitter fails closed on any shape it
-        // does not support.
-        // Cranelift: the shared MIR CLI-program lowering already produced the
-        // entry/argv/exit shapes; the classifier declines any it cannot lower.
+        // MIR CLI lowering already supplies entry, argv, and exit structure,
+        // so Wasm and Cranelift use their ordinary emission paths. The leaf
+        // emitter or capability classifier still rejects unsupported shapes.
         #[cfg(feature = "mir-clif")]
         Target::MirClif => {
             let mut analysis = analysis;
@@ -502,6 +560,10 @@ fn cli_codegen_refusal(target: Target, name: &str) -> Diagnostic {
     ])
 }
 
+/// Check the target's CLI capability and source-slice restrictions before dispatch.
+///
+/// `None` means no CLI contract or no rejection by this gate; emitter support
+/// and compiled-in feature availability still need to be checked.
 fn cli_codegen_diagnostic(target: Target, name: &str, analysis: &AnalyzedModule) -> Option<Diagnostic> {
     let cli_program = analysis.cli_program.as_ref()?;
 
@@ -566,6 +628,7 @@ fn cli_codegen_diagnostic(target: Target, name: &str, analysis: &AnalyzedModule)
     }
 }
 
+/// Translate Go CLI qualification into one diagnostic, joining all rejected surfaces.
 #[cfg(feature = "hir-go")]
 fn go_cli_codegen_diagnostic(name: &str, cli_program: &crate::cli::CliProgram) -> Option<Diagnostic> {
     match codegen::go::qualify_go_cli(Some(cli_program)) {
@@ -592,6 +655,7 @@ fn go_cli_codegen_diagnostic(name: &str, cli_program: &crate::cli::CliProgram) -
     }
 }
 
+/// Refuse Go CLI emission explicitly when the target feature is absent.
 #[cfg(not(feature = "hir-go"))]
 fn go_cli_codegen_diagnostic(name: &str, _cli_program: &crate::cli::CliProgram) -> Option<Diagnostic> {
     Some(
@@ -603,6 +667,7 @@ fn go_cli_codegen_diagnostic(name: &str, _cli_program: &crate::cli::CliProgram) 
     )
 }
 
+/// Build a codegen-phase error with file identity but no source span.
 fn codegen_diagnostic(name: &str, code: &'static str, message: impl Into<String>) -> Diagnostic {
     Diagnostic::error(message)
         .with_phase(DiagnosticPhase::Codegen)
@@ -610,15 +675,24 @@ fn codegen_diagnostic(name: &str, code: &'static str, message: impl Into<String>
         .with_file(name.to_owned())
 }
 
+/// Append one refusal and return no output, preserving earlier diagnostic order.
 fn compile_error(mut analysis: AnalyzedModule, diagnostic: Diagnostic) -> CompileResult {
     analysis.diagnostics.push(diagnostic);
     CompileResult { output: None, diagnostics: analysis.diagnostics }
 }
 
-/// Codegen error with an optional source span recovered from MIR/AIR lowering.
+/// Emission or lowering rejection with optional source context.
+///
+/// The driver converts this into a diagnostic and suppresses output. Conversion
+/// from a HIR `CodegenError` preserves its message and arguments but has no span.
 pub struct SpannedCodegenError {
+    /// Human-readable explanation; joined errors can contribute multiple clauses.
     pub message: String,
+    /// Structured diagnostic facts, often including `issue`, `shape`, or `target`.
+    /// Empty means no structured facts were supplied; names need not be unique.
     pub args: Vec<DiagnosticArg>,
+    /// Body-relative source byte range, usually the first lowering error's span.
+    /// `None` attaches only the source file name, with no highlighted context.
     pub span: Option<Span>,
 }
 
@@ -628,9 +702,8 @@ impl From<codegen::CodegenError> for SpannedCodegenError {
     }
 }
 
-// `not(feature = "mir-amd")` included because the MirAmd fail-closed arm is
-// gated only on that feature, while faber's full-targets enables the other
-// four emitters without mir-amd (P1: E0425 without this condition).
+// Keep the unavailable-target helper when an independently gated dispatch arm
+// can need it; enabling other text emitters does not enable the AMD route.
 #[cfg(any(
     not(feature = "mir-amd"),
     not(feature = "mir-llvm"),
@@ -640,6 +713,7 @@ impl From<codegen::CodegenError> for SpannedCodegenError {
     not(feature = "mir-wasm"),
     not(feature = "mir-wgsl")
 ))]
+/// Name a missing target feature instead of selecting a fallback emitter.
 fn unavailable_target_spanned(target: Target) -> SpannedCodegenError {
     let feature = target.required_feature().unwrap_or("full-targets");
     SpannedCodegenError {
@@ -653,6 +727,7 @@ fn unavailable_target_spanned(target: Target) -> SpannedCodegenError {
     }
 }
 
+/// Join MIR lowering errors, preserving each issue and only the first primary span.
 #[cfg(feature = "mir-core")]
 fn mir_errors_to_spanned(errors: Vec<crate::mir::MirError>) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
@@ -668,6 +743,7 @@ fn mir_errors_to_spanned(errors: Vec<crate::mir::MirError>) -> SpannedCodegenErr
     SpannedCodegenError { message, args, span }
 }
 
+/// Join AIR lowering failures, retaining issue order and the first primary span.
 #[cfg(feature = "device")]
 fn air_lower_errors_to_spanned(errors: Vec<crate::air::AirLowerError>) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
@@ -683,6 +759,7 @@ fn air_lower_errors_to_spanned(errors: Vec<crate::air::AirLowerError>) -> Spanne
     SpannedCodegenError { message, args, span }
 }
 
+/// Join AIR validation failures without exposing a partially valid program.
 #[cfg(feature = "device")]
 fn air_validation_errors_to_spanned(errors: Vec<crate::air::AirValidationError>) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
@@ -698,6 +775,7 @@ fn air_validation_errors_to_spanned(errors: Vec<crate::air::AirValidationError>)
     SpannedCodegenError { message, args, span }
 }
 
+/// Join AIR-to-MIR bridge failures, retaining issues and the first source span.
 #[cfg(feature = "device")]
 fn air_to_mir_errors_to_spanned(errors: Vec<radix_air_bridge::AirToMirError>) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
@@ -713,6 +791,7 @@ fn air_to_mir_errors_to_spanned(errors: Vec<radix_air_bridge::AirToMirError>) ->
     SpannedCodegenError { message, args, span }
 }
 
+/// Join MIR validation failures, retaining issues and the first source span.
 #[cfg(feature = "mir-core")]
 fn mir_validation_errors_to_spanned(errors: Vec<crate::mir::MirValidationError>) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
@@ -728,6 +807,11 @@ fn mir_validation_errors_to_spanned(errors: Vec<crate::mir::MirValidationError>)
     SpannedCodegenError { message, args, span }
 }
 
+/// Convert a backend rejection into a no-output compile result.
+///
+/// Most use the generic codegen envelope; EVM subset/target refusals use the
+/// catalogued package code. A present span adds context from the supplied
+/// source; an absent span attaches only the file name.
 fn compile_codegen_error(
     analysis: AnalyzedModule,
     name: &str,
@@ -753,6 +837,12 @@ fn compile_codegen_error(
     compile_error(analysis, diagnostic)
 }
 
+/// Apply shared type/leaf gates and choose an explicitly supported output route.
+///
+/// This is emission, not interpretation or package serialization: stepper,
+/// package-image, scene, and FHIR targets return route-specific refusals.
+/// MIR routes can extend analysis arenas before lowering; HIR routes borrow
+/// the coherent codegen view. Nothing is written to disk here.
 #[cfg_attr(not(feature = "mir-llvm"), allow(unused_variables))]
 fn generate_output(
     target: Target,
@@ -819,14 +909,9 @@ fn generate_output(
         #[cfg(not(feature = "mir-clif"))]
         Target::MirClif => Err(unavailable_target_spanned(Target::MirClif)),
         Target::MirAmd => {
-            // AMD-A2 fail-closed lane diagnostic (goal AC1 / DDCP0
-            // feature-gate policy): without the `mir-amd` feature the AMD
-            // lane is not compiled and fails closed with the stable
-            // `target_unavailable` diagnostic naming the missing feature —
-            // never a silent fallback. With the feature, the emit route is a
-            // follow-on unit (the leaf emitter is the leaf-probe surface);
-            // the driver still fails closed honestly instead of emitting
-            // nothing.
+            // A compiled-in target identity is not an executable driver route.
+            // Without the feature report unavailability; with it still refuse
+            // explicitly because this driver has no AMD emission integration.
             #[cfg(not(feature = "mir-amd"))]
             {
                 Err(unavailable_target_spanned(Target::MirAmd))
@@ -904,11 +989,8 @@ fn generate_output(
             ],
         }
         .into()),
-        // S7-U5: Swift's fixed-width carriers and wrapping operators lifted its
-        // modular-word gate. S7-U6: TS's per-width wrapping and passing fixtures
-        // lifted its stale gate. Both targets now share the forwarding path.
-        // D11.6 U6go: Go's exact-integer helpers and typed wrapping carriers
-        // lifted its modular-word gate as well.
+        // HIR-direct targets share analyzed dispatch, which checks feature
+        // availability and the leaf's supported subset without MIR lowering.
         Target::HirRust
         | Target::HirFaber
         | Target::HirSwift
@@ -920,7 +1002,6 @@ fn generate_output(
         | Target::HirC
         | Target::HirTypeScript
         | Target::HirGo
-        // D11.6 py4: Python ints are exact; the clamp runs at the store.
         | Target::HirPython => {
             codegen::generate_from_analyzed_with_options(target, analysis, surface, output_mode, module_name)
                 .map_err(std::convert::Into::into)
@@ -928,6 +1009,10 @@ fn generate_output(
     }
 }
 
+/// Require an admitted semantic requirement row for every top-level or method kernel.
+///
+/// Missing rows fail closed. Conditional extent requirements remain admitted
+/// here because only the launch boundary can evaluate runtime extents.
 fn reject_kernel_target_requirements(
     analysis: &AnalyzedModule,
     target_name: &str,
@@ -986,7 +1071,10 @@ fn reject_kernel_target_requirements(
     Ok(())
 }
 
-/// D11.1: targets without a clamping lowering for `saturatus<W>` fail closed.
+/// Refuse saturating-word types on routes without a clamping implementation.
+///
+/// Scans the analyzed arena, not just reachable HIR; the first width supplies
+/// the error message. Absence of such types leaves the route admitted.
 fn reject_saturating_word_target(analysis: &AnalyzedModule, target_name: &str) -> Result<(), codegen::CodegenError> {
     if let Some(width) = analysis.types.first_saturating_word_width() {
         let marker = width.faber_marker();
@@ -998,6 +1086,7 @@ fn reject_saturating_word_target(analysis: &AnalyzedModule, target_name: &str) -
     Ok(())
 }
 
+/// Prepare symbols, lower validated MIR, and return text without assembling a binary.
 #[cfg(feature = "mir-wasm")]
 fn generate_wasm_text_output(
     analysis: &mut AnalyzedModule,
@@ -1010,7 +1099,7 @@ fn generate_wasm_text_output(
     Ok(crate::Output::WasmText(crate::WasmTextOutput { code }))
 }
 
-/// KPC-EMIT: translate one package-lowering registration row into its
+/// Translate one package-lowering registration row into its
 /// target-admission fact. The launch decision comes from the registration's
 /// carried v2 contract alone (role, visibility, body channel) — never from
 /// symbol spelling, emitted text, or a fallback carrier.
@@ -1034,7 +1123,7 @@ fn imported_target_entry_fact(
     }
 }
 
-/// KPC-EMIT target-role handoff: merge the concrete imported registrations
+/// Merge the concrete imported registrations
 /// carried by the lowered unit into the local entry-role map. Only public,
 /// composable Kernel registrations admit their template sources as launch
 /// entries; private helpers and Fragment roles stay composition-only; an
@@ -1058,13 +1147,18 @@ fn merged_target_entry_roles(
     radix_mir::device::merge_imported_entry_roles(local, &facts, lowered.validated.program())
 }
 
-/// Spanned carrier for a KPC-EMIT merge failure (the `issue` diagnostic arg
+/// Spanned carrier for an imported-entry merge failure (the `issue` diagnostic arg
 /// keeps the machine-readable identity, e.g. `imported_device_instance_unresolved`).
 #[cfg(feature = "mir-core")]
 fn imported_entry_error_spanned(error: radix_mir::device::MirImportedEntryError) -> SpannedCodegenError {
     SpannedCodegenError { message: error.message(), args: vec![DiagnosticArg::new("issue", error.issue())], span: None }
 }
 
+/// Lower validated MIR and select host-partition or NVVM device text emission.
+///
+/// Imported entry roles join local roles before selection; only synthetic
+/// kernel-closure metadata is forwarded separately, so named private helpers
+/// cannot regain launch visibility merely by appearing in composition metadata.
 #[cfg(feature = "mir-llvm")]
 fn generate_llvm_text_output(
     analysis: &mut AnalyzedModule,
@@ -1090,13 +1184,9 @@ fn generate_llvm_text_output(
         .filter(|(_, metadata)| metadata.origin == crate::mir::MirFunctionOrigin::SyntheticKernelClosure)
         .map(|(function, metadata)| (*function, *metadata))
         .collect::<crate::mir::MirDeviceFunctionMetadataMap>();
-    // DDCP3-U2 (b) mixed-path disambiguation: default `llvm-text`/`llvm-host`
-    // is the CPU-module path. A package that carries device roles routes
-    // through the HOST-PARTITION lane (direct declarations/calls, no device
-    // bodies). The ordinary `LlvmEmitRequest` with roles is the NVVM
-    // device-artifact path: `--cuda-descriptor` selects it so the emitted
-    // `.ll` matches the sidecar. No default route silently emits device
-    // bodies into a CPU module.
+    // Default LLVM emission is a CPU module. With device roles it must emit
+    // a host partition, not device bodies masquerading as CPU functions. The
+    // explicit device-module option instead pairs NVVM text with its descriptor.
     let code = if emit_nvvm_device_module || device_roles.is_empty() {
         crate::mir::emit_llvm_text_probe(crate::mir::LlvmEmitRequest {
             device_roles: Some(device_roles),
@@ -1105,16 +1195,9 @@ fn generate_llvm_text_output(
         })
         .map_err(llvm_text_codegen_error)?
     } else {
-        // DDCP3-U5 (gate 6): the host-partition lane runs the pre-emission
-        // reject gate BEFORE any output byte — unsupported callsite shapes,
-        // unresolved region symbols, effect-crossing regions, missing
-        // layout/argument facts, and invalid cross-boundary values fail with
-        // stable structured diagnostics naming the rule; a rejected package
-        // produces zero output bytes. The legality facts (effect-crossing
-        // regions) ride the DDPP1-U6 materializer seam — empty-default here,
-        // the gate + record stay live regardless. The fmir→ArtifactPacketFacts
-        // adapter (crate::mir::fmir_artifact_packet_facts, U4 residual) is
-        // available to that seam at this route.
+        // Run the host-partition rejection gate before exposing output.
+        // This route supplies no additional effect-crossing legality facts;
+        // the gate can only reject from the MIR and metadata it receives.
         crate::mir::emit_llvm_text_probe(crate::mir::LlvmEmitRequest {
             device_roles: Some(device_roles),
             device_function_metadata: Some(llvm_metadata),
@@ -1127,6 +1210,10 @@ fn generate_llvm_text_output(
     Ok(crate::Output::LlvmText(crate::LlvmTextOutput { code }))
 }
 
+/// Resolve contract metadata before lowering, then return deployment and runtime bytes.
+///
+/// Uses contract-aware emission only when metadata is present; any lowering or
+/// subset refusal returns no artifact, and no chain execution occurs here.
 #[cfg(feature = "mir-evm")]
 fn generate_evm_output(
     analysis: &mut AnalyzedModule,
@@ -1180,23 +1267,25 @@ fn generate_clif_output(
     }
 }
 
-/// Build the NVVM kernel descriptor JSON sidecar for a source unit targeting
-/// `llvm-text` (CUDA lane C4-3).
+/// Build pretty-printed NVVM kernel-descriptor JSON from one source module.
 ///
-/// The sidecar is re-derived from the same source through the public
-/// front-half pipeline (`analyze_source` → MIR lowering → device context), so
-/// `radix emit --cuda-descriptor <path>` can write it without the compiled
-/// [`crate::Output`] carrying MIR. With `--cuda-descriptor`, llvm-text stdout
-/// is the NVVM device module, so the descriptor matches the emitted text.
-/// Fail closed: a session whose target is not `llvm-text`, a failed
-/// analysis/lowering, or a module with no kernel-role functions rejects with
-/// diagnostics.
+/// Requires exactly `Target::MirLlvm`, not the host alias. Re-analyzes `source`
+/// with an empty import contract, lowers it with the session's fusion policy,
+/// and merges local and carried imported device-entry roles before descriptor
+/// construction. This shares the LLVM device-module lowering path but does not
+/// require `emit_nvvm_device_module` to be set. Pair it with that emission mode
+/// when the descriptor must describe an emitted device module.
+///
+/// Returns JSON in memory; it writes no sidecar and invokes no device tools.
+/// Reader-pack loading, embeds, and build-time evaluation can still occur in
+/// the front half. Analysis warnings are not returned separately on success,
+/// and this helper does not apply the compilation warning-promotion boundary.
 ///
 /// # Errors
 ///
-/// Returns diagnostics when the session target is not `llvm-text`, when the
-/// front half fails to analyze or lower the unit, when no `@ nucleum` kernel
-/// is present, or when the descriptor cannot be serialized.
+/// Returns diagnostics for the wrong session target, analysis/lowering failures,
+/// imported-entry admission or descriptor-construction failures (including no
+/// kernel-role entries), or JSON serialization failure.
 #[cfg(feature = "mir-llvm")]
 #[cfg(feature = "mir-core")]
 pub fn cuda_kernel_descriptor_json(session: &Session, name: &str, source: &str) -> Result<String, Vec<Diagnostic>> {
@@ -1219,8 +1308,7 @@ pub fn cuda_kernel_descriptor_json(session: &Session, name: &str, source: &str) 
         Ok(mir) => mir,
         Err(err) => return Err(compile_codegen_error(analysis, name, source, err).diagnostics),
     };
-    // KPC-EMIT: same merged target-role handoff as the text paths — the
-    // descriptor's entry set is derived from the same merged map.
+    // Match the text path's merged entry set, not only local annotations.
     let device_roles = merged_target_entry_roles(local_device_roles, &mir).map_err(|error| {
         vec![codegen_diagnostic(name, "CUDA_DESCRIPTOR_BUILD", error.message()).with_arg("issue", error.issue())]
     })?;
@@ -1233,15 +1321,19 @@ pub fn cuda_kernel_descriptor_json(session: &Session, name: &str, source: &str) 
         .map_err(|error| vec![codegen_diagnostic(name, "CUDA_DESCRIPTOR_SERIALIZE", error.to_string())])
 }
 
-/// DDCP3-U3 (c) — derive the typed partition/callsite record for an analyzed
-/// unit and serialize it as the JSON compiler artifact (the evidence for DDCP3
-/// gate bullets 1 + 2: exact membership + callsite mapping + explicit effect
-/// boundaries). The record rides the revised FMIR packet **read-only** — no
-/// packet schema change here; a missing typed field routes through U4, never a
-/// silent schema extension. The legality input is empty at this radix driver
-/// entry until the DDPP1-U6 materializer seam wires MIR-body inspection into
-/// `DeviceLegalityFacts` (DDCP1 closeout §5.1 residual) — the record's
-/// effect-boundary section and the named-rule gate stay live regardless.
+/// Derive a typed host/device partition and call-site record as pretty JSON.
+///
+/// Re-analyzes one raw source with default import and CLI inputs, lowers it to
+/// validated MIR, and derives the record with the lowering-carried device
+/// function metadata. The legality input is currently an empty
+/// `DeviceLegalityFacts`: this entry does not supply independently collected
+/// effect-crossing region facts. An accepted record is not proof of the
+/// absence of such regions.
+///
+/// Returns an in-memory string, without writing a file or changing an FMIR
+/// schema. Front-end file reads and build-time evaluation can occur. Like
+/// [`analyze_source`], this helper does not promote warnings; successful
+/// analysis warnings have no separate return channel here.
 ///
 /// # Errors
 ///
@@ -1274,6 +1366,7 @@ pub fn partition_record_json(session: &Session, name: &str, source: &str) -> Res
     })
 }
 
+/// Lower a compute module and return source plus reflection from the same entry-role map.
 #[cfg(feature = "mir-metal")]
 fn generate_metal_text_output(
     analysis: &mut AnalyzedModule,
@@ -1306,6 +1399,11 @@ fn generate_metal_text_output(
     }))
 }
 
+/// Choose manifest-bound stages, builtin graphics contracts, or compute emission.
+///
+/// Selection happens before ordinary compute lowering; graphics routes use
+/// their own default lowering options, while compute honors `no_fuse` through
+/// the AIR companion path. Reflection is absent only for manifest-bound stages.
 #[cfg(feature = "mir-wgsl")]
 fn generate_wgsl_text_output(
     analysis: &mut AnalyzedModule,
@@ -1313,9 +1411,8 @@ fn generate_wgsl_text_output(
     device_mode: DeviceMode,
     target_bindings: &TargetBindings,
 ) -> Result<crate::Output, SpannedCodegenError> {
-    // SPIKE (shader-annotation-stages): stages declared through
-    // manifest-bound annotation contracts take their own path beside the
-    // built-in `@ vertex` / `@ fragment` one.
+    // Manifest-bound stages use typed parameters and returns, unlike the
+    // built-in graphics contract path. Select that route before builtin stages.
     let stage_bindings =
         target_bindings::wgsl_stage_bindings(target_bindings, &analysis.hir, &analysis.resolver, &analysis.interner)
             .map_err(|message| SpannedCodegenError {
@@ -1365,9 +1462,10 @@ fn generate_wgsl_text_output(
     }))
 }
 
-/// SPIKE (shader-annotation-stages): lower with the manifest-resolved stage
-/// map, then emit the annotation-bound stages straight from the lowered
-/// functions (typed parameters in, return value out, no injected names).
+/// Lower manifest-bound stages using typed parameters and returns, with no injected names.
+///
+/// Every declared stage must survive lowering with its stage tag. Uses default
+/// lowering options and returns no reflection sidecar, unlike builtin stages.
 #[cfg(feature = "mir-wgsl")]
 fn emit_wgsl_annotated_stage_output(
     analysis: &mut AnalyzedModule,
@@ -1417,6 +1515,11 @@ fn emit_wgsl_annotated_stage_output(
     }))
 }
 
+/// Assemble builtin graphics stages, requiring lowered bodies for authored behavior.
+///
+/// Only source-empty/default cases may ignore lowering failure. Bound call and
+/// type tables must match the source/MIR identities. Returns stage reflection
+/// and optional combined pipeline reflection alongside the generated source.
 #[cfg(feature = "mir-wgsl")]
 fn emit_wgsl_graphics_output(
     analysis: &mut AnalyzedModule,
@@ -1536,6 +1639,10 @@ fn emit_wgsl_graphics_output(
     }
 }
 
+/// Require one vertex entry and a layout, then build reflection and emit its contract.
+///
+/// MIR body, validation token, and interner must describe the same lowered
+/// program when supplied; the caller only omits them on the default-body path.
 #[cfg(feature = "mir-wgsl")]
 fn emit_wgsl_vertex_source_output(
     graphics_source: &GraphicsSourceFacts,
@@ -1592,6 +1699,10 @@ fn emit_wgsl_vertex_source_output(
     })
 }
 
+/// Require one fragment entry and output facts, then emit its body and reflection.
+///
+/// Parameter resource slots are matched before emission. Missing output facts
+/// are a refusal rather than permission to invent a color target.
 #[cfg(feature = "mir-wgsl")]
 fn emit_wgsl_fragment_source_output(
     graphics_source: &GraphicsSourceFacts,
@@ -1649,6 +1760,10 @@ fn emit_wgsl_fragment_source_output(
     })
 }
 
+/// Combine independently checked vertex and fragment source and reflection.
+///
+/// A first pipeline state, when present, must validate against both stage
+/// records. No state leaves pipeline reflection absent, not defaulted.
 #[cfg(feature = "mir-wgsl")]
 fn emit_wgsl_graphics_pipeline_output(
     graphics_source: &GraphicsSourceFacts,
@@ -1698,6 +1813,7 @@ fn emit_wgsl_graphics_pipeline_output(
     })
 }
 
+/// Check the builtin vertex signature; body support is delegated to MIR emission.
 #[cfg(feature = "mir-wgsl")]
 fn validate_wgsl_vertex_source_entry(
     entry: &GraphicsVertexEntry,
@@ -1727,7 +1843,7 @@ fn validate_wgsl_vertex_source_entry(
             "mir_wgsl_vertex_source_error_type",
         ));
     }
-    // Non-empty vertex bodies are now supported via MIR lowering (U4).
+    // Body legality is checked on MIR, not inferred from this signature summary.
     Ok(())
 }
 
@@ -1798,6 +1914,7 @@ fn wgsl_bound_stage_params(
     Ok((facts, reflections))
 }
 
+/// Clone call bindings and append stage parameters without changing the shared table.
 #[cfg(feature = "mir-wgsl")]
 fn bound_calls_with_params(
     bound_calls: &crate::mir::WgslBoundCallTable,
@@ -1810,6 +1927,7 @@ fn bound_calls_with_params(
     table
 }
 
+/// Name an unsupported graphics shape without assigning a callee identity.
 #[cfg(feature = "mir-wgsl")]
 fn wgsl_vertex_source_error(shape: &'static str, issue: &'static str) -> crate::mir::MirWgslTextProbeError {
     crate::mir::MirWgslTextProbeError {
@@ -1820,6 +1938,7 @@ fn wgsl_vertex_source_error(shape: &'static str, issue: &'static str) -> crate::
     }
 }
 
+/// Preserve an ABI rejection's issue and message in the WGSL shape-error envelope.
 #[cfg(feature = "mir-wgsl")]
 fn wgsl_vertex_abi_error(error: crate::mir::MirAbiError) -> crate::mir::MirWgslTextProbeError {
     crate::mir::MirWgslTextProbeError {
@@ -1830,6 +1949,7 @@ fn wgsl_vertex_abi_error(error: crate::mir::MirAbiError) -> crate::mir::MirWgslT
     }
 }
 
+/// Retain a WGSL rejection's issue and shape in the shared codegen envelope.
 #[cfg(feature = "mir-wgsl")]
 fn wgsl_text_codegen_error(error: crate::mir::MirWgslTextProbeError) -> codegen::CodegenError {
     codegen::CodegenError {
@@ -1841,6 +1961,7 @@ fn wgsl_text_codegen_error(error: crate::mir::MirWgslTextProbeError) -> codegen:
     }
 }
 
+/// Add source-specific detail while keeping the graphics rejection issue stable.
 #[cfg(feature = "mir-wgsl")]
 fn wgsl_vertex_source_error_with_detail(
     shape: &'static str,
@@ -1855,6 +1976,7 @@ fn wgsl_vertex_source_error_with_detail(
     }
 }
 
+/// Check the builtin fragment signature independently of its body lowering.
 #[cfg(feature = "mir-wgsl")]
 fn validate_wgsl_fragment_source_entry(
     entry: &GraphicsFragmentEntry,
@@ -1884,10 +2006,11 @@ fn validate_wgsl_fragment_source_entry(
             "mir_wgsl_fragment_source_error_type",
         ));
     }
-    // Non-empty fragment bodies are no longer rejected (mir_wgsl_fragment_source_body gate removed U4).
+    // Body legality is checked by lowering and the stage emitter, not here.
     Ok(())
 }
 
+/// Lower validated MIR and return a textual listing; this does not invoke an interpreter.
 #[cfg(feature = "mir-sexp")]
 fn generate_sexp_output(
     analysis: &mut AnalyzedModule,
@@ -1906,6 +2029,7 @@ fn generate_sexp_output(
     Ok(crate::Output::Sexp(crate::SexpOutput { code }))
 }
 
+/// Lower for BASIC's scalar carrier and return text, omitting unrepresentable i64 edge guards.
 #[cfg(feature = "mir-basic")]
 fn generate_basic_output(
     analysis: &mut AnalyzedModule,
@@ -1944,23 +2068,25 @@ fn prepare_mir_lowering_interner(analysis: &mut AnalyzedModule) {
     crate::mir::prepare_mir_lowering_interner(&mut analysis.interner);
 }
 
-/// Pre-lowered AIR MIR program and backward-generation facts, bundled for
-/// installation after HIR→MIR lowering completes. Preparation runs before
-/// lowering because AIR-side pre-interning (gradient tuples, transposed and
-/// broadcast-reduction tensor types) must land in the analyzed unit's table
-/// before lowering clones it into the lowering-owned extension arena;
-/// installation runs after lowering, re-deriving each backward-annotated
-/// primal's metadata from the analyzed unit — lowering holds the unit
-/// immutably now, so there is no borrow conflict to snapshot around.
+/// AIR replacements and reverse-derivative inputs prepared before HIR-to-MIR lowering.
+///
+/// [`prepare_air_backward_bundle`] extends the analyzed type arena before the
+/// HIR lowerer clones it. [`apply_air_backward_bundle`] then installs functions
+/// and companion relations into the lowered program and revalidates it. The
+/// bundle, analyzed carrier, and lowering result must come from the same run;
+/// type IDs and source definitions are not portable between unrelated bundles.
 #[cfg(feature = "device")]
 pub struct AirBackwardBundle {
+    /// AIR-derived MIR functions to replace by source definition or append.
+    /// This bare program is validated in the destination context at installation.
     pub air_mir: crate::mir::MirProgram,
+    /// Validated AIR primals and callees used for bottom-up companion generation.
     pub air_program: crate::air::AirProgram,
     /// Global `(operand_ty → transposed_ty)` map for `MatMul` VJP operand
     /// types, merged from every AIR function (annotated primals + unannotated
-    /// callees). The reverse-AD transform resolves the transposed type in
-    /// O(1) via this map instead of scanning the whole `TypeTable`
-    /// (D-BO-M-4-1).
+    /// callees). Keys and values belong to the AIR program's analyzed type arena.
+    /// The reverse-AD transform uses direct lookup rather than scanning that
+    /// arena; empty means no transpose types were required during preparation.
     pub matmul_transpose_types: handroll::FxHashMap<crate::semantic::TypeId, crate::semantic::TypeId>,
 }
 
@@ -1978,17 +2104,16 @@ struct AirBackwardPrimal {
     ret_ty: crate::semantic::TypeId,
     /// Annotated companion name from @ radix backward "name".
     companion_name: crate::lexer::Symbol,
-    /// The primal is an explicitly device-resident forward kernel (S3-A2,
-    /// placement fact A5): recorded from the primal's HIR device role so the
-    /// companion-aware materializer can join the companion to the same
-    /// `DeviceProgram`.
+    /// Whether the primal's HIR marks it as a device kernel. Its companion
+    /// must join the same device program rather than execute as a host helper.
     device_resident: bool,
 }
 
-/// Derive the backward-annotated primal metadata from the analyzed unit and
-/// the already-lowered AIR program. Returns an empty `Vec` when no
-/// backward-annotated AIR function meets the same-shape elementwise shape
-/// requirements.
+/// Derive top-level backward-primal metadata from HIR and the lowered AIR program.
+///
+/// Requires an AIR function, a HIR return type, and differentiable parameters.
+/// Empty means no annotated function passed those filters; selection alone does
+/// not prove the derivative's shape or result contract.
 #[cfg(feature = "device")]
 fn backward_primal_metadata(analysis: &AnalyzedModule, air_program: &crate::air::AirProgram) -> Vec<AirBackwardPrimal> {
     use crate::hir::HirItemKind;
@@ -2024,7 +2149,8 @@ fn backward_primal_metadata(analysis: &AnalyzedModule, air_program: &crate::air:
             continue;
         };
 
-        // Same-shape elementwise requires a return type, at least 1 tensor param.
+        // Companion relation metadata needs a return type and selected inputs;
+        // the shared ABI predicate below chooses differentiable parameters.
         let Some(ret_ty) = hir_function.ret_ty else {
             continue;
         };
@@ -2063,9 +2189,16 @@ fn backward_primal_metadata(analysis: &AnalyzedModule, air_program: &crate::air:
 
 /// Prepare AIR backward companion data *before* HIR→MIR lowering.
 ///
-/// Returns `None` when the unit has no AIR lane or no backward annotations.
-/// Callers that skip this phase (or that receive `None`) have no companions
-/// to install later; the lowered MIR program is complete as-is.
+/// Call this before the HIR lowerer clones `analysis.types`. It interns gradient
+/// tuples, transpose types, and intermediate reduced tensor shapes needed by
+/// the later immutable reverse-derivative walk. Mutations are not rolled back
+/// on failure.
+///
+/// Returns `None` when no AIR lane or backward annotation exists, or AIR lowering
+/// yields no concrete functions. Generic declarations can remain templates with
+/// no executable companions. `Some` must be paired with MIR lowered from this
+/// same analysis after preparation; skipping a required bundle does not install
+/// derivative companions.
 ///
 /// # Errors
 ///
@@ -2120,7 +2253,7 @@ pub fn prepare_air_backward_bundle(
     // Pre-intern transposed tensor types for MatMul operands across ALL
     // functions (annotated primals + unannotated callees) so the reverse-AD
     // transform can resolve them during bottom-up companion generation
-    // (D-BO-M-4-1). Covering every function
+    // rather than scanning the type table. Covering every function
     // makes MatMul VJP coverage deterministic for unannotated callees that
     // today only succeed when a whole-table scan finds the type by accident.
     // Each function's map merges into one global (operand_ty → transposed_ty)
@@ -2140,7 +2273,7 @@ pub fn prepare_air_backward_bundle(
         // intermediate reduced shape already interned. A broadcast-using
         // primal (bias-broadcast body) otherwise hits
         // `reverse_ad_broadcast_reduction_missing_type` during companion
-        // generation (shape-generics P3 unit-3B).
+        // generation despite a valid broadcast derivative.
         crate::air::reverse_ad::ensure_broadcast_reduction_types(function, &mut analysis.types);
     }
 
@@ -2193,19 +2326,25 @@ pub fn prepare_air_backward_bundle(
     Ok(Some(AirBackwardBundle { air_mir, air_program, matmul_transpose_types }))
 }
 
-/// Install AIR-lane MIR replacements and backward companion functions into
-/// an already-lowered `LoweredMirUnit`.
+/// Install AIR replacements and backward companions into a lowered MIR carrier.
 ///
-/// Call this *after* `lower_analyzed_unit` (or the CLI-aware
-/// variant) has produced the HIR→MIR program and validation context. The
-/// analyzed unit is read immutably here — lowering no longer borrows it
-/// mutably, so each backward-annotated primal's metadata is derived live
-/// from `analysis` instead of being snapshotted ahead of lowering.
+/// Consume a bundle from [`prepare_air_backward_bundle`] only after
+/// `crate::mir::lower_analyzed_unit` has lowered the same prepared analysis.
+/// The arenas, source identities, and lane metadata must still agree. This
+/// replaces AIR primals, generates companions bottom-up, records lossless
+/// primal/companion relations, and finalizes available shape instances.
+///
+/// Program mutations consume and rebuild the validation token; success returns
+/// a validated carrier with updated companion/template side tables, not a bare
+/// mutated program. `no_fuse` disables annotated-companion fusion. Companion
+/// relation construction currently retains selected-input/output slices for
+/// the process lifetime.
 ///
 /// # Errors
 ///
-/// Returns a [`SpannedCodegenError`] when AIR replacement or companion
-/// generation fails.
+/// Returns a [`SpannedCodegenError`] for replacement, generation, relation,
+/// shape-finalization, ID-exhaustion, or MIR-validation failures. Consumed MIR
+/// and bundle state are not returned on error.
 #[cfg(feature = "device")]
 pub fn apply_air_backward_bundle<'a>(
     lowered: crate::mir::LoweredMirUnit<'a>,
@@ -2263,7 +2402,7 @@ pub fn apply_air_backward_bundle<'a>(
         }
     })?;
 
-    // GT01/E07: companion generation interns generated names (`__backward_callee_N`)
+    // Companion generation interns generated names (`__backward_callee_N`)
     // into `lowered.interner` after `build_lowering_validation` cloned it into
     // the validated context. Re-prove the token against the refreshed table so
     // patch re-validation, FMIR image snapshots and runner name resolution
@@ -2287,8 +2426,8 @@ pub fn apply_air_backward_bundle<'a>(
 
     // Index annotated companions by primal DefId for primal matching.
     let annotated_by_primal: FxHashMap<crate::hir::DefId, &crate::air::AirFunction> = {
-        // Companions use their own DefId as `source` (not the primal's). Build an
-        // O(1) source→companion map once (BO-D-6), then resolve each primal.
+        // Companions use their own DefId as `source`, not the primal's. Build
+        // a source-to-companion map once, then resolve each primal by identity.
         let companions_by_source: FxHashMap<crate::hir::DefId, &crate::air::AirFunction> = generated
             .annotated_companions
             .iter()
@@ -2315,13 +2454,13 @@ pub fn apply_air_backward_bundle<'a>(
             });
         };
         let companion = (*companion).clone();
-        // S3-A2: the returned entry carries the primal→companion facts onto
+        // The returned entry carries the primal-to-companion facts onto
         // the lowered unit (the owned carrier), so the device-program
         // constructor can materialize the companion as device kernels.
         let (next, entry) =
             generate_air_lane_backward_with_companion(primal, companion, lowered, &mut fresh_ids, no_fuse)?;
         lowered = next;
-        // Fail-closed carrier insertion (Stage 3R F4): duplicate or
+        // Fail-closed carrier insertion: duplicate or
         // contradictory relation rows for one primal are a hard error, never
         // a silent overwrite.
         lowered
@@ -2339,6 +2478,10 @@ pub fn apply_air_backward_bundle<'a>(
     finalize_air_backward_shapes(lowered)
 }
 
+/// Validate and append generated callee companions with collision-free function IDs.
+///
+/// Their source definitions already connect interprocedural calls. Patching
+/// consumes the prior token and returns only revalidated MIR.
 #[cfg(feature = "device")]
 fn install_unannotated_companions<'a>(
     mut lowered: crate::mir::LoweredMirUnit<'a>,
@@ -2411,11 +2554,13 @@ fn install_unannotated_companions<'a>(
 /// Apply concrete shape bindings from existing call-site monomorphizations to
 /// AIR-generated backward MIR after the bundle has been installed.
 ///
-/// AIR companions are generated after ordinary HIR→MIR monomorphization, so
-/// they cannot participate in that earlier pass. The generated companion and
-/// primal carry the same symbolic tensor shapes. Matching each companion
-/// against a concrete primal instance therefore recovers the exact
-/// `magnitudo` bindings without a backend-specific policy.
+/// AIR companions are generated after ordinary HIR-to-MIR monomorphization, so
+/// they cannot participate in that earlier pass. Candidate shape tuples come
+/// from all existing shape-bearing monomorphizations: each companion is tried
+/// against tuples matching its shape-symbol count, and failed instantiations
+/// are skipped. Call rewriting then infers actual bindings and requires a
+/// corresponding concrete instance. Symbolic templates are retained separately
+/// for package linking; executable shape-size survivors fail closed.
 #[cfg(feature = "device")]
 fn finalize_air_backward_shapes(
     mut lowered: crate::mir::LoweredMirUnit<'_>,
@@ -2562,6 +2707,12 @@ fn finalize_air_backward_shapes(
     Ok(lowered)
 }
 
+/// Resolve definition-based companion calls to concrete shape instances in place.
+///
+/// Infers shape bindings from argument types and retypes destination locals or
+/// temps so later calls see concrete results. Values are tracked per block.
+/// Missing instances, incompatible arguments, and companion `TryCall` forms
+/// return errors; partial mutations belong to an unvalidated program only.
 #[cfg(feature = "device")]
 fn rewrite_air_backward_calls(
     functions: &mut [crate::mir::MirFunction],
@@ -2576,6 +2727,8 @@ fn rewrite_air_backward_calls(
         MirTerminatorKind,
     };
 
+    // Shape binding reads slot/value types, not full projection typing or
+    // constant inference; an unavailable witness contributes no bindings.
     fn operand_ty(
         locals: &[crate::mir::MirLocal],
         temps: &[crate::mir::MirTemp],
@@ -2698,6 +2851,10 @@ fn rewrite_air_backward_calls(
     Ok(())
 }
 
+/// Retain symbolic companion bodies and ordered shape parameters for package linking.
+///
+/// Existing generic parameter entries win; templates with no shape symbols
+/// need no sidecar row. The standalone program body is not removed here.
 #[cfg(feature = "device")]
 fn carry_air_backward_templates<'a>(
     mut lowered: crate::mir::LoweredMirUnit<'a>,
@@ -2741,6 +2898,10 @@ fn carry_air_backward_templates<'a>(
     lowered
 }
 
+/// Collect unique shape symbols in first-encounter order from parameters, then return type.
+///
+/// Recurses through tensor-like carriers, tuples, affine bases, and divisions.
+/// This order defines companion shape-argument keys; it is not alphabetical.
 #[cfg(feature = "device")]
 fn companion_shape_symbols(
     types: &crate::semantic::TypeTable,
@@ -2801,6 +2962,11 @@ fn companion_shape_symbols(
     symbols
 }
 
+/// Clone a companion template and substitute shape-dependent types and constants.
+///
+/// Extends `types` as needed and expands deferred vector operations. `None`
+/// means instantiation, constant substitution, or vector expansion failed;
+/// already-interned types are not rolled back.
 #[cfg(feature = "device")]
 fn finalize_air_backward_instance(
     types: &mut crate::semantic::TypeTable,
@@ -2857,6 +3023,10 @@ fn finalize_air_backward_instance(
     errors.is_empty().then_some(function)
 }
 
+/// Substitute shape bindings, including nested tuple elements, into a MIR type.
+///
+/// Newly interned types belong to `types`; `None` discards the instantiator's
+/// detailed error for this candidate so another shape combination may be tried.
 #[cfg(feature = "device")]
 fn instantiate_air_backward_type(
     types: &mut crate::semantic::TypeTable,
@@ -2886,6 +3056,7 @@ fn instantiate_air_backward_type(
     .ok()
 }
 
+/// Refuse the first executable function retaining a symbolic shape-size constant.
 #[cfg(feature = "device")]
 fn reject_shape_size_survivors(
     functions: &[crate::mir::MirFunction],
@@ -2907,6 +3078,7 @@ fn reject_shape_size_survivors(
     Ok(())
 }
 
+/// Lower the full analyzed module with default options; stage selection happens afterward.
 #[cfg(feature = "mir-wgsl")]
 #[cfg(feature = "mir-core")]
 fn lower_graphics_mir_with_context_for_target(
@@ -2929,6 +3101,7 @@ fn lower_graphics_mir_with_context_for_target(
     .map_err(mir_errors_to_spanned)
 }
 
+/// Run ordinary target lowering with default MIR options and optional AIR companions.
 #[cfg_attr(not(feature = "device"), allow(unused_variables))]
 #[cfg(feature = "mir-core")]
 fn lower_mir_with_context_for_target(
@@ -2946,6 +3119,10 @@ fn lower_mir_with_context_for_target(
     )
 }
 
+/// Prepare AIR types before MIR clones the arena, then install and revalidate companions.
+///
+/// The final carrier owns the validation proof for the transformed program.
+/// `no_fuse` controls companion fusion, not unrelated MIR lowering options.
 #[cfg_attr(not(feature = "device"), allow(unused_variables))]
 #[cfg(feature = "mir-core")]
 fn lower_mir_with_options_for_target(
@@ -2981,6 +3158,7 @@ fn lower_mir_with_options_for_target(
     Ok(lowered)
 }
 
+/// Lower and validate AIR, then bridge it to MIR without installing it in the destination token.
 #[cfg(feature = "device")]
 fn air_mir_from_analysis(
     analysis: &AnalyzedModule,
@@ -2997,12 +3175,14 @@ fn air_mir_from_analysis(
     Ok((air, air_mir))
 }
 
+/// Monotonic function-ID allocator whose u64 cursor can represent exhausted u32 space.
 struct FreshMirFunctionIds {
     next: u64,
 }
 
 #[cfg(feature = "device")]
 impl FreshMirFunctionIds {
+    /// Start above the highest existing ID, or at zero for an empty program.
     fn after(ids: impl IntoIterator<Item = crate::mir::MirFunctionId>) -> Self {
         let next = ids
             .into_iter()
@@ -3012,6 +3192,7 @@ impl FreshMirFunctionIds {
         Self { next }
     }
 
+    /// Allocate without wrapping; exhausted space remains an error on later calls.
     fn next(&mut self) -> Result<crate::mir::MirFunctionId, codegen::CodegenError> {
         let id = u32::try_from(self.next).map_err(|_| codegen::CodegenError {
             message: "MIR function id space exhausted".to_owned(),
@@ -3022,6 +3203,10 @@ impl FreshMirFunctionIds {
     }
 }
 
+/// Replace MIR functions by matching source definitions, preserving existing IDs and stages.
+///
+/// Source-less AIR functions are ignored; unmatched definitions get fresh IDs.
+/// The consuming patch revalidates all replacements in the destination context.
 #[cfg(feature = "device")]
 fn replace_air_lane_mir(
     lowered: crate::mir::LoweredMirUnit<'_>,
@@ -3040,9 +3225,8 @@ fn replace_air_lane_mir(
                     .position(|candidate| candidate.source == Some(source))
                 {
                     function.id = program.functions[index].id;
-                    // S3-A2: a differentiable device kernel (nucleum + `@ radix
-                    // backward`) is replaced by its AIR-lowered form but must KEEP its
-                    // kernel shader stage — the forward kernel is the primal itself.
+                    // AIR replacement must preserve a differentiable primal's
+                    // existing kernel stage: it is still the forward device entry.
                     if function.shader_stage.is_none() {
                         function.shader_stage = program.functions[index].shader_stage;
                     }
@@ -3060,9 +3244,10 @@ fn replace_air_lane_mir(
         })
 }
 
-/// Accepts a pre-built companion (from [`generate_companions_bottom_up`])
-/// and runs the validation/installation chain instead of calling
-/// [`transform_reverse_ad`] directly.
+/// Validate and install a companion already generated by the bottom-up call-graph walk.
+///
+/// Runs optional fusion, AIR-to-MIR validation, result-contract validation, and
+/// gradient-check admission before appending freshly numbered MIR functions.
 ///
 /// Interprocedural Call bindings were already resolved by bottom-up companion
 /// generation in the caller, so this function receives the finished companion
@@ -3135,7 +3320,7 @@ fn generate_air_lane_backward_with_companion<'a>(
         selected_outputs,
         return_ty: companion.return_ty,
         oracle: AirCompanionOracleRef { packet: "air-same-shape-derivative-oracle", case_family: "reverse_ad" },
-        // Tier 1 (AT1-1): driver-generated reverse-AD companions are
+        // Driver-generated reverse-AD companions are
         // success-only; a failable boundary must state its posture and
         // record its typed error facts explicitly instead of defaulting
         // silently.
@@ -3187,11 +3372,10 @@ fn generate_air_lane_backward_with_companion<'a>(
         backward_functions.push(function);
     }
 
-    // S3-A2 / Stage 3R F4: the relation facts are CARRIED forward (not
-    // discarded with the dummy proof) as the LOSSLESS entry — selected
-    // inputs (with the gradient-to-primal identity: each parameter names the
-    // companion result-tuple slot that carries its gradient), selected
-    // outputs, and device-residency — so the companion-aware materializer
+    // Carry the relation facts forward rather than discarding them with the
+    // admission proof: selected inputs retain the gradient-to-primal identity
+    // (the companion result-tuple slot for each parameter), along with selected
+    // outputs and device residency. This lets the companion-aware materializer
     // can lower the generated companion into a multi-output device kernel
     // without reconstructing the relation from names, shapes, or positions.
     // The selected-input positions reuse the checked conversions already
@@ -3200,6 +3384,10 @@ fn generate_air_lane_backward_with_companion<'a>(
     Ok((lowered, entry))
 }
 
+/// Append generated functions and retain typed primal/companion identity and gradient slots.
+///
+/// Device-resident primals give their companions compute stages. Revalidation
+/// must succeed before either the new carrier or relation entry is returned.
 #[cfg(feature = "device")]
 fn build_lossless_companion_entry<'a>(
     primal: &AirBackwardPrimal,
@@ -3221,11 +3409,9 @@ fn build_lossless_companion_entry<'a>(
         .collect();
     let selected_outputs: Vec<MirCompanionSelectedOutput> =
         vec![MirCompanionSelectedOutput { position: 0, ty: primal.ret_ty, upstream_gradient_ty: primal.ret_ty }];
-    // GT12 E15: a generated companion of a device-resident primal joins the
-    // same `DeviceProgram` as its primal, so it must carry the kernel launch
-    // stage the AIR-to-MIR form never states (`to_mir` installs `None`). This
-    // mirrors the S3-A2 stage-keep the primal itself gets in
-    // `replace_air_lane_mir`: ordinary dispatch keys a call on
+    // A generated companion of a device-resident primal joins the same device
+    // program, so it needs the kernel stage absent from AIR-to-MIR output.
+    // As with the primal replacement, ordinary dispatch keys a call on
     // `shader_stage == Some(Compute)`, so a stage-free companion would be
     // host-interpreted inside a device run. Host primals keep `None` — their
     // companions stay host helpers and reference-only execution stays
@@ -3273,8 +3459,9 @@ fn build_lossless_companion_entry<'a>(
 
 /// Convert AIR proof-chain error vectors into a single `CodegenError`.
 ///
-/// Each error type in the proof chain has a `kind` with a `label()` method
-/// and a `detail` field. This helper joins them into a diagnostic message.
+/// Uses each error's debug rendering as both a message clause and an `issue`
+/// argument. It does not inspect a typed error kind or retain source spans;
+/// empty input produces an empty argument list and a phase-only message.
 fn air_proof_errors_to_codegen<E: std::fmt::Debug>(phase: &str, errors: &[E]) -> codegen::CodegenError {
     let messages: Vec<String> = errors.iter().map(|error| format!("{error:?}")).collect();
     codegen::CodegenError {
@@ -3286,6 +3473,7 @@ fn air_proof_errors_to_codegen<E: std::fmt::Debug>(phase: &str, errors: &[E]) ->
     }
 }
 
+/// Preserve a Wasm emitter's named issue and rejected shape for driver diagnostics.
 #[cfg(feature = "mir-wasm")]
 #[cfg(feature = "mir-core")]
 fn wasm_text_codegen_error(error: crate::mir::MirWasmTextProbeError) -> codegen::CodegenError {
@@ -3298,6 +3486,7 @@ fn wasm_text_codegen_error(error: crate::mir::MirWasmTextProbeError) -> codegen:
     }
 }
 
+/// Preserve the LLVM emitter's category, shape, and detail in the codegen envelope.
 #[cfg(feature = "mir-llvm")]
 #[cfg(feature = "mir-core")]
 fn llvm_text_codegen_error(error: crate::mir::MirLlvmTextProbeError) -> codegen::CodegenError {
@@ -3311,9 +3500,11 @@ fn llvm_text_codegen_error(error: crate::mir::MirLlvmTextProbeError) -> codegen:
     }
 }
 
-// CLI analysis can already describe more surface than the Phase 03 Rust CLI
-// generator accepts. Keep the gap explicit here so unsupported programs fail
-// with CLI-shaped diagnostics instead of leaking backend assumptions.
+/// Return the first unsupported Rust CLI option or operand type.
+///
+/// Analysis can describe more CLI types than the generator accepts. Keep the
+/// gate here so unsupported contracts fail with CLI diagnostics before emission;
+/// rest operands additionally permit lists of text or numbers.
 fn phase03_cli_codegen_gap(program: &crate::cli::CliProgram) -> Option<(&'static str, String)> {
     for option in program
         .global_options
@@ -3365,10 +3556,10 @@ fn phase03_cli_codegen_gap(program: &crate::cli::CliProgram) -> Option<(&'static
     None
 }
 
-/// The scalar CLI types the Phase 03 Rust CLI generator supports.
+/// Scalar text, integer, float, and boolean types accepted by Rust CLI emission.
 ///
-/// Options and operands of any other type are rejected by
-/// [`phase03_cli_codegen_gap`] with a CLI-shaped diagnostic.
+/// List support is specific to rest operands and is checked separately by
+/// `phase03_cli_codegen_gap`; returning false here is not a blanket list refusal.
 fn is_cli_scalar_type(ty: &crate::cli::CliType) -> bool {
     matches!(
         ty,
@@ -3384,7 +3575,15 @@ fn is_cli_scalar_type(ty: &crate::cli::CliType) -> bool {
 /// This is the driver-facing carrier for a single source module: HIR, types,
 /// resolver, annotation metadata, function effects, resolved uses, qualified
 /// identities, CLI entry, and diagnostics from one analysis stamp. Consumers
-/// must not mix fields across source modules or analysis runs.
+/// must not mix fields across source modules or analysis runs. Symbols and
+/// type IDs are local to `interner` and `types`; definition and HIR IDs must
+/// match the resolver and side tables. Public mutation is not stamp-checked.
+///
+/// Source analysis performs semantic and target checks before assembly, while
+/// artifact constructors merely package caller-validated facts. This type is
+/// therefore not an unforgeable proof token. [`compile_analyzed`] rejects
+/// error-bearing diagnostics and qualifies for its selected target; consumers
+/// bypassing that entry must enforce their own required gates.
 #[derive(Clone)]
 pub struct AnalyzedModule {
     /// Coherence stamp shared by every fact family on this unit.
@@ -3402,7 +3601,8 @@ pub struct AnalyzedModule {
     pub shape_obligations: semantic::ShapeObligationTable,
 
     /// Per-target kernel width and range requirements inferred from this
-    /// module's semantic HIR snapshot.
+    /// module's semantic HIR snapshot. Device routes requiring admission refuse
+    /// a kernel with no requirement row; an empty report is not blanket support.
     pub kernel_requirements: semantic::passes::kernel_requirements::KernelRequirementsReport,
 
     /// Always-produced kernel-eligibility facts for every local typed
@@ -3428,6 +3628,7 @@ pub struct AnalyzedModule {
     pub presentation: HirPresentation,
 
     /// Runnable CLI contract discovered from source or supplied by package mode.
+    /// `None` selects ordinary module emission rather than the CLI handoff.
     pub cli_program: Option<crate::cli::CliProgram>,
 
     /// Target-neutral provenance for library imports and imported declarations.
@@ -3445,8 +3646,8 @@ pub struct AnalyzedModule {
     /// Portable qualified identities for imported declarations.
     pub qualified_identities: semantic::QualifiedIdentityTable,
 
-    /// Durable borrow-provenance and last-use summaries (SCR-04) carried
-    /// from the analyzed application; the durable F-CAP-04/05 authority.
+    /// Durable borrow-provenance and last-use summaries from the same analyzed
+    /// application, used without repeating borrow analysis in codegen.
     pub provenance: semantic::FunctionProvenanceTable,
 
     /// Package-local import identity facts for user-code cross-module calls
@@ -3455,45 +3656,54 @@ pub struct AnalyzedModule {
     pub package_import_identities: Option<PackageImportIdentities>,
 
     /// Analyzed provider units for this module's import edges, keyed by
-    /// import-path spelling (ARCH-U4 / S01-3; see [`ProviderUnitView`]).
+    /// import-path spelling (see [`ProviderUnitView`]).
     /// Populated by the program-layer contract walk where each target already
     /// parses; backend emission maps over the view instead of re-entering the
-    /// front half from disk. Empty for plain single-file compiles; carried
-    /// on load from the unit artifact (wire schema 14).
+    /// front half from disk. Empty when no carriage was supplied; artifact
+    /// loading restores serialized provider carriage separately.
     pub provider_units: ProviderUnitView,
 
     /// Compiler lane metadata collected from `@ radix lane ...` annotations.
+    /// Empty means no explicit lane rows were retained, not a backend capability claim.
     pub radix_lanes: RadixLaneMetadata,
 
     /// Compiler-owned GPU builtin call identities keyed by resolved definition.
+    /// Empty means none were registered in this module's semantic analysis.
     pub gpu_builtins: Vec<(crate::hir::DefId, radix_types::MirKernelBuiltin)>,
 
     /// Source-stage graphics facts collected before backend emission.
     #[cfg(feature = "mir-core")]
     pub graphics_source: GraphicsSourceFacts,
 
-    /// Files read at build time by `insere` embeds (D8.10), canonical paths.
+    /// Canonical paths of files read at build time by `insere` embeds.
     /// They are build inputs: a package driver that caches analysis must
     /// rebuild when one changes. Empty for loaded artifacts.
     pub embedded_inputs: Vec<std::path::PathBuf>,
 
-    /// Words this file's print statements render `true`, `false`, `none` and
-    /// `tuple` as: the file's own locale pack (frontmatter locale, else the
-    /// session pack), Latin when the file reads with no pack and for loaded
-    /// artifacts.
+    /// Words used to print booleans, absent options, and tuple markers.
+    /// Source analysis takes them from the resolved reader pack, or Latin when
+    /// no pack is used. Artifact constructors start with Latin tokens; the
+    /// artifact loader restores the serialized authored tokens separately.
     pub display_tokens: crate::runtime_contract::display_tokens::DisplayTokens,
 
-    /// Warnings and informational diagnostics accumulated before codegen.
+    /// Diagnostics retained before codegen; usually warnings or information.
+    /// Graphics fact collection or caller mutation can also leave errors here;
+    /// `compile_analyzed` refuses any error-bearing carrier before emission.
+    /// Empty means no diagnostics were retained, not that this value was validated.
     pub diagnostics: Vec<Diagnostic>,
 }
 
 impl AnalyzedModule {
     /// Construct an [`AnalyzedModule`] from individually reconstructed arenas.
     ///
-    /// This is the non-analysis entry point used by the HIR artifact loader
-    /// (U2.1–U2.4). Each arena is assembled by the loader from its wire
-    /// snapshot and then passed here; this constructor performs no
-    /// deserialization, parsing, or semantic analysis.
+    /// Caller must reconstruct mutually consistent arenas and semantic tables,
+    /// including a valid stamp; this constructor performs no deserialization,
+    /// semantic analysis, coherence checks, or target qualification.
+    ///
+    /// Delegates to [`Self::from_loaded_with_presentation`] with an empty
+    /// presentation sidecar. It cannot preserve authored trivia or spelling
+    /// witnesses that were not supplied; use that constructor when available.
+    /// The same empty/default auxiliary facts documented there apply here.
     #[must_use]
     pub fn from_loaded(
         analysis_stamp: semantic::AnalysisStamp,
@@ -3542,8 +3752,15 @@ impl AnalyzedModule {
     /// Construct an [`AnalyzedModule`] from individually reconstructed arenas
     /// plus the presentation sidecar.
     ///
-    /// This is the artifact-loader constructor (U-4): the loader reconstructs
-    /// HIR and its presentation together so the unit always carries both.
+    /// Caller must validate the reconstructed arenas and their agreement with
+    /// `analysis_stamp`; presentation anchors and semantic IDs must match `hir`.
+    /// This function only packages values and does not establish those facts.
+    ///
+    /// Shape obligations and kernel requirements start empty, package identities
+    /// are `None`, provider carriage and embedded inputs are empty, and display
+    /// tokens start Latin. Loaders must restore any serialized auxiliary facts
+    /// before a consumer relies on them. Diagnostics are retained verbatim,
+    /// including errors; target qualification is deferred to the consumer.
     #[must_use]
     pub fn from_loaded_with_presentation(
         analysis_stamp: semantic::AnalysisStamp,
@@ -3596,7 +3813,11 @@ impl AnalyzedModule {
         }
     }
 
-    /// Borrow the coherent analyzed-application fact families on this unit.
+    /// Borrow this unit's semantic arenas and side tables for downstream lowering.
+    ///
+    /// The view carries the existing stamp and optional package/CLI facts; it
+    /// does not validate public-field mutations, qualify a target, or reject
+    /// diagnostics. Its lifetime prevents it outliving the borrowed carrier.
     #[must_use]
     pub fn application_view(&self) -> AnalyzedModuleApplicationView<'_> {
         AnalyzedModuleApplicationView {
@@ -3624,11 +3845,12 @@ impl AnalyzedModule {
     }
 }
 
-/// Codegen-facing view of one analyzed module (C-D1a).
+/// Codegen-facing view of one analyzed module.
 ///
 /// The driver owns this implementation; codegen reads the same facts through
 /// [`CodegenAnalysis`] without naming `AnalyzedModule`. Every accessor borrows
-/// the unit's own arena, so emission never copies or re-derives a fact.
+/// the unit's own arena. Provider lookup instead owns a mutex guard and clones
+/// a retained failure message when that edge failed analysis.
 impl CodegenAnalysis for AnalyzedModule {
     fn interner(&self) -> &Interner {
         &self.interner
@@ -3701,7 +3923,7 @@ impl CodegenAnalysis for AnalyzedModule {
     }
 }
 
-/// Owned codegen view of one locked provider unit (C-D1a).
+/// Owned codegen view of one locked provider unit.
 ///
 /// [`CodegenAnalysis::provider`] hands the provider walk a value that owns the
 /// guard, so the walk boxes this wrapper. Provider units carry only the
@@ -3803,21 +4025,38 @@ impl CodegenAnalysis for ProviderAnalysisUnit<'_> {
     }
 }
 
-/// Source graphics metadata admitted through the ordinary frontend before MIR-backed emission.
+/// Source-stage entries and resolved shader-contract facts retained for graphics emission.
 ///
-/// Contract facts are the generic [`radix_mir::shader_contract`] records,
-/// ingested from resolved contract-role calls (see `shader_contract`); no
-/// Triga-shaped types or invented defaults live here.
+/// `collect_graphics_source_facts` reads the analyzed HIR, type arena, and
+/// interner before backend emission. Contract rows use the public
+/// `radix_mir::shader_contract` data model and are recognized by resolved call
+/// identity, not a library name or path spelling. Definition IDs remain local
+/// to the owning [`AnalyzedModule`].
+///
+/// Empty vectors mean no facts were collected, not that a default layout or
+/// pipeline was established. Collection reports malformed contracts through
+/// the module's diagnostics; holding this value alone is not an admission
+/// certificate. The builtin WGSL graphics path checks required facts later.
 #[derive(Debug, Clone, Default)]
 #[cfg(feature = "mir-core")]
 pub struct GraphicsSourceFacts {
+    /// Top-level functions annotated `vertex`, in HIR item order; empty means no vertex entry.
     pub vertex_entries: Vec<GraphicsVertexEntry>,
+    /// Top-level functions annotated `fragment`, in HIR item order; empty means no fragment entry.
     pub fragment_entries: Vec<GraphicsFragmentEntry>,
+    /// Source vertex layout rows; the builtin vertex path requires a nonempty layout.
     pub shader_vertex_attributes: Vec<radix_mir::ShaderVertexAttribute>,
+    /// Declared stage-varying rows, converted to vertex/fragment reflection without defaults.
     pub shader_varyings: Vec<radix_mir::ShaderVarying>,
+    /// Declared fragment output rows; the builtin fragment path requires at least one.
     pub shader_fragment_outputs: Vec<radix_mir::ShaderFragmentOutput>,
+    /// Declared graphics pipeline state rows. Combined-stage emission uses the first;
+    /// empty leaves pipeline reflection absent rather than inventing a state.
     pub shader_pipeline_states: Vec<radix_mir::ShaderPipelineState>,
+    /// Declared unbound resource rows used to build stage reflection.
     pub shader_resource_bindings: Vec<radix_mir::ShaderResourceBinding>,
+    /// Named resource-slot rows matched to bound stage parameters by source name.
+    /// Missing parameter matches are rejected during stage assembly.
     pub bound_resource_bindings: Vec<radix_mir::ShaderBoundResourceBinding>,
 }
 
@@ -3826,38 +4065,81 @@ pub struct GraphicsSourceFacts {
 /// type is resolved by; it is `None` for every other type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphicsStageParam {
+    /// Resolved parameter spelling, used to match a named resource-binding contract.
     pub name: String,
+    /// Struct definition in the owning module, or `None` for any non-struct type.
+    /// `Some` still needs a matching target-bound type contract before WGSL admission.
     pub type_def: Option<crate::hir::DefId>,
 }
 
+/// Source signature and body summary for a top-level `vertex` function.
+///
+/// Collection records facts without validating the graphics ABI. The builtin
+/// WGSL path requires exactly one vertex entry, no annotation payload, only
+/// target-bound parameters (or none), `vacuum` return, and no error type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphicsVertexEntry {
+    /// Source function definition in the owning module's semantic namespace.
     pub def_id: crate::hir::DefId,
+    /// Interned function name resolved to an owned spelling for reflection/emission.
     pub entry_name: String,
+    /// Sum of named fields and raw arguments across matching stage annotations.
+    /// Zero means the annotations carried no payload, not that none was present.
     pub annotation_payload_count: usize,
+    /// Ordinary parameter count plus one when a separate CLI-args parameter exists.
     pub param_count: usize,
+    /// Ordinary parameters in declaration order; excludes the separate CLI-args parameter.
     pub params: Vec<GraphicsStageParam>,
+    /// True only for an explicitly recorded semantic `vacuum` return type.
+    /// A missing return-type ID records false.
     pub returns_vacuum: bool,
+    /// Whether an alternate error return type is declared.
     pub has_error_type: bool,
+    /// Whether reflection may supply a default body or MIR must supply authored behavior.
     pub body_shape: GraphicsVertexBodyShape,
 }
 
+/// Source body classification shared by builtin vertex and fragment entries.
+///
+/// Compiler-injected runtime-provided locals do not count as authored statements.
+/// This classifies reflection-default eligibility, not the MIR emitter's entire
+/// supported subset; the `Unsupported` name does not itself reject a body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphicsVertexBodyShape {
+    /// Present block with no user statements, tail expression, or breakable marker.
+    /// Eligible for reflection-generated default behavior if lowering is unavailable.
     EmptyBlock,
+    /// Declaration has no body at all; not an authored empty block.
     Missing,
+    /// Contains authored structure that cannot use the empty-body default.
+    /// Graphics emission must obtain its behavior from successfully lowered MIR.
     Unsupported,
 }
 
+/// Source signature and body summary for a top-level `fragment` function.
+///
+/// Uses the same source-shape accounting as [`GraphicsVertexEntry`]. The builtin
+/// WGSL path independently requires exactly one fragment entry and declared
+/// output facts; a collected entry alone does not prove those requirements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphicsFragmentEntry {
+    /// Source function definition in the owning module's semantic namespace.
     pub def_id: crate::hir::DefId,
+    /// Interned function name resolved to an owned spelling for reflection/emission.
     pub entry_name: String,
+    /// Sum of named fields and raw arguments across matching stage annotations.
+    /// Zero means the annotations carried no payload, not that none was present.
     pub annotation_payload_count: usize,
+    /// Ordinary parameter count plus one when a separate CLI-args parameter exists.
     pub param_count: usize,
+    /// Ordinary parameters in declaration order; excludes the separate CLI-args parameter.
     pub params: Vec<GraphicsStageParam>,
+    /// True only for an explicitly recorded semantic `vacuum` return type.
+    /// A missing return-type ID records false.
     pub returns_vacuum: bool,
+    /// Whether an alternate error return type is declared.
     pub has_error_type: bool,
+    /// Whether reflection may supply a default body or MIR must supply authored behavior.
     pub body_shape: GraphicsVertexBodyShape,
 }
 
@@ -3867,14 +4149,14 @@ pub struct AnalyzeRequest {
     /// Optional package-level CLI program discovered while assembling the
     /// import graph. When present, the driver interns the CLI symbols into
     /// this source unit before semantic analysis so CLI bindings and lowered
-    /// HIR share the same symbol space.
+    /// HIR share the same symbol space. `None` runs source CLI discovery;
+    /// `Some` bypasses that discovery and must describe this source's CLI contract.
     pub cli_program: Option<crate::cli::CliProgram>,
     /// Fail-closed import contract for the resolver.
     pub contract: ModuleImportContract,
 }
 
-/// Explicit package admission facts for exported size-generic kernel
-/// templates (PKG-ADM, `device-fragments-v2`).
+/// Explicit package admission facts for exported size-generic kernel templates.
 ///
 /// Package analysis builds this from the unit's own package export surface:
 /// a top-level `@ publica`-tier export is demand-admissible as a package
@@ -3890,7 +4172,11 @@ pub struct PackageKernelTemplateAdmissions {
 }
 
 impl PackageKernelTemplateAdmissions {
-    /// Wrap a package export surface as the per-unit admission input.
+    /// Clone this source module's package export surface into admission facts.
+    ///
+    /// The caller must supply the module's actual exports. This constructor
+    /// does not verify them against HIR; only public-tier names are admitted,
+    /// and an empty map admits nothing.
     #[must_use]
     pub fn from_export_surface(
         exports: &BTreeMap<String, crate::semantic::passes::visibility_annotation::VisibilityTier>,
@@ -3912,7 +4198,17 @@ impl PackageKernelTemplateAdmissions {
 ///
 /// This is the analysis-only contract for compiler internals that need the
 /// typed HIR and diagnostics but not a backend artifact. It performs the same
-/// lex, parse, target-policy, CLI, and semantic phases as [`compile`].
+/// lex, parse, target-policy, CLI, and semantic phases as [`compile`], followed
+/// by target qualification, Rust borrow checks when selected, and kernel-template
+/// admission. The session target therefore affects analysis even without emission.
+/// `source` is raw text including frontmatter. `name` is diagnostic identity and
+/// the filesystem origin for embeds, not permission to discover import contracts.
+///
+/// Reader packs and embeds may read files, and qualification may evaluate
+/// build-time constants. Warnings are not promoted here. Inspect the returned
+/// diagnostics too: graphics fact collection can append errors after semantic
+/// success; [`compile_analyzed`] checks these before emission.
+///
 /// Standalone analysis carries no package admission facts, so the
 /// orphaned-annotation boundary stays fail-closed; package-aware
 /// callers use [`analyze_source_with_kernel_template_admissions`].
@@ -3920,8 +4216,9 @@ impl PackageKernelTemplateAdmissions {
 /// # Errors
 ///
 /// Returns diagnostic errors when lexing, parsing, target-policy checks,
-/// CLI analysis, or semantic analysis fail. Internal phase-contract violations
-/// are also reported as diagnostics.
+/// CLI analysis, semantic analysis, qualification, borrow checks, or template
+/// admission fail. Recovered parse errors can co-report with semantic errors;
+/// internal phase-contract violations also become diagnostics.
 pub fn analyze_source(
     session: &Session,
     name: &str,
@@ -3940,15 +4237,19 @@ pub fn analyze_source(
 /// [`analyze_source`] with explicit package kernel-template admissions.
 ///
 /// Identical pipeline; the admissions only widen the orphaned-annotation
-/// boundary for exported size-generic `@ kernel` templates (PKG-ADM), so a
+/// boundary for exported size-generic `@ kernel` templates, so a
 /// package API with no same-unit caller is not mistaken for an orphan.
-/// The admission is demand-only and produces no concrete instantiation.
+/// The admission is demand-only and produces no concrete instantiation. The
+/// caller must supply exports for this exact module, not another package member.
+/// Source handling, effects, target dependence, and warning policy are those of
+/// [`analyze_source`]. Diagnostic line numbers include the frontmatter prefix;
+/// spans remain relative to the peeled body.
 ///
 /// # Errors
 ///
 /// Returns diagnostic errors when lexing, parsing, target-policy checks,
-/// CLI analysis, or semantic analysis fail. Internal phase-contract violations
-/// are also reported as diagnostics.
+/// CLI analysis, semantic analysis, qualification, borrow checks, or template
+/// admission fail. Internal phase-contract violations also become diagnostics.
 pub fn analyze_source_with_kernel_template_admissions(
     session: &Session,
     name: &str,
@@ -4023,6 +4324,7 @@ fn detect_other_locale(config: &Config, source: &str, baseline: Option<&LocalePa
         .map(|(_, id)| id)
 }
 
+/// Wrap a better keyword-hit reading in an advisory; no candidate means no diagnostic.
 fn source_reads_as_other_locale_diagnostic(
     config: &Config,
     name: &str,
@@ -4042,8 +4344,11 @@ fn source_reads_as_other_locale_diagnostic(
     )
 }
 
-/// Advisory for a source read as Latin (no reader pack) that reads better as
-/// another built-in locale. The caller decides whether a locale was declared.
+/// Advisory probe for callers without a supplied baseline pack.
+///
+/// Despite this compatibility entry's name, the comparison baseline is the
+/// configured `en` default from `default_code_pack`, not the bare Latin lexer.
+/// The caller decides whether the source declared a locale; this probe does not.
 pub(crate) fn latin_source_reads_as_other_locale(config: &Config, name: &str, body: &str) -> Option<Diagnostic> {
     source_reads_as_other_locale_diagnostic(config, name, body, None)
 }
@@ -4055,6 +4360,11 @@ pub(crate) fn latin_source_reads_as_other_locale(config: &Config, name: &str, bo
 /// default or was declared by a manifest, `--locale`, or the source, so only
 /// the default `en` reading is second-guessed. The caller decides whether the
 /// source declared a locale itself.
+///
+/// Returns `None` for a non-`en` baseline or when no loadable built-in reader
+/// pack has more distinct keyword/type hits. Load failures of candidate packs
+/// are silently skipped. The probe may read pack files and lex `body` several
+/// times; it does not parse, typecheck, or prove the proposed locale is correct.
 #[must_use]
 pub fn source_reads_as_other_locale(
     config: &Config,
@@ -4099,6 +4409,12 @@ fn note_other_locale_reading(session: &Session, name: &str, peeled: &PeeledSourc
 
 /// Translate diagnostics whose spans were calculated against a peeled body
 /// back to physical source lines in the original document.
+///
+/// `body_byte_offset` must mark the body's UTF-8 boundary in `raw_source`.
+/// An out-of-range or non-boundary offset leaves the slice unchanged. Counts
+/// prefix line feeds and saturating-adds them only to present `line` fields;
+/// spans, columns, and source excerpts are not rewritten. Apply exactly once
+/// to body-relative diagnostics to avoid counting the prefix twice.
 pub fn adjust_diagnostic_lines_for_body(diagnostics: &mut [Diagnostic], raw_source: &str, body_byte_offset: u32) {
     let Some(prefix) = raw_source.get(..body_byte_offset as usize) else {
         return;
@@ -4114,6 +4430,12 @@ pub fn adjust_diagnostic_lines_for_body(diagnostics: &mut [Diagnostic], raw_sour
     }
 }
 
+/// Analyze a peeled body while keeping diagnostics body-relative.
+///
+/// Parse errors alone may continue to semantics, but the later aggregate gate
+/// rejects them before carrier assembly. Source display tokens are captured
+/// before the reader pack moves into semantic configuration. Qualification,
+/// Rust omission/borrow checks, and template admission follow semantic assembly.
 fn analyze_source_with_kernel_template_admissions_unadjusted(
     session: &Session,
     name: &str,
@@ -4194,9 +4516,9 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
         analyzed_unit_from_semantic(interner, cli_program, semantic_result, display_tokens, name, &mut diagnostics)
             .map_err(|()| diagnostics)?;
     unit.embedded_inputs = insere.inputs;
-    // Target qualification (D8.5): the build target's import binding, float
-    // folds and `praefixum` evaluation, so every backend receives literals.
-    // Faber re-emission and the FHIR artifact keep the authored form.
+    // Target qualification settles import bindings and, where enabled, float
+    // folds and build-time evaluation before emission. Source-preserving Faber
+    // and FHIR routes keep authored constant forms instead.
     if let Err(qualify_errors) = qualify::qualify_for_target(&mut unit, &session.config, name, body) {
         unit.diagnostics.extend(qualify_errors);
         return Err(unit.diagnostics);
@@ -4220,9 +4542,9 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
         }
     }
 
-    // DFV2-2: orphaned-annotation admission — fail closed at check stage, with
-    // the named issue leading the diagnostic list. PKG-ADM: package-supplied
-    // template admissions are the one package-mode widening of that boundary.
+    // Reject uncalled generic kernel annotations during analysis, rather than
+    // letting emission fail later with a generic zero-entry message. Explicit
+    // package export admissions widen only this diagnostic boundary.
     let orphan_diagnostics = nucleum_orphan_diagnostics(&unit, name, body, admissions);
     if !orphan_diagnostics.is_empty() {
         unit.diagnostics.splice(0..0, orphan_diagnostics);
@@ -4234,16 +4556,18 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
 
 /// Resolve a frontmatter `locale` id to a `LocalePack`.
 ///
-/// Pack sources in order: the configured language-pack root's own
-/// `<id>/pack.toml` (dev checkouts, planted test roots), then the
-/// config's product-supplied loader ([`Config::locale_pack_loader`], faber's
-/// embedded reader packs), so an installed binary resolves a declared locale
-/// with no checkout beside it. With no loader installed the root remains the
-/// only source and keeps its `no_root` / `load_failed` diagnostics.
+/// A configured root's `<id>/pack.toml`, when present, is authoritative: even
+/// a malformed pack returns its load failure rather than falling through.
+/// Otherwise consult [`Config::locale_pack_loader`], so installed products
+/// can resolve embedded reader packs without an adjacent checkout. Without a
+/// loader, a configured root still supplies its ordinary load-failed diagnostic.
+/// No pack is cached or installed in `config` by this function.
 ///
 /// # Errors
 ///
-/// Returns a `Diagnostic` when neither source can load the pack.
+/// Returns a boxed diagnostic for an empty ID, separators or `.`/`..` as the ID,
+/// an escaping pack path, a missing root with no loader, or a load failure. A loader's
+/// failure is returned directly; it does not trigger a root retry.
 pub(crate) fn resolve_frontmatter_locale_pack(config: &Config, locale_id: &str) -> Result<LocalePack, Box<Diagnostic>> {
     // Reject empty locale ids
     if locale_id.is_empty() {
@@ -4301,12 +4625,16 @@ pub(crate) fn resolve_frontmatter_locale_pack(config: &Config, locale_id: &str) 
     load_frontmatter_pack_from_root(root, locale_id)
 }
 
-/// Load `<root>/<locale_id>/pack.toml`, with the root's containment check.
+/// Load `<root>/<locale_id>/pack.toml`, rejecting a proven symlink escape.
+///
+/// Containment is checked only if both paths canonicalize successfully; failed
+/// canonicalization is left to the subsequent pack load. ID filtering belongs
+/// to `resolve_frontmatter_locale_pack`.
 ///
 /// # Errors
 ///
-/// Returns a `Diagnostic` when the resolved path escapes the root after
-/// symlink resolution or the pack cannot be loaded.
+/// Returns a boxed diagnostic when successfully canonicalized paths show an
+/// escape from the root, or when the pack cannot be loaded.
 fn load_frontmatter_pack_from_root(root: &std::path::Path, locale_id: &str) -> Result<LocalePack, Box<Diagnostic>> {
     let pack_path = root.join(locale_id).join("pack.toml");
 
@@ -4347,8 +4675,9 @@ fn frontmatter_locale_load_failed(locale_id: &str, detail: String) -> Box<Diagno
 
 /// The reader pack a source with no declared locale is read with: `en`.
 ///
-/// This is the single place the no-locale default is decided. The pack comes
-/// from the configured language-pack root like any source-declared locale.
+/// This is the single place the no-locale default is decided. Uses the same
+/// configured-root then product-loader resolution as source-declared locales;
+/// each call loads a pack rather than installing it into the session.
 ///
 /// # Errors
 ///
@@ -4358,22 +4687,26 @@ pub fn default_code_pack(config: &Config) -> Result<LocalePack, Box<Diagnostic>>
     resolve_frontmatter_locale_pack(config, DEFAULT_CODE_LOCALE_ID)
 }
 
+/// Parsed body, AST, and owning symbol arena plus the resolved input reader pack.
 struct ParsedSourceBody<'a> {
     body: &'a str,
     program: Program,
     interner: Interner,
-    /// The reader pack used for lexing this source (frontmatter locale > session config).
-    /// Threaded to the semantic analyzer so type spellings match the input locale.
+    /// Resolved reader pack shared with semantics so type spellings match lexing.
+    /// `None` means an explicit pack-free read, not an unresolved default.
     lex_pack: Option<LocalePack>,
 }
 
-/// Resolve the reader pack for a peeled source body: frontmatter locale >
-/// session config > no-locale default ([`default_code_pack`]).
+/// Resolve a peeled body's reader pack using the configured precedence.
 ///
-/// Shared by the analysis front end and the forma author path so both honor a
-/// source's `+++ locale = "…" +++` declaration (e.g. the English exempla
-/// corpus). Pushes diagnostics and returns `Err(())` when the frontmatter
-/// locale key is malformed or the declared or default pack cannot be loaded.
+/// An explicit session selection wins, even when its pack is `None` (the bare
+/// Latin lexer). Otherwise source frontmatter wins over a non-explicit session
+/// pack, then [`default_code_pack`] supplies `en`. Does not mutate the session.
+///
+/// # Errors
+///
+/// Appends a diagnostic and returns `Err(())` for a non-string locale key or
+/// an unloadable declared/default pack. Pack resolution may read files.
 pub(crate) fn resolve_peeled_lex_pack(
     session: &Session,
     peeled: &PeeledSource,
@@ -4418,6 +4751,11 @@ pub(crate) fn resolve_peeled_lex_pack(
     }
 }
 
+/// Peel raw source, parse its body, and immediately filter lexer locale candidates.
+///
+/// Used by internal source consumers that do not defer suggestions until full
+/// semantic diagnostics are available. Failures append to the caller's vector;
+/// no physical-line adjustment is performed here.
 fn parse_frontend_source<'a>(
     session: &Session,
     name: &str,
@@ -4448,7 +4786,7 @@ fn parse_frontend_source_deferring_locale<'a>(
 ) -> Result<ParsedSourceBody<'a>, ()> {
     let body = peeled.body;
 
-    // Resolve reader pack: frontmatter locale > session config > Latin default.
+    // Resolve once so lexing, semantic type spellings, and display tokens agree.
     let Ok(lex_pack) = resolve_peeled_lex_pack(session, peeled, diagnostics) else {
         return Err(());
     };
@@ -4496,7 +4834,7 @@ fn parse_frontend_source_deferring_locale<'a>(
         );
         return Err(());
     };
-    // Recovered-parse continuation (em-u3): when the parser recovered a partial
+    // When the parser recovered a partial
     // AST, keep the successfully-parsed top-level items for semantic analysis
     // so parse diagnostics and the recovered items' semantic diagnostics
     // co-report instead of the parse error masking the rest of the module.
@@ -4521,7 +4859,8 @@ fn parse_frontend_source_deferring_locale<'a>(
 /// existed in source), so semantic analysis of it would emit spurious
 /// diagnostics. Dropping those items lets the analysis entry run the clean
 /// remainder — parse errors co-report with the clean items' semantic
-/// diagnostics (the em-u3 continuation).
+/// diagnostics. With no error spans, all statements remain; entry metadata is
+/// left untouched by this top-level statement filter.
 pub(crate) fn recovered_program_items(mut program: Program, parse_error_spans: &[Span]) -> Program {
     program.statements.retain(|stmt| {
         !parse_error_spans
@@ -4531,6 +4870,7 @@ pub(crate) fn recovered_program_items(mut program: Program, parse_error_spans: &
     program
 }
 
+/// Apply syntax-level target restrictions before semantics; other targets add no checks here.
 fn collect_target_policy_diagnostics(
     target: Target,
     program: &Program,
@@ -4573,6 +4913,10 @@ fn collect_target_policy_diagnostics(
     }
 }
 
+/// Re-intern a supplied CLI contract or discover one from this source's AST.
+///
+/// `Ok(None)` means no CLI program was found. Preexisting parse errors do not
+/// stop continuation here, but any other error, including CLI errors, does.
 fn analyze_cli_program_for_source(
     cli_program_override: Option<crate::cli::CliProgram>,
     program: &Program,
@@ -4602,6 +4946,7 @@ fn analyze_cli_program_for_source(
     Ok(cli_program)
 }
 
+/// Semantic front-end inputs bundled with the diagnostic sink for one peeled source body.
 struct SemanticAnalysisInput<'a> {
     session: &'a Session,
     program: &'a Program,
@@ -4616,14 +4961,18 @@ struct SemanticAnalysisInput<'a> {
     name: &'a str,
     body: &'a str,
     diagnostics: &'a mut Vec<Diagnostic>,
-    /// Driver-resolved build-time embed files (`insere`, D8.10).
+    /// Driver-resolved embed bytes or rejections; semantic analysis performs no embed I/O.
     insere_files: semantic::insere::InsereFiles,
-    /// The reader pack used for lexing (frontmatter locale > session config).
+    /// The pack already selected for lexing, or `None` for a pack-free read.
     /// Used for type-spelling registration and HIR lowering so they match the
     /// input locale, not the output locale.
     lex_pack: Option<LocalePack>,
 }
 
+/// Run shared semantic passes using this source's import, locale, and embed facts.
+///
+/// Appends semantic diagnostics and requires semantic success, but intentionally
+/// leaves Rust-only borrow qualification to the later analyzed-carrier boundary.
 fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic::SemanticResult, ()> {
     let SemanticAnalysisInput {
         session,
@@ -4642,9 +4991,9 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     } = input;
 
     // Shared analysis without Rust-only borrow. `target` is still recorded so
-    // existing target-tagged checks (e.g. `@ nondum rs`) keep their authority
-    // until G2/G5 move them fully into TargetQualification. Borrow analysis is
-    // applied after the analyzed-application snapshot via `qualify_rust_borrow`.
+    // existing target-tagged checks (e.g. `@ nondum rs`) retain their effect.
+    // Rust borrow analysis runs after assembly via `qualify_rust_borrow`, so
+    // base semantic analysis does not duplicate that target-specific check.
     let mut pass_config = PassConfig::base();
     pass_config.target = session.config.target;
     pass_config.namespace_exports = namespace_exports;
@@ -4676,6 +5025,11 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     Ok(semantic_result)
 }
 
+/// Apply lane/target policy and return top-level definitions to omit for Rust libraries.
+///
+/// Faber re-emission and Rust/Go CLI routes bypass the MIR-lane target gate.
+/// The omission set is empty when no omission applies, including rejection;
+/// callers must inspect appended diagnostics before using that result.
 fn collect_lane_policy_diagnostics(
     lanes: &RadixLaneMetadata,
     hir: Option<&HirModule>,
@@ -4686,7 +5040,7 @@ fn collect_lane_policy_diagnostics(
 ) -> handroll::FxHashSet<DefId> {
     // CLI codegen on HIR-direct targets (Rust, Go) never needs MIR lowering.
     // Skip lane policy checks that would reject MIR/AIR lane annotations
-    // when the CLI codegen path is active (F-109). Do not expand this skip
+    // when the CLI codegen path is active. Do not expand this skip
     // to libraries — omit is a separate HirRust library path.
     if cli_program.is_some() && matches!(target, Target::HirRust | Target::HirGo) {
         return handroll::FxHashSet::default();
@@ -4718,9 +5072,17 @@ fn collect_lane_policy_diagnostics(
     handroll::FxHashSet::default()
 }
 
-/// Strip AIR-lane items, `@ radix backward` companions, and same-unit rust
-/// wrappers that reach them. Used again at rust crate assembly so emit cannot
-/// keep an item analysis already classified as omitted.
+/// Remove top-level AIR items, backward companions, and referring functions from HIR.
+///
+/// Computes a fixed point of top-level function-body `Path(DefId)` references,
+/// including references that are not calls, then retains all other items.
+/// `lanes` must refer to this HIR's definition namespace. An empty omission set
+/// leaves the module unchanged. Used again at Rust crate assembly to preserve
+/// analysis's omission decision.
+///
+/// This helper does not check library eligibility, diagnose dangling references,
+/// or rewrite resolver/presentation side tables. Callers must apply the relevant
+/// Rust library policy before treating the reduced HIR as an emit-ready program.
 pub fn omit_rust_library_air_items(hir: &mut HirModule, lanes: &RadixLaneMetadata) {
     let omit = rust_library_omit_defs(lanes, hir);
     if omit.is_empty() {
@@ -4729,6 +5091,10 @@ pub fn omit_rust_library_air_items(hir: &mut HirModule, lanes: &RadixLaneMetadat
     hir.items.retain(|item| !omit.contains(&item.def_id));
 }
 
+/// Compute a fixed point of AIR items, backward companions, and referring top-level functions.
+///
+/// Follows all function-body definition paths, not only calls; no typechecking
+/// or control-flow reachability is reconstructed here.
 fn rust_library_omit_defs(lanes: &RadixLaneMetadata, hir: &HirModule) -> handroll::FxHashSet<DefId> {
     let mut omit = handroll::FxHashSet::default();
     for (def_id, lane) in lanes.iter() {
@@ -4767,6 +5133,7 @@ fn rust_library_omit_defs(lanes: &RadixLaneMetadata, hir: &HirModule) -> handrol
     omit
 }
 
+/// Allow omission only without an entry and with at least one retained non-import item.
 fn rust_library_omit_applies(hir: &HirModule, omit: &handroll::FxHashSet<DefId>) -> bool {
     if omit.is_empty() || hir.entry.is_some() {
         return false;
@@ -4776,6 +5143,7 @@ fn rust_library_omit_applies(hir: &HirModule, omit: &handroll::FxHashSet<DefId>)
         .any(|item| !omit.contains(&item.def_id) && !matches!(item.kind, HirItemKind::Import(_)))
 }
 
+/// Detect retained top-level function bodies that still reference an omitted definition.
 fn rust_kept_item_reaches_omit(hir: &HirModule, omit: &handroll::FxHashSet<DefId>) -> bool {
     hir.items.iter().any(|item| {
         if omit.contains(&item.def_id) {
@@ -4790,7 +5158,7 @@ fn rust_kept_item_reaches_omit(hir: &HirModule, omit: &handroll::FxHashSet<DefId
     })
 }
 
-/// DFV2-2: named check-stage issue for an orphaned `@ nucleum` annotation.
+/// Stable analysis issue for an orphaned generic `@ nucleum` annotation.
 const NUCLEUM_ORPHAN_ISSUE: &str = "nucleum_orphaned_annotation";
 
 /// Canonical annotation family behind `@ nucleum` / `@ kernel`.
@@ -4819,15 +5187,13 @@ fn module_call_targets(module: &HirModule) -> handroll::FxHashSet<DefId> {
     collector.callees
 }
 
-/// DFV2-2 orphaned-annotation admission: an annotated `@ nucleum` function
-/// that yields zero concrete device entries in this unit — a size-generic
-/// with no same-unit call site — fails closed here, at check stage, instead
-/// of surfacing the generic zero-kernel codegen message later. Distinct from
-/// the v1 `nucleum_fragment_effect` effect diagnostics; never a warning.
+/// Diagnose generic kernel definitions with neither a direct call nor package admission.
 ///
-/// PKG-ADM package widening: an exported `@ publica` size-generic template
-/// admitted through package analysis is a package API, not an orphan. The
-/// admission only skips this diagnostic; it fabricates no concrete entry.
+/// Top-level functions and struct methods with bodies are checked. The direct
+/// HIR call-target set is a syntactic proxy for use, not a reachability or
+/// concrete-instantiation proof. Only top-level names can use the caller's
+/// package export admissions; methods must not inherit a same-named export.
+/// Returns analysis errors, never warnings, and creates no executable entries.
 fn nucleum_orphan_diagnostics(
     unit: &AnalyzedModule,
     name: &str,
@@ -4850,7 +5216,8 @@ fn nucleum_orphan_diagnostics(
         _ => Vec::new(),
     });
     for (is_top_level, def_id, function, annotations, definition_span) in annotated {
-        // Signature-only declarations defer to the DFV2-3 import/linkage channel.
+        // Signature-only declarations belong to import/linkage checking, not
+        // this source-body admission boundary.
         if !function.is_kernel || function.body.is_none() || function.type_params.is_empty() {
             continue;
         }
@@ -4858,7 +5225,7 @@ fn nucleum_orphan_diagnostics(
             continue;
         }
         let function_name = unit.interner.resolve(function.name);
-        // PKG-ADM demand admission: publica-tier package export, top-level
+        // Demand admission is restricted to a public-tier package export, top-level
         // function only. Unknown, `@ interna`, and `@ privata` callees stay
         // fail-closed below.
         if is_top_level && admissions.admits_template(function_name) {
@@ -4894,6 +5261,7 @@ fn nucleum_orphan_diagnostics(
     diagnostics
 }
 
+/// Collect all definition paths in a function body; a bodyless declaration yields an empty set.
 fn function_path_defs(function: &HirFunction) -> handroll::FxHashSet<DefId> {
     struct PathCollector {
         defs: handroll::FxHashSet<DefId>,
@@ -4916,6 +5284,11 @@ fn function_path_defs(function: &HirFunction) -> handroll::FxHashSet<DefId> {
     collector.defs
 }
 
+/// Require HIR and access facts, then build a stamped analyzed application and driver carrier.
+///
+/// Application construction checks the semantic fact families before exposing
+/// them. Diagnostics move into the carrier only on success. Graphics contract
+/// collection can append errors here after the caller's earlier error gate.
 fn analyzed_unit_from_semantic(
     interner: Interner,
     cli_program: Option<crate::cli::CliProgram>,
@@ -5011,10 +5384,10 @@ fn analyzed_unit_from_semantic(
 
 /// A presentation for a unit with no trivia data.
 ///
-/// Used by `from_loaded` before the artifact loader reconstructs the sidecar
-/// (schema-v1 artifacts carry no presentation; U-4 switches the loader to
-/// `from_loaded_with_presentation`). No real program-end boundary exists here,
-/// so the sidecar is deliberately empty.
+/// Used by the presentation-free artifact constructor and reduced provider
+/// views. With no source anchors to reconstruct, the program end uses ID zero
+/// and a default span as placeholders; consumers must not treat them as real
+/// authored boundaries.
 fn empty_presentation() -> HirPresentation {
     HirPresentation {
         owners: Vec::new(),
@@ -5047,6 +5420,7 @@ fn empty_presentation() -> HirPresentation {
     }
 }
 
+/// Collect stage summaries and identity-resolved contract rows, appending contract diagnostics.
 #[cfg(feature = "mir-core")]
 fn collect_graphics_source_facts(
     hir: &HirModule,
@@ -5068,6 +5442,7 @@ fn collect_graphics_source_facts(
     }
 }
 
+/// Summarize top-level vertex annotations and signatures in HIR item order, without ABI admission.
 fn collect_vertex_entries(
     hir: &HirModule,
     types: &semantic::TypeTable,
@@ -5104,6 +5479,7 @@ fn collect_vertex_entries(
     entries
 }
 
+/// Record ordinary parameters in declaration order, retaining nominal identity only for structs.
 fn stage_params(function: &HirFunction, types: &semantic::TypeTable, interner: &Interner) -> Vec<GraphicsStageParam> {
     function
         .params
@@ -5118,6 +5494,7 @@ fn stage_params(function: &HirFunction, types: &semantic::TypeTable, interner: &
         .collect()
 }
 
+/// Recognize a recorded vacuum return type; a missing type is not presumed vacuum.
 fn function_returns_vacuum(function: &HirFunction, types: &semantic::TypeTable) -> bool {
     matches!(
         function.ret_ty.map(|ty| types.get(ty)),
@@ -5125,6 +5502,7 @@ fn function_returns_vacuum(function: &HirFunction, types: &semantic::TypeTable) 
     )
 }
 
+/// Summarize top-level fragment annotations and signatures without synthesizing output facts.
 fn collect_fragment_entries(
     hir: &HirModule,
     types: &semantic::TypeTable,
@@ -5162,6 +5540,7 @@ fn collect_fragment_entries(
     entries
 }
 
+/// Distinguish default-eligible blocks from authored bodies, ignoring injected locals.
 fn vertex_body_shape(body: Option<&HirBlock>) -> GraphicsVertexBodyShape {
     let Some(body) = body else {
         return GraphicsVertexBodyShape::Missing;
@@ -5180,13 +5559,14 @@ fn vertex_body_shape(body: Option<&HirBlock>) -> GraphicsVertexBodyShape {
     GraphicsVertexBodyShape::EmptyBlock
 }
 
+/// Treat only error severity as a phase-stopping diagnostic; warnings remain non-fatal here.
 fn has_diagnostic_errors(diagnostics: &[Diagnostic]) -> bool {
     diagnostics.iter().any(Diagnostic::is_error)
 }
 
 /// Whether any *non-parse* error diagnostic is present.
 ///
-/// The recovered-parse continuation (em-u3) lets parse diagnostics co-report
+/// Recovered-parse continuation lets parse diagnostics co-report
 /// with the recovered items' semantic diagnostics, so the pre-semantic early
 /// exits must not trip on parse-phase errors. Non-parse errors still stop the
 /// pipeline as before.
@@ -5196,6 +5576,7 @@ fn has_non_parse_diagnostic_errors(diagnostics: &[Diagnostic]) -> bool {
         .any(|diag| diag.is_error() && diag.phase != DiagnosticPhase::Parse)
 }
 
+/// Emit one lane/target refusal per rejected metadata row, preserving metadata iteration order.
 fn collect_radix_lane_target_errors(lanes: &RadixLaneMetadata, target: Target, file: &str) -> Vec<Diagnostic> {
     lanes
         .iter()
@@ -5203,6 +5584,10 @@ fn collect_radix_lane_target_errors(lanes: &RadixLaneMetadata, target: Target, f
         .collect()
 }
 
+/// Refuse AIR/MIR lanes for the explicitly listed HIR-direct target identities.
+///
+/// `None` means this table has no refusal for the pair, not that the target
+/// feature is enabled or that lowering/emission supports the whole module.
 fn radix_lane_target_error(lane: RadixLane, target: Target, file: &str) -> Option<Diagnostic> {
     let target_name = target.as_str();
     let (message, issue, lane_name) = match (lane, target) {
@@ -5242,6 +5627,10 @@ fn radix_lane_target_error(lane: RadixLane, target: Target, file: &str) -> Optio
     )
 }
 
+/// Re-intern CLI option/operand bindings and command function names into the parser arena.
+///
+/// Package discovery can have used a different interner. Retain owned spellings
+/// and ordering while replacing the symbol handles semantic lowering observes.
 fn retarget_cli_program_symbols(
     mut cli_program: crate::cli::CliProgram,
     interner: &mut Interner,

@@ -1,7 +1,22 @@
-//! Lists (goal unit C5): `list<int>`, `list<string>` and `list<bool>` as
-//! pointers to arena-allocated `faber_list_<elem>` values, so every bind
-//! aliases (semantics R1). Methods resolve through the shared receiver
-//! intrinsic catalog, by what they do, not by their spelling.
+//! HIR list construction, access, receiver intrinsics, sorting, and display for C output.
+//!
+//! Receives analyzed expressions and element classes from `ty.rs`, using the emitter's matching
+//! type table and name catalog. Returns `Operand` values or statement text and records runtime
+//! requirements in `Support`; temporary names come from the emitter's counter. `expr.rs` owns
+//! general expression dispatch, stores, and operand sequencing; `stmt.rs` owns iteration. The
+//! runtime implementations and storage layout live in `runtime/c/faber.h`, except for generated
+//! genus-list families in `genus.rs`.
+//!
+//! A list operand is an arena-object pointer: ordinary binding aliases it. Empty lists still have
+//! an object, even when their item buffer is null. Bounded literals carry the runtime `fixed` flag
+//! unless an unbounded ascription is active. Element stores must preserve their class's checked
+//! or modular conversion rule; the element carrier alone does not encode that rule.
+//!
+//! Unsupported types, argument forms, or operations return `CodegenError`; malformed byte-buffer
+//! payloads have a separate validation error. Emission only constructs text and emitter state, with
+//! no file or process I/O. Bounds, capacity, allocation, and arithmetic failures in generated calls
+//! are runtime traps, not compiler diagnostics. `lib.rs` assembles the output and uses recorded
+//! allocation requirements to decide whether to emit again with the hidden arena parameter.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -17,7 +32,8 @@ use radix_types::{BitsWidth, MirCollectionOp};
 use std::fmt::Write as _;
 
 impl Emitter<'_> {
-    /// The list class of an expression's own type.
+    /// Classify the expression's resolved type as a supported list and return its element class.
+    /// Missing types, unsupported types, and non-list classes return a named rejection.
     fn list_elem(&self, expr: &HirExpression) -> Result<Elem, CodegenError> {
         let Some(ty) = expr.ty else {
             return Err(unsupported("list without a resolved type"));
@@ -28,8 +44,9 @@ impl Emitter<'_> {
         }
     }
 
-    /// The capacity of a bounded list type (`list<int, size 8>`), peeling aliases.
-    /// `None` for an unbounded list, or a capacity not known at compile time.
+    /// Read a literal capacity from a bounded list type, recursively peeling aliases.
+    /// `None` means either no bounded-list type or an index expression other than a literal;
+    /// this does not evaluate symbolic capacities. The ID must belong to `self.types`.
     fn list_capacity(&self, ty: radix_types::TypeId) -> Option<u64> {
         match self.types.get(ty) {
             radix_types::Type::Alias(_, inner) => self.list_capacity(*inner),
@@ -43,7 +60,8 @@ impl Emitter<'_> {
         }
     }
 
-    /// Whether a type is a bounded list (`list<T, size N>`), peeling aliases.
+    /// Test for a bounded-list type after peeling aliases, without requiring a known capacity.
+    /// The ID must belong to `self.types`; reference wrappers are not peeled here.
     pub(crate) fn is_bounded_type(&self, ty: radix_types::TypeId) -> bool {
         match self.types.get(ty) {
             radix_types::Type::Alias(_, inner) => self.is_bounded_type(*inner),
@@ -52,18 +70,27 @@ impl Emitter<'_> {
         }
     }
 
-    /// Whether an expression's value is a bounded list the runtime must mark
-    /// `fixed`: its type says so, and no ascription to `list<T>` is in force.
+    /// Decide whether literal construction must preserve bounded storage.
+    /// An active unbounded ascription overrides the expression's bounded type. A missing
+    /// expression type yields false here; construction separately requires a resolved list type.
     fn is_fixed(&self, expr: &HirExpression) -> bool {
         !self.unbounded_literals && expr.ty.is_some_and(|ty| self.is_bounded_type(ty))
     }
 
+    /// Attach the list class to generated text and register its storage declarations.
+    /// This does not mark effects; callers preserve their operands' effects or mark a loop.
     fn list_operand(&mut self, text: String, elem: Elem) -> Operand {
         self.need_class(Ty::List(elem));
         Operand::new(text, Value::List(elem))
     }
 
-    /// `empty`: a new list with no storage yet.
+    /// Emit a fresh empty list object of the expression's resolved list type.
+    /// Growable lists start without an item buffer; bounded lists reserve their literal capacity
+    /// and are fixed. Records allocation support; generated allocation failures trap at runtime.
+    ///
+    /// # Errors
+    /// Rejects missing/non-list or unsupported types, unavailable element spellings, and bounded
+    /// capacities that are not known here.
     pub(crate) fn empty_list(&mut self, expr: &HirExpression) -> Result<Operand, CodegenError> {
         let elem = self.list_elem(expr)?;
         self.support.need(Helper::List(elem, ListOp::New));
@@ -82,14 +109,14 @@ impl Emitter<'_> {
         Ok(self.list_operand(text, elem))
     }
 
-    /// `|de ad be ef|`: a byte-buffer literal. The front end validated the
-    /// hex payload when it typed the literal (`check_octeti_literal`), so a
-    /// decode failure here is a compiler defect, not a program error. The
-    /// literal's own type is always the unbounded byte list
-    /// (`TypeTable::octeti_list`: an array of `b8`), so the bytes are stored
-    /// faithfully as one fresh arena `faber_list_b8` — the same carrier and
-    /// copy a `[0xde, 0xad]` list literal builds — and `||` is `empty` (a
-    /// list with no storage yet).
+    /// Decode an interned hex byte-buffer payload into a fresh growable `b8` list expression.
+    /// The symbol must resolve in this emitter's name catalog. Semantic analysis should already
+    /// have validated the payload. Empty payloads allocate only the list object. Nonempty
+    /// payloads copy the decoded bytes through a C compound array; both record allocation support.
+    ///
+    /// # Errors
+    /// Decode failure returns a `CodegenError` with the validation detail rather than panicking;
+    /// this error does not use the unsupported-issue form.
     pub(crate) fn octeti_literal(&mut self, symbol: Symbol) -> Result<Operand, CodegenError> {
         let elem = Elem::Bits(BitsWidth::B8);
         let raw = self.names.resolve_symbol(symbol);
@@ -116,7 +143,15 @@ impl Emitter<'_> {
         Ok(self.list_operand(call, elem))
     }
 
-    /// `[a, b, c]`: the elements, evaluated in order, copied in one call.
+    /// Emit a list literal, settling each element to the resolved list element class.
+    /// Non-spread elements are sequenced before a single runtime copy when their effects require
+    /// it. Empty literals use `empty_list`; any spread selects growable push-based construction.
+    /// Otherwise a bounded type selects fixed storage, using its literal capacity when known
+    /// and the element count when not.
+    ///
+    /// # Errors
+    /// Rejects missing/unsupported list types, inferred elements, incompatible element or spread
+    /// classes, and element-emission/spelling failures.
     pub(crate) fn list_literal(
         &mut self,
         expr: &HirExpression,
@@ -148,7 +183,7 @@ impl Emitter<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         self.support.need(Helper::List(elem, ListOp::Of));
-        // WHY: a bounded literal reserves its declared capacity, not its
+        // A bounded literal reserves its declared capacity, not its
         // length: the spare cells hold typed zero and a later push may grow to
         // `N`. An inferred literal's capacity is its own length, and a list
         // with no capacity is the growable carrier.
@@ -181,10 +216,10 @@ impl Emitter<'_> {
         Ok(operand.with_effect(effect))
     }
 
-    /// A list literal carrying a `spread`: the length is known only at run
-    /// time, so the list is built by pushing each element (a spread list
-    /// appends all of its elements) in source order into one statement
-    /// expression. The result is growable, as the runner's is.
+    /// Build a growable list in a GNU statement expression when a spread makes its length dynamic.
+    /// Push statements preserve source order and the result is marked effectful. A spread must
+    /// have exactly the destination list's element class; inferred elements and non-list or
+    /// differently typed spreads return a named rejection. No bounded capacity is preserved.
     fn list_spread_literal(
         &mut self,
         elements: &[HirArrayElement],
@@ -232,8 +267,14 @@ impl Emitter<'_> {
         Ok(self.list_operand(text, elem).with_effect(true))
     }
 
-    /// One element value of class `elem`: an exact value that arrives with
-    /// no store node narrows like any unwrapped store.
+    /// Emit one collection element, key, or value with the required storage conversion.
+    /// Exact integers pass through `fit`; sized, modular, and raw-bits classes use `settle`
+    /// so a missing explicit store cannot silently truncate a checked value. Returns the
+    /// matching read-form `Operand`. Runtime range failures remain in generated checks;
+    /// this routine does not execute them.
+    ///
+    /// # Errors
+    /// Propagates expression/store-conversion failures and rejects a remaining read-form mismatch.
     pub(crate) fn element(
         &mut self,
         value: &HirExpression,
@@ -262,7 +303,13 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
-    /// `xs[i]`: a checked read.
+    /// Emit bracket access for a list, delegating text access to `text_index`.
+    /// Lists require an integer read-form index. The generated list helper traps for a negative
+    /// or out-of-bounds index rather than returning an optional. Receiver and index effects are
+    /// sequenced by `list_at_operands`.
+    ///
+    /// # Errors
+    /// Rejects unsupported base/index classes; operand, text-index, and spelling errors propagate.
     pub(crate) fn list_read(
         &mut self,
         base: &HirExpression,
@@ -282,8 +329,13 @@ impl Emitter<'_> {
         self.list_at_operands(list, position, elem)
     }
 
-    /// The checked element read from already-evaluated list and position
-    /// operands. Shared by the plain read and the `x![i]` assertion read.
+    /// Emit a trapping element read from already-lowered list and position operands.
+    /// The caller must provide a list of `elem` and an integer index; this function does not
+    /// recheck those classes. Their text is not yet evaluated: `sequence` binds it when needed
+    /// to preserve order. Returns the element's read form with both input effect flags carried.
+    ///
+    /// # Errors
+    /// Propagates temporary-binding or element-family spelling errors.
     pub(crate) fn list_at_operands(
         &mut self,
         list: Operand,
@@ -311,7 +363,13 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::from(elem.ty())).with_effect(effect))
     }
 
-    /// `xs[i] ← value` as a statement line.
+    /// Emit an indexed list assignment as one semicolon-terminated statement.
+    /// Requires a list, an integer index, and a value accepted by `element`. Generated bounds
+    /// checks trap at runtime; the element store follows its class's rule.
+    ///
+    /// # Errors
+    /// Rejects non-list bases, noninteger indices, and more than one effectful operand because
+    /// this path does not sequence C call arguments. Operand/store/spelling errors propagate.
     pub(crate) fn list_write(
         &mut self,
         base: &HirExpression,
@@ -352,7 +410,16 @@ impl Emitter<'_> {
         ))
     }
 
-    /// A method on a list, resolved through the receiver intrinsic catalog.
+    /// Dispatch a list receiver method through the shared intrinsic catalog and C subset.
+    /// The receiver needs a resolved list type and arguments must be positional, unspread, and
+    /// unmarked. Genus lists permit only length, emptiness, and append. `result_ty` is the
+    /// analyzed call-result type: higher-order mapping and reduction use it to choose output
+    /// storage. Effects and helper requirements are attached by the selected emission path.
+    ///
+    /// # Errors
+    /// Rejects missing/unsupported receiver types, catalog misses, unsupported operations,
+    /// argument forms/classes, and missing result facts required by higher-order operations.
+    /// Errors from operand lowering, storage conversion, and helper spelling propagate.
     pub(crate) fn list_method(
         &mut self,
         result_ty: Option<radix_types::TypeId>,
@@ -402,7 +469,8 @@ impl Emitter<'_> {
             }
             IntrinsicMirKind::Collection(MirCollectionOp::Length) => {
                 let text = format!("({})->len", list.text);
-                // A pure length read is a 64-bit fast-path leaf (C4).
+                // A pure length read can participate in the checked 64-bit arithmetic fast path;
+                // an effectful receiver must not be evaluated again by an overflow fallback.
                 let narrow = (!list.effect).then(|| crate::expr::Narrow::leaf(&text));
                 let mut operand = Operand::new(text, Value::Int).with_effect(list.effect);
                 operand.narrow = narrow;
@@ -446,12 +514,17 @@ impl Emitter<'_> {
         }
     }
 
-    /// A higher-order list method — `filter`, `map`, `reduce`, `cumulate`,
-    /// `all`, `any` — over a non-capturing predicate or reducer. The body is
-    /// one GNU statement expression holding a `for` over the list's items;
-    /// each item is passed to the function pointer (with the hidden arena
-    /// when the program allocates). `reduce`/`cumulate` carry the accumulator
-    /// through the loop; `all`/`any` short-circuit.
+    /// Emit a higher-order list intrinsic as a GNU statement-expression loop.
+    /// Requires a function-value operand with a `Type::Func` signature in this emitter's table;
+    /// closure capture restrictions are enforced by function-value emission elsewhere. Predicate
+    /// and mapper signatures need one parameter; reducers need two and an initial accumulator.
+    /// Semantic analysis must supply compatible parameter/result types: this checks counts and
+    /// output classes, not full callback assignability. Missing required result classes reject.
+    ///
+    /// The source list is held once. `all`/`any` short-circuit (empty results are true/false);
+    /// filter/map return fresh lists. Reduce starts with the supplied accumulator even on an
+    /// empty list; cumulate returns each updated accumulator, excluding the initial value.
+    /// Calls include the hidden arena when active, and every result is marked effectful.
     fn list_higher_order(
         &mut self,
         list: Operand,
@@ -593,9 +666,16 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::from(result_class)).with_effect(true))
     }
 
-    /// `sort via asc|desc ex xs` (values) or `de m` (a map's keys): a new
-    /// list, ordered by value. Equal elements are identical, so stability
-    /// cannot show; floats order by IEEE totalOrder, text by code point.
+    /// Emit a fresh sorted list from a list, set, or map projection.
+    /// For maps, `keys` chooses keys rather than values; it has no effect on lists or sets.
+    /// Descending order reverses an ascending copy. Runtime helpers order floats by total-order
+    /// keys and text by UTF-8 byte order, which preserves code-point order for valid UTF-8.
+    /// Records allocation support and carries the source's effect flag; neither sorting nor
+    /// allocation happens during emission.
+    ///
+    /// # Errors
+    /// Rejects genus elements or sources other than lists, sets, or maps; propagates source and
+    /// helper-family spelling errors.
     pub(crate) fn sort_values(
         &mut self,
         direction: radix_hir::HirSortDirection,
@@ -641,8 +721,12 @@ impl Emitter<'_> {
         Ok(self.list_operand(text, elem).with_effect(list.effect))
     }
 
-    /// The rest of the list methods this target has: reads of an end or an
-    /// element (an optional), membership, copies, ordering, the ends removed.
+    /// Prepare supported list queries and select optional-read or transform emission.
+    /// The intrinsic entry determines whether an index returns an optional. Only optional reads
+    /// require an `Inner` representation; lack of one does not by itself reject sums or copies.
+    /// Genus queries, unsupported argument shapes/classes, and unsupported operations reject.
+    /// Arguments are sequenced after the receiver; removing an end or reversing in place is
+    /// marked effectful even with pure inputs so sibling reads observe the mutation in order.
     fn list_query(
         &mut self,
         list: Operand,
@@ -732,7 +816,11 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value).with_effect(effect))
     }
 
-    /// Emit optional end, indexed, and removed reads.
+    /// Emit an optional end/index/removal read from operands prepared by `list_query`.
+    /// The slice must contain the receiver and, for indexing, its integer position; indexing the
+    /// slice otherwise panics. `inner` must represent `elem`. Missing elements, including either
+    /// out-of-range index direction or an empty list, become none through `optional_call`.
+    /// Returns an error for operations outside this family; outer emission attaches effects.
     fn list_query_optional_read(
         &mut self,
         elem: Elem,
@@ -775,7 +863,10 @@ impl Emitter<'_> {
         })
     }
 
-    /// Emit extremum reads and the non-optional queries.
+    /// Emit integer argmin/argmax as an optional index, or delegate other queries.
+    /// Requires the prepared receiver at `operands[0]`. Runtime extrema helpers return the first
+    /// extremum index, or none on empty lists; only `Elem::Int` has this path. Effects and
+    /// sequencing are supplied by `list_query`, not this returned operand.
     fn list_query_read(
         &mut self,
         elem: Elem,
@@ -805,7 +896,11 @@ impl Emitter<'_> {
         })
     }
 
-    /// Emit membership, ordering, slicing, and aggregate list queries.
+    /// Emit supported non-optional queries from a class-checked, prepared operand slice.
+    /// Operand positions follow `list_query` (receiver first); missing positions panic. Copying
+    /// transforms allocate growable lists, while reverse-in-place returns void. Integer sums
+    /// produce exact intermediates, leaving narrowing to a later store. Unsupported operation/
+    /// element combinations return a named rejection; the caller supplies sequencing and effects.
     fn list_query_transform(
         &mut self,
         elem: Elem,
@@ -887,8 +982,8 @@ impl Emitter<'_> {
                 self.support.need(Helper::Add);
                 Operand::new(format!("faber_list_i64_sum({})", o(0)), Value::Exact)
             }
-            // A sized list sums exactly, in the ether: the width applies
-            // only where the total is stored, never per element.
+            // Sized elements do not constrain the accumulated total: its width is checked
+            // only at a later store, not after each addition.
             MirCollectionOp::Sum if matches!(elem, Elem::Sized(_)) => {
                 self.support.need(Helper::Types);
                 self.support.need(Helper::Add);
@@ -901,8 +996,16 @@ impl Emitter<'_> {
         })
     }
 
-    /// An optional element read: `call` fills the slot named `slot` and says
-    /// whether there was one.
+    /// Wrap an out-parameter helper call as an optional element expression.
+    /// `slot` must be a fresh C identifier already referenced by `call`; this consumes the next
+    /// temporary counter value but does not choose the name. The helper must leave the slot
+    /// unchanged on failure and return presence. `inner` must be the optional form of `elem`.
+    /// Scalar slots start at zero and carry the helper's flag; pointer slots start at null and
+    /// use null as absence, discarding the flag. No effect or support metadata is added here:
+    /// callers must register the helper/classes and attach effects to the wrapped result.
+    ///
+    /// # Errors
+    /// Propagates element C-type spelling errors.
     pub(crate) fn optional_call(
         &mut self,
         elem: Elem,
@@ -923,7 +1026,13 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Opt(inner)))
     }
 
-    /// How `print` and a template hole show a list, as the runner does.
+    /// Build a list-display call for printing or interpolation and register allocation support.
+    /// `text` must evaluate to a list of `elem`. Boolean lists receive the configured true/false
+    /// display tokens; other classes use their runtime family. Returns C text that allocates its
+    /// display string at runtime; it does not print itself.
+    ///
+    /// # Errors
+    /// Rejects genus lists and propagates element-spelling or display-token literal errors.
     pub(crate) fn show_list(&mut self, text: &str, elem: Elem) -> Result<String, CodegenError> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("display of a list of genus"));

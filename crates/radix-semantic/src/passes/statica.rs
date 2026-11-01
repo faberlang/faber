@@ -27,10 +27,17 @@
 //! suppress cascades. An empty diagnostic list can still include deferred or
 //! opaque values, not just scalar literals.
 //!
-//! `Praefixum` is deferred, never executed here. The module driver's `praefixum`
-//! support evaluates it through MIR, installs the result, and folds again before
-//! emission. This file itself performs no I/O or process execution; its only
-//! mutations are to the supplied HIR and interner during successful rewriting.
+//! Folding replaces `HirConst::value`; the authored initializer is kept on
+//! `HirStatic::authored` so Faber re-emission prints the source, not the
+//! folded value.
+//!
+//! A `praefixum { … }` initializer (D8.4) is not evaluated here: the driver
+//! runs it on the MIR runner, substitutes the literal, and calls [`fold`]
+//! again so constants that read it fold too.
+//!
+//! D5.7: a top-level `fixum`/`varia` store (`←`, `↤`, `↢`, `varia`) is SEM062
+//! `top_level_binding`: module-level state is a compile-time constant
+//! (`const T X = e`) or does not exist.
 
 use crate::file_interface::InterfaceConstValue;
 use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type, TypeTable};

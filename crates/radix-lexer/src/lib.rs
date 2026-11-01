@@ -1,49 +1,42 @@
-//! Lexical front end for Faber source text (foundation crate).
+//! UTF-8 source tokenization, symbol storage, and reader-surface metadata for Faber.
 //!
-//! Package `radix` re-exports this crate as `radix::lexer` so embedding paths
-//! stay stable while the crate DAG grows.
+//! [`lex`] and [`lex_with_locale_pack`] accept one source body and return an
+//! owned [`LexResult`]: source-ordered tokens ending in EOF, their matching
+//! [`Interner`], lexical errors, non-fatal advisories, and keyword/type identity
+//! side tables. The caller supplies already-loaded text, strips frontmatter if
+//! needed, and must keep the body within `u32::MAX` bytes for span coordinates;
+//! the lexer entry points do not enforce that length limit.
 //!
-//! This module is the compiler boundary between raw UTF-8 source and the token
-//! stream consumed by the parser. It owns source-position spans, token and
-//! literal representation, keyword spelling policy, Unicode identifier
-//! normalization, and lexical diagnostics. Later phases should not re-interpret
-//! raw source spelling when a token, span, or interned symbol already carries
-//! the contract they need.
+//! `scan.rs` owns token recognition and recovery, `cursor.rs` tracks UTF-8 byte
+//! boundaries, `token.rs` defines token data, and `keywords.rs` owns the canonical
+//! Latin keyword registry. The public literal modules decode payloads; delimiter
+//! recognition stays in the scanner. Reader-pack loading and grammar decisions
+//! live downstream, not here. The `radix` facade re-exports this crate as `lexer`.
 //!
-//! TOKENIZATION POLICY
-//! ===================
-//! - Lexing is single-pass and error-resilient: malformed input records a
-//!   diagnostic and scanning continues where the cursor can recover.
-//! - Spans are byte offsets into the original source; they preserve exact
-//!   source locations even when identifiers are NFKC-normalized for symbol
-//!   identity. Literal and comment payloads keep source bytes (no NFKC).
-//! - Language keywords lex as identifiers. The scanner records latin identity
-//!   keys for registered spellings; the parser claims them by identity.
-//!   `§` is valid only inside string templates.
-//! - The lexer does not own grammar recovery. It emits `Error` tokens and
-//!   structured [`LexError`] values; parser and diagnostic layers decide how to
-//!   present or recover from the surrounding syntax.
+//! Spans address the original source bytes. Identifier symbols use NFKC-normalized
+//! text; literal and comment payloads are interned without normalization. All
+//! symbols must remain paired with the producing interner. Keyword words still
+//! lex as identifiers: recorded Latin keys let the parser claim grammar slots
+//! without replacing localized identifier payloads with canonical Latin text.
 //!
-//! INVARIANTS
-//! ==========
-//! - Every successful lex emits a terminal EOF token, even when errors were
-//!   collected earlier in the stream.
-//! - Tokens and symbols must travel with the [`Interner`] returned in the same
-//!   [`LexResult`]; symbol ids are local to one lexer instance.
-//! - Lexer errors are diagnostics, not panics. Invalid user source should not
-//!   crash this phase.
+//! Scanning continues after malformed tokens where recovery permits, collecting
+//! [`LexError`] data and often `TokenKind::Error` tokens; every completed run
+//! appends EOF even with errors. A token stream's presence is not acceptance.
+//! `radix-parser` consumes the result and refuses syntax construction on lexical
+//! errors; semantic analysis and HIR production follow parsing. Advisories do
+//! not make [`LexResult::success`] false. The lexer returns diagnostics as data,
+//! performs no file or process operations, and owns no global symbol table.
 
 mod cursor;
 mod keywords;
 mod scan;
 mod token;
 
-/// Literal payload contracts: the lexer reports raw `Ascii`/`Octeti`/`Textus`
-/// tokens with shallow delimiter matching; these modules own the source-level
-/// decode/escape/validation contracts shared by semantic analysis, forma, and
-/// MIR lowering.
+/// Single-quoted ASCII payload decoding and validation; delimiter scanning stays in the lexer.
 pub mod ascii_literal;
+/// Pipe-delimited hexadecimal payload decoding; returns bytes rather than assigning a type.
 pub mod octeti_literal;
+/// Text payload escape decoding and delimiter-specific escape validation.
 pub mod textus_literal;
 
 #[cfg(test)]
@@ -60,30 +53,32 @@ mod regex_literal_census_tests;
 
 use std::collections::HashMap;
 
+/// UTF-8 source cursor; token recognition is owned by the scanner.
 pub use cursor::Cursor;
+/// Canonical keyword metadata and queries, defined in `keywords.rs`.
 pub use keywords::{
     KeywordGroupSpec, KeywordGroupValidationError, KeywordKind, KeywordOwner, KeywordScope,
     KeywordSpec, keyword_allowed_as_ident, keyword_group_specs, keyword_specs,
     keyword_spelling_for_token, keyword_token_kind, lookup_keyword_spec, validate_keyword_groups,
 };
+/// Stable issue facts emitted by the scanner for specific lexical failures.
 pub use scan::{HOMOGLYPH_ISSUE, INLINE_COMMENT_ISSUE};
+/// Stateful scanner and symbol table, defined in `scan.rs`.
 pub use scan::{Interner, Lexer};
+/// Token vocabulary and source-coordinate data, defined or re-exported in `token.rs`.
 pub use token::{Span, Symbol, Token, TokenKind};
 
-/// Keyword-claim surface for one lexer run.
+/// Parser keyword-claim policy selected for one lexer run.
 ///
-/// The parser gates raw-source keyword claiming on this mode. Under
-/// [`KeywordSurfaceMode::PackAuthoritative`] — a non-`la` reader pack — a word
-/// claims a grammar/owner keyword slot only when the lexer recorded its
-/// pack-declared latin key; an undeclared spelling stays an ordinary
-/// identifier. [`KeywordSurfaceMode::RegistryDirect`] — the `la` pack or no
-/// pack — keeps the historical registry-direct claim with a raw-source
-/// fallback, so tokenless keywords the lexer deliberately does not record
-/// still claim through the registry.
+/// Recorded reader keys take precedence in both modes. Registry-direct mode
+/// also lets the parser try an unrecorded identifier's normalized spelling as
+/// a Latin registry key, which covers tokenless rows. Pack-authoritative mode
+/// admits only recorded keys, preventing undeclared Latin spellings from
+/// claiming keyword slots. Neither mode reserves words during scanning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeywordSurfaceMode {
     /// `la` pack or no pack: parser claims by registry identity, with a
-    /// raw-source fallback for spellings the lexer did not record.
+    /// normalized identifier-spelling fallback for unrecorded keys.
     RegistryDirect,
     /// Non-`la` reader pack: only pack-declared spellings (recorded latin
     /// keys) claim grammar/owner keyword slots.
@@ -93,8 +88,9 @@ pub enum KeywordSurfaceMode {
 impl KeywordSurfaceMode {
     /// Derive the effective surface from an active pack id.
     ///
-    /// `la` is the identity surface (registry-direct); any other pack id is
-    /// pack-authoritative. `None` (no pack) is the plain Latin surface.
+    /// `la` is the identity surface (registry-direct); any other pack id,
+    /// including an empty or unknown id, is pack-authoritative. Matching is
+    /// case-sensitive. `None` selects plain Latin; no pack validation occurs.
     #[must_use]
     pub fn from_pack_id(pack_id: Option<&str>) -> Self {
         match pack_id {
@@ -108,88 +104,110 @@ impl KeywordSurfaceMode {
 // PUBLIC API
 // =============================================================================
 
-/// Lex one Faber source buffer into parser-ready tokens.
+/// Lex one loaded Faber source body using the canonical Latin keyword surface.
 ///
-/// This is the convenience boundary for callers that do not need to configure
-/// scanner state directly. The returned [`LexResult`] keeps the token stream,
-/// collected diagnostics, and symbol table together because interned symbols
-/// are meaningful only against the interner that created them.
+/// Supply at most `u32::MAX` UTF-8 bytes; this entry point does not check the
+/// span-size limit or remove frontmatter. Output owns its tokens and strings,
+/// so it does not borrow `source`. Preserve the returned interner alongside
+/// tokens and identity tables when passing them to `radix-parser`.
+///
+/// Malformed tokens collect errors in [`LexResult::errors`] rather than returning
+/// early; the stream still ends in EOF. This does not validate every literal
+/// payload, parse syntax, or establish semantic acceptance. No files are read.
 #[must_use]
 pub fn lex(source: &str) -> LexResult {
     Lexer::new(source).lex()
 }
 
-/// Lex one source buffer with keyword spellings supplied by a [`KeywordPack`].
+/// Lex one loaded source body with keyword and type spellings from `pack`.
 ///
-/// This is an explicit opt-in path for reader-locale activation. The default
-/// [`lex`] function remains the canonical Latin source surface.
+/// Has the source-size, ownership, and recovery contract of [`lex`], but records
+/// pack-declared identities and reverse spellings for parser locale checks.
+/// The exact pack id selects [`KeywordSurfaceMode`]; the pack is neither loaded
+/// nor validated here. Output borrows neither the source nor the pack.
+///
+/// The scanner queries [`KeywordPack::keyword_latin_key`] for keyword claims;
+/// implementing only the token-kind lookup does not activate those claims.
+/// Suggestions and mixed-script advisories remain non-fatal.
 pub fn lex_with_locale_pack(source: &str, pack: &dyn KeywordPack) -> LexResult {
     Lexer::new(source).with_locale_pack(pack).lex()
 }
 
-/// Keyword surface used by pack-aware lexing.
+/// Reader-pack lookup interface, independent of pack loading and semantic types.
 ///
-/// Implemented by `LocalePack` in the `radix` package so this crate does
-/// not depend on reader-locale loading or semantic type tables.
+/// `LocalePack` in `radix-semantic` implements this boundary. The scanner sends
+/// NFKC-normalized identifier text to forward lookups; implementations must
+/// index spellings compatibly and return canonical Latin identities, including
+/// tokenless keyword rows. Ordinary identifier payloads keep their reader spelling.
+/// Reverse lookups describe the declared surface for diagnostics, not acceptance
+/// fallbacks. Lookup consistency and registry membership are the provider's
+/// responsibility: lexing does not validate a pack or catch panics in its hooks.
 pub trait KeywordPack {
-    /// Stable pack id for diagnostics.
+    /// Borrow the pack id copied into suggestions and used to select keyword policy.
+    ///
+    /// Exactly `la` selects registry-direct claims; every other id selects
+    /// pack-authoritative claims. This interface imposes no id validation.
     fn pack_id(&self) -> &str;
 
-    /// Exact pack spelling → token kind.
+    /// Look up a normalized pack spelling's keyword token identity.
+    ///
+    /// `None` means no token identity: the spelling may still name a tokenless
+    /// keyword through [`Self::keyword_latin_key`]. The current scanner does
+    /// not call this hook; it records Latin keys instead of emitting keyword tokens.
     fn keyword_token_kind(&self, text: &str) -> Option<TokenKind>;
 
-    /// Exact pack spelling → Latin keyword registry identity.
+    /// Borrow the canonical Latin keyword key for a normalized reader spelling.
     ///
-    /// Contextual keywords have no global [`TokenKind`], so pack-aware lexing
-    /// records their canonical spelling for parser grammar slots such as
-    /// callable posture without rewriting ordinary identifier payloads.
+    /// Include both token-bearing and tokenless registry rows. The scanner
+    /// copies a returned key into its parser-facing side table, without
+    /// rewriting the identifier symbol. `None` (the default) means undeclared
+    /// and cannot claim a slot under pack-authoritative policy.
     fn keyword_latin_key(&self, _text: &str) -> Option<&str> {
         None
     }
 
-    /// Latin keyword registry identity → the pack's declared source spelling.
+    /// Borrow the pack's declared diagnostic spelling for a Latin keyword key.
     ///
-    /// Parser diagnostics use this reverse view when a registered keyword is
-    /// written in an undeclared surface. Implementations may omit a row only
-    /// for intentionally partial test packs; the parser then falls back to the
-    /// canonical Latin spelling.
+    /// The lexer queries every registry row at activation and copies present
+    /// spellings into the reverse map. `None` (the default) omits the row; parser
+    /// diagnostics can then fall back to Latin. Omission does not itself enable
+    /// acceptance of that Latin spelling.
     fn keyword_spelling(&self, _latin_key: &str) -> Option<&str> {
         None
     }
 
-    /// Exact pack type spelling → Latin type registry identity.
+    /// Borrow the Latin type key for an exact normalized pack type spelling.
     ///
-    /// Type names are parser-visible identifiers, so pack-aware lexing records
-    /// localized primitive/collection spellings for parser-owned type slots
-    /// without rewriting ordinary identifier payloads.
+    /// `None` (the default) means no declared type identity. The lexer records
+    /// present keys for parser-owned type slots, leaving ordinary identifier
+    /// symbols unchanged. Type-registry validity is not checked by this crate.
     fn type_latin_key(&self, _text: &str) -> Option<&str> {
         None
     }
 
-    /// Localized type-surface rows as `(Latin type identity, declared spelling)`.
+    /// Owned diagnostic rows `(Latin type identity, declared spelling)`.
     ///
-    /// Mirrors [`Self::keyword_spelling`] for type names. It returns the whole
-    /// row set rather than taking one identity at a time because this crate
-    /// owns the keyword registry (enumerable in [`crate::keyword_specs`]) while
-    /// the type registry lives downstream, so the pack is the only side that
-    /// can enumerate its own type rows. Packs that declare none return the
-    /// default empty list.
+    /// The lexer has no type registry to enumerate, so the pack supplies the
+    /// reverse view of its type lookups. Empty (the default) means no declared
+    /// reverse surfaces. With unique identities, row order is immaterial; if
+    /// identities repeat, the later row wins when the lexer builds its map.
     fn type_surfaces(&self) -> Vec<(String, String)> {
         Vec::new()
     }
 
-    /// Whether canonical Latin type spellings are an explicit pack fallback.
+    /// Whether parser type checks may allow an explicit Latin type fallback.
     ///
-    /// This is separate from keyword claiming: a fallback pack keeps its
-    /// declared keyword surface authoritative while allowing missing type rows
-    /// to retain their canonical Latin spelling. The parser uses this only to
-    /// suppress the wrong-locale type seal for an explicitly configured `la`
-    /// fallback.
+    /// Defaults to `false`. This does not relax keyword claiming or insert type
+    /// rows; the lexer copies the flag for the parser's wrong-locale type check.
     fn has_latin_fallback(&self) -> bool {
         false
     }
 
-    /// Suggested canonical spelling for near-miss identifiers.
+    /// Suggest an owned canonical reader spelling for a normalized near-miss.
+    ///
+    /// `None` means no suggestion. The scanner calls this only when neither a
+    /// keyword nor a type lookup declared the spelling. A suggestion records an
+    /// advisory; it never changes the token or authorizes a keyword claim.
     fn keyword_suggestion(&self, text: &str) -> Option<String>;
 }
 
@@ -197,52 +215,77 @@ pub trait KeywordPack {
 // TYPES
 // =============================================================================
 
-/// Complete output of one lexer run.
+/// Owned products of one completed lexer run, including failed runs.
 ///
-/// A result may contain errors and still carry a full token stream. That split
-/// is intentional: downstream phases can attempt syntax recovery while the
-/// diagnostics layer still reports precise lexical failures.
+/// Tokens end in EOF even when errors are present. Keep them with this interner
+/// and the reader side tables: symbols are local indices, not persistent source
+/// identities. `radix-parser` refuses syntax construction if `errors` is nonempty;
+/// consumers can still inspect failed tokens. Advisories do not imply failure.
 pub struct LexResult {
-    /// Token stream in source order, always terminated by [`TokenKind::Eof`].
+    /// Source-ordered tokens, including retained trivia and one terminal [`TokenKind::Eof`].
+    ///
+    /// Empty source still yields EOF; recovery may leave error or partial-literal tokens.
     pub tokens: Vec<Token>,
 
-    /// Lexical diagnostics collected while scanning.
+    /// Lexical failures in encounter order; empty means no lexical error was reported.
+    ///
+    /// Not a complete literal-payload or semantic validation result.
     pub errors: Vec<LexError>,
 
-    /// Non-fatal reader-locale spelling suggestions collected while scanning.
+    /// Encounter-ordered reader-spelling suggestions; empty means none were recorded.
+    ///
+    /// These do not affect [`LexResult::success`] or replace identifier payloads.
     pub locale_suggestions: Vec<LocaleSuggestion>,
 
-    /// Non-fatal mixed-script identifier advisories collected while scanning.
+    /// Encounter-ordered mixed-script identifier advisories, possibly empty.
+    ///
+    /// Each occurrence can produce an entry; these do not affect [`LexResult::success`].
     pub mixed_script_advisories: Vec<MixedScriptAdvisory>,
 
-    /// Exact source spelling → Latin contextual keyword identity, for parser-owned slots.
+    /// Encountered normalized identifier spelling → Latin keyword registry key.
+    ///
+    /// Without a pack, only token-bearing rows are recorded; with a pack, its
+    /// forward lookup may also record tokenless rows. Absence is not necessarily
+    /// an unknown keyword: registry-direct mode permits a parser fallback.
     pub reader_keyword_latin_keys: HashMap<String, String>,
 
-    /// Latin keyword identity → declared source spelling, for locale diagnostics.
+    /// Latin keyword key → declared reader spelling for diagnostic rendering.
+    ///
+    /// Populated from pack reverse lookups, not just encountered words. Empty
+    /// without a pack; omitted keys can fall back to Latin in parser diagnostics.
     pub reader_keyword_surfaces: HashMap<String, String>,
 
-    /// Exact source spelling → Latin type identity, for parser-owned type slots.
+    /// Encountered normalized identifier spelling → pack-declared Latin type key.
+    ///
+    /// Empty without a pack. A missing entry is not a type error here: type
+    /// recognition and locale enforcement belong to parser type slots.
     pub reader_type_latin_keys: HashMap<String, String>,
 
-    /// Latin type identity → declared source spelling, for locale diagnostics.
+    /// Latin type key → pack-declared diagnostic spelling, independent of occurrence.
     ///
-    /// The reverse view of [`LexResult::reader_type_latin_keys`]: a parser
-    /// diagnostic names a type by its reader-locale surface rather than the
-    /// locale-independent Latin identity it canonicalized to.
+    /// Built from [`KeywordPack::type_surfaces`], not by inverting encountered
+    /// words. Empty without a pack; aliases need not appear in this reverse view.
     pub reader_type_surfaces: HashMap<String, String>,
 
-    /// Whether the active pack explicitly permits canonical Latin type fallback.
+    /// Active pack's explicit Latin type-fallback flag; `false` without a pack.
+    ///
+    /// Does not override the separate keyword-claim policy.
     pub has_latin_fallback: bool,
 
-    /// Keyword-claim surface for this run, derived from the active pack.
+    /// Parser keyword-claim policy derived from the pack id, registry-direct without a pack.
     pub keyword_surface: KeywordSurfaceMode,
 
-    /// Symbol table for identifiers, strings, and comments emitted above.
+    /// Matching symbol table for identifier, literal, and comment payloads in `tokens`.
+    ///
+    /// Identifier text is NFKC-normalized; raw payloads are not. Retain original
+    /// source separately if token spans must recover exact authored spelling.
     pub interner: Interner,
 }
 
 impl LexResult {
-    /// Return whether lexing produced no diagnostics.
+    /// Whether no lexical errors were reported, ignoring both advisory lists.
+    ///
+    /// This does not prove syntax acceptance, literal decoding, typing, or target support.
     #[must_use]
     pub fn success(&self) -> bool {
         self.errors.is_empty()
@@ -255,9 +298,9 @@ impl LexResult {
 
 use radix_diagnostics::DiagnosticArg;
 
-/// Lexical failure classes — owned by `radix-diagnostics` so `Diagnostic` can
-/// carry the typed kind without a crate cycle. Re-exported here for the
-/// historical `radix_lexer::LexErrorKind` / `radix::lexer::LexErrorKind` path.
+/// Lexical failure categories defined in `radix-diagnostics` to avoid a dependency cycle.
+///
+/// Use with [`LexError`] for source coordinates and named diagnostic arguments.
 pub use radix_diagnostics::LexErrorKind;
 
 /// One lexical diagnostic with a source span and named template facts.
@@ -270,42 +313,47 @@ pub struct LexError {
     /// Machine-readable class for recovery and diagnostics.
     pub kind: LexErrorKind,
 
-    /// Byte span in the original source that triggered the diagnostic.
+    /// Half-open byte range in the original input, not the normalized identifier text.
     pub span: Span,
 
-    /// Named facts for catalog templates and future locale renderers.
+    /// Named catalog facts such as `issue`, offending text, or a replacement hint.
+    ///
+    /// May be empty; argument shape depends on the failure category and issue.
     pub args: Vec<DiagnosticArg>,
 }
 
-/// One reader-locale spelling suggestion for an unaccepted keyword-like token.
+/// Non-fatal replacement advice for an undeclared, keyword-like identifier occurrence.
+///
+/// The identifier token is retained. This is a pack-provided hint, not proof
+/// that changing the spelling makes the surrounding program valid.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocaleSuggestion {
     /// Reader pack id active when the suggestion occurred.
     pub pack_id: String,
 
-    /// Source spelling that was not accepted as a keyword.
+    /// NFKC-normalized identifier spelling sent to the pack's suggestion hook.
     pub spelling: String,
 
-    /// Canonical pack spelling that should be used instead.
+    /// Pack-provided canonical replacement hint, not an automatic source rewrite.
     pub suggestion: String,
 
     /// Byte span of the misspelled source spelling in the original source.
     pub span: Span,
 }
 
-/// One identifier whose visible characters span two or more Unicode scripts.
+/// Non-fatal advisory for one identifier containing two or more visible Unicode scripts.
 ///
-/// The screen only observes the NFKC-normalized text (S-A5): the token still
-/// lexes as a normal identifier, so no compile that succeeds today can start
-/// failing. The defect addressed is silence — a Cyrillic `а` beside Latin
-/// `dd` now produces this advisory instead of passing unnoticed.
+/// Classification observes NFKC-normalized text, ignoring Common, Inherited,
+/// and Unknown scripts. It does not detect every confusable or forbid mixed
+/// scripts: the scanner still emits a normal identifier at the original span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MixedScriptAdvisory {
     /// NFKC-normalized identifier text that triggered the advisory.
     pub spelling: String,
 
-    /// Distinct visible script names, sorted; at least two. Common/Inherited
-    /// characters (digits, `_`, combining marks) are excluded.
+    /// Sorted distinct Unicode script names; scanner-created entries have at least two.
+    ///
+    /// Common, Inherited, and Unknown characters do not contribute script names.
     pub scripts: Vec<String>,
 
     /// Byte span of the identifier in the original source.
