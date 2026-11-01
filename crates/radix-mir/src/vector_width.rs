@@ -3,7 +3,7 @@
 //! A vector's width is a shape index in the shared type table, not a field of
 //! a MIR node, so every consumer that needs a concrete width - layout, the
 //! deferred-vector expander, the runner, device element planning - reads it
-//! through [`literal_vector_width`] instead of re-matching the index
+//! through `literal_vector_width` instead of re-matching the index
 //! expression. Widths that are not statically known resolve to `None`, and
 //! callers fail closed on their own terms (layout degrades the vector to an
 //! opaque handle, the expander leaves the site deferred).

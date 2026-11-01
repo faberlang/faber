@@ -1,6 +1,6 @@
 //! Launch geometry computed from a call site's runtime argument shapes.
 //!
-//! [`KernelLaunchPlan`] is derived at compile time from the static signature
+//! `KernelLaunchPlan` is derived at compile time from the static signature
 //! plan. A runtime-extent tensor has no static shape, so a launch must derive
 //! its geometry from the shapes of the actual call arguments.
 //! [`geometry_for_call`] is that pure derivation. It owns no geometry rule of
