@@ -1179,7 +1179,7 @@ pub fn subchain_has_runtime_shaped_buffer(
 /// (the first at binding 0, the rest as extra inputs at the following
 /// bindings), then the outputs bind — the primary as the signature output,
 /// each additional consumed output as an extra output — all sized by
-/// [`data_flow_element_ty_and_count_or_runtime`] so a run-time-shaped tensor
+/// `data_flow_element_ty_and_count_or_runtime` so a run-time-shaped tensor
 /// binds at the [`crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT`] marker instead
 /// of failing the literal-dimension law. A run-time-shaped surface appends one
 /// count-one `u32` [`MirKernelResourceKind::RuntimeExtent`] channel after the

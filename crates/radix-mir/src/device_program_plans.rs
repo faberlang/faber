@@ -4,10 +4,10 @@
 //! bridge: it maps a collection intrinsic plus the resolved dispatch contract
 //! onto the closed recipe set, re-derives that plan from a kernel function's
 //! typed facts, and builds backend-neutral launch descriptors from a
-//! [`DeviceProgram`].
+//! `DeviceProgram`.
 //!
 //! Nothing here reads emitted text. An op with no recipe is a typed
-//! [`PlanMappingError`], never a silent [`CollectionKernelPlan::Elementwise`]
+//! [`PlanMappingError`], never a silent `CollectionKernelPlan::Elementwise`
 //! floor. Mixed-recipe bodies belong to
 //! [`crate::kernel_decomposition::decompose_kernel_function`].
 
