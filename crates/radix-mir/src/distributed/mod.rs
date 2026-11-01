@@ -30,9 +30,9 @@
 //!   generations, and a completion boundary.
 //! - **`ExecutionCommitBoundary`**, never "execution generation" (naming
 //!   contract §3).
-//! - **Deterministic derivation**: [`derive`] is a pure function —
+//! - **Deterministic derivation**: `derive` is a pure function —
 //!   identical input yields byte-identical output (exit-gate bullet 1).
-//! - **N=1 synthesis**: [`synthesize`] is a pure constructor — a
+//! - **N=1 synthesis**: `synthesize` is a pure constructor — a
 //!   single-device `DeviceProgram` becomes a 1-partition plan with an
 //!   empty communication graph (MD3H-R1 / MD-A15). Run-time only; never
 //!   hashed into A10 program bytes.
