@@ -1180,6 +1180,67 @@ pub const SERMO_MATERIALIZE_I64: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I64],
     ret: Some(I64),
 };
+/// Materialize a conversation as a `bivalens`: (handle, fallback) -> the leaf
+/// value, or `fallback` when the leaf faults or the handle is unknown.
+pub const SERMO_MATERIALIZE_I8: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_materialize_i8",
+    params: &[I64, I8],
+    ret: Some(I8),
+};
+/// Materialize a conversation as a `fractus`: (handle, fallback) -> the leaf
+/// value, or `fallback` when the leaf faults or the handle is unknown.
+pub const SERMO_MATERIALIZE_F64: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_materialize_f64",
+    params: &[I64, F64],
+    ret: Some(F64),
+};
+/// Materialize a conversation as a `textus`: (handle, fallback) -> a text
+/// handle; `fallback` (null is the empty text) when the leaf faults or the
+/// handle is unknown, the fault recorded on the slot.
+pub const SERMO_MATERIALIZE_TEXT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_materialize_text",
+    params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
+/// Materialize a conversation as a `lista<b8>`: (handle, fallback) -> a list
+/// handle whose elements are `b8` patterns; `fallback` (null is the empty
+/// list) when the leaf faults or the handle is unknown.
+pub const SERMO_MATERIALIZE_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_materialize_bytes",
+    params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
+/// Materialize a conversation as a `lista<textus>`: (handle, fallback) -> a
+/// list handle of text elements; `fallback` (null is the empty list) when
+/// the leaf faults or the handle is unknown.
+pub const SERMO_MATERIALIZE_STRS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_materialize_strs",
+    params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
+/// Materialize a conversation as open data: (handle, fallback) -> the reply's
+/// tagged box (a map reply is the runtime map under the map tag), the null
+/// (nihil) box for a nil reply, or `fallback` when the leaf faults or the
+/// handle is unknown.
+pub const SERMO_MATERIALIZE_VALOR: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_materialize_valor",
+    params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
+/// The recorded fault as the two-entry `kind`/`path` open-data record:
+/// (handle) -> the boxed record, or null when no fault is recorded.
+pub const SERMO_FAULT_RECORD: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_fault_record",
+    params: &[I64],
+    ret: Some(Ptr),
+};
+/// The recorded fault as its message text (`"<kind> <path>"`): (handle) -> a
+/// text handle; an empty text when no fault is recorded.
+pub const SERMO_FAULT_MESSAGE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_fault_message",
+    params: &[I64],
+    ret: Some(Ptr),
+};
 /// Drain a conversation as a raw unit reply: (handle) -> unit, with no reply
 /// value. A leaf fault is recorded on the slot; an unknown handle is a no-op.
 pub const SERMO_DRAIN: RuntimeSymbol = RuntimeSymbol {
@@ -1385,6 +1446,14 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_SET_OPENER_I64,
     SERMO_SET_OPENER_VALOR,
     SERMO_MATERIALIZE_I64,
+    SERMO_MATERIALIZE_I8,
+    SERMO_MATERIALIZE_F64,
+    SERMO_MATERIALIZE_TEXT,
+    SERMO_MATERIALIZE_BYTES,
+    SERMO_MATERIALIZE_STRS,
+    SERMO_MATERIALIZE_VALOR,
+    SERMO_FAULT_RECORD,
+    SERMO_FAULT_MESSAGE,
     SERMO_DRAIN,
     SERMO_FAILED,
     SERMO_FAULT_KIND,

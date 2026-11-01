@@ -476,6 +476,7 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
         radix_lanes,
         gpu_builtins,
         tensor_edge_policies,
+        map_kernel_eligibility(artifact.kernel_eligibility),
         GraphicsSourceFacts::default(),
         Vec::new(), // diagnostics
     );
@@ -761,3 +762,48 @@ fn provider_units_live(
 #[cfg(test)]
 #[path = "artifact_test.rs"]
 mod tests;
+
+fn map_kernel_eligibility(
+    wire: radix_hir_fhir::KernelEligibilityWire,
+) -> crate::semantic::passes::kernel_eligibility::KernelEligibilityReport {
+    use crate::semantic::passes::kernel_eligibility::{
+        EligibilityDiagnostic, EligibilityReason as R, EligibilityStatus as S, FunctionEligibility,
+        KernelEligibilityReport,
+    };
+    use radix_hir_fhir::{EligibilityReasonWire as W, EligibilityStatusWire as T};
+    KernelEligibilityReport {
+        functions: wire
+            .functions
+            .into_iter()
+            .map(|(id, row)| {
+                let status = match row.status {
+                    T::Proven => S::Proven,
+                    T::Conditional => S::Conditional,
+                    T::Rejected => S::Rejected,
+                    T::Unproven => S::Unproven,
+                };
+                let reasons = row
+                    .reasons
+                    .into_iter()
+                    .map(|reason| match reason {
+                        W::Legality(error) => R::Legality(EligibilityDiagnostic {
+                            code: error.code,
+                            issue: error.issue,
+                            span: error.span,
+                            args: error.args,
+                        }),
+                        W::MissingBody => R::MissingBody,
+                        W::MissingAnalysis => R::MissingAnalysis,
+                        W::UnresolvedDependency(id) => R::UnresolvedDependency(id),
+                        W::Generic => R::Generic,
+                        W::OutsideSupportedSubset(span) => R::OutsideSupportedSubset(span),
+                        W::UnknownCall(span) => R::UnknownCall(span),
+                        W::Recursion => R::Recursion,
+                        W::Dependency(id) => R::Dependency(id),
+                    })
+                    .collect();
+                (id, FunctionEligibility { status, reasons, dependencies: row.dependencies })
+            })
+            .collect(),
+    }
+}

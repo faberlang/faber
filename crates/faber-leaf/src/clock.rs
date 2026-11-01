@@ -1,10 +1,15 @@
-//! Blocking clock leaf. Serves Latin `tempus:*` routes.
+//! Blocking host clocks and one-shot sleeping for the `tempus:*` routes.
 //!
-//! Civil datetime is pure Faber; `interval` is a Norma `Ticker` built from
-//! `tempus:dormiet` and `tempus:nunc`, so this leaf serves no route for it.
-//! `tempus:activum` is process CPU time in nanoseconds: on Unix hosts
-//! `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)`. A host without that clock
-//! returns 0; that is not a wall-clock substitute.
+//! Positional `Arg` values become integer clock readings in nanoseconds or a unit sleep reply.
+//! Clock reads accept no arguments; sleep reads a nonnegative millisecond count at position zero
+//! and ignores trailing arguments. Invalid arguments return `LeafError` without taking the effect.
+//! Wall time clamps dates before the Unix epoch to zero; elapsed readings saturate at `i64::MAX`.
+//! Monotonic time starts at the first monotonic read in the process, not at each execution.
+//! Process CPU time uses the Unix process clock, with zero for an unavailable clock or other hosts.
+//!
+//! Sleep blocks the calling thread. Runtime bridges needing cancellation use `sleep_interruptible`
+//! rather than `serve`; neither path spawns a worker. Civil datetime and the repeating Norma ticker
+//! live above this wire. The crate dispatcher selects this leaf; `crate::error` owns failure facts.
 
 #[cfg(test)]
 #[path = "clock_test.rs"]
@@ -51,6 +56,20 @@ pub fn is_pure_read(route: &str) -> bool {
 }
 
 /// Answer a `tempus:*` route. `None` means the route is not this leaf.
+
+/// Read a host clock or block for a one-shot sleep, according to `route`.
+///
+/// Returns `None` for an unknown name without inspecting `args`. Clock routes return `Reply::Int`
+/// nanoseconds; `tempus:dormiet` returns `Reply::Unit` and does not support cancellation here.
+///
+/// # Errors
+///
+/// The inner result is `InvalidArgument` for arguments to a clock read, or for a missing,
+/// non-integer, or negative sleep duration. Unavailable CPU clocks produce zero, not an error.
+///
+/// # Panics
+///
+/// Sleeping can panic if adding the duration exceeds the host's representable `Instant` range.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
         "tempus:nunc" => now(args),
@@ -62,16 +81,20 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     Some(result)
 }
 
-/// One-shot sleep that can abort when `is_cancelled` becomes true.
+/// Sleep for the millisecond count at `args[0]`, polling `is_cancelled` on the calling thread.
 ///
-/// Cancellation is polled every 5 ms, so an abort can be reported up to that
-/// late.
+/// Trailing arguments are ignored. Zero returns unit without consulting the callback. Positive
+/// sleeps poll before each sleep of at most 5 ms and once after the deadline; scheduler delays
+/// mean this is not a hard upper bound on cancellation latency. The callback must return promptly.
 ///
 /// # Errors
 ///
-/// Returns `LeafError::invalid_argument` when `ms` is missing, not an
-/// integer, or negative, and `LeafError::cancelled` when `is_cancelled`
-/// reports cancellation before the deadline.
+/// Returns `InvalidArgument` when the duration is missing, not an integer, or negative, and
+/// `Cancelled` when a positive sleep observes cancellation before returning.
+///
+/// # Panics
+///
+/// Panics if the duration overflows the host's `Instant` range, or if `is_cancelled` panics.
 pub fn sleep_interruptible(
     args: &[Arg],
     is_cancelled: &dyn Fn() -> bool,
@@ -79,6 +102,7 @@ pub fn sleep_interruptible(
     sleep(args, is_cancelled)
 }
 
+/// Read one required integer position; callers decide whether extra positions are allowed.
 fn expect_int(
     route: &'static str,
     args: &[Arg],
@@ -98,6 +122,7 @@ fn expect_int(
     }
 }
 
+/// Require exact zero arity before reading a clock.
 fn empty_ok(route: &'static str, args: &[Arg]) -> Result<(), LeafError> {
     if args.is_empty() {
         Ok(())
@@ -106,6 +131,7 @@ fn empty_ok(route: &'static str, args: &[Arg]) -> Result<(), LeafError> {
     }
 }
 
+/// Return Unix-epoch wall nanoseconds, clamping pre-epoch and out-of-range readings.
 fn now(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "tempus:nunc";
     empty_ok(ROUTE, args)?;
@@ -118,6 +144,7 @@ fn now(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Int(nanos))
 }
 
+/// Lazily establish a process-wide origin; execution resets deliberately do not affect it.
 fn monotonic(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "tempus:monotonicum";
     empty_ok(ROUTE, args)?;
@@ -126,12 +153,14 @@ fn monotonic(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Int(nanos))
 }
 
+/// Expose process-wide CPU nanoseconds, not elapsed wall time or thread-local CPU time.
 fn active(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "tempus:activum";
     empty_ok(ROUTE, args)?;
     Ok(Reply::Int(process_cpu_nanos()))
 }
 
+/// Use zero as the unsupported/failed CPU-clock sentinel on every platform.
 fn process_cpu_nanos() -> i64 {
     #[cfg(unix)]
     {
@@ -143,6 +172,7 @@ fn process_cpu_nanos() -> i64 {
     }
 }
 
+/// Read the Unix process CPU clock; `None` means the system call failed.
 // `time_t` and `c_long` are 32-bit on some Unix hosts, so the widening is
 // real there and a no-op on 64-bit ones.
 #[cfg(unix)]
@@ -163,6 +193,7 @@ fn unix_process_cpu_nanos() -> Option<i64> {
     Some(seconds.saturating_mul(1_000_000_000).saturating_add(nanos))
 }
 
+/// Validate before blocking; positive sleeps use a monotonic deadline to avoid wall-clock jumps.
 fn sleep(args: &[Arg], is_cancelled: &dyn Fn() -> bool) -> Result<Reply, LeafError> {
     const ROUTE: &str = "tempus:dormiet";
     let ms = expect_int(ROUTE, args, 0, "ms")?;

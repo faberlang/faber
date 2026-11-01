@@ -1,26 +1,30 @@
-//! Concrete syntax model for parsed Faber source.
+//! Source-shaped, untyped AST exchanged between parsing and semantic analysis.
 //!
-//! This file defines the AST that the parser hands to later compiler phases.
-//! It is intentionally a source-shaped model: declarations, expressions, type
-//! syntax and annotations are recorded as the user wrote them, with
-//! spans and node IDs for later phases to attach diagnostics and side tables.
+//! `radix-parser` constructs [`Program`] from tokens; this module owns declarations,
+//! statements, expressions, written types, patterns, and annotation payloads. Tokenization
+//! and recovery diagnostics belong to the lexer/parser. Name resolution, checked types,
+//! legality, and AST-to-HIR normalization belong to `radix-semantic`, beginning with
+//! collection and resolution and continuing in `radix-semantic/src/lower/mod.rs`.
 //!
-//! The AST does not decide semantic meaning. Name resolution, inferred types,
-//! target compatibility, stdlib translation behavior, exhaustiveness, and data
-//! flow live in later compiler phases keyed by these nodes. Keeping the tree
-//! syntactic lets the parser preserve edge cases and lets semantic analysis
-//! reject bad programs with source-accurate context instead of losing grammar
-//! detail during parse.
+//! Keep the tree with its source and lexer `Interner`: every `Symbol` refers to that
+//! interner and spans describe source byte offsets, not character counts or target code.
+//! Statements and expressions have parser-local [`NodeId`]s for companion facts; other
+//! nodes use spans rather than independent IDs. HIR allocates its own identities, so AST
+//! IDs must not be treated as `DefId`s or `HirId`s. Declaration/member order, authored
+//! forms, annotations, and boundary trivia remain available for diagnostics and later
+//! presentation records; the AST is not a lossless token stream.
 //!
-//! INVARIANTS
-//! ==========
-//! - Every statement and expression parsed from source carries a [`NodeId`].
-//! - `span` fields are parse provenance for diagnostics and source mapping.
-//! - [`TypeExpr`] represents written type syntax, not a checked type.
-//! - Annotation nodes preserve metadata syntax; interpretation is owned by
-//!   lowering, package tooling, and backend-specific codegen.
-//! - Legacy compatibility fields remain explicit so callers do not guess when
-//!   grammar migrations are incomplete.
+//! Parser construction enforces grammar-specific shapes, but the public fields permit
+//! callers to build unchecked trees. Traversability is not proof of resolved names,
+//! inferred types, legal placement, exhaustiveness, or backend support. An omitted type
+//! annotation is different from a written inference hole, and each optional field below
+//! describes absence locally rather than promising a later analysis will fill it.
+//!
+//! These data definitions and queries perform no I/O, execution, diagnostic emission,
+//! or semantic validation. Parsing may return a recovered tree alongside diagnostics;
+//! consumers must retain those diagnostics and follow the driver's analysis gates before
+//! emission. `visit.rs` provides bounded traversal, `annotation_promotion.rs` projects
+//! selected annotation fields, and `span.rs` provides common span access.
 
 use radix_lexer::{Span, Symbol, Token};
 use serde::{Deserialize, Serialize};
@@ -33,10 +37,16 @@ use super::Trivia;
 
 /// Parser-assigned identifier for statement and expression nodes.
 ///
-/// `NodeId` is the rendezvous point between the syntax tree and later phase
-/// side tables such as inferred types, flow facts, and resolved definitions. It
-/// is not globally meaningful outside one parsed program/session, and it should
-/// not be serialized as a stable language artifact.
+/// `NodeId` keys syntax-scoped companion facts, such as the resolver's
+/// same-named builtin-shadowing records in `radix-semantic/src/scope.rs`. It is
+/// not globally meaningful outside one parse and is distinct from HIR/type
+/// identities allocated by semantic analysis. Do not serialize it as a stable
+/// language artifact.
+///
+/// The parser starts allocation at zero, so zero is a valid node, not an absent
+/// sentinel. Separate parses can reuse numbers; side tables must stay paired
+/// with the tree that produced their keys. Cloning/rebuilding a tree does not
+/// automatically remap IDs or any facts indexed by them.
 pub type NodeId = u32;
 
 /// Parsed contents of one Faber source unit.
@@ -46,6 +56,7 @@ pub type NodeId = u32;
 /// remains the parse result for one file-like source body.
 #[derive(Debug)]
 pub struct Program {
+    /// Top-level statements in source order; empty for an empty or trivia-only source body.
     pub statements: Vec<Stmt>,
 
     /// Comments and newlines collected immediately before EOF.
@@ -54,9 +65,10 @@ pub struct Program {
     /// file) has no following statement to attach to; it is retained on the
     /// program end boundary so the post-parse completeness check can claim it.
     pub end_trivia: Vec<Trivia>,
+    /// Source byte span covering this construct.
     pub span: Span,
 
-    /// The file's optional `regio` (en `module`) declaration (D7.7).
+    /// The file's optional `regio` (en `module`) declaration; `None` if not written.
     ///
     /// At most one, and only as the first declaration of the body (after the
     /// peeled `+++` frontmatter, before any import). It names the file for
@@ -64,14 +76,15 @@ pub struct Program {
     pub region: Option<RegionDecl>,
 }
 
-/// `regio NAME` — a file naming itself (D7.7).
+/// `regio NAME` — a file naming itself.
 ///
 /// The declared name is the default binding for a path-inferred import of
-/// this file; the comment block directly above it is the module doc (D7.3,
-/// D7.6).
+/// this file; the comment block directly above it is the module documentation.
 #[derive(Debug, Clone)]
 pub struct RegionDecl {
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Source byte span covering this construct.
     pub span: Span,
 
     /// Comments and newlines before the declaration, in source order.
@@ -82,13 +95,18 @@ pub struct RegionDecl {
 // Statements
 // =============================================================================
 
+/// One statement with parser identity, annotations, and its leading presentation trivia.
 #[derive(Debug)]
 pub struct Stmt {
-    /// Stable handle used by later phases for statement-scoped facts.
+    /// Parser-local handle for statement-scoped facts; see [`NodeId`].
     pub id: NodeId,
+    /// Parsed shape; it does not certify semantic validity.
     pub kind: StmtKind,
+    /// Source byte span covering this construct.
     pub span: Span,
+    /// Attached source annotations in order; empty when none were written.
     pub annotations: Vec<Annotation>,
+    /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
 }
 
@@ -103,6 +121,7 @@ pub enum StmtKind {
     Var(VarDecl),
     /// `magnitudo H ← expr` / en `size H ← expr`; syntax only.
     SizeDecl(SizeDecl),
+    /// Function declaration.
     Func(FuncDecl),
     /// `genus` declaration.
     Class(ClassDecl),
@@ -110,11 +129,13 @@ pub enum StmtKind {
     Interface(InterfaceDecl),
     /// `typus` alias.
     TypeAlias(TypeAliasDecl),
+    /// Relational schema declaration.
     Schema(SchemaDecl),
     /// `ordo` enumeration.
     Enum(EnumDecl),
     /// `discretio` tagged union.
     Union(UnionDecl),
+    /// Import request; resolution is outside syntax.
     Import(ImportDecl),
     /// `probandum` test suite.
     Probandum(ProbandumDecl),
@@ -122,7 +143,9 @@ pub enum StmtKind {
     Proba(ProbaCase),
     /// `ex <expr> fixum|varia <fields>`
     Ex(ExStmt),
+    /// Standalone braced statement sequence.
     Block(BlockStmt),
+    /// Expression in statement position.
     Expr(ExprStmt),
     /// Postfix `↑` / `↓`.
     IncDec(IncDecStmt),
@@ -174,6 +197,7 @@ pub enum StmtKind {
 // Declarations
 // =============================================================================
 
+/// A named or destructured binding, preserving type, initializer, and authored binding policy.
 #[derive(Debug)]
 pub struct VarDecl {
     /// Binding policy from `fixum` or `varia`.
@@ -184,20 +208,23 @@ pub struct VarDecl {
 
     /// Written type annotation, if present; inference is resolved later.
     pub ty: Option<TypeExpr>,
+    /// Declared name or destructuring pattern.
     pub binding: BindingPattern,
+    /// Initializer expression, or `None` for a declaration without an initializer.
     pub init: Option<Box<Expr>>,
 
-    /// Compile-time constant (`const T x = e` / la `fixum`, DECISIONS D5.10):
-    /// an immutable binding whose initializer is a compile-time fact, spelled
-    /// with `=` rather than `←`. At module level it is the module constant
-    /// (st1). Never set together with an await form.
+    /// Compile-time constant (`const T x = e` / la `fixum`): an immutable binding
+    /// using `=` rather than `←`. At module level it declares a module constant.
+    /// Parser construction never combines this with an await form.
     pub compile_time: bool,
 }
 
 /// `const size NAME ← expr` runtime lift or `const size NAME = natural` static size.
 #[derive(Debug)]
 pub struct SizeDecl {
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Natural-literal initializer or runtime lift source; validity is checked after parsing.
     pub init: Box<Expr>,
     /// `=` binds a static natural; `←` lifts a runtime snapshot.
     pub is_static: bool,
@@ -227,24 +254,37 @@ pub enum AwaitBindingForm {
 /// actually be destructured; those are semantic checks.
 #[derive(Debug)]
 pub enum BindingPattern {
+    /// Introduce one name.
     Ident(Ident),
+    /// Discard a binding slot, retaining the underscore span.
     Wildcard(Span),
+    /// Positional destructuring; `elements` preserves slot order and `is_rest` is optional.
     Array {
+        /// Positional patterns in source order; empty for no explicit slots.
         elements: Vec<BindingPattern>,
+        /// Optional name capturing remaining elements; `None` when omitted.
         is_rest: Option<Ident>,
+        /// Source span of the full destructuring pattern.
         span: Span,
     },
+    /// Named-field destructuring; aliases and optional rest name are retained.
     Object {
+        /// Selected source fields and aliases in source order.
         fields: Vec<ExField>,
+        /// Optional name capturing unselected fields; `None` when omitted.
         is_rest: Option<Ident>,
+        /// Source span of the full destructuring pattern.
         span: Span,
     },
 }
 
+/// Binding reassignment policy selected by the parser; not an access/borrowing mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AstMutability {
+    /// Immutable binding (`fixum`/`sit` according to declaration context).
     Immutable, // fixum
-    Mutable,   // varia
+    /// Reassignable binding (`varia`).
+    Mutable, // varia
 }
 
 /// Callable posture in the morphology-driven async/stream surface.
@@ -268,27 +308,37 @@ pub enum CallablePosture {
 }
 
 impl CallablePosture {
+    /// Whether completion is asynchronous, for finite and stream postures alike.
     #[must_use]
     pub fn is_async(self) -> bool {
         matches!(self, Self::AsyncFinite | Self::AsyncStream)
     }
 
+    /// Whether the callable produces a stream, independently of its async posture.
     #[must_use]
     pub fn is_stream(self) -> bool {
         matches!(self, Self::SyncStream | Self::AsyncStream)
     }
 }
 
+/// Source function declaration before name resolution, signature checking, or body lowering.
+///
+/// Generic and value parameters retain declaration order. Annotation and trivia
+/// fields preserve declaration metadata; no type or placement validity is implied.
 #[derive(Debug)]
 pub struct FuncDecl {
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Generic parameters in declaration order; empty for a non-generic declaration.
     pub type_params: Vec<TypeParam>,
+    /// Value parameters in declaration order; empty for a zero-parameter signature.
     pub params: Vec<Param>,
 
     /// Function-level modifiers that affect CLI/runtime/lowering policy.
     pub modifiers: Vec<FuncModifier>,
 
-    /// Optional callable posture (`fiet`/`fiunt`/`fient`); bare = synchronous finite.
+    /// Callable posture from `fiet`/`fiunt`/`fient`; an unmarked signature uses
+    /// [`CallablePosture::SyncFinite`].
     pub posture: CallablePosture,
 
     /// Return type annotation. Absence does not imply `vacuum` until checked.
@@ -297,10 +347,22 @@ pub struct FuncDecl {
     /// Declared error type for throwing functions, if present.
     pub err: Option<TypeExpr>,
 
-    /// Function body, absent for interface contract declarations.
+    /// Parsed function body, or `None` for a permitted bodyless declaration
+    /// such as an `@ nondum` function. Absence is not an analysis-failure sentinel.
     pub body: Option<BlockStmt>,
+    /// Attached source annotations in order; empty when none were written.
     pub annotations: Vec<Annotation>,
+    /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
+
+    /// The authored declaration head was the kernel keyword form
+    /// (`kernel name(..) [mode] ..`, operator ruling 2026-10-30) rather than
+    /// an authored `@ nucleum` annotation line. Presentation data only: it
+    /// records which surface the author wrote so re-emission can preserve it;
+    /// kernel semantics stay on the nucleum annotation both heads carry.
+    /// Always `false` for a `functio` head, and meaningless without a nucleum
+    /// annotation (a declaration with neither is no kernel at all).
+    pub kernel_head: bool,
 }
 
 /// Kind of a generic parameter in an angle-bracket list.
@@ -312,29 +374,36 @@ pub enum GenericParamKind {
     Magnitudo,
 }
 
+/// One generic parameter with its declared sort, optional default, and contract bounds.
 #[derive(Debug)]
 pub struct TypeParam {
+    /// Declared generic sort; constrains which default and application arguments are valid.
     pub kind: GenericParamKind,
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
-    /// Declared `=` default. A generic default is a declaration-time fact, so
-    /// the variant always matches the declared sort; semantic phases read it
-    /// instead of re-deriving the class from the payload shape.
+    /// Declared `=` default, or `None` when omitted. Parser construction matches
+    /// its variant to the declared generic sort, so consumers need not infer
+    /// whether the default is a type or an index from the payload's shape.
     pub default: Option<GenericParamDefault>,
-    /// Contract bounds written `T implet C<T> ∩ D<T>` (DECISIONS D1.1).
+    /// Contract bounds written `T implet C<T> ∩ D<T>`.
     /// Empty when the parameter is unbounded.
     pub bounds: Vec<ContractRefExpr>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
 /// One contract named by an `implet` clause, with its written type arguments.
 ///
-/// Shared by genus headers (`genus Persona implet Orderable<Persona>`, D1.2)
-/// and type-parameter bounds (`T implet Orderable<T>`, D1.1). A generic
+/// Shared by genus headers (`genus Persona implet Orderable<Persona>`)
+/// and type-parameter bounds (`T implet Orderable<T>`). A generic
 /// contract is always written in full; there is no bare-name shorthand.
 #[derive(Debug)]
 pub struct ContractRefExpr {
+    /// Unresolved contract name.
     pub name: Ident,
+    /// Written type arguments in order; empty for a non-generic reference.
     pub args: Vec<TypeExpr>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
@@ -344,11 +413,13 @@ pub enum GenericParamDefault {
     /// Type default (`T = type_annotation`), legal on `Typus` parameters.
     Typus(Box<TypeExpr>),
     /// Natural-literal default (`magnitudo D = 64`), legal on `Magnitudo`
-    /// parameters. Runtime expressions and dependent defaults are not part of
+    /// parameters; `value` is the magnitude and `span` locates the default.
+    /// Runtime expressions and dependent defaults are not part of
     /// the grammar.
     Magnitudo { value: u64, span: Span },
 }
 
+/// One value-parameter slot, including its declared type and call-facing alias/default.
 #[derive(Debug)]
 pub struct Param {
     /// `sponte` marks a voluntary parameter slot; it is syntax, not nullability.
@@ -360,15 +431,24 @@ pub struct Param {
     /// `ceteri` rest parameter marker.
     pub is_rest: bool,
 
+    /// Written parameter type, not a resolved type ID.
     pub ty: TypeExpr,
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
 
     /// Optional external alias introduced by `ut`.
     pub alias: Option<Ident>,
+    /// Default actual expression, or `None` when no default was declared.
     pub default: Option<Box<Expr>>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// Parameter-passing marker, separate from the parameter type's own access mode.
+///
+/// An unmarked parameter uses `Owned`; this syntax choice is not proof that
+/// a particular argument may be moved or borrowed. Semantic access checks
+/// establish that contract after resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AstParamMode {
     /// Default value-passing mode when no ownership marker is written.
@@ -396,25 +476,39 @@ pub enum AstParamMode {
 /// meaningful for a target.
 #[derive(Debug)]
 pub enum FuncModifier {
+    /// `argumenta NAME` argument binding modifier.
     Argumenta(Ident),
+    /// `errata NAME` error binding modifier.
     Errata(Ident),
+    /// `exitus` exit-status name or numeric payload.
     Exitus(ExitusValue),
+    /// `iacit` throwing marker; carries no explicit error type.
     Iacit,
+    /// Authored `immutata` callable modifier, interpreted after parsing.
     Immutata,
+    /// `optiones NAME` option-binding modifier.
     Optiones(Ident),
 }
 
+/// Authored exit-status modifier payload; resolving a name or checking a status is deferred.
 #[derive(Debug)]
 pub enum ExitusValue {
+    /// Unresolved named exit status.
     Name(Ident),
+    /// Written signed numeric exit status; policy/range checking is deferred.
     Number(i64),
 }
 
+/// A `genus` declaration with generic parameters, contract claims, and ordered fields/methods.
 #[derive(Debug)]
 pub struct ClassDecl {
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Generic parameters in declaration order; empty for a non-generic declaration.
     pub type_params: Vec<TypeParam>,
+    /// Contract claims in source order; empty when no `implet` clause was written.
     pub implements: Vec<ContractRefExpr>,
+    /// Fields and methods in source order; empty for an empty body.
     pub members: Vec<ClassMember>,
 
     /// Comments and newlines collected immediately before the consuming `}`.
@@ -427,23 +521,31 @@ pub struct ClassDecl {
     pub end_trivia: Vec<Trivia>,
 }
 
+/// Member wrapper preserving presentation and annotations independently of its payload.
 #[derive(Debug)]
 pub struct ClassMember {
+    /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
+    /// Attached source annotations in order; empty when none were written.
     pub annotations: Vec<Annotation>,
+    /// Parsed shape; it does not certify semantic validity.
     pub kind: ClassMemberKind,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
 // WHY: `FuncDecl` carries `leading_trivia`; boxing would ripple through every match arm.
+/// Field or method syntax owned by a `genus` declaration.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum ClassMemberKind {
+    /// Field or type-level constant declaration.
     Field(FieldDecl),
+    /// Function declaration as a method of the enclosing type.
     Method(FuncDecl),
 }
 
-/// Leading modifier of a `genus` field (DECISIONS D16.1).
+/// Leading modifier of a `genus` field.
 ///
 /// A field declares exactly one: `sit` (en `let`; per instance, set only at
 /// construction; the variant keeps its historical `Fixum` name), `varia` (per
@@ -453,30 +555,42 @@ pub enum ClassMemberKind {
 /// field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FieldModifier {
+    /// `sit` instance field assigned during construction; the variant name is historical.
     Fixum,
+    /// Reassignable per-instance field.
     Varia,
+    /// Read-only type-level compile-time constant, written with `=`.
     Const,
 }
 
-/// Visibility of a `genus` member (DECISIONS D5.2, D5.3).
+/// Visibility of a `genus` member.
 ///
 /// Members are public by default. `@ privata` limits a member to the type's
 /// own methods; `@ interna` limits it to code in the declaring package. A
-/// construction literal may still set any field (D5.4).
+/// construction literal may still set any field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MemberVisibility {
+    /// Public member; default when no visibility annotation is written.
     #[default]
     Publica,
+    /// Accessible within the declaring package.
     Interna,
+    /// Accessible from the declaring type's own methods.
     Privata,
 }
 
+/// A declared field or type-level constant before initializer/type/access validation.
 #[derive(Debug)]
 pub struct FieldDecl {
+    /// Written field policy, or `None` for an unmarked field.
     pub modifier: Option<FieldModifier>,
+    /// Whether the voluntary-field marker was written.
     pub sponte: bool, // sponte — voluntary field
+    /// Written field type.
     pub ty: TypeExpr,
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Authored field default/constant initializer, or `None` when omitted.
     pub init: Option<Box<Expr>>,
 }
 
@@ -488,32 +602,52 @@ impl FieldDecl {
     }
 }
 
+/// An `implendum` contract declaration with generic parameters and ordered method signatures.
 #[derive(Debug)]
 pub struct InterfaceDecl {
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Generic parameters in declaration order; empty for a non-generic declaration.
     pub type_params: Vec<TypeParam>,
+    /// Contract method signatures in source order; no method bodies are stored here.
     pub methods: Vec<InterfaceMethod>,
 }
 
+/// A bodyless contract method signature and its authored modifiers and annotations.
 #[derive(Debug)]
 pub struct InterfaceMethod {
+    /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
+    /// Attached source annotations in order; empty when none were written.
     pub annotations: Vec<Annotation>,
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Value parameters in declaration order; empty for a zero-parameter signature.
     pub params: Vec<Param>,
+    /// Authored modifiers in source order; empty when none were written.
     pub modifiers: Vec<FuncModifier>,
-    /// Optional callable posture (`fiet`/`fiunt`/`fient`); bare = synchronous finite.
+    /// Callable posture from `fiet`/`fiunt`/`fient`; an unmarked signature uses
+    /// [`CallablePosture::SyncFinite`].
     pub posture: CallablePosture,
+    /// Written success-result type, or `None` when omitted; inference/defaulting is semantic
+    /// policy.
     pub ret: Option<TypeExpr>,
+    /// Written alternate-exit type, or `None` when no error type was declared.
     pub err: Option<TypeExpr>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// A named, optionally generic alias to written type syntax; no alias expansion occurs here.
 #[derive(Debug)]
 pub struct TypeAliasDecl {
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Generic parameters in declaration order; empty for a non-generic declaration.
     pub type_params: Vec<TypeParam>,
+    /// Alias right-hand side; resolution and expansion are not performed here.
     pub ty: TypeExpr,
+    /// Attached source annotations in order; empty when none were written.
     pub annotations: Vec<Annotation>,
 }
 
@@ -551,6 +685,7 @@ pub struct SchemaDecl {
 /// mapping.
 #[derive(Debug)]
 pub struct SchemaColumn {
+    /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
 
     /// Written Faber type contract (`T` or `T ∪ nihil`).
@@ -562,61 +697,92 @@ pub struct SchemaColumn {
     /// Optional source-column identity via `name : source`; identity mapping
     /// when absent.
     pub source_alias: Option<Ident>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// An `ordo` enumeration preserving member order and optional explicit values.
 #[derive(Debug)]
 pub struct EnumDecl {
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Enum members in source order; syntax stores no computed discriminants.
     pub members: Vec<EnumMember>,
 }
 
+/// One enum member with an optional authored value rather than an assigned ordinal.
 #[derive(Debug)]
 pub struct EnumMember {
+    /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Explicit member value, or `None` when omitted; ordinal assignment is deferred.
     pub value: Option<EnumValue>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// Explicit scalar value permitted by enum-member syntax.
 #[derive(Debug)]
 pub enum EnumValue {
+    /// Explicit signed integer member value.
     Integer(i64),
+    /// Explicit string member value in the associated interner.
     String(Symbol),
 }
 
+/// A `discretio` declaration with common fields and ordered tagged variants.
 #[derive(Debug)]
 pub struct UnionDecl {
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Generic parameters in declaration order; empty for a non-generic declaration.
     pub type_params: Vec<TypeParam>,
     /// Declaration-region fields shared by every variant.
     pub shared_fields: Vec<UnionField>,
+    /// Tagged alternatives in source order; semantic analysis checks names and payloads.
     pub variants: Vec<Variant>,
 }
 
+/// An annotated shared union field with its own presentation and diagnostic span.
 #[derive(Debug)]
 pub struct UnionField {
+    /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
+    /// Attached source annotations in order; empty when none were written.
     pub annotations: Vec<Annotation>,
+    /// Shared field declaration; annotations and outer span live on this wrapper.
     pub field: FieldDecl,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// One named tagged-union alternative and its ordered payload fields.
 #[derive(Debug)]
 pub struct Variant {
+    /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Typed payload slots in source order; empty for a payload-free variant.
     pub fields: Vec<VariantField>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// One typed, named payload slot on a union alternative.
 #[derive(Debug)]
 pub struct VariantField {
+    /// Written payload-slot type.
     pub ty: TypeExpr,
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// An import request and binding shape; module loading and path resolution happen elsewhere.
 #[derive(Debug)]
 pub struct ImportDecl {
     /// Import specifier exactly as parsed from source.
@@ -624,19 +790,22 @@ pub struct ImportDecl {
 
     /// Source visibility marker; package resolution interprets its reach.
     pub visibility: Visibility,
+    /// Local binding form; no module/provider resolution has occurred.
     pub kind: ImportKind,
 
     /// Target word of a target-native import (`import python "math" m`),
     /// exactly as spelled. `None` for an ordinary Faber import. When set,
     /// `path` is the target's own module specifier, copied verbatim.
     pub target: Option<Ident>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// Authored import re-export posture, distinct from type-member visibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Visibility {
-    /// No re-export; the default when no import marker is written. No longer
-    /// spellable as `privata` on an import (VM-U3).
+    /// No re-export; the default when no import marker is written.
+    /// The parser rejects an explicitly written `privata` import marker.
     Privata,
 
     /// `publica` import visibility marker: re-export (`pub use`).
@@ -650,17 +819,23 @@ pub enum Visibility {
 /// providers such as `norma`.
 #[derive(Debug)]
 pub enum ImportKind {
+    /// One local binding, optionally aliased; `inferred` records path-derived spelling.
     Named {
+        /// Imported/default binding name as parsed; consult `inferred` for its origin.
         name: Ident,
+        /// Explicit local alias, or `None` to use the parsed name.
         alias: Option<Ident>,
         /// True when `name` was inferred from the import path instead of spelled
         /// in source. Semantic collection uses this to require explicit aliases
         /// for ambiguous default bindings.
         inferred: bool,
     },
+    /// Namespace-style import under the required alias.
     Wildcard {
+        /// Required local namespace binding for the wildcard import.
         alias: Ident,
     },
+    /// Explicit nonempty list of imported value names and optional aliases.
     Selective {
         /// Ordered selective members. The list is never empty; an empty or
         /// wildcard-mixed list is rejected during parse.
@@ -676,47 +851,74 @@ pub struct ImportValueBinding {
     pub name: Ident,
     /// Caller-owned local binding; `None` for an unaliased member.
     pub alias: Option<Ident>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// A named test suite with modifiers and grouped setup, test, and nested-suite declarations.
 #[derive(Debug)]
 pub struct ProbandumDecl {
+    /// Suite-name string symbol in the associated interner.
     pub name: Symbol,
 
     /// Test-suite modifiers that later test lowering interprets.
     pub modifiers: Vec<ProbaModifier>,
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: ProbandumBody,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// Suite members partitioned by role, not a single interleaved statement sequence.
+///
+/// Each vector retains order within its role; relative order across roles is not
+/// represented. Empty vectors mean that no members of that role were parsed.
 #[derive(Debug)]
 pub struct ProbandumBody {
+    /// Setup and teardown hooks in their source order, partitioned from tests and suites.
     pub setup: Vec<PraeparaBlock>,
+    /// Direct test cases in source order; empty when this suite declares none.
     pub tests: Vec<ProbaCase>,
+    /// Nested suites in source order; empty when none were written.
     pub nested: Vec<ProbandumDecl>,
 }
 
+/// A suite setup/teardown hook with authored timing and all-tests markers.
 #[derive(Debug)]
 pub struct PraeparaBlock {
+    /// Authored setup/teardown and sync/async hook category.
     pub kind: PraeparaKind,
+    /// Whether the all-tests marker was written; hook scheduling belongs to the test consumer.
     pub all: bool,
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// Setup versus teardown and synchronous versus asynchronous hook spelling.
 #[derive(Debug, Clone, Copy)]
 pub enum PraeparaKind {
+    /// Synchronous setup hook.
     Praepara,
+    /// Asynchronous setup hook.
     Praeparabit,
+    /// Synchronous teardown hook.
     Postpara,
+    /// Asynchronous teardown hook.
     Postparabit,
 }
 
+/// A test body with its literal name and authored execution-selection modifiers.
 #[derive(Debug)]
 pub struct ProbaCase {
+    /// Authored modifiers in source order; empty when none were written.
     pub modifiers: Vec<ProbaModifier>,
+    /// Test-name string symbol in the associated interner.
     pub name: Symbol,
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
@@ -726,15 +928,26 @@ pub struct ProbaCase {
 /// filtering, retries, and timing policy are owned by the test backend.
 #[derive(Debug, Clone)]
 pub enum ProbaModifier {
+    /// Expected-failure marker.
     Erratur,
+    /// Retry/flakiness count as written; range and execution policy belong to the test consumer.
     Fragilis(i64),
+    /// Future-test marker with a reason string symbol.
     Futurum(Symbol),
+    /// Measurement marker.
     Metior,
+    /// Skip marker with a reason string symbol.
     Omitte(Symbol),
+    /// Repetition count as written; scheduling is deferred.
     Repete(i64),
+    /// Exclusive-selection marker.
     Solum,
+    /// Environment/target selection string; interpretation is deferred.
     SolumIn(Symbol),
+    /// Tag string symbol used for test selection.
     Tag(Symbol),
+    /// Wall-clock timeout in seconds as written; `proba` rejects non-positive values
+    /// when constructing its execution plan rather than enforcing the range here.
     Temporis(i64),
 }
 
@@ -742,8 +955,13 @@ pub enum ProbaModifier {
 // Statements (control flow)
 // =============================================================================
 
+/// An ordered braced statement sequence with trivia owned by its closing boundary.
+///
+/// An empty block has no statements but may still own end trivia. There is no AST
+/// tail-expression slot: lowering decides whether a trailing expression yields a value.
 #[derive(Debug)]
 pub struct BlockStmt {
+    /// Statements in source order; a trailing expression is still an expression statement.
     pub statements: Vec<Stmt>,
 
     /// Comments and newlines collected immediately before the consuming `}`.
@@ -754,68 +972,105 @@ pub struct BlockStmt {
     /// not manufacture a `tacet` statement for this boundary.
     pub end_trivia: Vec<Trivia>,
 
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// An expression in statement position; result use is decided by its enclosing lowering context.
 #[derive(Debug)]
 pub struct ExprStmt {
+    /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
 }
 
+/// A postfix increment or decrement request; place validity is checked semantically.
 #[derive(Debug)]
 pub struct IncDecStmt {
+    /// Update destination; syntax alone does not establish an assignable numeric place.
     pub target: Box<Expr>,
+    /// Parsed operator identity; operand compatibility is checked later.
     pub op: IncDecOp,
 }
 
+/// Direction of a postfix update.
 #[derive(Debug, Clone, Copy)]
 pub enum IncDecOp {
+    /// Postfix increment (`↑`).
     Inc,
+    /// Postfix decrement (`↓`).
     Dec,
 }
 
+/// A conditional with a block/single-statement body, optional catch, and optional else chain.
 #[derive(Debug)]
 pub struct SiStmt {
+    /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
+    /// Body for the true branch.
     pub then: IfBody,
+    /// Attached error-handler clause, or `None` when no `cape` was written.
     pub catch: Option<CapeClause>,
+    /// Else/else-if continuation, or `None` when absent.
     pub else_: Option<SecusClause>,
 }
 
+/// Authored body form shared by control-flow statements; preserves braces versus `ergo`.
 #[derive(Debug)]
 pub enum IfBody {
+    /// Braced body preserving its closing trivia.
     Block(BlockStmt),
+    /// Single statement introduced by `ergo`, without a synthetic block.
     Ergo(Box<Stmt>),
 }
 
+/// An else-chain link with its own leading trivia and any branch-local catch.
 #[derive(Debug)]
 pub enum SecusClause {
+    /// An else-if link; `stmt` owns the nested conditional.
     Sin {
+        /// Nested conditional forming the next else-if link.
         stmt: Box<SiStmt>,
         /// Leading trivia (comments and blank lines) before the `sin` branch link.
         leading_trivia: Vec<Trivia>,
     },
+    /// Braced else body with optional branch-local catch.
     Block {
+        /// Braced else body.
         body: BlockStmt,
+        /// Attached error-handler clause, or `None` when no `cape` was written.
         catch: Option<CapeClause>,
+        /// Comments and newlines before this construct, in source order; empty when none attach.
         leading_trivia: Vec<Trivia>,
     },
+    /// Single-statement else body with optional branch-local catch.
     Stmt {
+        /// Single else statement.
         stmt: Box<Stmt>,
+        /// Attached error-handler clause, or `None` when no `cape` was written.
         catch: Option<CapeClause>,
+        /// Comments and newlines before this construct, in source order; empty when none attach.
         leading_trivia: Vec<Trivia>,
     },
 }
 
+/// A pre-test loop and its optional attached error handler.
 #[derive(Debug)]
 pub struct DumStmt {
+    /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
+    /// Attached error-handler clause, or `None` when no `cape` was written.
     pub catch: Option<CapeClause>,
 }
 
+/// Iteration syntax retaining source series, binder series, and optional coordinate/lane names.
+///
+/// The parser preserves series order; semantic iteration lowering checks binder
+/// compatibility and establishes the actual iteration behavior.
 #[derive(Debug)]
 pub struct IteraStmt {
+    /// Source iteration category selected by `ex`, `de`, or `ab`.
     pub mode: IteraMode,
     /// Source expressions in source order. `ex` admits the comma-separated
     /// lockstep series and `ab` the comma-separated range-product series;
@@ -824,58 +1079,85 @@ pub struct IteraStmt {
     /// Coordinate names from the optional `apud`/`at` clause, in source order.
     /// Semantic binding is intentionally deferred to the iteration lowering unit.
     pub apud: Vec<Ident>,
-    /// Optional lane binder from the `filum` clause (declared metadata only;
-    /// the runner lowers the plain loop).
+    /// Lane binder from the optional `filum` clause; `None` when unwritten.
+    /// This name alone does not select an execution engine or prove device eligibility.
     pub filum: Option<Ident>,
+    /// Authored reassignment policy for introduced bindings.
     pub mutability: AstMutability,
-    /// Binder patterns in source order, one per source (enforced in semantic:
-    /// patterns bind only the single-source form; the series binds names).
+    /// Binder patterns in source order. Semantic lowering checks the count
+    /// against `sources` and allows destructuring only for a single source.
     pub bindings: Vec<BindingPattern>,
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
+    /// Attached error-handler clause, or `None` when no `cape` was written.
     pub catch: Option<CapeClause>,
 }
 
+/// Iteration source mode; semantic lowering selects element, key, or range-product behavior.
 #[derive(Debug, Clone, Copy)]
 pub enum IteraMode {
+    /// Element/value iteration (`ex`), including lockstep source series.
     Ex,
+    /// Key iteration (`de`) over one source.
     De,
+    /// Range iteration (`ab`), including range-product source series.
     Ab,
 }
 
+/// Value-switch syntax with ordered cases and optional default and catch clauses.
 #[derive(Debug)]
 pub struct EligeStmt {
+    /// Subject value evaluated by the switch.
     pub expr: Box<Expr>,
+    /// Case clauses in source order; values are checked later.
     pub cases: Vec<CasuCase>,
+    /// Fallback clause, or `None` when no default was written.
     pub default: Option<CeterumDefault>,
+    /// Attached error-handler clause, or `None` when no `cape` was written.
     pub catch: Option<CapeClause>,
 }
 
+/// One value-switch case; the case expression is not a resolved constant here.
 #[derive(Debug)]
 pub struct CasuCase {
+    /// Authored value expression, not a constant-folded or typechecked result.
     pub value: Box<Expr>,
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// Fallback body shared by switch and pattern-match syntax.
 #[derive(Debug)]
 pub struct CeterumDefault {
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// A multi-subject pattern match before pattern compatibility and coverage analysis.
 #[derive(Debug)]
 pub struct DiscerneStmt {
     /// `omnia` marker requiring exhaustive semantic coverage.
     pub exhaustive: bool,
+    /// Scrutinee expressions in source order; arms match positions against this sequence.
     pub subjects: Vec<Expr>,
+    /// Match arms in source order; syntax alone does not establish coverage.
     pub arms: Vec<CasuArm>,
+    /// Fallback clause, or `None` when no default was written.
     pub default: Option<CeterumDefault>,
 }
 
+/// One match arm with a pattern per subject and an authored body.
 #[derive(Debug)]
 pub struct CasuArm {
+    /// Patterns in subject order; arity and compatibility are semantic obligations.
     pub patterns: Vec<Pattern>,
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
@@ -886,32 +1168,42 @@ pub struct CasuArm {
 /// and type information exist.
 #[derive(Debug)]
 pub enum Pattern {
+    /// Match without binding; payload is the underscore span.
     Wildcard(Span),
+    /// Unresolved name pattern with optional binding suffix (`None` when absent).
     Ident(Ident, Option<PatternBind>),
     /// A type-pattern expression classified by the parser's type-name lookahead.
     ///
     /// The full type expression is retained so bounded collection and tensor
     /// shape arguments remain available to lowering. Keeping this distinction
     /// in syntax prevents later phases from guessing whether a name was
-    /// intended as a new binding or a type predicate.
+    /// intended as a new binding or a type predicate. The optional suffix is
+    /// `None` when the type predicate introduces no alias or payload bindings.
     Type(TypeExpr, Option<PatternBind>),
+    /// Literal pattern with its source span; compatibility is checked later.
     Literal(Literal, Span),
     /// A leading minus over a number literal (`casu -1`, `casu -2.5`,
     /// `casu -∞`). The lexer never produces signed numbers, so the literal
-    /// keeps its unsigned magnitude and the pattern owns the sign (D22.2).
+    /// keeps its unsigned magnitude and the pattern owns the sign.
     NegatedLiteral(Literal, Span),
     /// Alternatives for one scrutinee, written `casu A aut B`.
     Or(Vec<Pattern>),
+    /// Qualified variant-name pattern with an optional binding suffix.
     Path(PathPattern),
 }
 
+/// A dotted variant path with an optional alias or payload-destructuring binder.
 #[derive(Debug)]
 pub struct PathPattern {
+    /// Written path components in order, ending in the variant name; no resolution is stored.
     pub segments: Vec<Ident>,
+    /// Optional alias or payload-destructuring suffix; `None` means no binding suffix.
     pub bind: Option<PatternBind>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// Optional binding suffix on a matched name, type, or variant path.
 #[derive(Debug)]
 pub enum PatternBind {
     /// `ut NAME`: bind the matched value under an alias.
@@ -919,20 +1211,28 @@ pub enum PatternBind {
 
     /// Destructure and bind payload slots with optional per-slot `ut` aliases.
     Bindings {
+        /// Authored reassignment policy for introduced bindings.
         mutability: AstMutability,
+        /// Payload-slot selections and optional aliases in source order.
         bindings: Vec<ExField>,
     },
 }
 
+/// Ordered guard clauses whose lowering determines conditional control flow.
 #[derive(Debug)]
 pub struct CustodiStmt {
+    /// Guard clauses in source order; empty represents no parsed clauses.
     pub clauses: Vec<CustodiClause>,
 }
 
+/// A guard condition and the body associated with that condition.
 #[derive(Debug)]
 pub struct CustodiClause {
+    /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
@@ -946,52 +1246,71 @@ pub enum FacModifier {
     Omnia,
     /// `fac machina` (en `do device`): a checked device-resident region.
     Machina,
+    /// `fac idonea` (en `do eligible`): active device-eligibility permission.
+    Idonea,
 }
 
+/// A scoped `fac` block with optional error handling and post-test loop condition.
 #[derive(Debug)]
 pub struct FacStmt {
     /// The word directly after `fac`: `omnia` (en `do all`) or `machina`
-    /// (en `do device`). Neither changes the construct's host control flow.
+    /// (en `do device`) or `idonea` (en `do eligible`).
     pub modifier: FacModifier,
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
+    /// Attached error-handler clause, or `None` when no `cape` was written.
     pub catch: Option<CapeClause>,
+    /// Post-test condition, or `None` when the block has no trailing loop clause.
     pub while_: Option<Box<Expr>>,
 }
 
+/// Return syntax with or without an explicitly written success value.
 #[derive(Debug)]
 pub struct ReddeStmt {
+    /// Success-result expression, or `None` for a valueless return.
     pub value: Option<Box<Expr>>,
 }
 
 /// `redde filum` / `return thread` — end the current thread lane.
 #[derive(Debug)]
 pub struct ReddeFilumStmt {
-    /// Parsed so the semantic pass can diagnose the forbidden value explicitly.
+    /// Optional written operand, retained so semantic analysis can diagnose the
+    /// forbidden value explicitly; `None` for a valueless thread return.
     pub value: Option<Box<Expr>>,
 }
 
+/// Unlabeled break syntax; an enclosing breakable context is checked later.
 #[derive(Debug)]
 pub struct RumpeStmt {
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// Unlabeled continue syntax; an enclosing loop is checked later.
 #[derive(Debug)]
 pub struct PergeStmt {
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// A thrown error value for the enclosing recoverable error channel.
 #[derive(Debug)]
 pub struct IaceStmt {
+    /// Authored value expression, not a constant-folded or typechecked result.
     pub value: Box<Expr>,
 }
 
+/// A fatal failure statement and its authored payload expression.
 #[derive(Debug)]
 pub struct MoriStmt {
+    /// Authored value expression, not a constant-folded or typechecked result.
     pub value: Box<Expr>,
 }
 
+/// An explicit no-operation statement, distinct from trivia-only boundaries.
 #[derive(Debug)]
 pub struct TacetStmt {
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
@@ -1001,7 +1320,9 @@ pub struct TacetStmt {
 /// `promissum<T>` or `promissum<T ⇥ E>`.
 #[derive(Debug)]
 pub struct ReddetStmt {
+    /// Promise-valued operand; callable context and channel compatibility are checked later.
     pub future: Box<Expr>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
@@ -1011,20 +1332,29 @@ pub struct ReddetStmt {
 /// (not only `vacuum`) and propagates a compatible `E`.
 #[derive(Debug)]
 pub struct TacebitStmt {
+    /// Promise-valued operand; callable context and channel compatibility are checked later.
     pub future: Box<Expr>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// An attached catch block introducing a name for the handled error.
 #[derive(Debug)]
 pub struct CapeClause {
+    /// Name introduced for the handled error inside the catch body.
     pub binding: Ident,
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// A fatal assertion with an optional diagnostic-message expression.
 #[derive(Debug)]
 pub struct AdfirmaStmt {
+    /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
+    /// Failure-message expression, or `None` when omitted.
     pub message: Option<Box<Expr>>,
 }
 
@@ -1035,7 +1365,9 @@ pub struct AdfirmaStmt {
 /// enters the enclosing function's `⇥ E` channel, unlike `adfirma` (fatal).
 #[derive(Debug)]
 pub struct RequireStmt {
+    /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
+    /// Error expression raised only when the condition is false.
     pub error: Box<Expr>,
 }
 
@@ -1046,24 +1378,35 @@ pub struct RequireStmt {
 /// the enclosing function's `⇥ E` channel, same as `requirit`.
 #[derive(Debug)]
 pub struct RejectStmt {
+    /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
+    /// Error expression raised only when the condition is true.
     pub error: Box<Expr>,
 }
 
+/// A source output/diagnostic statement and ordered argument expressions.
 #[derive(Debug)]
 pub struct ScribeStmt {
+    /// Output family selected by the source keyword.
     pub kind: ScribeKind,
+    /// Output arguments in source order; the parser requires at least one expression.
     pub args: Vec<Expr>,
 }
 
+/// Authored output family; output routing is not performed by syntax nodes.
 #[derive(Debug, Clone, Copy)]
 pub enum ScribeKind {
+    /// Ordinary `scribe` output.
     Scribe,
+    /// `vide` diagnostic/debug output.
     Vide,
+    /// `mone` warning output.
     Mone,
+    /// `nota` informational output.
     Nota,
 }
 
+/// Module-entry syntax, preserving sync/async posture and optional argument/exit clauses.
 #[derive(Debug)]
 pub struct IncipitStmt {
     /// Distinguishes `incipiet` from synchronous `incipit`.
@@ -1071,22 +1414,33 @@ pub struct IncipitStmt {
 
     /// Entrypoint body in either block or single-statement form.
     pub body: IfBody,
+    /// Optional entry argument binder; `None` when no argument clause was written.
     pub args: Option<Ident>,
+    /// Optional authored entry exit expression; `None` when the clause was omitted.
     pub exitus: Option<Box<Expr>>,
 }
 
+/// Field destructuring from a source value, with optional aliases and rest binding.
 #[derive(Debug)]
 pub struct ExStmt {
+    /// Value from which named fields are selected.
     pub source: Box<Expr>,
+    /// Authored reassignment policy for introduced bindings.
     pub mutability: AstMutability,
+    /// Field entries in source order; empty for an empty field list.
     pub fields: Vec<ExField>,
+    /// Rest binding, or `None` when no rest name was written.
     pub is_rest: Option<Ident>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// One selected field and its optional local alias, shared by destructuring forms.
 #[derive(Debug)]
 pub struct ExField {
+    /// Selected source field or payload-slot name.
     pub name: Ident,
+    /// Local alias from `ut`, or `None` to retain the selected name.
     pub alias: Option<Ident>,
 }
 
@@ -1094,11 +1448,14 @@ pub struct ExField {
 // Expressions
 // =============================================================================
 
+/// One expression with parser-local identity and source provenance; no inferred type is stored.
 #[derive(Debug)]
 pub struct Expr {
-    /// Stable handle used by later phases for expression-scoped facts.
+    /// Parser-local handle for expression-scoped facts; see [`NodeId`].
     pub id: NodeId,
+    /// Parsed shape; it does not certify semantic validity.
     pub kind: ExprKind,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
@@ -1109,7 +1466,9 @@ pub struct Expr {
 /// to shared HIR operations and which remain target-specific.
 #[derive(Debug)]
 pub enum ExprKind {
+    /// Unresolved name reference.
     Ident(Ident),
+    /// Literal payload awaiting contextual typing.
     Literal(Literal),
     /// Contextual empty value: `vacua`.
     ///
@@ -1122,11 +1481,17 @@ pub enum ExprKind {
     /// Carries the surface spelling so resolution can prefer a user binding
     /// of the same name (binding-wins), exactly like [`ExprKind::Vacua`].
     KeywordLiteral(KeywordLiteralExpr),
+    /// Infix operation with precedence already represented by nesting.
     Binary(BinaryExpr),
+    /// Unary operator and operand.
     Unary(UnaryExpr),
+    /// Conditional value with two branches.
     Ternary(TernaryExpr),
+    /// Call syntax with unresolved callee and actuals.
     Call(CallExpr),
+    /// Named member access.
     Member(MemberExpr),
+    /// Computed index access.
     Index(IndexExpr),
     /// Postfix gradient selection: `call(...) ∇ [places]?`.
     Gradient(GradientExpr),
@@ -1134,6 +1499,7 @@ pub enum ExprKind {
     OptionalChain(OptionalChainExpr),
     /// Non-null assertion: `x!.y`, `x![y]`, `x!(args)`.
     NonNull(NonNullExpr),
+    /// Assignment retaining its source route and recovery metadata.
     Assign(AssignExpr),
     /// Postfix `∷` conversion.
     Verte(VerteExpr),
@@ -1144,7 +1510,9 @@ pub enum ExprKind {
     Clausura(Box<ClausuraExpr>),
     /// `cede` yield carrier.
     Cede(CedeExpr),
+    /// Ordered array/shape literal.
     Array(ArrayExpr),
+    /// Construction/object fields, distinct from constant JSON payloads.
     Object(ObjectExpr),
     /// Range: `x‥y`, `x…y`, `x ante y`, `x usque y`.
     Intervallum(IntervallumExpr),
@@ -1156,14 +1524,15 @@ pub enum ExprKind {
     Lege(LegeExpr),
     /// Expression-form `ad 'route' (opener)?`.
     Ad(Box<AdExpr>),
-    /// `praefixum(expr)` comptime.
+    /// `praefixum { … }` build-time initializer body.
     Praefixum(PraefixumExpr),
-    /// Build-time file embed `insere "path"` (en `embed`, D8.10). Claimed
-    /// only as a module-level constant or `generis` field initializer; the
-    /// result type follows the declaration (`textus` or `octeti`).
+    /// Build-time file embed `insere "path"` (en `embed`). Semantic lowering
+    /// admits it inside compile-time initializer trees, including local constants
+    /// and field defaults; typechecking and folding supply the embedded value.
     Insere(InsereExpr),
     /// `ego` self reference.
     Ego(Span),
+    /// Explicit grouping retained around the inner expression.
     Paren(Box<Expr>),
     /// Runtime variant check: `expr est <type>`.
     /// WHY: `est` with a type RHS is semantically a tag check, not value
@@ -1194,21 +1563,21 @@ pub enum ExprKind {
     SinkInto(SinkIntoExpr),
     /// Capture boundary: `capta { body }`.
     ///
-    /// Reifies the error channel into a value union (`success ∪ errata`). The
-    /// trailing expression statement of the body is the success value; there
-    /// is no early-success exit form this campaign.
+    /// Lowering captures the error channel in a `trapped<R, T>` result and lifts
+    /// the body's trailing expression statement as its success value. The AST
+    /// retains the ordinary block rather than inserting synthetic return nodes.
     Trap(Box<TrapExpr>),
-    /// Call default: `call ⊥ default` (D17.7).
+    /// Call default: `call ⊥ default`.
     ///
     /// Supplies `default` when the failable `call` fails through its `⇥`
     /// error channel. The parser admits only a call operand; semantic analysis
     /// requires the call to be failable.
     CallDefault(CallDefaultExpr),
-    /// Format operator: `value ¶ "spec"` (D2.1) → `textus`.
+    /// Format operator: `value ¶ "spec"`, producing `textus` after typechecking.
     Format(FormatExpr),
 }
 
-/// `call ⊥ default` (D17.7): the call-site default channel.
+/// `call ⊥ default`: the call-site default channel.
 #[derive(Debug)]
 pub struct CallDefaultExpr {
     /// The failable call whose `⇥` failure is replaced.
@@ -1217,16 +1586,19 @@ pub struct CallDefaultExpr {
     pub default: Box<Expr>,
 }
 
+/// A `capta` block retaining its source span and ordinary statement sequence.
 #[derive(Debug)]
 pub struct TrapExpr {
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
-/// Source shape for the `¶` format operator (D2.1, D2.2).
+/// Source shape for the `¶` format operator.
 ///
-/// The spec is a string literal by construction: pass 1 rejects anything
-/// else. Pass 2 parses and validates it against the value's type.
+/// The parser requires a string literal specification; semantic analysis parses
+/// its contents and validates them against the value's type.
 #[derive(Debug)]
 pub struct FormatExpr {
     /// Value being formatted.
@@ -1260,14 +1632,23 @@ pub struct SinkIntoExpr {
 /// Source-owned clauses for the closed contextual reduction family.
 #[derive(Debug)]
 pub struct ReductaExpr {
+    /// Parsed operator identity; operand compatibility is checked later.
     pub op: ReductaOp,
+    /// Reduction input expression.
     pub source: Box<Expr>,
+    /// Coordinate binders in source order; empty when no coordinate clause was written.
     pub apud: Vec<Ident>,
+    /// Grouping expression from `pro`, or `None` for an ungrouped reduction.
     pub group: Option<Box<Expr>>,
+    /// Lane name, or `None` when no lane clause was written.
     pub filum: Option<Ident>,
+    /// Binder reassignment policy; parser uses `Immutable` when there is no body.
     pub mutability: AstMutability,
+    /// Optional per-element binder; parser construction pairs it with `body`.
     pub binding: Option<Ident>,
+    /// Optional mapped-value/predicate body; absent together with `binding`.
     pub body: Option<BlockStmt>,
+    /// Explicit `vel` identity expression, or `None` when none was supplied.
     pub identity: Option<Box<Expr>>,
 }
 
@@ -1276,35 +1657,55 @@ pub struct ReductaExpr {
 /// identity.
 #[derive(Debug)]
 pub struct ScanExpr {
+    /// Prefix-combine operation; the parser admits only the scan-supported subset.
     pub op: ReductaOp,
+    /// Inclusive/exclusive prefix convention; defaults to `Inclusive` when unwritten.
     pub total: ScanTotal,
+    /// Ordered-prefix input expression.
     pub source: Box<Expr>,
+    /// Required coordinate binder list in source order.
     pub apud: Vec<Ident>,
+    /// Optional `pro` grouping expression; `None` when omitted.
     pub group: Option<Box<Expr>>,
+    /// Lane traversal direction; defaults to `Ascending` when unwritten.
     pub order: SortDirection,
+    /// Required lane binder from the `filum` clause.
     pub filum: Ident,
+    /// Required immutable per-element binder.
     pub binding: Ident,
+    /// Required per-element value/predicate block.
     pub body: BlockStmt,
 }
 
 /// Whether each output element includes its own source value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanTotal {
+    /// Each prefix includes its own source element; parser default.
     Inclusive,
+    /// Each prefix stops before its own source element.
     Exclusive,
 }
 
 /// The ten operations; surface spellings belong to the active locale pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReductaOp {
+    /// Sum mapped values.
     Sum,
+    /// Multiply mapped values.
     Product,
+    /// Select the greatest mapped value.
     Max,
+    /// Select the least mapped value.
     Min,
+    /// Select the coordinate of the greatest mapped value.
     ArgMax,
+    /// Select the coordinate of the least mapped value.
     ArgMin,
+    /// Require every mapped predicate to hold.
     All,
+    /// Require at least one mapped predicate to hold.
     Any,
+    /// Count values satisfying the mapped predicate.
     Count,
     /// `prima` (en `first`): the first element whose body predicate holds.
     First,
@@ -1314,44 +1715,65 @@ pub enum ReductaOp {
 /// an optional key body in the reduce body form.
 #[derive(Debug)]
 pub struct SortExpr {
+    /// Required ascending/descending order.
     pub direction: SortDirection,
+    /// Whether the source supplies values or keys.
     pub source_mode: SortSourceMode,
+    /// Expression whose values or keys are ordered.
     pub source: Box<Expr>,
+    /// Key-binder policy; parser uses `Immutable` when there is no key body.
     pub mutability: AstMutability,
+    /// Optional per-element key binder; parser construction pairs it with `body`.
     pub binding: Option<Ident>,
+    /// Optional key-producing block; absent together with `binding`.
     pub body: Option<BlockStmt>,
 }
 
 /// Sort direction; the surface words belong to the active locale pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortDirection {
+    /// Order from lesser keys to greater keys.
     Ascending,
+    /// Order from greater keys to lesser keys.
     Descending,
 }
 
 /// Which side of a source the sort orders: values (`ex`) or keys (`de`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortSourceMode {
+    /// Order source values (`ex`).
     Values,
+    /// Order source keys (`de`).
     Keys,
 }
 
+/// Tuple construction with explicit element types and ordered value expressions.
+///
+/// The parser requires a nonempty angle-bracket type list; semantic analysis
+/// checks the value count against the declared slot count.
 #[derive(Debug)]
 pub struct IunctaExpr {
+    /// Required, nonempty tuple-slot type list in source order on parser-produced nodes.
     pub type_args: Vec<TypeExpr>,
+    /// Tuple-slot values in order; an empty list is representable but does not prove valid arity.
     pub elements: Vec<Expr>,
 }
 
 /// A value-literal keyword and the spelling it was written with.
 #[derive(Debug)]
 pub struct KeywordLiteralExpr {
+    /// Literal denoted by the keyword before same-named binding resolution.
     pub literal: Literal,
+    /// Authored keyword name and span, retained so a binding can take precedence.
     pub ident: Ident,
 }
 
 impl ExprKind {
     /// The literal this form denotes, whether it is a plain literal or a
     /// value-literal keyword that a same-named binding may still shadow.
+    ///
+    /// Returns `None` for every other form, including `Vacua` and parenthesized
+    /// literals; this query does not recurse or resolve same-named bindings.
     #[must_use]
     pub fn literal(&self) -> Option<&Literal> {
         match self {
@@ -1362,40 +1784,63 @@ impl ExprKind {
     }
 }
 
+/// An unresolved authored name and its byte span.
+///
+/// `name` is meaningful only in the lexer interner associated with this tree.
+/// The lexer normalizes identifier text, and annotation parsing can canonicalize
+/// keyword names; use the span and source for exact authored bytes. Cloning an
+/// identifier does not allocate a new symbol or semantic definition.
 #[derive(Debug, Clone)]
 pub struct Ident {
+    /// Name symbol in this tree's associated lexer interner.
     pub name: Symbol,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// Literal payloads preserved by syntax, before contextual typing or range checking.
+///
+/// Symbol payloads refer to the accompanying interner. Signs on ordinary numeric
+/// expressions live in unary syntax rather than changing integer magnitude storage.
 #[derive(Debug)]
 pub enum Literal {
     /// WHY: Ordinary expression integers carry an unsigned u64 magnitude;
     /// negative expressions are unary negation over this magnitude. Signed
     /// consumers convert at their own checked boundaries.
     Int(u64),
-    /// Integer literal beyond `u64` (inf track, ruling 34): the cleaned digit
-    /// text, decimal or `0x`/`0o`/`0b` prefixed. Parsed exactly where it lands.
+    /// Integer literal beyond `u64`: cleaned digit text, decimal or
+    /// `0x`/`0o`/`0b` prefixed, retained for exact parsing by semantic consumers.
     BigInt(Symbol),
+    /// Floating value stored only as the lexer's `f64` result.
     Float(f64),
-    /// Decimal literal carrying exact digit text (decimal-widths D1).
-    /// `value` re-derives f64 exactly as the `Float` path always did.
+    /// Decimal literal retaining both the lexer's `f64` approximation (`value`)
+    /// and exact cleaned digit text in the interner (`text`).
     FloatText {
+        /// Lexer-computed floating approximation.
         value: f64,
+        /// Exact cleaned literal digit text in the associated interner.
         text: Symbol,
     },
+    /// Ordinary string contents without delimiters; authored escapes remain in
+    /// the associated interner for later decoding.
     String(Symbol),
+    /// Single-quoted ASCII literal payload in the associated interner.
     Ascii(Symbol),
+    /// Backtick/format literal payload in the associated interner.
     Forma(Symbol),
+    /// Pipe-delimited byte literal contents as raw hex text and whitespace in
+    /// the interner, not decoded bytes; semantic analysis validates hex pairs.
     Octeti(Symbol),
     /// Inline regex literal body (`regex /…/` or `_ /…/`): the raw pattern
     /// text between the slashes, exactly as authored, with no suffix flags.
     Regex(Symbol),
-    /// Compile-time JSON object literal. Bare `{ ... }` in expression position
-    /// parses to this; the payload is the parsed constant JSON tree, typed
-    /// `json` at semantic time unless an explicit `tabula<K,V>` target is supplied.
+    /// Compile-time JSON-shaped object, such as `{ "key": 1 }` or `{}`.
+    /// The payload is a constant JSON tree, not the field-initializer syntax
+    /// of `Object`. Contextual ascription and typechecking determine its type.
     JsonValor(JsonValue),
+    /// Boolean literal value.
     Bool(bool),
+    /// Null literal payload; no source spelling or type is encoded here.
     Nil,
 }
 
@@ -1403,127 +1848,208 @@ pub enum Literal {
 /// `key_span` is preserved for duplicate-key diagnostics.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JsonMember {
+    /// Span of the quoted key for duplicate-key diagnostics.
     pub key_span: Span,
+    /// String key payload in the associated interner.
     pub key: Symbol,
+    /// Constant JSON subtree; not an arbitrary Faber expression.
     pub value: JsonValue,
 }
 
 /// The parsed constant tree of a compile-time JSON literal.
 ///
-/// Mirrors the runtime `faber::Valor` enum but in compile-time AST form. Number
-/// variants follow the lexer's existing lexical split (`Integer` vs `Float`),
-/// preserving integer precision for large numbers.
+/// Objects retain member order and key spans, including duplicates for later
+/// diagnostics. Unlike ordinary [`Literal::Int`] and [`Literal::BigInt`], parsed
+/// JSON integers must fit the parser's checked signed magnitude boundary before
+/// becoming `Numerus`; floating values retain only `f64`, not exact digit text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum JsonValue {
+    /// Ordered constant object members; empty is `{}` and duplicates remain representable.
     Object(Vec<JsonMember>),
+    /// Ordered constant array elements; empty is `[]`.
     Array(Vec<JsonValue>),
+    /// String payload in the associated interner.
     String(Symbol),
+    /// Signed integer JSON value; parser range checks precede construction.
     Numerus(i64),
+    /// Floating JSON value stored as `f64`.
     Fractus(f64),
+    /// JSON boolean value.
     Bool(bool),
+    /// JSON null value, distinct from a missing field.
     Null,
 }
 
+/// A parsed infix operation; precedence is encoded in the recursive operand tree.
 #[derive(Debug)]
 pub struct BinaryExpr {
+    /// Parsed operator identity; operand compatibility is checked later.
     pub op: BinOp,
+    /// Left operand; this position does not by itself specify eager evaluation.
     pub lhs: Box<Expr>,
+    /// Right operand; short-circuit behavior depends on the resolved operator.
     pub rhs: Box<Expr>,
 }
 
+/// Binary operator identity retained before overload and result-type checking.
+///
+/// Approximate, fuzzy, strict, and membership operators remain distinct so semantic
+/// analysis can choose the appropriate typed operation without reparsing spellings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOp {
     // Arithmetic
+    /// Addition.
     Add,
+    /// Subtraction.
     Sub,
     // Infix extrema (minmax-infix-glyphs family; additive precedence)
+    /// Infix maximum (`⤒`), parsed at additive precedence.
     Maximum, // ⤒ upper/max
+    /// Infix minimum (`⤓`), parsed at additive precedence.
     Minimum, // ⤓ lower/min
+    /// Multiplication.
     Mul,
+    /// Division with type-dependent result/rounding semantics.
     Div,
+    /// True division (`÷`), distinct from ordinary division.
     TrueDiv, // ÷ true division (always f64 on integers)
+    /// Remainder.
     Mod,
     // Glyph products (tensor-glyphs family; multiplicative precedence)
-    Dot,           // · inner product (dot / matvec / matmul)
-    Cross,         // × cross product (3-vectors)
+    /// Inner product (`·`), including matrix/vector overloads.
+    Dot, // · inner product (dot / matvec / matmul)
+    /// Cross product (`×`).
+    Cross, // × cross product (3-vectors)
+    /// Outer/Kronecker product (`⊗`).
     TensorProduct, // ⊗ outer / Kronecker product
-    Hadamard,      // ⊙ Hadamard / elementwise product
-    HadamardDiv,   // ⊘ Hadamard / elementwise divide
+    /// Elementwise product (`⊙`).
+    Hadamard, // ⊙ Hadamard / elementwise product
+    /// Elementwise division (`⊘`).
+    HadamardDiv, // ⊘ Hadamard / elementwise divide
     // Comparison
+    /// Value equality.
     Eq,
+    /// Negated value equality.
     NotEq,
+    /// Approximate equality.
     ApproxEq,
+    /// Negated approximate equality.
     ApproxNotEq,
+    /// Fuzzy equality.
     FuzzyEq,
+    /// Negated fuzzy equality.
     FuzzyNotEq,
+    /// Strict equality.
     StrictEq,
+    /// Negated strict equality.
     StrictNotEq,
+    /// Less than.
     Lt,
+    /// Greater than.
     Gt,
+    /// Less than or equal.
     LtEq,
+    /// Greater than or equal.
     GtEq,
     // Logical
+    /// Logical conjunction.
     And,
+    /// Logical disjunction.
     Or,
     // Nullish
+    /// Nullish coalescing (`vel`), retaining the fallback as the right operand.
     Coalesce,
     // Bitwise
+    /// Bitwise conjunction.
     BitAnd,
+    /// Bitwise disjunction.
     BitOr,
+    /// Bitwise exclusive-or.
     BitXor,
+    /// Left shift.
     Shl,
+    /// Right shift.
     Shr,
     // Identity
+    /// Value-form `est`; a type predicate instead uses `TypeCheckExpr`.
     Is,
+    /// Negated value-form `est`.
     IsNot,
     // Range
+    /// Range-test operator identity.
     InRange,
+    /// Between-test operator identity.
     Between,
     // Membership glyphs: `∈` / `∉` (the checker picks range or collection)
+    /// Membership (`∈`); semantic analysis selects range or collection behavior.
     Member,
+    /// Negated membership (`∉`).
     NotMember,
 }
 
+/// A prefix or paired-delimiter unary operation on an expression.
 #[derive(Debug)]
 pub struct UnaryExpr {
+    /// Parsed operator identity; operand compatibility is checked later.
     pub op: UnOp,
+    /// Operand enclosed or prefixed by the operator.
     pub operand: Box<Expr>,
 }
 
+/// Parser-selected unary operator identity before operand/result type checking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnOp {
-    Neg,           // -
-    Not,           // non
-    BitNot,        // ¬
-    Floor,         // ⌊x⌋
-    Ceil,          // ⌈x⌉
-    Nearest,       // ⌊x⌉ (ties to the even neighbour)
-    RadicalSqrt,   // √ x
-    RadicalCbrt,   // ∛ x
+    /// Numeric negation (`-`); integer literals remain unsigned magnitudes.
+    Neg, // -
+    /// Logical negation (`non`).
+    Not, // non
+    /// Bitwise complement (`¬`).
+    BitNot, // ¬
+    /// Round downward (`⌊x⌋`).
+    Floor, // ⌊x⌋
+    /// Round upward (`⌈x⌉`).
+    Ceil, // ⌈x⌉
+    /// Round to nearest, with ties to the even neighbor (`⌊x⌉`).
+    Nearest, // ⌊x⌉ (ties to the even neighbour)
+    /// Square root (`√`).
+    RadicalSqrt, // √ x
+    /// Cube root (`∛`).
+    RadicalCbrt, // ∛ x
+    /// Fourth root (`∜`).
     RadicalFourth, // ∜ x
 }
 
-/// The value conditional `cond ✓ then ✗ else_` (D4.5), one level only.
+/// The value conditional `cond ✓ then ✗ else_`; the parser refuses nested value conditionals.
 #[derive(Debug)]
 pub struct TernaryExpr {
+    /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
+    /// Success branch evaluated when the condition is true.
     pub then: Box<Expr>,
+    /// Alternative branch evaluated when the condition is false.
     pub else_: Box<Expr>,
 }
 
+/// A call with optional explicit generic arguments and ordered value arguments.
 #[derive(Debug)]
 pub struct CallExpr {
+    /// Unresolved callee expression; syntax does not prove callability.
     pub callee: Box<Expr>,
+    /// Explicit generic arguments in source order; empty when omitted.
     pub type_args: Vec<GenericArgExpr>,
+    /// Value actuals in call order, including spread/marker metadata; empty for no actuals.
     pub args: Vec<Argument>,
 }
 
+/// One call actual, preserving spread, label, and access/axis markers for validation.
 #[derive(Debug)]
 pub struct Argument {
     /// Template-call label, when this actual addresses a named hole.
     ///
-    /// Labels are parser-surface metadata and are erased before HIR lowering.
+    /// `None` means an unlabeled actual. Template expansion consumes labels;
+    /// ordinary HIR call arguments do not retain them.
     pub label: Option<Symbol>,
+    /// Whether the actual is expanded by the `sparge` spread marker.
     pub is_spread: bool, // sparge
     /// Call-site access marker (`ref`/`mut`/`own`/`copy`; Latin `de`/`in`/
     /// `own`/`copy`) written before the argument expression, when present.
@@ -1532,19 +2058,27 @@ pub struct Argument {
     /// `axis` marker word written before the argument: the number names an
     /// axis. A second kind of marker beside `marker`; the two never combine.
     pub axis: bool,
+    /// Authored value expression, not a constant-folded or typechecked result.
     pub value: Box<Expr>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// A named member access before member lookup.
 #[derive(Debug)]
 pub struct MemberExpr {
+    /// Receiver expression to which this postfix operation applies.
     pub object: Box<Expr>,
+    /// Unresolved member name, not a definition ID.
     pub member: Ident,
 }
 
+/// A computed index access before container/index compatibility is checked.
 #[derive(Debug)]
 pub struct IndexExpr {
+    /// Receiver expression to which this postfix operation applies.
     pub object: Box<Expr>,
+    /// Index expression; bounds and index type are not checked here.
     pub index: Box<Expr>,
 }
 
@@ -1558,40 +2092,60 @@ pub struct IndexExpr {
 /// loop resumes, so later postfix operations apply to the gradient result.
 #[derive(Debug)]
 pub struct GradientExpr {
+    /// Forward expression to be checked as an eligible differentiable call.
     pub call: Box<Expr>,
+    /// Requested gradient places in order; empty for a bare gradient suffix.
     pub selectors: Vec<Expr>,
 }
 
+/// One optional postfix step; chaining nests expression nodes rather than flattening steps.
 #[derive(Debug)]
 pub struct OptionalChainExpr {
+    /// Receiver expression to which this postfix operation applies.
     pub object: Box<Expr>,
+    /// Single postfix step following the receiver.
     pub chain: OptionalChainKind,
 }
 
+/// Postfix operation guarded by optional-value presence.
 #[derive(Debug)]
 pub enum OptionalChainKind {
+    /// Named-member postfix step.
     Member(Ident),
+    /// Computed-index postfix step.
     Index(Box<Expr>),
+    /// Call postfix step; arguments retain order and may be empty.
     Call(Vec<Argument>),
 }
 
+/// One asserted-non-null postfix step; the assertion is syntax, not a static proof.
 #[derive(Debug)]
 pub struct NonNullExpr {
+    /// Receiver expression to which this postfix operation applies.
     pub object: Box<Expr>,
+    /// Single postfix step following the receiver.
     pub chain: NonNullKind,
 }
 
+/// Postfix operation following a non-null assertion.
 #[derive(Debug)]
 pub enum NonNullKind {
+    /// Named-member postfix step.
     Member(Ident),
+    /// Computed-index postfix step.
     Index(Box<Expr>),
+    /// Call postfix step; arguments retain order and may be empty.
     Call(Vec<Argument>),
 }
 
+/// A right-associated assignment with preserved conversion, copy, and recovery syntax.
 #[derive(Debug)]
 pub struct AssignExpr {
+    /// Parsed operator identity; operand compatibility is checked later.
     pub op: AssignOp,
+    /// Destination expression; assignable-place validity is checked later.
     pub target: Box<Expr>,
+    /// Right-hand side before optional copying or destination-directed conversion.
     pub value: Box<Expr>,
     /// Value-side `copy` marker written before the right side
     /// (`b ← copy c`): the stored value is a deep duplicate of `c`. Only
@@ -1609,6 +2163,7 @@ pub struct AssignExpr {
     pub via: Option<Ident>,
 }
 
+/// Assignment route, kept distinct until destination type and place facts are available.
 #[derive(Debug, Clone, Copy)]
 pub enum AssignOp {
     /// Ordinary assignment `←`.
@@ -1619,12 +2174,16 @@ pub enum AssignOp {
     ConversioAssign,
 }
 
+/// A postfix `∷` type ascription/conversion request, distinct from runtime `↦` syntax.
 #[derive(Debug)]
 pub struct VerteExpr {
+    /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
+    /// Written destination/ascribed type; no resolved target type is stored.
     pub ty: TypeExpr,
 }
 
+/// Tagged-variant construction with named payload initializers and optional union ascription.
 #[derive(Debug)]
 pub struct FingeExpr {
     /// Qualified variant path: `[Bonum]` for same-module construction, or
@@ -1632,106 +2191,154 @@ pub struct FingeExpr {
     /// an import alias (`finge pkg.Bonum { … }`). The terminal segment names
     /// the variant; a prefix segment names the union (same-module or imported).
     pub variant: Vec<Ident>,
+    /// Named payload initializers in source order; empty for no supplied fields.
     pub fields: Vec<FingeFieldInit>,
-    /// `∷` cast — a full type annotation per the EBNF (`typeAnnotation`), so
-    /// imported unions ascribe through a qualified name (`∷ pkg.Exitus`).
+    /// Optional `∷` ascription, accepting a full type annotation, including
+    /// qualified imported unions (`∷ pkg.Exitus`). `None` when not written.
     pub cast: Option<TypeExpr>,
 }
 
+/// One named variant payload initializer.
 #[derive(Debug)]
 pub struct FingeFieldInit {
+    /// Unresolved name of the variant payload field being initialized.
     pub name: Ident,
+    /// Authored value expression, not a constant-folded or typechecked result.
     pub value: Box<Expr>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// A closure signature and body before capture analysis or type inference.
 #[derive(Debug)]
 pub struct ClausuraExpr {
+    /// Value parameters in declaration order; empty for a zero-parameter signature.
     pub params: Vec<ClausuraParam>,
+    /// Written success-result type, or `None` when omitted; inference/defaulting is semantic
+    /// policy.
     pub ret: Option<TypeExpr>,
+    /// Written alternate-exit type, or `None` when no error type was declared.
     pub err: Option<TypeExpr>,
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: ClausuraBody,
 }
 
+/// One explicitly typed closure-parameter slot.
 #[derive(Debug)]
 pub struct ClausuraParam {
+    /// Written closure parameter type.
     pub ty: TypeExpr,
+    /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// Closure result body form, retaining expression versus block/scoped-block syntax.
 #[derive(Debug)]
 pub enum ClausuraBody {
+    /// Expression result body.
     Expr(Box<Expr>),
+    /// Ordinary braced closure body.
     Block(BlockStmt),
+    /// Scoped `fac` body with its own modifier and optional control clauses.
     Fac(FacStmt),
 }
 
+/// A stream-yield expression; callable-posture legality is checked later.
 #[derive(Debug)]
 pub struct CedeExpr {
+    /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
 }
 
+/// An ordered array/shape literal whose elements may include spread or inference syntax.
 #[derive(Debug)]
 pub struct ArrayExpr {
+    /// Literal entries in order; empty for an empty array/shape.
     pub elements: Vec<ArrayElement>,
 }
 
+/// One value, spread source, or shape-inference hole in an array literal.
 #[derive(Debug)]
 pub enum ArrayElement {
+    /// One ordinary element expression.
     Expr(Box<Expr>),
+    /// A spread source whose elements are expanded later.
     Spread(Box<Expr>),
     /// Inference hole written as `_` in an expression shape list. Ordinary
     /// expression `_` keeps its existing name/placeholder rules.
     Infer(Span),
 }
 
+/// An object/construction field list, not the constant [`JsonValue`] object representation.
 #[derive(Debug)]
 pub struct ObjectExpr {
+    /// Field entries in source order; empty for an empty field list.
     pub fields: Vec<ObjectField>,
 }
 
+/// One construction field, shorthand entry, or copy-with-changes source.
+///
+/// `key` carries a spread source itself; such an entry does not need `value`.
 #[derive(Debug)]
 pub struct ObjectField {
+    /// Named/computed key or a trailing copy-source carrier.
     pub key: ObjectKey,
+    /// Explicit field expression, or `None` for shorthand and copy-source entries.
     pub value: Option<Box<Expr>>, // None for shorthand
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
+/// A construction key or the special trailing source for copy-with-changes syntax.
 #[derive(Debug)]
 pub enum ObjectKey {
+    /// Bare field-name key, also used for shorthand entries.
     Ident(Ident),
+    /// String-literal key in the associated interner.
     String(Symbol),
+    /// Expression-computed key.
     Computed(Box<Expr>),
-    /// Copy-with-changes source (`Genus { … } ex source`, DECISIONS D15.1):
+    /// Copy-with-changes source (`Genus { … } ex source`):
     /// every field the braces omit is copied from this value. Only the
     /// construction-literal `ex` suffix produces it, as the last field.
     Spread(Box<Expr>),
 }
 
+/// A range value with authored endpoint convention and optional step.
 #[derive(Debug)]
 pub struct IntervallumExpr {
+    /// Written lower/start endpoint expression.
     pub start: Box<Expr>,
+    /// Written upper/end endpoint expression.
     pub end: Box<Expr>,
+    /// Explicit step expression, or `None` when omitted; defaulting belongs to lowering.
     pub step: Option<Box<Expr>>,
+    /// Whether the written end is excluded or included.
     pub kind: RangeKind,
 }
 
+/// Upper-end convention shared by value ranges and generic range arguments.
 #[derive(Debug, Clone, Copy)]
 pub enum RangeKind {
+    /// Exclude the end (`‥` or `ante`).
     Exclusive, // ‥ or ante
+    /// Include the end (`…` or `usque`).
     Inclusive, // … or usque
 }
 
+/// Runtime conversion or clamp request with optional policy hint and failure fallback.
 #[derive(Debug)]
 pub struct ConversioExpr {
+    /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
+    /// Written target type or clamp-range expression.
     pub target: ConversioTarget,
-    /// Convert hint of a `via` clause (`x ↦ u32 via Hex`, D11.9). The hint is
-    /// a compile-time identifier that selects the conversion row; it is never
-    /// part of the target type. The pre-D11.9 spellings (a second type
-    /// argument, a bracketed tail) are parse errors.
+    /// Optional `via` hint (`x ↦ u32 via Hex`), absent when not written.
+    /// The identifier selects conversion policy; it is not part of the target type.
     pub via: Option<Ident>,
+    /// Inline `⊥` fallback expression, or `None` when no fallback was written.
     pub recovery: Option<Box<Expr>>,
 }
 
@@ -1744,14 +2351,18 @@ pub enum ConversioTarget {
     Intervallum(Box<Expr>),
 }
 
+/// An interpolated script/template invocation preserving its builtin spelling.
 #[derive(Debug)]
 pub struct ScriptumExpr {
     /// Surface spelling that claimed the builtin (`scriptum` or a pack alias).
     pub symbol: Symbol,
+    /// Template string payload in the associated interner.
     pub template: Symbol,
+    /// Argument expressions in source order; empty for a zero-argument form.
     pub args: Vec<Expr>,
 }
 
+/// An input request as syntax only; constructing this node does not read input.
 #[derive(Debug)]
 pub struct LegeExpr {
     /// Surface spelling that claimed the builtin (`lege`/`lineam` or a pack alias).
@@ -1759,32 +2370,43 @@ pub struct LegeExpr {
     /// `lineam` marker for line-oriented input.
     pub is_line: bool,
 
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
 /// Expression-form stream `ad` (blockless, evaluates to `sermo`).
 #[derive(Debug)]
 pub struct AdExpr {
+    /// Authored route literal payload; no request has been opened.
     pub path: Symbol,
     /// Optional opener expression lowered to Request `data` as `valor`.
     pub opener: Option<Box<Expr>>,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
-/// `praefixum { … }`: a constant's build-time initializer body (D8.4). The
-/// block runs on the MIR runner during the build and `redde`s the value.
+/// `praefixum { … }`: a constant's build-time initializer body.
+///
+/// Semantic lowering requires this as the whole compile-time initializer.
+/// Build-time evaluation, not AST construction, executes its return-producing body.
 #[derive(Debug)]
 pub struct PraefixumExpr {
+    /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
 }
 
-/// Build-time file embed: `insere "path"` (D8.10).
+/// Build-time file embed: `insere "path"`.
 ///
-/// The path is a string literal, resolved package-relative by the driver
-/// before semantic analysis; the parser records only the authored spelling.
+/// The parser records the authored string and does not read the file. The
+/// driver resolves package-relative paths and supplies file bytes or rejections
+/// before semantic analysis. Lowering enforces compile-time initializer
+/// placement; `insere_fold` replaces the embed from those supplied bytes after
+/// typechecking, while presentation retains the path.
 #[derive(Debug)]
 pub struct InsereExpr {
+    /// Authored file-path string payload, not a loaded file or canonicalized path.
     pub path: Symbol,
+    /// Span of the path literal for embed diagnostics.
     pub path_span: Span,
 }
 
@@ -1797,7 +2419,9 @@ pub struct InsereExpr {
 pub struct TypeCheckExpr {
     /// `verum` for `est`, `falsum` for `non est`.
     pub positive: bool,
+    /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
+    /// Written type predicate; variant/type resolution is deferred.
     pub ty: TypeExpr,
 }
 
@@ -1813,8 +2437,11 @@ pub struct TypeCheckExpr {
 /// marker-hole surface remains distinct from compile-time indices.
 #[derive(Debug, Clone)]
 pub enum GenericArgExpr {
+    /// Written type syntax, including explicit type holes.
     Type(TypeExpr),
+    /// Natural/index/shape syntax, including index inference holes.
     Size(FiguraExpr),
+    /// Unclassified bare name; the callee's generic sort decides its meaning.
     Name(Ident),
     /// A range after the width of a store policy (`saturating<u32, 0‥8>`): the
     /// refinement the store applies inside the explicit width. It is its own
@@ -1827,28 +2454,37 @@ pub enum GenericArgExpr {
 /// Both ends are always written. `∞` and `-∞` mean no bound on that side.
 #[derive(Debug, Clone)]
 pub struct RangeArgExpr {
+    /// Written lower bound, including an explicit unbounded/name form.
     pub lo: RangeBoundExpr,
+    /// Written upper bound, including an explicit unbounded/name form.
     pub hi: RangeBoundExpr,
+    /// Whether the upper bound is excluded or included.
     pub kind: RangeKind,
     /// The range was written after the `size` marker (`list<T, size 1…8>`):
     /// it bounds a count, not a value. A bare range bounds a value
     /// (`trapping<u8, 0…255>`), so a list refuses it by name.
     pub sized: bool,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
 /// One written end of a [`RangeArgExpr`].
 #[derive(Debug, Clone)]
 pub enum RangeBoundExpr {
-    /// Integer literal, optionally negated: `8`, `-2`.
+    /// Integer literal, optionally negated: `8`, `-2`. `value` includes the sign;
+    /// `span` covers the written bound.
     Literal { value: i128, span: Span },
-    /// `∞` or `-∞`: no bound on this side.
+    /// `∞` or `-∞`: no bound on this side. `negative` retains the written sign
+    /// and `span` covers that spelling; it is not a finite numeric sentinel.
     Unbounded { negative: bool, span: Span },
     /// A name (`W`), optionally spelled as a size lift (`size W`). A size
     /// bound is not a compile-time integer, so the checker refuses it by name.
     Name {
+        /// Unresolved bound identifier.
         name: Ident,
+        /// Whether the `size` lift marker was explicitly written.
         lifted: bool,
+        /// Span of the complete written name bound.
         span: Span,
     },
 }
@@ -1873,6 +2509,12 @@ impl RangeBoundExpr {
 /// `SHORT` is the bare width (`u32`) or width-prefixed (`lu32`, `tf32[2, 2]`)
 /// form where the constructor supports one. Compression never propagates: a
 /// parent and each child carry their own level.
+///
+/// The public tuple payload is the form tag used by the associated constants.
+/// It is not a numeric width or nesting depth. Construction does not reject
+/// unknown tags; use the associated constants when building syntax. Presentation
+/// behavior for other tags is not verified here; the consumers to inspect are
+/// `radix-semantic/src/lower/types.rs` and `radix-hir-faber/src/types.rs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TypeFormLevel(pub u8);
 
@@ -1886,8 +2528,7 @@ impl TypeFormLevel {
     /// The type is identical either way; the level only keeps the spelling.
     pub const POLICY: Self = Self(2);
     /// Explicit `wrapping<inf>` / la `modulus<inf>` head. The type is bare `inf`
-    /// (nothing to wrap, inf-delivery ruling 32), so the presentation alone
-    /// keeps which policy word the author wrote (ruling 49).
+    /// (nothing to wrap), so presentation alone keeps the authored policy word.
     pub const WRAPPING_INF: Self = Self(3);
     /// Explicit `saturating<inf>` / la `saturatus<inf>` head (see [`Self::WRAPPING_INF`]).
     pub const SATURATING_INF: Self = Self(4);
@@ -1900,6 +2541,10 @@ impl TypeFormLevel {
     pub const BARE_LITERAL: Self = Self(5);
 }
 
+/// Written type syntax with access intent and local authored-form metadata.
+///
+/// This is not a resolved semantic type or arena ID. A missing outer annotation
+/// uses `Option::None`; a written `_` is instead [`TypeExprKind::Infer`].
 #[derive(Debug, Clone)]
 pub struct TypeExpr {
     /// Legacy `si` nullability marker.
@@ -1912,7 +2557,9 @@ pub struct TypeExpr {
     /// Access-discipline marker from `de`/`in`/`own`/`copy`, if written in type position.
     pub mode: Option<TypeMode>,
 
+    /// Parsed shape; it does not certify semantic validity.
     pub kind: TypeExprKind,
+    /// Source byte span covering this construct.
     pub span: Span,
 
     /// Authored compression level of this node. See [`TypeFormLevel`].
@@ -1962,7 +2609,7 @@ pub enum FiguraExpr {
     Divide(Box<FiguraExpr>, u64),
     /// Spelled size lift in an extent position: `size <primary>` (la
     /// `magnitudo <primary>`). The lift is a store, so its value is checked
-    /// at that extent (size-type Z2).
+    /// at that extent by semantic analysis.
     Lift(Box<LiftExtent>),
     /// Rank-n shape `[d0, d1, …]`; empty tuple is rank-0 `[]`.
     Tuple(Vec<FiguraExpr>),
@@ -1976,7 +2623,8 @@ pub enum LiftExtent {
     /// Value or size name: `size n`.
     Name(Ident),
     /// Negative integer literal: `size -1`. Rejected at resolve
-    /// (`size_lift_negative`), like the size-declaration lift store.
+    /// (`size_lift_negative`), like the size-declaration lift store. `value` is
+    /// the unsigned magnitude and `span` covers the negative written extent.
     Negative { value: u64, span: Span },
     /// Parenthesized figura term: `size (H + 1)`.
     Paren(Box<FiguraExpr>),
@@ -2005,6 +2653,8 @@ pub enum TypeExprKind {
     /// shape. The whole `record<*>` spelling is this one node; it has no
     /// `Named` wrapper.
     FieldListHole,
+    /// Unresolved type head and ordered generic arguments; empty arguments mean none were
+    /// written.
     Named(Ident, Vec<GenericArgExpr>),
     /// Qualified named type: `namespace.Type`.
     Qualified(Vec<Ident>, Vec<GenericArgExpr>),
@@ -2020,6 +2670,7 @@ pub enum TypeExprKind {
     Atomic(Box<TypeExpr>),
     /// Two-channel promise: `promissum<T ⇥ E>`.
     PromissumFailable(Box<TypeExpr>, Box<TypeExpr>),
+    /// Written function type with normal and optional error results.
     Func(FuncTypeExpr),
     /// Inline union: `T ∪ U` (including `T ∪ nihil` for nullables).
     Union(Vec<TypeExpr>),
@@ -2028,10 +2679,14 @@ pub enum TypeExprKind {
     Intersection(Vec<TypeExpr>),
 }
 
+/// A written function type with ordered parameter types and separate success/error channels.
 #[derive(Debug, Clone)]
 pub struct FuncTypeExpr {
+    /// Parameter types in order; empty for a zero-parameter function type.
     pub params: Vec<TypeExpr>,
+    /// Required written success-result type.
     pub ret: Box<TypeExpr>,
+    /// Optional written error-channel type; `None` when no alternate-exit type is present.
     pub err: Option<Box<TypeExpr>>,
 }
 
@@ -2039,9 +2694,12 @@ pub struct FuncTypeExpr {
 // Annotations
 // =============================================================================
 
+/// One source annotation with its full diagnostic span and structured or raw payload.
 #[derive(Debug)]
 pub struct Annotation {
+    /// Parsed shape; it does not certify semantic validity.
     pub kind: AnnotationKind,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
@@ -2051,8 +2709,14 @@ pub struct Annotation {
 /// control, async/cursor behavior, test selection, or raw metadata. Syntax keeps
 /// those families distinct without deciding whether a specific declaration may
 /// legally use them; that policy belongs to the consumer phase.
+///
+/// A family does not always select a dedicated variant: the current parser
+/// keeps ordinary `futura`, `cursor`, and test-marker sugar in `Statement`, and
+/// general record forms in `Braced`. Consumers must inspect those carriers too
+/// rather than assuming the dedicated marker variants are exhaustive.
 #[derive(Debug)]
 pub enum AnnotationKind {
+    /// Raw family name and token payload for annotations without a dedicated parsed shape.
     Statement(AnnotationStmt),
     /// `@ radix typus T in textus lista<textus> ...`
     RadixTypusDomain(RadixTypusDomainAnnotation),
@@ -2068,18 +2732,31 @@ pub enum AnnotationKind {
     /// top-level `functio` (en `@ call '<route>'`). Legality (placement,
     /// handler shape, reserved routes) is semantic policy, not syntax.
     Ad(AdAnnotation),
+    /// CLI program metadata.
     Cli(CliAnnotation),
+    /// CLI command metadata.
     Imperium(ImperiumAnnotation),
+    /// Named CLI option metadata.
     Optio(OptioAnnotation),
+    /// Positional CLI operand metadata.
     Operandus(OperandusAnnotation),
+    /// Payload-free future/async annotation marker.
     Futura,
+    /// Payload-free cursor/stream annotation marker.
     Cursor,
+    /// Payload-free tag annotation marker.
     Tag,
+    /// Payload-free exclusive-test marker.
     Solum,
+    /// Payload-free skip marker.
     Omitte,
+    /// Payload-free measurement marker.
     Metior,
+    /// Public visibility marker.
     Publica,
+    /// Protected visibility marker; legality depends on attachment context.
     Protecta,
+    /// Private visibility marker.
     Privata,
     /// `@ interna` package-internal visibility annotation.
     Interna,
@@ -2087,35 +2764,55 @@ pub enum AnnotationKind {
     Braced(BracedAnnotation),
 }
 
+/// Unstructured annotation family plus raw argument tokens for a later consumer.
 #[derive(Debug)]
 pub struct AnnotationStmt {
-    /// Raw annotation name for forms not modeled as structured annotations.
+    /// Annotation family name. Parsing canonicalizes declared reader spellings
+    /// to keyword identities while extension names retain their parsed spelling.
     pub name: Ident,
 
-    /// Token payload preserved for the eventual consumer.
+    /// Token payload preserved for the eventual consumer; empty for a bare marker.
+    /// Symbols inside tokens use the same interner as the enclosing AST.
     pub args: Vec<Token>,
 }
 
+/// Structured type-parameter domain directive; names/types are still unresolved.
 #[derive(Debug)]
 pub struct RadixTypusDomainAnnotation {
+    /// Unresolved parameter to which the domain applies.
     pub param: Ident,
+    /// Written allowed types in source order; semantic validation checks the domain.
     pub allowed: Vec<TypeExpr>,
 }
 
+/// Structured execution-lane directive carrying lane text, not an availability proof.
 #[derive(Debug)]
 pub struct RadixLaneAnnotation {
+    /// String-literal or bare-identifier lane text in the associated interner;
+    /// semantic lane validation decides whether it names a supported lane.
     pub lane: Symbol,
 }
 
-/// The safety tier of a kernel (operator ruling 2026-10-28,
-/// `docs/factory/faber-language-decisions/kernel-math-tiers-ruling-2026-10-28.md`).
+/// The selected kernel safety/math permission tier, not a backend support guarantee.
 ///
 /// The tiers are ordered and cumulative: `Unsafe` includes everything
 /// `Relaxed` allows. They are one three-state choice, never independent
 /// flags. The identities are the Latin keyword keys (`laxus`, `intutus`);
 /// every reader locale spells them through its pack (en `relaxed` /
 /// `unsafe`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum KernelTier {
     /// IEEE-correct float math with FMA contraction, reduction reordering and
     /// published-bound transcendentals; unproven index checks stay.
@@ -2140,7 +2837,10 @@ impl KernelTier {
         }
     }
 
-    /// Resolve a keyword identity back to its tier.
+    /// Resolve the exact identities `laxus` and `intutus` to their tiers.
+    ///
+    /// Returns `None` for every other string, including report labels and the
+    /// default tier, whose source identity is implicit.
     #[must_use]
     pub fn from_identity(identity: &str) -> Option<Self> {
         match identity {
@@ -2200,68 +2900,95 @@ pub struct NucleumAnnotation {
 /// expression `ad`. Only exact routes exist; pattern routes are deferred.
 #[derive(Debug)]
 pub struct AdAnnotation {
+    /// Exact route literal payload in the associated interner.
     pub route: Symbol,
+    /// Route-literal span for handler-registration diagnostics.
     pub route_span: Span,
 }
 
+/// Structured CLI program-name annotation.
 #[derive(Debug)]
 pub struct CliAnnotation {
+    /// Authored CLI program-name string payload.
     pub name: Symbol,
 }
 
+/// Structured command-name annotation within a CLI declaration.
 #[derive(Debug)]
 pub struct ImperiumAnnotation {
+    /// Authored command-name string payload.
     pub name: Symbol,
 }
 
+/// Structured named CLI option with authored spellings, type, help, and default metadata.
 #[derive(Debug)]
 pub struct OptioAnnotation {
+    /// Name introduced by this syntax; semantic resolution allocates its definition.
     pub binding: Ident,
 
-    /// Optional declared value type. Flags may omit this.
+    /// Declared value type, or `None` when omitted (as permitted for flags).
     pub ty: Option<TypeExpr>,
+    /// Short option spelling, or `None` when omitted.
     pub short: Option<Symbol>,
+    /// Long option spelling, or `None` when omitted.
     pub long: Option<Symbol>,
+    /// Whether the option uses flag rather than value-taking syntax.
     pub is_flag: bool,
+    /// Authored help string, or `None` when no description was written.
     pub description: Option<Symbol>,
 
     /// Whether the option applies outside one command scope.
     pub global: bool,
+    /// Authored fallback/default expression, or `None` when omitted.
     pub default: Option<Box<Expr>>,
 }
 
+/// Structured positional CLI operand with type, binding, and optional help/default metadata.
 #[derive(Debug)]
 pub struct OperandusAnnotation {
     /// Whether this positional operand captures the remaining arguments.
     pub is_rest: bool,
+    /// Written positional-operand type.
     pub ty: TypeExpr,
+    /// Name introduced by this syntax; semantic resolution allocates its definition.
     pub binding: Ident,
+    /// Authored help string, or `None` when no description was written.
     pub description: Option<Symbol>,
 
     /// Whether the operand applies outside one command scope.
     pub global: bool,
+    /// Authored fallback/default expression, or `None` when omitted.
     pub default: Option<Box<Expr>>,
 }
 
 /// Canonical braced annotation: `@ family { field = value, … }`.
 #[derive(Debug)]
 pub struct BracedAnnotation {
-    /// Annotation family identifier (`optio`, `futura`, `cli`, …).
+    /// Parsed family identity (`optio`, `futura`, `cli`, …); registered reader
+    /// spellings are canonicalized by the parser.
     pub name: Ident,
+    /// Field entries in source order; empty for a marker-like empty record.
+    /// Names and duplicates are retained for family-specific validation/projection.
     pub fields: Vec<AnnotationField>,
 }
 
 /// One `name = value` field in a braced annotation body.
 #[derive(Debug)]
 pub struct AnnotationField {
+    /// Parsed field key, canonicalized for declared reader keywords; its
+    /// interpretation depends on the annotation family.
     pub name: Ident,
+    /// Expression- or type-position payload selected by parsing.
     pub value: AnnotationFieldValue,
+    /// Source byte span covering this construct.
     pub span: Span,
 }
 
 /// Braced-annotation field payload: expression or type position.
 #[derive(Debug)]
 pub enum AnnotationFieldValue {
+    /// Ordinary expression-position field value.
     Expr(Box<Expr>),
+    /// Written type-position field value, not a checked semantic type.
     Type(TypeExpr),
 }

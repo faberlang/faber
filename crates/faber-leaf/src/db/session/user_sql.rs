@@ -1,6 +1,8 @@
 //! Checked compilation for SQL supplied through the database leaf.
 
 use std::cell::Cell;
+use std::ffi::{CStr, CString};
+use std::ptr;
 
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::{Connection, Row, Rows, Statement};
@@ -30,13 +32,19 @@ struct UserSqlScope {
 
 impl UserSqlScope {
     fn enter(capture_insert: bool) -> Self {
-        let previous = USER_SQL_POLICY.with(|policy| {
-            policy.replace(UserSqlPolicy {
-                deny_transaction_control: true,
-                capture_insert,
-                saw_insert: false,
-            })
-        });
+        Self::enter_policy(UserSqlPolicy {
+            deny_transaction_control: true,
+            capture_insert,
+            saw_insert: false,
+        })
+    }
+
+    fn enter_allowed() -> Self {
+        Self::enter_policy(UserSqlPolicy::ALLOW)
+    }
+
+    fn enter_policy(policy: UserSqlPolicy) -> Self {
+        let previous = USER_SQL_POLICY.with(|current| current.replace(policy));
         Self { previous }
     }
 
@@ -87,10 +95,20 @@ pub(super) fn with_user_scope<T>(operation: impl FnOnce() -> T) -> T {
     result
 }
 
+fn with_allowed_scope<T>(operation: impl FnOnce() -> T) -> T {
+    let scope = UserSqlScope::enter_allowed();
+    let result = operation();
+    drop(scope);
+    result
+}
+
 pub(super) fn prepare<'a>(
     connection: &'a Connection,
     sql: &str,
 ) -> rusqlite::Result<Statement<'a>> {
+    if with_allowed_scope(|| has_extra_statement(connection, sql))? {
+        return Err(rusqlite::Error::MultipleStatement);
+    }
     let scope = UserSqlScope::enter(false);
     let result = connection.prepare(sql);
     drop(scope);
@@ -101,10 +119,135 @@ pub(super) fn prepare_user<'a>(
     connection: &'a Connection,
     sql: &str,
 ) -> rusqlite::Result<(Statement<'a>, bool)> {
+    if with_allowed_scope(|| has_extra_statement(connection, sql))? {
+        return Err(rusqlite::Error::MultipleStatement);
+    }
     let scope = UserSqlScope::enter(true);
     let result = connection.prepare(sql);
     let saw_insert = scope.finish();
     result.map(|statement| (statement, saw_insert))
+}
+
+/// Compile the first statement and report whether SQL follows it.
+///
+/// The tail is only scanned for trivia, never compiled: preparing a tail like
+/// `PRAGMA foreign_keys = OFF` applies the pragma on this connection as a side
+/// effect of the rejection. SQLite itself finds the tail boundary, so
+/// semicolons inside the first statement's literals cannot mislead the split;
+/// the scan then skips what cannot begin another statement — whitespace,
+/// `--` and `/* */` comments, complete string literals and quoted identifiers
+/// (with doubled-quote escapes), and empty `;` statements.
+fn has_extra_statement(connection: &Connection, sql: &str) -> rusqlite::Result<bool> {
+    let sql = CString::new(sql)?;
+    // SAFETY: the connection remains alive for this call and SQLite only stores
+    // the returned handle for the duration of this checked compilation.
+    let database = unsafe { connection.handle() };
+    let mut first = ptr::null_mut();
+    let mut tail: *const std::os::raw::c_char = ptr::null();
+    // SAFETY: `sql` is a NUL-terminated string, all output pointers are valid,
+    // and the prepared handle is finalized below.
+    let result = unsafe {
+        rusqlite::ffi::sqlite3_prepare_v2(database, sql.as_ptr(), -1, &mut first, &mut tail)
+    };
+    if result != rusqlite::ffi::SQLITE_OK {
+        // SAFETY: SQLite either left `first` null or returned a handle that is
+        // finalized here before propagating the prepare error.
+        unsafe {
+            rusqlite::ffi::sqlite3_finalize(first);
+        }
+        return Err(sqlite_error(connection, result));
+    }
+    // SAFETY: `tail` points into `sql`, a still-live NUL-terminated buffer, or
+    // is null; the scan reads no further than that buffer's NUL.
+    let has_extra =
+        !tail.is_null() && tail_starts_statement(unsafe { CStr::from_ptr(tail) }.to_bytes());
+    // SAFETY: SQLite created `first` above, and it is finalized exactly once.
+    unsafe {
+        rusqlite::ffi::sqlite3_finalize(first);
+    }
+    Ok(has_extra)
+}
+
+/// Whether the bytes after a first complete statement begin another one.
+///
+/// Byte-oriented by design: SQL text is scanned exactly as SQLite tokenizes
+/// it, and every position the scan advances to is a token boundary, never the
+/// middle of a multi-byte character. Unterminated comments or quoted regions
+/// count as trailing content and refuse the SQL.
+fn tail_starts_statement(tail: &[u8]) -> bool {
+    let mut i = 0;
+    while i < tail.len() {
+        match tail[i] {
+            b' ' | b'\t' | b'\r' | b'\n' | b';' => i += 1,
+            b'-' if tail.get(i + 1) == Some(&b'-') => {
+                i += 2;
+                while i < tail.len() && tail[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if tail.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                let mut closed = false;
+                while i < tail.len() {
+                    if tail[i] == b'*' && tail.get(i + 1) == Some(&b'/') {
+                        i += 2;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if !closed {
+                    return true;
+                }
+            }
+            quote @ (b'\'' | b'"' | b'`') => {
+                i += 1;
+                let mut closed = false;
+                while i < tail.len() {
+                    if tail[i] == quote {
+                        if tail.get(i + 1) == Some(&quote) {
+                            i += 2; // doubled-quote escape
+                            continue;
+                        }
+                        i += 1;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if !closed {
+                    return true;
+                }
+            }
+            b'[' => {
+                i += 1;
+                let mut closed = false;
+                while i < tail.len() {
+                    if tail[i] == b']' {
+                        i += 1;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if !closed {
+                    return true;
+                }
+            }
+            _ => return true,
+        }
+    }
+    false
+}
+
+fn sqlite_error(connection: &Connection, code: std::os::raw::c_int) -> rusqlite::Error {
+    // SAFETY: the live connection returns a valid SQLite error message string.
+    let message = unsafe {
+        CStr::from_ptr(rusqlite::ffi::sqlite3_errmsg(connection.handle()))
+            .to_string_lossy()
+            .into_owned()
+    };
+    rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), Some(message))
 }
 
 pub(super) fn next<'rows, 'stmt>(
@@ -115,3 +258,7 @@ pub(super) fn next<'rows, 'stmt>(
     drop(scope);
     result
 }
+
+#[cfg(test)]
+#[path = "user_sql_test.rs"]
+mod user_sql_test;

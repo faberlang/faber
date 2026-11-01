@@ -1,4 +1,23 @@
 //! Clap command shapes for the `faber` binary.
+//!
+//! This module owns the argv surface only: [`Cli`] is the root parser and
+//! [`Command`] enumerates the subcommands, each variant carrying the flags
+//! its handler reads. The long `--help` prose for the heavier commands is
+//! embedded here as constants so a flag and its explanation change together.
+//! Execution lives elsewhere: `crate::commands::run` parses argv into these
+//! types and dispatches, and no handler, file read, tool run, or process
+//! exit happens in this module. Two facts cross the boundary before
+//! dispatch: [`Command::library_home_inputs`] feeds ambient library-home
+//! configuration, and [`Command::installs_embedded_library_fallback`]
+//! decides whether dispatch pre-installs the embedded Norma library home
+//! for the commands whose single-file lanes need it on a released binary.
+//!
+//! Validation policy is split: clap enforces the structural relations
+//! declared on the flags (mode exclusions such as `--check`/`--write`/
+//! `--stdout`/`--stdin`, requirements such as `--json` needing `--air`),
+//! while everything semantic — locale names, target availability, input
+//! existence — is refused later by the command handlers, which fail closed
+//! with classed exit statuses.
 
 mod emit;
 
@@ -6,6 +25,23 @@ use clap::{Parser, Subcommand, ValueEnum};
 pub use emit::{EmitArgs, FaberCliTarget};
 use faber_cli::package::DeviceChoice;
 use std::path::PathBuf;
+
+/// Compile-time device admission, independent of runtime backend selection.
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, ValueEnum)]
+pub enum DeviceMode {
+    #[default]
+    Explicit,
+    Eligible,
+}
+
+impl DeviceMode {
+    pub fn to_compiler(self) -> radix::module::driver::DeviceMode {
+        match self {
+            Self::Explicit => radix::module::driver::DeviceMode::Explicit,
+            Self::Eligible => radix::module::driver::DeviceMode::Eligible,
+        }
+    }
+}
 
 const FABER_AFTER_HELP: &str = include_str!("../../help/faber-after-help.md");
 
@@ -143,6 +179,8 @@ pub struct Cli {
     #[arg(last = true, allow_hyphen_values = true, hide = true)]
     pub eval_args: Vec<String>,
 
+    /// Selected subcommand. `None` with no `-c`/`--command` source is a
+    /// usage error the dispatcher refuses; `--command` runs without one.
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -279,6 +317,7 @@ impl Command {
             Self::Run(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Test(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Format(args) => (None, args.paths.first().cloned()),
+            Self::Verify(args) => (None, args.input.first().map(PathBuf::from)),
             Self::CheckLibrary(args) => (args.library.library_home.clone(), None),
             Self::Doctor(args) => (args.library.library_home.clone(), None),
             _ => (None, None),
@@ -291,21 +330,54 @@ impl Command {
     /// (`library_homes`), which on a released or relocated binary has no
     /// in-tree `lib/` to fall back to: without the embedded home a lone file
     /// importing `norma:*` refuses with PKG001 `unknown_library_module` while
-    /// the package-routed targets pass. Commands that report home provenance
+    /// the package-routed targets pass. `build` installs it exactly on its
+    /// single-file lanes (`go`, `ts`, `python`, `c`, `llvm-text`, …: every
+    /// target/input pair `use_package_compiler` routes away from the package
+    /// loader), and `check` on the `--air` lane, which keeps a plain file in
+    /// the single-file pipeline. Commands that report home provenance
     /// (`doctor`, `check-library`) are excluded on purpose: they read the
     /// ambient resolution themselves and must not observe a pre-installed
     /// home, or their embedded provenance would misreport as configured.
     pub fn installs_embedded_library_fallback(&self) -> bool {
-        matches!(
-            self,
-            Self::Emit(_) | Self::Format(_) | Self::Test(_) | Self::Verify(_)
-        )
+        match self {
+            Self::Emit(_) | Self::Format(_) | Self::Test(_) | Self::Verify(_) => true,
+            Self::Build(args) => build_runs_a_single_file_lane(args),
+            Self::Check(args) => args.air,
+            _ => false,
+        }
     }
+}
+
+/// Whether `faber build` runs its input through a single-file lane: the
+/// target/input routing `package::use_package_compiler` sends anywhere but
+/// the package loader. Those lanes resolve imports through the standalone
+/// module resolver and need the embedded home on a released binary; the
+/// package-routed lanes resolve through the package loader, which falls back
+/// to the embedded home itself.
+///
+/// The target is what `cmd_build` resolves: the explicit `--target` flag,
+/// else the manifest `[build] target`, else the portable default. A manifest
+/// that cannot be read here is resolved again (and reported) by the command
+/// itself; this predicate only decides the fallback, so it treats the error
+/// as "no manifest target".
+fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
+    let path = std::path::Path::new(&args.input);
+    let target = match args.target {
+        Some(target) => target.to_radix(),
+        None => faber_cli::package::manifest_build_target_for_input(path)
+            .ok()
+            .flatten()
+            // The same default `faber build` applies when no target is named.
+            .unwrap_or_else(|| FaberCliTarget::HirRust.to_radix()),
+    };
+    !faber_cli::package::use_package_compiler(target, path, args.package)
 }
 
 /// Arguments for `faber doctor`.
 #[derive(clap::Args, Debug, Default)]
 pub struct DoctorArgs {
+    /// Library-home override for import resolution (`LibraryHomeArgs`);
+    /// `None` has doctor report the ambient resolution as it stands
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 }
@@ -362,6 +434,14 @@ pub struct FormatArgs {
     /// than N overflows rather than breaking
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub width: Option<u32>,
+
+    /// Normalize kernel declarations to the keyword head: every kernel
+    /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`,
+    /// the canonical declaration form. Ordinary formatting keeps the authored
+    /// head; only this flag rewrites it. `@ kernel` markers stay accepted
+    /// either way.
+    #[arg(long)]
+    pub normalize_kernel_heads: bool,
 }
 
 /// Arguments for `faber convert`.
@@ -403,6 +483,14 @@ pub struct ConvertArgs {
     /// result to stdout (incompatible with path arguments and the other modes)
     #[arg(long, conflicts_with_all = ["check", "write", "stdout", "paths"])]
     pub stdin: bool,
+
+    /// Normalize kernel declarations to the keyword head: every kernel
+    /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`,
+    /// the canonical declaration form. Ordinary conversion keeps the authored
+    /// head; only this flag rewrites it. `@ kernel` markers stay accepted
+    /// either way.
+    #[arg(long)]
+    pub normalize_kernel_heads: bool,
 }
 
 /// Arguments for `faber field-modifier-codemod`.
@@ -430,6 +518,10 @@ pub struct FieldModifierCodemodArgs {
 /// Arguments for `faber build`.
 #[derive(clap::Args, Debug)]
 pub struct BuildArgs {
+    /// Device admission policy applied while compiling source.
+    #[arg(long, value_enum, default_value = "explicit")]
+    pub device_mode: DeviceMode,
+
     /// Use compact diagnostics instead of the default message and help
     #[arg(long)]
     pub no_diagnostics: bool,
@@ -487,6 +579,9 @@ pub struct BuildArgs {
     #[arg(value_name = "INPUT")]
     pub input: String,
 
+    /// Library-home override for import resolution (`LibraryHomeArgs`);
+    /// `None` defers to the manifest `[paths] library_home` and then the
+    /// embedded home
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 }
@@ -512,13 +607,13 @@ pub struct CorpusArgs {
     pub filter: Option<String>,
 
     /// Run every case in these domains (comma list; adds to the other selectors).
-    /// The suite's corpus.toml [domains] table defines them; a suite without one
+    /// The suite's corpus.toml `domains` table defines them; a suite without one
     /// rejects this flag
     #[arg(long, value_name = "DOMAIN,...", value_delimiter = ',')]
     pub domain: Vec<String>,
 
     /// Run every case in these categories (comma list; adds to the other
-    /// selectors). A suite without a [domains] table rejects this flag
+    /// selectors). A suite without a `domains` table rejects this flag
     #[arg(long, value_name = "CATEGORY,...", value_delimiter = ',')]
     pub category: Vec<String>,
 
@@ -557,6 +652,8 @@ pub struct CheckLibraryArgs {
     /// v1 does not accept a path; use `faber check` for a package directory.
     pub name: String,
 
+    /// Library home the name resolves from (`--library-home` or a manifest
+    /// `[paths] library_home`, else the embedded Norma home)
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 }
@@ -590,7 +687,12 @@ pub struct CostArgs {
 
 /// Arguments for `faber check`.
 #[derive(clap::Args, Debug)]
+#[command(group(clap::ArgGroup::new("check_report").args(["air", "check_device"]).multiple(false)))]
 pub struct CheckArgs {
+    /// Device admission policy applied while compiling source.
+    #[arg(long, value_enum, default_value = "explicit")]
+    pub device_mode: DeviceMode,
+
     /// Use compact diagnostics instead of the default message and help
     #[arg(long)]
     pub no_diagnostics: bool,
@@ -640,8 +742,8 @@ pub struct CheckArgs {
     #[arg(long)]
     pub air: bool,
 
-    /// Emit the advisory AIR report as versioned machine rows (requires --air)
-    #[arg(long, requires = "air")]
+    /// Emit the selected AIR or device report as versioned JSON Lines.
+    #[arg(long, requires = "check_report")]
     pub json: bool,
 
     /// Also compile the program to Faber's reference form without running
@@ -650,7 +752,8 @@ pub struct CheckArgs {
     #[arg(long, conflicts_with_all = ["air", "permissive"])]
     pub lower: bool,
 
-    /// Advise where the package's kernels run serialized on this device
+    /// Report stored eligibility for every callable and advise where the
+    /// package's kernels run serialized on this device
     /// (`cpu`, `metal` or `cuda`): a single-lane kernel, a kernel the device
     /// runs as one sequential call, a kernel it cannot place, and with
     /// `--partitions` a kernel that will not split across the partitions.
@@ -661,6 +764,7 @@ pub struct CheckArgs {
     /// and nothing runs. Needs a file or package path
     #[arg(
         long = "device",
+        id = "check_device",
         value_enum,
         value_name = "DEVICE",
         conflicts_with_all = ["air", "permissive"]
@@ -673,7 +777,7 @@ pub struct CheckArgs {
     #[arg(
         long = "partitions",
         value_name = "N",
-        requires = "device",
+        requires = "check_device",
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub partitions: Option<u32>,
@@ -692,6 +796,9 @@ pub struct CheckArgs {
     /// Input file or package path, or '-' / omitted for stdin
     pub input: Vec<String>,
 
+    /// Library-home override for import resolution (`LibraryHomeArgs`);
+    /// `None` defers to the manifest `[paths] library_home` and then the
+    /// embedded home
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 }
@@ -807,6 +914,10 @@ pub struct RunArgs {
     /// Explicit worker placement and budgets for the logical device
     #[arg(long, value_name = "TOPOLOGY")]
     pub cluster: Option<PathBuf>,
+    /// Device admission policy applied while compiling source.
+    #[arg(long, value_enum, default_value = "explicit")]
+    pub device_mode: DeviceMode,
+
     /// Use compact diagnostics instead of the default message and help
     #[arg(long)]
     pub no_diagnostics: bool,
@@ -815,6 +926,9 @@ pub struct RunArgs {
     #[arg(default_value = ".")]
     pub path: PathBuf,
 
+    /// Library-home override for import resolution (`LibraryHomeArgs`);
+    /// `None` defers to the manifest `[paths] library_home` and then the
+    /// embedded home
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 
@@ -832,8 +946,8 @@ pub struct RunArgs {
     #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
 
-    /// Device selection for device-capable packages (differentiable-GPU
-    /// campaign N1.1): `auto`, `reference`, `cpu`, `metal`, or `cuda`. When omitted, the
+    /// Device selection for device-capable packages: `auto`, `reference`,
+    /// `cpu`, `metal`, or `cuda`. When omitted, the
     /// manifest `[device] device` wins; otherwise the default `auto` applies.
     /// Precedence: CLI > manifest > `auto`. An explicit device request never
     /// silently falls back: it fails closed before launch
@@ -936,7 +1050,7 @@ pub struct FmirRunArgs {
     /// FMIR image path to execute.
     pub image: PathBuf,
 
-    /// Device selection override for the image-runner route (N1.1). When
+    /// Device selection override for the image-runner route. When
     /// omitted, the image's declared `device.selection` wins; otherwise
     /// `auto` applies.
     #[arg(long = "device", value_enum, value_name = "DEVICE")]
@@ -968,6 +1082,9 @@ pub struct TestArgs {
     #[arg(default_value = ".")]
     pub path: PathBuf,
 
+    /// Library-home override for import resolution (`LibraryHomeArgs`);
+    /// `None` defers to the manifest `[paths] library_home` and then the
+    /// embedded home
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 

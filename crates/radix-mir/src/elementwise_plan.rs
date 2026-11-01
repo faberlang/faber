@@ -111,7 +111,7 @@ pub struct SourceSpanFact {
 
 /// Closed set of elementwise operations the plan may compose.
 ///
-/// Collection-op membership is decided by [`is_elementwise_collection_op`];
+/// Collection-op membership is decided by `is_elementwise_collection_op`;
 /// `Relu`/`Gelu` name both their collection and tensor-unary spellings, and
 /// `Tanh`/`Exp`/`Sqrt`/`F16Round` name the admitted tensor unaries
 /// ([`is_admitted_tensor_unary`]) that have no collection spelling. The enum
@@ -336,10 +336,10 @@ impl std::error::Error for ElementwiseBarrierError {}
 
 /// Build a typed elementwise plan from a device function's existing facts.
 ///
-/// Classification uses [`is_recipe_op`] / [`is_elementwise_collection_op`]
+/// Classification uses [`is_recipe_op`] / `is_elementwise_collection_op`
 /// (the `kernel_plan/` recipe-authority boundary). Shapes come from the
 /// type table; layout is consulted from the validation layout table; reads
-/// come from [`crate::read_analysis`]. The expression preserves MIR operand
+/// come from `crate::read_analysis`. The expression preserves MIR operand
 /// order and never reassociates.
 ///
 /// # Errors

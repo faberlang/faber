@@ -102,6 +102,7 @@ lege = "पढ़ो"
 lineam = "पंक्ति"
 omnia = "सभी"
 machina = "उपकरण"
+idonea = "योग्य"
 scriptum = "लिखित"
 sparge = "फैलाओ"
 ut = "रूपमें"
@@ -3296,6 +3297,10 @@ help = "caller और callee के बीच parameter modes को एक ज�
 message = "`de` parameter को `in` या `ex` position में pass नहीं कर सकते"
 help = "caller और callee के बीच parameter modes को एक जैसा करें"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "kernel का argument {position}{?binding| (`|`)} writable है और argument {overlap} के साथ storage साझा करता है"
+help = "kernel अपने `{in}` और `{own}` arguments लिखता है, और पूरे launch के दौरान हर argument जीवित रहता है, इसलिए कोई भी दो arguments एक ही storage की ओर नहीं इशारा कर सकते; अलग-अलग tensors पास करें, या पहले `← {copy}` / `materialize()` से एक स्वतंत्र प्रतिलिपि बाँधें"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "`ref` value को `mut` या `own` position में pass नहीं कर सकते"
 help = "`mut` या `own` value पास करें, या `copy` के माध्यम से bind करें"
@@ -4373,6 +4378,48 @@ help = "LLVM का opt llvm-as के पास या PATH में इंस
 message = "clang {path} को लिंक करने में विफल रहा: {detail}"
 help = "जाँचें कि clang काम करता है और रनटाइम आर्काइव इस कंपाइलर से मेल खाता है; विवरण स्वयं clang का आउटपुट है"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "ये कर्नेल एक-दूसरे पर निर्भर हैं: `{writer}` लिखता है और `{reader}` पढ़ता है{?buffer| वही `|`}."
+help = "{?writer_at|लेखन | पर है. }{?reader_at|पढ़ना | पर है. }दोनों कॉल के बीच मान को उसका अपना tensor दें, या कॉलों को इस क्रम में रखें कि पढ़ना उस लेखन से पहले हो जो बाद में आता है."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "एक कर्नेल `{buffer}` को पढ़ता है जबकि उसमें कोई मान संग्रहित नहीं है"
+help = "कोई मान पास करें, या पढ़े जाने से पहले tensor को किसी पूर्व कर्नेल कॉल से भरें"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "कर्नेल `{kernel}` ऐसा रूप उपयोग करता है जिसे {device} डिवाइस लॉन्च नहीं कर सकता"
+help = "कर्नेल के पैरामीटर और बॉडी को चुने गए डिवाइस के समर्थित रूपों से जाँचें, या दूसरा डिवाइस चुनें"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "कर्नेल `{kernel}` ऐसे कार्य मिलाता है जिन्हें {device} डिवाइस अलग-अलग लॉन्च नहीं कर सकता"
+help = "कर्नेल को इस तरह विभाजित करें कि प्रत्येक कॉल एक कार्य करे, या पैकेज को उस डिवाइस पर चलाएँ जो यह संयोजन समर्थित करता है"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "{device} डिवाइस इस प्रोग्राम को अस्वीकार करता है: {reason}"
+help = "कारण बताता है कि डिवाइस क्या सीमित करता है; प्रोग्राम बदलें या दूसरा डिवाइस चुनें"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "{device} डिवाइस इस प्रोग्राम को चलाते समय विफल हुआ: {reason}"
+help = "कारण बताता है कि डिवाइस ने क्या लौटाया; डिवाइस और कर्नेल के इनपुट जाँचें, फिर दोबारा चलाएँ"
+
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "C पैकेज बिल्ड करने के लिए PATH पर C कंपाइलर (`cc`, `gcc` या `clang`) चाहिए, और कोई नहीं मिला"
+help = "GCC या Clang इंस्टॉल करें, या सुनिश्चित करें कि `cc`, `gcc`, `clang` में से कोई एक PATH पर है, फिर दुबारा बिल्ड करें"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "एम्बेडेड C रनटाइम को तैयार नहीं किया जा सका: {detail}"
+help = "यह faber बाइनरी C रनटाइम हेडर एम्बेड करती है; इस विफलता को पैकेजिंग दोष के रूप में रिपोर्ट करें"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "'{compiler}' के साथ {step} विफल रहा: {detail}"
+help = "C कंपाइलर ने उत्सर्जित यूनिट अस्वीकार कर दी; विवरण स्वयं कंपाइलर का आउटपुट है"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "'{compiler}' के साथ {step} विफल रहा: {detail}"
+help = "C कंपाइलर बाइनरी लिंक नहीं कर सका; विवरण स्वयं लिंकर का आउटपुट है"
+
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
@@ -4433,6 +4480,10 @@ help = "कारण देखें और चुने गए device द्व
 [diagnostics.INFO001.issues.avoidable_sync]
 message = "कर्नेल `{kernel}`: {partitions} विभाजनों के पार इसका {kind} टाला जा सकता है: {avoidable} ({reason})"
 help = "ऑडिट कारण का अनुसरण करके निर्भरता खोजें। विभाजित पठन और लेखन को lane-local रखें और जहाँ संभव हो, मेल खाते buffer layouts का उपयोग करें।"
+
+[diagnostics.INFO001.issues.device_eligibility]
+message = "फलन `{function}` (परिभाषा {function_id}): डिवाइस पात्रता {status}; कारण [{reasons}]; निर्भरताएँ [{dependencies}]"
+help = "पात्रता संग्रहीत प्रमाण का वर्णन करती है, संकलन मोड़ से स्वतंत्र। प्रमाणित फलन डिवाइस पर तभी चलता है जब चुना गया मोड और सक्रिय दायरा अनुमति दें।"
 
 [diagnostics.SEM008.issues.region_facts_not_built]
 message = "उधार-क्षेत्र तथ्य अभी '{construct}' के लिए नहीं बनते; उधार परीक्षक सन्निकटन के बजाय बंद रहता है"

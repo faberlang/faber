@@ -291,8 +291,12 @@ fn default_check_output_unchanged_without_flag() {
 
 #[test]
 fn air_report_attributes_intra_unit_callee_blocker() {
-    let rows = super::check_air::advisory_rows("callee.fab", CALLEE_BLOCKED)
-        .expect("callee fixture should analyze");
+    let rows = super::check_air::advisory_rows(
+        "callee.fab",
+        CALLEE_BLOCKED,
+        radix::module::driver::DeviceMode::Explicit,
+    )
+    .expect("callee fixture should analyze");
     let caller = rows
         .iter()
         .find(|row| row.name == "caller")
@@ -308,8 +312,12 @@ fn air_report_attributes_intra_unit_callee_blocker() {
 
 #[test]
 fn air_report_ranks_own_blockers_before_callee_blockers() {
-    let rows = super::check_air::advisory_rows("ranking.fab", OWN_AND_CALLEE_BLOCKED)
-        .expect("ranking fixture should analyze");
+    let rows = super::check_air::advisory_rows(
+        "ranking.fab",
+        OWN_AND_CALLEE_BLOCKED,
+        radix::module::driver::DeviceMode::Explicit,
+    )
+    .expect("ranking fixture should analyze");
     let caller = rows
         .iter()
         .find(|row| row.name == "caller")
@@ -378,8 +386,12 @@ functio caller(numerus x) → numerus {
     redde retorta(x)
 }
 "#;
-    let rows = super::check_air::advisory_rows("cross-unit.fab", source)
-        .expect("cross-unit fixture should analyze");
+    let rows = super::check_air::advisory_rows(
+        "cross-unit.fab",
+        source,
+        radix::module::driver::DeviceMode::Explicit,
+    )
+    .expect("cross-unit fixture should analyze");
     let caller = rows
         .iter()
         .find(|row| row.name == "caller")

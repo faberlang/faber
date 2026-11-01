@@ -10,7 +10,9 @@
 
 pub mod big_literal;
 mod capability;
+pub mod companion_abi;
 mod def_id;
+mod device_mode;
 pub mod exact_rational;
 mod filtrum;
 pub mod format_spec;
@@ -25,6 +27,8 @@ pub mod type_graph;
 mod types;
 pub mod vocabulary;
 pub use big_literal::Magnus;
+pub use companion_abi::BackwardCompanionAbi;
+pub use device_mode::DeviceMode;
 
 pub use capability::{
     CAPABILITY_VOCABULARY_VERSION, CapabilityAnswer, CapabilityFamily, CapabilityKind,

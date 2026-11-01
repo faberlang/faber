@@ -1,24 +1,28 @@
-//! Runtime and intrinsic call lowering.
+//! Analyzed HIR calls, intrinsics, and supporting MIR control flow.
 //!
-//! This module is the MIR boundary for operations that are not plain local
-//! function calls or primitive expressions. Provider imports, collection
-//! methods, diagnostic output, string formatting, conversions, and panic all
-//! lower to explicit MIR runtime/intrinsic calls. Ordinary direct calls stay as
-//! definition calls, while enum variant calls are redirected to aggregate
-//! construction.
+//! Owns call dispatch, shaped arithmetic, diagnostics, formatting, runtime conversions,
+//! conversation operations, and shared checked helpers. `expr.rs` dispatches expressions;
+//! `aggregate.rs` builds aggregates; `conversio_route.rs` handles registered conversion routes;
+//! `collection_higher_order.rs` builds list loops. Runtime execution belongs to MIR consumers.
 //!
-//! BOUNDARIES
-//! ==========
-//! - Indirect calls are not guessed into MIR callable values; they fail closed.
-//! - Collection methods are recognized only through resolved receiver type,
-//!   method name, and arity.
-//! - Failable function calls require an active local `cape` handler so the MIR
-//!   can encode both success and error CFG edges.
-//! - Runtime calls with `vacuum` return type emit no destination; value-returning
-//!   calls allocate a temp and return that temp as the expression operand.
+//! Inputs use the builder's analyzed HIR IDs and matching type/symbol arenas. Context tables supply
+//! signatures, imports, method/conversion targets, tensor policies, and shape obligations. Operands
+//! must be usable at the current frontier; parameter offsets account for implicit receivers.
+//! Emission extends function-local storage/CFG and the synthetic-function cache. Custom tensor
+//! policies also enqueue fixups in the shared, mutex-protected pending-policy table.
+//!
+//! Value calls produce temps; canonical `vacuum` calls yield unit without a destination. Failable
+//! calls use `TryCall` with capture, declared-error, or panic continuations. Generic `ShapeSize`
+//! placeholders survive until instantiation/finalization in `lower.rs` and `monomorphize.rs`.
+//! This file does not validate completed MIR: `lower_analyzed_unit` owns that publication boundary.
+//!
+//! Most lowering methods return `None` when no value is produced, including divergent children;
+//! probes document separate no-match results. Missing facts and unsupported forms append
+//! `MirError`; partial state is not rolled back and must not be published on error. Arena indices
+//! and acyclic type/index graphs are trusted. Lowering constructs data, not host effects: emitted
+//! reads, writes, diagnostics, and panics do not perform I/O or launch processes here.
 
 #[allow(clippy::wildcard_imports)]
-// parent module provides shared imports for lowering
 use super::*;
 use radix_hir::HirCallArg;
 use radix_hir::visit::{HirVisitor, walk_expr};
@@ -29,7 +33,18 @@ use radix_semantic::lista_tensor_conversio::{
     resolve_bounded_lista_padded_shape, resolve_lista_to_tensor_shape, validate_lista_to_tensor_source,
 };
 
+/// Whether a shape relation belongs to the return expression identified by `expression`.
+///
+/// The number is the analyzed `HirId.0`, not a MIR value ID. Both relation indices must belong
+/// to `types`. A relation is retained if either side mentions this expression, or neither side
+/// mentions any expression source. A relation mentioning only other expressions is excluded.
+/// Affine bases, division numerators, and tuples are searched recursively; the boundary tag is
+/// not checked here. This is a relevance filter, not a proof that either extent is available.
+///
+/// # Panics
+/// Panics on an out-of-range index in `types`; cyclic index graphs are not supported.
 pub fn shape_relation_applies_to_return(types: &TypeTable, relation: &ShapeRelation, expression: u32) -> bool {
+    /// Search only expression-backed runtime extents, including those nested in index arithmetic.
     fn mentions_expression(types: &TypeTable, index: IndexId, expression: u32) -> bool {
         match types.get_index(index) {
             IndexExpr::Runtime(
@@ -46,6 +61,7 @@ pub fn shape_relation_applies_to_return(types: &TypeTable, relation: &ShapeRelat
         }
     }
 
+    /// Distinguish universally applicable relations from ones tied to another return expression.
     fn has_expression_source(types: &TypeTable, index: IndexId) -> bool {
         match types.get_index(index) {
             IndexExpr::Runtime(
@@ -67,72 +83,103 @@ pub fn shape_relation_applies_to_return(types: &TypeTable, relation: &ShapeRelat
         || (!has_expression_source(types, relation.left) && !has_expression_source(types, relation.right))
 }
 
-/// Signature of a synthesized check helper: two call sites whose helpers
-/// would be byte-identical share one function instead of minting a copy
-/// per site. The body depends only on these values (context, device role,
-/// and the type table are fixed for the whole lowering).
+/// Per-builder cache identity for a synthetic helper's body and signature.
+///
+/// Types and symbols use the lowering arenas; context and device role are fixed within the cache.
+/// Equal keys reuse a function ID, including the first site's span, rather than cloning a helper.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum SyntheticHelperKey {
+    /// Strict positional or keyed lookup guarded before reading.
     CheckedAt {
+        /// True for map/ledger membership; false for a numeric bounds check.
         keyed: bool,
+        /// Receiver, then index/key type in ABI order.
         params: [MirType; 2],
+        /// Strict element type returned on success.
         return_ty: MirType,
+        /// Alternate-exit payload type, currently text.
         error_ty: MirType,
     },
+    /// Tensor/matrix access guarded by rank and per-axis checks.
     CheckedTensor {
+        /// `TensorGet` or `TensorSet`.
         op: MirCollectionOp,
+        /// Receiver, coordinate list, then value type for stores only.
         params: Vec<MirType>,
+        /// Read result, or vacuum for a store.
         return_ty: MirType,
+        /// Invalid-index error type.
         error_ty: MirType,
     },
+    /// Runtime conversion isolated behind a function error channel.
     Conversio {
+        /// Source type, then optional runtime shape type; never empty.
         params: Vec<MirType>,
+        /// Semantic conversion target, distinct from a nullable result carrier.
         target: TypeId,
+        /// Interned conversion modifiers in authored order; empty means none.
         conversion_params: Vec<Symbol>,
+        struct_defaults: Vec<(DefId, Vec<(Symbol, MirType)>)>,
         return_ty: MirType,
+        /// Helper's failure payload type.
         error_ty: MirType,
     },
+    /// Fixed-capacity append whose intrinsic failure crosses an error channel.
     BoundedAppend {
+        /// Access-peeled receiver type; the parameter is a mutable borrow.
         receiver_ty: MirType,
+        /// Owned appended value's type.
         item_ty: MirType,
+        /// Vacuum success result.
         return_ty: MirType,
+        /// Capacity-failure payload type.
         error_ty: MirType,
     },
-    /// A length-ranged list push or removal: `Append` past the
-    /// maximum or `RemoveFirst` / `RemoveLast` below the minimum, checked
-    /// against `limit` before the op runs.
+    /// Append/removal that checks a live-length limit before mutation.
     RangedList {
+        /// `Append`, `RemoveFirst`, or `RemoveLast`.
         op: MirCollectionOp,
+        /// Access-peeled list type, borrowed mutably.
         receiver_ty: MirType,
+        /// Appended item type; `None` for removals with no item parameter.
         item_ty: Option<MirType>,
+        /// Maximum for append, minimum for removal, measured in elements.
         limit: u64,
+        /// Vacuum for append; the analyzed removal carrier otherwise.
         return_ty: MirType,
+        /// Length-violation payload type.
         error_ty: MirType,
     },
-    /// A `lista ↦ tensor` count check run inside a handler: `TensorFromFlat`
-    /// over a flat list and its shape operand.
+    /// Unpadded flat-list tensor construction with a recoverable count check.
     TensorFromFlat {
+        /// Flat element-list parameter type.
         flat_ty: MirType,
+        /// Integer-list shape parameter type.
         shape_ty: MirType,
+        /// Constructed tensor type.
         return_ty: MirType,
+        /// Count-mismatch payload type.
         error_ty: MirType,
     },
-    /// A checked list trim: `Slice` (the window) or `Take` (the prefix), with
-    /// the receiver and index parameter types.
+    /// Slice/prefix whose bounds are checked before a trimming runtime op.
     CheckedTrim {
+        /// `Slice` or `Take`.
         op: MirCollectionOp,
+        /// Receiver and bounds: three types for slice, two for prefix.
         params: Vec<MirType>,
+        /// Trimmed collection result type.
         return_ty: MirType,
+        /// Formatted bounds-failure payload type.
         error_ty: MirType,
     },
 }
 
-/// Whether a `⊥` default expression is side-effecting: a call or method call
-/// anywhere inside it. Pure recovery expressions (literals, paths, call-free
-/// compound values) need no deferral — evaluating them eagerly is
-/// side-effect-free (CTO-3 recovery-eval fix).
+/// Call-deferral heuristic for conversion fallbacks, not a general effect analysis.
+/// Other forms do not set the flag, though their children are visited.
 fn recovery_contains_call(recovery: &HirExpression) -> bool {
+    // Keep walking nested expressions, including arguments and closure bodies.
     struct CallScan {
+        // Sticky once any explicit call form is visited.
         found: bool,
     }
     impl HirVisitor for CallScan {
@@ -148,20 +195,33 @@ fn recovery_contains_call(recovery: &HirExpression) -> bool {
     scan.found
 }
 
+/// Already evaluated operands and the selected handler for a runtime conversion helper.
 struct HandledConversio<'a> {
+    /// Source operand, lowered before any helper call.
     source: MirOperand,
-    /// The run-time shape of an `octeti ↦ tensor` target, as the conversion's
-    /// second operand (see [`FunctionBuilder::lower_octeti_tensor_shape`]).
+    /// Byte-to-tensor shape and its type; `None` omits the second operand/parameter.
     shape: Option<(MirOperand, MirType)>,
+    /// Operand type after access peeling or literal materialization.
     source_ty: MirType,
+    /// Target in the builder's semantic arena.
     target: TypeId,
+    /// Interned conversion modifiers; empty means none.
     params: &'a [Symbol],
+    /// Analyzed success carrier for the call destination.
     return_ty: MirType,
+    struct_defaults: Vec<MirStructFieldDefaults>,
     handler: HandlerContext,
+    /// Source conversion span used for generated MIR.
     span: Span,
 }
 
 impl FunctionBuilder<'_> {
+    /// Emit call-boundary obligations and runtime size bindings recorded for `site`.
+    ///
+    /// `arguments` are already lowered in ABI order; `callee_parameter_offset` skips an implicit
+    /// receiver when mapping source parameter ordinals. Missing tables or empty obligations emit
+    /// nothing. Returns `None` after an unsupported shape source is diagnosed; success may emit a
+    /// `TensorShapeCheck` even when only size bindings, and no relations, remain.
     pub(super) fn emit_call_shape_check(
         &mut self,
         site: radix_hir::HirId,
@@ -206,6 +266,10 @@ impl FunctionBuilder<'_> {
         )
     }
 
+    /// Check recorded store relations against the already lowered value of `expression`.
+    ///
+    /// The HIR ID and operand must describe the same expression. No recorded relations is a no-op;
+    /// `None` reports a shape-source failure without rollback.
     pub(super) fn emit_store_shape_check(
         &mut self,
         expression: radix_hir::HirId,
@@ -232,11 +296,19 @@ impl FunctionBuilder<'_> {
         )
     }
 
+    /// Emit this function's entry-boundary shape relations using its MIR parameter locals.
+    ///
+    /// Empty relations succeed without emission; shape-lowering failures diagnose and return
+    /// `None`.
     pub(super) fn emit_function_entry_shape_check(&mut self, span: Span) -> Option<()> {
         let relations = self.function_shape_relations.clone();
         self.emit_shape_check(&relations, &[], ShapeRelationBoundary::FunctionEntry, &[], None, 0, span)
     }
 
+    /// Emit return relations relevant to the analyzed `expression` and its lowered `value`.
+    ///
+    /// Relations tied only to other result expressions are skipped. Parameter sources refer to this
+    /// function's locals. An empty retained set succeeds without emission; `None` denotes failure.
     pub(super) fn emit_function_return_shape_check(
         &mut self,
         expression: u32,
@@ -256,6 +328,11 @@ impl FunctionBuilder<'_> {
         )
     }
 
+    /// Translate the selected boundary's relations and bindings into one shape-check intrinsic.
+    ///
+    /// Bindings are lowered before relations so all operand references share one argument vector.
+    /// The first retained relation supplies the check span; a bindings-only check uses `span`.
+    /// Unavailable or unresolved extents append an unsupported error and return `None`.
     fn emit_shape_check(
         &mut self,
         relations: &[ShapeRelation],
@@ -342,6 +419,20 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
+    /// Translate a scalar semantic index into an operand-indexed MIR shape expression.
+    ///
+    /// `arguments` starts with the call's ABI operands, or empty for other boundaries; additional
+    /// witness operands are deduplicated into it. `expression_value` exposes only the named HIR
+    /// expression at a store/return boundary; `None` makes expression sources unavailable. Call
+    /// parameter ordinals use `callee_parameter_offset`, while other boundaries use formal locals.
+    /// Known size parameters without usable witnesses retain a `ShapeSize` constant for
+    /// substitution.
+    ///
+    /// # Errors
+    /// Returns descriptive text for unresolved/unbound indices, tuple-valued scalar dimensions,
+    /// zero divisors, unavailable witnesses, or unaddressable argument ordinals. Does not diagnose
+    /// or roll back appended operands; the caller owns error reporting. Indices must be valid and
+    /// acyclic in the builder's type table.
     pub(super) fn lower_shape_expr(
         &mut self,
         index: IndexId,
@@ -392,11 +483,8 @@ impl FunctionBuilder<'_> {
                     return Err("runtime shape relation retains an unbound generic dimension".to_owned());
                 }
 
-                // A formal tensor axis can witness a direct shape parameter,
-                // but not the inverse of an affine expression such as D / 2.
-                // Preserve D as the existing compiler-owned placeholder so
-                // generic monomorphization can substitute a concrete call's
-                // size argument before its survivor check.
+                // An affine parameter cannot be recovered by simply reading a formal tensor axis.
+                // Keep the placeholder until instantiation substitutes the actual size argument.
                 let operand = MirOperand::Constant(MirConstant::ShapeSize { shape: index, axis: None });
                 let argument = if let Some(position) = arguments.iter().position(|existing| existing == &operand) {
                     u32::try_from(position).map_err(|_| "runtime shape check has too many operands".to_owned())?
@@ -415,6 +503,11 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Map call/formal parameter extents to operands before resolving lexical/expression sources.
+    ///
+    /// The same semantic ordinal names a call argument at `Call`, but a local parameter elsewhere.
+    /// Both implicit-receiver offsets and operand bounds are checked before constructing a
+    /// reference.
     fn lower_runtime_shape_source(
         &mut self,
         source: RuntimeExtentId,
@@ -507,9 +600,10 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Resolve a shape extent source in the binding/expression families into a
-    /// `MirShapeExpr`, appending its operand to `arguments`. The parameter and
-    /// call-argument families are handled by the caller's `parameter_shape`.
+    /// Resolve lexical/captured bindings or the one exposed expression to shape operands.
+    ///
+    /// Captured projections take precedence over locals. Appends deduplicated operands; returns an
+    /// error for unavailable sources or families owned by the parameter dispatcher.
     fn lower_runtime_shape_leaf_source(
         &self,
         source: RuntimeExtentId,
@@ -568,8 +662,9 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Resolve a captured or lexical binding to the MIR operand its shape
-    /// extent names.
+    /// Read the captured place, otherwise the lexical local, named by a shape binding.
+    ///
+    /// `None` means this builder cannot provide the binding; no expression is re-evaluated.
     fn runtime_shape_binding_operand(&self, binding: DefId) -> Option<MirOperand> {
         if let Some(place) = self.captured_bindings.get(&binding) {
             Some(MirOperand::Place(place.clone()))
@@ -580,6 +675,11 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Lower argument expressions in slice order, preserving contextual scalar constant types.
+    ///
+    /// Names, spread flags, and access markers are not interpreted here; callers must already have
+    /// selected the positional layout. Empty input yields an empty vector; a failed/divergent child
+    /// returns `None` and leaves preceding emission intact.
     pub(super) fn lower_hir_call_args(&mut self, args: &[HirCallArg]) -> Option<Vec<MirOperand>> {
         let mut lowered = Vec::with_capacity(args.len());
         for arg in args {
@@ -588,11 +688,13 @@ impl FunctionBuilder<'_> {
         Some(lowered)
     }
 
-    /// Lower a method call into a provider or collection intrinsic.
+    /// Resolve a method call and restore any nullable receiver places it mutates.
     ///
-    /// Provider method calls are recognized when the receiver path resolves to a
-    /// provider import. Collection methods are deliberately name/type/arity
-    /// gated so unsupported methods do not masquerade as generic runtime calls.
+    /// Requires analyzed receiver/result types and canonical method symbols. Definition, bound,
+    /// union, provider, callable-field, and intrinsic routes are tried by the inner dispatcher.
+    /// `conversion` is the optional analyzed error-conversion row for definition/value calls.
+    /// Asserted receiver write-backs occur only for registry-marked mutations; other assertions are
+    /// discarded. `None` means no value; unsupported methods diagnose.
     pub(super) fn lower_method_call(
         &mut self,
         receiver: &HirExpression,
@@ -612,8 +714,10 @@ impl FunctionBuilder<'_> {
         result
     }
 
-    /// Whether the registry marks `receiver.method(..)` as rewriting its
-    /// receiver in place (the same predicate typecheck gates on).
+    /// Use the intrinsic registry's mutation flag to decide whether asserted receivers need
+    /// write-back.
+    ///
+    /// Missing receiver type, interner, or matching row is treated as non-mutating.
     fn method_writes_receiver(&self, receiver: &HirExpression, method: Symbol, arg_count: usize) -> bool {
         let (Some(ty), Some(name)) = (receiver.ty, self.resolve_method_name(method)) else {
             return false;
@@ -623,6 +727,12 @@ impl FunctionBuilder<'_> {
             .is_some_and(radix_intrinsics::is_mutating_receiver)
     }
 
+    /// Try semantic method targets before spelling-based intrinsics and collection fallback.
+    ///
+    /// Receiver-first definition/provider calls use parameter offset one for shape checks;
+    /// namespace provider calls use zero. Specialized vector/matrix, conversation, and higher-order
+    /// routes must run before generic collection dispatch, which cannot encode their CFG or lane
+    /// work.
     fn lower_method_call_on_receiver(
         &mut self,
         receiver: &HirExpression,
@@ -642,9 +752,7 @@ impl FunctionBuilder<'_> {
             return result;
         }
         if let Some(target) = self.bound_method_target(receiver, method) {
-            // D1.1: a call through a type-parameter bound targets the contract
-            // method with the receiver type as its witness; monomorphization
-            // rewrites it to the witness's own method.
+            // The receiver type is a witness: monomorphization retargets this contract method.
             let receiver_ty = MirType::semantic(receiver.ty?);
             let mut lowered_args = Vec::with_capacity(args.len() + 1);
             lowered_args.push(self.lower_expr_value(receiver)?);
@@ -678,11 +786,7 @@ impl FunctionBuilder<'_> {
         if let HirExpressionKind::Path(def_id) = receiver.kind
             && let Some(import) = self.context.provider_imports.get(&def_id).cloned()
         {
-            // D-PA1/D-PA2: a resolvable user-code provider call (the
-            // import resolved to a sibling module under package identity
-            // context) lowers to a signature-known external definition
-            // keyed to the VERB — the direct cross-module symbol reference,
-            // not a versioned host ABI call and not the raw provider route.
+            // A resolved source-module export is a definition call, not a host provider ABI call.
             if let Some(verb_def) = import
                 .file_interface_functions
                 .as_ref()
@@ -704,10 +808,8 @@ impl FunctionBuilder<'_> {
             ));
         }
 
-        // A function-typed genus field (`h.f(1)`) is a callable value stored
-        // in a struct field, not a method: lower the call through the field's
-        // projected place like any other value callee. Local struct fields
-        // only; an imported function-typed field stays fail-closed.
+        // Callable fields are values, not methods. Only local struct-field metadata enables this;
+        // absent imported field metadata must not be guessed into a method target.
         if let Some(receiver_ty) = receiver.ty
             && let Some(def_id) = self.method_receiver_struct_def(receiver_ty)
             && let Some(field_ty) = self
@@ -769,9 +871,7 @@ impl FunctionBuilder<'_> {
         if let Some(lowered) = self.lower_numeric_operator_method(receiver, &method_name, args, expr) {
             return Some(lowered);
         }
-        // WHY: scalar `.to_text()` is the scribe `"§"(value)` render. Package
-        // MIR test helpers stringify numbers this way; the collection-method
-        // fallback would fail closed after the unit-variant metadata remap.
+        // Scalar text methods use the same display carriers as diagnostic arguments.
         if (method_name == "to_text" || method_name == "ad_textum") && args.is_empty() {
             let rec_ty = self.expr_ty(receiver)?;
             let value = self.lower_expr_value(receiver)?;
@@ -826,8 +926,6 @@ impl FunctionBuilder<'_> {
                         let initial = &args[1].expr;
                         self.lower_cumulata(receiver, closure, initial, expr)
                     }
-                    // The keyed `ordinata(key)` is retired; only the
-                    // in-place `ordina(key)` reaches lowering.
                     radix_intrinsics::IntrinsicMirKind::HigherOrderSortBy => {
                         self.lower_sort_by_key(receiver, closure, expr)
                     }
@@ -856,9 +954,7 @@ impl FunctionBuilder<'_> {
             return None;
         };
 
-        // Q-X10: the zero-arg generic `grid.formata<T>()` shares
-        // `TensorReshape` with the one-arg `grid.forma(shape)` method but
-        // carries no value argument; its shape comes from the result type.
+        // The zero-argument generic reshape gets its shape from the result type, not value args.
         if op == MirCollectionOp::TensorReshape && args.is_empty() {
             return self.lower_tensor_formata(receiver, expr);
         }
@@ -871,10 +967,7 @@ impl FunctionBuilder<'_> {
         ) {
             lowered_receiver = self.settle_unsized_float_receiver(receiver, lowered_receiver, expr_ty, expr.span)?;
         }
-        // A bounded cord (`ascii<N>` / `textus<N>`) receiver widens to the
-        // unbounded `textus` carrier before a text-receiver runtime call, the
-        // same copy `↦ textus` performs (D7). The checker already resolves
-        // these intrinsics for cord receivers; the MIR rows require `textus`.
+        // The registry admits bounded cords, but these text intrinsic rows require `textus`.
         if is_text_receiver_op(op)
             && let Some(source_ty) = self.expr_ty(receiver)
             && matches!(
@@ -922,9 +1015,7 @@ impl FunctionBuilder<'_> {
                 lowered_receiver.clone()
             };
             let expression_value = (receiver.id.0, lowered_receiver.clone());
-            // GSF-2: symbolic axes keep the finalizable ShapeSize term here;
-            // only a declared Runtime extent lowers to the TensorShapeSize
-            // read. Witnessed size parameters stay symbolic on this path.
+            // Witnessed generic axes must stay symbolic for finalization on this list-source path.
             Some(self.lower_lista_to_tensor_shape_with_expression(
                 flat,
                 expr_ty.semantic_id(),
@@ -952,15 +1043,8 @@ impl FunctionBuilder<'_> {
             }
             lowered_args.push(self.lower_collection_call_arg(op, index, &arg.expr)?);
         }
-        // WHY: semantic expected-type unification can annotate a scalar
-        // collection intrinsic with its nullable enclosing type at the call
-        // site. The MIR operation contract remains scalar; adapt the value at
-        // the expression boundary instead of weakening intrinsic validation.
-        //
-        // Tier 2 selects the checked read at this lowering seam from the
-        // receiver's declared type. The runner sees the strict element return
-        // type and traps on OOB; the source-level nullable carrier is restored
-        // with `Some` so existing `vel`/`coalesce` expressions stay typed.
+        // Intrinsic contracts stay strict even if contextual typing made the HIR result nullable.
+        // Restore the optional carrier only after the checked read has produced its element.
         let call_ty = match op {
             MirCollectionOp::Length => MirType::semantic(self.types.primitive(Primitive::Numerus)),
             MirCollectionOp::Index | MirCollectionOp::TensorGet => self
@@ -994,9 +1078,6 @@ impl FunctionBuilder<'_> {
             return self.lower_checked_tensor_access(op, lowered_args, &[receiver_ty, index_ty], expr_ty, expr.span);
         }
         if op == MirCollectionOp::Index && method_name == "apud" && args.len() == 1 && self.device_role.is_none() {
-            // need: the `at` read reports an out-of-range index or a
-            // missing key on `⇥ textus` through a checked helper, the seam the
-            // checked tensor access above uses.
             let (Some(index_ty), Some(receiver_ty)) =
                 (self.expr_ty(&args[0].expr), self.checked_tensor_receiver_ty(receiver))
             else {
@@ -1004,6 +1085,7 @@ impl FunctionBuilder<'_> {
             };
             let keyed = matches!(self.types.get(receiver_ty.semantic_id()), Type::Map(..) | Type::Ledger(..));
             let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+            // The bare read has no recoverable edge; guard it in a failable helper first.
             let helper = self.push_checked_at_helper(keyed, [receiver_ty, index_ty], expr_ty, textus, expr.span);
             return self.lower_failable_call(
                 MirCallee::Function(helper),
@@ -1025,9 +1107,6 @@ impl FunctionBuilder<'_> {
                 self.checked_window_receiver_ty(receiver),
             )
         {
-            // need / Q-B3: the list and text windows report out-of-range
-            // bounds on `⇥`, the same fault family as the `at` read. The bare runtime
-            // op still trims, so it is only reached behind the guard.
             let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
             let helper =
                 self.push_checked_trim_helper(op, &[receiver_ty, start_ty, end_ty], expr_ty, textus, expr.span);
@@ -1048,8 +1127,6 @@ impl FunctionBuilder<'_> {
             && let (Some(count_ty), Some(receiver_ty)) =
                 (self.expr_ty(&args[0].expr), self.checked_tensor_receiver_ty(receiver))
         {
-            // need: the list prefix reports a count over the length
-            // on `⇥`; the runtime `Take` below only ever runs guarded.
             let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
             let helper = self.push_checked_trim_helper(op, &[receiver_ty, count_ty], expr_ty, textus, expr.span);
             return self.lower_failable_call(
@@ -1067,10 +1144,7 @@ impl FunctionBuilder<'_> {
         ) && let Some(limit) = self.ranged_list_limit(receiver, op)
             && let Some(receiver_ty) = self.checked_tensor_receiver_ty(receiver)
         {
-            // A length-ranged list push (past the maximum) or removal (below
-            // the minimum) reports on `⇥`, like the `at` read: the checked
-            // helper always runs, so the handler, `⊥` default, `⇥` channel or
-            // trap sees the failure and a failed op leaves the list untouched.
+            // Check before mutation, so a captured length failure leaves the list unchanged.
             let item_ty = if op == MirCollectionOp::Append {
                 Some(self.expr_ty(&args[0].expr)?)
             } else {
@@ -1092,11 +1166,6 @@ impl FunctionBuilder<'_> {
             && let (Some(item_ty), Some(receiver_ty)) =
                 (self.expr_ty(&args[0].expr), self.checked_tensor_receiver_ty(receiver))
         {
-            // A bounded append that overflows is a recoverable failure. The
-            // bare runtime call has no error edge, so inside a `fac … cape` or
-            // `capta` it goes through a failable helper whose `TryCall` error
-            // block is the enclosing handler (the same seam as the checked
-            // tensor access above).
             let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
             let helper = self.push_bounded_append_helper(receiver_ty, item_ty, call_ty, textus, expr.span);
             return self.lower_failable_call(
@@ -1115,13 +1184,11 @@ impl FunctionBuilder<'_> {
         Some(value)
     }
 
-    /// A same-as-receiver float intrinsic (`x.sqrt()`, `x.abs()`, ...) returns
-    /// its receiver's type, but a float literal receiver has no width of its
-    /// own: it is the unsized `fractus` until a store gives it one. When the
-    /// store repaints the call to a sized slot (`let f64 y ← (8.0).cbrt()`) the
-    /// receiver has to take that width too, or the call's result and receiver
-    /// types disagree. The width is applied here, at the receiver's own value,
-    /// exactly as the store would apply it to the literal.
+    /// Give an unsized float receiver the sized float result's width when contextual typing
+    /// selected it.
+    ///
+    /// Otherwise preserve the operand. This prevents same-as-receiver math intrinsics from carrying
+    /// inconsistent input/result widths; a missing receiver type returns `None`.
     fn settle_unsized_float_receiver(
         &mut self,
         receiver: &HirExpression,
@@ -1144,6 +1211,11 @@ impl FunctionBuilder<'_> {
         Some(lowered)
     }
 
+    /// Lower the analyzed tensor edge policy, queuing custom/deferred dispatch for later
+    /// resolution.
+    ///
+    /// No value arguments are allowed. Custom policies temporarily use a builtin tag keyed by the
+    /// result temp; missing policy facts, a non-temp result, or a poisoned pending queue diagnose.
     fn lower_tensor_limes(
         &mut self,
         receiver: &HirExpression,
@@ -1178,16 +1250,12 @@ impl FunctionBuilder<'_> {
                 None,
             ),
             radix_hir::ResolvedTensorEdgePolicy::Custom { policy_def, remap, transform } => (
-                // Private staging tag only. `resolve_pending_tensor_limes`
-                // replaces this before MIR validation and no serialized MIR
-                // can contain this placeholder as the selected policy.
+                // Staging tag only: pending dispatch must replace it before final validation.
                 MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp),
                 Some(super::PendingTensorLimesDispatch::Custom { policy_def, remap, transform }),
             ),
             radix_hir::ResolvedTensorEdgePolicy::Deferred { policy_type } => (
-                // A concrete instance replaces this private placeholder in
-                // the existing MIR monomorphization pass. The generic template
-                // itself is not executed by the runner.
+                // Generic templates retain this tag until a concrete policy can be instantiated.
                 MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp),
                 Some(super::PendingTensorLimesDispatch::Deferred { policy_type }),
             ),
@@ -1226,14 +1294,11 @@ impl FunctionBuilder<'_> {
         Some(value)
     }
 
-    /// Lower the clean-break `rope_norm<dim>(pos, rope_table)` and
-    /// `rope_half<dim>(pos, rope_table)` surfaces to the shared MIR
-    /// `[x, pos, dim, rope_table]` collection contract, emitting exactly the
-    /// MIR collection op the intrinsic registry selected for `method_name`
-    /// (`TensorRope` consecutive pairs, `TensorRopeHalf` half-split pairs). A
-    /// concrete generic argument becomes an integer constant; a generic
-    /// template carries the compiler-owned symbolic shape-size constant until
-    /// MIR monomorphization binds it.
+    /// Emit the registry-selected rotary tensor operation with operands `[receiver, pos, dim,
+    /// table]`.
+    ///
+    /// Requires two value arguments and an explicit size argument. Concrete dimensions are integer
+    /// constants; symbolic dimensions remain `ShapeSize` terms until generic instantiation.
     fn lower_tensor_rope(
         &mut self,
         receiver: &HirExpression,
@@ -1277,6 +1342,11 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Read the first explicit size argument as a natural dimension or an interned symbolic
+    /// witness.
+    ///
+    /// Missing/non-size arguments or names without a matching index parameter diagnose and return
+    /// `None`. This relies on semantic admission for dimension bounds and generic arity.
     fn lower_rope_dim(&mut self, method_name: &str, generic_args: &[TypeId], span: Span) -> Option<MirOperand> {
         let Some(&generic_arg) = generic_args.first() else {
             self.errors.push(MirError::validation(
@@ -1329,14 +1399,12 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Constant(MirConstant::ShapeSize { shape, axis: None }))
     }
 
-    /// Lower A1/C5 numeric collection arithmetic, the list-only `% ÷ ⊙ ⊘` and
-    /// the per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` of a numeric `lista`.
+    /// Lower admitted list arithmetic, comparisons, and Boolean pairs to one collection intrinsic.
     ///
-    /// Every pair reaches one collection runtime op, so the runner pairs the
-    /// live lengths (a mismatch is an error) and stores each exact result under
-    /// the result element type. A literal `BoundedArray` capacity is a storage
-    /// limit, never the live length, so it never stands in for one; queue/stack
-    /// capacities are the same.
+    /// Operands are evaluated left to right and the result uses `expr`'s analyzed type. Live-length
+    /// agreement is runtime work, not inferred from bounded capacities. An unrecognized operator
+    /// records an unsupported error; failed/divergent operands or missing result types return
+    /// `None`.
     pub(super) fn lower_lista_elementwise(
         &mut self,
         op: HirBinOp,
@@ -1378,8 +1446,11 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Lower unary `-` (or `non` over a `lista<bivalens>`) to the elementwise
-    /// collection op. `None` means the operand is not a list.
+    /// Probe list negation or Boolean complement after peeling access markers.
+    ///
+    /// The caller must supply `Neg` or `Not`. Outer `None` means no receiver type or no list
+    /// carrier; `Some(None)` means a recognized list failed to lower; `Some(Some(value))` is the
+    /// result.
     pub(super) fn lower_lista_negate(
         &mut self,
         op: HirUnOp,
@@ -1411,10 +1482,12 @@ impl FunctionBuilder<'_> {
         Some(lowered)
     }
 
-    /// Lower a glyph-product binop (`·` `×` `⊗` `⊙` `⊘`) by operand family,
-    /// reusing the vector/matrix method machinery and the collection-op
-    /// intrinsic seam. Every unsupported shape/type combination fails closed
-    /// with a stable structured diagnostic — never a silent pass.
+    /// Lower an analyzed shaped binary operation through its vector/matrix/tensor method
+    /// equivalent.
+    ///
+    /// Includes elementwise addition/subtraction, dot/cross, outer, and Hadamard operations.
+    /// Missing operand types and unsupported families diagnose; Kronecker products are explicitly
+    /// refused. Operands are lowered once by the selected route; failures propagate as `None`.
     pub(super) fn lower_glyph_product(
         &mut self,
         op: HirBinOp,
@@ -1432,7 +1505,6 @@ impl FunctionBuilder<'_> {
                 .push(MirError::missing_type(expr.span, "glyph product rhs operand"));
             return None;
         };
-        // An access marker is a binding fact, not part of the carrier.
         let lhs_ty = self
             .normalized_type(self.types.peel_access_marker(lhs_ty_id).1)
             .clone();
@@ -1440,9 +1512,6 @@ impl FunctionBuilder<'_> {
             .normalized_type(self.types.peel_access_marker(rhs_ty_id).1)
             .clone();
 
-        // `⊗` outer: vector⊗vector builds the matrix-register aggregate; the
-        // Kronecker forms (matrix⊗matrix / tensor⊗tensor) stay fail-closed —
-        // no new MIR op is invented for them.
         if op == HirBinOp::TensorProduct {
             if matches!((&lhs_ty, &rhs_ty), (Type::Vector(..), Type::Vector(..))) {
                 return self.lower_vector_outer(lhs, rhs, expr);
@@ -1458,8 +1527,6 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        // Row-vector convention (ruling 2026-10-04): `v · m` with `v` of width K
-        // and `m` of shape [K, N] is a width-N vector, out[j] = sum_k v[k] * m[k, j].
         if op == HirBinOp::Dot && matches!((&lhs_ty, &rhs_ty), (Type::Vector(..), Type::Matrix(..))) {
             return self.lower_vector_matrix_dot(lhs, rhs, expr);
         }
@@ -1487,8 +1554,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Fail closed for a glyph-product shape/type combination with a stable
-    /// structured diagnostic.
+    /// Record unsupported shaped arithmetic instead of inventing a replacement intrinsic.
     fn glyph_fail_closed(&mut self, detail: &str, span: Span) {
         self.errors.push(MirError::unsupported(
             span,
@@ -1496,10 +1562,10 @@ impl FunctionBuilder<'_> {
         ));
     }
 
-    /// Tensor glyphs route through the collection-op intrinsic seam exactly
-    /// like the method twins (`a.matmul(b)` / `a.multiplicata(b)`): the registry
-    /// row is resolved by receiver type + name + arity, then lowered to a
-    /// `MirIntrinsic::Collection` runtime call.
+    /// Reuse the tensor method registry for a binary glyph with one peer operand.
+    ///
+    /// A missing receiver type diagnoses; no matching row/op returns `None` without a new
+    /// diagnostic.
     fn lower_glyph_collection_op(
         &mut self,
         lhs: &HirExpression,
@@ -1520,9 +1586,10 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::Collection(op), lowered_args, ty, expr.span))
     }
 
-    /// Outer product `v ⊗ w` → `matrix<elem, [n, m]>` register aggregate built
-    /// from lane-product cells (row-major: result row i = lhs lane i). The
-    /// smallest matrix-register construct — no new MIR node type.
+    /// Build row-major outer-product cells, evaluating each vector operand once.
+    ///
+    /// Requires literal widths and a result no larger than 4x4; other shapes diagnose. Cell
+    /// products use the left vector's element type and the aggregate uses the analyzed result type.
     fn lower_vector_outer(
         &mut self,
         lhs: &HirExpression,
@@ -1550,7 +1617,6 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         };
-        // Register-matrix CPU subset: the result matrix must stay ≤4×4.
         if rows > 4 || columns > 4 {
             self.errors.push(MirError::unsupported(
                 expr.span,
@@ -1582,6 +1648,10 @@ impl FunctionBuilder<'_> {
         .into()
     }
 
+    /// Recognize conversation handles and send/receive views by their analyzed struct identities.
+    ///
+    /// Ordinary view operations become `Sermo` intrinsics; close and resource lookup need explicit
+    /// failure branches. `None` can mean no matching identity/method or a failed child lowering.
     fn lower_sermo_method(
         &mut self,
         receiver: &HirExpression,
@@ -1632,12 +1702,12 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::Sermo(op), lowered_args, return_ty, expr.span))
     }
 
-    /// `sink ⇜ item` (need-5): the operator form of `sink.sink(item)`.
+    /// Lower a sink write, making failures of checked collection/contract writes panic locally.
     ///
-    /// A channel's send view is a sink, so `m ⇜ x` writes through the view by
-    /// the same sermo send intrinsic `m.sink(x)` lowers to. Every other sink
-    /// lowers to the sinking contract's `sink` method — the reporting method
-    /// form; the die-on-failure trap around it is unit 0c4d3dc1-5.2.
+    /// Send views emit `Sermo::Send`; lists/sets append; bounded/ranged lists use checked helpers.
+    /// Other sinks resolve their contract method. Operands evaluate before the local death trap,
+    /// preserving ambient error routing. Missing types/names diagnose; child failures return
+    /// `None`. Imported provider routes retain method-call behavior.
     pub(super) fn lower_sink_into(
         &mut self,
         sink: &HirExpression,
@@ -1652,7 +1722,6 @@ impl FunctionBuilder<'_> {
             return None;
         };
 
-        // A send view writes through the channel: `m ⇜ x` is `m.sink(x)`.
         if self
             .context
             .meus_def
@@ -1668,10 +1737,6 @@ impl FunctionBuilder<'_> {
             ));
         }
 
-        // A list or set receiver has no `sink` method: the write is the
-        // collection's one shared append (`appende` / `adde`). A bounded list
-        // dies on overflow, so its append runs through the bounded helper
-        // inside the same die trap the method form uses.
         let payload = self
             .types
             .get(self.method_receiver_payload_id(sink_ty))
@@ -1688,8 +1753,6 @@ impl FunctionBuilder<'_> {
                 ));
             }
             Type::RangedArray { max: Some(max), .. } => {
-                // A push past the maximum of a length range dies on `⇜`, like a
-                // bounded list: the checked helper runs inside the die trap.
                 let receiver_ty = MirType::semantic(self.method_receiver_payload_id(sink_ty));
                 let item_ty = self.expr_ty(item)?;
                 let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
@@ -1742,9 +1805,6 @@ impl FunctionBuilder<'_> {
             return None;
         };
 
-        // The `sink` method the receiver resolves to, when that route carries a
-        // MIR error channel. A route without one (an imported provider sink)
-        // cannot fail, so the method form is already the whole lowering.
         let target = self
             .genus_method_target(sink, method)
             .map(|target| target.def_id)
@@ -1760,20 +1820,18 @@ impl FunctionBuilder<'_> {
             return self.lower_method_call(sink, method, &[], &[argument], None, expr);
         };
 
-        // Both operands evaluate once, under the ambient error routing, before
-        // the call itself is wrapped in its die trap.
+        // Do not capture failures from operand evaluation in the sink call's local death trap.
         let receiver = self.lower_expr_value(sink)?;
         let item = self.lower_expr_value(item)?;
         let call_ty = self.expr_ty(expr)?;
         self.lower_dying_failable_call(MirCallee::definition(def_id), vec![receiver, item], call_ty, err_ty, span)
     }
 
-    /// A failable call whose failure is a death: the call runs inside its own
-    /// trap so its error edge lands on a block that panics instead of leaving
-    /// through an enclosing `fac`/`cape` handler or the unit's `⇥` channel.
+    /// Install a deeper raw-error trap around a call so its failure panics, not an enclosing
+    /// handler.
     ///
-    /// The innermost trap wins ([`Self::take_innermost_trap`]), which is what
-    /// keeps a dying `⇜` from being routed to a surrounding handler.
+    /// Arguments must already be evaluated. Restores the trap stack and joins only reachable
+    /// success flow; returns a unit operand on success, or `None` if call construction failed.
     fn lower_dying_failable_call(
         &mut self,
         callee: MirCallee,
@@ -1810,9 +1868,7 @@ impl FunctionBuilder<'_> {
         call.map(|_| MirOperand::Constant(MirConstant::Unit))
     }
 
-    /// The operator death terminal: panic on the failure payload, then
-    /// unreachable. Mirrors `mori`'s terminal, which is where a `⇜` failure
-    /// ends when the unit declares no `⇥` channel.
+    /// End this path with a panic carrying the failure operand, followed by `Unreachable`.
     fn die_on_failure(&mut self, error: MirOperand, span: Span) {
         let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
         self.append_stmt(MirStatement {
@@ -1825,8 +1881,11 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Unreachable, span);
     }
 
-    /// `s.close()` (D8.3): close, then route a reported error through the
-    /// innermost alternate exit like `iace` with a `textus` payload.
+    /// Close once, inspect the close-failure flag, and route its text payload via
+    /// `fail_with_textus`.
+    ///
+    /// The success path yields the close result; failures use the innermost alternate exit or
+    /// panic.
     fn lower_sermo_close(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
         let span = expr.span;
         let sermo = self.lower_expr_value(receiver)?;
@@ -1850,12 +1909,10 @@ impl FunctionBuilder<'_> {
         Some(closed)
     }
 
-    /// `lease.resource_id(kind)`: the authenticated native resource id behind
-    /// a channel lease, failing through the innermost alternate exit with the
-    /// lookup's message when the lease is closed or the capability kind is
-    /// unrelated (the caller's fault mapping turns that into `Closed` /
-    /// `Admission`). The Rust emitter runs the same lookup as a failable
-    /// `faber::frame::sermo_resource_id` call.
+    /// Emit resource lookup, then branch on its failure flag before exposing the returned ID.
+    ///
+    /// The failure path retrieves the lease's error text and uses `fail_with_textus`; this lowerer
+    /// does not authenticate native handles itself.
     fn lower_sermo_resource_id(
         &mut self,
         receiver: &HirExpression,
@@ -1891,6 +1948,9 @@ impl FunctionBuilder<'_> {
         Some(id)
     }
 
+    /// Look through receiver access markers and emit a registry-selected atomic intrinsic.
+    ///
+    /// A non-atomic receiver or unmatched row returns `None`, as does failed argument lowering.
     fn lower_atomic_method(
         &mut self,
         receiver: &HirExpression,
@@ -1898,8 +1958,6 @@ impl FunctionBuilder<'_> {
         args: &[HirCallArg],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        // Atomic mutation requires a `mut` receiver (SEM020), so the receiver
-        // type usually carries the access marker; look through it.
         let payload_ty = self.method_receiver_payload_id(receiver.ty?);
         if !matches!(self.normalized_type(payload_ty), Type::Atomic(_)) {
             return None;
@@ -1914,13 +1972,11 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::Atomic(op), lowered_args, ty, expr.span))
     }
 
-    /// Lower a vector method to one deferred [`MirIntrinsic::VectorOp`].
+    /// Defer vector methods to `MirIntrinsic::VectorOp` at literal and symbolic widths alike.
     ///
-    /// Every vector method defers, at literal and symbolic widths alike: the
-    /// lane rules live in `radix_mir::vector_expand`, which runs once a
-    /// function has concrete types. The outer `Option` is `None` when the call
-    /// is not a vector method (the caller keeps resolving); `Some(None)` means
-    /// a diagnostic was recorded and the call is handled.
+    /// `radix_mir::vector_expand` owns concrete lane rules. Outer `None` means no match (including
+    /// wrong arity or missing type); `Some(None)` means a recognized operation could not be
+    /// lowered. Swizzle syntax is checked here, but width-dependent bounds are left to expansion.
     fn lower_vector_method(
         &mut self,
         receiver: &HirExpression,
@@ -1965,8 +2021,7 @@ impl FunctionBuilder<'_> {
                 }
                 let op = match method {
                     VectorMethodKind::Elementwise(op) => {
-                        // Each lane is stored under the element type at the
-                        // operation (ruling 19(g)), as for the scalar lift.
+                        // Apply the store policy per lane, not once to the aggregate carrier.
                         let checked = self.register_lanes_are_checked(expr);
                         let peer_is_vector = args[0].expr.ty.is_some_and(|ty| {
                             matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Vector(..))
@@ -2011,9 +2066,10 @@ impl FunctionBuilder<'_> {
         )))
     }
 
-    /// A vector operand the expander can read lanes from: a temp or an
-    /// unprojected place. Anything else (a projected place, a value, a
-    /// constant) is copied into a temp first.
+    /// Provide an unprojected temp/local operand from which the vector expander can read lanes.
+    ///
+    /// Existing temps and unprojected places pass through; other operands are copied into a new
+    /// `ty`-typed temp. The caller supplies a matching type and an open emission block.
     pub(super) fn vector_operand_place(&mut self, operand: MirOperand, ty: MirType, span: Span) -> MirOperand {
         match operand {
             MirOperand::Temp(_) => operand,
@@ -2026,9 +2082,9 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Resolve a swizzle pattern literal to source lane indices. The pattern
-    /// length and lane bounds depend on the receiver width, so the expander
-    /// checks them once the width is a literal.
+    /// Decode a literal swizzle into lane indices; defer width/length checks to vector expansion.
+    ///
+    /// Missing interner, nonliteral text, or characters outside `xyzw` diagnose and return `None`.
     fn vector_swizzle_pattern(&mut self, pattern_expr: &HirExpression, expr: &HirExpression) -> Option<Vec<u8>> {
         let Some(interner) = self.context.interner else {
             self.errors
@@ -2056,6 +2112,11 @@ impl FunctionBuilder<'_> {
         lanes
     }
 
+    /// Expand supported literal register-matrix methods, leaving coordinate/count methods to the
+    /// registry.
+    ///
+    /// Requires shapes no larger than 4x4; matmul also checks the peer and result contraction.
+    /// `None` covers both an unmatched method/arity and a diagnosed unsupported shape or child.
     fn lower_matrix_method(
         &mut self,
         receiver: &HirExpression,
@@ -2063,14 +2124,7 @@ impl FunctionBuilder<'_> {
         args: &[HirCallArg],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        // WHY: the coordinate methods (`accipe` / `apud` /
-        // `ponde`) are receiver-generic registry rows that lower through the
-        // `TensorGet` / `TensorSet` collection op, not the register-matrix
-        // method path below (which rejects non-literal shapes and >4x4 before
-        // it ever reads the method name). Fall through to the generic
-        // method-intrinsic dispatch.
-        // `longitudo` (the element count, Q-X1) takes the same generic route
-        // through the `Length` collection op.
+        // Generic coordinate/count intrinsics must bypass the literal <=4x4 register subset.
         if matches!(method_name, "accipe" | "apud" | "ponde" | "longitudo") {
             return None;
         }
@@ -2085,7 +2139,6 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         };
-        // Reject oversized register matrices before emission (CPU subset: ≤4×4).
         if rows > 4 || columns > 4 {
             self.errors.push(MirError::unsupported(
                 expr.span,
@@ -2120,9 +2173,6 @@ impl FunctionBuilder<'_> {
         let rhs_ty = arg.expr.ty.map_or(matrix_ty, MirType::semantic);
         let rhs = self.value_base_place(rhs, rhs_ty, arg.expr.span);
         if method_name == "matmul" {
-            // Full matmul needs the peer's literal [K,N] shape: the result is
-            // [M,N], never the receiver's own [M,K] (which would silently drop
-            // RHS columns for non-square products).
             let Some(peer_ty) = arg.expr.ty else {
                 self.errors.push(MirError::unsupported(
                     expr.span,
@@ -2147,7 +2197,6 @@ impl FunctionBuilder<'_> {
             return Some(self.lower_matrix_matmul(&lhs, &rhs, rows, columns, rhs_rows, rhs_columns, elem_ty, expr));
         }
         if method_name == "applica" {
-            // Peer is vector width = columns; result is vector width = rows.
             let arg_ty = arg.expr.ty?;
             let Type::Vector(_, width) = self.normalized_type(arg_ty).clone() else {
                 self.errors.push(MirError::unsupported(
@@ -2183,7 +2232,10 @@ impl FunctionBuilder<'_> {
         Some(self.lower_matrix_elementwise_op(lhs, rhs, (rows, columns), op, (elem_ty, matrix_ty), expr))
     }
 
-    /// Flatten nested `[[…], …]` lista literal into row-major matrix cells.
+    /// Flatten exactly `rows` by `columns` literal cells into a row-major matrix aggregate.
+    ///
+    /// Rejects spreads, non-array rows, mismatched counts, and dimensions above four; children are
+    /// lowered in row-major source order and failures propagate as `None`.
     fn lower_matrix_from_nested_lista(
         &mut self,
         elements: &[HirArrayElement],
@@ -2243,8 +2295,10 @@ impl FunctionBuilder<'_> {
         Some(self.construct_temp(MirAggregateKind::Matrix, MirAggregateFields::Ordered(fields), ty, expr.span))
     }
 
-    /// Expand vector·matrix (row-vector convention) into lane×cell mul/add and
-    /// a vector construct: result lane `j` = sum over `k` of `v[k] * m[k, j]`.
+    /// Expand row-vector times matrix: result lane `j` is the sum of `v[k] * m[k,j]`.
+    ///
+    /// Literal vector width must equal matrix rows, with matrix dimensions at most four; otherwise
+    /// diagnose. Each operand is evaluated once before repeated lane/cell projections.
     fn lower_vector_matrix_dot(
         &mut self,
         lhs: &HirExpression,
@@ -2331,7 +2385,10 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Expand matrix×vector product into cell×lane mul/add and a vector construct.
+    /// Expand matrix times column-vector into row dot products and a vector aggregate.
+    ///
+    /// The caller supplies nonzero literal dimensions, matching vector width, and the result type;
+    /// this emitter does not repeat those checks.
     fn lower_matrix_applica(
         &mut self,
         matrix: &MirPlace,
@@ -2379,8 +2436,7 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// Matrix transpose: `[R, C] → [C, R]`. Result cell `(c, r)` reads
-    /// receiver cell `(r, c)` — a pure operand permutation, no arithmetic.
+    /// Permute row-major `[R,C]` cells into `[C,R]` without arithmetic or re-evaluation.
     fn lower_matrix_transpone(
         &mut self,
         matrix: &MirPlace,
@@ -2403,12 +2459,10 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// Square matrix inverse with singular → nihil (Option).
+    /// Build a nullable inverse for 2x2 or affine 4x4 matrices.
     ///
-    /// - 2×2: full inverse via determinant
-    /// - 4×4: affine upper-3×3 inverse matching Triga `matrix4_inversa_affinis`
-    ///
-    /// Other ranks reject before emission.
+    /// Other or nonsquare shapes record an error and yield a placeholder `None` operand, not an
+    /// accepted inverse. The 4x4 path assumes affine input; it does not inspect the bottom row.
     fn lower_matrix_inversa(
         &mut self,
         matrix: &MirPlace,
@@ -2437,6 +2491,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Compute `ad - bc` and build the adjugate only on the invertible branch.
     fn lower_matrix_inversa_2x2(
         &mut self,
         matrix: &MirPlace,
@@ -2465,8 +2520,10 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    /// Affine 4×4 inverse (upper 3×3 + translation), Triga column-vector layout
-    /// expressed with row-major language cells.
+    /// Invert the upper-left 3x3 and last-column translation, assuming affine bottom row
+    /// `[0,0,0,1]`.
+    ///
+    /// No affine-row check is emitted; callers must respect this supported subset.
     fn lower_matrix_inversa_affine_4x4(
         &mut self,
         matrix: &MirPlace,
@@ -2475,7 +2532,6 @@ impl FunctionBuilder<'_> {
         option_ty: MirType,
         expr: &HirExpression,
     ) -> MirOperand {
-        // Upper-left 3×3 cells (row-major language matrix).
         let a00 = matrix_cell_operand(matrix, 0, 0);
         let a01 = matrix_cell_operand(matrix, 0, 1);
         let a02 = matrix_cell_operand(matrix, 0, 2);
@@ -2489,7 +2545,6 @@ impl FunctionBuilder<'_> {
         let ty = matrix_cell_operand(matrix, 1, 3);
         let tz = matrix_cell_operand(matrix, 2, 3);
 
-        // det = a00*(a11*a22-a12*a21) - a01*(a10*a22-a12*a20) + a02*(a10*a21-a11*a20)
         let t0 = self.mul_sub_mul(&a11, &a22, &a12, &a21, elem_ty, expr.span);
         let t1 = self.mul_sub_mul(&a10, &a22, &a12, &a20, elem_ty, expr.span);
         let t2 = self.mul_sub_mul(&a10, &a21, &a11, &a20, elem_ty, expr.span);
@@ -2522,7 +2577,9 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    /// Shared singular test: |det| ≤ 1e-6 → nihil; else build inverse via `build`.
+    /// Branch on `det > 1e-6 || det < -1e-6` before taking its reciprocal.
+    ///
+    /// Only the true arm invokes `build`; the other stores `None`. Both write a temp for the join.
     fn lower_matrix_inversa_with_det<F>(
         &mut self,
         det: MirOperand,
@@ -2594,10 +2651,7 @@ impl FunctionBuilder<'_> {
         MirOperand::Temp(result)
     }
 
-    /// Build the 2×2 matrix inverse given `inv_det` = 1/det.
-    ///
-    /// For matrix [[a, b], [c, d]], the inverse is:
-    /// `[[ d, -b], [-c,  a]] * inv_det`
+    /// Build row-major `[[d,-b],[-c,a]] * inv_det` after the determinant check.
     fn lower_matrix_2x2_inverse_with_det(
         &mut self,
         a: MirOperand,
@@ -2644,10 +2698,9 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// Build the 4×4 affine inverse given `inv_det` = 1/det of the upper-left 3×3.
+    /// Assemble the affine 4x4 inverse from cofactors and translation `-R^-1 * t`.
     ///
-    /// Computes the 3×3 inverse (i00–i22), then the negated rotated translation
-    /// (ntx–ntz), and assembles a 4×4 matrix in Triga column-vector layout.
+    /// `inv_det` is already checked; the bottom row is synthesized as `[0,0,0,1]`.
     fn lower_matrix_3x3_inverse_with_det(
         &mut self,
         a00: &MirOperand,
@@ -2677,7 +2730,6 @@ impl FunctionBuilder<'_> {
         let i21 = self.scaled_mul_sub_mul(a01, a20, a00, a21, inv_det, elem_ty, expr.span);
         let i22 = self.scaled_mul_sub_mul(a00, a11, a01, a10, inv_det, elem_ty, expr.span);
 
-        // translation' = -R^{-1} * t
         let ntx = self.neg_dot3(&i00, &i01, &i02, tx, ty, tz, elem_ty, expr.span);
         let nty = self.neg_dot3(&i10, &i11, &i12, tx, ty, tz, elem_ty, expr.span);
         let ntz = self.neg_dot3(&i20, &i21, &i22, tx, ty, tz, elem_ty, expr.span);
@@ -2716,6 +2768,7 @@ impl FunctionBuilder<'_> {
         )
     }
 
+    /// Emit the typed cofactor term `a*b - c*d` without host-side arithmetic.
     fn mul_sub_mul(
         &mut self,
         a: &MirOperand,
@@ -2738,6 +2791,7 @@ impl FunctionBuilder<'_> {
         self.assign_temp(MirValueKind::Binary { op: MirBinOp::Sub, lhs: ab, rhs: cd }, elem_ty, span)
     }
 
+    /// Scale a typed cofactor term by the already computed reciprocal determinant.
     fn scaled_mul_sub_mul(
         &mut self,
         a: &MirOperand,
@@ -2756,6 +2810,7 @@ impl FunctionBuilder<'_> {
         )
     }
 
+    /// Emit the negated three-term dot product used to transform affine translation.
     fn neg_dot3(
         &mut self,
         r0: &MirOperand,
@@ -2787,11 +2842,11 @@ impl FunctionBuilder<'_> {
         self.assign_temp(MirValueKind::Unary { op: MirUnOp::Neg, operand: sum }, elem_ty, span)
     }
 
-    /// Expand matrix product into typed cell multiplies and adds (row-major cells).
+    /// Contract `[M,K]` with `[K,N]` into all row-major `[M,N]` result cells.
     ///
-    /// The receiver is [M,K] and the peer is [K,N]; the result is the full
-    /// [M,N] grid contracted over K. A peer whose row count differs from the
-    /// receiver's K fails closed — columns are never truncated.
+    /// Rejects mismatched inner/result dimensions and results above 4x4. Error paths return a
+    /// scalar placeholder solely to continue construction; accumulated errors prevent publication.
+    /// Completed cells pass through `stored_lane` for the selected checked-store policy.
     fn lower_matrix_matmul(
         &mut self,
         lhs: &MirPlace,
@@ -2821,10 +2876,6 @@ impl FunctionBuilder<'_> {
                 expr.span,
             );
         }
-        // The declared result type must be exactly [rows, rhs_columns]; any
-        // other shape means the semantic layer disagrees with the K
-        // contraction, which the MIR lane fails closed on rather than
-        // truncating or stretching the grid.
         let declared = match self.types.get(result_ty.semantic_id()) {
             Type::Matrix(_, shape) => radix_semantic::literal_matrix_shape(*shape, self.types),
             _ => None,
@@ -2890,6 +2941,9 @@ impl FunctionBuilder<'_> {
         )
     }
 
+    /// Apply shared lane arithmetic and store policy to matching row-major matrix cells.
+    ///
+    /// Dimensions and element/result types are supplied by the admitted method call.
     fn lower_matrix_elementwise_op(
         &mut self,
         lhs: MirPlace,
@@ -2899,8 +2953,6 @@ impl FunctionBuilder<'_> {
         (elem_ty, matrix_ty): (MirType, MirType),
         expr: &HirExpression,
     ) -> MirOperand {
-        // Each cell is exact and stored under the element type at the
-        // operation (ruling 19(g)), as for the scalar lift.
         let lane_op = LaneOp {
             op,
             checked: self.register_lanes_are_checked(expr),
@@ -2917,6 +2969,11 @@ impl FunctionBuilder<'_> {
         )
     }
 
+    /// Make an operand addressable for aggregate projections, preserving existing projections.
+    ///
+    /// Places pass through and temps become temp places; constants/value IDs are assigned to a new
+    /// `ty`-typed temp. Unlike `vector_operand_place`, projected places need not be flattened.
+    /// Requires a matching operand type and an open block when a copy is necessary.
     pub(super) fn value_base_place(&mut self, operand: MirOperand, ty: MirType, span: Span) -> MirPlace {
         match operand {
             MirOperand::Place(place) => place,
@@ -2929,11 +2986,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Lower the `GI3-1` `SiLU` activation as existing tensor elementwise MIR.
-    ///
-    /// `silu(x) = x / (1 + exp(-x))`: `TensorNeg`, tensor Exp, `TensorAdd`, and
-    /// `TensorDiv` are the complete composition. Keeping this expansion here
-    /// means the registry admits the method without inventing `TensorSilu`.
+    /// Compose `x / (1 + exp(-x))` from existing tensor/unary intrinsics, evaluating `x` once.
     fn lower_tensor_silu(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
         let tensor_ty = self.expr_ty(expr)?;
         let x = self.lower_expr_value(receiver)?;
@@ -2959,12 +3012,11 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Lower `potentia`, the one numeric method twin with no operator.
+    /// Recognize the numeric `potentia` row, which needs an expansion rather than a late method
+    /// call.
     ///
-    /// WHY: every other numeric twin (`addita`, `adde`, `negativa`, ...) is
-    /// rewritten to its operator or assignment during typecheck (ss1), so it
-    /// reaches lowering as an ordinary node. `potentia` composes from existing
-    /// MIR ops so the runner never sees a late provider method call.
+    /// Other numeric method twins normally arrive as operator HIR; no matching numeric row is a
+    /// no-op.
     fn lower_numeric_operator_method(
         &mut self,
         receiver: &HirExpression,
@@ -2984,7 +3036,7 @@ impl FunctionBuilder<'_> {
         self.lower_potentia(receiver, receiver_ty, args, expr)
     }
 
-    /// Lower `potentia` by receiver family.
+    /// Dispatch integer and float exponentiation; other receiver families return `None`.
     fn lower_potentia(
         &mut self,
         receiver: &HirExpression,
@@ -3003,14 +3055,12 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Lower integer `potentia` with exponentiation by repeated squaring.
+    /// Emit repeated squaring with a nonnegative exponent and a typed accumulator initialized to
+    /// one.
     ///
-    /// Shape: `accumulator = 1`; while `exponent > 0`, multiply the
-    /// accumulator for an odd exponent, halve the exponent, then square the
-    /// base only when another iteration remains. This is O(log exponent) in
-    /// multiplications, preserves negative-base signs without a float round
-    /// trip, and keeps overflow under checked integer MIR arithmetic. A
-    /// negative exponent traps before the loop (ruling 28).
+    /// Operands evaluate once. Mutable locals carry loop state across blocks; skipping the last
+    /// unneeded square avoids spurious overflow. Decimal counts convert once to plain integers so
+    /// halving uses integer two rather than a scaled decimal carrier. Negative exponents panic.
     fn lower_integer_potentia(
         &mut self,
         receiver: &HirExpression,
@@ -3034,19 +3084,9 @@ impl FunctionBuilder<'_> {
         let base_local = self.next_local_id();
         self.locals
             .push(MirLocalDecl { id: base_local, name: None, ty, mutable: true, span: expr.span });
-        // The exponent keeps its own type: the result type is the range of
-        // `base^exponent` and can be narrower than the exponent's type. A
-        // decimal (`d64`) receiver instead runs the exponent at plain
-        // `numerus`, because the by-squaring loop's Mod/Div literals are
-        // small integer counts and a bare `Int(2)` under a width-scaled
-        // carrier is 2e-8 — halving by it would grow the exponent until the
-        // carrier overflowed. The exponent is a small count and d64 can
-        // never exceed numerus, so the one-time conversion is exact.
+        // Decimal division by raw Int(2) would divide by 2e-8, growing rather than halving counts.
         let (exponent_ty, exponent) = if decimal {
-            // Materialize the argument at its declared decimal type first:
-            // a bare literal lowers to an untyped `Int` constant whose MIR
-            // operand type is plain `numerus`, so the `Convert` source must
-            // be a decimal-typed temp for the runtime conversion route.
+            // Convert a typed decimal source, not the untyped MIR literal's integer interpretation.
             let argument_temp = self.assign_new_temp(MirValueKind::Operand(argument), argument_ty, expr.span);
             let converted = self.runtime_call_value(
                 MirIntrinsic::Convert(MirConversion {
@@ -3077,10 +3117,7 @@ impl FunctionBuilder<'_> {
         let accumulator_place = MirPlace::local(accumulator);
         let base_place = MirPlace::local(base_local);
         let exponent_place = MirPlace::local(exponent_local);
-        // The accumulator starts at one. A bare `Int(1)` stored into a
-        // decimal slot is the raw scale-8 carrier `1e-8`, so the decimal
-        // receiver starts from a `numerus` 1 through the runtime decimal
-        // conversion instead.
+        // The raw decimal carrier Int(1) is not mathematical one.
         let accumulator_start = if decimal {
             self.lower_decimal_one(ty, numerus_ty, expr.span)
         } else {
@@ -3097,7 +3134,7 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Temp(destination))
     }
 
-    /// Whether a `potentia` receiver is a width-scaled decimal (`d64`).
+    /// Whether exponentiation uses a width-scaled decimal carrier after alias normalization.
     fn is_decimal_receiver(&self, receiver_ty: TypeId) -> bool {
         matches!(
             self.normalized_type(receiver_ty),
@@ -3105,11 +3142,9 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// The exact decimal `1.0` as an operand of `target_ty`.
+    /// Convert plain integer one into the decimal accumulator type.
     ///
-    /// WHY: a bare `MirConstant::Int(1)` stored into a decimal slot is the raw
-    /// scale-8 carrier `1e-8`, not `1.0`, so `potentia`'s accumulator must
-    /// start from a `numerus` 1 put through the runtime decimal conversion.
+    /// A bare `Int(1)` stored directly would mean the raw scaled carrier, not decimal one.
     fn lower_decimal_one(&mut self, target_ty: MirType, numerus_ty: MirType, span: Span) -> MirOperand {
         self.runtime_call_value(
             MirIntrinsic::Convert(MirConversion {
@@ -3127,11 +3162,11 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// Emit the exponentiation-by-squaring loop for integer `potentia`. The
-    /// accumulator, base and exponent locals already hold their start values;
-    /// the loop multiplies the accumulator on an odd exponent, halves the
-    /// exponent, and squares the base only when another iteration remains.
-    /// Returns the `done` block the caller joins after the loop.
+    /// Update initialized accumulator/base/exponent places by repeated squaring and return the exit
+    /// block.
+    ///
+    /// Reject negative counts before iteration. The caller switches to the returned block; all loop
+    /// state is addressable storage, and the base is squared only when another iteration remains.
     fn emit_potentia_loop(
         &mut self,
         accumulator_place: &MirPlace,
@@ -3228,8 +3263,8 @@ impl FunctionBuilder<'_> {
         done
     }
 
-    /// Ruling 28: a negative integer exponent is an arithmetic trap (the class
-    /// of a zero divisor), never `⇥`. Branches to `proceed` for `exponent >= 0`.
+    /// Branch nonnegative exponents to `proceed`; negative counts panic rather than take an error
+    /// channel.
     fn trap_negative_potentia_exponent(&mut self, exponent: &MirPlace, proceed: MirBlockId, span: Span) {
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
         let negative = self.binary_temp(
@@ -3257,8 +3292,10 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Unreachable, span);
     }
 
-    /// Lower `lista.ordina()` as an in-place update using the existing sorted
-    /// collection result operation.
+    /// Replace an addressable plain list with its sorted result for zero-argument `ordina`.
+    ///
+    /// Access markers are peeled for dispatch. Other receivers/methods/arities return `None`; the
+    /// successful operation stores back to the receiver and yields unit.
     fn lower_lista_ordina(
         &mut self,
         receiver: &HirExpression,
@@ -3269,8 +3306,6 @@ impl FunctionBuilder<'_> {
         if method_name != "ordina" || !args.is_empty() {
             return None;
         }
-        // In-place `ordina` requires a `mut` receiver (SEM020), so the receiver
-        // type usually carries the access marker; look through it.
         let payload_ty = self.method_receiver_payload_id(receiver.ty?);
         if !matches!(self.normalized_type(payload_ty), Type::Array(_)) {
             return None;
@@ -3288,6 +3323,14 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 
+    /// Build ABI-order operands using known defaults and omitted-optional metadata for `callee`.
+    ///
+    /// Assumes semantic analysis has arranged positional arguments and checked arity; it does not
+    /// resolve names. A sole spread expands only for multiple required known parameters. Local
+    /// metadata wins over imported metadata; imported metadata is used only if long enough for all
+    /// provided arguments. Otherwise expressions lower as given. Missing required positions
+    /// diagnose; empty input may still synthesize defaults. Child failure returns `None` without
+    /// rollback.
     pub(super) fn lower_direct_call_args(
         &mut self,
         callee: DefId,
@@ -3323,12 +3366,7 @@ impl FunctionBuilder<'_> {
             return Some(lowered);
         }
 
-        // Linked callees receive their DefIds after analysis, so their parameter
-        // metadata travels through options (like the synthetic-callee fallbacks
-        // for `function_generator` and `function_errors` in `lower_call`).
-        // Metadata is only authoritative when it can account for the provided
-        // arguments; shorter metadata falls through to the generic branch rather
-        // than silently dropping arguments past `params.len()`.
+        // Short imported metadata must not silently drop trailing actual arguments.
         if let Some(params) = self.context.imported_function_params.get(&callee).cloned()
             && params.len() >= args.len()
         {
@@ -3358,6 +3396,10 @@ impl FunctionBuilder<'_> {
         Some(lowered)
     }
 
+    /// Evaluate a spread once into storage, then project the fixed number of positional arguments.
+    ///
+    /// Semantic analysis must have proved the collection has this arity; no length check is
+    /// emitted.
     fn lower_spread_call_args(&mut self, spread: &HirExpression, arity: usize, span: Span) -> Option<Vec<MirOperand>> {
         let collection = self.lower_expr_value(spread)?;
         let collection_ty = self.expr_ty(spread)?;
@@ -3378,8 +3420,9 @@ impl FunctionBuilder<'_> {
         Some(args)
     }
 
-    /// Contract method reached through the enclosing callable's bound on the
-    /// receiver's type parameter (D1.1).
+    /// Find the contract method for an access-peeled receiver type parameter's enclosing bound.
+    ///
+    /// `None` means no such bound, parameter type, or receiver type is available.
     fn bound_method_target(&self, receiver: &HirExpression, method: Symbol) -> Option<DefId> {
         let receiver_ty = receiver.ty?;
         let (_, payload) = self.types.peel_access_marker(receiver_ty);
@@ -3389,17 +3432,21 @@ impl FunctionBuilder<'_> {
         self.bound_methods.get(&(*param, method)).copied()
     }
 
+    /// Find a concrete struct method by resolved receiver definition and canonical method symbol.
     fn genus_method_target(&self, receiver: &HirExpression, method: Symbol) -> Option<MethodTarget> {
         let receiver_ty = receiver.ty?;
         let def_id = self.method_receiver_struct_def(receiver_ty)?;
         self.context.method_targets.get(&(def_id, method)).copied()
     }
 
-    /// Lower a direct call, enum variant constructor, or failable call.
+    /// Lower analyzed definition, provider, constructor, or callable-value calls.
     ///
-    /// Path callees resolve to definition calls, provider imports, or variant
-    /// constructors. Locals holding callable values lower through
-    /// [`MirCallee::Value`].
+    /// Callable values permit positional operands but reject explicit type arguments. Known
+    /// functions use default/spread-aware arguments; generators create cursor streams, and async
+    /// calls use their success payload type. Linked signatures supply missing generator/error
+    /// facts. `conversion` names an optional analyzed error-conversion row. Shape checks precede
+    /// most call routes; calls return temp/unit, while missing facts or unsupported forms diagnose
+    /// and return `None`. Failed/divergent children also produce no operand.
     pub(super) fn lower_call(
         &mut self,
         callee: &HirExpression,
@@ -3414,8 +3461,6 @@ impl FunctionBuilder<'_> {
             && let Some(def) = self.method_receiver_struct_def(inner)
             && let Some(target) = self.context.method_targets.get(&(def, *method)).copied()
         {
-            // `a?.method(args)`: chain base becomes arg 0 of the genus method,
-            // receiver-first exactly like the genus branch of lower_method_call_on_receiver.
             let base = self.lower_expr_value(object)?;
             let ty = self.expr_ty(expr)?;
             let operands_effect_free = args.iter().all(|arg| arg.expr.is_effect_free_operand());
@@ -3438,8 +3483,6 @@ impl FunctionBuilder<'_> {
             );
         }
 
-        // Callable value: a local binding or non-path expression. Positional args,
-        // indirect call via MirCallee::Value.
         let value_callee = match &callee.kind {
             HirExpressionKind::Path(def_id)
                 if self.bindings.contains_key(def_id) || self.captured_bindings.contains_key(def_id) =>
@@ -3472,8 +3515,6 @@ impl FunctionBuilder<'_> {
             return Some(self.call_value_operand(callee_operand, lowered_args, ty, expr.span));
         }
 
-        // Direct definition call: spread/default-aware arg lowering, then dispatch
-        // to provider import, variant constructor, or definition body.
         let HirExpressionKind::Path(def_id) = &callee.kind else {
             self.errors.push(MirError::unsupported(
                 expr.span,
@@ -3523,13 +3564,8 @@ impl FunctionBuilder<'_> {
 
         let explicit_type_args = type_args.iter().copied().map(MirType::semantic).collect();
 
-        // Linked generator export: a `fiunt` function rewritten to a
-        // synthetic definition id is absent from this unit's
-        // `function_generator` registry (the id is allocated after
-        // analysis). The callee's HIR type is the only remaining source of
-        // generator-ness; without the cursor-stream intrinsic a plain `Call`
-        // destination (the cursor carrier) mismatches the callee's declared
-        // element return type at MIR validation.
+        // Linked IDs can be allocated after this module's context tables. Preserve generator
+        // behavior from the callee signature instead of emitting a mismatched ordinary call.
         if !self
             .context
             .function_generator
@@ -3547,14 +3583,7 @@ impl FunctionBuilder<'_> {
             ));
         }
 
-        // Package-MIR failable-call fallback: a callee rewritten to a
-        // synthetic definition id (the faber linker's `Path(synthetic)` for a
-        // linked library export) is absent from this unit's `function_errors`
-        // registry — the id is allocated after analysis. The callee's HIR
-        // type is then the only source of truth for failable-ness. Without
-        // the try-call edge the cape handler is never referenced and its
-        // `si`-chain blocks are orphaned (PKG001 pkg001-mir-fix). Known
-        // generator/cursor-stream defs stay on their own route.
+        // Linked signatures can likewise be the only remaining source of an error channel.
         if !self.context.function_errors.contains_key(def_id)
             && !self
                 .context
@@ -3574,11 +3603,12 @@ impl FunctionBuilder<'_> {
         self.lower_definition_call(*def_id, explicit_type_args, lowered_args, conversion, 0, expr)
     }
 
-    /// A call argument. An integer constant carries the type its HIR literal
-    /// was given (`f(200)` into a `u8` parameter is a `u8`, `f(3.0)` into a
-    /// `d64` parameter is a `d64` carrier), not the untyped
-    /// `numerus` of the bare MIR constant, so the callee sees the argument at
-    /// the parameter's type without a validator exemption (d11-6 ruling 12a).
+    /// Lower an argument while preserving a contextual integer/decimal/word/range constant type.
+    ///
+    /// A bare MIR integer has no sized slot identity, so admitted scalar constants are materialized
+    /// in a HIR-typed temp. Other operands and untyped constants pass through. Infinite-width
+    /// integers are not fixed scalar slots. Child failure returns `None`; names/spread/access
+    /// markers are outside this contract.
     pub(super) fn lower_call_arg_value(&mut self, arg: &HirExpression) -> Option<MirOperand> {
         let value = self.lower_expr_value(arg)?;
         if !matches!(value, MirOperand::Constant(MirConstant::Int(_) | MirConstant::UInt(_))) {
@@ -3588,12 +3618,7 @@ impl FunctionBuilder<'_> {
             return Some(value);
         };
         let sized = match self.normalized_type(self.types.peel_access_marker(ty).1) {
-            // A decimal literal is its scaled carrier: a bare `Int` constant
-            // would read as plain `numerus` at the call (F9 ruling 30).
-            // Deliberate: `inf` is not a sized scalar constant slot (heap bignum, U4).
             Type::SizedNumeric(Primitive::Numerus, width) => width.integer_range().is_some() || width.is_decimal(),
-            // A `wrapping` / `saturating` parameter takes the constant at its
-            // own word type (ruling 12: a constant in a slot takes its type).
             Type::ModularWord(_) | Type::SaturatingWord(_) | Type::RangedInt { .. } => true,
             _ => false,
         };
@@ -3604,6 +3629,10 @@ impl FunctionBuilder<'_> {
         })
     }
 
+    /// Lower positional argument expressions in slice order with contextual constant typing.
+    ///
+    /// Does not apply defaults, expand spreads, or interpret names. Empty input succeeds with an
+    /// empty vector; child failure returns `None` after retaining earlier emission.
     pub(super) fn lower_positional_call_args(&mut self, args: &[HirCallArg]) -> Option<Vec<MirOperand>> {
         let mut lowered = Vec::with_capacity(args.len());
         for arg in args {
@@ -3612,6 +3641,10 @@ impl FunctionBuilder<'_> {
         Some(lowered)
     }
 
+    /// Apply an optional registered error conversion before returning through the declared channel.
+    ///
+    /// No row leaves the operand unchanged. A failable row uses `TryCall` and returns its own error
+    /// on failure; semantic analysis must have checked that error against the enclosing channel.
     fn lower_propagated_error(
         &mut self,
         error_temp: MirTempId,
@@ -3623,13 +3656,7 @@ impl FunctionBuilder<'_> {
             return MirOperand::Temp(error_temp);
         };
         let converted = self.push_temp(destination_ty, span);
-        // EDGE: a conversion row that declares its own `⇥` channel is
-        // failable; applying it with an ordinary `Call` fails MIR validation
-        // (a failable callee needs a `try_call` edge). The row's own failure
-        // composes into the active sink — semantic analysis proved the row's
-        // error channel fits it (`check_registered_row_channel`) — so the
-        // row's error block returns the row error, and the caller terminates
-        // the returned ok-block with the converted value.
+        // A conversion row can itself fail. Its error must use a terminator, not an ordinary Call.
         let Some(row_err_ty) = self.context.function_errors.get(&arm).copied() else {
             self.append_stmt(MirStatement {
                 kind: MirStatementKind::Call {
@@ -3661,17 +3688,10 @@ impl FunctionBuilder<'_> {
         MirOperand::Temp(converted)
     }
 
-    /// The error conversion applied when a failable call's error propagates to
-    /// the enclosing function's alternate-exit terminator.
+    /// Choose a call-site error row, or recover an exact registered source/destination pair.
     ///
-    /// A conversion recorded on the HIR call site by semantic analysis wins.
-    /// When none was recorded — the package-MIR synthetic-path rewrite of
-    /// namespace calls drops the call-site field — recover the coherence
-    /// registry's enrolled row for the call's exact ordered pair, the same
-    /// function the semantic layer would have attached. Types that already
-    /// agree need no conversion. Lookup is direct only: no transitive
-    /// composition, and a pair with no enrolled row fails closed — the raw
-    /// value is kept and MIR validation rejects the `ReturnError`.
+    /// Assignable errors need no inferred row. `None` leaves the raw error for final MIR validation
+    /// to accept or reject; no transitive conversion search is attempted.
     fn declared_error_conversion(
         &self,
         source_ty: MirType,
@@ -3691,10 +3711,9 @@ impl FunctionBuilder<'_> {
             .copied()
     }
 
-    /// The registered `valor → E` row that materializes a bare `sermo ↦ T`
-    /// failure into the enclosing `⇥ E` channel, when the conversion source is
-    /// a conversation handle and the registry enrolls one. The row's call is
-    /// wired on the failable conversion's error edge by [`Self::lower_failable_call`].
+    /// Find a registered `valor`-to-declared-error row for a conversation materialization failure.
+    ///
+    /// `None` means no matching conversation identity, declared error channel, or enrolled row.
     fn sermo_failure_row(&self, source_ty: TypeId) -> Option<DefId> {
         let sermo_def = self.context.sermo_def?;
         match self.normalized_type(source_ty) {
@@ -3711,7 +3730,13 @@ impl FunctionBuilder<'_> {
             .copied()
     }
 
-    // consumes type_args and args into MIR statements
+    /// Emit a resolved definition call after checking its recorded shape obligations.
+    ///
+    /// Arguments must already be evaluated in ABI order; the offset accounts for an implicit
+    /// receiver. Explicit types belong to this type arena. Generator facts select cursor
+    /// construction before error-channel routing; async results unwrap their payload. `conversion`
+    /// is used only when propagating an error through the declared channel. Returns temp/unit, or
+    /// `None` on failed shape/type lookup. This does not verify the completed callee signature.
     pub(super) fn lower_definition_call(
         &mut self,
         def_id: DefId,
@@ -3765,6 +3790,10 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Temp(destination))
     }
 
+    /// Read a function signature's explicit error type through aliases.
+    ///
+    /// `None` covers missing/non-function types and signatures without `err`; it does not inspect
+    /// an async return wrapper (see `callable_async_error_ty`).
     pub(super) fn callable_error_ty(&self, callee: &HirExpression) -> Option<MirType> {
         fn error_ty(types: &TypeTable, ty: TypeId) -> Option<MirType> {
             match types.get(ty) {
@@ -3776,16 +3805,10 @@ impl FunctionBuilder<'_> {
         callee.ty.and_then(|ty| error_ty(self.types, ty))
     }
 
-    /// The error half of an awaited `@ future` callee whose declared `⇥ E`
-    /// channel was folded into its wrapped `promissum<T ⇥ E>` return.
+    /// Recover the error nested in an async signature's `PromissumFailable` return through aliases.
     ///
-    /// A linked library function exported through the file interface has its
-    /// `⇥ E` channel re-wrapped by `import_callable_return_shape`, which clears
-    /// the interface `FuncSig.err`; [`Self::callable_error_ty`] therefore
-    /// cannot see it. Recovering `E` from the wrapped return keeps the awaited
-    /// linked call on the `TryCall` edge its sync twin already uses. Keyed on
-    /// the callee's async fact: a non-async callable may declare a `promissum`
-    /// return without being failable.
+    /// Linked interfaces can move `err` into this wrapper. Non-async functions returning promises
+    /// are deliberately not classified as failable by this fallback.
     fn callable_async_error_ty(&self, callee: &HirExpression) -> Option<MirType> {
         fn async_error(types: &TypeTable, ty: TypeId) -> Option<MirType> {
             match types.get(ty) {
@@ -3800,6 +3823,7 @@ impl FunctionBuilder<'_> {
         callee.ty.and_then(|ty| async_error(self.types, ty))
     }
 
+    /// Read the generator bit through aliases; missing/non-function types return false.
     pub(super) fn callable_is_generator(&self, callee: &HirExpression) -> bool {
         fn is_generator(types: &TypeTable, ty: TypeId) -> bool {
             match types.get(ty) {
@@ -3811,6 +3835,7 @@ impl FunctionBuilder<'_> {
         callee.ty.is_some_and(|ty| is_generator(self.types, ty))
     }
 
+    /// Read the async bit through aliases; a promise return alone does not make a callee async.
     pub(super) fn callable_is_async(&self, callee: &HirExpression) -> bool {
         fn is_async(types: &TypeTable, ty: TypeId) -> bool {
             match types.get(ty) {
@@ -3822,8 +3847,7 @@ impl FunctionBuilder<'_> {
         callee.ty.is_some_and(|ty| is_async(self.types, ty))
     }
 
-    /// The success payload of an awaited `@ future` call result: a
-    /// `promissum<T>`/`promissum<T ⇥ E>` call yields `T` (`async_surface.rs`).
+    /// Unwrap a promise success payload after alias normalization; preserve other result types.
     fn async_payload_ty(&self, ty: MirType) -> MirType {
         match self.normalized_type(ty.semantic_id()) {
             Type::Promissum(inner) | Type::PromissumFailable(inner, _) => MirType::semantic(*inner),
@@ -3831,9 +3855,8 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Whether the definition call named by `def_id` resolves to an async
-    /// callee. In-unit facts live in the async registry; a linked or provider
-    /// callee is resolved through its HIR signature.
+    /// Combine definition facts with the HIR callee signature when this expression is a direct
+    /// call.
     fn definition_call_is_async(&self, def_id: DefId, expr: &HirExpression) -> bool {
         self.context
             .function_async
@@ -3846,7 +3869,14 @@ impl FunctionBuilder<'_> {
             }
     }
 
-    // consumes callee and args into MIR statements
+    /// Split an already evaluated call into `TryCall` success and error continuations.
+    ///
+    /// The deepest active trap/handler captures first. Otherwise the declared error channel
+    /// receives the error (using `conversion` if supplied or recoverable from the registry), or
+    /// failure panics. The caller supplies compatible success/error types and arguments; this does
+    /// not validate them. Selects the new success block and returns its temp, or unit for `vacuum`.
+    /// The current paths always return `Some`; builder construction errors remain in the shared
+    /// error accumulator.
     pub(super) fn lower_failable_call(
         &mut self,
         callee: MirCallee,
@@ -3856,10 +3886,7 @@ impl FunctionBuilder<'_> {
         conversion: Option<DefId>,
         span: Span,
     ) -> Option<MirOperand> {
-        // UT — the `capta` capture boundary: the failable call lowers to the
-        // existing `TryCall` whose error block wraps the payload into the
-        // trap carrier (union-typed destination) and joins. A trapped error
-        // never reaches `ReturnError`.
+        // Depth decides between traps and handlers; captured errors must not reach ReturnError.
         if let Some(trap) = self.take_innermost_trap() {
             let ok_block = self.fresh_block(span);
             let error_block = self.fresh_block(span);
@@ -3940,9 +3967,10 @@ impl FunctionBuilder<'_> {
         Some(self.lower_failable_call_declared(callee, lowered_args, ty, err_ty, conversion, span))
     }
 
-    /// Lower a failable call that reaches the declared `⇥` error channel (no
-    /// active trap or `cape` handler): the failure propagates through
-    /// `ReturnError`, or panics when the unit declares no error channel.
+    /// Send an uncaptured error through the declared channel, applying its conversion row if
+    /// needed.
+    ///
+    /// Without a declared channel, use the unhandled-panic path. Leaves the success block selected.
     fn lower_failable_call_declared(
         &mut self,
         callee: MirCallee,
@@ -3998,10 +4026,10 @@ impl FunctionBuilder<'_> {
         MirOperand::Temp(destination)
     }
 
-    /// D17.8: a failable call with no trap, `cape` handler or declared `⇥`
-    /// channel is only legal directly in `main {}` (typecheck rejects it
-    /// everywhere else), where the failure is a panic. The error value is the
-    /// panic message, exactly as an unhandled failable conversion reports.
+    /// Use the error payload as a panic argument when no capture or declared error channel exists.
+    ///
+    /// Source legality is an upstream responsibility; this helper only constructs the split and
+    /// leaves the normal continuation selected.
     fn lower_unhandled_call_panic(
         &mut self,
         callee: MirCallee,
@@ -4043,12 +4071,12 @@ impl FunctionBuilder<'_> {
         destination.map_or(MirOperand::Constant(MirConstant::Unit), MirOperand::Temp)
     }
 
-    /// Select the strict read carrier for a declared literal-bound receiver.
+    /// Select a nonnullable read carrier for a literal-bound collection or literal-shaped tensor.
     ///
-    /// MIR values do not carry the declared receiver type at runtime. Using a
-    /// non-optional return type on the existing read op is the lower-time
-    /// checked/lookup variant: the runner traps for strict reads and keeps
-    /// `Option` lookup behavior for dynamic receivers.
+    /// Requires a nullable `expr_ty` and a known receiver; returns `None` for other
+    /// types/operations. The strict carrier distinguishes trapping reads from optional lookup
+    /// behavior; the method caller may wrap the successful value back into the source expression's
+    /// nullable type.
     pub(super) fn checked_read_result_type(
         &self,
         op: MirCollectionOp,
@@ -4065,19 +4093,11 @@ impl FunctionBuilder<'_> {
         checked.then_some(MirType::semantic(result))
     }
 
-    /// The declared index-read carrier when the expression type kept an
-    /// unresolved inference variable inside its nullable carrier.
+    /// Replace an optional index result's nested inference hole with an already interned element
+    /// option.
     ///
-    /// WHY: expected-type narrowing on an `out.append(xs.get(i))` argument
-    /// inside a generic genus body can leave the `get` call's HIR type as an
-    /// optional carrier with an inference hole instead of the receiver's
-    /// element, and the checker's finalize pass only refuses a hole at the
-    /// carrier's head, so a nested one reaches lowering. The intrinsic's
-    /// result is not in doubt there — an index read returns the receiver's
-    /// element lifted into its nullable carrier — so fill the hole from the
-    /// receiver rather than emitting a MIR type the validator must reject.
-    /// Resolution stays immutable; a missing interned carrier keeps the old
-    /// fail-soft behavior.
+    /// No type-table mutation occurs. Unresolved elements or missing option carriers return `None`,
+    /// leaving the original result type for later validation rather than guessing an element.
     fn index_read_result_type(&self, receiver_ty: Option<TypeId>, expr_ty: MirType) -> Option<MirType> {
         let receiver_ty = receiver_ty?;
         let Type::Option(inner) = self.types.get(expr_ty.semantic_id()) else {
@@ -4096,6 +4116,7 @@ impl FunctionBuilder<'_> {
         Some(MirType::semantic(option))
     }
 
+    /// Recognize bounded list/text/ASCII/byte carriers whose capacity index is directly literal.
     fn declared_literal_bound(&self, ty: TypeId) -> bool {
         let ty = self.normalized_type(ty);
         let capacity = match ty {
@@ -4108,6 +4129,7 @@ impl FunctionBuilder<'_> {
         matches!(self.types.get_index(capacity), radix_types::IndexExpr::Literal(_))
     }
 
+    /// Require a tensor shape to be a literal scalar or a tuple of direct literal axes.
     fn declared_literal_tensor_shape(&self, ty: TypeId) -> bool {
         let Type::Tensor(_, shape) = self.normalized_type(ty) else {
             return false;
@@ -4126,8 +4148,11 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Resolve a HIR method call into the small set of collection intrinsics
-    /// currently represented in MIR.
+    /// Resolve collection fallback by analyzed payload type, canonical name, and arity.
+    ///
+    /// The vacua `crea` constructor is special-cased; ledgers reuse map rows. Missing receiver
+    /// types diagnose; missing interner/registry/op mappings return `None` for the caller to
+    /// reject.
     fn collection_method_op(
         &mut self,
         receiver: &HirExpression,
@@ -4141,16 +4166,10 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let method_name = self.resolve_method_name(method)?;
-        // The type-expression constructor (`tf32[2, 3]`) synthesizes a `crea`
-        // call on a vacua receiver (`lower_construct`; the check lane rewrites
-        // its symbol to the canonical spelling). The retired receiver row no
-        // longer dispatches it, so it lowers to the same TensorCreate op here.
         if matches!(receiver.kind, HirExpressionKind::Vacua) && method_name == "crea" && args.len() == 2 {
             return Some(MirCollectionOp::TensorCreate);
         }
         let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
-        // A ledger method dispatches through its map twin's Tabula rows: the
-        // carrier shape is the same and only the value kind distinguishes it.
         let entry = match payload {
             Type::Ledger(key, value) => {
                 radix_intrinsics::lookup_method_for_type(&Type::Map(*key, *value), method_name, args.len())?
@@ -4160,14 +4179,21 @@ impl FunctionBuilder<'_> {
         radix_intrinsics::mir_collection_op(entry)
     }
 
+    /// Resolve a canonical method symbol using the context interner, or `None` if none was
+    /// supplied.
+    ///
+    /// The symbol must belong to that interner; this does not localize or normalize method
+    /// spelling.
     pub(super) fn resolve_method_name(&self, method: Symbol) -> Option<&str> {
         self.context
             .interner
             .map(|interner| interner.resolve(method))
     }
 
-    /// Lower `mori`/panic into a runtime call followed by an unreachable
-    /// terminator.
+    /// Evaluate a panic payload, emit `Panic`, and terminate this path as `Unreachable`.
+    ///
+    /// Returns `None` even on successful lowering because no value reaches a continuation; child
+    /// failure also returns `None`. Emitting this intrinsic does not panic the compiler.
     pub(super) fn lower_mori(&mut self, value: &HirExpression, span: Span) -> Option<MirOperand> {
         let value = self.lower_expr_value(value)?;
         let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
@@ -4186,10 +4212,11 @@ impl FunctionBuilder<'_> {
         None
     }
 
-    /// Lower `lege` into a target-neutral stdin read intrinsic.
+    /// Emit a target-neutral stdin read using the analyzed result type.
     ///
-    /// Q-E5 (ruled 2026-10-15): `read` returns all of stdin to EOF; `read
-    /// line` one line without its terminator.
+    /// `ReadLine(false)` selects all input; other callers select one line. Expression dispatch must
+    /// supply the intended read form. No input is read during lowering; missing result type returns
+    /// `None`, while runtime read failures belong to the selected consumer.
     pub(super) fn lower_read_line(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
         let intrinsic = match expr.kind {
@@ -4199,7 +4226,12 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(intrinsic, Vec::new(), ty, expr.span))
     }
 
-    /// Lower diagnostic output expressions to diagnostic intrinsics.
+    /// Lower diagnostic arguments in order, yielding unit after the selected output operations.
+    ///
+    /// A leading literal template with up to two substitutions uses `FormatString`. Otherwise
+    /// multiple renderable arguments join with spaces in one diagnostic call; unsupported grouping
+    /// types retain one call per argument. Empty input emits nothing. Missing types or failed
+    /// children return `None`; actual rendering/output occurs at execution, not here.
     pub(super) fn lower_scribe(
         &mut self,
         kind: HirScribeKind,
@@ -4231,14 +4263,8 @@ impl FunctionBuilder<'_> {
             self.runtime_call_value(intrinsic, vec![formatted], return_ty, expr.span);
             return Some(MirOperand::Constant(MirConstant::Unit));
         }
-        // L23 (d57baa50): the multi-arg grouping carries the HIR-Rust lane's
-        // space-join for EVERY arg count — one diagnostic call with the joined
-        // payload instead of one call per argument. The previous gate limited
-        // the grouping to `> 3` scalar arguments, so `nota a, b` emitted two
-        // separate lines while the Rust oracle prints one space-joined line.
-        // The grouping is shared lowering: every MIR consumer (LLVM host,
-        // runner, wasm) renders the joined textus the same way.
         let text_ty = MirType::semantic(self.types.primitive(Primitive::Textus));
+        // A single joined diagnostic preserves argument grouping instead of emitting extra lines.
         if args.len() > 1
             && args.iter().all(|arg| {
                 arg.ty
@@ -4278,32 +4304,15 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 
-    /// Whether a scribe argument type can render to textus through shared MIR
-    /// operations (the grouping predicate). Mirrors the HIR-Rust lane's
-    /// per-argument display: textus passes through, bare numeric primitives
-    /// convert or format (`display_fractus` semantics for fractus), opaque
-    /// collections format in their Debug shape, and option values render
-    /// their payload or `nihil` via an explicit presence branch. Sized
-    /// numerics, bN bit words and the modular/saturating/policy-float cells
-    /// render through the single-opaque-arg format carrier, which every MIR
-    /// consumer renders at the operand's own declared width, so the grouped
-    /// line prints the same text the per-argument path would. Types without
-    /// a shared render (regex, structs, nested options) keep the
-    /// per-argument diagnostic path below, which retains its specialized
-    /// carriers.
+    /// Whether this type can use shared text rendering for space-joined diagnostic arguments.
+    ///
+    /// Text passes through; scalar/collection carriers format or convert; option payloads recurse.
+    /// This predicate selects grouping, not backend capability or cross-target display equivalence.
     fn scribe_arg_renders_to_text(&self, arg_ty: MirType, text_ty: MirType) -> bool {
         if arg_ty == text_ty {
             return true;
         }
         match self.normalized_type(arg_ty.semantic_id()) {
-            // L28 (ab91f49f): sized `fractus<f32>` and `instans` values now
-            // render through shared MIR operations too — f32 via the
-            // FormatString f32 display carrier (`display_fractus` semantics)
-            // and instans via its Rust-oracle Debug-shape opaque format
-            // carrier — so multi-arg notas carrying them join like the
-            // HIR-Rust lane instead of falling to the per-argument path.
-            // This is the FLAGGED continuation of the L23 grouping predicate
-            // (the rows L23 explicitly left open).
             Type::Primitive(
                 Primitive::Bivalens
                 | Primitive::Numerus
@@ -4313,11 +4322,7 @@ impl FunctionBuilder<'_> {
                 | Primitive::Instans,
             )
             | Type::Array(_)
-            // An inline collection literal types as the exact-length witness
-            // (`BoundedArray`), while a declared binding gets plain `Array`;
-            // both render through the same Debug-shape opaque carrier, so the
-            // grouping predicate must admit the literal shape too. Otherwise
-            // `nota 1, [2]` splits into one diagnostic call per argument.
+            // Literals may have bounded types; they share the list display path.
             | Type::BoundedArray { .. } | Type::RangedArray { .. }
             | Type::Map(_, _)
             | Type::Set(_)
@@ -4328,8 +4333,6 @@ impl FunctionBuilder<'_> {
             | Type::RangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::SizedInstans(_) => true,
-            // Option payloads render as a bare value (`display_option`
-            // semantics); nested options are not grouped.
             Type::Option(inner) => {
                 let inner_ty = MirType::semantic(*inner);
                 inner_ty != arg_ty && self.scribe_arg_renders_to_text(inner_ty, text_ty)
@@ -4338,22 +4341,16 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Render one scribe argument to a textus operand. Only called for types
-    /// [`Self::scribe_arg_renders_to_text`] admits, so it never falls back.
+    /// Render one operand through shared format/convert operations or an option-presence branch.
+    ///
+    /// Grouped callers precheck the type; scalar text-method lowering also calls this directly.
+    /// Unsupported types record an error and return empty text solely to continue construction.
     fn render_scribe_value_text(&mut self, value: MirOperand, ty: MirType, text_ty: MirType, span: Span) -> MirOperand {
         if ty == text_ty {
             return value;
         }
         match self.normalized_type(ty.semantic_id()) {
             Type::Primitive(Primitive::Textus) => value,
-            // L28 (ab91f49f): `fractus<f32>` renders through the same
-            // `display_fractus` FormatString carrier (the emitter/runtime f32
-            // display ABI); `instans` renders its Rust-oracle Debug shape
-            // through the opaque format carrier (the runtime's arena lookup
-            // renders the handle like `__faber_rt_v1_instans_display`).
-            // Opaque collections (lista, octeti, valor, tabula, copia) format
-            // through the single-opaque-arg format carrier too, which every
-            // MIR consumer renders in the Rust-oracle Debug shape.
             Type::Primitive(
                 Primitive::Bivalens | Primitive::Fractus | Primitive::Instans | Primitive::Octeti | Primitive::Valor,
             )
@@ -4393,8 +4390,6 @@ impl FunctionBuilder<'_> {
                 self.lower_option_scribe_text(value, inner_ty, text_ty, span)
             }
             _ => {
-                // Unreachable for the grouped path (the pre-check admits only
-                // renderable types); keep the MIR type-valid defensively.
                 self.errors.push(MirError::unsupported(
                     span,
                     "scribe argument type outside the grouped display set",
@@ -4404,10 +4399,10 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Render an option (`T ∪ nihil`) scribe argument as textus: branch on the
-    /// payload's presence, unwrap and render the payload when present, and
-    /// substitute the literal `nihil` text when absent — mirroring the Rust
-    /// oracle's `display_option` semantics.
+    /// Render a present option payload recursively or use the interned `nihil` text when absent.
+    ///
+    /// A presence branch dominates the assumed unwrap; both arms write a single text temp for the
+    /// join.
     fn lower_option_scribe_text(
         &mut self,
         option: MirOperand,
@@ -4457,10 +4452,12 @@ impl FunctionBuilder<'_> {
         MirOperand::Temp(result)
     }
 
-    /// Lower `adfirma` into a target-neutral assertion runtime intrinsic.
+    /// Emit a target-neutral assertion with condition first and optional message second.
     ///
-    /// The condition has already been typechecked as `bivalens`; MIR validation
-    /// rechecks that invariant so backend probes can trust the first operand.
+    /// Analysis must supply a Boolean condition and valid result/message types; validation rechecks
+    /// operand compatibility. `None` message omits that operand. Children evaluate in that order;
+    /// failed children or missing result types return `None`. No assertion executes during
+    /// lowering.
     pub(super) fn lower_adfirma(
         &mut self,
         cond: &HirExpression,
@@ -4475,7 +4472,10 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::Assert, args, return_ty, expr.span))
     }
 
-    /// Lower a string-template application to a format-string intrinsic.
+    /// Emit a template-format intrinsic after evaluating arguments in order.
+    ///
+    /// `template` must belong to the context interner and have been checked against the argument
+    /// list. Empty arguments are allowed; child/type failures return `None`.
     pub(super) fn lower_scriptum(
         &mut self,
         template: Symbol,
@@ -4490,10 +4490,10 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::FormatString { template }, lowered_args, ty, expr.span))
     }
 
-    /// Lower `value ¶ "spec"` (D2.1) to the one-argument format runtime call.
+    /// Emit one value-format intrinsic with an analyzed, interned format specification.
     ///
-    /// Typecheck validated the spec against the value's type; the executor
-    /// re-parses the same literal text with the shared spec parser.
+    /// The caller supplies a spec already checked against the value type; runtime consumers
+    /// interpret it during execution. Child failure or missing expression type returns `None`.
     pub(super) fn lower_format(
         &mut self,
         value: &HirExpression,
@@ -4505,10 +4505,17 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::FormatValue { spec }, vec![value], ty, expr.span))
     }
 
-    /// Lower runtime conversions, including optional inline recovery expressions.
+    /// Lower an analyzed conversion or implicit store, retaining runtime work as explicit MIR.
     ///
-    /// Aggregate `verte` construction is handled in `aggregate.rs`; this path
-    /// represents conversion work that remains a runtime intrinsic.
+    /// `target` and parameter symbols use this builder's arenas; `expr` supplies the resolved
+    /// result type. `implicit` marks a store site, whose failure traps instead of using a local
+    /// handler. `recovery` normally supplies a fallback, but padded list snapshots use it as an
+    /// element fill. Register/tensor crossings and interval materialization have dedicated paths
+    /// before `Convert`. A recovery-free authored conversion under a handler uses a failable
+    /// helper; call-containing fallbacks use a detached recovery region. Registered conversion rows
+    /// are handled separately in `conversio_route.rs`. Returns `None` on failed children or
+    /// unavailable required facts; previous emission is retained. Final validation, not this
+    /// helper, certifies the conversion contract.
     pub(super) fn lower_conversio(
         &mut self,
         source: &HirExpression,
@@ -4523,9 +4530,6 @@ impl FunctionBuilder<'_> {
         {
             return Some(folded);
         }
-        // A `copy`/`mut`/`own`/`ref` binding reads typed under its access
-        // marker, but its MIR local carries the payload; the conversion
-        // source is the payload, as the validator compares it to the operand.
         let source_ty = MirType::semantic(
             self.types
                 .peel_access_marker(self.expr_ty(source)?.semantic_id())
@@ -4546,21 +4550,12 @@ impl FunctionBuilder<'_> {
                 expr.span,
             ));
         }
-        // `tensor<E, [N]> ↦ vector<E, size N>`: the tensor flattens to its element
-        // lista and lane `k` reads slot `k`. A tensor source is not a literal,
-        // so it never reaches the `lista` literal arm below.
         if recovery.is_none()
             && matches!(self.normalized_type(target), Type::Vector(_, _))
             && matches!(self.normalized_type(source_type_id), Type::Tensor(_, _))
         {
             return self.lower_tensor_to_vector_conversio(source, target, ty, expr.span);
         }
-        // `tensor<E, [R, C]> ↦ matrix<E, [R, C]>`: flatten the tensor to its
-        // element lista, then build the matrix row-major — cell `(r, c)` reads
-        // flat slot `r * C + c`, the same order `MatrixValue` keeps and
-        // `lower_matrix_transpone` builds. The opposite crossing
-        // (`matrix ↦ tensor`) stays on the runtime conversio, which already
-        // converts a register matrix like its flat row-major cell list.
         if recovery.is_none()
             && matches!(self.normalized_type(target), Type::Matrix(_, _))
             && matches!(self.normalized_type(source_type_id), Type::Tensor(_, _))
@@ -4580,11 +4575,8 @@ impl FunctionBuilder<'_> {
         {
             return self.lower_matrix_from_nested_lista(elements, rows, columns, ty, expr);
         }
-        // Route C (AEU-5): bounded numeric lista snapshots into a padded
-        // tensor. The trailing `TensorFromFlat` fill operand is a real value —
-        // the caller's `⊥` fill or the numeric zero — never a `MaybeUninit`
-        // read; a `⊥` on the flat path below stays a failure recovery, so the
-        // padded arm runs first and even with a recovery present.
+        // Padded snapshots interpret recovery as an eager fill value, so they must precede the
+        // ordinary fallback route even when a recovery expression is present.
         if self
             .padded_snapshot_elem(source, source_type_id, target)
             .is_some()
@@ -4605,11 +4597,8 @@ impl FunctionBuilder<'_> {
             return self.lower_rectangular_lista_literal_to_tensor_conversio(source, target, ty, expr.span);
         }
 
-        // `octeti ↦ tensor<E, [.., size n]>`: the extents are values, not
-        // type-table literals. The shape travels as a second operand, built
-        // from the declared target (whose extents name the bindings); the
-        // conversion itself targets the expression's own type, which is the
-        // tensor type validation compares the result against.
+        // Runtime axes come from the declared target, but result validation uses the expression's
+        // solved type. Keep those identities separate when supplying an explicit shape operand.
         let declared_target = target;
         let runtime_extent_tensor = self.is_octeti_runtime_extent_tensor(source_type_id, declared_target);
         let target = if runtime_extent_tensor {
@@ -4630,31 +4619,25 @@ impl FunctionBuilder<'_> {
             Some(recovery) => Some(self.lower_conversio_recovery(recovery, expr.span)?),
             None => None,
         };
-        // An implicit store (d11-6 ruling 5) traps: it is never routed into an
-        // enclosing `fac … cape` or `⇥` channel, only an authored `↦` is.
+        // Implicit stores trap; only authored conversions take this recoverable handler route.
         if lowered_recovery.is_none()
             && implicit.is_none()
             && let Some(handler) = self.handlers.last().cloned()
         {
-            return Some(self.lower_handled_conversio(HandledConversio {
+            return self.lower_handled_conversio(HandledConversio {
                 source,
                 shape,
                 source_ty: conversion_source_ty,
                 target,
                 params,
                 return_ty: ty,
+                struct_defaults,
                 handler,
                 span: expr.span,
-            }));
+            });
         }
-        // A bare failable `sermo ↦ T` materialization failure crosses as the
-        // leaf's `{kind, path}` record (`valor`). When the declared `⇥ E`
-        // channel cannot carry that record but the registry enrolls a
-        // `valor → E` row, the conversion runs in a synthetic `⇥ valor`
-        // helper and the failable-call edge applies the row, exactly as a
-        // failable call's declared-channel row does (CTR-02). An active
-        // `capta` trap or `cape` handler above owns the edge and keeps the
-        // bare conversion.
+        // Conversation failure data is `valor`; adapt it on a helper error edge only when no
+        // active capture owns the failure and a direct declared-channel conversion row exists.
         if lowered_recovery.is_none()
             && implicit.is_none()
             && self.traps.is_empty()
@@ -4663,11 +4646,13 @@ impl FunctionBuilder<'_> {
             let param_tys: Vec<MirType> = std::iter::once(conversion_source_ty)
                 .chain(shape.as_ref().map(|(_, ty)| *ty))
                 .collect();
+            let value_ty = MirType::semantic(self.types.primitive(Primitive::Valor));
+            let (helper, default_args) =
+                self.push_conversio_helper(&param_tys, target, params, ty, value_ty, &struct_defaults, expr.span)?;
             let args: Vec<MirOperand> = std::iter::once(source)
                 .chain(shape.map(|(operand, _)| operand))
+                .chain(default_args)
                 .collect();
-            let value_ty = MirType::semantic(self.types.primitive(Primitive::Valor));
-            let helper = self.push_conversio_helper(&param_tys, target, params, ty, value_ty, expr.span);
             return self.lower_failable_call(MirCallee::Function(helper), args, ty, value_ty, Some(row), expr.span);
         }
         let result = self.runtime_call_value(
@@ -4688,16 +4673,14 @@ impl FunctionBuilder<'_> {
             ty,
             expr.span,
         );
-        // A deferred recovery region stores the fallback into the conversion's
-        // destination and both arms flow into one join, so every consumer
-        // after the conversion reads a single joined temp.
         self.wire_conversio_recovery_tail(lowered_recovery.as_ref(), conversion_block, &result, ty, expr.span);
         Some(result)
     }
 
-    /// Wire a deferred conversio recovery region (if any) into the CFG after the
-    /// conversion statement. A sealed-block destination is reported and the
-    /// result is left unwired.
+    /// Join a deferred recovery tail to its conversion; eager or absent recoveries require no
+    /// wiring.
+    ///
+    /// A missing conversion frontier records an error rather than wiring a sealed block.
     fn wire_conversio_recovery_tail(
         &mut self,
         lowered_recovery: Option<&(MirOperand, Option<MirBlockId>)>,
@@ -4716,11 +4699,12 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// An await-binding whose awaited value narrows into the declared slot
-    /// (d11-6 §3(a) row 2). The awaited call already yields the success
-    /// payload, so the payload is converted into the slot with the same
-    /// checked `Convert` an implicit store node uses: it traps, and is never
-    /// routed into an enclosing `fac … cape` or `⇥` channel.
+    /// Store an awaited call's success payload using an implicit checked conversion into
+    /// `destination`.
+    ///
+    /// `site` preserves the store posture; `slot_ty` must match the destination. The initializer's
+    /// promise wrapper is removed for the conversion source type. Store failures trap, independent
+    /// of ambient handlers; missing initializer type or child failure returns `None`.
     pub(super) fn lower_await_store(
         &mut self,
         init: &HirExpression,
@@ -4735,8 +4719,7 @@ impl FunctionBuilder<'_> {
             _ => init_ty,
         };
         let future = self.lower_expr_value(init)?;
-        // Materialize the payload into an awaited-typed temp, as `reddet`
-        // does, so the conversion validates against the payload type.
+        // Conversion validation must see the payload type rather than the promise wrapper.
         let source = self.assign_temp(MirValueKind::Operand(future), MirType::semantic(awaited), span);
         self.runtime_call_to_place(
             Some(destination),
@@ -4756,15 +4739,13 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
-    /// A constant stored with `←` into a `wrapping` or `saturating` slot
-    /// follows the slot's policy (d11-6 ruling 21, amended): the value is
-    /// reduced or clamped here, at compile time, instead of by a runtime
-    /// conversion that would range-check.
+    /// Fold a constant implicit store under wrapping/saturating word or ranged-integer policy.
+    ///
+    /// Returns `None` for nonconstants, unsupported targets, or unrepresentable carriers. Wrapping
+    /// uses the declared range's modulus; saturation clamps. The checker owns trapping constant
+    /// stores.
     fn fold_word_store_constant(&self, source: &HirExpression, target: TypeId) -> Option<MirOperand> {
         let value = radix_semantic::passes::const_int_value(source)?;
-        // A ranged cell folds into its own range; a trapping one is judged by
-        // the checker (the constant fits or the store is refused), so it never
-        // reaches here.
         let (width, saturating, lo, hi) = match self.normalized_type(target) {
             Type::ModularWord(width) => {
                 let (lo, hi) = width.integer_range()?;
@@ -4783,8 +4764,6 @@ impl FunctionBuilder<'_> {
         } else {
             lo + (value - lo).rem_euclid(hi - lo + 1)
         };
-        // The constant is surfaced in the carrier of the width: unsigned
-        // widths hold `UInt`, signed widths `Int`.
         Some(MirOperand::Constant(if width.integer_range()?.0 >= 0 {
             MirConstant::UInt(u64::try_from(folded).ok()?)
         } else {
@@ -4792,12 +4771,9 @@ impl FunctionBuilder<'_> {
         }))
     }
 
-    /// Finalize the conversion target when semantic hole solving only updates
-    /// the HIR result type. A surface `ascii<_, Radix>` target can retain its
-    /// inference index in `HirConversioTarget`, while `expr.ty` already carries
-    /// the literal capacity witnessed by the source. MIR validation requires
-    /// the conversion target and runtime-call result to agree, so reuse that
-    /// materialized result type for the bounded-ascii pack family only.
+    /// Use a literal-capacity ASCII result when inference left a hole in the authored target.
+    ///
+    /// Only this family is substituted; all other or still-symbolic targets remain unchanged.
     fn materialized_conversio_target(&self, target: TypeId, return_ty: MirType) -> TypeId {
         let Type::BoundedAscii { capacity } = self.normalized_type(target) else {
             return target;
@@ -4817,6 +4793,11 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Preserve JSON literal target typing and admitted i32 lane-coordinate views at conversion
+    /// sites.
+    ///
+    /// Ordinary source operands pass through; the typed coordinate temp makes the conversion's
+    /// source contract agree with an otherwise integer-valued coordinate binder.
     fn lower_conversio_source(&mut self, source: &HirExpression, target: TypeId) -> Option<MirOperand> {
         if let HirExpressionKind::Literal(HirLiteral::JsonValor(value)) = &source.kind
             && matches!(self.normalized_type(target), Type::Primitive(Primitive::Valor))
@@ -4837,26 +4818,19 @@ impl FunctionBuilder<'_> {
                 Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::I32)
             )
         {
-            // Admission proves the coordinate fits i32. Only conversions need
-            // this checked source view; ordinary indexing keeps the int binder.
+            // Admission proves i32 fits; only conversion needs this typed view of the coordinate.
             return Some(self.assign_temp(MirValueKind::Operand(operand), MirType::semantic(source_ty), source.span));
         }
         Some(operand)
     }
 
-    /// CTO-3 — defer a SIDE-EFFECTING `⊥` default. A fallback containing a
-    /// call must run ONLY when the conversion fails (fallback-not-run-on-
-    /// success), so it lowers into a RECOVERY BLOCK: a real CFG block the
-    /// conversion failure enters, carrying the whole expression (nested calls
-    /// and conditionals included). Pure recovery expressions (literals, paths,
-    /// call-free compound values) stay eagerly lowered — evaluating them is
-    /// side-effect-free, so the success path stays byte-identical for them.
+    /// Lower call-free fallbacks eagerly; isolate call-containing fallbacks from normal control
+    /// flow.
     ///
-    /// Returns the recovery expression's value and, for the deferred shape,
-    /// the region's tail block (where the fallback value is complete). The
-    /// region is left open: the caller emits the conversion statement, then
-    /// `wire_conversio_recovery_block` stores the value into the conversion's
-    /// destination from the tail and joins both arms.
+    /// Returns the fallback operand and optional deferred tail block. `None` tail means eager;
+    /// `Some(tail)` leaves a region for the caller to join after emitting `Convert`. A deferred
+    /// fallback must leave an open frontier or a diagnostic is recorded. This uses only the call
+    /// scan, not a general purity proof; deferral of other effectful forms is not verified.
     fn lower_conversio_recovery(
         &mut self,
         recovery: &HirExpression,
@@ -4882,14 +4856,12 @@ impl FunctionBuilder<'_> {
         Some((operand, Some(tail_block)))
     }
 
-    /// Wire a deferred recovery region into the CFG after the conversion
-    /// statement: the region tail stores the fallback value into the
-    /// conversion's destination temp and jumps to a fresh join, and the
-    /// conversion block jumps to the same join, so both arms rejoin in one
-    /// block. The failure edge itself is carried by the statement's
-    /// `recovery` operand (the runner, LLVM and Wasm read it); the MIR shows
-    /// the recovery region as ordinary Goto-closed blocks instead of an
-    /// `unreachable` orphan.
+    /// Connect normal and recovery tails to one join, copying the fallback into a temp destination.
+    ///
+    /// No explicit failure CFG edge is added: `MirConversion::recovery` names the operand whose
+    /// detached region consumers must evaluate on failure. The runner locates this region by its
+    /// temp definitions (`eval_recovery` in `radix-mir-runner/src/lib.rs`). A non-temp destination
+    /// receives no fallback assignment; callers normally obtain a temp from `runtime_call_value`.
     fn wire_conversio_recovery_block(
         &mut self,
         conversion_block: MirBlockId,
@@ -4914,6 +4886,7 @@ impl FunctionBuilder<'_> {
         self.switch_to(join_block);
     }
 
+    /// Match a JSON literal materialized as `valor` to that type; preserve other source types.
     fn lowered_conversio_source_ty(&self, source: &HirExpression, source_type_id: TypeId, target: TypeId) -> MirType {
         if matches!(
             (&source.kind, self.normalized_type(target)),
@@ -4927,6 +4900,11 @@ impl FunctionBuilder<'_> {
         MirType::semantic(source_type_id)
     }
 
+    /// Emit a conversation open for an interned route, optionally followed by opener assignment.
+    ///
+    /// The open is emitted before evaluating `opener`; `None` leaves the new handle unchanged. An
+    /// opener is converted to `valor` before `SermoSetOpener`. Returns the original handle operand,
+    /// or `None` on missing types/child failure; opening and conversion execute only at runtime.
     pub(super) fn lower_ad_expr(
         &mut self,
         route: Symbol,
@@ -4967,13 +4945,20 @@ impl FunctionBuilder<'_> {
         Some(sermo)
     }
 
+    /// Collect construction defaults for a `valor` conversion target; other sources return an empty
+    /// set.
+    ///
+    /// Defaults lower in the caller; failures propagate as `None`.
     fn valor_genus_struct_defaults(
         &mut self,
         source: TypeId,
         target: TypeId,
         span: Span,
     ) -> Option<Vec<MirStructFieldDefaults>> {
-        if !matches!(self.types.get(source), Type::Primitive(Primitive::Valor)) {
+        if !matches!(
+            self.normalized_type(source),
+            Type::Primitive(Primitive::Valor | Primitive::Json)
+        ) {
             return Some(Vec::new());
         }
         let mut seen = FxHashSet::default();
@@ -4982,6 +4967,11 @@ impl FunctionBuilder<'_> {
         Some(defaults)
     }
 
+    /// Walk supported struct/container target types, accumulating per-definition defaults.
+    ///
+    /// Every `Alias`/`Ref` layer is peeled, not just one: a target may be reached
+    /// through an alias of an alias. Only array, map-value, set, tensor, and option
+    /// wrappers recurse; other type families stop.
     fn collect_type_struct_defaults(
         &mut self,
         ty: TypeId,
@@ -4989,17 +4979,34 @@ impl FunctionBuilder<'_> {
         defaults: &mut Vec<MirStructFieldDefaults>,
         span: Span,
     ) -> Option<()> {
+        let mut ty = ty;
+        while let Type::Alias(_, inner) | Type::Ref(_, inner) = self.types.get(ty) {
+            ty = *inner;
+        }
         match self.types.get(ty).clone() {
             Type::Struct(def_id) => self.collect_struct_defaults(def_id, seen, defaults, span),
             Type::Array(inner)
-            | Type::Map(_, inner)
+            | Type::Queue(inner)
+            | Type::Stack(inner)
             | Type::Set(inner)
             | Type::Tensor(inner, _)
             | Type::Option(inner) => self.collect_type_struct_defaults(inner, seen, defaults, span),
+            Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. }
+            | Type::BoundedQueue { element, .. }
+            | Type::BoundedStack { element, .. } => self.collect_type_struct_defaults(element, seen, defaults, span),
+            Type::Map(_, value) | Type::Ledger(_, value) => {
+                self.collect_type_struct_defaults(value, seen, defaults, span)
+            }
+            Type::Applied(base, _) => self.collect_type_struct_defaults(base, seen, defaults, span),
             _ => Some(()),
         }
     }
 
+    /// Materialize a struct's construction fields once, then recurse through its field types.
+    ///
+    /// The definition set prevents recursive type cycles and duplicate entries; structs with no
+    /// materialized fields add no row. Missing field metadata ends recursion for that definition.
     fn collect_struct_defaults(
         &mut self,
         def_id: DefId,
@@ -5010,22 +5017,50 @@ impl FunctionBuilder<'_> {
         if !seen.insert(def_id) {
             return Some(());
         }
-        let fields = self.materialize_struct_fields(def_id, &[], &aggregate::StructFieldFill::Construction, span)?;
+        // Only a declared default travels with the conversion. A bare
+        // optional's nil is not a default: absence already decodes to nil
+        // through the optional metadata, and on a failable conversion edge
+        // the defaults become call arguments that must carry the field's
+        // type, which an untyped nil cannot.
+        let mut fields = Vec::new();
+        if let Some(field_defs) = self.context.structs.get(&def_id).cloned() {
+            for field in field_defs {
+                if let Some(init) = &field.init {
+                    let value = self.lower_expr_value(init)?;
+                    fields.push(MirNamedOperand { name: field.name, value });
+                }
+            }
+        } else if let Some(imported) = self.context.imported_struct_defaults.get(&def_id).cloned() {
+            for (name, init) in imported {
+                let value = self.lower_expr_value(&init)?;
+                fields.push(MirNamedOperand { name, value });
+            }
+        }
         if !fields.is_empty() {
             defaults.push(MirStructFieldDefaults { def_id, fields });
         }
-        let field_defs = self
+        let field_types = self
             .context
             .structs
             .get(&def_id)
-            .cloned()
+            .map(|fields| fields.iter().map(|field| field.ty).collect::<Vec<_>>())
+            .or_else(|| {
+                self.context.struct_field_types.get(&def_id).map(|fields| {
+                    fields
+                        .values()
+                        .map(|ty| ty.semantic_id())
+                        .collect::<Vec<_>>()
+                })
+            })
             .unwrap_or_default();
-        for field in field_defs {
-            self.collect_type_struct_defaults(field.ty, seen, defaults, span)?;
+        for field_ty in field_types {
+            self.collect_type_struct_defaults(field_ty, seen, defaults, span)?;
         }
         Some(())
     }
 
+    /// Evaluate a flat list once and choose a failable helper only for handled literal target
+    /// shapes.
     fn lower_lista_to_tensor_conversio(
         &mut self,
         source: &HirExpression,
@@ -5041,15 +5076,10 @@ impl FunctionBuilder<'_> {
         self.lower_tensor_from_flat_conversio(flat, target, return_ty, span)
     }
 
-    /// Whether a recovery-free `lista ↦ tensor` conversion runs inside a
-    /// `fac … cape` handler or a `capta` boundary, against a target whose
-    /// extents are all literal. Its count check is a recoverable failure (a
-    /// length that does not fill the shape is a failed conversion), and the
-    /// bare `TensorFromFlat` call has no error edge, so under a handler it goes
-    /// through a failable helper (see [`Self::lower_handled_tensor_from_flat`]).
-    /// A symbolic or run-time shape keeps the bare call: its operand reads
-    /// package-finalized shape sizes in the caller, which a helper would hide
-    /// from the finalizer. Device bodies keep the bare op.
+    /// Whether a host conversion with literal target extents has an active handler or trap.
+    ///
+    /// Symbolic/runtime shapes stay in the caller so finalization can see their shape-size
+    /// operands; device bodies likewise retain the bare operation.
     fn tensor_from_flat_is_handled(&self, target: TypeId) -> bool {
         self.device_role.is_none()
             && (!self.handlers.is_empty() || !self.traps.is_empty())
@@ -5059,11 +5089,9 @@ impl FunctionBuilder<'_> {
             )
     }
 
-    /// `TensorFromFlat` inside a handler: the same seam as a bounded append
-    /// (`is_bounded_append_under_handler`). The count check runs in a
-    /// `(flat, shape) ⇥ textus` helper, so its mismatch leaves the helper
-    /// frame as the `textus` error and the caller's `TryCall` routes it to the
-    /// enclosing `cape` block or `capta` boundary.
+    /// Pass flat data and literal shape to a helper whose count failure uses `TryCall` routing.
+    ///
+    /// Requires the interned integer-list shape type; unavailable shape operands return `None`.
     fn lower_handled_tensor_from_flat(
         &mut self,
         flat: MirOperand,
@@ -5079,9 +5107,11 @@ impl FunctionBuilder<'_> {
         self.lower_failable_call(MirCallee::Function(helper), vec![flat, shape], return_ty, textus, None, span)
     }
 
-    /// The helper body, for `(flat, shape) ⇥ textus → tensor`: one
-    /// `TensorFromFlat` over a placeholder receiver, the form the bare
-    /// conversion builds.
+    /// Cache a helper that calls `TensorFromFlat` and returns a tensor through its declared error
+    /// channel.
+    ///
+    /// An empty tensor aggregate is the placeholder receiver, not source data. Matching keys reuse
+    /// the first helper and its span; runtime consumers deliver count failures through the channel.
     fn push_tensor_from_flat_helper(
         &mut self,
         flat_ty: MirType,
@@ -5150,8 +5180,10 @@ impl FunctionBuilder<'_> {
         id
     }
 
-    /// `tensor<E, [N]> ↦ vector<E, size N>`: flatten the tensor to its element
-    /// lista, then build lane `k` from slot `k` of that lista in order.
+    /// Flatten a tensor once and construct vector lanes from successive list indices.
+    ///
+    /// Requires a literal vector width and interned element-list type; missing facts diagnose.
+    /// Semantic admission must have proved the source element/count compatibility.
     fn lower_tensor_to_vector_conversio(
         &mut self,
         source: &HirExpression,
@@ -5192,10 +5224,10 @@ impl FunctionBuilder<'_> {
         Some(self.construct_temp(MirAggregateKind::Vector, MirAggregateFields::Ordered(fields), return_ty, span))
     }
 
-    /// `tensor<E, [R, C]> ↦ matrix<E, [R, C]>`: flatten the tensor to its
-    /// element lista, then build the matrix row-major — cell `(r, c)` reads
-    /// flat slot `r * C + c`, the same order the runner's `MatrixValue` keeps
-    /// and `lower_matrix_transpone` builds.
+    /// Flatten a tensor once and project row-major slot `r * columns + c` into each matrix cell.
+    ///
+    /// Requires a literal matrix shape and interned element-list type. Source shape compatibility
+    /// is an upstream obligation, not checked again by these projections.
     fn lower_tensor_to_matrix_conversio(
         &mut self,
         source: &HirExpression,
@@ -5238,12 +5270,10 @@ impl FunctionBuilder<'_> {
         Some(self.construct_temp(MirAggregateKind::Matrix, MirAggregateFields::Ordered(fields), return_ty, span))
     }
 
-    /// The fill element of a Route C padded snapshot, or `None` when the
-    /// conversion is not one. A bounded source of the tensor's own element
-    /// qualifies by type; a list *literal* whose untyped constants adopt the
-    /// tensor element (`[1.0, 2.0] ↦ tf32[2]`) qualifies by shape, because
-    /// typecheck already admitted it through the same facts
-    /// (`padded_literal_facts`) and refused every literal that does not adopt.
+    /// Find the target element type for a bounded numeric padded snapshot, otherwise `None`.
+    ///
+    /// Admitted literals may adopt the tensor element type through `padded_literal_facts` even when
+    /// their own untyped constants do not yet have that element identity.
     fn padded_snapshot_elem(&self, source: &HirExpression, source_ty: TypeId, target: TypeId) -> Option<TypeId> {
         if let Some((elem, _)) = resolve_bounded_lista_padded_shape(source_ty, target, self.types) {
             return Some(elem);
@@ -5254,10 +5284,12 @@ impl FunctionBuilder<'_> {
         padded_literal_facts(source_ty, target, self.types).map(|(elem, _, _)| elem)
     }
 
-    /// Route C padded snapshot: `lista<T, magnitudo N> ↦ tensor<T, [N]>` with the
-    /// caller's fill (a `⊥` value, element-typed) or the numeric zero. The
-    /// runtime `TensorFromFlat` pads slots `len..N` with that real value; the
-    /// bounded carrier's dead slots are never read.
+    /// Emit a bounded-list tensor snapshot with a real fill operand, never reads of dead list
+    /// slots.
+    ///
+    /// `recovery` is an element fill here, not a conversion fallback; it is evaluated eagerly after
+    /// the source. Absent fill uses the numeric zero. Shape lowering follows before tensor
+    /// creation.
     fn lower_bounded_lista_to_padded_tensor_conversio(
         &mut self,
         source: &HirExpression,
@@ -5288,6 +5320,11 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Flatten analyzed rectangular literal leaves in order, then use the ordinary flat tensor
+    /// path.
+    ///
+    /// Requires an interned leaf-list type; missing type metadata diagnoses, while a nonmatching
+    /// literal analysis simply returns `None`. No row expression is re-evaluated.
     fn lower_rectangular_lista_literal_to_tensor_conversio(
         &mut self,
         source: &HirExpression,
@@ -5317,6 +5354,9 @@ impl FunctionBuilder<'_> {
         self.lower_tensor_from_flat_conversio(flat, target, return_ty, span)
     }
 
+    /// Build target shape plus an empty tensor seed, then emit unpadded `TensorFromFlat`.
+    ///
+    /// Shape-lowering failure returns `None`; runtime consumers enforce the element count.
     fn lower_tensor_from_flat_conversio(
         &mut self,
         flat: MirOperand,
@@ -5339,9 +5379,9 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Whether `source_ty ↦ target` is the byte-string-to-tensor row with an
-    /// extent that is bound at run time (`size n`). The runner reads a literal
-    /// shape from the target type but cannot read a run-time one from it.
+    /// Recognize byte-string/byte-list conversion targets needing runtime shape operands.
+    ///
+    /// Witnessed size parameters count as runtime extents here because bytes carry no tensor axes.
     fn is_octeti_runtime_extent_tensor(&self, source_ty: TypeId, target: TypeId) -> bool {
         let Type::Tensor(_, shape) = self.normalized_type(target) else {
             return false;
@@ -5354,48 +5394,38 @@ impl FunctionBuilder<'_> {
         octeti_source && self.body_index_contains_runtime_extent(*shape, &mut FxHashSet::default(), true)
     }
 
-    /// The shape operand of [`Self::is_octeti_runtime_extent_tensor`]: the
-    /// same `lista<numerus>` the `TensorFromFlat` conversion carries, paired
-    /// with its type so a handled-conversio helper can declare the parameter.
+    /// Build an integer-list shape operand and its type for byte-to-tensor conversion/helper
+    /// parameters.
+    ///
+    /// Unlike list-source lowering, witnessed size parameters are resolved to runtime tensor-axis
+    /// reads. Missing shape data returns `None`.
     fn lower_octeti_tensor_shape(
         &mut self,
         source: MirOperand,
         target: TypeId,
         span: Span,
     ) -> Option<(MirOperand, MirType)> {
-        // The octeti row is the one lowering that reads a witnessed `size`
-        // parameter's tensor-axis witness at run time: the
-        // byte source carries no shape and the runner cannot read a run-time
-        // shape from the target type. Only this path resolves witnessed
-        // parameters as run-time extents.
         let shape = self.lower_lista_to_tensor_shape_with_expression(source, target, None, span, true)?;
         let shape_ty = MirType::semantic(lista_numerus_type(self.types)?);
         Some((shape, shape_ty))
     }
 
-    /// The lista-source shape lowering shared by the `lista ↦ tensor` rows.
-    /// A declared `Runtime` extent lowers to a run-time `TensorShapeSize`
-    /// read; every symbolic axis — including a witnessed `size` parameter —
-    /// stays a `ShapeSize` term that package finalization substitutes for a
-    /// generic pin (GSF-2), so a witnessed parameter must not preempt it
-    /// with a run-time witness read the finalizer cannot fold. The octeti
-    /// row, which also reads witnessed parameters, goes through
-    /// [`Self::lower_octeti_tensor_shape`] instead.
+    /// Build a list-source shape, retaining symbolic size parameters for generic finalization.
+    ///
+    /// Declared runtime extents read `TensorShapeSize`; witnessed parameters alone must not replace
+    /// symbolic axes with reads. Byte-source conversion opts into witness reads separately.
     fn lower_lista_to_tensor_shape(&mut self, flat: MirOperand, target: TypeId, span: Span) -> Option<MirOperand> {
         self.lower_lista_to_tensor_shape_with_expression(flat, target, None, span, false)
     }
 
-    /// A target figura that is a single `list<int>` value name is a runtime
-    /// value shape (`data ↦ tensor<f32, shape>` with no static witness): the
-    /// shape operand is that list's value itself, and the runtime count check
-    /// validates the flat length against the value's product. Scalar extents
-    /// keep the per-axis reading below.
+    /// Reuse a lexical integer-list binding when the target's entire shape is that runtime value.
+    ///
+    /// A one-member tuple is unwrapped. Other shapes, missing bindings, or noninteger-list bindings
+    /// return `None` and leave per-axis lowering to the caller; captured bindings are not searched.
     fn lower_value_shape_operand(&self, target: TypeId) -> Option<MirOperand> {
         let Type::Tensor(_, shape) = self.normalized_type(target) else {
             return None;
         };
-        // The figura bracket always wraps a tuple, so the single-value form
-        // is `Tuple([extent])`.
         let shape = match self.types.get_index(*shape) {
             IndexExpr::Tuple(dims) if dims.len() == 1 => *dims.first()?,
             _ => *shape,
@@ -5410,6 +5440,16 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(MirPlace::local(binding.local)))
     }
 
+    /// Build a shape operand from a value binding, literal axes, symbolic axes, or inferred 1-D
+    /// length.
+    ///
+    /// `flat` supplies length only for the inferred case, never a replacement for symbolic axes.
+    /// `expression_value` makes one HIR expression available as a runtime witness. The flag permits
+    /// witnessed size parameters to become reads only for byte-source conversions. ShapeSize terms
+    /// and runtime reads use `fractus` scalars, then convert to integer-list elements; direct
+    /// literal and scalar-binding axes already use integer operands. Missing shape types/sources
+    /// diagnose; unsupported target classification or unrepresentable dimensions can return `None`
+    /// directly.
     fn lower_lista_to_tensor_shape_with_expression(
         &mut self,
         flat: MirOperand,
@@ -5436,11 +5476,8 @@ impl FunctionBuilder<'_> {
                 .into_iter()
                 .map(|dim| MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(dim))))
                 .collect(),
-            // GSF-2: a declared symbolic target (`[T, D]`) carries one
-            // shape-size scalar per axis. Finalization substitutes each to
-            // its concrete `fractus` value; the numerus conversion keeps the
-            // `lista<numerus>` shape operand type-correct through validation
-            // and runner execution — the flat length is never the shape.
+            // Symbolic axes are not the flat list's length. Preserve finalizable placeholders,
+            // and convert their fractus carrier to the required integer shape-list element type.
             ListaToTensorShape::Symbolic { shape, rank } => {
                 let dimensions = match self.types.get_index(shape) {
                     IndexExpr::Tuple(dimensions) => dimensions.clone(),
@@ -5530,12 +5567,9 @@ impl FunctionBuilder<'_> {
         Some(self.construct_temp(MirAggregateKind::Array, MirAggregateFields::Ordered(fields), shape_ty, span))
     }
 
-    /// Lower the zero-arg generic `grid.formata<T>()` tensor view onto the
-    /// runtime `tensor_reshape` call (Q-X10). The call's result type is the
-    /// complete tensor type named by the type argument, so the receiver's
-    /// literal extents lower to the `lista<numerus>` shape operand the runner
-    /// expects; the one-arg `forma(shape)` method shares the op and keeps its
-    /// existing path.
+    /// Lower a zero-value-argument tensor reshape using the analyzed result type's shape.
+    ///
+    /// The explicit-shape method shares `TensorReshape` but follows ordinary argument lowering.
     fn lower_tensor_formata(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
         let receiver_value = self.lower_expr_value(receiver)?;
         let expr_ty = self.expr_ty(expr)?;
@@ -5554,15 +5588,25 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    fn lower_handled_conversio(&mut self, request: HandledConversio<'_>) -> MirOperand {
-        let HandledConversio { source, shape, source_ty, target, params, return_ty, handler, span } = request;
+    fn lower_handled_conversio(&mut self, request: HandledConversio<'_>) -> Option<MirOperand> {
+        let HandledConversio { source, shape, source_ty, target, params, return_ty, struct_defaults, handler, span } =
+            request;
         let param_tys: Vec<MirType> = std::iter::once(source_ty)
             .chain(shape.as_ref().map(|(_, ty)| *ty))
             .collect();
         let args: Vec<MirOperand> = std::iter::once(source)
             .chain(shape.map(|(operand, _)| operand))
             .collect();
-        let callee = self.push_conversio_helper(&param_tys, target, params, return_ty, handler.error_ty, span);
+        let (callee, default_args) = self.push_conversio_helper(
+            &param_tys,
+            target,
+            params,
+            return_ty,
+            handler.error_ty,
+            &struct_defaults,
+            span,
+        )?;
+        let args: Vec<MirOperand> = args.into_iter().chain(default_args).collect();
         let ok_block = self.fresh_block(span);
         if self.is_vacuum(return_ty) {
             self.terminate_current(
@@ -5577,7 +5621,7 @@ impl FunctionBuilder<'_> {
                 span,
             );
             self.switch_to(ok_block);
-            return MirOperand::Constant(MirConstant::Unit);
+            return Some(MirOperand::Constant(MirConstant::Unit));
         }
 
         let destination = self.push_temp(return_ty, span);
@@ -5593,12 +5637,13 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.switch_to(ok_block);
-        MirOperand::Temp(destination)
+        Some(MirOperand::Temp(destination))
     }
 
     /// A synthetic function that runs one `Convert` and returns its result.
     /// `param_tys` is the source type, then the shape type when the target
-    /// has run-time extents; each is a parameter of the helper.
+    /// has run-time extents; default values follow as additional helper
+    /// parameters so the conversion's field-default metadata stays in scope.
     fn push_conversio_helper(
         &mut self,
         param_tys: &[MirType],
@@ -5606,17 +5651,49 @@ impl FunctionBuilder<'_> {
         params: &[Symbol],
         return_ty: MirType,
         error_ty: MirType,
+        struct_defaults: &[MirStructFieldDefaults],
         span: Span,
-    ) -> MirFunctionId {
+    ) -> Option<(MirFunctionId, Vec<MirOperand>)> {
+        let mut default_signature = Vec::with_capacity(struct_defaults.len());
+        let mut default_param_tys = Vec::new();
+        for defaults in struct_defaults {
+            let mut fields = Vec::with_capacity(defaults.fields.len());
+            for field in &defaults.fields {
+                let Some(ty) = self
+                    .context
+                    .struct_field_types
+                    .get(&defaults.def_id)
+                    .and_then(|fields| fields.get(&field.name))
+                    .copied()
+                else {
+                    self.errors
+                        .push(MirError::unsupported(span, "conversion default without field type metadata"));
+                    return None;
+                };
+                fields.push((field.name, ty));
+                default_param_tys.push(ty);
+            }
+            default_signature.push((defaults.def_id, fields));
+        }
+        let helper_param_tys: Vec<MirType> = param_tys
+            .iter()
+            .copied()
+            .chain(default_param_tys.iter().copied())
+            .collect();
+        let default_args: Vec<MirOperand> = struct_defaults
+            .iter()
+            .flat_map(|defaults| defaults.fields.iter().map(|field| field.value.clone()))
+            .collect();
         let key = SyntheticHelperKey::Conversio {
-            params: param_tys.to_vec(),
+            params: helper_param_tys.clone(),
             target,
             conversion_params: params.to_vec(),
+            struct_defaults: default_signature.clone(),
             return_ty,
             error_ty,
         };
         if let Some(&id) = self.synthetic_helpers.get(&key) {
-            return id;
+            return Some((id, default_args));
         }
         #[expect(
             clippy::cast_possible_truncation,
@@ -5631,8 +5708,8 @@ impl FunctionBuilder<'_> {
             self.device_role,
             None,
         );
-        let mut args = Vec::with_capacity(param_tys.len());
-        for ty in param_tys {
+        let mut nested_args = Vec::with_capacity(helper_param_tys.len());
+        for ty in &helper_param_tys {
             let param = nested.next_local_id();
             nested
                 .params
@@ -5640,9 +5717,27 @@ impl FunctionBuilder<'_> {
             nested
                 .locals
                 .push(MirLocalDecl { id: param, name: None, ty: *ty, mutable: false, span });
-            args.push(MirOperand::Place(MirPlace::local(param)));
+            nested_args.push(MirOperand::Place(MirPlace::local(param)));
         }
         let source_ty = param_tys[0];
+        let mut default_param_index = param_tys.len();
+        let nested_defaults = struct_defaults
+            .iter()
+            .zip(&default_signature)
+            .map(|(defaults, (def_id, fields))| {
+                let remapped_fields = defaults
+                    .fields
+                    .iter()
+                    .zip(fields)
+                    .map(|(_, (name, _))| {
+                        let value = nested_args[default_param_index].clone();
+                        default_param_index += 1;
+                        MirNamedOperand { name: *name, value }
+                    })
+                    .collect();
+                MirStructFieldDefaults { def_id: *def_id, fields: remapped_fields }
+            })
+            .collect();
 
         let entry = nested.fresh_block(span);
         nested.switch_to(entry);
@@ -5656,9 +5751,9 @@ impl FunctionBuilder<'_> {
                 target_ty: MirType::semantic(target),
                 params: params.to_vec(),
                 recovery: None,
-                struct_defaults: Vec::new(),
+                struct_defaults: nested_defaults,
             }),
-            args,
+            nested_args[..param_tys.len()].to_vec(),
             return_ty,
             span,
         );
@@ -5681,20 +5776,19 @@ impl FunctionBuilder<'_> {
             span,
         });
         self.synthetic_helpers.insert(key, id);
-        id
+        Some((id, default_args))
     }
 
-    /// The tensor type of a checked `ponde` / `accipe` receiver, under any
-    /// `ref` / `mut` / `own` / `copy` access marker. The helper's parameter
-    /// mode already carries the access; the call passes the bare tensor, so a
-    /// marker left on the parameter type fails MIR verification.
+    /// Strip access markers from any checked helper receiver's type, not only tensors.
+    ///
+    /// The helper's parameter mode carries access intent separately; missing expression type
+    /// diagnoses.
     fn checked_tensor_receiver_ty(&mut self, receiver: &HirExpression) -> Option<MirType> {
         let ty = self.expr_ty(receiver)?;
         Some(MirType::semantic(self.method_receiver_payload_id(ty.semantic_id())))
     }
 
-    /// Whether this `append` targets a fixed-capacity list while a `cape`
-    /// handler or `capta` boundary is open. Device bodies keep the bare op.
+    /// Whether a host fixed-capacity append needs a failable helper for an active handler or trap.
     fn is_bounded_append_under_handler(&self, receiver: &HirExpression) -> bool {
         let Some(receiver_ty) = receiver.ty else {
             return false;
@@ -5707,10 +5801,10 @@ impl FunctionBuilder<'_> {
             )
     }
 
-    /// The length range a push or removal method call is checked against:
-    /// `(limit, is_push)` for `appende` / `immerge` on a range with an upper
-    /// end (the maximum) and for `decapita` / `detrahe` on any range (the
-    /// minimum). A `lo…∞` push has no limit. Device bodies keep the bare op.
+    /// Return the maximum for ranged-list append or minimum for removal; `None` means no check.
+    ///
+    /// Unbounded-above append, other operations/receivers, and device bodies keep the bare
+    /// operation.
     fn ranged_list_limit(&self, receiver: &HirExpression, op: MirCollectionOp) -> Option<u64> {
         if self.device_role.is_some() {
             return None;
@@ -5728,19 +5822,12 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// The checked helper of a length-ranged list push or removal, for
-    /// `(in receiver[, item]) ⇥ textus`:
+    /// Cache a ranged-list helper that checks live length before mutation.
     ///
-    /// ```text
-    /// entry: len = Length(recv)
-    ///        push: len >= max ? fail : ok          removal: len <= min ? fail : ok
-    /// ok:    return Append(recv, item)  /  return RemoveFirst|RemoveLast(recv)
-    /// fail:  ReturnError("list length range: push past the maximum" /
-    ///                    "list length range: removal below the minimum")
-    /// ```
-    ///
-    /// Only a checked op reaches the runtime, so a failed push or removal
-    /// leaves the list untouched.
+    /// `Append` requires `item_ty` and vacuum result; removals omit the item.
+    /// Push fails at `len >= limit`; removal fails at `len <= limit`. Limits above `i64::MAX` use
+    /// that sentinel comparison bound. Failure returns error text before the collection op, leaving
+    /// the receiver untouched; matching keys reuse the first helper/span.
     #[expect(clippy::too_many_arguments, reason = "one helper-key field per argument")]
     fn push_ranged_list_helper(
         &mut self,
@@ -5846,9 +5933,10 @@ impl FunctionBuilder<'_> {
         id
     }
 
-    /// The helper body, for `(in receiver, item) ⇥ textus`: one `Append`.
-    /// Its capacity failure leaves the helper frame as the `textus` error, so
-    /// the caller's `TryCall` routes it to the enclosing handler.
+    /// Cache a borrowed-receiver append helper with a declared error channel and vacuum return.
+    ///
+    /// The intrinsic, not an explicit MIR guard, detects capacity overflow; consumers must deliver
+    /// that failure through the helper's channel. Matching keys reuse the first function/span.
     fn push_bounded_append_helper(
         &mut self,
         receiver_ty: MirType,
@@ -5919,18 +6007,17 @@ impl FunctionBuilder<'_> {
         id
     }
 
-    /// K11: whether this tensor `ponde` / `accipe` method call is the checked
-    /// (failable) form. Device bodies keep the bare op; so does any call the
-    /// registry row does not mark failable, and a call whose literal index the
-    /// checker proved in range (it cannot fail, so the call has no error
-    /// channel and a `trap` around it carries no `textus` member).
+    /// Use failable tensor/matrix helper routing only outside device bodies.
     fn is_checked_tensor_method(&self, receiver: &HirExpression, method_name: &str, args: &[HirCallArg]) -> bool {
         self.device_role.is_none() && self.is_failable_tensor_method(receiver, method_name, args)
     }
 
-    /// Whether this tensor `ponde` / `accipe` method call is failable at all:
-    /// the registry row marks it failable and the checker did not prove the
-    /// index in range. Ignores whether the body is a kernel.
+    /// Classify a registry-marked failable method unless its literal index is statically in bounds.
+    ///
+    /// Peels receiver access markers and ignores device role. Missing types/rows or a non-failable
+    /// row return false; a dynamic, malformed, or out-of-range coordinate cannot discharge the
+    /// check. This is a local classification, not a fresh semantic analysis or a runtime bounds
+    /// proof.
     pub(super) fn is_failable_tensor_method(
         &self,
         receiver: &HirExpression,
@@ -5955,15 +6042,12 @@ impl FunctionBuilder<'_> {
         !proven_in_range
     }
 
-    /// The checker's static range proof (`classify_static_index_range`,
-    /// literal-only): every coordinate is an integer literal inside the
-    /// tensor's literal extents. The checker types such a call as non-failable,
-    /// so lowering must not give it an error channel either.
+    /// Recognize literal coordinates inside direct literal tensor/matrix extents.
+    ///
+    /// Rank must match exactly; negative literals are understood, spreads/dynamic expressions are
+    /// not. Agreement with semantic classification avoids adding error channels to proven-safe
+    /// calls.
     fn literal_index_in_static_bounds(&self, payload: TypeId, index: &HirExpression) -> bool {
-        // The checker's static range proof (`classify_static_index_range`)
-        // covers a `matrix` receiver on the same coordinate contract, so the
-        // literal-in-bounds proof must agree for a matrix too; otherwise a
-        // checker-infallible call would be given an error channel here.
         let (Type::Tensor(_, shape) | Type::Matrix(_, shape)) = self.types.get(payload) else {
             return false;
         };
@@ -6011,10 +6095,10 @@ impl FunctionBuilder<'_> {
                 .all(|(value, bound)| u128::try_from(*value).is_ok_and(|value| value < u128::from(*bound)))
     }
 
-    /// K11: lower the checked `ponde` store / `accipe` read as a failable call
-    /// to a synthesized helper, exactly as handled conversio helpers are. The
-    /// helper compares the index against the tensor shape in MIR; `TensorSet`
-    /// and `TensorGet` keep their single (fatal) meaning.
+    /// Call a shared bounds-check helper through ordinary failable-call routing.
+    ///
+    /// Requires receiver/index types and a value type for stores. Missing integer-list shape type
+    /// prevents helper construction and returns `None`; the helper protects the bare tensor op.
     fn lower_checked_tensor_access(
         &mut self,
         op: MirCollectionOp,
@@ -6028,10 +6112,11 @@ impl FunctionBuilder<'_> {
         self.lower_failable_call(MirCallee::Function(helper), lowered_args, ty, textus, None, span)
     }
 
-    /// The `at` helper, for `(in receiver, index-or-key) ⇥ textus` (need
-    /// 20a8cc01): a list or text index outside `0‥length`, or a map key that is
-    /// not present, leaves the helper as the error textus; otherwise the strict
-    /// element `Index` read.
+    /// Cache a borrowed-receiver strict read guarded by key presence or `0 <= index < length`.
+    ///
+    /// `keyed` selects map/ledger membership, not numeric indexing. A failed guard returns the
+    /// interned error text; only success reaches `Index`. Matching keys reuse the first
+    /// helper/span.
     fn push_checked_at_helper(
         &mut self,
         keyed: bool,
@@ -6144,11 +6229,7 @@ impl FunctionBuilder<'_> {
         id
     }
 
-    /// Whether this method's receiver is a `lista` — a run-time `Array` or a
-    /// fixed-capacity `BoundedArray` — and never a `textus`, whose `sectio`
-    /// keeps trimming quietly.
-    /// The receiver type a checked window helper takes: a bounded cord has
-    /// already been widened to `textus` by the text-receiver copy above.
+    /// Use widened `textus` for cord window helpers, otherwise the access-peeled receiver type.
     fn checked_window_receiver_ty(&mut self, receiver: &HirExpression) -> Option<MirType> {
         if self.is_textus_receiver(receiver) {
             return Some(MirType::semantic(self.types.primitive(Primitive::Textus)));
@@ -6156,6 +6237,7 @@ impl FunctionBuilder<'_> {
         self.checked_tensor_receiver_ty(receiver)
     }
 
+    /// Recognize unbounded text or bounded text/ASCII after receiver payload normalization.
     fn is_textus_receiver(&self, receiver: &HirExpression) -> bool {
         receiver.ty.is_some_and(|ty| {
             matches!(
@@ -6165,6 +6247,7 @@ impl FunctionBuilder<'_> {
         })
     }
 
+    /// Recognize dynamic, bounded, or length-ranged lists after receiver payload normalization.
     fn is_lista_receiver(&self, receiver: &HirExpression) -> bool {
         receiver.ty.is_some_and(|ty| {
             matches!(
@@ -6174,22 +6257,15 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    /// The helper body, for `(in receiver, start, end) ⇥ textus` (`Slice`) and
-    /// `(in receiver, count) ⇥ textus` (`Take`):
+    /// Cache a strict slice/prefix helper while preserving the bare intrinsic's trimming behavior.
     ///
-    /// ```text
-    /// entry: len = Length(recv)
-    ///        start < 0 ? fail : next
-    /// next:  start > end ? fail : next        (Slice only)
-    /// next:  end > len ? fail : ok
-    /// ok:    return Slice(recv, start, end)
-    /// fail:  ReturnError(FormatString("slice_out_of_range § § §", start, end, len))
-    /// ```
+    /// `Slice` requires receiver/start/end types and checks `0 <= start <= end <= len`; `Take`
+    /// requires receiver/count and checks `0 <= count <= len`. Empty windows at legal positions
+    /// succeed. Failure returns a formatted fault kind plus bounds/length; the collection op runs
+    /// only on success. Equal keys reuse the first span.
     ///
-    /// `Take` checks `0 <= count <= len` and reports `count` and `len`. The
-    /// payload is the fault kind plus the numbers as data, never prose. Only a
-    /// guarded trim reaches the runtime op, so the strict call keeps its quiet
-    /// trimming semantics without the source surface ever trimming.
+    /// # Panics
+    /// Panics if parameter types omit the receiver or bounds required by the selected operation.
     fn push_checked_trim_helper(
         &mut self,
         op: MirCollectionOp,
@@ -6219,7 +6295,6 @@ impl FunctionBuilder<'_> {
         );
         let mut locals = Vec::with_capacity(param_tys.len());
         for (index, &ty) in param_tys.iter().enumerate() {
-            // The receiver is borrowed; the bounds are plain values.
             let mode = if index == 0 {
                 MirParamMode::Ref
             } else {
@@ -6251,8 +6326,6 @@ impl FunctionBuilder<'_> {
             span,
         );
         let zero = MirOperand::Constant(MirConstant::Int(0));
-        // `take` admits `0 <= count <= len`; `slice` also requires the window
-        // to run forward, so an empty window at a legal position is fine.
         let checks = if op == MirCollectionOp::Take {
             vec![
                 (bounds[0].clone(), MirBinOp::Lt, zero),
@@ -6309,20 +6382,15 @@ impl FunctionBuilder<'_> {
         id
     }
 
-    /// The helper body, for `(in receiver, index[, value]) ⇥ textus`:
+    /// Cache a borrowed-receiver tensor/matrix access helper with a per-axis bounds loop.
     ///
-    /// ```text
-    /// entry: shape = TensorShape(recv); rank = Length(shape)
-    ///        Length(index) == rank ? cond : fail
-    /// cond:  axis < rank ? body : ok
-    /// body:  ix = index[axis]; dim = shape[axis]
-    ///        ix < 0 ? fail : upper
-    /// upper: ix >= dim ? fail : step
-    /// step:  axis += 1; goto cond
-    /// ok:    TensorSet(recv, index, value); return        (ponde)
-    ///        return TensorGet(recv, index)                (accipe)
-    /// fail:  ReturnError("tensor ponde|accipe invalid index")
-    /// ```
+    /// Requires `TensorGet` with two parameter types or `TensorSet` with three. The receiver is
+    /// borrowed mutably only for stores. Rank mismatch, negative coordinates, or coordinates
+    /// at/past an extent return error text before the bare op; only safe accesses execute. Missing
+    /// interned integer-list type diagnoses and returns `None`.
+    ///
+    /// # Panics
+    /// Panics if parameter types omit receiver/index, or the value for `TensorSet`.
     fn push_checked_tensor_helper(
         &mut self,
         op: MirCollectionOp,
@@ -6361,6 +6429,7 @@ impl FunctionBuilder<'_> {
         } else {
             MirParamMode::Ref
         };
+        // Borrow only the collection: coordinates and stored values remain owned parameters.
         let modes = [receiver_mode, MirParamMode::Owned, MirParamMode::Owned];
         let mut locals = Vec::with_capacity(3);
         for (&ty, mode) in param_tys.iter().zip(modes) {
@@ -6433,13 +6502,10 @@ impl FunctionBuilder<'_> {
         Some(id)
     }
 
-    /// Record a completed synthetic MIR function into the lowering's function
-    /// arena, returning its id. Shared by the checked `at`, trim, and tensor
-    /// helper builders.
+    /// Append a source-anonymous, synchronous, failable helper and merge its construction errors.
     ///
-    /// Takes the two arenas rather than `&mut self`: `nested` borrows
-    /// `self.context`, so a receiver for the whole of `self` cannot be borrowed
-    /// while it is live. Disjoint field borrows stay legal.
+    /// Finishes open blocks but does not validate the function. Separate arena borrows allow the
+    /// nested builder to remain alive without borrowing the parent's entire receiver.
     fn finish_synthetic_function(
         errors: &mut Vec<MirError>,
         synthetic_functions: &mut Vec<MirFunction>,
@@ -6469,12 +6535,12 @@ impl FunctionBuilder<'_> {
         id
     }
 
-    /// Emit a runtime call and return the operand shape promised by its return
-    /// type.
+    /// Emit a runtime intrinsic and provide its temp, or unit for canonical `vacuum`.
     ///
-    /// This keeps runtime-call lowering consistent across providers,
-    /// diagnostics, formatting, and conversions: `vacuum` calls are statements,
-    /// while value calls allocate one destination temp.
+    /// Arguments must already be evaluated and types compatible with the intrinsic. Value returns
+    /// allocate exactly one destination temp; this helper neither validates nor adds failure edges.
+    /// A sealed frontier records a builder error, so a returned operand alone is not proof of
+    /// success.
     pub(super) fn runtime_call_value(
         &mut self,
         intrinsic: MirIntrinsic,
@@ -6492,6 +6558,12 @@ impl FunctionBuilder<'_> {
         MirOperand::Temp(temp)
     }
 
+    /// Append an intrinsic statement with an explicit destination, without allocating result
+    /// storage.
+    ///
+    /// `None` discards the result (required for vacuum calls); `Some(place)` must accept
+    /// `return_ty`. Uses this builder's arenas/storage. A sealed block records an error without
+    /// appending; no type validation, error continuation, or execution occurs.
     pub(super) fn runtime_call_to_place(
         &mut self,
         destination: Option<MirPlace>,
@@ -6507,10 +6579,9 @@ impl FunctionBuilder<'_> {
     }
 }
 
-/// Emit the entry block of a checked tensor helper: bind the shape list and its
-/// rank, require the index list to match the rank, seed the axis at zero, and
-/// branch into the per-axis check loop or the failure block. Returns the
-/// `(shape, rank)` operands the loop needs.
+/// Seed axis zero and reject a coordinate-list rank mismatch before the per-axis loop.
+///
+/// Returns stored shape/rank operands valid across blocks; the caller supplies fresh block IDs.
 fn emit_checked_tensor_helper_entry(
     nested: &mut FunctionBuilder<'_>,
     receiver: &MirOperand,
@@ -6552,9 +6623,10 @@ fn emit_checked_tensor_helper_entry(
     (shape, rank)
 }
 
-/// Emit the per-axis bounds loop of a checked tensor helper: walk every axis,
-/// reading the index coordinate and the shape extent, and branch to `fail` on
-/// the first out-of-range coordinate or to `ok` when every axis is in range.
+/// Check each coordinate's lower and upper bounds before advancing the shared axis local.
+///
+/// Entry must have proved both list lengths equal rank and initialized the axis to zero. Those
+/// facts justify strict index reads; any failed coordinate branches before the actual access.
 fn emit_checked_tensor_helper_loop(
     nested: &mut FunctionBuilder<'_>,
     index: &MirOperand,
@@ -6580,8 +6652,7 @@ fn emit_checked_tensor_helper_loop(
     );
 
     nested.switch_to(body);
-    // Both lists are in range by construction (axis < rank == both lengths),
-    // so the strict-element `Index` read cannot fault.
+    // axis < rank and the entry rank check prove both strict list reads are in bounds.
     let extent_at = |nested: &mut FunctionBuilder<'_>, list: MirOperand| {
         nested.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::Index),
@@ -6623,15 +6694,11 @@ fn emit_checked_tensor_helper_loop(
     nested.terminate_current(MirTerminatorKind::Goto(cond), span);
 }
 
-/// Emit the terminal blocks of a checked tensor helper: `ok` performs the
-/// `TensorSet` store (returning unit) or the `TensorGet` read, and `fail`
-/// returns the `ponde`/`accipe` invalid-index error.
-/// # Panics
+/// Emit guarded tensor read/store success and invalid-index `ReturnError` blocks.
 ///
-/// A `TensorSet` helper body is `(in receiver, index, value)`, so its third
-/// parameter local is present whenever this path is taken; the index at
-/// `locals[2]` sits inside the `TensorSet` arm deliberately, because the
-/// two-parameter form (`accipe`) never reaches it.
+/// # Panics
+/// Panics for `TensorSet` without a third parameter local. The caller must use `TensorGet` or
+/// `TensorSet` and supply their respective two/three locals and compatible return type.
 fn emit_checked_tensor_helper_result(
     nested: &mut FunctionBuilder<'_>,
     op: MirCollectionOp,
@@ -6674,9 +6741,9 @@ fn emit_checked_tensor_helper_result(
     nested.terminate_current(MirTerminatorKind::ReturnError(message), span);
 }
 
-/// Append a shape operand to `arguments`, deduplicating an existing equal
-/// entry, and return its index. Errors when the operand list is not
-/// addressable as a `u32`.
+/// Return an existing equal operand's position or append it once to the shape argument vector.
+///
+/// Returns an error if the position cannot fit in `u32`; failed conversion does not append.
 fn append_runtime_shape_argument(arguments: &mut Vec<MirOperand>, operand: MirOperand) -> Result<u32, String> {
     if let Some(position) = arguments.iter().position(|existing| existing == &operand) {
         return u32::try_from(position).map_err(|_| "runtime shape check has too many operands".to_owned());
@@ -6687,6 +6754,7 @@ fn append_runtime_shape_argument(arguments: &mut Vec<MirOperand>, operand: MirOp
     Ok(argument)
 }
 
+/// Preserve the HIR diagnostic category as MIR data, without selecting an output stream here.
 fn mir_diagnostic_kind(kind: HirScribeKind) -> MirDiagnosticKind {
     match kind {
         HirScribeKind::Nota => MirDiagnosticKind::Nota,
@@ -6696,18 +6764,28 @@ fn mir_diagnostic_kind(kind: HirScribeKind) -> MirDiagnosticKind {
     }
 }
 
+/// Private vector dispatch classification; concrete lane expansion belongs to MIR.
 #[derive(Clone, Copy)]
 enum VectorMethodKind {
+    /// Inner product, yielding an element scalar.
     Dot,
+    /// Cross product, yielding a vector.
     Cross,
+    /// Literal lane selection/permutation.
     Swizzle,
+    /// Lane count.
     Longitudo,
+    /// Euclidean magnitude.
     Norm,
+    /// Unit-length vector.
     Normalizata,
+    /// Vector creation operation.
     Crea,
+    /// Per-lane arithmetic, with scalar/vector peer classification deferred to the caller.
     Elementwise(MirLaneOp),
 }
 
+/// Map canonical vector method spellings to deferred operations; `None` lets dispatch continue.
 fn vector_method_kind(method_name: &str) -> Option<VectorMethodKind> {
     match method_name {
         "productum" => Some(VectorMethodKind::Dot),
@@ -6725,6 +6803,7 @@ fn vector_method_kind(method_name: &str) -> Option<VectorMethodKind> {
     }
 }
 
+/// Map elementwise matrix methods to shared lane arithmetic; specialized methods dispatch earlier.
 fn matrix_method_kind(method_name: &str) -> Option<MirLaneOp> {
     match method_name {
         "addita" => Some(MirLaneOp::Add),
@@ -6735,12 +6814,10 @@ fn matrix_method_kind(method_name: &str) -> Option<MirLaneOp> {
     }
 }
 
-/// Glyph product → method-name mapping by operand family. Returns `None` for
-/// combinations without a supported lowering (callers fail them closed).
+/// Choose the canonical method twin for a supported glyph/operand family.
 ///
-/// The names are the shipped method twins (`productum`/`transversum`/
-/// `matmul`/`applica`/`multiplicata`), so glyph lowering reuses the exact
-/// vector/matrix/tensor machinery those methods already prove.
+/// `None` means no mapping; callers reject it rather than inventing an intrinsic. Outer products
+/// and row-vector/matrix contraction are handled before this mapping.
 fn glyph_method_name(op: HirBinOp, lhs_ty: &Type, rhs_ty: &Type) -> Option<&'static str> {
     match (op, lhs_ty, rhs_ty) {
         (HirBinOp::Dot, Type::Vector(..), Type::Vector(..)) => Some("productum"),
@@ -6765,6 +6842,7 @@ fn glyph_method_name(op: HirBinOp, lhs_ty: &Type, rhs_ty: &Type) -> Option<&'sta
     }
 }
 
+/// Map `xyzw` to zero-based lane ordinals; bounds against the vector width are checked later.
 fn vector_swizzle_lane(ch: char) -> Option<u8> {
     match ch {
         'x' => Some(0),
@@ -6775,8 +6853,9 @@ fn vector_swizzle_lane(ch: char) -> Option<u8> {
     }
 }
 
-/// Ops whose MIR validator rows require a `textus` receiver. A bounded cord
-/// receiver must widen to the unbounded carrier before the runtime call.
+/// Identify operations needing bounded-cord widening when used on a text receiver.
+///
+/// The same operations can accept nontext collections; this predicate alone is not dispatch.
 fn is_text_receiver_op(op: MirCollectionOp) -> bool {
     matches!(
         op,
@@ -6794,9 +6873,9 @@ fn is_text_receiver_op(op: MirCollectionOp) -> bool {
     )
 }
 
-/// Position of the structural shape argument for the tensor operations whose
-/// source shape list may contain `_`. The resolved result type is the runtime
-/// operand source after semantic shape inference has finished.
+/// Find a structural shape argument containing `_` whose operand must come from the result type.
+///
+/// Returns `None` for other ops, missing/non-array arguments, or arrays without inference holes.
 fn tensor_shape_hole_argument(op: MirCollectionOp, args: &[HirCallArg]) -> Option<usize> {
     let index = match op {
         MirCollectionOp::TensorReshape | MirCollectionOp::TensorExpand => 0,
@@ -6812,16 +6891,23 @@ fn tensor_shape_hole_argument(op: MirCollectionOp, args: &[HirCallArg]) -> Optio
         .then_some(index)
 }
 
+/// Append a projection without changing the base or earlier projections; callers prove its
+/// validity.
 fn projected_operand(place: &MirPlace, projection: MirProjection) -> MirOperand {
     let mut projections = place.projections.clone();
     projections.push(projection);
     MirOperand::Place(MirPlace { base: place.base.clone(), projections })
 }
 
+/// Project a zero-based lane from an addressable vector; this does not check its width.
 fn vector_lane_operand(place: &MirPlace, lane: u8) -> MirOperand {
     projected_operand(place, MirProjection::VectorLane(lane))
 }
 
+/// Project a zero-based row/column from an addressable matrix, preserving prior projections.
+///
+/// The caller must supply in-bounds coordinates and compatible matrix metadata; no storage is
+/// allocated and no bounds check or arithmetic is emitted.
 pub(super) fn matrix_cell_operand(place: &MirPlace, row: u8, column: u8) -> MirOperand {
     projected_operand(place, MirProjection::MatrixCell { row, column })
 }
@@ -6841,6 +6927,10 @@ mod imported_default_test;
 #[cfg(test)]
 #[path = "unary_mut_param_test.rs"]
 mod unary_mut_param_test;
+
+#[cfg(test)]
+#[path = "alias_chain_defaults_test.rs"]
+mod alias_chain_defaults_test;
 
 #[cfg(test)]
 #[path = "omitted_optional_test.rs"]

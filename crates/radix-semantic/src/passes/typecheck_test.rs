@@ -1289,6 +1289,7 @@ fn duplico_import_contract() -> (
             }],
             ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
             err: None,
+            eligibility: None,
             is_async: false,
             is_generator: false,
             device: None,
@@ -1365,6 +1366,33 @@ incipit {
                     .any(|arg| arg.name == "issue" && arg.value == "namespace_not_callable")
         }),
         "expected namespace_not_callable for `u(21)`, got {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn local_alias_of_module_binding_called_bare_is_refused() {
+    let (exports, interfaces) = duplico_import_contract();
+    let result = test_support::analyze_source_with_import_contract(
+        r#"importa ex "./util" util ut u
+
+incipit {
+    sit _ u2 ← u
+    u2(21)
+}
+"#,
+        exports,
+        interfaces,
+    );
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == SemanticErrorKind::NonCallable
+                && diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "namespace_not_callable")
+        }),
+        "expected namespace_not_callable for the local alias `u2(21)`, got {:?}",
         result.diagnostics
     );
 }
@@ -2371,6 +2399,7 @@ fn eot_selective_test_interface() -> crate::file_interface::FileInterface {
         is_async: false,
         is_generator: false,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device: None,
     };
     let mut interface = crate::file_interface::FileInterface::new();
@@ -2467,6 +2496,7 @@ fn imported_omittable_param_interface(sponte: bool) -> crate::file_interface::Fi
             is_async: false,
             is_generator: false,
             tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
             device: None,
         }),
     });

@@ -1,26 +1,31 @@
 #![cfg(feature = "runner")]
 
-//! `faber run` — the default engine unless `--target` names one.
+//! Execution routing for source paths, command strings, the REPL, and the hidden FMIR image runner.
 //!
-//! Without `--target`, a run first compiles through the clif-jit lane
-//! (operator ruling 2026-10-29: it is much faster than the runner); a
-//! program the Cranelift lowering accepts runs there, and any compile-time
-//! decline — the named capability refusals included — falls back to the
-//! runner with output identical to `--target runner`. The fallback is
-//! decided only from that compile-time result, never after execution has
-//! started. Device runs and the runner-only diagnostics contracts (stats,
-//! shuffle seed) keep the interpreted route; see
-//! [`default_engine_takes_clif_jit`].
+//! With the `runner` feature, this module consumes parsed CLI arguments and chooses an engine;
+//! compiler analysis, coherent HIR/MIR companion state, lowering, and validation remain in `radix`.
+//! Product package/device and compiled-target orchestration lives in `faber_cli::package`, while
+//! `crate::script` adapts interpreted exits and traps to process-style results.
 //!
-//! `faber run <path>` interprets a single `.fab` file, package directory,
-//! `faber.toml` manifest, or archive through the runner — mode is never
-//! implicit in input shape and nothing is compiled. Compiled source artifacts
-//! are built with `faber build` and are never executed by faber (see
-//! `docs/operator/test-e2e-rework.md` §11); device packages whose route
-//! requires the host driver keep an execution path through it. Shebang:
-//! `#!/usr/bin/env faber run`.
+//! `cmd_run` resolves the source path before routing. An explicit target delegates directly to its
+//! engine; unavailable compiled-target features are usage errors here. With no target, eligible
+//! inputs try Cranelift JIT when compiled in. Only a compile-time decline permits fallback, before
+//! execution starts. Devices, ZIP archives, statistics, shuffle seeds, CLI entries, and certain
+//! file imports keep the interpreter route. No execution failure is retried on another engine.
 //!
-//! The `-c` one-liner and `faber repl` are the other runner entry modes.
+//! Interpreted inputs may be packages, manifestless files, or extracted ZIP package archives.
+//! Locale/device options are resolved before execution; device refusals remain errors, not requests
+//! for silent CPU fallback. Package services prepare and validate MIR before running it. Statistics
+//! collection carries metadata and a timed outcome to `run_stats`; it does not certify performance.
+//! Built FMIR files are refused by source `run` and handled separately by `cmd_fmir_run_image`.
+//!
+//! Effects include source/manifest reads, temporary archive extraction, optional statistics writes,
+//! process-wide runner configuration, and the selected engine's program/host effects. Compiled
+//! routes can invoke toolchains; device sessions can build device images in process. Diagnostics go
+//! to stderr and failures generally terminate via `faber_cli::exit_status`; program output and
+//! explicit exits belong to the selected engine. Explicit archive drops on post-run error paths
+//! perform cleanup before exit; paths that exit with a live guard bypass its destructor. The `-c`
+//! and REPL entries always use `crate::script`.
 
 use crate::cli::{FmirRunArgs, ReplArgs, RunArgs};
 use crate::script::{
@@ -41,6 +46,17 @@ use std::time::Instant;
 
 use super::run_stats::{self, RunStatsArtifact};
 
+/// Execute a source path, delegating explicit engines before configuring the interpreter route.
+///
+/// The caller supplies parsed `RunArgs` and has already installed library lookup policy. Input
+/// validation (including the FMIR source/image distinction) precedes engine selection. An explicit
+/// compiled engine owns its own argument/configuration policy and does not return. For the runner,
+/// device/worker/partition errors are reported before launch; an optional shuffle seed configures
+/// process-wide iteration order only once. `--no-diagnostics` selects compact output, not silence.
+///
+/// Returns on successful interpreted completion; input errors, execution failures, and engines that
+/// own the process can exit instead. This function validates denial-code names but does not install
+/// a warning policy on the interpreter configuration.
 pub(super) fn cmd_run(args: RunArgs) {
     crate::commands::validate_deny_codes(&args.deny);
     let diagnostic_mode = if args.no_diagnostics {
@@ -78,15 +94,15 @@ pub(super) fn cmd_run(args: RunArgs) {
     }
 
     match args.target {
-        // The named interpreter: exactly the route a clif-jit decline falls
-        // back to — the code below interprets the input, so behaviour, output,
-        // exit codes and trap stderr are identical to the fallback.
+        // An explicit interpreter and a default-engine decline converge here; keep their execution
+        // and failure handling shared so fallback cannot acquire different semantics.
         Some(crate::cli::RunTarget::Runner) => {}
         #[cfg(feature = "hir-ts")]
         Some(crate::cli::RunTarget::Ts) => package::cmd_run_ts(
             &input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
             &args.args,
             diagnostic_mode,
         ),
@@ -102,6 +118,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             &input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
             &args.args,
             diagnostic_mode,
         ),
@@ -115,6 +132,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             &input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
             args.safe,
             &args.args,
             diagnostic_mode,
@@ -131,6 +149,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             &input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
             &args.args,
             diagnostic_mode,
         ),
@@ -152,6 +171,7 @@ pub(super) fn cmd_run(args: RunArgs) {
                     &input_path,
                     args.locale.as_deref(),
                     args.diagnostics_locale.as_deref(),
+                    args.device_mode.to_compiler(),
                     &args.args,
                     args.debug,
                 ) {
@@ -176,9 +196,8 @@ pub(super) fn cmd_run(args: RunArgs) {
         radix_device_metal::set_report_counters(true);
     }
 
-    // N1.1 precedence: CLI `--device` > manifest `[device] device` > `auto`.
-    // An invalid manifest value fails closed with a structured diagnostic
-    // (never silently ignored).
+    // Resolve device policy before interpretation so unsupported combinations produce a structured
+    // refusal instead of launching with a silently ignored worker or partition count.
     let (selection, workers) = match resolve_route_options(&args, &input_path) {
         Ok(options) => options,
         Err(diagnostic) => {
@@ -198,6 +217,7 @@ pub(super) fn cmd_run(args: RunArgs) {
         &args.args,
         args.locale.as_deref(),
         args.diagnostics_locale.as_deref(),
+        args.device_mode.to_compiler(),
         args.safe,
         selection,
         cpu_device_shape(&args, workers),
@@ -207,9 +227,11 @@ pub(super) fn cmd_run(args: RunArgs) {
     );
 }
 
-/// Whether the no-`--target` route tries the clif-jit lane for this run
-/// (operator ruling 2026-10-29: clif-jit is the default engine wherever the
-/// lane applies end to end).
+/// Whether the no-target route may attempt JIT compilation without dropping runner-only behavior.
+///
+/// A true result is eligibility, not a guarantee that compilation will accept the program. This
+/// probe reads package/source information and may prepare a package to detect kernels; it does not
+/// execute the entry. It does not govern explicit `--target clif-jit` requests.
 ///
 /// The lanes that keep the runner as the host engine:
 ///
@@ -241,10 +263,8 @@ fn default_engine_takes_clif_jit(args: &RunArgs, input_path: &Path) -> bool {
         Ok((DeviceSelection::Auto, _)) => {}
         _ => return false,
     }
-    // An `@ cli` program's operands and options bind through package CLI
-    // planning on the interpreter (ruling 2026-10-15); the clif lanes plan
-    // the surface but do not bind option values, so those inputs keep the
-    // runner rather than run with defaults.
+    // The interpreter's package CLI route binds authored operands and options. The JIT route does
+    // not bind those option values, so running there could silently use defaults.
     if input_declares_cli_entry(input_path) {
         return false;
     }
@@ -261,6 +281,7 @@ fn default_engine_takes_clif_jit(args: &RunArgs, input_path: &Path) -> bool {
             input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
             args.safe,
         ) else {
             return false;
@@ -272,10 +293,11 @@ fn default_engine_takes_clif_jit(args: &RunArgs, input_path: &Path) -> bool {
     true
 }
 
-/// Refusal message when `path` is a built FMIR image file. `faber run` takes
-/// Faber source (a `.fab` file, package directory, `faber.toml`, or archive);
-/// a built image is the output of `faber build --target fmir[-text]`, and the
-/// binary image has its own loader, the hidden `faber __fmir-run`.
+/// Return source-run refusal guidance for existing files ending in `.fmir` or `.fmir.txt`.
+///
+/// This is a case-sensitive name check, not an image parser. `None` means the path is not a file,
+/// has no UTF-8 filename, or has neither suffix; it does not prove runnable source. Binary images
+/// name the hidden `faber __fmir-run` loader, while text images only recommend running source.
 pub(super) fn fmir_image_input_error(path: &Path) -> Option<String> {
     if !path.is_file() {
         return None;
@@ -295,9 +317,20 @@ pub(super) fn fmir_image_input_error(path: &Path) -> Option<String> {
     }
 }
 
-/// Dispatch an interpreted input path to the package-MIR runner, archive
-/// extraction, or single-source runner. `faber run` always routes through
-/// this dispatch; nothing here compiles or invokes Cargo.
+/// Execute the interpreter branch on an absolute source/package/archive path.
+///
+/// Called only after explicit engines and any eligible default JIT attempt have declined to own the
+/// run. `program_args` excludes the tool's argv; locale options independently select reader and
+/// message packs. `selection` and `cpu` have already passed route validation. `stats` prints an
+/// artifact to stdout; `stats_file == None` means no artifact file, not no collection when `stats`
+/// is true. A bare single-source route refuses statistics before running anything.
+///
+/// Archives are extracted under a guard; diagnostics referring to extracted sources are remapped
+/// before reporting. Normal return and explicit drops clean up extraction, but some exits bypass
+/// cleanup. Packages try an enabled device session before reference interpretation;
+/// plain files use `crate::script` with a matching session and host arguments. Runtime failures are
+/// not retried. Returns on successful completion, otherwise reports errors and exits; requested
+/// artifact-write failures can replace the run's exit status.
 #[cfg_attr(not(feature = "device-runtime"), allow(unused_variables))]
 #[cfg(feature = "device-runtime")]
 fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::DiagnosticMode) {
@@ -333,6 +366,7 @@ fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::D
         path,
         args.locale.as_deref(),
         args.diagnostics_locale.as_deref(),
+        args.device_mode.to_compiler(),
         args.safe,
     )
     .unwrap_or_else(|error| fail(error.message.clone()));
@@ -387,6 +421,7 @@ fn interpret_path(
     program_args: &[String],
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
     safe: bool,
     selection: DeviceSelection,
     cpu: package::mir::CpuDeviceShape,
@@ -412,6 +447,7 @@ fn interpret_path(
             archive.package_input(),
             locale,
             diagnostics_locale,
+            device_mode,
             safe,
         ) {
             Ok(config) => config,
@@ -425,6 +461,8 @@ fn interpret_path(
                 exit_status::exit_for_run_diagnostic(diagnostic.as_ref());
             }
         };
+        // Keep the extraction guard alive through execution and diagnostic remapping. Explicit
+        // drops on exit paths matter because process termination bypasses the guard's destructor.
         let mut host = StdioHost::with_argumenta(program_args.to_vec());
         #[cfg(feature = "device-runtime")]
         if let Some(result) = try_device_session(
@@ -535,7 +573,7 @@ fn interpret_path(
 
     if is_package_interpret_input(path) {
         let (config, diagnostics_locale_pack) =
-            match script_package_config(path, locale, diagnostics_locale, safe) {
+            match script_package_config(path, locale, diagnostics_locale, device_mode, safe) {
                 Ok(config) => config,
                 Err(diagnostic) => {
                     eprint_run_diagnostics(
@@ -548,9 +586,8 @@ fn interpret_path(
                 }
             };
         let mut host = StdioHost::with_argumenta(program_args.to_vec());
-        // gpu-reset C2-U6b/U6c: an explicit GPU run, or an `auto` run of a
-        // package that declares kernels, goes through the in-process device
-        // session; no child process, no `[device]` table needed.
+        // Device selection precedes reference execution. A session refusal must not be mistaken
+        // for an unsupported route and retried after any part of the program has run.
         #[cfg(feature = "device-runtime")]
         if let Some(result) =
             try_device_session(&config, path, selection, cpu, &mut host, stats, stats_file)
@@ -641,19 +678,16 @@ fn interpret_path(
         return;
     }
 
-    // Single-source runner. A lone `.fab` file carries no package `[device]`
-    // section, and v1 stats are a package-route contract. Refuse before
-    // reading or executing the source so a requested artifact is never
-    // silently omitted.
+    // Statistics need package identity/metadata. Refuse this bare-source branch before executing
+    // any user code rather than accepting a request whose artifact would then be silently absent.
     if stats_requested {
         eprintln!(
             "error: run statistics require a package input; stats are not supported for a single `.fab` file"
         );
         exit_status::exit_usage();
     }
-    // An explicit GPU request can never be served here (N1.1 fail closed:
-    // "package has no device program"). `reference` and `cpu` need no device program: it runs
-    // the file's kernels on the MIR runner.
+    // Without device-runtime support this branch cannot honor an explicit GPU. `reference` and
+    // `cpu` can still lower kernels as host functions; do not silently reinterpret a GPU request.
     #[cfg(not(feature = "device-runtime"))]
     if !matches!(
         selection,
@@ -672,7 +706,7 @@ fn interpret_path(
     };
 
     let (config, diagnostics_locale_pack) =
-        match script_package_config(path, locale, diagnostics_locale, safe) {
+        match script_package_config(path, locale, diagnostics_locale, device_mode, safe) {
             Ok(config) => config,
             Err(diagnostic) => {
                 eprint_run_diagnostics(
@@ -684,8 +718,8 @@ fn interpret_path(
                 exit_status::exit_for_run_diagnostic(diagnostic.as_ref());
             }
         };
-    // gpu-reset C2-U6c: a lone `.fab` file runs on the in-process device
-    // session too (explicit GPU, or `auto` with kernels).
+    // A manifestless file can declare kernels too. Give the enabled device session the same
+    // opportunity as a package before selecting the script runner's host-kernel lowering.
     #[cfg(feature = "device-runtime")]
     {
         let mut device_host = StdioHost::with_argumenta(program_args.to_vec());
@@ -726,11 +760,12 @@ fn interpret_path(
     exit_interpreted(result, diagnostic_mode, diagnostics_locale_pack.as_ref());
 }
 
-/// Process status scripta gates observe for a single-file runner result.
+/// Convert a single-file script result to the integer process status without printing or exiting.
 ///
-/// Success yields `0`. An explicit `process.exit_process(code)` yields that
-/// Unix-masked code. Frontend / MIR failures yield `1`; a run-time failure
-/// yields its sysexits class (`radix::module::runtime_contract::trap`).
+/// Normal completion gives zero; an explicit program exit preserves its eight-bit status from the
+/// script adapter. Frontend diagnostics use `faber_cli::exit_status` classification (source errors
+/// normally yield `DATA_ERROR`); MIR failures yield `FAILURE`. A stepper failure uses its first
+/// error's runtime exit class, or `FAILURE` when empty. This is not a blanket error-to-one mapping.
 pub(super) fn single_file_run_process_code(
     result: Result<ExitCode, radix::module::mir::RunSourceError>,
 ) -> i32 {
@@ -740,6 +775,8 @@ pub(super) fn single_file_run_process_code(
     }
 }
 
+/// Print a failed single-source result, then exit only when its classified status is nonzero.
+/// A successful zero status returns to normal command completion; no program is run here.
 fn exit_interpreted(
     result: Result<ExitCode, radix::module::mir::RunSourceError>,
     diagnostic_mode: radix::services::DiagnosticMode,
@@ -754,19 +791,31 @@ fn exit_interpreted(
     }
 }
 
+/// Milliseconds since a monotonic start, truncated below a millisecond and saturated at `u64::MAX`.
+/// Used for artifact wall windows, not as a sum of overlapping device/host phase timers.
 fn elapsed_wall_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-/// Reader config for interpreted packages: CLI `--locale` / `--diagnostics-locale`
-/// over the package `[locale]`, then the product default. Do not use
-/// [`package::default_config_with_locale`] here — that installs the English
-/// pack and `effective_package_config` will not replace it with the package's
-/// declared locale.
+/// Build interpreter reader configuration and an optional diagnostic-rendering pack for `input`.
+///
+/// Reader selection is explicit CLI override, otherwise file frontmatter over the package fallback,
+/// then product `en`; diagnostic locale is independent. `None` in the returned pack means the
+/// renderer uses its catalog fallback. The embedded loader and development locale root allow later
+/// per-file frontmatter resolution. Do not preinstall the product-default reader before resolving
+/// package locale, because that can mask the manifest's selection.
+///
+/// The TypeScript target identity supplies the script session's analysis configuration; it does not
+/// request source emission here. `safe` or the package's safe-kernel setting enables safe kernels.
+///
+/// # Errors
+///
+/// Returns package-discovery, manifest, or locale-resolution diagnostics without printing/exiting.
 fn script_package_config(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
     safe: bool,
 ) -> Result<
     (
@@ -782,7 +831,7 @@ fn script_package_config(
         diagnostics_locale,
     )
     .map(|(config, diagnostics_locale_pack)| {
-        let config = config.with_dev_locale_root();
+        let config = config.with_dev_locale_root().with_device_mode(device_mode);
         let config = if package::resolve_safe_kernels(safe, input) {
             config.with_safe_kernels()
         } else {
@@ -792,11 +841,12 @@ fn script_package_config(
     })
 }
 
-/// Whether the entry this run would execute declares an `@ cli` root: a lone
-/// `.fab` file is its own entry, anything else resolves through package
-/// discovery. The predicate is the runner route's own
-/// ([`crate::script::source_declares_cli_entry`]); a file that cannot be read
-/// or parsed declares none, and the run itself reports why.
+/// Probe the entry for an `@ cli` root using the script runner's declaration predicate.
+///
+/// A single `.fab` file is its own entry; other paths use package discovery. Discovery/read failure
+/// or an unrecognized declaration returns false without diagnostics, leaving the actual run to
+/// report errors. Detection uses `crate::script::source_declares_cli_entry`, whose reader is the
+/// product default; recognition under other reader locales is not verified by this probe.
 #[cfg(feature = "mir-clif")]
 fn input_declares_cli_entry(input_path: &Path) -> bool {
     let entry = if is_single_fab_file(input_path) {
@@ -812,31 +862,32 @@ fn input_declares_cli_entry(input_path: &Path) -> bool {
     })
 }
 
-/// Whether `path` routes through the package-MIR runner rather than the
-/// single-source runner: manifest-backed or directory packages, or a
-/// manifestless `.fab` file that declares a non-kernel, non-`norma:` import.
-/// `norma:` imports are linked by `script::run_with_session`.
+/// Whether an interpreted path needs the package-MIR dispatcher for discovery/import linking.
+///
+/// True for a manifest-backed/directory package, or a manifestless `.fab` declaring a non-kernel,
+/// non-`norma:` import. `norma:` imports are linked by `script::run_with_session` even when this is
+/// false. This does not certify a valid program or classify archives; archives are handled
+/// before it by `interpret_path`.
 pub(super) fn is_package_interpret_input(path: &Path) -> bool {
     package::is_manifest_backed_or_directory_package_input(path)
         || package::manifestless_file_declares_non_kernel_import(path)
 }
 
-/// Whether `path` is a single `.fab` file (the single-source runner input).
+/// Whether `path` is an existing file with exactly the UTF-8 extension `fab`.
+/// This shape test does not exclude manifest-backed files or inspect imports/content; it is not
+/// interchangeable with the package-versus-single-source routing predicate.
 #[cfg(any(test, feature = "mir-clif"))]
 pub(super) fn is_single_fab_file(path: &Path) -> bool {
     path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("fab")
 }
 
-/// Whether this run takes the in-process device session: an explicit GPU,
-/// `cpu` over a package that declares kernels (the CPU device, gpu-reset rule
-/// 16.9), or `auto` over a package that declares kernels (a GPU is admitted,
-/// or the run fails closed with `E_DEVICE_NONE_ADMITTED`; `auto` never picks
-/// the CPU device). `reference`, and `auto` / `cpu` over a package without
-/// kernels, run the sequential reference route.
+/// Probe device-session eligibility without executing: explicit GPUs always select a session;
+/// `reference` never does; `auto`/`cpu` do only when package preparation finds kernels.
 ///
-/// The `auto` answer prepares the whole package, so it is a stand-alone
-/// question only on the fallback paths of [`run_auto_on_device_session_with`];
-/// the run itself decides from the one preparation it executes.
+/// Preparation errors are treated as no kernels here; execution paths own their diagnostics.
+/// Automatic device admission never selects the CPU device. Normal `auto`/`cpu` execution uses its
+/// prepared unit to decide and execute together; this separate probe is for engine gating or error
+/// fallback, not a reusable proof that admission will succeed.
 #[cfg(feature = "device-runtime")]
 fn device_session_selected(
     config: &radix::module::driver::Config,
@@ -852,11 +903,16 @@ fn device_session_selected(
     }
 }
 
-/// Run `input` on the in-process device session when `selection` takes it
-/// ([`device_session_selected`]); `None` means the reference route runs
-/// instead. `auto` and `cpu` prepare the package once: the lowered unit that
-/// proves it declares kernels is the one the device run executes. `cpu` is
-/// the CPU device shape (`--threads N`, `--partitions N`).
+/// Attempt an in-process device session, preserving the distinction between no route and failure.
+///
+/// `None` permits reference interpretation because nothing ran. `Some(Ok(()))` means execution and
+/// requested reporting finished; `Some(Err(diagnostics))` is final and must not be retried.
+/// `reference` declines immediately; GPUs always attempt a session. Normal `auto`/`cpu` preparation
+/// uses the same lowered unit for kernel detection and execution; preparation-error fallback is
+/// owned by the package service. `cpu` supplies CPU workers and CPU/GPU partition shape.
+///
+/// Program output goes through `host`; statistics may write stdout/files and artifact-write failure
+/// exits. Other preparation, admission, image-build, and execution failures are returned.
 #[cfg(feature = "device-runtime")]
 #[allow(clippy::too_many_arguments)]
 fn try_device_session(
@@ -897,8 +953,13 @@ fn try_device_session(
     }
 }
 
-/// [`try_device_session`] for `auto` over an injected registry and marker
-/// sink.
+/// Attempt automatic GPU admission using an injected registry, host, and reporting sink.
+///
+/// A kernel-free package yields `None` before execution; preparation/admission/execution failures
+/// that belong to the device route yield `Some(Err(_))`. A metadata error is claimed only when the
+/// independent kernel probe selects a session, otherwise reference execution reports its own error.
+/// Admission can mutate the registry. `out` receives human device notes; artifact destinations
+/// still come from `stats` and `stats_file`, so it is not a capture of all command output.
 #[cfg(feature = "device-runtime")]
 #[allow(clippy::too_many_arguments)]
 fn run_auto_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
@@ -942,9 +1003,12 @@ fn run_auto_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
     }
 }
 
-/// [`try_device_session`] for `cpu`: the CPU device session of shape `cpu`
-/// (workers and partitions) when the package declares kernels, else `None`
-/// (the reference route runs it).
+/// Attempt a CPU device session with the requested workers/partitions and injected host/note sink.
+///
+/// Returns `None` only when the device route does not claim the input; a claimed failure is final.
+/// Package services select the default worker count when absent and run kernels through the device
+/// session, not the sequential reference path. Metadata ownership and artifact effects match the
+/// automatic GPU helper; `out` captures human notes, not JSON artifact or program output.
 #[cfg(feature = "device-runtime")]
 fn run_cpu_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
     config: &radix::module::driver::Config,
@@ -986,8 +1050,11 @@ fn run_cpu_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
 const DEVICE_STATS_MARKER: &str = "device: dispatched (measured)";
 
 /// Run `input` on the in-process device session over the system registry,
-/// emitting host stats and a device receipt in [`DEVICE_STATS_MARKER`] format
-/// when requested.
+/// emitting host stats and a device receipt with `DEVICE_STATS_MARKER` when requested.
+///
+/// Multiple Metal partitions request shared spanning; CUDA partitions request that many physical
+/// devices. GPU sessions clear CPU worker settings but retain partition count. Admission, image
+/// preparation, and runtime failures return diagnostics; requested artifact-write failures exit.
 #[cfg(feature = "device-runtime")]
 fn run_on_device_session(
     config: &radix::module::driver::Config,
@@ -1026,7 +1093,9 @@ fn run_on_device_session(
     )
 }
 
-/// [`run_on_device_session`] over an injected registry and marker sink.
+/// Run an explicit device session with an injected registry/host/note sink and default shape.
+/// Returns preparation/admission/execution diagnostics without retrying; statistics have the same
+/// output and fatal write-failure policy as `run_on_device_session`. Used to isolate route tests.
 #[cfg(feature = "device-runtime")]
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1053,7 +1122,12 @@ fn run_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
     )
 }
 
-/// [`run_on_device_session_with`] over a device shape (`--partitions`).
+/// Run an explicit session with an injected registry and an already-resolved partition shape.
+///
+/// Statistics metadata, when requested, is obtained before timing/launch; metadata failure returns
+/// immediately. Package services own MIR preparation, validation, and admission. Post-launch
+/// failures retain partial measurements for reporting, while pre-launch failures carry none.
+/// Artifact-write failures exit; all other failures return diagnostics to the command boundary.
 #[cfg(feature = "device-runtime")]
 #[allow(clippy::too_many_arguments)]
 fn run_on_device_session_shaped_with<H: radix_mir_runner::Host + ?Sized>(
@@ -1093,7 +1167,9 @@ fn run_on_device_session_shaped_with<H: radix_mir_runner::Host + ?Sized>(
 /// A device run that failed after it started executing still emits its stats
 /// artifact with the run's sysexits class, the host meter and device receipt
 /// up to the failure; the caller then reports the returned diagnostics. A
-/// failure before launch has nothing to report.
+/// failure before launch has nothing to report. `metadata == None` or absent runner statistics
+/// suppresses artifact emission; no missing measurements are synthesized. Never re-executes the
+/// program. Artifact-emission errors that return are appended, while fatal write failures exit.
 #[cfg(feature = "device-runtime")]
 fn finish_failed_device_run(
     failure: package::mir::DeviceSessionFailure,
@@ -1123,9 +1199,16 @@ fn finish_failed_device_run(
     diagnostics
 }
 
-/// Emit the host stats and device receipt in [`DEVICE_STATS_MARKER`] format
-/// for a finished device run that was asked to collect stats; `exit` is the
-/// run's process exit code, including the sysexits class of a failed run.
+/// Report a completed or partially failed session without running more program code.
+///
+/// Both package `metadata` and collected runner stats must be present to emit anything. `exit` is
+/// recorded in the artifact, including a failed run's classified status. Host wall milliseconds and
+/// cold-start/device counters are attached without summing overlapping phase timers.
+///
+/// Human marker/peak-note writes to `out` are best effort. With stdout JSON enabled the peak note
+/// goes to stderr; otherwise it goes to `out`. The actual artifact uses `run_stats::emit` and exits
+/// on write failure. The current implementation otherwise always returns `Ok(())`, including when
+/// either prerequisite for emission is absent.
 #[cfg(feature = "device-runtime")]
 fn finish_device_run(
     run: package::mir::DeviceSessionRun,
@@ -1175,16 +1258,18 @@ fn finish_device_run(
     Ok(())
 }
 
-/// Resolve the effective device selection for `faber run`: the shared
-/// precedence (CLI > manifest > `auto`) lives in
-/// [`package::resolve_device_selection`], then the worker-count contract of
-/// [`package::resolve_cpu_threads`] is checked (need, CD-1;
-/// gpu-reset rule 16.9): `--threads N` is valid only when the resolved
-/// selection is the CPU device, and a manifest `[device] threads` must be a
-/// positive count beside a `cpu` (or absent) `[device] device`. Any other
-/// combination fails closed before launch rather than silently ignoring the
-/// count. A stats request is permitted with any selection: a dispatching run
-/// reports host rows and a device receipt.
+/// Resolve device selection, then CPU workers, then partition compatibility before launch.
+///
+/// Device precedence is CLI, manifest, then `auto`. Worker precedence is CLI, applicable CPU
+/// manifest default, then `None` (let the device choose its default). Explicit threads require CPU;
+/// explicit partitions require CPU, Metal, or CUDA. Positive numeric CLI values are a parsing
+/// precondition, not revalidated here. Stats do not restrict device selection.
+///
+/// # Errors
+///
+/// Returns the first package configuration or incompatible-option diagnostic without printing.
+/// Manifest thread defaults are consulted only for CPU selection; an explicit CLI override follows
+/// the package resolver's precedence rather than validating every unused manifest value.
 fn resolve_route_options(
     args: &RunArgs,
     input_path: &Path,
@@ -1195,11 +1280,11 @@ fn resolve_route_options(
     Ok((selection, workers))
 }
 
-/// The CPU device shape: the worker count resolved by
-/// [`package::resolve_cpu_threads`] (`--threads`, then manifest `[device]
-/// threads`, then the route default when `None`) and `--partitions N` (one
-/// partition when absent). Only the CPU route reads it:
-/// [`resolve_route_options`] refuses `--partitions` on any other route.
+/// Construct session shape after route validation: resolved CPU workers and explicit partitions.
+///
+/// `workers == None` defers the worker default to the device helper. Absent or zero partitions use
+/// one here, although CLI parsing excludes zero. CPU uses both fields; Metal/CUDA consume the
+/// partition count while clearing workers. This helper does not validate selection compatibility.
 fn cpu_device_shape(
     args: &RunArgs,
     workers: Option<std::num::NonZeroU32>,
@@ -1213,9 +1298,14 @@ fn cpu_device_shape(
     }
 }
 
-/// Fail closed when `--partitions N` is given with a resolved selection
-/// other than the CPU, Metal or CUDA device: those span one logical device
-/// over several partitions (rule 18), and the flag is never silently ignored.
+/// Reject explicit partitions for `auto` and `reference`, which cannot honor partition shape.
+/// `None` or CPU/Metal/CUDA selection succeeds; this checks route compatibility, not the numeric
+/// count. Failure is a usage-class diagnostic carrying `E_PARTITIONS_REQUIRES_CPU` and device name,
+/// despite the issue's historical CPU-only spelling.
+///
+/// # Errors
+///
+/// Returns a structured usage diagnostic for an explicit count on an incompatible selection.
 fn ensure_partitions_cpu_route(
     partitions: Option<u32>,
     selection: DeviceSelection,
@@ -1237,6 +1327,9 @@ fn ensure_partitions_cpu_route(
     ))
 }
 
+/// Apply the chosen diagnostic renderer/locale only to frontend diagnostics.
+/// MIR and stepper errors retain the script adapter's plain messages; frontend locale notes are
+/// normalized first so the same explanatory note is not repeated for each downstream error.
 fn print_run_source_error_with_mode(
     error: &radix::module::mir::RunSourceError,
     mode: radix::services::DiagnosticMode,
@@ -1251,11 +1344,11 @@ fn print_run_source_error_with_mode(
     }
 }
 
-/// Render route diagnostics with their stable host codes (N1.4). The
-/// composite-host failures carry `E_DEVICE_*` / `E_BACKEND_*` / `E_NO_*`
-/// `issue` args; surfacing them in the terminal keeps the fail-before-launch
-/// receipts self-describing (the structured code + issue + named args are
-/// always present on the [`Diagnostic`] for programmatic consumers).
+/// Print compact route diagnostics in order, retaining recognized structured refusal issues.
+///
+/// Errors with `E_DEVICE_`, `E_BACKEND_`, `E_THREADS_`, `E_PARTITIONS_`, or `E_NO_` issue prefixes
+/// display that issue before the message; other errors show only the message. Non-errors use the
+/// warning prefix. This renderer does not classify status or synthesize missing diagnostic facts.
 fn eprint_route_diagnostics(diagnostics: &[Diagnostic]) {
     for diag in diagnostics {
         if diag.is_error() {
@@ -1277,11 +1370,9 @@ fn eprint_route_diagnostics(diagnostics: &[Diagnostic]) {
     }
 }
 
-/// After a failed interpreted run of a device-bearing package, point the user
-/// at the build + host-driver route: `faber run` interprets and never
-/// compiles, so a non-runnable device package is built with `faber build` and
-/// its artifact executed through the host driver (the first-party target
-/// runtime).
+/// Suggest build/host-driver execution after a recognized package device-route failure.
+/// Matches device/backend issue prefixes or the legacy `device section` message text, so it is
+/// guidance rather than a structured capability check. It neither builds an artifact nor retries.
 fn eprint_device_run_note(diagnostics: &[Diagnostic]) {
     let device_failure = diagnostics.iter().any(|diag| {
         let issue = diag.issue().unwrap_or_default();
@@ -1296,6 +1387,9 @@ fn eprint_device_run_note(diagnostics: &[Diagnostic]) {
     }
 }
 
+/// Print compact archive diagnostics using already-remapped filenames when present.
+/// Empty file identity omits the location; this helper performs no extraction-path remapping and
+/// leaves status classification to the caller.
 fn eprint_archive_diagnostics(diagnostics: &[Diagnostic]) {
     for diagnostic in diagnostics {
         let level = if diagnostic.is_error() {
@@ -1311,14 +1405,21 @@ fn eprint_archive_diagnostics(diagnostics: &[Diagnostic]) {
     }
 }
 
-/// Execute `-c` / `--command` source via the runner.
+/// Execute an in-memory `-c`/`--command` source with the forwarded arguments and stdio host.
+/// Uses the script runner, not default JIT routing. The diagnostic identity is `command-line`;
+/// script errors and nonzero explicit exits terminate the process through the script adapter.
 pub(super) fn cmd_eval(source: &str, args: Vec<String>) {
     let mut host = StdioHost::with_argumenta(args);
     interpret_source_or_exit("command-line", source, &mut host);
 }
 
-/// Interactive runner REPL: accumulate cells and re-lower MIR on each input
-/// line.
+/// Read REPL lines and reinterpret the entire accumulated source after each nonempty input.
+///
+/// Uses one stdio host with forwarded arguments, but no incremental compiler or persistent value
+/// environment: earlier statements execute again, including their side effects. Erroneous appended
+/// source is retained in the buffer and diagnostics are printed without ending the loop. Empty
+/// lines are ignored; `:quit`, `:exit`, or EOF returns. A stdin read failure exits with `NO_INPUT`.
+/// `interpret_source` discards successful script exit statuses, so they do not end the REPL.
 pub(super) fn cmd_repl(args: ReplArgs) {
     let mut host = StdioHost::with_argumenta(args.args);
     let mut buffer = String::new();
@@ -1357,11 +1458,17 @@ pub(super) fn cmd_repl(args: ReplArgs) {
     }
 }
 
+/// Load and run a binary FMIR image through the hidden image-specific command.
+///
+/// Image route discovery supplies the declared device selection unless the CLI overrides it.
+/// Package services own image reconstruction/validation and host-device routing; this command
+/// supplies argv and prints stable route diagnostics plus load/execution failure context before
+/// exiting. It does not treat an image as source or try another engine after a refusal.
+///
+/// Successful execution returns unless the program/host exits the process itself.
 pub(super) fn cmd_fmir_run_image(args: FmirRunArgs) {
-    // The one host-construction policy on the image-runner route (N1.1/N1.5):
-    // the image's device section decides whether the route carries a device
-    // program, and the selection request is the CLI `--device` override
-    // falling back to the image's recorded selection.
+    // Read the image route before choosing the host path; filename shape alone cannot establish
+    // whether an image carries a device program or which selection it recorded.
     let decision = match radix::program::mir::fmir_image_route_decision(
         &args.image,
         &package::mir::faber_mir_seams(),
@@ -1377,9 +1484,8 @@ pub(super) fn cmd_fmir_run_image(args: FmirRunArgs) {
         .device
         .map_or(decision.declared_selection, DeviceChoice::selection);
     let mut host = StdioHost::with_argumenta(args.args);
-    // The route function applies the one host-construction policy: a
-    // device-bearing image runs through the composite host's device route
-    // (S1-6 launch seam); anything else runs the CPU/FMIR runner.
+    // Leave device-bearing versus host-only reconstruction to the image service so a CLI override
+    // cannot accidentally bypass image admission/validation by constructing a different host here.
     if let Err(diagnostics) = radix::program::mir::run_fmir_image_path_with_selection(
         &args.image,
         Some(selection),
@@ -1404,9 +1510,11 @@ mod run_device_tests;
 #[path = "run_device_hw_test.rs"]
 mod run_device_hw_tests;
 
-/// Print `diagnostics` in the selected mode; `compact` is the command's
-/// existing compact form, which also carries the message of the package
-/// refusals the expanded renderer prints none for.
+/// Render diagnostics under CLI mode while preserving message-only package refusals.
+/// `compact` renders the whole batch in normal mode and message-only package refusals in expanded
+/// mode; other expanded diagnostics use the selected pack or catalog templates when the pack is
+/// `None`. This prints only; callers own path remapping, guard cleanup, and status classification.
+/// Renderer failure can itself terminate the process with `SOFTWARE`.
 fn eprint_run_diagnostics(
     diagnostics: &[Diagnostic],
     mode: radix::services::DiagnosticMode,

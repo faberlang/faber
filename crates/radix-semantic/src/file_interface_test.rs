@@ -279,6 +279,7 @@ fn async_callable_import_wraps_return_in_promissum_failable() {
         ))),
         is_async: true,
         is_generator: false,
+        eligibility: None,
         device: None,
     };
     let mut types = TypeTable::new();
@@ -317,6 +318,7 @@ fn async_generator_callable_import_wraps_return_in_async_cursor() {
         ))),
         is_async: true,
         is_generator: true,
+        eligibility: None,
         device: None,
     };
     let mut types = TypeTable::new();
@@ -352,6 +354,7 @@ fn generator_callable_import_wraps_return_in_array() {
         err: None,
         is_async: false,
         is_generator: true,
+        eligibility: None,
         device: None,
     };
     let mut types = TypeTable::new();
@@ -738,6 +741,7 @@ fn callable_import_resolves_nominal_type_param_constraint() {
         err: None,
         is_async: false,
         is_generator: false,
+        eligibility: None,
         device: None,
     };
 
@@ -926,4 +930,44 @@ fn bounded_byte_list_round_trips_as_bounded_octeti() {
         target_types.get(imported),
         Type::BoundedOcteti { .. }
     ));
+}
+
+#[test]
+fn ordinary_eligibility_contract_rejects_missing_body_and_wrong_signature() {
+    use crate::file_interface::{
+        InterfaceBodyChannel, InterfaceEligibilityContract, InterfaceEligibilityProof,
+    };
+    let mut callable = InterfaceCallable {
+        type_params: Vec::new(),
+        tensor_edge_policy_requirements: Vec::new(),
+        params: Vec::new(),
+        ret: Box::new(InterfaceTypeSnapshot::SizedNumeric(
+            Primitive::Fractus,
+            crate::NumericWidth::F32,
+        )),
+        err: None,
+        is_async: false,
+        is_generator: false,
+        device: None,
+        eligibility: Some(InterfaceEligibilityContract {
+            proof: InterfaceEligibilityProof::ScalarF32V1,
+            body: InterfaceBodyChannel::Source,
+        }),
+    };
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let resolver = Resolver::new();
+    import_interface_callable_with_resolver(&callable, &mut types, &mut interner, &resolver)
+        .expect("concrete source proof");
+    callable.eligibility.as_mut().expect("proof").body = InterfaceBodyChannel::Missing;
+    assert_eq!(
+        import_interface_callable_with_resolver(&callable, &mut types, &mut interner, &resolver),
+        Err(FileInterfaceError::EligibilityContractInvalid)
+    );
+    callable.eligibility.as_mut().expect("proof").body = InterfaceBodyChannel::Source;
+    callable.ret = Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus));
+    assert_eq!(
+        import_interface_callable_with_resolver(&callable, &mut types, &mut interner, &resolver),
+        Err(FileInterfaceError::EligibilityContractInvalid)
+    );
 }

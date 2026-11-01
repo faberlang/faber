@@ -952,25 +952,34 @@ pub enum HirBreakableKind {
     /// Marker on the synthesized loop block of `fac machina { } … dum cond`;
     /// like [`HirBreakableKind::FacOmniaLoop`] it is not a breakable scope.
     FacMachinaLoop,
+    /// `fac idonea` (en `do eligible`): active-execution permission for proved
+    /// device variants, with regular `fac` fault delivery.
+    FacIdonea,
+    /// Body-only eligibility marker on a synthesized `fac … dum` loop.
+    /// The trailing condition uses surrounding permission; this is not a scope.
+    FacIdoneaLoop,
 }
 
 impl HirBreakableKind {
     /// Whether the block is a breakable scope that `rumpe` exits (every kind
-    /// except the loop markers [`HirBreakableKind::FacOmniaLoop`] and
-    /// [`HirBreakableKind::FacMachinaLoop`]).
+    /// except the synthesized loop markers).
     #[must_use]
     pub fn is_scope(self) -> bool {
-        !matches!(self, Self::FacOmniaLoop | Self::FacMachinaLoop)
+        !matches!(
+            self,
+            Self::FacOmniaLoop | Self::FacMachinaLoop | Self::FacIdoneaLoop
+        )
     }
 
     /// Latin keyword key of the modifier the authored `fac` carried, for the
-    /// re-emitter (`omnia` or `machina`); `None` for a plain `fac`.
+    /// re-emitter (`omnia`, `machina`, or `idonea`); `None` for a plain `fac`.
     #[must_use]
     pub fn fac_modifier_key(self) -> Option<&'static str> {
         match self {
             Self::Fac => None,
             Self::FacOmnia | Self::FacOmniaLoop => Some("omnia"),
             Self::FacMachina | Self::FacMachinaLoop => Some("machina"),
+            Self::FacIdonea | Self::FacIdoneaLoop => Some("idonea"),
         }
     }
 
@@ -979,13 +988,22 @@ impl HirBreakableKind {
     /// block exit, including when a host read synchronizes device data.
     #[must_use]
     pub fn defers_faults(self) -> bool {
-        self.fac_modifier_key().is_some()
+        matches!(
+            self,
+            Self::FacOmnia | Self::FacOmniaLoop | Self::FacMachina | Self::FacMachinaLoop
+        )
     }
 
     /// Whether the block is a device region (`fac machina`).
     #[must_use]
     pub fn is_device_region(self) -> bool {
         matches!(self, Self::FacMachina | Self::FacMachinaLoop)
+    }
+
+    /// Whether this marks active eligibility permission (never fault deferral).
+    #[must_use]
+    pub fn is_eligibility_region(self) -> bool {
+        matches!(self, Self::FacIdonea | Self::FacIdoneaLoop)
     }
 
     /// Whether the kind is one of the synthesized loop-block markers.
@@ -2593,6 +2611,15 @@ pub struct HirPresentation {
     /// source statement; this records which modifier introduced it so Faber
     /// re-emission writes the modifier back into the signature.
     pub function_modifier_bindings: Vec<HirFunctionModifierBinding>,
+
+    /// Definitions authored with the keyword kernel declaration head
+    /// (`kernel name(..) [mode] ..`) rather than an authored `@ nucleum`
+    /// annotation line (operator ruling 2026-10-30). Kernel semantics stay on
+    /// the nucleum annotation both heads carry; this list is presentation
+    /// data only, so Faber re-emission preserves the head the author wrote,
+    /// and the explicit normalization emits the keyword head for every
+    /// kernel. Decl ids of functions and methods of this unit.
+    pub kernel_head_defs: Vec<DefId>,
 }
 
 /// Which function modifier introduced a runtime-provided binding local.

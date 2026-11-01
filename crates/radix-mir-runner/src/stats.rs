@@ -1,8 +1,21 @@
-//! Opt-in diagnostic statistics for interpreted MIR execution.
+//! Opt-in wall-clock observations of interpreted MIR functions and runtime intrinsics.
 //!
-//! The collector deliberately lives beside the interpreter rather than in the
-//! package or CLI layers.  It records execution facts only; serialization and
-//! policy for consuming those facts belong to callers.
+//! The runner in `lib.rs` pairs frame entry/exit and intrinsic dispatch with this collector; a
+//! runner with statistics disabled has no collector. Program-local function IDs are named using the
+//! matching validation context and interner. Rows aggregate by module/name, so identities with
+//! identical names share a row. `finish` consumes the collector and returns owned,
+//! deterministically sorted data; serialization and decisions based on it belong to callers.
+//!
+//! Function times include nested execution, while self time subtracts child function segments.
+//! Generator resumes contribute separate timed segments but do not add another logical call.
+//! Intrinsics retain inclusive dispatch time as a leaf approximation even when they invoke MIR.
+//! Counters and nanosecond conversions saturate instead of reporting overflow. Percentiles and
+//! maxima describe a bounded deterministic sample, not an exhaustive profile or CPU-time measure.
+//!
+//! Collection reads the monotonic clock and mutates only runner-owned state. It emits no
+//! diagnostics, files or processes. Function exits must match entries in stack order; a debug
+//! assertion detects mismatched IDs, while finalization defensively closes segments left open by a
+//! failed run.
 
 use handroll::FxHashMap;
 use radix_lexer::Interner;
@@ -11,54 +24,79 @@ use radix_mir::{
 };
 use std::time::{Duration, Instant};
 
-/// Number of duration samples retained for each function or intrinsic.
+/// Maximum retained activation-segment or intrinsic-duration samples per aggregate row. All
+/// observations still contribute to the row's call and total-time counters.
 pub const RESERVOIR_SIZE: usize = 256;
 
-/// The duration reservoir is deliberately approximate, even when it has not
-/// filled.  The CLI schema owns the serialized spelling of this fact.
+/// Sampling method label shared with diagnostic-statistics consumers. The CLI owns serialization;
+/// this constant describes the bounded reservoir used here.
 pub const RESERVOIR_METHOD: &str = "reservoir";
+/// Whether reservoir-derived summaries claim to describe every observed duration. Always `false`,
+/// including short runs that happen to retain all observations.
 pub const RESERVOIR_EXACT: bool = false;
 
-/// One observed interpreted function, keyed by its source module and name.
+/// Aggregate observations for one interpreted module/name pair, not necessarily one function ID.
+///
+/// Times are saturating nanosecond totals. Percentiles use nearest rank over at most
+/// `RESERVOIR_SIZE` retained segment durations. Resumed generators add time and samples but not
+/// calls; those percentiles therefore describe execution segments, not whole generator lifetimes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionStats {
+    /// Package module path joined with `::`, or `root` when no nonempty package path is known.
     pub module: String,
+    /// External source name when available; otherwise the runner's MIR function spelling.
     pub name: String,
+    /// Logical calls observed, excluding resumed segments of an existing generator call.
     pub calls: u64,
+    /// Inclusive elapsed time across all observed activation segments, including child execution.
     pub total_ns: u64,
+    /// Elapsed time after subtracting nested function segments, saturating at zero per segment.
     pub self_ns: u64,
+    /// Median retained segment duration in nanoseconds; zero for no retained samples.
     pub p50_ns: u64,
+    /// Nearest-rank 95th percentile retained segment duration; zero for no retained samples.
     pub p95_ns: u64,
+    /// Largest retained segment duration, not necessarily the largest duration ever observed.
     pub max_ns: u64,
 }
 
 /// One observed compiler-runtime intrinsic.
 ///
-/// Intrinsics intentionally do not expose a `p50_ns` or `max_ns` field in the
-/// binding schema.  Their `p95_ns` is still derived from the same fixed
-/// reservoir, while `self_ns == total_ns` is the settled leaf approximation.
+/// Rows aggregate by the spelling returned by `intrinsic_name`, including operations that share a
+/// category name. Only the sampled 95th percentile is exposed; there is no median or maximum.
+/// `self_ns == total_ns` is an inclusive leaf approximation, not measured exclusion of child calls.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntrinsicStats {
+    /// Diagnostic operation/category spelling, independent of localized source syntax.
     pub name: String,
+    /// Number of recorded dispatches, saturating at `u64::MAX`.
     pub calls: u64,
+    /// Sum of inclusive elapsed dispatch durations in nanoseconds, saturating at `u64::MAX`.
     pub total_ns: u64,
+    /// Inclusive leaf approximation: always equal to `total_ns`, including higher-order dispatch.
     pub self_ns: u64,
+    /// Nearest-rank 95th percentile retained dispatch duration; zero for no retained samples.
     pub p95_ns: u64,
 }
 
-/// Snapshot of the runner's diagnostic observations.
+/// Owned snapshot of one collector's observations, including partial observations on failure.
+/// Default is empty, not evidence that execution succeeded. Only observed rows are included.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RunnerStats {
+    /// Observed module/name aggregates sorted lexicographically by module, then name.
     pub functions: Vec<FunctionStats>,
+    /// Observed intrinsic aggregates sorted lexicographically by name.
     pub intrinsics: Vec<IntrinsicStats>,
 }
 
+/// Aggregation key independent of program-local numeric function IDs.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct FunctionKey {
     module: String,
     name: String,
 }
 
+/// Saturating exact counters plus a bounded sample of inclusive activation-segment durations.
 #[derive(Debug, Clone)]
 struct FunctionAccumulator {
     calls: u64,
@@ -68,6 +106,7 @@ struct FunctionAccumulator {
 }
 
 impl FunctionAccumulator {
+    /// Start an unobserved row with zero totals and no retained durations.
     fn new() -> Self {
         Self {
             calls: 0,
@@ -77,8 +116,8 @@ impl FunctionAccumulator {
         }
     }
 
-    /// Record one activation segment. A resumed generator segment adds time
-    /// and a duration sample but not another call.
+    /// Record one activation segment. A resumed generator segment adds time and a duration sample
+    /// but not another call.
     fn record(&mut self, duration_ns: u64, self_ns: u64, counts_call: bool) {
         if counts_call {
             self.calls = self.calls.saturating_add(1);
@@ -88,6 +127,7 @@ impl FunctionAccumulator {
         self.durations.push(duration_ns);
     }
 
+    /// Finalize the named function row from counters and the retained-duration summaries.
     fn into_stats(self, key: FunctionKey) -> FunctionStats {
         let (p50_ns, p95_ns, max_ns) = self.durations.percentiles();
         FunctionStats {
@@ -103,6 +143,7 @@ impl FunctionAccumulator {
     }
 }
 
+/// Inclusive dispatch totals and retained duration samples for one intrinsic spelling.
 #[derive(Debug, Clone)]
 struct IntrinsicAccumulator {
     calls: u64,
@@ -111,6 +152,7 @@ struct IntrinsicAccumulator {
 }
 
 impl IntrinsicAccumulator {
+    /// Start an unobserved row with zero totals and no retained durations.
     fn new() -> Self {
         Self {
             calls: 0,
@@ -119,21 +161,22 @@ impl IntrinsicAccumulator {
         }
     }
 
+    /// Count one dispatch, saturating counters independently of reservoir retention.
     fn record(&mut self, duration_ns: u64) {
         self.calls = self.calls.saturating_add(1);
         self.total_ns = self.total_ns.saturating_add(duration_ns);
         self.durations.push(duration_ns);
     }
 
+    /// Finalize an intrinsic row, intentionally retaining inclusive time as its self-time estimate.
     fn into_stats(self, name: String) -> IntrinsicStats {
         let (_, p95_ns, _) = self.durations.percentiles();
         IntrinsicStats {
             name,
             calls: self.calls,
             total_ns: self.total_ns,
-            // Higher-order dispatch is intentionally a leaf approximation in
-            // v1: nested function rows account for their own samples, while
-            // the intrinsic row retains its inclusive dispatch time.
+            // Nested function rows retain their own samples; subtracting them here would imply a
+            // precision the intrinsic collector does not track, so keep inclusive dispatch time.
             self_ns: self.total_ns,
             p95_ns,
         }
@@ -142,10 +185,10 @@ impl IntrinsicAccumulator {
 
 /// A deterministic fixed-size reservoir.
 ///
-/// The replacement decision is the standard reservoir decision with a
-/// deterministic `SplitMix64` draw derived from the observation number.  This
-/// preserves the bounded-reservoir shape without depending on process-global
-/// randomness, which keeps diagnostic artifacts reproducible for a fixed trace.
+/// The replacement decision is the standard reservoir decision with a deterministic `SplitMix64`
+/// draw derived from the observation number.  This preserves the bounded-reservoir shape without
+/// depending on process-global randomness, which keeps diagnostic artifacts reproducible for a
+/// fixed trace.
 #[derive(Debug, Clone, Default)]
 struct Reservoir {
     samples: Vec<u64>,
@@ -153,6 +196,7 @@ struct Reservoir {
 }
 
 impl Reservoir {
+    /// Retain all early observations, then deterministically replace only draws inside capacity.
     fn push(&mut self, duration_ns: u64) {
         self.seen = self.seen.saturating_add(1);
         if self.samples.len() < RESERVOIR_SIZE {
@@ -160,9 +204,9 @@ impl Reservoir {
             return;
         }
 
-        // `seen` is the one-based observation count.  A standard reservoir
-        // draw for observation n chooses an integer in [0, n), then replaces
-        // that slot only when it falls in the retained range.
+        // `seen` is the one-based observation count.  A standard reservoir draw for observation n
+        // chooses an integer in [0, n), then replaces that slot only when it falls in the retained
+        // range.
         let slot = splitmix64(self.seen) % self.seen;
         if slot < u64::try_from(RESERVOIR_SIZE).unwrap_or(u64::MAX) {
             let Ok(slot) = usize::try_from(slot) else {
@@ -172,6 +216,8 @@ impl Reservoir {
         }
     }
 
+    /// Return sampled median, 95th percentile and maximum without changing retention order. Empty
+    /// reservoirs use `(0, 0, 0)`; sorting a clone keeps future replacement slots stable.
     fn percentiles(&self) -> (u64, u64, u64) {
         if self.samples.is_empty() {
             return (0, 0, 0);
@@ -186,6 +232,8 @@ impl Reservoir {
     }
 }
 
+/// Nearest-rank percentile for a nonempty ascending slice, with the selected rank clamped to it.
+/// The collector calls this only for 50 and 95; an empty slice would panic.
 fn nearest_rank(sorted: &[u64], percentile: u64) -> u64 {
     let percentile = usize::try_from(percentile).unwrap_or(usize::MAX);
     let rank = sorted.len().saturating_mul(percentile).saturating_add(99) / 100;
@@ -193,6 +241,7 @@ fn nearest_rank(sorted: &[u64], percentile: u64) -> u64 {
     sorted[rank.saturating_sub(1).min(sorted.len() - 1)]
 }
 
+/// Derive a reproducible replacement draw from the observation count, without global RNG state.
 fn splitmix64(mut value: u64) -> u64 {
     value = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
     value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -200,6 +249,8 @@ fn splitmix64(mut value: u64) -> u64 {
     value ^ (value >> 31)
 }
 
+/// One currently timed frame segment. `child_ns` accumulates inclusive child-function durations; it
+/// intentionally does not subtract intrinsic time separately.
 struct ActiveCall {
     function: MirFunctionId,
     counts_call: bool,
@@ -216,6 +267,8 @@ pub(crate) struct StatsCollector {
 }
 
 impl StatsCollector {
+    /// Prepare function-name lookup using coherent program, type, external-identity and symbol
+    /// data. No timing rows are created until execution is observed.
     pub(crate) fn new(
         program: &radix_mir::MirProgram,
         context: &MirValidationContext<'_>,
@@ -238,8 +291,9 @@ impl StatsCollector {
         }
     }
 
-    /// Open an activation segment; `counts_call` is `false` when a parked
-    /// generator frame resumes (D6.6), so one generator call counts once.
+    /// Open an activation segment; `counts_call` is `false` when a parked generator frame resumes,
+    /// so one generator call counts once. Entries must later leave in stack order; parked generator
+    /// time is excluded between segments.
     pub(crate) fn enter_function(&mut self, function: MirFunctionId, counts_call: bool) {
         self.active_calls.push(ActiveCall {
             function,
@@ -249,6 +303,9 @@ impl StatsCollector {
         });
     }
 
+    /// Close the top segment, record inclusive/self time and charge its elapsed time to its parent.
+    /// An empty stack is ignored. A mismatched function ID triggers a debug assertion; callers must
+    /// preserve stack pairing rather than relying on finalization to repair an incorrect order.
     pub(crate) fn leave_function(&mut self, function: MirFunctionId) {
         let Some(active) = self.active_calls.pop() else {
             return;
@@ -263,8 +320,8 @@ impl StatsCollector {
         }
     }
 
-    /// Stable key for an observed function, falling back to the root module
-    /// for a function absent from the program's name table.
+    /// Stable key for an observed function, falling back to the root module for a function absent
+    /// from the program's name table.
     fn key_for_function(&self, function: MirFunctionId) -> FunctionKey {
         self.function_names
             .get(&function)
@@ -275,6 +332,7 @@ impl StatsCollector {
             })
     }
 
+    /// Merge a segment into its module/name row, creating the row on first observation.
     fn record_function(
         &mut self,
         key: FunctionKey,
@@ -288,10 +346,12 @@ impl StatsCollector {
             .record(duration_ns, self_ns, counts_call);
     }
 
+    /// Capture the dispatch start before intrinsic evaluation, including nested MIR work.
     pub(crate) fn begin_intrinsic() -> Instant {
         Instant::now()
     }
 
+    /// Record elapsed time since `started` under the diagnostic operation name, including failures.
     pub(crate) fn record_intrinsic(&mut self, name: String, started: Instant) {
         self.intrinsics
             .entry(name)
@@ -299,9 +359,9 @@ impl StatsCollector {
             .record(duration_ns(started.elapsed()));
     }
 
-    /// Record a synthetic duration for the focused collector tests.  Runtime
-    /// production paths use `enter_function`/`leave_function`, so this helper
-    /// does not alter the clock or execution boundary.
+    /// Record a synthetic duration for the focused collector tests.  Runtime production paths use
+    /// `enter_function`/`leave_function`, so this helper does not alter the clock or execution
+    /// boundary.
     #[cfg(test)]
     pub(crate) fn record_function_sample(
         &mut self,
@@ -313,6 +373,7 @@ impl StatsCollector {
         self.record_function(key, duration_ns, self_ns, true);
     }
 
+    /// Inject a deterministic dispatch duration without reading the wall clock for collector tests.
     #[cfg(test)]
     pub(crate) fn record_intrinsic_sample(&mut self, name: &str, duration_ns: u64) {
         self.intrinsics
@@ -321,11 +382,13 @@ impl StatsCollector {
             .record(duration_ns);
     }
 
+    /// Consume the collector, close remaining active segments and return only observed rows.
+    /// Sorting removes hash iteration order from the snapshot; measured wall-clock times themselves
+    /// are not reproducible. Unmatched entries are timed through this finalization point.
     pub(crate) fn finish(mut self) -> RunnerStats {
-        // A normally completed run has an empty stack.  Close any frames left
-        // by a runtime failure as a final defensive boundary, so every entry
-        // still has a paired sample even if a future caller forgets runner
-        // cleanup.
+        // A normally completed run has an empty stack.  Close any frames left by a runtime failure
+        // as a final defensive boundary, so every entry still has a paired sample even if a future
+        // caller forgets runner cleanup.
         while let Some(active) = self.active_calls.last() {
             let function = active.function;
             self.leave_function(function);
@@ -353,6 +416,8 @@ impl StatsCollector {
     }
 }
 
+/// Prefer carried package identity; fall back to the shared MIR spelling in module `root`. The
+/// spelling is an aggregation label, not a guarantee of uniqueness across function IDs.
 fn function_key(
     function: &MirFunction,
     names: &radix_mir::names::MirNames<'_>,
@@ -371,20 +436,22 @@ fn function_key(
             name: identity.name.clone(),
         };
     }
-    // `MirNames` owns the same O(F) spelling table used by emitters.  Source
-    // functions without package identity and synthetic entry functions both
-    // use its stable spelling, under the root module.
+    // `MirNames` owns the same O(F) spelling table used by emitters.  Source functions without
+    // package identity and synthetic entry functions both use its stable spelling, under the root
+    // module.
     FunctionKey {
         module: "root".to_owned(),
         name: names.function(function),
     }
 }
 
+/// Convert elapsed time to the public nanosecond carrier, saturating if it exceeds `u64`.
 fn duration_ns(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// Stable, human-readable intrinsic row name.
+/// Human-readable intrinsic aggregation name. Categories such as conversion and provider share one
+/// row across payloads; collection/gradient names derive from their debug variant spellings.
 pub(crate) fn intrinsic_name(intrinsic: &MirIntrinsic) -> String {
     match intrinsic {
         MirIntrinsic::Diagnostic(kind) => format!("diagnostic.{}", diagnostic_name(*kind)),
@@ -402,6 +469,7 @@ pub(crate) fn intrinsic_name(intrinsic: &MirIntrinsic) -> String {
         MirIntrinsic::ReadLine => "read_line".to_owned(),
         MirIntrinsic::ReadAll => "read_all".to_owned(),
         MirIntrinsic::Cede => "cede".to_owned(),
+        MirIntrinsic::EligibilityScope(_) => "eligibility_scope".to_owned(),
         MirIntrinsic::DeviceBlock(_) => "device_block".to_owned(),
         MirIntrinsic::GpuBuiltin(_) => "gpu_builtin".to_owned(),
         MirIntrinsic::CursorStream(_) => "cursor_stream".to_owned(),
@@ -419,6 +487,7 @@ pub(crate) fn intrinsic_name(intrinsic: &MirIntrinsic) -> String {
     }
 }
 
+/// Nonlocalized diagnostic-kind suffix used in intrinsic row keys.
 fn diagnostic_name(kind: MirDiagnosticKind) -> &'static str {
     match kind {
         MirDiagnosticKind::Nota => "nota",
@@ -428,6 +497,7 @@ fn diagnostic_name(kind: MirDiagnosticKind) -> &'static str {
     }
 }
 
+/// Conversation operation suffix; payload type parameters do not create separate rows.
 fn sermo_name(op: &MirSermoOp) -> &'static str {
     match op {
         MirSermoOp::ReleaseStorage => "release_storage",
@@ -448,6 +518,7 @@ fn sermo_name(op: &MirSermoOp) -> &'static str {
     }
 }
 
+/// Turn a debug variant spelling into an ASCII snake-style suffix, dropping other characters.
 fn debug_snake<T: std::fmt::Debug>(value: &T) -> String {
     let raw = format!("{value:?}");
     let mut out = String::with_capacity(raw.len());

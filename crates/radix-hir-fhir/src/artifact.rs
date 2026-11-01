@@ -82,6 +82,10 @@ pub struct RadixBackwardWire {
 /// the runtime `ImportedFileInterface` from this snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileInterfaceSnapshot {
+    /// Closed ordinary-callable proof contracts (schema v63).
+    pub eligibility_contracts: Vec<(Symbol, EligibilityContractWire)>,
+    /// Imported device contracts, retaining compiled-body policy (schema v66).
+    pub device_contracts: Vec<(Symbol, DeviceContractWire)>,
     pub exports: Vec<(Symbol, FileExportSnapshot)>,
     /// `@ nondum` gates of exported free functions, keyed by the
     /// consumer-visible member spelling. Members absent here are available.
@@ -101,6 +105,63 @@ pub struct FileInterfaceSnapshot {
     /// exports by surface spellings; canonical names (selective imports,
     /// canonical const lookups) resolve through this map.
     pub canonical_exports: Vec<(Symbol, Symbol)>,
+    /// Stable provider/package/module identity of the exported library
+    /// module (schema v65), when the exporter recorded one. A loaded unit
+    /// needs it to tell a library module — whose members a backend may spell
+    /// natively (the Go console write shims) — from a local sibling module
+    /// that happens to export the same names.
+    pub identity: Option<InterfaceLibraryIdentityWire>,
+}
+
+/// Serializable library-module identity of a file interface (the semantic
+/// `InterfaceLibraryIdentity` lives in a crate above this leaf).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InterfaceLibraryIdentityWire {
+    pub provider: String,
+    pub package: Option<String>,
+    pub module_path: Vec<String>,
+}
+
+/// Portable imported-device contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceContractWire {
+    pub role: DeviceRoleWire,
+    pub visibility: DeviceVisibilityWire,
+    pub body: DeviceBodyChannelWire,
+}
+
+/// Independent of authored device role and visibility.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EligibilityContractWire {
+    pub proof: EligibilityProofWire,
+    pub body: DeviceBodyChannelWire,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EligibilityProofWire {
+    ScalarF32V1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceRoleWire {
+    Kernel,
+    Fragment,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceVisibilityWire {
+    Public,
+    Private,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceBodyChannelWire {
+    Source,
+    Canonical {
+        template: Vec<u8>,
+        device_mode: radix_types::DeviceMode,
+    },
+    Missing,
 }
 
 /// Serializable folded constant value of a file-interface export.
@@ -428,6 +489,48 @@ pub struct FunctionFactTableWire {
     pub entry: Option<FunctionFactWire>,
 }
 
+/// Named proof states, independent of authored function role or placement mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EligibilityStatusWire {
+    Proven,
+    Conditional,
+    Rejected,
+    Unproven,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EligibilityDiagnosticWire {
+    pub code: String,
+    pub issue: Option<String>,
+    pub span: radix_lexer::Span,
+    pub args: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EligibilityReasonWire {
+    Legality(EligibilityDiagnosticWire),
+    MissingBody,
+    MissingAnalysis,
+    UnresolvedDependency(DefId),
+    Generic,
+    OutsideSupportedSubset(radix_lexer::Span),
+    UnknownCall(radix_lexer::Span),
+    Recursion,
+    Dependency(DefId),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FunctionEligibilityWire {
+    pub status: EligibilityStatusWire,
+    pub reasons: Vec<EligibilityReasonWire>,
+    pub dependencies: Vec<DefId>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KernelEligibilityWire {
+    pub functions: Vec<(DefId, FunctionEligibilityWire)>,
+}
+
 // ---------------------------------------------------------------------------
 // Resolved-use wire DTOs (F20)
 // ---------------------------------------------------------------------------
@@ -563,7 +666,7 @@ pub struct FunctionProvenanceTableWire {
 ///
 /// Old artifacts fail closed by design: `decode.rs` has no compatibility
 /// decoder, so any schema mismatch (v1–v6) is rejected as
-/// [`HirArtifactError::UnsupportedSchemaVersion`] before the payload is
+/// `HirArtifactError::UnsupportedSchemaVersion` before the payload is
 /// interpreted — never a confusing field-layout error.
 ///
 /// v5 (EOT-3W): the unreleased `HirExpressionKind::Transfer` (EOT-3M) and
@@ -765,7 +868,25 @@ pub struct FunctionProvenanceTableWire {
 /// them a loaded unit misclassifies a selectively imported constant as a type
 /// member and cannot resolve a canonical library member name at all;
 /// schema-v62 artifacts fail closed because the snapshot struct gained fields.
-pub const SCHEMA_VERSION: u32 = 63;
+/// Version 64 adds `kernel_head_defs` to the presentation: the definitions
+/// authored with the keyword kernel declaration head, which Faber re-emission
+/// preserves instead of re-spelling every kernel as the `@ nucleum` annotation
+/// line; schema-v63 artifacts fail closed because the presentation struct
+/// gained a field.
+/// Version 65 adds `FileInterfaceSnapshot::identity`, the stable library
+/// identity of the exported module. A loaded unit carried none, so a backend
+/// that spells library members natively (the Go console write shims, which
+/// install only when both the import path and the interface identity name
+/// `norma:console`) refused a selectively imported `print`/`write_partial` the
+/// direct unit emits; schema-v64 artifacts fail closed because the snapshot
+/// struct gained a field.
+/// Version 66 carries the kernel-eligibility authority: mandatory
+/// mode-independent proof facts per local callable (`HirArtifact::kernel_eligibility`,
+/// with structured reasons and complete direct call edges), imported device
+/// contracts retaining their compiled-body policy, and closed scalar-f32
+/// source proofs on imported ordinary callables in file-interface snapshots;
+/// schema-v65 artifacts fail closed.
+pub const SCHEMA_VERSION: u32 = 66;
 
 /// Portable boundary where a retained runtime shape equality is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1259,6 +1380,9 @@ pub struct HirArtifact {
 
     /// Per-target inferred device requirements (schema v32).
     pub kernel_requirements: KernelRequirementsWire,
+
+    /// Mode-independent original typed-HIR proof facts (schema v66).
+    pub kernel_eligibility: KernelEligibilityWire,
 
     /// Resolved edge-policy dispatch and generic provider facts (schema v33).
     pub tensor_edge_policies: TensorEdgePolicyTableWire,

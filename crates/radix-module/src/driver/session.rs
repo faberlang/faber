@@ -27,6 +27,7 @@ use crate::codegen::{OutputMode, Target};
 use crate::diagnostics::Severity;
 use crate::locale::LocalePack;
 use handroll::FxHashMap;
+pub use radix_types::DeviceMode;
 use radix_types::KernelLowering;
 use std::cell::RefCell;
 use std::fmt;
@@ -157,6 +158,11 @@ pub struct Config {
     /// Emit and build routes never read it.
     pub kernel_lowering: KernelLowering,
 
+    /// Compilation policy for device helpers: `Explicit` (the default) admits
+    /// only explicitly marked device functions; `Eligible` additionally
+    /// admits proved ordinary functions as private device variants.
+    pub device_mode: DeviceMode,
+
     /// When true, `llvm-text` emit for modules with device roles writes the
     /// NVVM device module (kernel bodies, `; @nucleum device-entry`) instead
     /// of the host-partition CPU stub. Set by `radix emit --cuda-descriptor`.
@@ -183,6 +189,14 @@ pub struct Config {
     /// whatever its annotation says. It can only lower a tier. No environment
     /// variable sets it.
     pub deny_kernel_tiers: bool,
+
+    /// Explicit kernel-head normalization for the Faber re-emit: every
+    /// function carrying the nucleum marker re-emits the keyword declaration
+    /// head (`kernel name(..) [mode] ..`) instead of the authored form
+    /// (operator ruling 2026-10-30). Off by default: ordinary `faber format`
+    /// and `faber convert` preserve both authored heads, and only the
+    /// `--normalize-kernel-heads` flag sets this.
+    pub normalize_kernel_heads: bool,
 
     /// Keep the author's constant expressions as written: analysis does not
     /// fold literal-only float expressions to one literal (F9 ruling 31). Set
@@ -235,11 +249,13 @@ impl Default for Config {
             module_name: None,
             no_fuse: false,
             kernel_lowering: KernelLowering::Device,
+            device_mode: DeviceMode::Explicit,
             emit_nvvm_device_module: false,
             import_path_templates: None,
             complexity_budget: None,
             kernel_complexity_budget: None,
             deny_kernel_tiers: false,
+            normalize_kernel_heads: false,
             keep_authored_constants: false,
             preserve_imported_param_access_markers: true,
             defer_imported_praefixum: false,
@@ -269,6 +285,14 @@ impl Config {
     #[must_use]
     pub fn with_defer_imported_praefixum(mut self) -> Self {
         self.defer_imported_praefixum = true;
+        self
+    }
+
+    /// Opt the Faber re-emit in to kernel-head normalization: every kernel
+    /// re-emits the keyword declaration head whatever form was authored.
+    #[must_use]
+    pub fn with_normalize_kernel_heads(mut self) -> Self {
+        self.normalize_kernel_heads = true;
         self
     }
 
@@ -416,6 +440,13 @@ impl Config {
     #[must_use]
     pub fn with_host_kernels(mut self) -> Self {
         self.kernel_lowering = KernelLowering::Host;
+        self
+    }
+
+    /// Select the device-helper compilation policy (`explicit` or `eligible`).
+    #[must_use]
+    pub fn with_device_mode(mut self, mode: DeviceMode) -> Self {
+        self.device_mode = mode;
         self
     }
 

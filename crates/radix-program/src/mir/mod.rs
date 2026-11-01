@@ -1,27 +1,22 @@
-//! Package MIR linking/lowering, FMIR image construction, and artifact
-//! builders (RP5).
+//! Package-level MIR composition, portable images, and interpreted artifact routes.
 //!
-//! RP5: the compiler-owned subset of `crates/faber/src/package/mir/` moved
-//! here — multi-unit lowering/linking/rewrites (`lower`, `link`, `sources`,
-//! `remap`), FMIR image construction (`image`), artifact builders
-//! (`build_package_mir_artifact`, `build_package_fmir_image`,
-//! `build_package_fmir_text_image`),
-//! runtime-requirement collection (`requirements`), the package-MIR driver
-//! (`driver`, `with_lowered_package_mir`), CLI planning (`cli_bind`,
-//! `cli_plan`, `cli_values`), package-MIR diagnostics (`diag`), and the
-//! compiler half of the artifact-manifest writer (`manifest`).
+//! `driver` takes package analysis, qualifies it for MIR, plans CLI input, resolves links,
+//! lowers units, and validates the merged result before lending it to a consumer. Per-module
+//! lowering lives in `radix-mir-lower`; node definitions and validation live in `radix-mir`.
+//! Unit-local definition/type/symbol identities must travel with their matching arenas and
+//! side tables: `link`, `lower`, `sources`, and `remap` establish the merged namespaces.
 //!
-//! INVARIANT: this path links only package-local file namespace calls into one
-//! validated MIR program. It does not use generated Rust metadata as the
-//! runtime model, and unsupported package shapes return diagnostics.
+//! This module owns the public carriers and explicit product callbacks in `MirSeams`, not
+//! product device sessions or external target toolchains. `image` constructs/loads FMIR data;
+//! `routes` reads and writes artifacts and invokes the supplied runner host. A scena artifact
+//! retains a source entry for recompilation, whereas FMIR carries program/type/symbol snapshots.
+//! Neither a decoded image nor a known requirement name is itself proof of executable support.
 //!
-//! Faber product surfaces stay faber-side and enter here through explicit
-//! [`MirSeams`] (the RP4 `EmissionSeams` posture): executed-lane target
-//! resolution, library resolver/cache construction, the `[device]` manifest
-//! projection, the device-section builder, the host-construction route
-//! policy. Nothing here reads the ambient
-//! environment, invokes external tools, or depends on faber's `device/`
-//! subtree.
+//! Unsupported package, CLI, image, and runner shapes return diagnostics rather than fallback
+//! output. Filesystem access occurs in analysis, image, manifest, and route helpers; callbacks
+//! and the supplied `Host` can add product effects. Compiler composition does not launch target
+//! toolchains. See `mir_canonicalize` for the shared post-merge call rewrite and `routes` for
+//! admission, selection precedence, and runtime-error/statistics transport.
 #![allow(dead_code)] // Binary and library targets exercise different package runner surfaces.
 
 #[cfg(feature = "device")]
@@ -31,22 +26,32 @@ mod air_backward;
 mod air_backward;
 mod air_specialize;
 mod cli_bind;
+/// CLI record/dispatch planning and semantic-type import into the entry arena.
 pub(crate) mod cli_plan;
+/// Supported CLI value forms and their lowered runtime record representation.
 pub(crate) mod cli_values;
+/// Conversion of package MIR, lowering, and runner failures to diagnostics.
 pub(crate) mod diag;
 #[cfg(test)]
 mod diag_test;
+/// Qualification, linking, lowering, and callback-scoped validation orchestration.
 pub(crate) mod driver;
+/// FMIR envelope construction/loading and runtime context reconstruction.
 pub(crate) mod image;
 mod kernel_import_calls;
+/// Reachable namespace/library link planning and HIR member-call rewriting.
 pub(crate) mod link;
+/// Per-unit lowering and coherent merge of program identities, arenas, and side tables.
 pub(crate) mod lower;
+/// Source-backed artifact metadata, trusted output paths, and filesystem writes.
 pub(crate) mod manifest;
 #[cfg(feature = "runner")]
+/// Linked scratch-function execution for deferred imported compile-time initializers.
 pub(crate) mod praefixum_link;
 #[cfg(all(test, feature = "runner"))]
 #[path = "praefixum_link_test.rs"]
 mod praefixum_link_test;
+/// Program-text symbol translation into the merged interner.
 pub(crate) mod remap;
 
 #[cfg(test)]
@@ -59,8 +64,11 @@ mod remap_sentinel_test;
 
 #[cfg(test)]
 mod json_import_test;
+/// Runtime name declaration and catalog recognition, not host capability probing.
 pub(crate) mod requirements;
+/// Public artifact builders and fail-closed image runner selection/admission.
 pub(crate) mod routes;
+/// Selected unit-local source-definition rewrites into the package namespace.
 pub(crate) mod sources;
 
 use crate::LibraryImportBinding;
@@ -71,53 +79,57 @@ use crate::library::{
     with_library_cached_analysis_mut,
 };
 
-// ── Faber-supplied seams (RP5) ───────────────────────────────────────────────
+// Product policy enters through callbacks rather than compiler-owned ambient defaults.
 
-/// Executed-lane analysis target resolution (TARGETLANE001 executed-lane
-/// routing). Faber's product resolves the effective MIR-backed target from the
-/// config and the manifest `[build] target`; the compiler subset receives the
-/// resolved target. A manifest that names an unsupported or unreadable target
-/// is an error, never a silent default.
+/// Resolve the effective MIR analysis target from explicit configuration and package metadata.
+///
+/// The product callback owns precedence and manifest reads. Unsupported or unreadable target
+/// metadata must return a diagnostic, never silently choose another target.
 pub type ExecutedLaneTarget =
     fn(&Config, &Path) -> Result<radix_module::codegen::Target, Box<radix_module::Diagnostic>>;
 
-/// Library-interface-cache construction from a driver config. Faber wires its
-/// locale-pack loader; the compiler subset receives the wired cache.
+/// Construct a library interface/analysis cache with the config's target and locale policy.
+///
+/// The product supplies locale loading; package analysis and lowering may reuse the cache only
+/// when its analysis policy matches. The callback has no diagnostic return channel of its own.
 pub type LibraryCacheForConfig = fn(&Config) -> LibraryInterfaceCache;
 
-/// Resolved `[device]` manifest projection (ownership-freeze §4/§5.2): the
-/// `[device]` table stays faber's product view; the compiler subset receives
-/// the resolved config.
+/// Read and project a package's device manifest policy into compiler-owned data.
+///
+/// Returns diagnostics for invalid/unreadable policy. An undeclared device surface is represented
+/// by the default config, not by an error; this callback may read package metadata.
 pub type DeviceConfigForInput = fn(&Path) -> Result<DeviceManifestConfig, Vec<Diagnostic>>;
 
-/// FMIR device-section construction seam (ownership-freeze §5.1). Faber's
-/// `device/` subtree builds the device payload (backend selection, inputs,
-/// step count, MSL/PTX artifacts); the compiler subset receives the builder.
-/// Returns `Ok(None)` when the package carries no device payload.
+/// Construct an optional FMIR device section from the same prepared/lowered package snapshot.
+///
+/// The path labels diagnostics. `Ok(None)` means no payload is supplied, including products with
+/// no enabled device payload builder. Backend artifacts and any construction effects belong to
+/// the callback; failures return diagnostics and must prevent the image from being emitted.
 pub type DeviceSectionBuilder = fn(
     &PreparedPackageMir<'_>,
     &LoweredMirUnit<'_>,
     &Path,
 ) -> Result<Option<FmirDeviceSection>, Vec<Diagnostic>>;
 
-/// Faber-supplied package-MIR seams (RP5).
+/// Explicit product inputs for package MIR analysis, image construction, and execution routes.
 ///
-/// Mirrors the RP3/RP4 `AnalysisSeams`/`EmissionSeams` posture: every faber
-/// product input (executed-lane target, library resolver/cache, `[device]`
-/// projection, device-section builder, toolchain version) enters as an explicit function — no ambient env
-/// reads, no faber product dependency inside `radix-program`
-/// (package-api.md §3/§5).
+/// Function pointers keep compiler composition independent of product caches, locale loaders,
+/// and device-session implementations. Supply mutually consistent target and library policies;
+/// these callbacks are not a promise that any selected backend is compiled in or runnable.
 #[derive(Clone, Copy)]
 pub struct MirSeams {
+    /// Package-analysis policy, including the library resolver used to build import contracts.
     pub analysis: AnalysisSeams,
+    /// Effective MIR analysis target resolution, including product manifest precedence.
     pub executed_lane_target: ExecutedLaneTarget,
+    /// Library cache construction under the selected driver config.
     pub library_cache_for_config: LibraryCacheForConfig,
+    /// Explicit device-manifest projection for source-built packages.
     pub device_config_for_input: DeviceConfigForInput,
+    /// Optional device payload construction during image assembly.
     pub device_section_builder: DeviceSectionBuilder,
-    /// The toolchain version recorded in FMIR images (`faber_cli_version`
-    /// field) and validated at decode. Faber's `CARGO_PKG_VERSION` (the
-    /// product version); supplied as a seam so image bytes keep the faber
-    /// version after the move (RP5 byte-parity).
+    /// Product version stored as `faber_cli_version` and checked by production image decoding.
+    /// This is the caller's toolchain version, not the version of this library crate.
     pub toolchain_version: &'static str,
 }
 use radix_mir::{
@@ -137,8 +149,10 @@ use radix_mir_fmir::{
     decode_binary_image, decode_text_image, encode_binary_image, encode_text_image,
     is_known_host_requirement,
 };
+/// Lowering-owned program/proof carrier shared by package preparation and consumers.
+pub(crate) use radix_mir_lower::lower::LoweredMirUnit;
 use radix_mir_lower::lower::{
-    LoweredMirUnit, MirRuntimeRecordField, MirRuntimeRecordValue, MirTensorEdgePolicyMetadata,
+    MirRuntimeRecordField, MirRuntimeRecordValue, MirTensorEdgePolicyMetadata,
     MirTensorEdgePolicySelector, lower_analyzed_unit,
 };
 use radix_mir_runner::{
@@ -164,84 +178,91 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Per caller/import binding/member, the synthetic function source used by HIR call rewriting.
 type NamespaceCallTargets = HashMap<(PathBuf, DefId, String), DefId>;
+/// Visible member spellings for each caller's namespace binding; empty sets export nothing.
 type NamespaceExports = HashMap<(PathBuf, DefId), BTreeSet<String>>;
+/// Original unit-local definition to merged package source; absent keys preserve the source.
 type SourceRewrites = HashMap<(PathBuf, DefId), DefId>;
-/// Linked const data-member member references: `(caller path, import DefId,
-/// member name) → synthetic def id`. Distinct from [`NamespaceCallTargets`]
-/// so the call rewrite never mistakes a const member for a callable verb.
+/// Const-member references keyed like namespace calls but deliberately kept in a separate map.
+/// A const member must not be rewritten as a callable just because its spelling matches.
 type NamespaceDataMemberTargets = HashMap<(PathBuf, DefId, String), DefId>;
-/// Linked library genus-method call targets (FMIR e2e-hardening CTO-1): per
-/// caller unit, `(entry-side nominal struct DefId, method name) → synthetic
-/// def id` for methods on linked library nominals. The rewrite pass turns
-/// `receiver.method(args)` into `Path(synthetic)(receiver, args)` so the
-/// library's lowered method function (source = the same synthetic) resolves
-/// in the merged program. Keyed per caller path because each unit's imported
-/// nominal carries its own canonical entry-side `DefId`.
+/// Per caller, imported nominal/method to linked function source. The HIR rewrite turns a
+/// receiver call into `Path(synthetic)(receiver, args)`; each caller has its own nominal IDs.
 type MethodCallTargets = HashMap<PathBuf, HashMap<(DefId, String), DefId>>;
+/// CLI record values keyed by the TypeId in the owning unit's type table.
 type CliRecordFieldsByType = HashMap<TypeId, Vec<MirRuntimeRecordField>>;
+/// CLI record plans kept per unit until lowering imports their types into the merged arena.
 type CliEntryRecords = HashMap<PathBuf, CliRecordFieldsByType>;
 
-// Package-MIR linked function-source ids live above every HIR-lowering band
-// (band table in `radix_types::def_id`) or rewritten namespace calls can
-// collide with import/local bindings and lower as indirect calls. The
-// constant's home is `radix_types`.
+/// Start of the package linker's synthetic source range, owned by `radix_types`.
+/// Kept above HIR-lowering allocation ranges so rewritten calls cannot alias imports or locals.
 pub use radix_types::PACKAGE_MIR_SYNTHETIC_DEF_BASE;
+/// Stable target spelling for source-backed package MIR artifacts, not the FMIR image formats.
 pub const PACKAGE_MIR_TARGET_NAME: &str = "scena";
+/// Artifact subdirectory below a package's `target` directory.
 pub const PACKAGE_MIR_ARTIFACT_DIR: &str = "faber-mir";
+/// Metadata filename for the source-backed scena artifact.
 pub const PACKAGE_MIR_MANIFEST_FILE: &str = "image.toml";
+/// Filename used by the package text-image builder.
 pub const FMIR_TEXT_IMAGE_FILE: &str = "image.fmir.txt";
+/// Filename used by the package binary-image builder.
 pub const FMIR_IMAGE_FILE: &str = "image.fmir";
 
+/// Paths returned after writing a source-backed scena manifest.
+///
+/// No compiled program is retained. Running this artifact checks manifest markers and recompiles
+/// its private stored entry path; the source checkout must still be available. Paths are not
+/// guaranteed to remain valid if files are moved or removed after construction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageMirArtifact {
+    /// Created artifact directory under the discovered package root.
     pub root: PathBuf,
+    /// Written metadata file checked before the source entry is recompiled.
     pub manifest_path: PathBuf,
+    /// Entry chosen during preparation; not re-read from the manifest at execution time.
     entry: PathBuf,
 }
 
+/// Location of a text FMIR artifact; holding it does not imply the file was admitted for running.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageFmirTextImage {
+    /// File read and production-decoded by the text image route; it must still exist at run time.
     pub image_path: PathBuf,
 }
 
+/// Location of a binary FMIR artifact; holding it does not imply the file was admitted for running.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageFmirImage {
+    /// File read and production-decoded by the binary image route; it must still exist at run time.
     pub image_path: PathBuf,
 }
 
-/// Product-owned device-selection request used by all route plumbing.
+/// Requested kernel execution posture, distinct from actual backend availability or admission.
 ///
-/// RP5: moved with the compiler subset (the moved driver/image/routes code
-/// consumes it); faber keeps owning the name on its package surface via
-/// re-export, and the resolved `[device]` projection enters radix-program
-/// through [`MirSeams::device_config_for_input`] (ownership-freeze §3
-/// posture).
+/// Selection-aware source runner routes force host-form lowering for a reference/CPU override.
+/// Loaded-image routes cannot re-lower: these requests only choose runner policy there. GPU
+/// execution belongs to the product's in-process device session, not these FMIR runner routes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeviceSelection {
-    /// Resolve against host capability probes; fail closed when the machine
-    /// admits zero or more than one backend.
+    /// Defer backend choice to the consuming product's capability policy. Does not probe here;
+    /// runner routes admit this only for images without a device section and refuse kernels.
     Auto,
-    /// Select the reference route explicitly: kernels lower as ordinary
-    /// functions and run as plain sequential code on the MIR runner, no
-    /// device program, no lanes. The oracle device results are checked
-    /// against. Never a silent fallback of another selection.
+    /// Explicit sequential host reference execution, never an implicit fallback from a GPU.
     Reference,
-    /// Select the CPU device explicitly: processor cores as a device. The
-    /// faber CLI serves it on the CPU device session (kernels on worker
-    /// threads); the package-MIR routes here run it as [`Self::Reference`]
-    /// (kernels lower as ordinary functions and run single-threaded on the
-    /// MIR runner). Never a silent fallback of another selection.
+    /// Explicit CPU request. A product device session may use workers; these package runner
+    /// routes use sequential host-form kernels, just as the reference request does.
     Cpu,
-    /// Select Metal explicitly; never silently falls back.
+    /// Explicit Metal request; runner-only routes reject it rather than silently use the CPU.
     Metal,
-    /// Select CUDA explicitly; never silently falls back.
+    /// Explicit CUDA request; runner-only routes reject it rather than silently use the CPU.
     Cuda,
 }
 
 impl DeviceSelection {
     /// Parse a selection from its stable spelling (`auto` / `reference` /
-    /// `cpu` / `metal` / `cuda`).
+    /// `cpu` / `metal` / `cuda`). Matching is exact and case-sensitive; an unknown or empty
+    /// spelling returns `None`, not `Auto`. No capability probe is performed.
     #[must_use]
     pub fn from_spelling(spelling: &str) -> Option<Self> {
         match spelling {
@@ -254,7 +275,8 @@ impl DeviceSelection {
         }
     }
 
-    /// Stable command and diagnostic spelling.
+    /// Return the stable command/diagnostic spelling accepted by `from_spelling`.
+    /// This reports the request, not a resolved or available backend.
     #[must_use]
     pub const fn spelling(self) -> &'static str {
         match self {
@@ -277,7 +299,8 @@ impl DeviceSelection {
         }
     }
 
-    /// Whether the runner executes `@ kernel` functions under this selection.
+    /// Select the runner's kernel policy: execute only for explicit reference/CPU requests.
+    /// This does not admit a device image or change already-lowered MIR; routes check separately.
     #[must_use]
     pub const fn kernel_policy(self) -> RunnerKernelPolicy {
         match self {
@@ -287,88 +310,138 @@ impl DeviceSelection {
     }
 }
 
+/// Prepared package metadata lent alongside a matching validated `LoweredMirUnit` by the driver.
+///
+/// Produced only after qualification, CLI planning, merging, and validation succeed. The lifetime
+/// marker keeps this callback carrier tied to preparation; it is not an owned executable image.
+/// Device fields are the product's manifest projection, not proof of a built device payload.
 pub struct PreparedPackageMir<'a> {
+    pub device_mode: radix_types::DeviceMode,
     pub entry_path: PathBuf,
+    /// Paths of analyzed package nodes, not linked library sources. Builders sort their displayed
+    /// identities when serializing; this vector itself is not a portable ordering contract.
     pub source_paths: Vec<PathBuf>,
+    /// Sorted unique runtime names collected from the CLI plan and block-level runtime calls.
+    /// Empty means none were collected, not that the host is unnecessary.
     pub runtime_requirements: Vec<String>,
+    /// Constant CLI exit status, if planning found one; `None` means no recorded constant status.
     pub cli_exit_code: Option<i32>,
+    /// Runtime operand-binding metadata for image-style CLI planning; `None` on other plans or
+    /// when no such CLI entry exists. Parsed source arguments may already be embedded in MIR.
     pub fmir_text_cli: Option<FmirTextCliSection>,
-    /// S1-6 vertical-slice device inputs (`[device] inputs`, mapped to f32).
+    /// Named manifest inputs converted by the product to `f32` vectors; empty declares none.
     pub device_inputs: BTreeMap<String, Vec<f32>>,
-    /// S1-6 device request (`[device] device`), if declared.
+    /// Declared device request, if any; `None` leaves selection to the consuming route's default.
     pub device_selection: Option<DeviceSelection>,
     /// S5-U5b declared training step count (`[device] steps`), if declared.
-    /// Absent selects the portable default [`DEFAULT_TRAINING_STEPS`].
+    /// Absent selects the portable default `DEFAULT_TRAINING_STEPS`.
     pub device_steps: Option<u32>,
-    /// Whether the package declared any `[device]` surface (device or
-    /// inputs) — the opt-in that constructs a device payload.
+    /// Whether the product saw an explicit device surface, even if optional values are absent.
+    /// The payload builder uses this as opt-in; it differs from `device_selection.is_some()`.
     pub device_declared: bool,
     _marker: std::marker::PhantomData<&'a ()>,
 }
 
+/// Compiler-owned device policy projected by a product manifest reader.
+///
+/// Default values mean no inputs, no selection/step override, and no declared device surface.
+/// This carrier does not validate backend availability or enforce relationships among its fields;
+/// the product reader and image builder own those checks.
 #[derive(Default)]
 pub struct DeviceManifestConfig {
+    /// Input bindings in deterministic name order; an empty map declares no data inputs.
     pub inputs: BTreeMap<String, Vec<f32>>,
+    /// Optional explicit request; `None` leaves route/payload defaults in force.
     pub selection: Option<DeviceSelection>,
+    /// Optional training step override; `None` leaves the builder's default in force.
     pub steps: Option<u32>,
+    /// Explicit device-surface opt-in, independent of whether input/override values are present.
     pub declared: bool,
 }
 
+/// Owned, unvalidated execution-image data shared by source-built and decoded FMIR routes.
+///
+/// Keep the type snapshot, interner strings, MIR, CLI schema, and validation metadata from the
+/// same assembly. `image` reconstructs arenas, binds runtime arguments, and obtains a fresh
+/// validation token before running. Public construction alone establishes no validation proof.
 pub struct FmirPackageImage {
+    pub device_function_metadata: radix_mir::device::MirDeviceFunctionMetadataMap,
+    pub device_mode: radix_types::DeviceMode,
     pub diagnostic_path: PathBuf,
+    /// Origin/format label for diagnostics, not an execution capability.
     pub format: FmirPackageImageFormat,
+    /// Function name used for runtime CLI binding; builders currently record `run_entry`.
     pub entry_function: String,
+    /// Declared runtime names checked against the catalog before execution; empty is permitted.
     pub runtime_requirements: Vec<String>,
+    /// Optional runtime CLI operand schema; `None` skips that schema's binding step.
     pub cli: Option<FmirTextCliSection>,
+    /// Optional constant CLI status applied after success. The metered path uses an integer
+    /// entry return first and this field as fallback; the unmetered path applies it after running.
     pub exit_code: Option<i32>,
+    /// Serialized semantic type arena whose slots give meaning to the program's TypeIds.
     pub types: TypeTableSnapshot,
+    /// Symbol strings in ID order; rebuilding must preserve this ordering.
     pub interner: Vec<String>,
+    /// MIR to revalidate against the reconstructed arenas and accompanying metadata.
     pub program: MirProgram,
-    /// Optional device payload (N1.7): present only for images whose package
-    /// carries a device program. Drives the route's `requires_device` decision
-    /// in the S1-5 host factory.
+    /// Optional device payload. Presence affects runner admission but does not establish an
+    /// executable device route; explicit reference/CPU requests may still use the host runner.
     pub device: Option<FmirDeviceSection>,
-    /// Source-identity hashes (the A10 identity's source half; consumed by
-    /// the device route's complete-program identity).
+    /// Stored source-content hashes used in device identity. Source-built images collect these
+    /// only with a device payload; decoded images preserve their source-record hashes. Empty
+    /// means no hashes were carried, not that source contents were independently verified.
     pub source_hashes: Vec<String>,
-    /// Struct/variant validation metadata for the merged program (S1 U2
-    /// VALUE members): carried in memory by source-built/loaded images so the
-    /// run path re-validates with the merged variant surface. Decoded
-    /// artifact images carry the default (empty) metadata.
+    /// Aggregate, closure, and other validation side tables for the program. Source-built images
+    /// snapshot them; decoded artifacts currently use empty defaults and can fail revalidation
+    /// when their MIR requires facts that the serialized image does not restore.
     pub validation: FmirValidationMetadata,
 }
 
+/// Origin label used when reporting image errors; all variants still require validation to run.
 #[derive(Clone, Copy)]
 pub enum FmirPackageImageFormat {
+    /// Constructed directly from a lowered package, retaining in-memory validation side tables.
     Source,
+    /// Decoded from the TOML envelope with embedded MIR JSON.
     FmirText,
+    /// Decoded from the binary postcard envelope.
     Fmir,
 }
 
+/// Link policy selected by the driver, independent of the requested kernel backend.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PackageMirConsumer {
+    /// Inline eligible library bodies into the package for interpreted execution.
     Interpreted,
+    /// Keep library calls provider-backed for the external target's own handling.
     ExternalTarget,
 }
 
 /// Explicit scope for a package test MIR link.
 ///
-/// Roots are [`AnalyzedProgram::roots`]. The consumer names one remapping
-/// host and the original HIR identities it will execute. The generic package
-/// linker does not depend on `proba`; it only carries these source identities
-/// through its synthetic function remap.
+/// Roots come from `AnalyzedProgram::roots`, not the requested function list, and must be
+/// nonempty. The linker retains their local import closure plus the named remapping host, then
+/// resolves each requested original HIR definition to exactly one merged MIR function. Missing
+/// or ambiguous function sources return diagnostics. An empty function list requests no IDs,
+/// not an empty linked program. The default scope has an empty anchor and must be filled before
+/// linking a normal package; this carrier performs no validation on construction.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TestPackageScope {
-    /// Named remapping/type-identity host for the linked test program.
+    /// Named remapping/type-identity host; must identify an analyzed package node. It is retained
+    /// even when outside the roots' local import closure.
     pub remap_anchor: PathBuf,
-    /// Original `(module path, HIR definition)` identities to hand back after
-    /// merged MIR lowering.
+    /// Original `(module path, HIR definition)` identities to resolve after merged lowering.
+    /// Paths must use the package node spelling; definitions must exist in retained units and
+    /// have a unique lowered body. Duplicate requests share a map key in the returned result.
     pub functions: Vec<(PathBuf, radix_module::hir::DefId)>,
 }
 
 impl TestPackageScope {
     /// Test-link scope from an analyzed program: explicit program roots plus
-    /// one named remapping host.
+    /// one named remapping host. Copies the program's test remapping anchor and retains the
+    /// requested function list unchanged; this constructor does not verify path membership or
+    /// that definitions exist. The linked-test driver checks those facts and roots reachability.
     #[must_use]
     pub fn for_program(
         package: &AnalyzedProgram,
@@ -381,56 +454,83 @@ impl TestPackageScope {
     }
 }
 
-/// Caller-visible identity map for functions in a linked package test MIR.
+/// Original `(module path, HIR definition)` to merged MIR function identity for requested tests.
+///
+/// Keys use the same path spelling as `TestPackageScope::functions`; values belong only to the
+/// linked program lent with the map. An empty request can yield an empty map. Do not reuse values
+/// in another program or assume IDs are function-vector offsets.
 pub type TestFunctionIds = HashMap<(PathBuf, radix_module::hir::DefId), radix_mir::MirFunctionId>;
 
+/// CLI lowering decisions; a default plan introduces no records, dispatch, or runtime schema.
 #[derive(Default)]
 struct CliPackagePlan {
+    /// Unit-local record types and values to materialize during entry/command lowering.
     entry_records: CliEntryRecords,
+    /// Selected mounted subcommand, or no dispatcher for a root/non-CLI/check-only plan.
     dispatch: Option<CliDispatchPlan>,
+    /// Planned constant CLI status; absent when no such status is available.
     exit_code: Option<i32>,
+    /// Whether requirement collection must declare access to program arguments.
     uses_cli_runtime: bool,
+    /// Deferred operand schema for image-style planning, absent for parsed/check-only plans.
     fmir_text_cli: Option<FmirTextCliSection>,
 }
 
+/// Select when CLI values become concrete, without conflating checking with empty runtime argv.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CliPlanningMode {
+    /// Parse supplied arguments now and choose a root entry or mounted command.
     Parsed,
+    /// Emit a supported root operand schema for binding when the image runs.
     FmirTextRuntime,
     /// `faber check --lower`: plan a single-command root entry without
     /// argumenta, since the argv is a runtime question.
     Check,
 }
 
+/// Selected command source and identity adjustments needed for the entry-side dispatch call.
 struct CliDispatchPlan {
+    /// Command's owning unit, not necessarily the package's entry unit.
     unit_path: PathBuf,
+    /// Function name resolved in that unit's interner before package remapping.
     function: Symbol,
+    /// Optional argument-record type translations; absent when no translation is needed.
     record_type_rewrite: Option<CliRecordTypeRewrite>,
 }
 
+/// Explicit source-to-target record type pairs; IDs are meaningful only in the planning arenas.
 struct CliRecordTypeRewrite {
     types: Vec<(TypeId, TypeId)>,
 }
 
+/// Borrowed option declaration plus its resolved binding spelling for record construction.
 struct PlannedCliOption<'a> {
     option: &'a CliOption,
     binding_name: String,
 }
 
+/// Borrowed positional operand plus its resolved binding spelling, kept in declaration order.
 #[derive(Clone)]
 struct PlannedCliOperand<'a> {
     operand: &'a CliOperand,
     binding_name: String,
 }
 
+/// Coherent link plan consumed by HIR rewriting and per-unit lowering.
+///
+/// Path-qualified keys refer to original analyses; synthetic values refer to the common package
+/// namespace. Keep the source map, imported metadata, and allocation counter together.
 struct PackageMirLinks {
+    /// Namespace function-call rewrites, separate from const-member and method rewrites.
     calls: NamespaceCallTargets,
     /// Call-site-specific targets for concrete AIR instances. Namespace calls
     /// share one import/member target until package planning resolves their
     /// concrete generic key; this map then gives each call its instance
     /// synthetic source identity.
     air_calls: HashMap<(PathBuf, u32, u32, DefId), DefId>,
+    /// Export spellings used to validate namespace member access during rewriting.
     namespaces: NamespaceExports,
+    /// Unit-local sources mapped to package synthetic definitions.
     sources: SourceRewrites,
     /// Optional/default parameter metadata for each linked function source,
     /// keyed by the synthetic definition id assigned by the package linker.
@@ -453,13 +553,10 @@ struct PackageMirLinks {
     /// const declaration; the entry lowering transplants the const value into
     /// the entry analysis before the entry lowers.
     data_members: Vec<DataMemberLink>,
-    /// Library genus-method call targets keyed by caller unit path
-    /// (FMIR e2e-hardening CTO-1).
+    /// Library struct-method call targets keyed by caller unit path.
     method_targets: MethodCallTargets,
-    /// Imported-device routes joined to synthetic template source `DefId`s
-    /// (KPC-WIRE): each device-bearing linked-library function carries its
-    /// provider identity + v2 device contract, ready for the device-aware
-    /// package instantiation index.
+    /// Imported device routes joined to synthetic template sources. Provider identity and
+    /// carried device contracts accompany instantiation; they are not reconstructed from names.
     imported_device_routes: Vec<(DefId, radix_mir_lower::lower::ImportedDeviceRoute)>,
 }
 
@@ -487,15 +584,11 @@ struct LibraryLinkTarget {
 }
 
 impl FmirPackageImage {
-    /// The selection request recorded in the image's `device` section
-    /// (fallback `auto` when the image carries none). An unknown selection id
-    /// recorded on the image is representable on the packet but rejected
-    /// fail-closed here — never silently remapped to `auto` or a compiled-in
-    /// backend (DDCP2 gate bullet 4). The same holds for an explicit `amd`
-    /// selection (AMD-A3): AMDGPU is a radix compiler leaf, not a productized
-    /// faber backend — the product backend set stays Metal + Cuda
-    /// (amd-gpu-target goal boundary) until the operator authorizes the
-    /// product-backend stage, so `amd` fails closed at selection resolution.
+    /// Resolve the stored selection, defaulting to auto only when no device section exists.
+    ///
+    /// AMD and unknown wire selections return diagnostics because this route has no matching
+    /// product backend. Representability in the format must not silently broaden execution
+    /// support. This resolution does not itself check runner admission or backend availability.
     fn route_selection(&self) -> Result<DeviceSelection, Vec<Diagnostic>> {
         let Some(device) = &self.device else {
             return Ok(DeviceSelection::Auto);
@@ -519,12 +612,10 @@ impl FmirPackageImage {
     }
 }
 
-/// FNV-1a 64-bit idiom for the S1/S2 SOURCE-identity surface only
-/// ([`crate::mir::fnv64_hex`] — the embedded-image fingerprint and the A10
-/// identity's source half). This is the separate source-identity FNV surface
-/// explicitly preserved by ddpp0-contract §`FnvRemoval`; it is NOT the removed
-/// backend-artifact FNV provenance (B1–B7). Standard FNV-1a, identical to the
-/// deleted `radix_mir_fmir::fnv1a64`.
+/// Compute standard 64-bit FNV-1a with wrapping multiplication over the exact input bytes.
+///
+/// Used for source-content identities and embedded-image fingerprints, not cryptographic
+/// authentication or backend artifact integrity. Empty input returns the FNV offset basis.
 #[must_use]
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
     const FNV1A64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -537,19 +628,22 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// FNV-1a provenance hash idiom for image artifacts: a fixed-width hex
-/// digest under an `fnv64:` prefix.
+/// Format the byte hash as `fnv64:` followed by exactly sixteen lowercase hexadecimal digits.
+///
+/// Uses `fnv1a64`; no filesystem or encoding normalization is applied and collisions are possible.
 #[must_use]
 pub fn fnv64_hex(bytes: &[u8]) -> String {
     format!("fnv64:{:016x}", fnv1a64(bytes))
 }
 
-/// Read a package source file and produce its fmir-text source-identity
-/// record (relative path + FNV hash). Source identities ride images that
-/// carry a device payload (the A10 identity's source half).
+/// Read a source file's exact bytes and return its displayed path plus FNV content hash.
+///
+/// Used by text and binary image headers even without a device section. Paths are displayed
+/// relative to `package_root` when lexically under it, otherwise whole; the root is not a
+/// containment check. This records current bytes, not proof that they match earlier analysis.
 ///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns a diagnostic at `path` when the file cannot be read. No output files are written.
 pub fn source_identity(
     path: &Path,
     package_root: &Path,
@@ -566,9 +660,8 @@ pub fn source_identity(
     })
 }
 
-// Submodule items are imported here (sibling modules reach each other
-// through `use super::*`); the explicit re-exports below carry the seams
-// faber's package surface (and fhir.rs) depend on.
+// Shared imports keep the carriers and their sibling implementation modules on one identity
+// vocabulary. Public re-exports below expose the owning implementation's contract to consumers.
 use cli_bind::bind_fmir_text_runtime_cli;
 use cli_plan::{
     NominalImportContext, build_nominal_remap, build_variant_remap, command_cli_args_type,
@@ -609,20 +702,16 @@ use sources::{
     rewrite_generic_param_sources, rewrite_program_sources, rewrite_templates_sources,
 };
 
-// The moved helpers live in `pub(crate)` submodules; re-export the ones
-// faber's package surface re-exports (`pub use` so `radix_program::mir::…`
-// reaches them for dependency crates).
+/// Package MIR diagnostic construction, implemented in `diag`.
 pub use diag::mir_diag;
+/// Production FMIR envelope decoding, implemented in `image`; MIR is revalidated only when run.
 pub use image::{load_fmir_image, load_fmir_text_image};
+/// Metadata escaping/path display policy, implemented in `manifest`.
 pub use manifest::{escape_toml_basic_string, relative_or_display};
 
-// The LLVM package-emission lane (package/llvm.rs) canonicalizes direct
-// definition callees before the host-partition boundary-ABI gate.
 /// CLI-checking interpreted probe used by `faber check --lower`.
 pub use driver::with_check_lowered_package_mir;
-/// Test-facing interpreted-consumer probe (the `faber run` consumer). Faber's
-/// device tests and the radix-program mir tests use it; exposed as a normal
-/// entry so dependency crates can reach it.
+/// Interpreted-consumer probe with linked library bodies, implemented in `driver`.
 pub use driver::with_interpreted_lowered_package_mir;
 /// [`with_linked_test_package_mir`] with the whole lowered unit (device
 /// session test routes).
@@ -630,13 +719,17 @@ pub use driver::with_linked_test_package_lowered_mir;
 /// Link an already-analyzed package's explicit test roots into one validated
 /// MIR program and hand back the original-test identity map.
 pub use driver::with_linked_test_package_mir;
+/// External-target package probe, implemented in `driver`; library calls remain provider-backed.
 #[allow(unused_imports)] // external backend harnesses consume the public package-MIR callback.
 pub use driver::with_lowered_package_mir;
+/// Direct statement-call normalization and revalidation, forwarded to `mir_canonicalize`.
 pub use lower::canonicalize_direct_definition_callees;
 
-/// Imported target-entry facts from package lowering (KPC-EMIT,
-/// `device-fragments-v2`): the concrete `ImportedDeviceRegistration` rows on
-/// a package-lowered [`LoweredMirUnit`] translated to target-admission facts.
+/// Translate concrete imported-device registrations from a lowered package to admission facts.
+///
+/// Preserves registration order and source/function IDs; no registrations yields an empty vector.
+/// IDs must already belong to the linked program. This projection does not merge local roles or
+/// check backend capabilities.
 ///
 /// This is the package-path exposure of the registration carrier — the same
 /// translation the radix-module driver performs for its text-target handoff.
@@ -674,16 +767,21 @@ pub fn imported_entry_facts(
         .collect()
 }
 
+/// Binary image route-inspection result, owned by `routes`.
 pub use routes::FmirImageRouteDecision;
+/// Loaded-HIR package execution, implemented in `routes`.
 #[cfg(feature = "hir-fhir")]
 pub use routes::run_package_mir_from_loaded;
+/// Interpreted CLI binding callback, implemented in `routes`.
 pub use routes::with_interpreted_bound_package_mir;
+/// Source-backed artifact/check/run APIs and started-run statistics, implemented in `routes`.
 #[allow(unused_imports)]
 pub use routes::{
     PackageRunStats, build_package_mir_artifact, check_package_fmir_route,
     check_package_scena_route, run_package_mir, run_package_mir_artifact,
     run_package_mir_with_selection, run_package_mir_with_selection_and_stats,
 };
+/// FMIR image build/load/run APIs, implemented in `routes`.
 #[allow(unused_imports)] // FMIR stages consume this crate-visible image API.
 pub use routes::{
     build_package_fmir_image, build_package_fmir_text_image, fmir_image_route_decision,
@@ -692,6 +790,7 @@ pub use routes::{
     run_package_fmir_text_image_with_selection,
 };
 
+/// Decode-only artifact summaries for package tests; these do not establish execution admission.
 pub mod test_support;
 
 #[cfg(test)]

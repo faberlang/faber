@@ -1,11 +1,5 @@
 {
   "targets": {
-    "clif": {
-      "outcome": "known-fail",
-      "phase": "emit",
-      "diagnostic_contains": "clif-subset",
-      "reason": "The clif package emitter declines this case at emit: the MIR capability classifier reports the `clif-subset` issue before any code is generated, so the fs leaf (`solum`) is never lowered and the object is never linked. The clif lane carries no `solum:*` leaf port yet; re-measure this row when that port lands."
-    },
     "c": {
       "outcome": "known-fail",
       "phase": "emit",
@@ -27,8 +21,8 @@
     "python": {
       "outcome": "known-fail",
       "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `fs/fs-path-leaf` proof is never lowered. Re-measure this row when the python package assembly lands."
+      "diagnostic_contains": "the fs leaf is not supported on the python target (route `solum:iunge`)",
+      "reason": "The python target has no port of the fs leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     }
   }
 }

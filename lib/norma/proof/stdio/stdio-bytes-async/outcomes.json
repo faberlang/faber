@@ -6,12 +6,6 @@
       "diagnostic_contains": "package_target_unsupported",
       "reason": "C has no package emit path yet: `faber emit -t c` fails closed on this package with the `package_target_unsupported` issue before any leaf gate or bits gate runs, so no C code is produced. The C build and run recipe arrives with the first carried leaf; re-measure this row then."
     },
-    "clif": {
-      "outcome": "known-fail",
-      "phase": "build",
-      "diagnostic_contains": "clif-subset",
-      "reason": "The clif package builder declines this case before any code is generated: the MIR capability classifier reports the `clif-subset` issue, so the package is never lowered. Re-measure this row when the clif lane carries the surface this proof imports."
-    },
     "go": {
       "outcome": "known-fail",
       "phase": "build",
@@ -33,8 +27,8 @@
     "python": {
       "outcome": "known-fail",
       "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `stdio/stdio-bytes-async` proof is never lowered. Re-measure this row when the python package assembly lands."
+      "diagnostic_contains": "the stdio leaf is not supported on the python target (route `consolum:hauri`)",
+      "reason": "The python target has no port of the stdio leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     }
   }
 }

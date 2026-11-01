@@ -102,6 +102,7 @@ lege = "đọc"
 lineam = "dòng"
 omnia = "tất_cả"
 machina = "thiết_bị"
+idonea = "đủ_điều_kiện"
 scriptum = "văn_bản_hóa"
 sparge = "rải"
 ut = "như"
@@ -3284,6 +3285,10 @@ help = "đồng bộ chế độ tham số giữa bên gọi và bên được g
 message = "không thể truyền tham số `de` vào vị trí `in` hoặc `ex`"
 help = "đồng bộ chế độ tham số giữa bên gọi và bên được gọi"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "kernel argument thứ {position}{?binding| (`|`)} ghi được và dùng chung vùng lưu trữ với argument thứ {overlap}"
+help = "kernel ghi vào các argument `{in}` và `{own}` của mình trong khi mọi argument vẫn sống suốt toàn bộ lần chạy, nên hai argument không được cùng trỏ vào một vùng lưu trữ; hãy truyền các tensor rời nhau, hoặc buộc một bản sao độc lập bằng `← {copy}` / `materialize()` trước"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "không thể truyền một giá trị `ref` đến vị trí `mut` hoặc `own`"
 help = "truyền một giá trị `mut` hoặc `own`, hoặc liên kết qua `copy`"
@@ -4361,6 +4366,48 @@ help = "hãy cài opt của LLVM bên cạnh llvm-as hoặc trong PATH, rồi x�
 message = "clang liên kết {path} thất bại: {detail}"
 help = "hãy kiểm tra clang hoạt động và kho lưu trữ runtime khớp với trình biên dịch này; chi tiết là đầu ra của chính clang"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "các kernel này phụ thuộc lẫn nhau: `{writer}` ghi và `{reader}` đọc{?buffer| cùng `|`}."
+help = "{?writer_at|Lần ghi ở |. }{?reader_at|Lần đọc ở |. }Cho giá trị một tensor riêng giữa hai lần gọi, hoặc sắp xếp lại các lần gọi để lần đọc diễn ra trước lần ghi theo sau."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "một kernel đọc `{buffer}` trước khi có giá trị nào được lưu vào nó"
+help = "truyền một giá trị vào, hoặc lấp đầy tensor bằng một lần gọi kernel trước đó trước khi nó được đọc"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "kernel `{kernel}` dùng một dạng mà thiết bị {device} không thể khởi chạy"
+help = "soát tham số và thân của kernel với các dạng mà thiết bị đã chọn hỗ trợ, hoặc chọn thiết bị khác"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "kernel `{kernel}` trộn các phép toán mà thiết bị {device} không thể khởi chạy riêng"
+help = "chia kernel để mỗi lần gọi gói một phép toán, hoặc chạy gói trên thiết bị hỗ trợ tổ hợp này"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "thiết bị {device} từ chối chương trình này: {reason}"
+help = "lý do nêu điều thiết bị giới hạn; thay đổi chương trình hoặc chọn thiết bị khác"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "thiết bị {device} gặp lỗi khi chạy chương trình này: {reason}"
+help = "lý do nêu điều thiết bị trả về; kiểm tra thiết bị và đầu vào của kernel rồi chạy lại"
+
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "build gói C cần trình biên dịch C (`cc`, `gcc` hoặc `clang`) trên PATH, và không tìm thấy trình nào"
+help = "hãy cài đặt GCC hoặc Clang, hoặc đảm bảo một trong `cc`, `gcc`, `clang` có trên PATH, rồi build lại"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "không thể khởi tạo runtime C nhúng: {detail}"
+help = "nhị phân faber này nhúng header runtime C; hãy báo cáo lỗi này như một khuyết điểm đóng gói"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "{step} với '{compiler}' thất bại: {detail}"
+help = "trình biên dịch C đã từ chối đơn vị được phát hành; chi tiết là đầu ra của chính trình biên dịch"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "{step} với '{compiler}' thất bại: {detail}"
+help = "trình biên dịch C không thể liên kết tệp nhị phân; chi tiết là đầu ra của chính trình liên kết"
+
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
@@ -4421,6 +4468,10 @@ help = "Kiểm tra lý do và dùng dạng kernel được thiết bị đã ch�
 [diagnostics.INFO001.issues.avoidable_sync]
 message = "kernel `{kernel}`: {kind} của nó trên {partitions} phân vùng có thể tránh được: {avoidable} ({reason})"
 help = "Theo lý do kiểm tra để tìm phần phụ thuộc. Giữ các lượt đọc và ghi đã phân vùng trong cùng lane, và khi có thể hãy dùng bố cục bộ đệm tương ứng."
+
+[diagnostics.INFO001.issues.device_eligibility]
+message = "hàm `{function}` (định nghĩa {function_id}): tư cách thiết bị {status}; lý do [{reasons}]; phần phụ thuộc [{dependencies}]"
+help = "Tư cách mô tả bằng chứng đã lưu, độc lập với chế độ biên dịch. Một hàm đã chứng minh chỉ chạy trên thiết bị khi chế độ đã chọn và phạm vi đang hoạt động cho phép."
 
 [diagnostics.SEM008.issues.region_facts_not_built]
 message = "dữ liệu vùng mượn chưa được dựng cho '{construct}'; bộ kiểm tra mượn đóng cửa thay vì xấp xỉ"

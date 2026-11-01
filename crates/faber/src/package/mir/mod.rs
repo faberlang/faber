@@ -93,7 +93,14 @@ fn device_section_builder(
             &lowered.companions,
             declared_steps,
             &lowered.device_function_metadata,
-        )?
+        )
+        .map_err(|mut diagnostics| {
+            super::device::attach_dependency_cycle_locations(
+                &mut diagnostics,
+                &prepared.entry_path,
+            );
+            diagnostics
+        })?
     else {
         // The selected entry lowers to no compute kernel: no device
         // payload. An explicit GPU request fails closed at run time
@@ -392,7 +399,7 @@ pub struct DeviceRunReceipt {
     pub module_compile_ns: u64,
     /// The session window: host interpretation of the entry plus device
     /// execution, in nanoseconds. Not GPU time; the dispatcher's
-    /// [`RuntimeStats::gpu_busy_ns`] is the device-only figure.
+    /// `RuntimeStats::gpu_busy_ns` is the device-only figure.
     pub execution_ns: u64,
     /// The session's runtime counters.
     pub runtime: radix_device_core::runtime::RuntimeStats,
@@ -597,7 +604,7 @@ fn run_package_with_admitted_session<H: radix_mir_runner::Host + ?Sized>(
 
 /// [`run_package_on_device_session_with_stats`] for the `auto` selection: the
 /// package is prepared once, and the lowered unit that answers "does it declare
-/// a kernel" ([`lowered_declares_kernels`]) is the unit the device run
+/// a kernel" (`lowered_declares_kernels`) is the unit the device run
 /// executes. `Ok(None)` means the package declares no kernel (nothing was
 /// admitted or run; the CPU route runs it), exactly as
 /// [`package_declares_kernels`] answers. Admission happens only once a kernel
@@ -907,7 +914,12 @@ fn session_dispatcher(
         None
     };
     let (mut image, omitted, image_timing) =
-        device_image_for_lowered_with(lowered, backend, cuda_libdevice.as_deref(), true)?;
+        device_image_for_lowered_with(lowered, backend, cuda_libdevice.as_deref(), true).map_err(
+            |mut diagnostics| {
+                super::device::attach_dependency_cycle_locations(&mut diagnostics, input);
+                diagnostics
+            },
+        )?;
     let image_build_ns = elapsed_nanoseconds(image_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
     if image.kernels.is_empty() {
@@ -1050,6 +1062,15 @@ fn session_dispatcher(
         dispatcher.borrow_mut().set_placement(plan);
     }
     dispatcher.borrow_mut().set_backward_functions(backward);
+    dispatcher.borrow_mut().set_inferred_entries(
+        lowered
+            .device_function_metadata
+            .iter()
+            .filter_map(|(variant, row)| {
+                (row.origin == radix_mir::MirFunctionOrigin::InferredKernelEntry)
+                    .then_some((row.identity.parent, *variant))
+            }),
+    );
     super::device::install_fault_sites(&fault_sites, |entry, sites| {
         dispatcher.borrow_mut().set_fault_sites(entry, sites);
     });
@@ -1140,6 +1161,12 @@ pub(crate) fn run_admitted_device_session<H: radix_mir_runner::Host + ?Sized>(
             host,
             radix_mir_runner::RunnerKernelPolicy::Dispatch,
             Some(&hook),
+            &lowered
+                .device_function_metadata
+                .values()
+                .filter(|row| row.origin == radix_mir::MirFunctionOrigin::InferredKernelEntry)
+                .map(|row| row.identity.parent)
+                .collect::<Vec<_>>(),
         )
     } else {
         radix_mir_runner::run_function_with_kernel_dispatcher_and_stats(
@@ -1238,11 +1265,21 @@ impl DeviceSessionRun {
 /// session (admitting a GPU or failing closed with `E_DEVICE_NONE_ADMITTED`),
 /// and a package without kernels runs on the CPU route unchanged.
 ///
+/// The question is answered from the HOST form (the sequential oracle), not
+/// the device form: a kernel whose device form refuses to lower still
+/// declares a kernel, and answering through the same failing lowering
+/// misclassified such packages as kernel-free, so the `cpu`/`auto` fallback
+/// paths silently ran the reference route with no diagnostic. The host form
+/// carries the same `shader_stage` and lowers every package the front end
+/// accepts (it is the form the reference route itself runs), so the answer
+/// stands even when the device form refuses.
+///
 /// # Errors
-/// Structured diagnostics when the package does not lower.
+/// Structured diagnostics when the package does not lower in the host form.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn package_declares_kernels(config: &Config, input: &Path) -> Result<bool, Vec<Diagnostic>> {
-    with_interpreted_lowered_package_mir(config, input, lowered_declares_kernels)
+    let host_form = config.clone().with_host_kernels();
+    with_interpreted_lowered_package_mir(&host_form, input, lowered_declares_kernels)
 }
 
 /// Whether a lowered unit contains a compute-shader function. The lowered
@@ -1259,7 +1296,7 @@ fn lowered_declares_kernels(lowered: &radix::module::mir::LoweredMirUnit<'_>) ->
 }
 
 /// The registry of the `--device cpu` route: one CPU runtime over the
-/// process-wide lane engine ([`super::device::CpuLaneEngine`]). The worker
+/// process-wide lane engine (`super::device::CpuLaneEngine`). The worker
 /// budget is shared by all logical partitions. `auto` never uses this registry.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn cpu_device_registry(

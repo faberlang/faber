@@ -77,6 +77,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -117,6 +118,16 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         shape_obligations: crate::artifact::ShapeObligationTableWire::default(),
         contract_roles: crate::artifact::ContractRolesWire::default(),
         kernel_requirements: crate::artifact::KernelRequirementsWire::default(),
+        kernel_eligibility: crate::KernelEligibilityWire {
+            functions: vec![(
+                DefId(0),
+                crate::FunctionEligibilityWire {
+                    status: crate::EligibilityStatusWire::Unproven,
+                    reasons: vec![crate::EligibilityReasonWire::MissingBody],
+                    dependencies: Vec::new(),
+                },
+            )],
+        },
         tensor_edge_policies: crate::artifact::TensorEdgePolicyTableWire::default(),
         display_tokens: DisplayTokensWire {
             true_: "true".to_string(),
