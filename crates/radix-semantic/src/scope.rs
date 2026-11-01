@@ -4758,9 +4758,6 @@ impl Resolver {
     /// Return whether `rumpe` may target an enclosing breakable scope.
     ///
     /// Loops and breakable blocks both qualify; `perge` still requires `in_loop`.
-    ///
-    /// Like `in_loop`, stops at the first function frame, so an enclosing function's loop or
-    /// breakable block cannot authorize control transfer out of a nested function/closure.
     #[must_use]
     pub fn in_breakable(&self) -> bool {
         let mut scope_id = Some(self.current_scope);

@@ -5,13 +5,10 @@
 //! `typecheck`; match coverage belongs to `exhaustive`. This is a recursive HIR
 //! classification, not the control-flow graph used by MIR.
 //!
-//! `analyze` borrows HIR, its matching type arena, and closed enum-variant lists
-//! keyed by definitions from the same analysis. The semantic coordinator runs it
-//! after typecheck and the optional exhaustiveness diagnostic pass; coverage is
-//! still consulted here when those diagnostics are disabled. No HIR or side
-//! tables are changed. Missing-return errors accumulate in the returned list;
-//! there is no file access, execution, or process termination. The coordinator
-//! then continues with cursor-escape analysis and other post-typecheck checks.
+//! This pass owns exactly that contract. It runs after typecheck, when
+//! expression/statement types and function result types are settled, and after
+//! `exhaustive`, reusing that pass's coverage helper to decide whether a
+//! `discerne` can fall out the bottom for an uncovered value.
 //!
 //! A terminating construct returns or diverges, so its end is not reached.
 //! `Redde`, `Throw`, and `Panic` terminate; a plain tail value does not substitute
