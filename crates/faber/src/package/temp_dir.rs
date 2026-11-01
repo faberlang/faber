@@ -1,7 +1,10 @@
-//! Unique temporary directories for staged writes.
+//! Exclusive temporary-directory creation for staged package and tooling output.
 //!
-//! One place owns the exclusive-create retry policy, so every caller that
-//! needs a private temp directory (generated crates, lint staging) shares it.
+//! Callers provide an existing parent and a path-safe label; this module creates a fresh
+//! child or returns a diagnostic. Time and process identity reduce collisions, while
+//! `create_dir` supplies exclusivity even when the wall clock repeats. Returned paths have
+//! no automatic cleanup guard: callers own removal, publication, and any permission policy.
+//! Staging and rename/rollback decisions live in the calling build or tooling module.
 
 use std::fs;
 use std::io;
@@ -10,7 +13,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use radix::module::diagnostics::Diagnostic;
 
-/// Monotonic nanoseconds since the Unix epoch for unique temp path names.
+/// Read wall-clock nanoseconds since the Unix epoch as a naming nonce, not a monotonic clock.
+///
+/// Values may repeat or decrease; callers must use exclusive creation rather than assume
+/// uniqueness.
+///
+/// # Errors
+/// Returns a package diagnostic if the system clock precedes the epoch.
 pub(super) fn process_nanos() -> Result<u128, Box<Diagnostic>> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -22,11 +31,15 @@ pub(super) fn process_nanos() -> Result<u128, Box<Diagnostic>> {
         .map(|duration| duration.as_nanos())
 }
 
-/// Create a unique temporary sibling directory for staged writes.
+/// Exclusively create a temporary child of `parent` for staging beside the final output.
 ///
-/// Crate-internal shared mechanism for exclusive temp-root creation: any
-/// caller that needs a private temp directory must come through here so the
-/// exclusive-create retry policy lives in exactly one place.
+/// `parent` must already exist and `label` must be a single path-safe name fragment; neither
+/// is created or sanitized here. Success transfers cleanup responsibility to the caller.
+/// Permissions follow `fs::create_dir` and the host's defaults, not a private-mode guarantee.
+///
+/// # Errors
+/// Retries only `AlreadyExists`, up to 128 names. Returns a diagnostic for clock failure,
+/// another filesystem error, or exhausted collisions; leaves any pre-existing path untouched.
 pub(crate) fn unique_temp_sibling(parent: &Path, label: &str) -> Result<PathBuf, Box<Diagnostic>> {
     for attempt in 0..128_u32 {
         let nonce = process_nanos()?;
@@ -36,6 +49,7 @@ pub(crate) fn unique_temp_sibling(parent: &Path, label: &str) -> Result<PathBuf,
         ));
         match fs::create_dir(&path) {
             Ok(()) => return Ok(path),
+            // Never reuse a pre-existing directory: it may belong to another build.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => {
                 return Err(Box::new(crate::exit_status::write_diagnostic_error(

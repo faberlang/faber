@@ -1,94 +1,67 @@
-//! Checked schema subset/compatibility operations (census-types S2-U4).
+//! Name-based projection compatibility for relational schema metadata.
 //!
-//! [`schema_subset`] proves **`O ⊆ I`** for two relational schema definitions
-//! over the S2-U2 metadata model ([`SchemaDef`]): every visible column of `O`
-//! exists in `I` by public name (after alias resolution — the public name is
-//! the post-alias visible identity result rows are keyed by; fixture-contract
-//! §7) with a compatible Faber type (docs/design/relational-views.md §2.3,
-//! §4.5; D1 lock 2).
+//! `schema_subset(types, output, input)` checks that every declared output column exists in
+//! the input and can receive its values. Matching uses public names, not source aliases or
+//! order indices. Extra input columns are legal: a heading is not a complete source catalog.
 //!
-//! The operation is pure metadata: no DB, no plan, no provider. It is the
-//! schema-side proof that a narrower compatible output schema proves `O ⊆ I`
-//! (plan.md S2 acceptance item 3), for S3's `filtrum<I,O>` typecheck to
-//! consume before plan construction.
-//!
-//! # Decided rule cells (named for S2-U6 review)
-//!
-//! - **Matching key**: public name. Columns match when `O.name == I.name`;
-//!   the source mapping (D4 field 2) is not compared — each schema's source
-//!   rows are its own metadata, validated within the schema (DUP-RESOLVED,
-//!   S2-U2) and against the relation at admission (MISSING-1, S5/S6), never
-//!   by the subset check. Column order is per-schema canonical metadata and
-//!   plays no role in the subset relation (matching is a name-based set
-//!   membership, design §2.3 "Membership in `I` and `O` is a per-schema
-//!   property").
-//! - **Type-compatibility direction**: `is_assignable(I.ty, O.ty)` — a value of
-//!   `I`'s column type must be usable where `O` expects one, because
-//!   projection data flows `I → O` (design §4.5 "checked by name and
-//!   compatible type"). The language's own semantic-compatibility relation
-//!   ([`TypeTable::is_assignable`]) supplies the implicit edges — lossless
-//!   integer widening (`i32 → i64`), `ascii → textus`, coarse → fine
-//!   `instans` — and never crosses number families (integer → float needs an
-//!   explicit `↦`), so an `O` that *widens* a column type is compatible and
-//!   an `O` that *narrows* one is not.
-//! - **Nullability**: may only be relaxed, never tightened. `O` may not
-//!   require a column `I` offers only optionally (`T ∪ nihil`): a `NULL` must
-//!   never reach a required cell — required and nullable are distinct states
-//!   (D1 invariant 3; design §2.2) and `NULL` acceptance is exactly scoped to
-//!   `T ∪ nihil`.
-//!
-//! # Partiality invariant (D1 invariant 1; design §2.1)
-//!
-//! A schema carries exactly its declared columns and never implies a complete
-//! description of the source relation: there is no arity or completeness
-//! field, [`schema_column_count`] is exactly the declared column count, and
-//! [`extra_input_columns`] names the legal `I \ O` set.
+//! Callers supply validated headings with unique names and types/symbols from coherent arenas.
+//! This module does not revalidate those facts or contact a database. It returns the first
+//! failure in output vector order; the caller owns diagnostic rendering and provider admission.
+//! Nullability is checked before type assignability so an optional-to-required projection has
+//! its own failure identity. Assignability may populate the type table's internal query cache.
+//! The schema model lives in `crate::SchemaDef`; relational plan data lives in `crate::FiltrumPlan`.
 
 use crate::schema::{SchemaColumnDef, SchemaDef};
 use crate::types::{TypeId, TypeTable};
 use radix_lexer::Symbol as LexSymbol;
 
-/// Structured failure of an `O ⊆ I` subset proof, identifying the offending
-/// `O` column (design §2.3; §9 fact vocabulary: column identity plus
-/// expected/observed type where a type is the failure).
+/// First failed output-column obligation in a schema subset check.
+///
+/// Symbols and type IDs refer to the caller's interner and type table, not portable names.
+/// For a matched column, `expected` is the output type and `observed` is the input type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SchemaSubsetError {
-    /// An `O` column is absent from `I` by public name after alias
-    /// resolution — the schema-side analog of MISSING-1 (design §2.4.2).
-    /// Metadata-level: no row identity exists.
+    /// No input column has the output column's public name, even if the output is optional.
+    /// `column` is the missing output column's public name.
     AbsentFromInput { column: LexSymbol },
 
-    /// A matched column's Faber type is incompatible in the projection
-    /// direction: a value of `I`'s type cannot be used where `O`'s type is
-    /// expected. `expected` is `O`'s declared type; `observed` is `I`'s.
+    /// The input type is not assignable to the output type under `TypeTable::is_assignable`.
     IncompatibleType {
+        /// Matched output column's public name.
         column: LexSymbol,
+        /// Destination type declared by the output heading.
         expected: TypeId,
+        /// Source type declared by the input heading.
         observed: TypeId,
     },
 
-    /// `O` tightens nullability: it requires a column `I` offers only
-    /// optionally (`T ∪ nihil`). A `NULL` must never reach a required cell
-    /// (design §2.2 — required and nullable are distinct states). `expected`
-    /// is `O`'s declared type; `observed` is `I`'s.
+    /// The output requires a non-null value but the input column is nullable.
+    /// This is rejected before asking whether the column types are assignable.
     NullabilityTightened {
+        /// Matched output column's public name.
         column: LexSymbol,
+        /// Required destination type declared by the output heading.
         expected: TypeId,
+        /// Nullable source type declared by the input heading.
         observed: TypeId,
     },
 }
 
-/// Prove `O ⊆ I` (checked subset; D1 lock 2): every visible column of `O`
-/// exists in `I` by public name with a compatible Faber type.
+/// Check `O ⊆ I`: each output column exists by public name and accepts the input type.
 ///
-/// Returns `Ok(())` when the subset holds; otherwise the first offending
-/// column in `O`'s canonical order, with column identity and the relevant
-/// expected/observed facts.
+/// `o` is the destination heading and `i` the source, so the type query is
+/// `types.is_assignable(i_column.ty, o_column.ty)`. Nullability may only be relaxed.
+/// Source mappings, schema names, and order fields are not compared. An empty output
+/// succeeds for any input; input columns not requested by the output are ignored.
 ///
-/// Precondition: both schemas are well-formed per S2-U2 (no duplicate
-/// visible names — DUPLICATE-VISIBLE — and no duplicate resolved source
-/// names); the check matches by public name and does not re-validate
-/// per-schema well-formedness.
+/// Both headings must already have unique public/source names, coherent nullability
+/// flags, and valid IDs in `types` and the same interner. These preconditions are not
+/// validated here; with duplicate input names only the first match would be considered.
+/// The first error follows output vector order, which valid headings make canonical.
+///
+/// # Panics
+///
+/// Type compatibility queries can panic if a column type ID is outside `types`.
 ///
 /// # Errors
 ///
@@ -119,9 +92,8 @@ fn schema_column_compatible(
     i_col: &SchemaColumnDef,
     o_col: &SchemaColumnDef,
 ) -> Result<(), SchemaSubsetError> {
-    // Nullability is a distinct state from required (design §2.2); a
-    // compatible subset may relax it (I required → O nullable) but never
-    // tighten it.
+    // Assignability alone is not enough: it can admit optional unwrapping in other
+    // contexts, whereas a projection must not send a nullable value to a required cell.
     if o_col.required && !i_col.required {
         return Err(SchemaSubsetError::NullabilityTightened {
             column: o_col.name,
@@ -140,22 +112,20 @@ fn schema_column_compatible(
     Ok(())
 }
 
-/// Partiality invariant (D1 invariant 1; design §2.1): the number of columns
-/// a schema carries is exactly its declared column count — never an implied
-/// arity against a wider source relation. The column `Vec` is the complete
-/// claim; no hidden, defaulted, or completeness-inferred column participates
-/// in [`schema_subset`].
+/// Count declared metadata rows, including duplicates or recovery rows if present.
+///
+/// Zero means an empty heading, not an unknown source arity. No catalog lookup or
+/// completeness inference participates in this count or in [`schema_subset`].
 #[must_use]
 pub fn schema_column_count(def: &SchemaDef) -> usize {
     def.columns.len()
 }
 
-/// Legal `I \ O` set (design §2.3): the public names of `I`'s columns that
-/// `O` does not declare, in `I`'s canonical order — source-only predicate
-/// columns and extra source columns. Their presence never invalidates the
-/// subset proof: a wider source contract satisfies the schema and the extra
-/// columns stay invisible and harmless (goal success criterion 8).
-/// Provider-metadata admission of a real relation is S5/S6.
+/// Return public names declared by `i` but not `o`, preserving input vector order.
+///
+/// An empty result means every input name occurs in the output, not that a subset
+/// check has succeeded. Types, source aliases, and nullability are not inspected.
+/// Valid headings have unique names; malformed duplicate input rows are not deduplicated.
 #[must_use]
 pub fn extra_input_columns(o: &SchemaDef, i: &SchemaDef) -> Vec<LexSymbol> {
     i.columns
