@@ -634,7 +634,9 @@ fn filum_declaration_launch_facts(
     Ok(None)
 }
 
-/// Resolve the first supported collection launch contract in stored block/statement order.
+/// Detect a collection-op kernel and resolve its dispatch contract from the
+/// operand MIR types (statement scan analogous to
+/// `called_builtins_for_function`).
 ///
 /// `validation` must contain the type/layout tables for `function`. The scan does not follow
 /// control flow or callees, compare multiple contracts, or mutate inputs. A later operation is

@@ -4,11 +4,15 @@
 //! policy. Re-exporting here preserves those identities; a `TypeId` still requires its
 //! originating `TypeTable`. This file adds only generic-prefix length checking, syntax-mode
 //! conversion, and stable issue/suggestion strings shared by lowering and semantic passes.
+//! Index-expression definitions are exposed by the sibling `index` module; definition/symbol
+//! lookup and imported-table remapping belong to `scope`, not these type exports.
 //!
 //! The prefix predicate assumes declarations already place defaults in a trailing suffix;
 //! it does not validate declarations or bind arguments. Marker conversion records access
 //! posture, not carrier legality. Neither helper diagnoses or performs I/O: lowering,
-//! typechecking, borrow, and definite-assignment passes own enforcement and recovery.
+//! typechecking, borrow, and definite-assignment passes own enforcement and recovery. Issue
+//! constants identify diagnostic arguments, not translated prose or standalone diagnostics;
+//! obtaining one here does not run its associated check.
 
 /// Canonical arena/type identities, carrier catalogs, generic descriptors, and admissibility
 /// predicates from `radix-types`; their defining crate owns construction and lookup contracts.
@@ -31,7 +35,9 @@ pub use radix_types::{SchemaColumnDef, SchemaDef};
 /// Callers must already have checked that defaults form a trailing suffix. With that
 /// precondition, accepts `len` between the leading required count and the total descriptor
 /// count, inclusive. Empty descriptors accept only zero. No argument-sort/default-expression
-/// checking is done, and a malformed non-suffix default list is not detected here.
+/// checking is done, and a malformed non-suffix default list is not detected here. An omitted
+/// suffix is only permitted by this length test; the binder must still obtain and validate
+/// each default. A fully explicit list is accepted even when every parameter has a default.
 #[must_use]
 pub fn generic_explicit_prefix_len_in_range(
     params: &[radix_types::GenericParamDescriptor],
@@ -100,18 +106,22 @@ pub const ISSUE_PROJECTION_INTO_OWN: &str = "projection_into_own";
 /// Own-bind from another shared/aliased right-hand side; suggests explicit `copy` acquisition.
 pub const ISSUE_SHARED_INTO_OWN: &str = "shared_into_own";
 
-/// Suggested spelling attached to every illegal own-bind.
+/// Canonical `suggestion` argument used by own-bind diagnostics recommending duplication.
+/// This is a diagnostic token, not an inserted acquisition or proof that copying is legal;
+/// nonduplicable-member checking may still refuse the suggested operation.
 pub const SUGGESTION_COPY: &str = "copy";
 
-/// A `copy` acquisition whose value transitively holds a member that cannot
+/// Issue for a `copy` acquisition whose value transitively holds a member that cannot
 /// be duplicated (a conversation handle or another closable resource).
+/// The duplicability checker supplies `head` and, for nested members, `path` arguments.
 pub const ISSUE_COPY_NONDUPLICABLE_MEMBER: &str = "copy_nonduplicable_member";
 
 /// Map a type-position syntax marker to its access fact without allocating a type.
 ///
 /// `De` maps to `Ref`, `In` to `Mut`, and `Own`/`Copy` retain their acquisition posture.
 /// This total mapping does not determine whether that marker is legal on a carrier or at
-/// a binding site; the caller still has to enforce those constraints.
+/// a binding site; the caller still has to enforce those constraints. No wrapper is interned,
+/// and this type-position mapping is separate from value-argument mode validation.
 #[must_use]
 pub fn access_marker_from_type_mode(mode: radix_syntax::TypeMode) -> AccessMarker {
     match mode {

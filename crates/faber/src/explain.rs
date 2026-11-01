@@ -1,9 +1,8 @@
 //! Validated language-reference indexing, query resolution, and serialization for `faber explain`.
 //!
-//! `reference` supplies entries parsed from embedded exempla and redirects; `reference_parse` owns
-//! source parsing and `explain_locale` projects identities into reader spellings before indexing.
-//! This module owns the resulting entries and exact-term, alias, and legacy indexes. Results borrow
-//! those entries, so no source arenas or compiler analysis tables accompany a lookup.
+//! This module indexes the exempla entries embedded in the binary
+//! (see [`crate::reference`]) and exposes rendering-friendly lookup/search results. `.fab` parsing lives in
+//! `crate::reference_parse`; this module owns registry indexing and validation.
 //!
 //! Construction rejects duplicate keys within each index, missing/non-canonical redirect targets,
 //! and unknown related keys with `ExplainError`, never a partially usable registry. Cross-index

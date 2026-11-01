@@ -1,26 +1,21 @@
-//! Driver configuration and per-compilation session state.
+//! Caller policy and shared memo lifetime for the module driver's front end and output routes.
 //!
-//! The driver accepts a [`Session`] rather than a loose set of options so phase
-//! entrypoints have one stable place to read target policy and future
-//! compilation state. Today the session is intentionally small: [`Config`]
-//! captures user-facing choices, while mutable caches and incremental state have
-//! not yet earned a place in the contract.
+//! `Config` carries target, reader-locale, warning, import, and lowering choices. `Session` owns
+//! one config and shared import-target/package-root memos. `Session::new` starts fresh memo
+//! identity; `Session::re_wrap` changes per-module policy without discarding the run's caches.
+//! Import discovery in `program::compile` and `import_resolve` fills those cells; this file does
+//! not read source files or perform analysis. `driver` consumes the policy to sequence phases.
 //!
-//! BOUNDARY
-//! ========
-//! `Config` describes compilation policy supplied by callers. `Session` is the
-//! object passed through the driver and later phases. Keeping those concepts
-//! distinct lets future work add cached module state, diagnostics sinks, or
-//! package context without changing every public driver function signature.
+//! Defaults select Rust and explanatory comments, but do not check whether that backend is
+//! compiled in. Constructing a default config probes for a development locale directory; reader
+//! pack loading happens later or in `with_latin_locale`. Loader callbacks may have caller-defined
+//! effects. Builders do not validate target availability, paths, diagnostic codes, or option
+//! combinations; consuming phases own those diagnostics.
 //!
-//! INVARIANTS
-//! ==========
-//! - Rust remains the default backend because it is the primary executable
-//!   target and changing it would silently change the public compiler API.
-//!   Minimal builds select their intended target explicitly.
-//! - Comments are emitted by default so generated code remains inspectable.
-//! - `locale_root` is optional; package-mode library resolution owns provider
-//!   repos through `library_home`, not this field.
+//! Memos use `Rc<RefCell<_>>`, so a session is neither `Send` nor `Sync`. Cloning memo handles and
+//! re-wrapping share cached successes and failures; source changes do not automatically
+//! invalidate entries. Callers should start a new session for a new source snapshot and keep
+//! cache-affecting policy coherent when re-wrapping within a run.
 
 use super::target_bindings::TargetBindings;
 use crate::codegen::{OutputMode, Target};
@@ -48,15 +43,17 @@ pub struct WarnPolicy {
     /// Promote every `Warning`-severity diagnostic to `Error`.
     pub deny_all_warnings: bool,
 
-    /// Promote diagnostics whose catalog code matches one of these entries to
-    /// `Error`. Codes are validated against the diagnostic catalog at CLI parse
-    /// time, so an unknown code never silently fails to fire.
+    /// Promote warnings whose code exactly matches one of these strings to `Error`.
+    /// Empty means no code-specific promotions. The CLI validates codes against the catalog;
+    /// library callers supply strings directly, and unmatched strings have no effect.
     pub deny_codes: Vec<String>,
 }
 
 impl WarnPolicy {
     /// Return whether a diagnostic with the given severity and code should be
     /// promoted to `Error`. Non-warning severities are never promoted.
+    /// `None` cannot match `deny_codes`, but still matches `deny_all_warnings`. This is a
+    /// predicate only: it does not mutate a diagnostic or validate its code.
     #[must_use]
     pub fn promotes(&self, severity: Severity, code: Option<&str>) -> bool {
         if severity != Severity::Warning {
@@ -70,11 +67,11 @@ impl WarnPolicy {
 /// [`Config`] by the tool that owns a pack set (faber embeds the reader
 /// packs in its binary).
 ///
-/// [`resolve_frontmatter_locale_pack`](super::resolve_frontmatter_locale_pack)
-/// consults it only when the configured language-pack root cannot serve the
-/// id (no root, or no pack under it), so dev checkouts and planted test roots
-/// keep filesystem resolution and an installed binary still reads `+++
-/// locale = "\u{2026}" +++` sources with no checkout beside it.
+/// The driver's frontmatter pack resolver consults it only when the configured root has no
+/// pack file for the id (or no root). A present but invalid filesystem pack returns its error
+/// rather than falling through to the callback. This preserves explicit checkout overrides
+/// while allowing installed binaries to read source-declared locales without a checkout.
+/// Clones share the callback through `Arc`; no memoization is supplied by this wrapper.
 #[derive(Clone)]
 pub struct LocalePackLoader(LocalePackLoadFn);
 
@@ -83,13 +80,18 @@ type LocalePackLoadFn = Arc<dyn Fn(&str) -> Result<LocalePack, String> + Send + 
 
 impl LocalePackLoader {
     /// Wrap a load function; `Err` carries the display detail for the
-    /// `LOCALE003` `load_failed` diagnostic.
+    /// `LOCALE003` `load_failed` diagnostic. Construction does not invoke the function.
+    /// The callback owns pack lookup, any I/O, and any panic behavior.
     #[must_use]
     pub fn new(load: impl Fn(&str) -> Result<LocalePack, String> + Send + Sync + 'static) -> Self {
         Self(Arc::new(load))
     }
 
-    /// Load the pack for `locale_id`.
+    /// Invoke the callback for `locale_id` without caching or validating the returned identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns the callback's error detail unchanged; the driver adds diagnostic context.
     pub(crate) fn load(&self, locale_id: &str) -> Result<LocalePack, String> {
         (self.0)(locale_id)
     }
@@ -103,18 +105,23 @@ impl fmt::Debug for LocalePackLoader {
 
 /// User-facing compilation policy consumed by the driver.
 ///
-/// The builder methods keep call sites readable while preserving a single
-/// structure that can grow with optimization levels, feature gates, or target
-/// capabilities.
+/// Fields are public for direct construction and inspection. Builders consume and return
+/// `self`, changing only the named policy unless their documentation says otherwise; they do
+/// not validate combinations or enable missing Cargo features. An unavailable target is a
+/// later driver failure, not a construction error. Defaults and locale-directory discovery
+/// live in `Default`; this type does not own the session's memo cells.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// Backend language selected for code generation and target policy checks.
+    /// Output target identity used by qualification and emission policy.
+    /// Selecting an enum value does not enable or validate its backend feature.
     pub target: Target,
 
     /// Whether generated output should preserve explanatory comments.
     pub emit_comments: bool,
 
-    /// Optional language-pack root (`radix/locale`) for frontmatter locale load.
+    /// Optional root containing `<locale-id>/pack.toml` reader packs.
+    /// `None` disables filesystem lookup, not the product loader. Defaults discover the
+    /// development locale directory if it exists; an installed binary may have no such root.
     pub locale_root: Option<PathBuf>,
 
     /// Optional product-supplied resolver for frontmatter locale ids (faber's
@@ -131,7 +138,10 @@ pub struct Config {
     /// Warning-promotion policy applied at the compilation boundary.
     pub warn_policy: WarnPolicy,
 
-    /// Optional reader-locale pack for explicit source-surface activation.
+    /// Optional resolved reader pack for source-surface activation.
+    /// `None` normally asks the front end to resolve the default `en` pack, not Latin.
+    /// With `locale_pack_explicit == true`, this slot is authoritative even when empty;
+    /// callers selecting an explicit locale should therefore provide `Some(pack)`.
     pub locale_pack: Option<LocalePack>,
 
     /// Whether [`Config::locale_pack`] was selected explicitly by the caller
@@ -146,10 +156,11 @@ pub struct Config {
     /// Output mode controlling access modifiers and entry-point emission (Swift only for now).
     pub output_mode: OutputMode,
 
-    /// Explicit Swift module name for library-mode output.
+    /// Explicit Swift module name for library-mode output; `None` leaves naming to codegen.
     pub module_name: Option<String>,
 
-    /// Disable the AIR-level op-fusion pass (on by default in all builds).
+    /// Skip AIR op fusion on routes that perform AIR transformation.
+    /// Defaults to `false`; this flag does not itself enable AIR or select an output target.
     pub no_fuse: bool,
 
     /// How `@ kernel` functions lower for the in-process run routes. `Device`
@@ -165,7 +176,7 @@ pub struct Config {
 
     /// When true, `llvm-text` emit for modules with device roles writes the
     /// NVVM device module (kernel bodies, `; @nucleum device-entry`) instead
-    /// of the host-partition CPU stub. Set by `radix emit --cuda-descriptor`.
+    /// of the host-partition CPU stub. Used by the `--cuda-descriptor` emit route.
     pub emit_nvvm_device_module: bool,
 
     /// Import path templates for `§name/rest` validation and resolution.
@@ -192,16 +203,15 @@ pub struct Config {
 
     /// Explicit kernel-head normalization for the Faber re-emit: every
     /// function carrying the nucleum marker re-emits the keyword declaration
-    /// head (`kernel name(..) [mode] ..`) instead of the authored form
-    /// (operator ruling 2026-10-30). Off by default: ordinary `faber format`
-    /// and `faber convert` preserve both authored heads, and only the
-    /// `--normalize-kernel-heads` flag sets this.
+    /// head (`kernel name(..) [mode] ..`) rather than preserving the authored declaration head.
+    /// Off by default: ordinary `faber format` and `faber convert` preserve authored heads;
+    /// `--normalize-kernel-heads` requests this policy.
     pub normalize_kernel_heads: bool,
 
     /// Keep the author's constant expressions as written: analysis does not
-    /// fold literal-only float expressions to one literal (F9 ruling 31). Set
-    /// by the Faber re-emit behind `faber format` and `faber convert`, which
-    /// must print the author's text; every compile path leaves it `false`.
+    /// fold literal-only float expressions to one literal. The Faber re-emitter sets this
+    /// because it must print the author's form. Defaults to `false`; it does not independently
+    /// disable `praefixum` evaluation on a non-source-preserving target.
     pub keep_authored_constants: bool,
 
     /// Keep the parameter access markers in AST-built import signatures.
@@ -215,13 +225,15 @@ pub struct Config {
     /// Analysis never runs another module's code: with this set, a module
     /// with such a body keeps every `praefixum` initializer unevaluated; with
     /// it clear, each such body is refused (`praefixum_import_unavailable`).
-    /// Bodies that reach no import evaluate either way.
+    /// When no site reaches an import, local evaluation proceeds in either mode. When any
+    /// site reaches an import and deferral is enabled, even independent sites wait for the
+    /// package layer so that the module is evaluated in a single dependency-ordered pass.
     pub defer_imported_praefixum: bool,
 
-    /// Opaque route-to-spelling maps for the selected target. The WGSL
-    /// graphics path resolves each bound library call in a stage body to its
-    /// spelling through these maps; every other path ignores them. Empty by
-    /// default, in which case a stage-body library call fails closed.
+    /// Opaque route-to-spelling maps for WGSL graphics paths.
+    /// Function maps bind provider calls, type maps admit imported stage parameter types,
+    /// and annotation maps select contract-bound stages and field IO. Empty by default;
+    /// unmatched library calls can fail closed in the leaf emitter. Other targets ignore them.
     pub target_bindings: TargetBindings,
 
     /// How the `clif` target produces code: an object file for the linker
@@ -267,13 +279,14 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Create a default configuration for ordinary Rust-target compilation.
+    /// Create the default Rust-target policy, including development locale-root discovery.
+    /// This probes directory existence but does not load a pack or check backend availability.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Select the backend target for this configuration.
+    /// Select target policy without checking whether the backend feature is compiled in.
     #[must_use]
     pub fn with_target(mut self, target: Target) -> Self {
         self.target = target;
@@ -333,7 +346,9 @@ impl Config {
         self
     }
 
-    /// Activate reader-pack keyword recognition for source lexing.
+    /// Replace the session reader pack without changing `locale_pack_explicit`.
+    /// Frontmatter can override it only while that flag is false. Use
+    /// `with_resolved_locale_pack` to make a caller selection authoritative.
     #[must_use]
     pub fn with_locale_pack(mut self, pack: LocalePack) -> Self {
         self.locale_pack = Some(pack);
@@ -342,15 +357,15 @@ impl Config {
 
     /// Install the built-in Latin (`la`) reader pack as a session default.
     ///
-    /// This is a test-support builder: production code never calls it. Tests
-    /// of the canonical Latin surface install the pack explicitly through
-    /// this helper instead of leaving the source pack-less.
+    /// Intended for tests of the canonical Latin surface, which must select Latin rather
+    /// than rely on the front end's default English pack.
     ///
     /// The pack resolves through the same frontmatter loader as a
     /// source-declared locale, so it matches the shipped `locale/la/pack.toml`
     /// when the workspace locale root is present; otherwise it falls back to
-    /// the registry-assembled [`latin_locale_pack`](crate::locale::latin_locale_pack),
-    /// the same pack the compiler uses when no session pack is installed.
+    /// the registry-assembled [`latin_locale_pack`](crate::locale::latin_locale_pack).
+    /// Load errors are deliberately swallowed in favor of that fallback. This may read the
+    /// configured pack file or invoke the product callback.
     /// It is installed non-explicit, so a source's own frontmatter locale
     /// still wins, exactly like any other session default.
     #[must_use]
@@ -413,7 +428,7 @@ impl Config {
         self
     }
 
-    /// Set the explicit Swift module name for library-mode output.
+    /// Set the Swift library-mode module name; `None` clears a previous explicit name.
     #[must_use]
     pub fn with_module_name(mut self, module_name: Option<String>) -> Self {
         self.module_name = module_name;
@@ -466,7 +481,9 @@ impl Config {
     /// pack is loaded through [`Config::locale_root`], so dev/test sessions
     /// must reach the workspace `locale/` tree. [`Config::default`] already
     /// performs this discovery; this builder re-applies it for configs that
-    /// were constructed with an empty locale-root slot.
+    /// were constructed with an empty locale-root slot. A discovered directory overwrites an
+    /// existing root as well; if discovery fails, the existing value is retained. No pack is
+    /// loaded and no failure diagnostic is produced.
     #[must_use]
     pub fn with_dev_locale_root(mut self) -> Self {
         if let Some(candidate) = discover_dev_locale_root() {
@@ -480,7 +497,8 @@ impl Config {
 ///
 /// Returns [`crate::locale::workspace_locale_root`] when that directory exists.
 /// Returns `None` when the binary is installed outside the workspace or the
-/// directory is absent, so released builds keep their pack-less default.
+/// directory is absent. This only probes directory existence; it neither loads a reader pack
+/// nor chooses the no-locale reader language.
 fn discover_dev_locale_root() -> Option<PathBuf> {
     let candidate = crate::locale::workspace_locale_root();
     candidate.is_dir().then_some(candidate)
@@ -488,9 +506,10 @@ fn discover_dev_locale_root() -> Option<PathBuf> {
 
 /// Driver-run-scoped parse-once memo for import targets.
 ///
-/// Keyed by `(reader-pack id, target path)`. Each unique import target is
-/// read+parsed at most once per driver run; later imports of the same physical
-/// file return the cached exports and [`FileInterface`](crate::file_interface::FileInterface).
+/// Keyed by `(optional reader-pack id, target path)`; canonical path aliases can share entries.
+/// Successful parses carry exports, declaration visibility, the file interface, and subsequently
+/// analyzed provider state. Parse failures are also cached; unresolved/unreadable targets do not
+/// necessarily create entries. There is no file modification-time invalidation.
 pub(crate) type ImportTargetMemo = crate::program::compile::ImportTargetCache;
 /// Analyzed-provider-unit memo: `provider_unit_for_target` results keyed by
 /// canonical target path. The package-analysis carriage and the program-layer
@@ -507,27 +526,22 @@ pub(crate) type NamespaceParseMemo =
 ///
 /// Keyed by the directory that started the walk. Every intermediate directory
 /// visited during a successful (or failed) walk is filled so later imports
-/// from the same package pay O(1) instead of O(depth) `faber.toml` probes.
+/// from the same package avoid repeating the walk. `None` caches that no package root was
+/// found; it is not an uncomputed entry.
 pub(crate) type PackageRootMemo = FxHashMap<PathBuf, Option<PathBuf>>;
 
-/// Shared interior-mutable memo cells for one driver run (ARCH-1 Ruling 1,
-/// tier 1; ARCH-U3 / S01-9).
+/// Shared interior-mutable import and package-root memo cells for one driver run.
 ///
-/// One [`Session`] = one driver run. Sites that mint per-module `Session`
-/// values (a file-scoped locale pack, a provider analysis config) clone the
-/// `Rc` handles through [`Session::re_wrap`], so every re-wrap shares memo
-/// identity and cross-module parse-once behavior survives a re-wrap instead of
-/// being silently lost per module. Dropping the last handle is the
-/// invalidation: nothing outlives the driver run that filled it.
+/// Default construction creates empty cells; cloning shares both cells rather than copying
+/// their entries. `Session::re_wrap` preserves this identity across file-locale and provider
+/// configs. The cells have no source-change invalidation; dropping the last handle releases
+/// them. Start a fresh `Session` for a new snapshot instead of reusing stale entries.
 ///
-/// `RefCell` keeps the current single-threaded compile contract explicit at
-/// the carrier — `Session` stays `!Sync`, so the compiler cannot accidentally
-/// share it across threads. A future parallel-compile admission is field-local
-/// (`RefCell` → `Mutex` on the named cells), not carrier surgery.
+/// `Rc<RefCell<_>>` expresses the single-threaded contract. Consumers must release borrow
+/// guards before recursively discovering imports; overlapping mutable borrows panic.
 #[derive(Clone, Default)]
 pub struct SessionMemos {
-    /// Import-target parse-once memo (absorbs the retired
-    /// `IMPORT_TARGET_CACHE` thread-local of `program/compile.rs`).
+    /// Parsed targets, interfaces, carried provider analyses, and cached parse failures.
     pub(crate) import_targets: Rc<RefCell<ImportTargetMemo>>,
     /// Provider-unit analysis-once memo (see [`ProviderUnitMemo`]).
     pub(crate) provider_units: Rc<RefCell<ProviderUnitMemo>>,
@@ -540,11 +554,11 @@ pub struct SessionMemos {
 
 /// Per-compilation driver state.
 ///
-/// The session pairs immutable [`Config`] policy with the driver-run-scoped
-/// [`SessionMemos`] cells: config travels by value across re-wraps, memos
-/// travel by shared identity, so every `Session` value minted for one driver
-/// run — the root session, per-module re-wraps, provider re-wraps — parses
-/// each import target and walks each package root at most once.
+/// The session pairs caller-owned [`Config`] policy with driver-run-scoped [`SessionMemos`].
+/// Config moves by value across re-wraps; memos retain shared identity. Phases normally borrow
+/// the session immutably while import discovery fills its interior-mutable cells. Keep source
+/// contents and cache-affecting policy stable within a run: cached targets are not re-read merely
+/// because the config or filesystem changed. The carrier is neither `Send` nor `Sync`.
 pub struct Session {
     /// Configuration shared by all phases of this compilation.
     pub config: Config,
@@ -559,7 +573,6 @@ impl Session {
     /// [`Session::re_wrap`] to mint the next per-module session value for the
     /// same run.
     #[must_use]
-    // public constructor: moves config into session
     pub fn new(config: Config) -> Self {
         Self { config, memos: SessionMemos::default() }
     }
@@ -569,7 +582,9 @@ impl Session {
     /// The returned `Session` owns `config` (a file-scoped locale pack, a
     /// provider analysis contract) but shares memo identity with `self`, so
     /// import-target and package-root lookups issued through the re-wrap hit
-    /// the same parse-once cells the rest of the run fills.
+    /// the same cells the rest of the run fills. Does not clone the old config or clear caches.
+    /// The caller is responsible for keeping policy omitted from cache keys compatible with
+    /// the existing cached interfaces; re-wrapping is not source-change invalidation.
     #[must_use]
     pub fn re_wrap(&self, config: Config) -> Self {
         Self { config, memos: self.memos.clone() }

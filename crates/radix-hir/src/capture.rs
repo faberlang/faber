@@ -1,22 +1,27 @@
-//! Closure capture facts for by-reference capture (operator ruling
-//! 2026-09-24).
+//! Closure capture facts for by-reference capture.
 //!
-//! An unmarked closure shares its enclosing scope: a captured name IS the
-//! enclosing binding. Backends only need real shared storage for a binding
-//! when sharing is observable, i.e. when the binding is rebound after its
-//! declaration — anywhere, inside or outside a closure. A binding that is
-//! never rebound can be copied at capture with identical behavior, so it
-//! keeps the cheap value capture.
+//! An unmarked Faber closure shares its enclosing scope: a captured name IS
+//! the enclosing binding. A backend needs real shared storage for a binding
+//! only when that sharing is observable — when the binding is rebound after
+//! its declaration, anywhere in the body, inside or outside a closure. A
+//! binding that is never rebound can be copied at capture with identical
+//! behavior, so it keeps the cheap value capture.
 //!
-//! Scope of the facts: locals declared in the walked body (including locals
-//! declared inside nested closures). Parameters and loop bindings are not
-//! tracked; `for … const i` bindings are fresh per iteration and never
-//! rebound, so a closure created in a loop sees its own `i`.
+//! Scope of the facts: locals (`const` and `var`) declared in the walked
+//! body, including locals declared inside nested closures. Parameters, loop
+//! bindings, and module items are not tracked: an `itera … sit i` binding
+//! is fresh per iteration and never rebound, so a closure created in a loop
+//! sees its own `i`.
 //!
-//! Backends whose aggregates are reference carriers (the MIR runner) only
-//! need [`CaptureFacts::shared`]. Backends with value-semantics carriers (Rust
-//! `Vec`/`String`) also consult [`CaptureFacts::content_mutated`]: a captured
-//! aggregate whose content is mutated in place must share storage too.
+//! Consumers: backends whose aggregates are reference carriers (the MIR
+//! runner) only need [`CaptureFacts::shared`], and MIR lowering installs
+//! exactly that set. Backends with value-semantics carriers (Rust
+//! `Vec`/`String`) also consult [`CaptureFacts::content_mutated`]: a
+//! captured aggregate whose content is mutated in place must share storage
+//! too, because a copy taken at capture would never see the mutation.
+//!
+//! This module is a pure walk over HIR: it reads the tree, mutates nothing,
+//! emits no diagnostics, and cannot fail.
 
 use crate::nodes::{
     HirBlock, HirExpression, HirExpressionKind, HirLocal, HirModule, HirParam, HirStatement,
@@ -27,23 +32,34 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_types::DefId;
 
 /// Capture facts for one callable body (or a whole module).
+///
+/// All three sets contain definition IDs of tracked locals only, and
+/// `shared` and `content_mutated` are subsets of `captured`: a local is
+/// reported only when some reference to it sits inside a closure nested
+/// deeper than its declaration.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CaptureFacts {
     /// Locals (`const` or `var`) referenced from inside a closure nested
-    /// deeper than the declaration.
+    /// deeper than the declaration. Capture alone does not force shared
+    /// storage: an unrebound captured local may be copied.
     pub captured: FxHashSet<DefId>,
-    /// Captured `var` locals that are also rebound (`←`, `↤`, `↑`/`↓` on the
-    /// bare name) somewhere in the body. These need shared-cell storage.
+    /// Captured `var` locals that are also rebound somewhere in the walked
+    /// body — a bare-name `←` or `↤` target, or `↑`/`↓` on the bare name.
+    /// Rebinding is what makes by-reference sharing observable, so these
+    /// need shared-cell storage.
     pub shared: FxHashSet<DefId>,
     /// Captured locals that are the root of an in-place content mutation: a
-    /// method-call receiver (`xs.append(…)`), a field/index assignment target
-    /// (`xs[0] ← …`), or a `⇇` copy-into target (`xs ⇇ ys`). Conservative:
-    /// any method call counts.
+    /// method-call receiver (`xs.append(…)`), a field/index assignment
+    /// target (`xs[0] ← …`), or a `⇇` copy-into target (`xs ⇇ ys`).
+    /// Conservative: any method call counts, including read-only methods,
+    /// because per-method effects are not consulted here.
     pub content_mutated: FxHashSet<DefId>,
 }
 
 impl CaptureFacts {
-    /// Facts for a callable body block.
+    /// Facts for one callable body block, closures nested inside it
+    /// included. References outside the block are not seen, so the facts are
+    /// complete only for locals that this block declares.
     #[must_use]
     pub fn for_block(block: &HirBlock) -> Self {
         let mut collector = CaptureCollector::default();
@@ -51,7 +67,8 @@ impl CaptureFacts {
         collector.finish()
     }
 
-    /// Facts for an arbitrary expression body (closure expression bodies).
+    /// Facts for an arbitrary expression body — the shape closure lowering
+    /// uses, where there is no enclosing statement list to walk.
     #[must_use]
     pub fn for_expr(expr: &HirExpression) -> Self {
         let mut collector = CaptureCollector::default();
@@ -59,7 +76,10 @@ impl CaptureFacts {
         collector.finish()
     }
 
-    /// Facts for every callable body and the entry block of a module.
+    /// Facts for every callable body plus the module entry block, merged
+    /// into one fact set per definition. A definition's sets then reflect
+    /// all of its uses module-wide, which is what whole-module backends
+    /// need.
     #[must_use]
     pub fn for_module(module: &HirModule) -> Self {
         let mut collector = CaptureCollector::default();
@@ -67,14 +87,20 @@ impl CaptureFacts {
         collector.finish()
     }
 
+    /// Whether `def_id` needs shared-cell storage — membership in
+    /// [`CaptureFacts::shared`].
     #[must_use]
     pub fn is_shared(&self, def_id: DefId) -> bool {
         self.shared.contains(&def_id)
     }
 }
 
+/// One walk's accumulator: records each tracked local's declaration depth
+/// and the deepest closure depth that references it, so `finish` can
+/// separate a capture from an ordinary same-scope use.
 #[derive(Default)]
 struct CaptureCollector {
+    /// Current closure nesting depth; zero outside every closure body.
     depth: u32,
     /// Closure depth at which each tracked local is declared.
     declared: FxHashMap<DefId, u32>,
@@ -82,11 +108,17 @@ struct CaptureCollector {
     mutable: FxHashSet<DefId>,
     /// Deepest closure depth at which each def is referenced.
     deepest_use: FxHashMap<DefId, u32>,
+    /// Locals rebound somewhere in the walked body (bare-name targets).
     rebound: FxHashSet<DefId>,
+    /// Locals that are the root place of an in-place content mutation.
     content_mutated: FxHashSet<DefId>,
 }
 
 impl CaptureCollector {
+    /// Derive the public sets from the walk. A local is captured when its
+    /// deepest reference is strictly deeper than its declaration; `shared`
+    /// additionally requires `var` and a rebind, and `content_mutated` is
+    /// intersected with capture so only captured locals are reported.
     fn finish(self) -> CaptureFacts {
         let captured: FxHashSet<DefId> = self
             .declared
@@ -115,6 +147,9 @@ impl CaptureCollector {
         }
     }
 
+    /// Classify an assignment-like target: a bare name rebinds the binding,
+    /// while a field or index target instead mutates the content at the root
+    /// of the place (`←` rebinds names only, never places).
     fn note_rebind(&mut self, target: &HirExpression) {
         match &target.kind {
             HirExpressionKind::Path(def_id) => {
@@ -127,6 +162,8 @@ impl CaptureCollector {
         }
     }
 
+    /// Descend through field and index projections to the root name — the
+    /// binding whose stored content changes — and record it.
     fn note_content_mutation(&mut self, place: &HirExpression) {
         match &place.kind {
             HirExpressionKind::Path(def_id) => {
@@ -139,6 +176,9 @@ impl CaptureCollector {
         }
     }
 
+    /// Walk a closure's parameters and body one nesting level deeper. The
+    /// caller returns without the default expression walk, so these nodes
+    /// are visited exactly once.
     fn visit_closure(&mut self, params: &[HirParam], body: &HirExpression) {
         self.depth += 1;
         for param in params {
@@ -151,6 +191,8 @@ impl CaptureCollector {
 
 impl HirVisitor for CaptureCollector {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
+        // `place ↑` / `place ↓` follows the assignment-target law: a bare
+        // name rebinds, a field or index place mutates the root content.
         if let HirStatementKind::IncDec(inc_dec) = &stmt.kind {
             self.note_rebind(&inc_dec.target);
         }
@@ -158,6 +200,11 @@ impl HirVisitor for CaptureCollector {
     }
 
     fn visit_local(&mut self, local: &HirLocal) {
+        // Record the declaration at the current closure depth. Only
+        // `HirLocal` statements are tracked: parameters and loop binders
+        // never enter `declared`, so they can never be reported captured.
+        // The initializer is walked at the same depth, so a use there alone
+        // cannot make the local captured.
         self.declared.insert(local.def_id, self.depth);
         if local.mutable {
             self.mutable.insert(local.def_id);
@@ -167,17 +214,29 @@ impl HirVisitor for CaptureCollector {
 
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
+            // Track the deepest referencing depth; a use at the declaration's
+            // own depth is an ordinary scope use, not a capture.
             HirExpressionKind::Path(def_id) => {
                 let deepest = self.deepest_use.entry(*def_id).or_insert(self.depth);
                 *deepest = (*deepest).max(self.depth);
             }
+            // Only the target is classified; the assigned value stays an
+            // ordinary read.
             HirExpressionKind::Assign(target, _)
             | HirExpressionKind::ConversioAssign { target, .. } => {
                 self.note_rebind(target);
             }
+            // Conservative: every method call counts as a content mutation
+            // of its receiver, because the walk does not consult
+            // per-method effects.
             HirExpressionKind::MethodCall(receiver, ..) => self.note_content_mutation(receiver),
+            // The `⇇` target and the `⇜` sink are mutated in place; their
+            // operands stay reads.
             HirExpressionKind::CopyInto { target, .. } => self.note_content_mutation(target),
             HirExpressionKind::SinkInto { sink, .. } => self.note_content_mutation(sink),
+            // The depth counter must bracket exactly the parameters and
+            // body, so the closure is walked here and the default walk is
+            // skipped by returning below.
             HirExpressionKind::Clausura(params, _, _, body) => {
                 self.visit_closure(params, body);
                 return;

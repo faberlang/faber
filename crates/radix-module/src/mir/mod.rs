@@ -1,20 +1,37 @@
-//! Middle IR model for execution-shaped compiler analysis.
+//! Module-driver facade for execution-shaped MIR and its consumers.
 //!
-//! Core MIR lives in foundation leaf `radix-mir`. This package module re-exports
-//! that leaf and owns residual MIR emit backends until those peel into their own
-//! crates. HIR→MIR lowering moved to `radix-mir-lower` (goal `radix-crate-dag`,
-//! C-M1); the `lower`/fragment modules below are shims over it.
+//! `radix-mir` owns nodes, program-local identities, layouts, validation, and structural analyses;
+//! `radix-mir-lower` owns analyzed-HIR lowering. This module exposes those APIs, feature-gated
+//! text consumers and interpretation, and integration tests that need the module driver. It does
+//! not define another IR or make target support follow automatically from a public type's presence.
+//!
+//! A bare `MirProgram` needs its matching type/symbol arenas and semantic side tables. Function
+//! IDs belong to the program; block/local/temp identities belong to their function, and value
+//! uses are block-local. `lower_analyzed_unit` returns these facts in `LoweredMirUnit`, including
+//! a `ValidatedMir` token. Package merging must remap identities and rebuild validation rather
+//! than combining raw numeric IDs. Device roles and synthetic-function metadata must accompany
+//! the program that they describe; absent source identity alone does not imply a device role.
+//!
+//! Re-exports add no checks or effects. Lowering/validation can reject input, and each consumer
+//! can still refuse valid MIR outside its supported subset. Text APIs construct artifacts without
+//! launching toolchains; `run_source` and `run_analyzed` deliberately execute through a mutable
+//! host and can perform process effects. See `driver` for phase routing, `runner` for orchestration,
+//! and the owning public crates for representation and validation contracts. Test-only adapters
+//! below preserve companion-test scopes without adding production paths.
 
-// Shims over `radix-mir-lower` (production moved; the fragments keep their test
-// hosts here, so they are test-only modules).
+// Device-pass adapters exist only for companion tests; production lowering uses the public crate.
+/// Companion-test scope for the device-call rewriting pass.
 #[cfg(test)]
 pub(crate) mod fragment_composition;
+/// Companion-test scope for specialized device-call checks.
 #[cfg(test)]
 pub(crate) mod fragment_instantiation;
+/// Analyzed-HIR lowering re-exports and driver-dependent companion tests.
 mod lower;
+/// Device preparation uses the lowerer-owned deferred vector expansion pass.
 #[cfg(feature = "device")]
 pub(crate) use lower::expand_deferred_vector_ops;
-// Emit + interpret + coverage leaves (façades re-export radix-mir-*).
+// Feature gates control API availability, independently of per-program target admission.
 #[cfg(feature = "mir-basic")]
 mod basic_text;
 #[cfg(feature = "mir-coverage")]
@@ -34,6 +51,7 @@ mod wgsl_text;
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "test_support.rs"]
+/// Compile-probe and raw MIR/ABI fixture builders; available only for tests or `test-support`.
 pub mod test_support;
 
 #[cfg(test)]
@@ -152,7 +170,8 @@ mod sink_into_run_test;
 #[path = "union_overlap_dispatch_test.rs"]
 mod union_overlap_dispatch_test;
 
-// --- Core from radix-mir (module paths for residual code) ---
+// Representation and structural helpers retain their ownership in `radix-mir`.
+/// Core representation, reflection vocabulary, and structural modules owned by `radix-mir`.
 pub use radix_mir::{
     DisplayTokensId, KernelModule, MirAtomicOp, MirCollectionOp, MirColorTargetFormat, MirDepthCompareFunction,
     MirDepthStencilState, MirDisplayTokens, MirGraphicsPipelineReflection, MirInputStepMode, MirPrimitiveTopology,
@@ -162,20 +181,21 @@ pub use radix_mir::{
     tensor_systems_target, ty, validate, visit,
 };
 
+/// Structural target-coverage classification; a row is not an execution proof.
 #[cfg(feature = "mir-coverage")]
 pub use coverage::{MIR_COVERAGE_TARGETS, MirCoverageTarget, classify_mir_coverage};
 #[cfg(feature = "mir-llvm")]
-// DDCP3-U2 (b) mixed-path disambiguation: `LlvmEmitRequest` selects the
-// host-partition CPU-module path for a package that carries device roles
-// (direct declarations/calls, no device bodies); the ordinary request with
-// roles remains the NVVM device-artifact probe path. The driver routes
-// `llvm-text`/`llvm-host` through the lane when roles are present — no route
-// silently emits device bodies into a CPU module.
+// Mixed host/device input needs an explicit host-partition request for CPU output.
+// A role-bearing ordinary request instead selects device emission; do not infer the route
+// merely from the presence of a device-role map.
+/// LLVM text requests, refusal facts, and CLI/artifact planning, forwarded by `llvm_text`.
 pub use llvm_text::{
     CliAdapterField, CliAdapterPlan, CliRecordFunction, LlvmEmitRequest, MirLlvmTextProbeError, classify_lowerability,
     emit_llvm_text_probe, fmir_artifact_packet_facts,
 };
+/// Intern lowering-required synthetic spellings using the `radix-mir-lower` helper.
 pub use lower::prepare_mir_lowering_interner;
+/// Analyzed-unit lowering, specialization records, and package APIs owned by `radix-mir-lower`.
 pub use lower::{
     ImportedDeviceIndex, ImportedDeviceRegistration, ImportedDeviceRoute, KernelEligibilityRejection,
     KernelEligibilityRejectionReason, KernelLowering, LoweredMirUnit, MirError, MirGenericParam, MirLoweringOptions,
@@ -186,68 +206,78 @@ pub use lower::{
     instantiate_merged_generic_calls_with_devices_and_metadata,
     instantiate_merged_generic_calls_with_tensor_edge_policy, lower_analyzed_unit,
 };
+/// Metal shader source/reflection API exposed by the feature-gated text adapter.
 #[cfg(feature = "mir-metal")]
 pub use metal_text::{
     MirMetalTextProbeError, MirMetalTextProbeOutput, emit_metal_text_probe_with_device_roles,
     emit_metal_text_probe_with_reflection_and_device_roles,
 };
+/// Host boundary ABI validation and prepared-region carriers owned by `radix_mir::boundary_abi`.
 pub use radix_mir::boundary_abi::{
     BoundaryAbiError, BoundaryAbiKind, BoundaryCall, HOST_CALL_ABI_VERSION, PreparedRegion, validate_boundary_abi,
 };
-// DDCP3-U4/U5: the typed `§ArtifactPacket` `HostDeviceCall` surface (typed
-// bindings, bounded numeric argument layout, the execution-descriptor
-// identity domain) + the typed completeness gate (gate bullets 5/6) + the
-// gate-6 hostile-shape surface. Re-export hunks serialized after U2/U3's
-// (the U4 residual; U5 adds the gate classes + the caller-route adapter).
+// Partition, call, and preparation facts are separate gates: a partition record alone
+// does not prove that resources and reflected entrypoints form an executable artifact.
+/// Resource/entrypoint completeness facts and checks owned by `radix_mir::artifact_completeness`.
 pub use radix_mir::artifact_completeness::{
     ArtifactPacketFacts, CompletenessError, EntrypointSymbolFact, LaunchDimensionFact, PreparedResourceFact,
     ReflectedKernelFact, ReflectedResourceFact, RegionPreparationFacts, check_preparation_completeness,
     derive_region_preparation_facts,
 };
+/// Typed host/device calls and execution identity owned by `radix_mir::boundary_abi`.
 pub use radix_mir::boundary_abi::{
     CallBinding, CallBindingRole, CallFailureBehavior, ExecutionDescriptor, HostDeviceCall, MemberKernel,
     RegionArgumentLayout, derive_host_device_calls, execution_descriptor_hash,
 };
+/// Human-readable MIR dump owned by `radix-mir`; not the portable image wire format.
 pub use radix_mir::dump_program;
-// DDCP3-U3: the typed, serializable partition/callsite record (membership +
-// callsite mapping + explicit effect boundaries) — the compiler artifact
-// proving DDCP3 gate bullets 1 + 2. Re-export hunks serialized after U2's.
+// Partition records retain callsite identities and effect boundaries across artifact assembly.
+/// Partition membership, callsite, and effect records owned by `radix_mir::host_partition`.
 pub use radix_mir::host_partition::{
     CallsiteId, CallsiteRecord, EffectBoundaryRecord, HostPartition, HostPartitionError, PartitionMember,
     PartitionRecord, PartitionRole, RegionRecord, derive_host_partition, derive_partition_record,
     derive_partition_record_with_metadata,
 };
+/// Node definitions owned by `radix_mir::nodes`; constructing a node does not validate it.
 pub use radix_mir::nodes::*;
+/// Bounded AI-workload readiness facts owned by `radix-mir`, not a blanket target guarantee.
 pub use radix_mir::{
     AiWorkbenchStage5Facet, AiWorkbenchStage5Row, AiWorkbenchStage5Status, ai_workbench_stage5_native_status,
     ai_workbench_stage5_rows,
 };
+/// Device-role derivation and structural admission owned by `radix_mir::device`.
 pub use radix_mir::{
     MirDeviceContext, MirDeviceRole, classify_device_safe, classify_device_safe_for_target_entry,
     device_entry_roles_from_hir, device_roles_from_hir,
 };
-// KPC-EMIT: the imported-entry merge surface re-exported from the device
-// module (the crate-root list above predates it; `device` is public).
-// KCM-05: the synthetic-kernel metadata carrier rides the same device module.
+// Imported source roles and source-less synthetic-kernel facts use explicit metadata carriers.
+/// BASIC text emission and refusal API exposed by the feature-gated text adapter.
 #[cfg(feature = "mir-basic")]
 pub use basic_text::{MirBasicError, emit_basic_text};
+/// Generic witness map shared by the lowerer and driver integration.
 pub(crate) use radix_mir::MirGenericBindings;
+/// Imported-entry role merging and explicit synthetic-device metadata from `radix_mir::device`.
 pub use radix_mir::device::{
     MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, MirImportedEntryError, MirImportedEntryFact,
     merge_imported_entry_roles,
 };
+/// Type-parameter detection used when asserting specialization in companion tests.
 #[cfg(test)]
 pub(crate) use radix_mir::type_contains_param;
+/// Structural admission verdicts from `radix-mir`; acceptance is not program execution.
 pub use radix_mir::{CapabilityGap, Lowerability};
+/// Validation context, scalar payload conventions, and owned proof token from `radix-mir`.
 pub use radix_mir::{
     INTEGER_PAYLOAD_I64_SENTINEL, INTEGER_PAYLOAD_U8_SENTINEL, INTEGER_PAYLOAD_U64_SENTINEL, MirEnumRepresentation,
     MirFunctionSignature, MirInterner, MirParamSignature, MirScalarValueDomain, MirTypeTable, MirValidationContext,
     MirValidationError, ValidatedMir, validate_program,
 };
+/// Bounded inference-support and non-claim tables owned by `radix-mir`.
 pub use radix_mir::{
     InferenceBlockerKind, InferenceBlockerRow, InferenceBlockerStatus, InferenceNonClaim, InferenceNonClaimKind,
     inference_blocker_rows, inference_non_claims,
 };
+/// Kernel ABI, reflection, and launch-description types owned by `radix-mir`; no GPU dispatch.
 pub use radix_mir::{
     MirAbiError, MirFragmentOutputReflection, MirFunctionAbi, MirFunctionAbiParam, MirGpuReflection, MirKernelAxis,
     MirKernelBufferBindingKind, MirKernelBuiltin, MirKernelBuiltinInput, MirKernelBuiltinInputReflection,
@@ -263,38 +293,47 @@ pub use radix_mir::{
     MirWebGpuVertexStepMode, MirWorkgroupSize, ShaderStageIoRole, reject_kernel_matrix_abi,
     validate_varying_consistency,
 };
+/// Semantic-to-storage layout descriptions owned by `radix_mir::layout`.
 pub use radix_mir::{
     MirAggregateCarrier, MirAggregateFamily, MirAggregateLayout, MirAtomicLayout, MirDeviceMatrixLayout,
     MirDeviceVectorLayout, MirDeviceViewElement, MirDeviceViewLayout, MirLayout, MirLayoutError, MirLayoutKind,
     MirLayoutTable, MirPackedBitOrder, MirPackedNumericFormat, MirPackedNumericLayout, MirScalarLayout,
     MirTensorLocusLayout, MirTensorStorageLayout, MirTensorStrideLayout, MirTensorViewLayout,
 };
+/// Operand/place result-type queries and failures owned by `radix_mir::ty`.
 pub use radix_mir::{
     MirTypeError, MirTypeLookup, constant_ty, index_projection_result_ty, option_chain_base_ty, option_payload_ty,
     place_base_ty,
 };
+/// Rank-two reduction readiness observations owned by `radix-mir`.
 pub use radix_mir::{
     Rank2ReductionReadinessPath, Rank2ReductionReadinessRow, Rank2ReductionReadinessStatus,
     rank2_reduction_readiness_rows,
 };
+/// Cross-target tensor-operation parity observations owned by `radix-mir`.
 pub use radix_mir::{
     TensorOperationFamily, TensorOperationParityRow, TensorParityStatus, TensorParityTarget, indexed_access_parity,
 };
+/// Minimum tensor-operation support rows owned by `radix-mir`.
 pub use radix_mir::{
     TensorOperationFloorFamily, TensorOperationFloorRow, TensorOperationFloorStatus, TensorOperationFloorTarget,
     required_tensor_operation_floor_families, tensor_operation_floor_rows,
 };
+/// Tensor placement policy observations owned by `radix-mir`.
 pub use radix_mir::{
     TensorPlacementFacet, TensorPlacementOperation, TensorPlacementPolicyRow, TensorPlacementStatus,
     tensor_placement_operations, tensor_placement_policy_rows,
 };
+/// Tensor runtime-ABI support rows owned by `radix-mir`.
 pub use radix_mir::{
     TensorRuntimeAbiFacet, TensorRuntimeAbiRow, TensorRuntimeAbiStatus, TensorRuntimeAbiTarget, tensor_runtime_abi_rows,
 };
+/// Tensor-system target selection and readiness rows owned by `radix-mir`.
 pub use radix_mir::{
     TensorSystemsTarget, TensorSystemsTargetLayout, TensorSystemsTargetRank, TensorSystemsTargetRow,
     TensorSystemsTargetStatus, selected_tensor_systems_family, tensor_systems_target_rows,
 };
+/// Execution APIs: local source/analyzed orchestration plus the `radix-mir-runner` surface.
 #[cfg(feature = "runner")]
 pub use runner::{
     BufferHost, Host, RUNNER_KERNEL_REFUSED_ISSUE, RunSourceError, RunnerDispatchStatus, RunnerError,
@@ -306,10 +345,13 @@ pub use runner::{
     run_function_with_stats_and_limits_and_kernel_policy, run_function_with_step_budget, run_source,
     runner_dispatch_status, serve_route,
 };
+/// Racket text classification/emission exposed by the feature-gated adapter.
 #[cfg(feature = "mir-sexp")]
 pub use sexp_text::{MirSexpTextProbeError, classify_sexp_lowerability, emit_sexp_text};
+/// Single-module and package-aware WAT emission exposed by the feature-gated adapter.
 #[cfg(feature = "mir-wasm")]
 pub use wasm_text::{MirWasmTextProbeError, emit_wasm_text_probe, emit_wasm_text_probe_package_aware};
+/// WGSL source, reflection, entry contracts, and chain descriptors from the text adapter.
 #[cfg(feature = "mir-wgsl")]
 pub use wgsl_text::{
     BindGroupEntry, InterKernelBufferIdentity, KernelChainDescriptor, KernelDescriptor, MirWgslTextProbeError,
@@ -320,15 +362,17 @@ pub use wgsl_text::{
     emit_wgsl_vertex_entry_contract,
 };
 
+/// Handler-message projection spelling shared with MIR lowering and consumers.
 pub use radix_mir::HANDLER_MESSAGE_FIELD;
+/// MIR naming and literal-identity helpers owned by `radix_mir::names`.
 pub use radix_mir::{
     MirNames, ascii_literal_identity, external_function_import_name, octeti_literal_identity,
     regex_flags_literal_identity, regex_literal_flags_suffix, regex_pattern_literal_identity, text_literal_identity,
 };
+/// Structural walkers and CFG successor enumeration owned by `radix_mir::visit`.
 pub use radix_mir::{terminator_successors, walk_operand, walk_place, walk_stmt, walk_terminator, walk_value};
 
-// --- Package residual unit tests for radix-mir core (façade host) ---
-// Tests stayed in package when core peels moved to leaves; super:: is this module.
+// Driver-facing integration tests use this facade as their shared construction scope.
 #[cfg(test)]
 #[path = "abi_test.rs"]
 mod abi_tests;

@@ -134,62 +134,60 @@ pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 11;
 /// something to patch silently here.
 pub const ARTIFACT_ABI_VERSION: u32 = 8;
 
-/// The wire/codec version of the typed device-program section (the nested
-/// `v` field of [`FmirDeviceProgramSection`]). Bumped in lockstep with the
-/// device run-plan constructor ratchet; every bump is a clean break, and the
-/// ratchet history records what changed on the wire:
-///
-/// - `3 → 4`: carried the repaired semantic facts — a semantic-value
-///   identity per buffer, explicit value generations per write slot,
-///   carried roots and producer/consumer dependencies, the lossless
-///   primal/companion relation, and independent initialization and
-///   observation axes — admitted independently of the outer image version.
-/// - `4 → 5`: the declared `RepeatingStep` step count rides the lifetime
-///   variant.
-/// - `5 → 6`: every result row's observation fact carries the explicit
-///   observation cadence (`PerStep`/`EndOfRun`), so the canonical wire
-///   bytes change when the readback cadence changes.
-/// - `6 → 7`: the `AxisReduction`/`RowSoftmax`/`LayerNormalization` recipe
-///   variants gained real wire mirrors and every kernel carries the typed
-///   rank-extension broadcast fact; both change the canonical wire bytes,
-///   and admission validates the carried broadcast fact fail-closed.
-/// - `7 → 8`: the RoPE plan's `per_row`/`rows` fields and the `F16Round`
-///   unary variant had landed inside wire-7 without a ratchet, so the bump
-///   records them retroactively; every `AxisReduction` plan and reduced
-///   buffer version now carries the producer-defined reduced-resource
-///   projection (`axis_extent` + `inner_stride`), so consumers never
-///   reconstruct the reduced-buffer mapping from an element count.
-/// - `8 → 9`: the fixed composed-matmul wire variant was carried as a
-///   transitional shape.
-/// - `9 → 10`: generic multi-child programs became the sole
-///   composed-matmul representation.
-/// - `10 → 11`: the batched plan variants — `BatchedTiledMatMul`,
-///   `BatchedRowSoftmax`, `BatchedTranspose` — landed as new wire enum
-///   variants inside wire-10 without a ratchet; an older wire-10 consumer
-///   cannot interpret them, so the bump records them.
-/// - `11 → 12`: the wire-shape widening — every buffer version carries the
-///   producer-stamped parameter shape vector (declaration-order literal
-///   dims) beside the flattened `element_count`, so consumers never
-///   reconstruct rank or dims from the count (`[4,4]` and `[16]` share
-///   one); admission rejects a carried shape whose product disagrees with
-///   the count.
-/// - `12 → 13`: grouped `GridReduce` shapes — a grouped reduction carries
-///   its literal bucket shape, so its workgroup-by-bucket scratch and
-///   second-stage launch are checked from the carried wire facts.
-/// - `13 → 14`: ordered scan plans — the scan carries its three-stage
-///   workgroup/chunk/group geometry, summary layout, prefix element width,
-///   and traversal direction.
-/// - `14 → 15`: initial buffer generations — a read of the
-///   caller-initialized value carries generation 0 while writes remain
-///   generations 1 and greater, and a produced read also needs its carried
-///   producer-to-consumer dependency (a matching writer elsewhere is not
-///   enough).
-///
-/// A device section with a stale nested version fails admission before any
-/// field-level interpretation, independently of the outer image version:
-/// `admit_device_section` rejects it with the focused diagnostic
-/// [`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch).
-/// There is no compatibility projection.
+/// The faber-owned wire/codec version of the typed device-program section
+/// (the nested `v` field of [`FmirDeviceProgramSection`]). Bumped in lockstep
+/// with the `DEVICE_RUN_PLAN_VERSION` constructor ratchet; bumped `3 → 4` by
+/// the Stage 3R U1 clean break (F7/S8), `4 → 5` by the S5-U5b clean break
+/// (the declared `RepeatingStep` step count rides the lifetime variant),
+/// `5 → 6` by the Stage 5A U1 clean break (S5A-U1: every result row's
+/// observation fact carries the explicit **observation cadence** —
+/// `PerStep`/`EndOfRun` — so the canonical wire bytes change when the
+/// readback cadence changes), `6 → 7` by the S6-C2 clean break (the
+/// S6-N1-frozen recipe variants `AxisReduction`/`RowSoftmax`/
+/// `LayerNormalization` gain real wire mirrors and every kernel carries the
+/// typed rank-extension **broadcast fact** — both change the canonical wire
+/// bytes; admission validates the carried broadcast fail-closed, A7), and
+/// `7 → 8` by the council-7/council-8 clean break (CB-2/CB-3): the
+/// GI3-1 shape changes become version-visible (`WireRopePlan.per_row`/`rows`
+/// and the `MirUnOp::F16Round` unary variant landed inside wire-7 without a
+/// ratchet — wire-7 is an **unpublished clean break**: no pre-GI3-1 wire-7
+/// artifact escaped the repo, ephemeral same-revision tests only — so the
+/// bump records them retroactively), and every `AxisReduction` plan +
+/// reduced buffer version carries the producer-defined **reduced-resource
+/// projection** (`axis_extent` + `inner_stride`) so consumers never
+/// reconstruct the reduced-buffer mapping from element count), and `8 → 9`
+/// by GEA3-A2f: the fixed composed matmul wire variant was carried as a
+/// transitional shape; `9 → 10` (kernel-codegen) makes generic multi-child
+/// programs the sole representation.
+/// The current kernel-codegen clean break is `10 → 11` (S2): the batched
+/// plan variants — `BatchedTiledMatMul` (U1), `BatchedRowSoftmax` (U2),
+/// `BatchedTranspose` (U3) — landed as new wire enum variants inside
+/// wire-10 without a ratchet; an older wire-10 consumer cannot interpret
+/// them, so the bump records them. A stale wire-10 device section fails
+/// nested admission before field interpretation — no compat projection.
+/// The current clean break is `13 → 14` (ordered Scan plans): Scan adds its
+/// three-stage workgroup/chunk/group geometry, summary layout, prefix element
+/// width, and traversal direction. A stale wire-13 consumer cannot interpret
+/// these stage semantics. The preceding clean break is `12 → 13` (grouped `GridReduce` shapes): a grouped
+/// reduction carries its literal bucket shape so its workgroup-by-bucket
+/// scratch and second-stage launch are checked from the wire facts. A stale
+/// wire-12 device section fails nested admission before field interpretation.
+/// The preceding clean break was `11 → 12` (the wire-shape widening): every
+/// buffer version carries the producer-stamped **parameter shape vector**
+/// (`shape: [dim, …]`, declaration-order literal dims) beside the flattened
+/// `element_count`, so consumers never reconstruct rank or dims from the
+/// count (`[4,4]` and `[16]` share one); admission rejects a carried shape
+/// whose product disagrees with the count. A stale wire-11 device section
+/// fails nested admission before field interpretation — no compat
+/// projection.
+/// The current clean break is `14 → 15` (initial buffer generations): a read
+/// of the caller-initialized value carries generation 0, while writes remain
+/// generations 1 and greater. A produced read also needs its carried
+/// producer-to-consumer dependency; a matching writer elsewhere is not enough.
+/// Admitted independently of the outer image version:
+/// `admit_device_section` rejects a mismatched nested version before any
+/// field-level interpretation, with a focused diagnostic
+/// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
 pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 15;
 
 /// The version ratchet of the optional distributed execution section. The

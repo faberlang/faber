@@ -1,17 +1,14 @@
-//! Operator spelling and precedence policy for canonical Faber output.
+//! Printer binding strengths and operator spellings for HIR-to-Faber emission.
 //!
-//! The expression writer delegates operator decisions here so syntax validity is
-//! kept in one place. The numeric precedence table is not a parser table copy;
-//! it is the printer's contract for when child expressions need parentheses to
-//! remain parseable after HIR has normalized the original surface form.
+//! `expr::write_expr_prec` supplies HIR operators and uses these numeric levels to decide
+//! grouping: lower levels bind less tightly, and a child at or below the requested parent
+//! level is normally parenthesized. Left-associative binary tiers relax that threshold for
+//! the left child only. These are printer levels, not a second parser or semantic validator.
 //!
-//! The backend emits canonical Faber operator spellings. That means source
-//! aliases and target-language conveniences are not preserved here. Assignment
-//! operators use Faber's compound glyphs when the HIR operator has a dedicated
-//! assignment spelling; otherwise the binary spelling is reused so output stays
-//! syntactically recognizable rather than inventing new tokens. Equal-precedence
-//! child expressions are parenthesized by the expression writer, which favors
-//! unambiguous reparsing over preserving associativity-derived minimality.
+//! Precedence follows the form actually printed: witnessed method-call sugar is postfix even
+//! when its HIR is an operator or block. Word operators use the supplied `KeywordSurface`;
+//! glyphs are fixed. All helpers return values without diagnostics or external side effects.
+//! Assignment glyph selection lives in `expr`, while accepted operator syntax lives in the parser.
 
 use crate::surface::KeywordSurface;
 use radix_hir::{HirBinOp, HirExpression, HirExpressionKind, HirUnOp};
@@ -21,8 +18,9 @@ impl super::FaberCodegen<'_> {
     /// Return the binding strength used by the pretty-printer.
     ///
     /// Lower numbers bind more weakly. The expression writer parenthesizes a
-    /// child when its precedence would otherwise be ambiguous under the current
-    /// parent expression.
+    /// child at or below the requested parent level (except at root level zero). This
+    /// considers installed presentation witnesses for numeric twins and axis sugar, not
+    /// just the semantic HIR kind. Residual forms default to the postfix level, 14.
     pub(super) fn expr_precedence(&self, expr: &HirExpression) -> u8 {
         match &expr.kind {
             // A numeric twin re-emits as a postfix method call, whatever the
@@ -74,7 +72,7 @@ impl super::FaberCodegen<'_> {
             // TypeCheck (`expr est <type>`) behaves like Is (precedence 4):
             // both are relational-style checks spelled with `est`.
             HirExpressionKind::TypeCheck { .. } => 4,
-            // `¶` sits between comparison and `|` (D2.5). Sharing the
+            // `¶` sits between comparison and bitwise-or. Sharing the
             // comparison level only adds parentheses where a comparison
             // operand is a format — still the same parse — and keeps a
             // nested format parenthesized (no chaining).
@@ -97,18 +95,22 @@ impl super::FaberCodegen<'_> {
 
     /// Canonical Faber spelling for unary operators.
     ///
-    /// Keyword operators (`non`) localize through the reader surface; glyph
-    /// operators are locale-invariant.
+    /// Keyword operators (`non`) localize through the reader surface; glyph operators are
+    /// locale-invariant. Word negation and bitwise negation include a trailing token-boundary
+    /// space; arithmetic negation returns only `-`. The caller writes the operand.
     pub(super) fn unop_to_faber(&self, op: HirUnOp, surface: &impl KeywordSurface) -> String {
         match op {
             HirUnOp::Neg => "-".to_owned(),
             HirUnOp::Not => format!("{} ", surface.keyword(TokenKind::Non)),
-            // need: prefix glyph operator is spaced like its word sibling `non`.
+            // Keep a token boundary after the prefix glyph, as for the word operator.
             HirUnOp::BitNot => "¬ ".to_owned(),
         }
     }
 
-    /// Binding strength for canonical binary operator emission.
+    /// Return the printer level for a binary operator, from logical-or (2) to coalescing (12).
+    ///
+    /// Comparison and equality families have separate levels; associativity is supplied by
+    /// `binop_left_associative`, not encoded in this number. All HIR binary variants are covered.
     pub(super) fn binop_precedence(&self, op: HirBinOp) -> u8 {
         match op {
             HirBinOp::Or => 2,
@@ -152,11 +154,10 @@ impl super::FaberCodegen<'_> {
 
     /// Canonical Faber spelling for binary operators.
     ///
-    /// Strict and non-strict equality currently share glyphs in canonical Faber
-    /// output because HIR has already carried the semantic distinction.
-    /// Keyword operators (`et`, `aut`, `vel`, `est`, `non est`, `inter`,
-    /// `intra`) localize through the reader surface; glyph operators are
-    /// locale-invariant.
+    /// Strict and non-strict equality variants map to the same glyphs here; no distinct
+    /// spelling is reconstructed. Logical, coalescing, and type-test words localize through
+    /// the reader surface. Membership families share locale-invariant `∈`/`∉` glyphs.
+    /// The result has no surrounding spaces; the expression writer owns infix spacing.
     pub(super) fn binop_to_faber(&self, op: HirBinOp, surface: &impl KeywordSurface) -> String {
         match op {
             HirBinOp::Add => "+".to_owned(),
@@ -194,8 +195,8 @@ impl super::FaberCodegen<'_> {
                 surface.keyword(TokenKind::Non),
                 surface.keyword(TokenKind::Est)
             ),
-            // WHY: membership is locale-invariant glyph surface (ruling 4); the
-            // keyword spellings `intra`/`inter` are parse-only until unit 1c retires them.
+            // Normalize both HIR membership families to the same glyph surface rather
+            // than trying to recover which source alias produced the operator.
             HirBinOp::InRange | HirBinOp::Between => "∈".to_owned(),
             HirBinOp::NotInRange | HirBinOp::NotBetween => "∉".to_owned(),
         }

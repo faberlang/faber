@@ -1,10 +1,23 @@
-//! Validates MIR before interpretation or target lowering.
+//! MIR well-formedness boundary between lowering/linking and execution consumers.
 //!
-//! Validation accumulates independent structural and type failures against the
-//! caller-supplied type table and signature/field metadata. It never repairs
-//! malformed MIR or invents missing producer facts.
+//! Callers supply a `MirProgram` and a coherent `MirValidationContext`: type and
+//! symbol IDs must belong to its arenas, and referenced declaration metadata must
+//! accompany the program. Borrowed checks return diagnostics; `ValidatedMir`
+//! consumes the parts and exposes them read-only only after successful validation.
+//! No check repairs MIR, performs I/O, launches tools, or executes the program.
 //!
-//! This pass is not a semantic analyzer or borrow checker.
+//! `stmt` checks declarations, calls, returns, and CFG structure; `value` checks
+//! computations and operands; `type_checks` handles projections and type relations;
+//! `aggregate` and `intrinsic` own their operation-specific contracts. `context`
+//! owns the companion metadata and `error` owns diagnostics and signatures.
+//! `validator` coordinates these checks and the consuming proof-token transitions.
+//!
+//! Independent failures accumulate, but missing facts can stop an individual
+//! check. Unresolved definition callees may defer signature checks until linking
+//! or consumption. Arena bounds are assumed, not validated. Success is not a
+//! semantic-analysis, borrow-checking, runtime-safety, or target-support proof.
+//! HIR-to-MIR production lives in `radix-mir-lower`; the runner and native backend
+//! apply their own execution and capability policies after this boundary.
 
 mod aggregate;
 mod context;
@@ -16,8 +29,11 @@ mod type_checks;
 mod validator;
 mod value;
 
+/// Companion type, symbol, declaration, and representation metadata from `context`.
 pub use context::*;
+/// Validation diagnostics and callable signatures from `error`.
 pub use error::*;
+/// Borrowed validation entry points and owned proof-token transitions from `validator`.
 pub use validator::*;
 
 // Sibling check modules import these flattened names via `use super::{...}`.

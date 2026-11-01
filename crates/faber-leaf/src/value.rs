@@ -3,7 +3,12 @@
 //! Host adapters turn runtime opener values into positional `Arg` values; leaf handlers validate
 //! their route-specific shapes and return `Reply` or `LeafError`. These carriers contain no HIR,
 //! MIR, type-arena identities, or resource ownership: an integer handle is meaningful only to the
-//! leaf that issued it. Dispatch and error classification live in `lib.rs` and `error.rs`.
+//! leaf that issued it. Copying or dropping a carrier does not acquire, close, or reap the resource
+//! named by an id. Dispatch and error classification live in `lib.rs` and `error.rs`.
+//!
+//! The interpreter bridge is `radix-mir-runner/src/routes.rs`; generated Rust uses
+//! `runtime/rust/src/leaf.rs`, and native conversations use `runtime/clif/src/sermo.rs`. These
+//! adapters, not this module, choose opener flattening and reply-stream materialization.
 //!
 //! Construction performs no validation or I/O. Vector order is retained, including map entry order
 //! and duplicate keys; adapters may normalize maps when converting back to runtime values. Empty
@@ -15,6 +20,8 @@
 /// `Strs`, or `Bytes` argument. The adapter chooses the representation, so a handler must not infer
 /// the original source type from the variant alone. Route-specific validation belongs to the
 /// handler, not this enum; cloning copies payloads rather than acquiring another native resource.
+/// In particular, `Strs`, `Bytes`, and `List` are distinct even when empty. A missing argument is
+/// an absent slice position, not a `Nil` value or an empty container.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Arg {
     /// Explicit null, for example a SQL NULL binding; not a missing positional argument.
@@ -30,8 +37,10 @@ pub enum Arg {
     /// Binary data with no text encoding; an empty vector is a supplied empty payload.
     Bytes(Vec<u8>),
     /// Ordered text elements supplied as one argument, such as a child command's argv.
+    /// Empty lists are representable; a command route can reject them for lacking an executable.
     Strs(Vec<String>),
     /// Text-keyed, text-valued entries, such as one HTTP header row; no uniqueness check is made.
+    /// Values cannot carry arbitrary nested data; use `List` to combine structured rows.
     Map(Vec<(String, String)>),
     /// Recursive ordered values, including header rows and database bindings; may be empty.
     List(Vec<Arg>),
@@ -43,7 +52,8 @@ pub enum Arg {
 /// null item, and `Strs` emits successive text items. `List` is one nested list value, not a stream
 /// of its elements. Nested `Unit` conversion is adapter-specific: the runner omits it, while the
 /// Rust runtime maps it to null. Callers that need explicit null data should use `Nil`. Failures
-/// travel separately as `LeafError`, never as a sentinel variant here.
+/// travel separately as `LeafError`, never as a sentinel variant here. No variant emits a terminal
+/// frame on its own: successful completion and error framing belong to the host adapter.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
     /// Successful completion without a response item; not explicit null data.
@@ -61,9 +71,12 @@ pub enum Reply {
     /// Binary payload; empty bytes can mean EOF or empty data depending on the route.
     Bytes(Vec<u8>),
     /// Ordered text response items; nested conversion instead produces a list of text values.
+    /// At the runner/Rust response boundary, an empty vector completes without content items.
     Strs(Vec<String>),
     /// Recursive text-keyed entries; duplicate-key handling belongs to the consuming adapter.
+    /// The carrier retains entry order but does not promise that a runtime map will retain it.
     Map(Vec<(String, Reply)>),
     /// One ordered nested list value, including HTTP header rows and snapshot rows.
+    /// An empty vector is an empty list item, unlike the empty response sequence from `Strs`.
     List(Vec<Reply>),
 }

@@ -1,35 +1,76 @@
-//! Thin complete compiler façade over [`radix_module`] and [`radix_program`].
+//! Library-only façade for module compilation, package assembly, and compiler services.
 //!
-//! Library-only: no binary, no clap, no process exit. The developer `radix`
-//! binary lives in `radix-cli`.
+//! This crate re-exports [`radix_module`] and [`radix_program`]; it implements no compiler
+//! phases and introduces no wrapper types. Start at [`module`] for one source unit,
+//! [`program`] for discovery and package graphs, [`cli`] for annotation-derived command
+//! metadata, or [`services`] for typed tooling requests. The `faber` product owns command
+//! grammar, diagnostic presentation, and build/run orchestration.
 //!
-//! Registration surface, split by ownership: [`module`] re-exports the
-//! module-compiler APIs and module-owned types, [`cli`] the compiler CLI-IR,
-//! [`program`] whole-program package compilation, and [`services`] the
-//! admitted typed services. Module-compiler conveniences are additionally
-//! re-exported at the crate root.
+//! Module compilation takes source, session policy, and explicit import contracts, returning
+//! analyzed facts or output with diagnostics. Keep HIR, type arenas, interners, and semantic
+//! side tables from the same analysis together. Raw HIR is not proof of successful analysis.
+//! Failed compilation returns diagnostics without output; warnings can accompany output, so
+//! use [`CompileResult::success`] rather than testing whether diagnostics are empty.
+//!
+//! This file has no initialization, printing, or process exit. Re-exported operations retain
+//! their owners' effects: path discovery reads files, artifact builders can write files, and
+//! configured verification can launch tools. Cargo features govern which names are exposed;
+//! neither an exposed module nor a [`Target`] variant proves a supported executable route.
+//! Consult [`services::target_capabilities_for_surface`] for command-specific support.
 
-/// Fail-closed module compiler APIs and supporting module-owned types.
+/// Single-source driver, phase models, and emission APIs from [`radix_module`].
+///
+/// Use [`analyze_source`](crate::module::analyze_source) to obtain an analyzed module without
+/// emitting output, or `driver::compile` to analyze and emit with explicit import contracts.
+/// Empty contracts stay empty: the driver does not discover imports from a diagnostic name.
+/// An analyzed module keeps its HIR, arenas, resolver, presentation, and semantic facts together
+/// for HIR emission or validated MIR lowering; do not mix tables from separate analyses.
+///
+/// [`Compiler::compile_str`](crate::Compiler::compile_str) uses the empty-contract path.
+/// [`Compiler::compile`](crate::Compiler::compile) reads a file and uses the discovery helpers
+/// in [`crate::program`]. Both return diagnostics instead of output on compilation errors.
 pub mod module {
+    /// Deployment/runtime bytecode carrier from [`radix_module`], exposed with `mir-evm`.
     #[cfg(feature = "mir-evm")]
     pub use radix_module::EvmOutput;
+    /// Device-feature lowering and AIR APIs owned by `radix_module::air`.
+    /// Their presence does not establish support for a particular device execution route.
     #[cfg(feature = "device")]
     pub use radix_module::air;
+    /// Analysis entry point, coherent analyzed carrier, and explicit request/import inputs
+    /// owned by [`radix_module::driver`]. Analysis errors return diagnostics, not a usable unit.
     pub use radix_module::driver::{
         AnalyzeRequest, AnalyzedModule, ModuleCompileRequest, ModuleImportContract, TargetBindings,
         analyze_source,
     };
+    /// External LLVM tool discovery, verification, and linking from `radix_module::llvm_host`.
+    /// These helpers can launch tools; they are not the LLVM IR emitter.
     #[cfg(feature = "mir-llvm")]
     pub use radix_module::llvm_host;
+    /// MIR models, validation, lowering, and feature-selected consumers in `radix_module::mir`.
+    /// Execution-shaped MIR follows analyzed HIR, not the raw HIR inspection route.
     #[cfg(feature = "mir-core")]
     pub use radix_module::mir;
+    /// Cranelift object/JIT selection, JIT image ownership, and runtime symbol bindings from
+    /// [`radix_module`]. A JIT output must remain alive while its compiled program runs.
     #[cfg(feature = "mir-clif")]
     pub use radix_module::{ClifEngine, ClifJitOutput, ClifRuntimeTable};
+    /// Compiler entry/result types and output carriers from [`radix_module`], configuration
+    /// and warning policy from [`radix_module::driver`], and diagnostic catalog lookup from
+    /// [`radix_module::diagnostics`]. An absent output denotes failure; warnings alone need
+    /// not fail compilation unless warning policy promotes them to errors.
     pub use radix_module::{
         CompileResult, Compiler, Config, DeviceMode, Diagnostic, FaberOutput, GoOutput,
         HaskellOutput, Output, PythonOutput, RustOutput, Session, SwiftOutput, Target,
         TypeScriptOutput, WarnPolicy, apply_warn_policy, is_known_diagnostic_code,
     };
+    /// Phase and contract namespaces owned or re-exported by [`radix_module`].
+    ///
+    /// `lexer`, `parser`, and `syntax` cover source input; `semantic` owns analysis; `hir` and
+    /// `codegen` expose source-structured models and emission. The remaining namespaces carry
+    /// ABI, verification, import-interface, intrinsic, locale, kernel, provenance, runtime,
+    /// diagnostic, and CLI-descriptor contracts. Follow each namespace to its owning API;
+    /// importing these models does not run their phases or validate caller-constructed data.
     pub use radix_module::{
         abi, aspect, builtins, cli_descriptor, codegen, diagnostics, driver, file_interface, hir,
         intrinsics, kernel, lexer, live_tuus_cursor, locale, parser, runtime_contract, semantic,
@@ -37,47 +78,129 @@ pub mod module {
     };
 }
 
-/// Compiler CLI-IR (`@ cli` / `@ imperium`), not developer CLI grammar.
+/// Annotation-derived CLI IR for compiled Faber programs, from [`radix_module::cli`].
+///
+/// Analysis reads parsed syntax and its matching interner to normalize `@ cli` / `@ imperium`
+/// declarations into command, option, operand, and exit metadata. It can retain partial IR
+/// alongside semantic errors, so a present program is not proof of successful validation.
+/// This is neither the `faber` command grammar nor a runtime argv parser: backend glue consumes
+/// the normalized metadata after the driver's checks.
 pub mod cli {
+    /// CLI analysis functions and normalized data model owned by [`radix_module::cli`].
     pub use radix_module::cli::*;
 }
 
-/// Typed program-layer compilation and whole-program package APIs.
+/// Path-aware module preparation and whole-package APIs over the single-module compiler.
+///
+/// Discovery helpers in [`radix_module::program`] assemble import contracts before driver
+/// analysis. [`radix_program`] owns package discovery, source loading, import graphs, analysis,
+/// and artifact assembly; it does not introduce another parser or typechecker. Parsed package
+/// files are input, not analyzed units. Cross-module composition must link/remap local IDs and
+/// carry their matching type/symbol arenas and semantic side tables.
+///
+/// Path and locale discovery can read files; artifact builders can write them, and the library
+/// home setter changes process-wide state. Each builder specifies its diagnostics and write
+/// behavior. Feature-gated modules expose possible routes, not blanket package support: use
+/// `artifact_plan` and the relevant product seams to establish the requested route.
 pub mod program {
+    /// Module discovery/preparation, path-aware analysis/compilation, and library/locale lookup
+    /// owned by [`radix_module::program`]. Supply source matching the path's import context.
+    ///
+    /// Preparation returns a session and import inputs, not proof of semantic success. The
+    /// name-based preparation and analysis helpers discover only when the name is an existing
+    /// file; other names keep empty contracts. Preparation/analysis errors carry diagnostics;
+    /// compilation returns a compile result with no output on failure. The analysis helpers
+    /// retain provider units but currently leave prepared package-import identities unattached
+    /// to the returned analyzed module. Setting the configured library home to `None` clears
+    /// the process-wide override. `explicit_locale_pack` returns `Ok(None)` for an absent or
+    /// blank selection and a diagnostic for a failed nonempty one.
     pub use radix_module::program::{
         PreparedProgramModule, analyze_prepared_program_name, analyze_prepared_program_path,
         compile_prepared_program_path, configured_library_home_setting, explicit_locale_pack,
         find_package_root, library_home, package_identity_facts_for_path, prepare_program_module,
         prepare_program_module_for_name, set_configured_library_home,
     };
+    /// The same compiler entry point and result type as [`crate::module`], owned by
+    /// [`radix_module`]; re-exporting them here does not change their path/string behavior.
     pub use radix_module::{CompileResult, Compiler};
+    /// C package translation-unit assembly in `radix_program::c`, enabled by `hir-c`.
+    /// Host C compilation and linking remain the product's responsibility.
     #[cfg(feature = "hir-c")]
     pub use radix_program::c;
+    /// LLVM package module and link-manifest assembly in `radix_program::llvm`.
+    /// This compiler-side assembly does not invoke the external linker.
     #[cfg(feature = "mir-llvm")]
     pub use radix_program::llvm;
+    /// Package MIR linking, arena remapping, validation, image, and runner APIs in
+    /// `radix_program::mir`. Individual consumers remain gated by their own features and
+    /// capabilities; exposing this namespace alone is not permission to execute an image.
     #[cfg(any(feature = "mir-fmir", feature = "runner", feature = "device"))]
     pub use radix_program::mir;
+    /// Whole-package WebAssembly assembly and artifact writing in `radix_program::wasm`.
+    /// External tool conversion and execution are separate product operations.
     #[cfg(feature = "mir-wasm")]
     pub use radix_program::wasm;
+    /// Package inputs and graph/metadata/dispatch namespaces owned by [`radix_program`].
+    /// `PackageFile` keeps parsed source with its interner, reader context, and bindings;
+    /// `LibraryImportBinding` identifies a resolved source import, not an emitted artifact.
+    /// `PYTHON_ENTRY_FILE` reserves the Python entry filename even without Python emission.
+    /// Follow `analyze` for coherent analyzed packages, `artifact_plan` for route admission,
+    /// `emit` for product callbacks, and the other namespaces for discovery and graph policy.
     pub use radix_program::{
         LibraryImportBinding, PYTHON_ENTRY_FILE, PackageFile, analyze, artifact_plan, discovery,
         emit, file_interface, frontmatter, import_graph, library, lockfile, manifest, member_path,
         modules, paths, qualify, route_table, source_files, test_source_filter,
     };
+    /// Rust package source assembly in `radix_program::codegen` and `radix_program::rust_target`.
+    /// These operate on analyzed package facts; generating source is distinct from building it.
     #[cfg(feature = "hir-rust")]
     pub use radix_program::{codegen, rust_target};
+    /// Analyzed-HIR package writing and device-fragment metadata/sidecar assembly in
+    /// `radix_program::fhir` and `radix_program::nucleum`; serialized data is not an execution
+    /// proof.
     #[cfg(feature = "hir-fhir")]
     pub use radix_program::{fhir, nucleum};
 }
 
-/// Admitted typed services: values + diagnostics, no printing or process exit.
+/// Typed tooling services returning values, diagnostic collections, or inspection text.
+///
+/// [`radix_module::services`] owns command request models, checks, inspections, verification,
+/// output extraction, and target metadata; [`radix_module::program`] supplies CLI input policy.
+/// Callers choose how to present results and whether to exit. Inspection success proves only
+/// the requested phase: HIR inspection lowers after collect/resolve but does not fully typecheck.
+/// Likewise, permissive checking is not admission to backend emission.
+///
+/// These are not uniformly pure operations. Path-aware services can discover imports and read
+/// locale packs, CLI input helpers can read stdin, and verification with a configured Lean checker
+/// writes temporary projects and launches tools. Failures are returned rather than printed or
+/// converted to process exit; inspect each result's success flag and diagnostics/error payload.
 pub mod services {
+    /// CLI input/path/source compilation and package-mode detection from [`radix_module::program`].
+    ///
+    /// Empty input or `-` selects stdin; path input reads a single source file and discovers its
+    /// import contracts. In-memory source keeps the module's empty import contract. Package-mode
+    /// compilation is refused with diagnostics directing the caller to the product workflow.
+    /// The optional library-bindings resolver is caller-supplied policy, not a compiler-owned
+    /// package-store lookup. All compile helpers return output/diagnostics, without process exit.
     pub use radix_module::program::{
         LibraryBindingsResolver, compile_cli_input, compile_cli_input_with_library_bindings,
         compile_cli_input_with_locale_pack, compile_cli_input_with_locale_pack_explicit,
         compile_cli_path, compile_cli_path_with_locale_pack, compile_cli_source,
         compile_cli_source_with_locale_pack, resolve_package_mode, should_treat_as_package,
     };
+    /// Requests, result carriers, and service functions owned by [`radix_module::services`].
+    ///
+    /// Check/verify results carry diagnostics; inspections can return phase-local payloads and
+    /// separate error strings. Field-modifier insertion returns edited source rather than writing
+    /// it. Locale-note normalization and declaration queries do not choose a new reader locale.
+    /// `build_output_path` derives a path without creating it. `output_code` consumes an output:
+    /// text outputs yield source, EVM yields hex deployment bytes, and Cranelift object/JIT
+    /// outputs yield an empty string, not a binary serialization or an error.
+    ///
+    /// Target discovery includes unavailable targets. Capability rows account for compiled-in
+    /// features and the selected command surface; the unsuffixed query uses the developer-command
+    /// surface. Do not infer build, run, or package support from discovery order or file
+    /// extensions.
     pub use radix_module::services::{
         BuildCommand, CheckCommand, CheckDiagnosticsResult, DiagnosticMode, EmitCommand,
         FieldModifierCodemod, SourceInspection, TargetCapabilities, TargetCommandSurface,
@@ -92,22 +215,43 @@ pub mod services {
         target_extension, target_leaves, target_leaves_label, target_name, verify_source,
         verify_source_with_config,
     };
+    /// Analyzed-source MIR inspection and output reflection serialization from
+    /// [`radix_module::services`], available with `mir-core`. MIR inspection returns text or
+    /// error strings after analysis/lowering; reflection returns `Ok(None)` when the output
+    /// has no reflection data and an error if serialization fails. Neither executes the program.
     #[cfg(feature = "mir-core")]
     pub use radix_module::services::{
         mir_output_for_source, mir_output_for_source_with_config, output_reflection_json,
     };
 }
 
+/// Compiler-owned ABI tables, fingerprints, and renderers from [`radix_module::abi`].
 pub use radix_module::abi;
+/// Checked-HIR aspect reports and checker integration from [`radix_module::aspect`].
 pub use radix_module::aspect;
+/// Analyzed-HIR dispatch, emitter contracts, and feature-selected leaves from
+/// [`radix_module::codegen`]; this is the same namespace as [`module::codegen`].
 pub use radix_module::codegen;
+/// Diagnostic transport, phase conversion, catalog lookup, and rendering from
+/// [`radix_module::diagnostics`]. Rendering policy remains a caller choice.
 pub use radix_module::diagnostics;
+/// Phase sequencing and explicit module analysis/compile requests from [`radix_module::driver`].
 pub use radix_module::driver;
+/// Source-structured nodes, presentation, lowering, traversal, and feature-selected artifacts
+/// from [`radix_module::hir`]. A HIR value alone does not certify successful typechecking.
 pub use radix_module::hir;
+/// Tokenization and symbol/interner APIs re-exported by [`radix_module::lexer`].
+/// Symbols must be interpreted with the interner that allocated them.
 pub use radix_module::lexer;
+/// Reader/message locale packs and their loading APIs from [`radix_module::locale`].
 pub use radix_module::locale;
+/// Execution-shaped IR, validation, lowering, and selected consumers from `radix_module::mir`;
+/// identical to `module::mir` and available only with `mir-core`.
 #[cfg(feature = "mir-core")]
 pub use radix_module::mir;
+/// Root conveniences for the compiler, result/output, session policy, target identity, and
+/// diagnostic type/catalog lookup owned by [`radix_module`]. These are the same items exposed
+/// through [`module`], not a second compilation path or distinct set of type identities.
 pub use radix_module::{
     CompileResult, Compiler, Config, Diagnostic, Output, Session, Target, is_known_diagnostic_code,
 };

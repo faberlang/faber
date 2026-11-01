@@ -1088,10 +1088,10 @@ pub(crate) fn encode(artifact: &RunStatsArtifact) -> io::Result<String> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// Print a sink/serialization error to stderr and terminate the process.
-///
-/// An immediate inner `serde_json::Error` selects the software-error status; any other cause
-/// selects the cannot-create status for file/stdout failures. No cleanup or retry is attempted.
+/// Exit for a statistics emission failure: `exit_status::SOFTWARE` when the
+/// artifact could not be serialized (`encode` marks that with a
+/// `serde_json::Error`), `exit_status::CANT_CREATE` when the file or stdout
+/// could not be written.
 pub(crate) fn exit_for_emit_error(what: &str, error: &io::Error) -> ! {
     eprintln!("error: could not write {what}: {error}");
     let serialization = error

@@ -1,39 +1,39 @@
-//! Deterministic PRNG, std-only OS entropy, and RFC 4122 v4 UUIDs.
+//! Deterministic sampling, platform entropy access, and RFC 4122 version-4 UUID formatting.
 //!
-//! Replaces `rand`/`getrandom` in the MIR runner (removal-delivery-spec U5b).
-//! The generator and every sampling method are pure integer arithmetic —
-//! deterministic across runs, platforms, and builds. OS entropy feeds only
-//! the unseeded path ([`Rng::from_entropy`], [`os_entropy`]) and is documented
-//! per source below. None of the sampling APIs fall back to wall-clock time.
+//! `Rng` owns its xoshiro256** state; explicit seeds and the same sequence of method calls give
+//! reproducible results across platforms. Seeding uses SplitMix64, float sampling assembles 52
+//! random fraction bits, and inclusive integer sampling uses multiply-shift rejection. Sampling
+//! mutates only the generator: it does not read the clock or the OS. Host-level seed storage and
+//! runtime error/diagnostic policy belong to callers, not this module.
 //!
-//! # Algorithm
+//! `os_entropy` reads `/dev/urandom` on Unix and returns open/read failures without a fallback.
+//! On other platforms it expands a degraded clock/process/address-derived seed and returns success.
+//! `Rng::from_entropy` also uses a degraded seed after a Unix read failure or an all-zero state;
+//! it cannot report that degradation. UUIDs call `os_entropy` directly, independently of any `Rng`.
+//! No files are written, processes launched, or diagnostics emitted.
 //!
-//! - Core generator: **xoshiro256\*\*** (Blackman & Vigna 2018,
-//!   <https://prng.di.unimi.it/>). 256-bit state, 64-bit output, passes
-//!   `BigCrush`. `next_u64` is the reference `(rotl(s[1]*5, 7)*9)` scrambler.
-//! - Seeding: **`SplitMix64`** (Steele, Lea & Flood 2014) expands any `u64`
-//!   seed into the four state words — the reference seeding recommendation.
-//!   Contract: `seed_from_u64(s)` yields the identical sequence on every
-//!   platform and build.
-//! - Uniform ranges: 52-bit `[0, 1)` floats via IEEE-754 bit assembly (no
-//!   precision-loss casts); inclusive `i64` ranges via Lemire's multiply-shift
-//!   rejection (unbiased, any span including the full `2^64` range).
-//!
-//! **Not cryptographically secure** — never use for keys, nonces, or
-//! signing (goal-d3-crypta keeps the aleator routes non-cryptographic).
-//! [`os_entropy`] is the only kernel-backed source.
+//! The PRNG and all degraded sources are **not cryptographically secure**. UUID version/variant
+//! formatting does not establish unpredictability or uniqueness. For content hashing rather than
+//! sampling, see `crate::sha256`; security-sensitive callers must choose their entropy policy.
 
 use std::io;
 
-/// The seeded/unseeded generator replacing `rand::rngs::StdRng`.
+/// Owned xoshiro256** generator with a nonzero 256-bit state and 64-bit output.
+///
+/// The algorithm is the Blackman/Vigna reference generator (<https://prng.di.unimi.it/>).
+/// Its state is private: constructors avoid the all-zero absorbing state. All sampling methods
+/// advance this same stream, so reproducibility requires identical seeds, calls, and arguments,
+/// not just the same number of returned bytes. This is not a cryptographic generator.
 pub struct Rng {
+    // The all-zero state would produce only zeroes and is excluded by both constructors.
     state: [u64; 4],
 }
 
 impl Rng {
     /// Seed from a single `u64` via `SplitMix64` (deterministic, cross-platform).
     ///
-    /// Contract: the same seed reproduces the identical sequence forever.
+    /// Every seed, including zero, is accepted. No I/O or ambient state is used; identical seeds
+    /// and sampling calls reproduce identical outputs.
     #[must_use]
     pub fn seed_from_u64(seed: u64) -> Self {
         let mut sm = seed;
@@ -44,11 +44,13 @@ impl Rng {
         Self { state }
     }
 
-    /// Unseeded: 32 bytes from [`os_entropy`] (kernel CSPRNG where available).
+    /// Construct a generator from 32 bytes supplied by [`os_entropy`].
     ///
-    /// If the OS source is unreachable, falls back to a documented degraded
-    /// seed ([`degraded_seed`]) — never time-based sampling inside the
-    /// generator itself.
+    /// Successful bytes become four little-endian state words. An I/O failure or all-zero state
+    /// instead seeds through SplitMix64 using the clock, process ID, and a stack address. On
+    /// non-Unix systems `os_entropy` itself is already degraded. No error or degradation flag is
+    /// returned; callers needing reproducibility should use [`Rng::seed_from_u64`], and callers
+    /// needing mandatory OS entropy must handle [`os_entropy`] errors themselves.
     #[must_use]
     pub fn from_entropy() -> Self {
         let mut seed = [0_u8; 32];
@@ -61,16 +63,17 @@ impl Rng {
             }
         }
         if state == [0_u64; 4] {
-            // All-zero state makes xoshiro256** degenerate (outputs zero
-            // forever). The kernel CSPRNG cannot realistically return 32 zero
-            // bytes; this guard covers the degraded-source path only.
+            // A failed read leaves `state` zero, but a successful source can also supply zeroes.
+            // Both must avoid xoshiro256**'s absorbing state.
             Self::seed_from_u64(degraded_seed())
         } else {
             Self { state }
         }
     }
 
-    /// Next 64-bit output — the xoshiro256\*\* step with the `**` scrambler.
+    /// Advance one xoshiro256** step and return its 64-bit `rotl(s[1] * 5, 7) * 9` output.
+    ///
+    /// Arithmetic wraps as required by the generator. No entropy is fetched after construction.
     pub fn next_u64(&mut self) -> u64 {
         let state = &mut self.state;
         let result = state[1].wrapping_mul(5).rotate_left(7).wrapping_mul(9);
@@ -84,7 +87,11 @@ impl Rng {
         result
     }
 
-    /// Fill `buf` with uniform bytes from the generator.
+    /// Fill `buf` from successive outputs in little-endian byte order.
+    ///
+    /// Empty buffers do not advance the stream. A nonempty tail consumes a whole word and
+    /// discards its unused high bytes, so splitting a fill at a non-eight-byte boundary can
+    /// change subsequent bytes and state compared with a single fill.
     pub fn fill_bytes(&mut self, buf: &mut [u8]) {
         let (chunks, remainder) = buf.as_chunks_mut::<8>();
         for chunk in chunks {
@@ -97,7 +104,8 @@ impl Rng {
     }
 
     /// Uniform `f64` in `[0, 1)` — 52 random mantissa bits over `[1, 2)` minus
-    /// 1.0. No float casts, so no precision loss beyond the intended 52 bits.
+    /// 1.0. Each call consumes one word, retaining its high 52 bits; possible outputs are
+    /// multiples of `2^-52`. Zero is possible, one is excluded, and no float cast is needed.
     pub fn gen_f64(&mut self) -> f64 {
         const ONE_HALF_OPEN: u64 = 0x3FF0_0000_0000_0000;
         f64::from_bits(ONE_HALF_OPEN | (self.next_u64() >> 12)) - 1.0
@@ -105,6 +113,12 @@ impl Rng {
 
     /// Uniform `i64` in `[lo, hi]` inclusive — any span, including the full
     /// `i64::MIN..=i64::MAX` range. Unbiased via multiply-shift rejection.
+    ///
+    /// The caller must supply `lo <= hi`; reversed bounds have no supported result. A singleton
+    /// range still consumes an output; rejection can consume additional words for other spans.
+    ///
+    /// # Panics
+    /// Panics on reversed bounds when debug assertions are enabled.
     pub fn gen_i64_inclusive(&mut self, lo: i64, hi: i64) -> i64 {
         debug_assert!(lo <= hi);
         // Number of outcomes in [lo, hi] computed mod 2^64: the full i64
@@ -153,27 +167,30 @@ fn splitmix64(seed: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Fill `buf` with fresh OS entropy. Replaces `getrandom::getrandom`.
+/// Fill `buf` by opening `/dev/urandom` and reading exactly its length on Unix.
 ///
-/// - **Unix**: reads `/dev/urandom` (the kernel CSPRNG — the same source the
-///   `getrandom` crate used).
-/// - **Non-Unix**: no std OS-entropy API exists; a documented degraded seed
-///   (wall-clock ⊕ process id ⊕ stack address) is expanded via `SplitMix64`.
-///   This is **not** cryptographically secure and exists only so the runner's
-///   unseeded aleator keeps working on platforms without `/dev/urandom`.
+/// Each call opens a new file, even for an empty buffer, and closes it on return. Success means
+/// the whole buffer was filled; no PRNG, clock, or process-derived fallback is used here. The
+/// same public function on non-Unix systems has a degraded-source contract instead.
 ///
 /// # Errors
-///
-/// Returns an I/O error when the OS entropy source cannot be opened or read
-/// (Unix only; the non-Unix fallback always succeeds).
+/// Returns the underlying open or `read_exact` error. On a read failure some bytes may already
+/// have changed; the buffer is not rolled back or cleared and must not be treated as filled.
 #[cfg(unix)]
 pub fn os_entropy(buf: &mut [u8]) -> io::Result<()> {
     use std::io::Read;
     std::fs::File::open("/dev/urandom")?.read_exact(buf)
 }
 
-/// Non-Unix fallback for [`os_entropy`] — documented degraded source, see the
-/// Unix variant's docs for the security caveat.
+/// Fill `buf` on non-Unix systems using a degraded seed expanded by SplitMix64.
+///
+/// This reads the wall clock, process ID, and a stack address, not a kernel entropy API. Words
+/// are emitted little-endian; an empty buffer emits no bytes but still obtains a seed. This is
+/// not cryptographically secure and provides no collision or unpredictability guarantee.
+///
+/// # Errors
+/// Always returns `Ok(())`; the result type matches the Unix implementation, whose file access
+/// can fail. No OS-source availability check is performed on this path.
 #[cfg(not(unix))]
 pub fn os_entropy(buf: &mut [u8]) -> io::Result<()> {
     let seed = degraded_seed();
@@ -185,9 +202,11 @@ pub fn os_entropy(buf: &mut [u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Wall-clock nanoseconds ⊕ process id ⊕ stack address. Used only when no OS
-/// entropy source is reachable. NOT cryptographic (goal-d3-crypta); every
-/// Unix build reaches `/dev/urandom` instead, so this is a last-resort path.
+/// Mix wall-clock nanoseconds, process ID, and a stack address for a non-cryptographic seed.
+///
+/// Used directly on non-Unix systems and after failed reads or zero states in `from_entropy`.
+/// A clock before the Unix epoch contributes zero nanoseconds. This mix is neither a uniqueness
+/// guarantee nor evidence of available OS entropy.
 fn degraded_seed() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -205,14 +224,15 @@ fn degraded_seed() -> u64 {
 
 /// RFC 4122 version-4 UUID string, `8-4-4-4-12` lowercase hex.
 ///
-/// The 122 random bits come from a fresh [`os_entropy`] read per call — the
-/// seeded [`Rng`] state never influences UUIDs, mirroring the runner's
-/// aleator contract (uuid/octetos bypass `semina`). Version nibble pinned to
-/// 4 (byte 6) and RFC 4122 variant bits to `10xx` (byte 8).
+/// Each call obtains 16 fresh bytes from [`os_entropy`], independently of all [`Rng`] state.
+/// The version nibble is set to 4 in byte 6 and the variant to `10xx` in byte 8, leaving 122
+/// source-derived bits. The 36-character string has no braces or prefix. On non-Unix systems
+/// the source is degraded, so the v4 shape must not be mistaken for a security guarantee.
 ///
 /// # Errors
 ///
-/// Returns an I/O error when the OS entropy source cannot be read.
+/// Propagates Unix entropy open/read errors without producing a UUID. The non-Unix source
+/// always returns success, without guaranteeing cryptographic randomness.
 pub fn uuid_v4() -> io::Result<String> {
     let mut bytes = [0_u8; 16];
     os_entropy(&mut bytes)?;

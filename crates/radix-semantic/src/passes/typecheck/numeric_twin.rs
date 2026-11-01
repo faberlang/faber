@@ -135,12 +135,9 @@ const IN_PLACE_BINARY_TWINS: [(&str, HirBinOp); 10] = [
 const IN_PLACE_UNARY_TWINS: [(&str, HirUnOp); 2] =
     [("nega", HirUnOp::Neg), ("complementa", HirUnOp::BitNot)];
 
-/// Return the canonical value-producing method name corresponding to `x op y`.
-///
-/// Returns `None` when `op` has no row in the binary-twin table. The borrowed static spelling
-/// is Latin, not an active-locale surface name. This lookup does not validate receiver types or
-/// establish that an operator came from a method: presentation consumers must check recorded
-/// numeric-twin provenance before restoring a call and translating its spelling.
+/// The canonical binary twin method whose desugaring is `x op y`; the inverse
+/// of the rewrite in `desugar_numeric_twin`, used by Faber re-emission to
+/// restore the authored method spelling.
 #[must_use]
 pub fn binary_twin_name(op: HirBinOp) -> Option<&'static str> {
     BINARY_TWINS
@@ -160,12 +157,9 @@ pub fn unary_twin_name(op: HirUnOp) -> Option<&'static str> {
         .find_map(|(name, twin_op)| (*twin_op == op).then_some(*name))
 }
 
-/// Return the canonical mutating method name corresponding to `x ← x op y`.
-///
-/// `None` means no in-place binary twin exists, including for comparison operators. The result
-/// is a borrowed static Latin spelling independent of receiver type and locale; it is not a
-/// proof that a store was authored as a method call. Re-emission additionally requires the
-/// numeric-twin presentation record and a matching normalized assignment/block shape.
+/// The canonical in-place twin method whose desugaring is `x ← x op y`; the
+/// inverse of the rewrite in `desugar_numeric_twin`, used by Faber
+/// re-emission to restore the authored method spelling.
 #[must_use]
 pub fn in_place_binary_twin_name(op: HirBinOp) -> Option<&'static str> {
     IN_PLACE_BINARY_TWINS

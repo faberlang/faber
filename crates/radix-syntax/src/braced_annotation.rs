@@ -5,7 +5,8 @@
 //! Parsing and expression/type classification belong to `radix-parser`;
 //! promoted statement-form annotations belong to `annotation_promotion.rs`.
 //! `radix-semantic` consumes these views in `cli.rs` for checks and diagnostics
-//! and in `lower/annotation.rs` for HIR annotation construction.
+//! (the strict views carry the failure context) and in `lower/annotation.rs`
+//! for HIR annotation construction (the permissive views).
 //!
 //! Family and field comparisons use exact resolved spellings. Every lookup
 //! takes the first matching field; unknown fields and later duplicates are

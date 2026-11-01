@@ -1,10 +1,19 @@
-//! Semantic analysis — re-exported from leaf `radix-semantic`.
+//! Semantic-analysis facade over `radix-semantic`.
 //!
-//! Production code lives in `radix-semantic`. This module keeps the
-//! `crate::semantic::*` path stable. Driver/codegen integration tests that
-//! cannot live in the leaf stay hosted here.
+//! The semantic crate owns collection, resolution, AST-to-HIR lowering,
+//! typechecking, and post-typecheck facts. Its `analyze_with_cli` coordinator
+//! consumes parsed syntax with its interner and pass/import context; the module
+//! driver packages successful HIR, arenas, and side tables for downstream use.
+//! Re-exporting those APIs does not strengthen their partial-result or failure
+//! contracts: HIR presence alone is not successful analysis.
+//!
+//! This file adds no production analysis or I/O. Driver/codegen integration
+//! tests live here because they depend on the downstream compiler; in test
+//! builds the local `passes` registry also hosts those tests.
 
+/// Runnable numeric/tensor type-system assertions, separate from semantic pass execution.
 pub use crate::tensor_goal_gate;
+/// Semantic types and operations; `radix_semantic` owns their contracts and phase order.
 pub use radix_semantic::*;
 
 #[cfg(test)]
@@ -19,6 +28,7 @@ mod def_id_closure_emit_test;
 #[path = "pipeline_remainder_test.rs"]
 mod pipeline_remainder_test;
 
+/// Test-build pass facade and integration-test registry.
 #[cfg(test)]
 #[path = "passes/mod.rs"]
 pub mod passes;
