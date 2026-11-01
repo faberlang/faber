@@ -18,6 +18,7 @@ fn make(arena: *const super::Arena, value: Magnus) -> *const u8 {
 /// # Safety
 ///
 /// `handle` came from this module.
+#[allow(clippy::cast_ptr_alignment)] // arena.put guarantees the Magnus alignment
 unsafe fn big<'a>(handle: *const u8) -> &'a Magnus {
     unsafe { &*handle.cast::<Magnus>() }
 }
@@ -61,18 +62,18 @@ pub(crate) unsafe fn as_i64(handle: *const u8) -> Option<i64> {
 
 /// An inf from an `i64`.
 #[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_inf_int(_arena: *const super::Arena, value: i64) -> *const u8 {
-    make(_arena, Magnus::from_i64(value))
+pub extern "C" fn __faber_clif_v1_inf_int(arena: *const super::Arena, value: i64) -> *const u8 {
+    make(arena, Magnus::from_i64(value))
 }
 
 /// An inf from a 128-bit exact intermediate (low half, high half).
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_inf_wide(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     low: i64,
     high: i64,
 ) -> *const u8 {
-    make(_arena, Magnus::from_i128(super::join_wide(low, high)))
+    make(arena, Magnus::from_i128(super::join_wide(low, high)))
 }
 
 /// An inf from its decimal digits (a constant).
@@ -82,12 +83,12 @@ pub extern "C" fn __faber_clif_v1_inf_wide(
 /// `digits` is a well-formed text handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_inf_digits(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     digits: *const u8,
 ) -> *const u8 {
     let source = super::text_str(unsafe { super::text_bytes(digits) });
     match Magnus::parse_decimal(&source) {
-        Ok(value) => make(_arena, value),
+        Ok(value) => make(arena, value),
         Err(_) => exact_trap("malformed integer constant"),
     }
 }
@@ -99,7 +100,7 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_digits(
 /// Both handles came from this module.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_inf_binary(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     left: *const u8,
     right: *const u8,
     op: i32,
@@ -116,7 +117,7 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_binary(
             .mod_floor(b)
             .unwrap_or_else(|_| exact_trap("numerus division failed")),
     };
-    make(_arena, value)
+    make(arena, value)
 }
 
 /// `-value`.
@@ -126,11 +127,11 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_binary(
 /// `value` came from this module.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_inf_neg(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     value: *const u8,
 ) -> *const u8 {
     let value = unsafe { big(value) };
-    make(_arena, -value)
+    make(arena, -value)
 }
 
 /// Three-way comparison: -1, 0 or 1.
@@ -158,10 +159,10 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_compare(
 /// `value` came from this module.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_inf_text(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     value: *const u8,
 ) -> *const u8 {
-    text_new(_arena, unsafe { text(value) }.as_bytes())
+    text_new(arena, unsafe { text(value) }.as_bytes())
 }
 
 /// The integer in `[low, high]`; parse status 2 (out of range) and 0 returned
@@ -198,14 +199,14 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_to_int(
 /// `value` came from this module.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_inf_box(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     value: *const u8,
 ) -> *const super::Present {
     let (tag, bits) = match unsafe { as_i64(value) } {
         Some(integer) => (super::TAG_INT, integer),
         None => (super::TAG_INF, value as i64),
     };
-    super::__faber_clif_v1_opt_some(_arena, tag, bits)
+    super::__faber_clif_v1_opt_some(arena, tag, bits)
 }
 
 /// The inf an open-data box holds (an integer or an inf payload), or null.
@@ -215,12 +216,12 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_box(
 /// `value` is null or a live boxed payload.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_inf_unbox(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     value: *const super::Present,
 ) -> *const u8 {
     match unsafe { value.as_ref() } {
         Some(present) if present.tag == super::TAG_INT => {
-            make(_arena, Magnus::from_i64(present.bits))
+            make(arena, Magnus::from_i64(present.bits))
         }
         Some(present) if present.tag == super::TAG_INF => present.bits as *const u8,
         _ => std::ptr::null(),

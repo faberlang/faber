@@ -3284,6 +3284,10 @@ help = "طابق parameter modes بين caller و callee"
 message = "لا يمكن تمرير `{de}` parameter إلى `{in}` أو `{ex}` position"
 help = "طابق parameter modes بين caller و callee"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "لا يمكن أن يشارك kernel argument {position}{?binding| (`|`)} القابل للكتابة التخزين مع argument {overlap}"
+help = "يكتب kernel وسائطه `{in}` و`{own}` بينما تبقى كل وسيطة حية طوال مدة التشغيل، فلا يجوز أن تسمّي وسيطتان تخزينًا واحدًا؛ مرّر tensors منفصلة، أو اربط نسخة مستقلة بـ `← {copy}` / `materialize()` أولا"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "لا يمكن تمرير قيمة `ref` إلى موضع `mut` أو `own`"
 help = "مرر قيمة `mut` أو `own`، أو اربط عبر `copy`"
@@ -4504,6 +4508,32 @@ help = "ثبّت opt من LLVM بجوار llvm-as أو في PATH، ثم أعد �
 [diagnostics.PKG001.issues.llvm_host_link_failed]
 message = "فشل clang في ربط {path}: {detail}"
 help = "تحقق من أن clang يعمل وأن أرشيف وقت التشغيل يطابق هذا المصرِّف؛ التفاصيل هي مخرجات clang نفسه"
+
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "هذه النوى تعتمد على بعضها البعض: `{writer}` يكتب و`{reader}` يقرأ{?buffer| نفس `|`}."
+help = "{?writer_at|الكتابة عند |. |}{?reader_at|القراءة عند |. |}امنح القيمة موترًا خاصًا بها بين الاستدعاءين، أو أعد ترتيب الاستدعاءات ليحدث القراءة قبل الكتابة التي تليها."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "تقرأ نواة `{buffer}` قبل تخزين أي قيمة فيها"
+help = "مرر قيمة، أو املأ الموتر باستدعاء نواة سابق قبل قراءته"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "نواة `{kernel}` تستخدم شكلًا لا يمكن لجهاز {device} تشغيله"
+help = "راجع معاملات النواة وجسمها مقابل الأشكال التي يدعمها الجهاز المحدد، أو اختر جهازًا آخر"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "نواة `{kernel}` تخلط عمليات لا يمكن لجهاز {device} تشغيلها منفصلة"
+help = "قسّم النواة بحيث يغطي كل استدعاء عملية واحدة، أو شغّل الحزمة على جهاز يدعم هذا التجميع"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "جهاز {device} يرفض هذا البرنامج: {reason}"
+help = "يحدد السبب ما يقيده الجهاز؛ غيّر البرنامج أو اختر جهازًا آخر"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "فشل جهاز {device} أثناء تشغيل هذا البرنامج: {reason}"
+help = "يحدد السبب ما أعاده الجهاز؛ تحقق من الجهاز ومدخلات النواة ثم أعد التشغيل"
 
 [diagnostics.PKG001.issues.c_compiler_unavailable]
 message = "بناء حزمة C يحتاج إلى مصرِّف C (`cc` أو `gcc` أو `clang`) على PATH، ولم يُعثر على أيٍّ منها"
