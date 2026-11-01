@@ -1,4 +1,26 @@
-//! Subchain plan resolution.
+//! Plan resolution for decomposition subchains, plus the matmul shape
+//! readers and the scan plan the plan passes share.
+//!
+//! [`resolve_subchain_plan`] decides the single [`CollectionKernelPlan`] a
+//! subchain kernel carries from the subchain's typed facts — exactly the
+//! inputs the whole-function scan (`mapping.rs`) consumes, so a subchain's
+//! plan is decided by the same law as a whole kernel's. `kernel_matmul_shapes`,
+//! `matmul_operand_tys`, and `matmul_return_ty` read the literal operand and
+//! result types of the body's `TensorMatMul` statement; the signature seam
+//! (`subchain_signatures.rs`) consumes them alongside the plan pass.
+//! `scan_plan` resolves the three-stage prefix-scan plan of a body carrying
+//! a `MirIntrinsic::Scan` node.
+//!
+//! Boundary: input is the subchain's synthetic MIR function, the SOURCE
+//! function (read context for liveness across subchain boundaries), and the
+//! [`MirValidationContext`] arenas. Output is the subchain's plan (or, for
+//! the shape readers, the resolved shapes/types), or a typed
+//! [`PlanMappingError`].
+//!
+//! Failure policy: fail closed — an unplannable op, a recipe without a
+//! resolvable contract or plan, or a subchain mixing distinct recipes is a
+//! typed error, never a silent elementwise floor. Nothing here mutates the
+//! functions or touches anything outside the MIR.
 
 use super::{
     PlanMappingError, contract_shape_signature, first_collection_call,
@@ -16,18 +38,23 @@ use crate::{MirCollectionOp, MirFunction, MirLayoutKind, MirType, MirValidationC
 // SUBCHAIN PLAN RESOLUTION
 // ---------------------------------------------------------------------------
 
-/// Resolve the single plan a subchain kernel carries (S5-U1 decomposition
+/// Resolve the single plan a subchain kernel carries (the decomposition
 /// driver seam).
 ///
 /// Consumes the same typed facts the whole-function plan pass consumes —
 /// the complete (dead-filtered) op set, the dispatch contract, and the
 /// contract-shaped signature ([`contract_shape_signature`]) — so the
 /// subchain's plan is decided exactly as a whole-function kernel's is, and
-/// a carried plan can be A3 cross-checked against it later. The S3-A5 dead
-/// filter resolves reads against `read_context` (the SOURCE function when
-/// the plan is resolved for a decomposition subchain: the subchain's
-/// produced local is read by a later subchain, which the slice itself does
-/// not contain).
+/// a carried plan can be cross-checked against it later. The dead filter
+/// resolves reads against `read_context` (the SOURCE function when the plan
+/// is resolved for a decomposition subchain: the subchain's produced local
+/// is read by a later subchain, which the slice itself does not contain).
+///
+/// A subchain whose op set carries no recipe resolves to
+/// [`CollectionKernelPlan::Elementwise`]: the decomposition pass only calls
+/// here for slices it has already split at recipe boundaries, so the
+/// elementwise answer is the decided plan of an elementwise-only slice, not
+/// a fallback.
 ///
 /// Fail-closed: an unplannable op in the subchain (neither recipe nor
 /// elementwise), a recipe op without a resolvable contract or plan, or a
@@ -45,10 +72,10 @@ pub fn resolve_subchain_plan(
     let stability_max_dead = crate::abi::stability_max_is_dead(function);
     let mut recipe_op: Option<MirCollectionOp> = None;
     for op in ops {
-        // PGC-R5: a DEAD stability-max reduction is not a recipe — the
-        // same dead skip the contract resolver applies (a subchain whose
-        // only recipe is a dead stability max keeps the elementwise lane;
-        // the emitters' dead skips are the precedent).
+        // A DEAD stability-max reduction is not a recipe — the same dead
+        // skip the contract resolver applies (a subchain whose only recipe
+        // is a dead stability max keeps the elementwise lane; the emitters'
+        // dead skips are the precedent).
         if stability_max_dead
             && matches!(op, MirCollectionOp::TensorMax | MirCollectionOp::TensorMin)
         {
@@ -75,10 +102,10 @@ pub fn resolve_subchain_plan(
         return Ok(CollectionKernelPlan::Elementwise);
     };
     if is_transformer_recipe_op(recipe_op) {
-        // S6-P1: the transformer recipes have no `CollectionOpContract`
-        // variant; the plan resolves from the transformer-shaped signature
-        // (the same typed facts the plan pass consumes) — the single source
-        // of recipe truth.
+        // The transformer recipes have no `CollectionOpContract` variant;
+        // the plan resolves from the transformer-shaped signature (the same
+        // typed facts the plan pass consumes) — the single source of recipe
+        // truth.
         let signature = transformer_shape_signature(function, recipe_op, validation)?;
         return CollectionKernelPlan::from_transformer_op(
             &signature, function, validation, recipe_op,
@@ -112,6 +139,14 @@ pub fn resolve_subchain_plan(
 /// literal dims the ABI contract resolver reads. The plan also carries each
 /// operand's scalar layout so dense emitters can widen BF16 at load time.
 /// `None` when the function carries no matmul statement.
+///
+/// # Errors
+/// Returns [`PlanMappingError`] when the matmul statement does not carry
+/// exactly two typed tensor operands, when a dim is run-time shaped (the
+/// literal-only plan carries no shapes for those; the run-time dispatch
+/// resolves its grid at launch instead), when the ranks or the inner
+/// dimensions disagree, or when the operand layouts are not scalar-element
+/// device views.
 pub(super) fn kernel_matmul_shapes(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -149,9 +184,9 @@ pub(super) fn kernel_matmul_shapes(
         .map_err(PlanMappingError::mapping)?;
     let right_dims = crate::tensor_type::tensor_literal_dims(right_ty, validation)
         .map_err(PlanMappingError::mapping)?;
-    // U1 head-axis: a rank-3/4 receiver with a rank-2+ right operand is the
-    // batched contraction; the argument's leading batch dims must be a
-    // prefix of the receiver's (the GQA share). The plan's batch counts
+    // A rank-3/4 receiver with a rank-2+ right operand is the batched
+    // contraction; the right operand's leading batch dims must be a prefix
+    // of the receiver's (the shared head count). The plan's batch counts
     // derive from the signature's resource extents in `from_contract`;
     // this resolver pins the dims law.
     let batched_rank = left_dims.len() >= 3
@@ -224,11 +259,15 @@ pub(super) fn kernel_matmul_shapes(
     }))
 }
 
-/// U1 head-axis: the left and right operand types of the body's
-/// `TensorMatMul` statement — the same typed statement scan
-/// [`kernel_matmul_shapes`] resolves dims from, factored so
-/// [`contract_shape_signature`] can bind the operands' FULL tensor extents
-/// (`batch·M·K` / `right_batch·K·N`) as the resource element counts.
+/// The left and right operand types of the body's `TensorMatMul` statement —
+/// the same typed statement scan [`kernel_matmul_shapes`] resolves dims
+/// from, factored so [`contract_shape_signature`] can bind the operands'
+/// FULL tensor extents (`batch·M·K` / `right_batch·K·N`) as the resource
+/// element counts.
+///
+/// # Errors
+/// Returns [`PlanMappingError`] when the body has no `TensorMatMul`
+/// statement or an operand has no local type.
 pub(super) fn matmul_operand_tys(
     function: &MirFunction,
 ) -> Result<(MirType, MirType), PlanMappingError> {
@@ -246,9 +285,13 @@ pub(super) fn matmul_operand_tys(
 }
 
 /// The declared result type of the body's `TensorMatMul` statement — the
-/// `MirRuntimeCall.return_ty` the checked dims reader sizes the output buffer
-/// from, so a zero literal axis or an overflowing literal product in the
-/// result is a refusal rather than a saturated count.
+/// `MirRuntimeCall::return_ty` the checked dims reader sizes the output
+/// buffer from, so a zero literal axis or an overflowing literal product in
+/// the result is a refusal rather than a saturated count.
+///
+/// # Errors
+/// Returns [`PlanMappingError`] when the body has no `TensorMatMul`
+/// statement.
 pub(super) fn matmul_return_ty(function: &MirFunction) -> Result<MirType, PlanMappingError> {
     let Some((call, _)) = first_collection_call(function, |op| op == MirCollectionOp::TensorMatMul)
     else {
@@ -258,7 +301,31 @@ pub(super) fn matmul_return_ty(function: &MirFunction) -> Result<MirType, PlanMa
     };
     Ok(call.return_ty)
 }
-/// The source and scratch contract of one typed prefix collective.
+
+/// Resolve the three-stage prefix-scan plan when the function carries a
+/// whole-source scan node (`MirIntrinsic::Scan`); `None` when it carries
+/// none, so the caller's other scans decide the plan.
+///
+/// The plan fixes: the source buffer's zero-based ordinal among the
+/// signature's storage-buffer resources in binding order (matched by the
+/// scan node's alias-resolved source local — an ordinal, not a binding
+/// number, so resource kinds that interleave with the buffers cannot shift
+/// it); the grid-reduce launch geometry (`GRID_REDUCE_WORKGROUP` lanes,
+/// `GRID_REDUCE_PARTIALS_CAP` partial blocks); the group count (the product
+/// of the group axes, 1 for an ungrouped scan — refused when it overflows
+/// `u32` or is zero); the output element byte width (from the first written
+/// resource with a source local, falling back to the signature output); the
+/// scan's rank and reverse flag; and the partial layout
+/// `abi::scan_partial_layout` builds (a `u32` summary for count and
+/// boolean scans, the output value plus the `seen` flag for extrema).
+///
+/// # Errors
+/// The error is a plain message `String` — callers lift it into their
+/// own typed diagnostics (the plan pass wraps it in
+/// [`PlanMappingError::mapping`]) — when the scan source has no
+/// storage-buffer resource in the signature, the group domain exceeds
+/// device capacity, the output element width is unsupported, or the partial
+/// layout cannot be built.
 pub(crate) fn scan_plan(
     function: &MirFunction,
     signature: &MirKernelSignature,

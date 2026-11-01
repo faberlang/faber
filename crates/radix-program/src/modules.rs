@@ -59,8 +59,9 @@ fn module_segments(source_root: &Path, file: &Path) -> Vec<String> {
 /// `radix_codegen_shared::ident`.
 pub use radix_codegen_shared::sanitize_rust_module_ident;
 
-/// Refuse two source files that derive one module identity, naming both
-/// files and the identity they share.
+/// Refuse two non-entry source files that derive one module identity, naming
+/// both files and the identity they share. The package entry is emitted at the
+/// root rather than as a member of the module tree, so its identity is exempt.
 ///
 /// The identity (segments) is the package graph's key and every target's
 /// per-unit name — the Rust `mod` tree, the Python writer's file
@@ -71,11 +72,17 @@ pub use radix_codegen_shared::sanitize_rust_module_ident;
 /// refused by name instead of quietly losing a unit.
 pub fn detect_module_name_collisions(
     files: &[super::PackageFile],
+    entry: &Path,
 ) -> Vec<radix_module::diagnostics::Diagnostic> {
     let mut owners: std::collections::BTreeMap<&[String], &Path> =
         std::collections::BTreeMap::new();
     let mut collisions = Vec::new();
     for file in files {
+        // The entry is emitted through a separate entry path, not as a member
+        // of the module tree. Its empty identity may coexist with src/mod.fab.
+        if file.path.as_path() == entry {
+            continue;
+        }
         let Some(prior) = owners.get(file.module_segments.as_slice()) else {
             owners.insert(file.module_segments.as_slice(), file.path.as_path());
             continue;
