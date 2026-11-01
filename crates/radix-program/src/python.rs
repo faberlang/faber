@@ -4,7 +4,7 @@
 //! with no product toolchain seam. Every unit is emitted through the shared
 //! HIR→Python codegen as a standalone module — per-module `.py` emission with
 //! imports derived from analyzed identity — and the collection travels in
-//! [`PackageCompileResult::python_modules`] (the Go `go_modules` analog).
+//! `PackageCompileResult::python_modules` (the Go `go_modules` analog).
 //!
 //! Filenames and imports share one law: both derive from the analyzed module
 //! identity of the unit. A sibling at `src/sub/thing.fab` is written as

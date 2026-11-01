@@ -4,7 +4,7 @@
 //! target, so it carries the authored float expressions and `comptime` bodies
 //! unevaluated. The same holds for a package analyzed for the neutral target
 //! (a manifest's implicit portable default). The consumer qualifies it for its
-//! build target once, after load or analysis ([`qualify_program`]), through the
+//! build target once, after load or analysis (`qualify_program`), through the
 //! same per-unit step direct compilation ends analysis with
 //! ([`radix_module::driver::qualify_for_target`]), then evaluates the
 //! `comptime` sites that reach an import over the linked package, exactly as
