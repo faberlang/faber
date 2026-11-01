@@ -1,14 +1,17 @@
 //! Blocking console effects for `consolum:*`, using the process standard streams directly.
 //!
 //! Positional `Arg` values select bounded byte reads, UTF-8 line reads, writes, or terminal probes;
-//! handlers return `Reply` values or classified `LeafError` failures. There are no console handles
-//! or execution-local buffers. Writes flush before success, but multiple writes are not promised
-//! to be atomic with respect to other threads. The language's print statement is handled elsewhere.
+//! handlers return [`Reply`] values or classified [`LeafError`] failures. There are no console
+//! handles or execution-local buffers: the standard library's shared stdin buffer is used by both
+//! byte and line input. Writes flush before success, but multiple writes are not promised to be
+//! atomic with respect to other threads. The language's print statement is handled elsewhere.
 //!
 //! An empty line read can mean EOF or a blank line. The non-consuming `desinit` probe distinguishes
 //! them only while no other reader consumes stdin between calls. Both probing and reading may
 //! block. Async-spelled aliases use the same blocking handlers and canonical error route names.
-//! `lib.rs` owns registration; the host adapter and Norma wrappers interpret these replies.
+//! I/O errors return to the caller without diagnostics or rollback; line reads have no size bound.
+//! See [`crate::serve`] for registration and `lib/norma/src/console.fab` for the wrapper that turns
+//! the EOF probe into optional byte/line results. Direct leaf calls return empty data, not null.
 
 #[cfg(test)]
 #[path = "stdio_test.rs"]
@@ -68,12 +71,17 @@ pub fn is_route(route: &str) -> bool {
 /// Async aliases (`hauriet`, `leget`, `scribet`, `dicet`, `monet`, `videbit`) run the same blocking
 /// handlers and report the canonical route in errors. No read deadline is imposed here.
 ///
+/// Successful writes mean the host stream was flushed, not that another process consumed the
+/// bytes. Probe-then-read is two separate calls: callers needing an unambiguous EOF distinction
+/// must prevent competing readers for that interval.
+///
 /// # Errors
 ///
 /// Known routes return `Some(Err(_))` for missing or wrongly typed arguments, byte counts outside
 /// `0..=MAX_STDIN_READ_BYTES`, flattened bytes outside `0..=255`, invalid UTF-8 in line input, or
-/// host I/O failures. A failed write may already have emitted a prefix. Terminal-size lookup
-/// failures instead become zero dimensions.
+/// host I/O failures. Invalid UTF-8 is an I/O failure, not replacement text. A failed read may
+/// already have consumed input, and a failed write may already have emitted a prefix. Terminal-size
+/// lookup failures instead become zero dimensions.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
         "consolum:hauri" | "consolum:hauriet" => read_bytes(args),
@@ -223,6 +231,8 @@ fn read_line(args: &[Arg]) -> Result<Reply, LeafError> {
 fn read_line_from<R: BufRead>(reader: &mut R) -> io::Result<String> {
     let mut line = String::new();
     let read = reader.read_line(&mut line)?;
+    // LF is the delimiter; strip CR only as part of CRLF so a standalone carriage return remains
+    // user data. The returned string deliberately has no separate EOF bit; callers probe first.
     if read > 0 && line.ends_with('\n') {
         line.pop();
         if line.ends_with('\r') {
@@ -234,7 +244,8 @@ fn read_line_from<R: BufRead>(reader: &mut R) -> io::Result<String> {
 
 /// Non-consuming end-of-input probe: blocks until a byte arrives or the
 /// stream closes, then reports whether stdin has no more bytes. `fill_buf`
-/// consumes nothing, so a following `read_line` still sees the pending input.
+/// consumes nothing, so a following `read_line` still sees the pending input provided no other
+/// reader runs between the calls. The stdin lock is released before this route returns.
 fn stdin_ended(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "consolum:desinit";
     empty_ok(ROUTE, args)?;
@@ -324,10 +335,10 @@ fn terminal_size() -> (i64, i64) {
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    // SAFETY: `size` is a valid, writable `winsize` for the whole call, and
-    // `TIOCGWINSZ` on stdout (fd 1) writes nothing else. A failing ioctl
-    // leaves the zeroed struct untouched, which is the documented degenerate
-    // answer for a non-terminal stream.
+    // SAFETY: TIOCGWINSZ expects a writable winsize pointer, and `size` is initialized, aligned,
+    // and exclusively borrowed for the call. The request writes at most that struct; fd 1 needs
+    // no Rust-owned object to remain alive. On failure we return zeroes without relying on the
+    // contents of the output buffer.
     let status = unsafe { libc::ioctl(1, libc::TIOCGWINSZ, &raw mut size) };
     if status != 0 {
         return (0, 0);
