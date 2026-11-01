@@ -1,32 +1,7 @@
-//! Shared MIR-to-Cranelift lowering for native objects and in-process JIT images.
+//! Lowers validated MIR into Cranelift functions and runtime calls.
 //!
-//! This module owns representation selection, function signatures, mutable storage, control flow,
-//! and calls to the runtime ABI in `abi.rs`. `emit.rs` normally supplies capability-classified,
-//! validated MIR plus its matching type table, interner, and `StructMeta` side tables. The internal
-//! `ProgramInput` also admits hand-built fixtures: this is not a second MIR validator. IDs must
-//! belong to those companion tables, aliases must terminate, and value operands must obey MIR's
-//! same-block definition-before-use rule. Missing metadata is not reconstructed by typechecking.
-//!
-//! Only the selected entry and functions discovered from it (including function-value shims) are
-//! defined. Function blocks are mapped by ID; the first MIR block is the entry. Cranelift frontend
-//! variables represent reassignable MIR slots, while MIR value IDs retain computed values rather
-//! than storage locations. Integer intermediates may use `i128`; ordinary stored integers and
-//! runtime handles use `i64`, booleans use `i8`, and floats use `f64` with explicit width rounding.
-//! These handle carriers describe the current host backend, not a portable pointer-width ABI.
-//!
-//! Success fills the caller's Cranelift module with reachable functions, runtime imports, static
-//! literal data, and entry shims. Unsupported shapes, inconsistent lowering inputs detected here,
-//! and Cranelift errors return a named `Decline`; no diagnostic is printed and no partial artifact
-//! is returned by the emission wrappers. Module mutations before a refusal are not rolled back.
-//! Malformed hand-built inputs can still panic through arena lookups or builder invariants. This
-//! code does not write files, launch processes, or execute MIR. Instructions emitted here may later
-//! allocate, print, call host facilities, or report a runtime trap when the program executes.
-//!
-//! `lower/jit.rs` selects the module/ISA and finalizes object bytes or JIT definitions;
-//! `lower/entry_shims.rs` defines the exported invocation boundary. Captures and function objects
-//! live in `lower/closure.rs`, conversion plans in `lower/convert.rs`, elementwise operations in
-//! `lower/lift.rs`, and wide integer carriers in `lower/wide.rs`. Runtime symbol implementations
-//! live in `runtime/clif`; HIR-to-validated-MIR production belongs to `radix-mir-lower`.
+//! Object and JIT emission share this lowering and its ABI. A shape outside
+//! the supported subset ends emission with a [`Decline`] that names it.
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
@@ -60,25 +35,17 @@ mod entry_shims;
 mod jit;
 mod lift;
 mod wide;
-/// Conversion plans and type queries implemented in `lower/convert.rs`.
 pub(crate) use convert::{byte_element, member_tests, numeric_conversion, sequence_conversion};
-/// Entry invocation policy implemented in `lower/jit.rs` and consumed by entry shims.
 pub(crate) use jit::EntryMode;
-/// Object/JIT construction and the owning JIT image; implemented in `lower/jit.rs`.
 pub use jit::{JitProgram, lower_program, lower_program_jit};
 
-/// A lowering refusal or Cranelift failure, carried back to the emission wrapper.
-///
-/// This is descriptive backend text, not a localized source diagnostic or a stable error code.
-/// Returning it does not undo declarations or definitions already made in the target module.
+/// A named refusal discovered during lowering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decline {
-    /// The unsupported shape or failure detail; Cranelift failures carry a `cranelift:` prefix.
     pub shape: String,
 }
 
 impl Decline {
-    /// Preserve the caller's refusal description without emitting a diagnostic.
     pub(crate) fn new(shape: impl Into<String>) -> Self {
         Self {
             shape: shape.into(),
@@ -86,60 +53,39 @@ impl Decline {
     }
 }
 
-/// Internal result channel shared by lowering and its child modules; errors stop emission.
 type Lowered<T> = Result<T, Decline>;
 
-/// Preserve a Cranelift error's rendered detail in the same channel as subset refusals.
 fn cranelift_error<E: std::fmt::Display>(error: E) -> Decline {
     Decline::new(format!("cranelift: {error}"))
 }
 
-/// Semantic side tables needed to lay out records, bind closures, and reject unsupported calls.
-///
-/// `emit.rs` copies these from the MIR validation context and extends nullable field/parameter
-/// types in a matching type table. Callers of `emit_program` must supply coherent definition,
-/// symbol, environment, and type identities themselves. These maps do not validate their input.
-/// `Default` provides empty metadata, suitable only when the emitted program needs no entries.
-/// Missing entries generally decline the operation; display names and fieldless variants have the
-/// explicit fallbacks described below.
+/// What the lowering needs to know about `genus` types: field order, field
+/// types and display names, taken from the validated program.
 #[derive(Debug, Clone, Default)]
 pub struct StructMeta {
-    /// Field symbols in runtime slot order, keyed by struct or enum-variant definition. An empty
-    /// vector means no fields. Missing struct order declines construction; missing variant order is
-    /// treated as fieldless during construction and skipped for shared lookup.
     pub order: FxHashMap<radix_hir::DefId, Vec<radix_lexer::Symbol>>,
-    /// Semantic field types for those definitions, using the accompanying type table. Nullable
-    /// fields must already have an optional type; a required missing lookup declines.
     pub fields: FxHashMap<radix_hir::DefId, FxHashMap<radix_lexer::Symbol, MirType>>,
-    /// Runtime display name of each struct or variant, not its lookup identity. Construction uses
-    /// `def` followed by the numeric definition ID when a name is absent.
     pub names: FxHashMap<radix_hir::DefId, String>,
-    /// Variant definitions for each enum, used to locate a shared field at one common position.
-    /// Missing or empty lists cannot establish a shared field; lookup declines in either case.
+    /// The variants of each `discretio`, for fields declared shared.
     pub enum_variants: FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
-    /// Effective optional types for plain-declared parameters observed receiving none, keyed by
-    /// function ID and zero-based parameter position. Absence keeps the declared type. Although
-    /// type lookup consults this map, signature construction currently declines every entry as
-    /// `optional parameter omission`: defaults and none-tolerant reads are not implemented here.
+    /// Parameters that admit none although declared with a plain type (the
+    /// `optional` modifier): function, position and the optional type.
     pub optional_params: FxHashMap<(MirFunctionId, usize), MirType>,
-    /// Decoded conversation route names backed by MIR handlers rather than native leaves. Opening a
-    /// listed route declines: the native runtime cannot dispatch those handlers or propagate their
-    /// alternate exits. An empty set declares no such routes to this lowerer.
+    /// In-process call routes: the native conversation runtime cannot dispatch
+    /// these MIR handlers or propagate their alternate exits yet.
     pub handler_routes: FxHashSet<String>,
-    /// Capture layouts keyed by program-scoped environment ID. They must agree with closure
-    /// construction/projections and identify each closure body's environment local. Missing
-    /// required capture metadata declines; an empty map describes a program with no captures.
+    /// Captured-closure environments by id.
     pub environments: FxHashMap<MirClosureEnvironmentId, MirClosureEnvironment>,
 }
 
-/// Whether `ty` has a non-unit carrier suitable for the by-address parameter convention.
-/// Unsupported types return false here; actual representation selection still diagnoses them.
+/// Whether a parameter of type `ty` is passed by address when declared `mut`:
+/// the callee may rebind it, and the caller sees the new value.
 fn pointer_rep(table: &TypeTable, ty: MirType) -> bool {
     rep_of(table, ty).is_ok_and(|rep| rep != Rep::Unit)
 }
 
-/// Whether an existing, non-generator `MutRef` parameter needs an address for write-back.
-/// Every supported non-unit carrier qualifies, including handles; missing parameters return false.
+/// Whether parameter `index` of `function` is passed by address: a `mut`
+/// parameter of a value kind, whose new value the caller must see.
 fn pointer_param(table: &TypeTable, function: &MirFunction, index: usize) -> bool {
     !function.is_generator
         && function
@@ -148,9 +94,9 @@ fn pointer_param(table: &TypeTable, function: &MirFunction, index: usize) -> boo
             .is_some_and(|param| param.mode == MirParamMode::MutRef && pointer_rep(table, param.ty))
 }
 
-/// Find writes replacing a local rather than mutating one of its projections.
-/// Signature checking refuses whole-value rebinding for reference parameters that do not use
-/// the by-address convention; mutation through a shared container handle still reaches the caller.
+/// Whether `function` rebinds local `id` as a whole. A reference parameter
+/// shares its handle, so mutation through projections reaches the caller; a
+/// whole-value rebind would not, and stays declined.
 fn rebinds_local(function: &MirFunction, id: MirLocalId) -> bool {
     let whole = |place: &MirPlace| {
         place.projections.is_empty()
@@ -179,38 +125,24 @@ fn rebinds_local(function: &MirFunction, id: MirLocalId) -> bool {
     })
 }
 
-/// Read-only program and companion facts shared by object and JIT lowering.
-///
-/// Normal emission prepares this after MIR validation and reachable-subset classification. Direct
-/// fixture callers must uphold the same MIR identity, typing, and control-flow invariants; this
-/// carrier itself proves none of them. The program and borrowed arenas are not mutated.
+/// Everything the lowering reads about the program being emitted.
 pub struct ProgramInput<'a> {
-    /// Record, closure, and call metadata using this program's identities and companion arenas.
     pub structs: &'a StructMeta,
-    /// Functions available to resolve reachable calls; IDs are looked up, not used as indices.
     pub program: &'a MirProgram,
-    /// Semantic arena for all MIR and metadata types, including prepared optional extensions.
     pub types: &'a TypeTable,
-    /// Symbol arena for names, literals, templates, and store-trap details in this program.
     pub interner: &'a Interner,
-    /// Root function to emit and invoke. `Some` must name a function with no explicit parameters;
-    /// the caller must also select a non-generator body without a capture environment so only the
-    /// arena is passed. `None` emits only entry shims, which install display words and return zero.
+    /// The program entry; a program without one still links and does nothing.
     pub entry: Option<MirFunctionId>,
-    /// Runtime display words in positional order: true, false, none, tuple. The entry shim installs
-    /// their exact bytes; there is no empty-string fallback here.
+    /// Output words: true, false, none, tuple.
     pub tokens: [String; 4],
 }
 
-/// Physical carrier category, distinct from a semantic MIR type or a container element tag.
-///
-/// Aggregate and dynamic handles are scalar Cranelift values too. `Int` may temporarily use `i128`
-/// in the wide helpers; `cl_type` describes the ordinary variable/call carrier.
+/// Runtime representation of a scalar MIR type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rep {
-    /// Fixed-width integers with an ordinary `i64` carrier. Eligible expressions and temps use
-    /// `i128` intermediates (see `lower/wide.rs`); the eventual consumer/store decides narrowing.
-    /// Exact decimals and unbounded integers use distinct handle representations below.
+    /// Integers of every width, held as `i64` in a variable. An expression at
+    /// the cap computes in an `i128` carrier (see `lower/wide.rs`) and the
+    /// store narrows it.
     Int,
     /// `f64`.
     Float,
@@ -218,20 +150,18 @@ pub(crate) enum Rep {
     Bool,
     /// A raw-bits value `bN`: the pattern zero-extended in an `i64`.
     Bits(BitsWidth),
-    /// Lists, vectors, cursors, and byte buffers: handles to runtime lists of tagged elements.
-    /// Whole-vector assignment duplicates this carrier to preserve vector value semantics.
+    /// A `lista<T>` or a host-lowered register vector: a pointer to a runtime
+    /// list of tagged elements. Vector binds duplicate this carrier at stores.
     List,
-    /// Named/anonymous records, enum variants, and interface values: runtime record handles.
+    /// A `genus` instance: a pointer to a runtime record.
     Record,
     /// `tabula<K, V>`: a pointer to a runtime map.
     Map,
     /// `copia<T>`: a pointer to a runtime set.
     Set,
-    /// Optional/dynamic/union box: zero for none, otherwise a tagged payload pointer.
-    /// Non-null unions reuse the box without assigning a meaning to zero.
+    /// `T ∪ none`: null for none, else a pointer to a boxed payload.
     Opt,
-    /// A function value: a runtime list `[code, environment]`, not a bare code address. Plain
-    /// functions use a shim that ignores the environment; closures pass their capture record.
+    /// A function value: the address of a compiled function.
     Func,
     /// A tuple: a pointer to a runtime list of tagged items.
     Tuple,
@@ -250,12 +180,11 @@ pub(crate) enum Rep {
     Inf,
     /// `instans`: a handle to a nanosecond count and its precision.
     Ins,
-    /// No machine value; represented by `None` in operand results and no ABI return component.
+    /// No value.
     Unit,
 }
 
 impl Rep {
-    /// Ordinary ABI/variable carrier; `None` means unit, not an unsupported representation.
     fn cl_type(self) -> Option<ClType> {
         match self {
             Self::Float => Some(types::F64),
@@ -290,7 +219,6 @@ fn param_value_type(table: &TypeTable, id: TypeId) -> TypeId {
     }
 }
 
-/// Follow semantic aliases without changing arenas; assumes valid IDs and no alias cycle.
 fn resolve(table: &TypeTable, mut id: TypeId) -> &Type {
     loop {
         match table.get(id) {
@@ -300,16 +228,7 @@ fn resolve(table: &TypeTable, mut id: TypeId) -> &Type {
     }
 }
 
-/// Select a supported physical representation from a semantic type in `table`.
-///
-/// Layout IDs do not participate. Nested container members are checked recursively; returning a
-/// representation does not establish support for every operation or calling convention on it. IDs
-/// and alias chains must already be valid in the accompanying arena.
-///
-/// # Errors
-///
-/// Returns a named refusal for unsupported type shapes, invalid function-value posture, or members
-/// whose tagging/boxing cannot be represented faithfully (including nested optionals).
+/// Representation of `ty`, or the decline naming why it has none yet.
 pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
     match resolve(table, ty.semantic_id()) {
         Type::Primitive(Primitive::Numerus) => Ok(Rep::Int),
@@ -417,8 +336,8 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         {
             Ok(Rep::Int)
         }
-        // Representation does not encode float width. Computation and typed stores round
-        // through f32 where required; display separately selects the width-specific rendering.
+        // Narrow floats are carried as f64 and narrowed only on display, as
+        // the runner carries them.
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => Ok(Rep::Float),
         Type::SizedNumeric(Primitive::Fractus, _) => Err(Decline::new("narrow float value")),
         _ => Err(Decline::new("non-scalar value")),
@@ -435,8 +354,6 @@ fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
     )
 }
 
-/// Use the optional box layout for a non-null tagged union. None-like, optional, raw-bits, and
-/// nested union members decline rather than lose tag identity.
 fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
     for member in members {
         if matches!(
@@ -454,8 +371,6 @@ fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
     Ok(Rep::Opt)
 }
 
-/// Admit a function-object carrier only after checking its parameter and exit types. Generic,
-/// async, and generator function values decline even when their payload types lower.
 fn function_rep(table: &TypeTable, signature: &radix_types::FuncSig) -> Lowered<Rep> {
     if !signature.type_params.is_empty() || signature.is_async || signature.is_generator {
         return Err(Decline::new("function value"));
@@ -470,7 +385,6 @@ fn function_rep(table: &TypeTable, signature: &radix_types::FuncSig) -> Lowered<
     Ok(Rep::Func)
 }
 
-/// Map one runtime ABI scalar, using the ISA pointer type only for `Ptr`.
 fn abi_ty(ty: AbiTy, pointer: ClType) -> ClType {
     match ty {
         AbiTy::I8 => types::I8,
@@ -481,42 +395,27 @@ fn abi_ty(ty: AbiTy, pointer: ClType) -> ClType {
     }
 }
 
-/// Callee addressing for a status/result/error call, after semantic resolution.
+/// Where a failable call goes.
 enum TryTarget {
-    /// MIR function and optional hidden capture record; `None` denotes a plain direct call.
     Direct(MirFunctionId, Option<Value>),
-    /// Code pointer and hidden environment extracted from a function object.
     Indirect(Value, Value),
 }
 
-/// Target, parameter reps, normal/error reps, optional indirect signature, and address flags.
-/// Direct calls obtain their signature/address flags from the MIR function instead.
 type TryCallInfo = (TryTarget, Vec<Rep>, Rep, Rep, Option<Signature>, Vec<bool>);
 
-/// Module-wide declarations, literal interning, and worklists shared by all function builders.
-///
-/// Register a declaration before scheduling its body so recursion reuses the same `FuncId`. Caches
-/// belong to this object/JIT module; function-local `FuncRef`s live in `FunctionLower`.
+/// Module-level state shared by every function being lowered.
 struct ModuleState<'a> {
     /// The module being filled: an object file or an in-memory JIT image.
     module: &'a mut (dyn Module + 'static),
-    /// Coherent borrowed MIR and semantic side tables, never modified by lowering.
     input: &'a ProgramInput<'a>,
-    /// ISA pointer type for addresses and the hidden arena, not the fixed `i64` handle carrier.
     pointer: ClType,
-    /// MIR-to-module declaration identities, including bodies not yet defined.
     functions: FxHashMap<MirFunctionId, FuncId>,
-    /// Newly declared MIR bodies to define; drained alongside `pending_shims` until both are empty.
     pending: Vec<MirFunctionId>,
-    /// Runtime imports interned by ABI symbol name.
     runtime: FxHashMap<&'static str, FuncId>,
-    /// Raw byte blobs (no header or terminator) for explicit pointer/length ABI arguments.
     strings: FxHashMap<Vec<u8>, DataId>,
-    /// Headered text objects, kept separate even when their payload equals a raw blob.
     texts: FxHashMap<Vec<u8>, DataId>,
-    /// Function-object adapters that accept the uniform hidden environment before explicit params.
+    /// Function-value shims by function, and those still to define.
     shims: FxHashMap<MirFunctionId, FuncId>,
-    /// Declared adapters still to define; defining one can discover more ordinary function bodies.
     pending_shims: Vec<MirFunctionId>,
     /// Semantic types of the conversation handles this program opens. The
     /// type table carries no `sermo` identity, so the handle is recognized by
@@ -566,11 +465,6 @@ impl ModuleState<'_> {
             .unwrap_or(declared)
     }
 
-    /// Build the shared native calling convention: arena, collector/environment if present, then
-    /// params. Non-generator alternate exits return status (`0` success, `1` failure), optional
-    /// normal result, and error payload bits. Unit parameters, unsupported modes/rebinding, and
-    /// optional omission decline. Mutable reference parameters carry addresses; ordinary handle
-    /// parameters carry their handles.
     fn signature_for(&self, function: &MirFunction) -> Lowered<Signature> {
         let mut signature = self.module.make_signature();
         signature.params.push(AbiParam::new(self.pointer));
@@ -640,9 +534,6 @@ impl ModuleState<'_> {
         Ok(signature)
     }
 
-    /// Intern a local function declaration and enqueue its body exactly once, before following
-    /// calls. This permits recursion without recursive body lowering. Unknown IDs or invalid
-    /// signatures decline.
     fn function_id(&mut self, id: MirFunctionId) -> Lowered<FuncId> {
         if let Some(found) = self.functions.get(&id) {
             return Ok(*found);
@@ -668,9 +559,6 @@ impl ModuleState<'_> {
         Ok(func_id)
     }
 
-    /// Intern an ABI import by name; all imports except process `MAIN` get a leading arena pointer.
-    /// The ABI table must give one consistent signature per name; cached signatures are not
-    /// rechecked.
     fn runtime_id(&mut self, symbol: &RuntimeSymbol) -> Lowered<FuncId> {
         if let Some(found) = self.runtime.get(symbol.name) {
             return Ok(*found);
@@ -697,9 +585,7 @@ impl ModuleState<'_> {
         Ok(id)
     }
 
-    /// Intern an immutable `[native-endian i64 byte length][payload]` text object, aligned to
-    /// eight. This is host-targeted data, not a portable serialization; embedded NUL bytes need no
-    /// terminator.
+    /// A text literal as static data in the text handle layout.
     fn text_data(&mut self, bytes: &[u8]) -> Lowered<DataId> {
         if let Some(found) = self.texts.get(bytes) {
             return Ok(*found);
@@ -721,9 +607,6 @@ impl ModuleState<'_> {
         Ok(id)
     }
 
-    /// Intern immutable raw bytes for pointer/length calls, without a text header or NUL
-    /// terminator. The returned data ID is module-local; identical bytes in `text_data` use a
-    /// different allocation.
     fn string_data(&mut self, bytes: &[u8]) -> Lowered<DataId> {
         if let Some(found) = self.strings.get(bytes) {
             return Ok(*found);
@@ -742,21 +625,8 @@ impl ModuleState<'_> {
     }
 }
 
-/// Define the selected entry's reachable call graph and entry shims in `module`.
-///
-/// Returns the module ID of `faber_clif_incipit`; `mode` decides whether to export C `main` too.
-/// Declarations precede body definitions so recursive calls are supported. Unreferenced functions
-/// are not emitted. `input` must already satisfy MIR invariants and the intended capability policy.
-///
-/// # Errors
-///
-/// Returns the first `Decline` for missing entry/callee data, unsupported reachable shapes,
-/// Cranelift failures, or a non-local multi-return signature. The module is not rolled back.
-///
-/// # Panics
-///
-/// Invalid companion arena IDs and malformed MIR can violate unchecked lookup/builder invariants;
-/// callers needing the validated boundary should use `emit_object` or `emit_jit` instead.
+/// Declare and define every function the program reaches in `module`, then the
+/// entry shims. Returns the id of `faber_clif_incipit`.
 pub(super) fn lower_module(
     module: &mut (dyn Module + 'static),
     input: &ProgramInput<'_>,
@@ -829,70 +699,46 @@ pub(super) fn lower_module(
 /// How a modular word result reduces to its representative.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reduction {
-    /// Keep these low bits for an unsigned representative.
     Mask(i64),
-    /// Sign-extend this bit width to the `i64` carrier; 64 is the identity.
     Sign(u32),
 }
 
 /// The policy family of an integer store slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StorePolicy {
-    /// Report a store-site trap outside the destination range.
     Trapping,
-    /// Reduce to a width-specific modular representative.
     Wrapping,
-    /// Clamp to the destination range.
     Saturating,
 }
 
-/// Disjoint function-local namespaces for mutable MIR storage, never MIR value IDs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Slot {
-    /// A declared local, including explicit parameters and capture-environment locals.
     Local(MirLocalId),
-    /// A declared MIR temporary or lowering-owned scratch temporary.
     Temp(MirTempId),
 }
 
-/// One function's CFG, reassignable storage, computed values, and ABI bookkeeping.
-///
-/// All MIR blocks and slots are declared before lowering instructions. Frontend variables handle
-/// joins for mutable slots; the value cache is only valid under MIR's same-block use invariant.
-/// Runtime calls require `run` to have bound the hidden arena parameter first.
+/// Per-function lowering state.
 struct FunctionLower<'f, 'a> {
-    /// Cranelift construction state; helper routines may leave it in a newly created continuation.
     builder: FunctionBuilder<'f>,
-    /// Shared module declarations and worklists, including callees discovered in this body.
     state: &'f mut ModuleState<'a>,
-    /// Block identity translation; vector order is not assumed to match numeric MIR IDs.
     blocks: FxHashMap<MirBlockId, Block>,
-    /// Mutable storage variables and their physical carrier category.
     slots: FxHashMap<Slot, (Variable, Rep)>,
-    /// Semantic slot types, retained separately for projection layout and float-width decisions.
     slot_tys: FxHashMap<Slot, MirType>,
-    /// Ordinary result carrier; unit contributes no result component.
     ret_rep: Rep,
     /// The return type rounds a float through `f32` (narrower than `f64`).
     ret_narrow: bool,
-    /// Alternate-exit carrier, or `None` for an infallible function.
     error_rep: Option<Rep>,
-    /// Values recorded by assignments before destination coercion; `None` is a unit computation.
-    /// This map is not cleared at block boundaries: validation must prohibit cross-block uses.
     values: FxHashMap<MirValueId, (Option<Value>, Rep)>,
-    /// Runtime references imported into this function (module IDs alone cannot be called here).
     refs: FxHashMap<&'static str, FuncRef>,
-    /// Compiled MIR function references imported into this function.
     function_refs: FxHashMap<MirFunctionId, FuncRef>,
     /// The arena inherited from the program entry as the hidden first parameter.
     arena: Option<Value>,
-    /// A generator's collector list, after the arena parameter; `None` outside a generator.
+    /// A generator's collector list, its leading parameter.
     collector: Option<Value>,
-    /// Generator returns omit normal results because yielded items accumulate in `collector`.
     generator: bool,
     /// Slots that hold a shared cell instead of their content.
     cells: handroll::FxHashSet<Slot>,
-    /// Lower bound for the next scratch ID; allocation also scans declared temporary IDs.
+    /// The next scratch temporary id above every declared one.
     scratch_floor: u32,
     /// `mut` parameters passed by address: the slot and the address to write
     /// back through at every exit.
@@ -909,9 +755,6 @@ struct FunctionLower<'f, 'a> {
     recovery_regions: handroll::FxHashMap<MirTempId, MirBlockId>,
 }
 
-/// Define a previously declared MIR function, sealing blocks only after all edges are emitted.
-/// Failable generators and Cranelift definition failures decline; builder invariants rely on MIR
-/// validity. On failure the caller must discard the partially filled module.
 fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowered<()> {
     let signature = state.signature_for(function)?;
     let func_id = *state
@@ -967,10 +810,6 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
 }
 
 impl FunctionLower<'_, '_> {
-    /// Create the complete block map, bind storage/hidden parameters, and emit blocks in MIR order.
-    /// The first block supplies the entry. Unreachable blocks receive a trap instead of lowering
-    /// their statements; conversion recovery regions are considered reachable even without a MIR
-    /// CFG edge.
     fn run(&mut self, function: &MirFunction) -> Lowered<()> {
         for block in &function.blocks {
             let created = self.builder.create_block();
@@ -1012,10 +851,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Declare local/temp carriers before any block uses them, retaining their separate semantic
-    /// types. Closure cells/environments override ordinary representations; eligible non-captured
-    /// integer temps use `i128` so expression intermediates need not narrow before their eventual
-    /// store.
     fn declare_function_slots(
         &mut self,
         function: &MirFunction,
@@ -1073,10 +908,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Bind ABI parameters in exactly the order established by `signature_for`. By-address
-    /// parameters load into frontend variables and retain their write-back addresses. Other slots
-    /// start at zero to keep frontend SSA construction defined across all CFG paths; zero handles
-    /// are placeholders, not allocated empty collections or valid default runtime objects.
     fn bind_function_params(
         &mut self,
         function: &MirFunction,
@@ -1132,14 +963,11 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Find entry-reachable blocks plus conversion fallback regions and index their defining temps.
-    /// Orphan roots are searched for recovery definitions, stopping at the ordinary reachable
-    /// graph. Iterate to a fixed point because one recovered conversion may expose another fallback
-    /// region. Requires a nonempty function, established by `run` before calling this helper.
     fn reachable_blocks(&mut self, function: &MirFunction) -> FxHashSet<MirBlockId> {
-        // Unreachable statements should not cause subset refusals, although slot declarations
-        // are still checked. Recovery regions need extra roots: their conversion-failure edges
-        // are introduced by native lowering and are absent from MIR terminator successors.
+        // A block no edge reaches never runs: it is closed with a trap
+        // instead of being lowered, so dead code cannot decline the program.
+        // A recovery region (a side-effecting `⊥` fallback) has no edge in the
+        // graph: the failing conversion branches to it.
         let successors_of = |id: MirBlockId| -> Vec<MirBlockId> {
             function
                 .blocks
@@ -1227,9 +1055,6 @@ impl FunctionLower<'_, '_> {
         reachable
     }
 
-    /// Read one container/capture projection as raw `i64` payload bits. The caller tracks the
-    /// projected semantic type and decodes floats/booleans afterward. Proven and ordinary indices
-    /// both use checked runtime access; matrix cells and mismatched carriers decline.
     fn read_projection_bits(
         &mut self,
         projection: &MirProjection,
@@ -1317,7 +1142,6 @@ impl FunctionLower<'_, '_> {
         Ok(bits)
     }
 
-    /// Declare a frontend variable; unit uses a dummy `i8` slot but never exposes a machine value.
     fn declare(&mut self, slot: Slot, rep: Rep) {
         if let Some(cl) = rep.cl_type() {
             let variable = self.builder.declare_var(cl);
@@ -1329,7 +1153,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Construct a carrier zero, or `None` for unit; a zero handle is not a constructed object.
     fn zero(&mut self, rep: Rep) -> Option<Value> {
         match rep {
             Rep::Float => Some(self.builder.ins().f64const(0.0)),
@@ -1354,7 +1177,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Resolve function-local mutable storage, declining undeclared locals or temporaries.
     fn slot(&self, slot: Slot) -> Lowered<(Variable, Rep)> {
         self.slots
             .get(&slot)
@@ -1362,7 +1184,6 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new(format!("undeclared storage slot {slot:?}")))
     }
 
-    /// Resolve only an unprojected variable; projected storage requires container-aware access.
     fn place_slot(&self, place: &MirPlace) -> Lowered<(Variable, Rep)> {
         if !place.projections.is_empty() {
             return Err(Decline::new(format!(
@@ -1376,8 +1197,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Cache this function's imported reference to an ABI symbol, declaring the module import on
-    /// demand.
     fn runtime_ref(&mut self, symbol: &RuntimeSymbol) -> Lowered<FuncRef> {
         if let Some(found) = self.refs.get(symbol.name) {
             return Ok(*found);
@@ -1391,8 +1210,6 @@ impl FunctionLower<'_, '_> {
         Ok(reference)
     }
 
-    /// Cache this function's callee reference and schedule a newly discovered MIR body for
-    /// definition.
     fn function_ref(&mut self, id: MirFunctionId) -> Lowered<FuncRef> {
         if let Some(found) = self.function_refs.get(&id) {
             return Ok(*found);
@@ -1408,10 +1225,6 @@ impl FunctionLower<'_, '_> {
 
     // OPERANDS
 
-    /// Materialize a supported MIR constant; `None` denotes unit, not a missing definition. Text
-    /// uses the matching interner and literal decoder. Large unsigned literals retain exact `i128`
-    /// values marked as unsuitable for ordinary `i64` narrowing; function constants allocate
-    /// function objects.
     fn constant(&mut self, constant: &MirConstant) -> Lowered<(Option<Value>, Rep)> {
         Ok(match constant {
             MirConstant::Int(value) => (
@@ -1490,10 +1303,7 @@ impl FunctionLower<'_, '_> {
         Ok(self.builder.ins().symbol_value(self.state.pointer, global))
     }
 
-    /// Emit a runtime call after prepending the current function's arena parameter. `args` must
-    /// match the symbol's explicit ABI parameters; `None` denotes a void return. Only arena-taking
-    /// symbols belong here (`abi::MAIN` is called by entry-shim code instead). Import failures
-    /// decline; calling before `run` binds the arena panics.
+    /// Call a runtime symbol; returns its first result when it has one.
     fn call_runtime(&mut self, symbol: &RuntimeSymbol, args: &[Value]) -> Lowered<Option<Value>> {
         let reference = self.runtime_ref(symbol)?;
         let mut values = Vec::with_capacity(args.len() + 1);
@@ -1505,8 +1315,6 @@ impl FunctionLower<'_, '_> {
 
     // LISTS
 
-    /// Translate a place base without interpreting projections; callers must handle those
-    /// separately.
     fn base_slot(place: &MirPlace) -> Slot {
         match place.base {
             MirPlaceBase::Local(id) => Slot::Local(id),
@@ -1558,8 +1366,7 @@ impl FunctionLower<'_, '_> {
         named.sort_by(|a, b| a.0.cmp(&b.0));
         Some(named)
     }
-    /// Runtime index and semantic type of a named, anonymous, or enum-shared field. Named layouts
-    /// use metadata order; anonymous layouts sort resolved field names.
+    /// Declaration index and type of field `name` of a `genus`.
     fn field_slot(&self, ty: MirType, name: radix_lexer::Symbol) -> Lowered<(usize, MirType)> {
         if let Some(fields) = self.anonymous_fields(ty) {
             let wanted = self.state.input.interner.resolve(name);
@@ -2453,9 +2260,7 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Lower receiver-based scalar, pattern, interval, and collection intrinsics. Elementwise list
-    /// lifts are selected before scalar dispatch. Arity and receiver carriers determine the
-    /// supported path; a missing destination discards results, not emitted effects.
+    /// Collection operations over lists (and text, where shared).
     fn collection_op(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2472,9 +2277,6 @@ impl FunctionLower<'_, '_> {
         self.collection_scalar(destination, op, args, receiver, handle, rep)
     }
 
-    /// Dispatch scalar math/comparison forms before trying regex, interval, and container
-    /// operations. `args` still includes the receiver at position zero; `handle` is its
-    /// already-lowered value.
     fn collection_scalar(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2518,8 +2320,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Dispatch regex/match operations, forwarding unmatched pairs to the remaining receiver
-    /// families.
     fn collection_pattern(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2553,8 +2353,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Dispatch integer clamp and tuple-carried intervals; tuple representation alone is not a type
-    /// proof.
     fn collection_interval(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2584,8 +2382,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Dispatch list operations while retaining the receiver operand for element types and capacity
-    /// facts.
     fn collection_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2647,8 +2443,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Dispatch map/set operations; all other pairs continue to text and shared sequence
-    /// operations.
     fn collection_map(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2691,7 +2485,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Dispatch text-specific operations, then try the common list/text cases.
     fn collection_text(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2728,8 +2521,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Handle common sequence emptiness/slicing; refuse any operation/receiver pair still
-    /// unmatched.
     fn collection_shared(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2751,9 +2542,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Store a present result when requested; a missing destination or machine result is discarded.
-    /// The operation has already been emitted, so discarding a value does not suppress its runtime
-    /// effects.
     fn finish_collection(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2767,7 +2555,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Query the text length in Unicode scalar values, not bytes (`abi::TEXT_LEN`).
     fn collection_length_text(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2778,7 +2565,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Query list element count, preserving the runtime call even when the result is unused.
     fn collection_length_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2789,7 +2575,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Test a list/text runtime length against zero and produce an `i8` boolean.
     fn collection_is_empty_sequence(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2815,8 +2600,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Round using the selected float instruction and convert to signed `i64`. This uses
-    /// Cranelift's trapping float-to-integer conversion, not a saturating conversion.
     fn collection_floor_scalar(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2839,8 +2622,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Select between the integer and its negation without an overflow guard. This helper does not
-    /// special-case `i64::MIN`; it does not prove representability of the result.
     fn collection_absolute_int(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2859,7 +2640,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Emit float absolute value in the existing `f64` carrier.
     fn collection_absolute_float(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2870,7 +2650,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Produce -1, 0, or 1 from signed comparisons without narrowing the result.
     fn collection_signum_int(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2891,7 +2670,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Choose a same-representation scalar extremum; mixed carriers or wrong arity decline.
     fn collection_minimum_scalar(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2921,8 +2699,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Delegate elementwise integer/float clamping to the runtime using a typed bound. The runtime
-    /// mode distinguishes min/max and integer/float payload bits.
     fn collection_minimum_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2959,8 +2735,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Emit runtime escaping to a new text handle; literal decoding is a separate compile-time
-    /// step.
     fn collection_escape_text(
         &mut self,
         destination: Option<&MirPlace>,
@@ -2971,8 +2745,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Check the text argument and choose boolean, optional match, or list results by regex
-    /// operation.
     fn collection_query_regex(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3000,7 +2772,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Select text replacement or per-match replacement-list ABI after checking operand carriers.
     fn collection_replace_regex(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3039,7 +2810,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Project match text or integer offsets through their distinct runtime symbols.
     fn collection_query_match(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3058,7 +2828,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Select a group by integer position or text name, returning the runtime optional payload.
     fn collection_select_match(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3082,9 +2851,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Use destination optionality to select nullable lookup versus ordinary trapping text
-    /// indexing. Without a destination, emit the ordinary lookup and discard its result, retaining
-    /// possible failure.
     fn collection_index_text(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3122,7 +2888,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Clamp an integer to a tuple-carried interval through the interval-query ABI.
     fn collection_clamp_int(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3147,7 +2912,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Intersect intervals, trapping on an absent intersection before unboxing its tuple handle.
     fn collection_interval_clamp(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3175,7 +2939,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Query length or integer membership and decode membership's integer answer to a boolean.
     fn collection_query_interval(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3221,7 +2984,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Combine two tuple-carried intervals; the runtime returns an optional interval handle.
     fn collection_combine_intervals(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3250,7 +3012,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Materialize interval elements as a list, declining a requested non-list destination.
     fn collection_materialize_interval(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3272,10 +3033,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Distinguish interval windows from scalar indices and use the destination type to decode
-    /// payloads. Nullable lookup is selected only when a plain list element enters an optional
-    /// destination; already-optional elements use their stored payload directly. Scalar lookup
-    /// requires a destination.
     fn collection_index_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3323,9 +3080,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Check a literal bounded capacity before mutating the runtime list, then encode the typed
-    /// cell. Computed capacities decline instead of dropping the bound; unbounded lists skip the
-    /// capacity guard.
     fn collection_append_list(
         &mut self,
         args: &[MirOperand],
@@ -3363,8 +3117,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Encode the searched item with the receiver's element type/tag before runtime structural
-    /// lookup.
     fn collection_contains_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3389,7 +3141,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Query runtime entry count for a map or set, both of which share the map carrier.
     fn collection_length_map(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3400,7 +3151,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Produce a boolean from a runtime map/set entry count of zero.
     fn collection_is_empty_map(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3420,9 +3170,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Encode the typed key and choose nullable or trapping lookup from the destination
-    /// representation. A destination is required to establish the representation of the returned
-    /// payload.
     fn collection_index_map(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3458,7 +3205,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Encode a map/set key with its static tag and emit membership or mutating deletion.
     fn collection_contains_map(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3495,8 +3241,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Mutate a map using key/value types from the receiver, including float-cell rounding and
-    /// tags.
     fn collection_put_map(
         &mut self,
         args: &[MirOperand],
@@ -3517,7 +3261,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Insert a typed set element as a map key with dummy zero value/tag fields.
     fn collection_append_set(
         &mut self,
         args: &[MirOperand],
@@ -3543,7 +3286,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Collect runtime map keys into a list; the map's tagged keys supply the element payloads.
     fn collection_keys_map(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3554,7 +3296,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Collect runtime map values into a list, retaining their stored tags.
     fn collection_values_map(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3565,7 +3306,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Select uppercase, lowercase, or trim by the runtime text-transform mode.
     fn collection_map_text(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3588,7 +3328,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Require a text operand and select prefix, suffix, or containment testing by ABI mode.
     fn collection_test_text(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3619,7 +3358,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Require a text separator and emit a list-producing runtime split.
     fn collection_split_text(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3643,7 +3381,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Require text pattern/replacement operands and emit the runtime replacement result.
     fn collection_replace_text(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3668,7 +3405,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Choose integer or float summation from the static element type; other element types decline.
     fn collection_sum_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3690,8 +3426,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Produce three-way ordering for equal integer, float, or text carriers. The float path
-    /// returns zero when both ordered comparisons are false, including unordered pairs.
     fn collection_compare_scalar(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3738,8 +3472,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Require a list of precomputed keys and delegate the paired ordering operation to the
-    /// runtime.
     fn collection_sort_list_by_keys(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3763,7 +3495,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Create an appended copy with a typed tagged item rather than mutating the receiver.
     fn collection_append_list_copy(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3788,7 +3519,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Require integer bounds and select the list/text clamped-slice runtime symbol.
     fn collection_slice_shared(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3816,7 +3546,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Encode take, take-last, or drop-first plus an integer count for the list-window ABI.
     fn collection_take_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3847,7 +3576,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Use optional lookup at zero or length minus one, allowing empty lists to return none.
     fn collection_first_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3873,7 +3601,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Mutate the requested list end and return its removed element as an optional.
     fn collection_remove_list_end(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3892,13 +3619,11 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Emit an in-place reversal with no result slot; effects remain when no value is requested.
     fn collection_reverse_list_in_place(&mut self, handle: Value) -> Lowered<()> {
         self.call_runtime(&abi::LIST_REVERSE_IN_PLACE, &[handle])?;
         Ok(())
     }
 
-    /// Preserve NaN while taking the sign from the operand, including signed zero.
     fn collection_signum_float(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3918,7 +3643,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Delegate lexicographic list/tuple comparison after requiring the same carrier category.
     fn collection_compare_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3943,8 +3667,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Promote integer input to float and select inline abs/sqrt or a runtime math opcode. A
-    /// destination is required because its declared float width determines result rounding.
     fn collection_scalar_math(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3992,8 +3714,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Store or discard the shared approximate-comparison result without changing its tolerance
-    /// rules.
     fn collection_approximate_scalar(
         &mut self,
         destination: Option<&MirPlace>,
@@ -4004,7 +3724,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Select min/max mode and return the runtime optional extremum index.
     fn collection_arg_extremum_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -4023,7 +3742,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Require another set and dispatch non-mutating set algebra by the runtime opcode.
     fn collection_set_algebra(
         &mut self,
         destination: Option<&MirPlace>,
@@ -4055,7 +3773,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Require another set and encode the direction of subset/superset testing.
     fn collection_set_relation(
         &mut self,
         destination: Option<&MirPlace>,
@@ -4082,7 +3799,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Reverse into a copy using the non-mutating list runtime symbol.
     fn collection_reverse_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -4098,7 +3814,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Sort into a copy using the runtime's tagged-element ordering.
     fn collection_sort_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -4109,8 +3824,7 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// ABI display/rounding flag: 1 for a known narrow float place, 0 otherwise. Unknown place
-    /// types also yield 0; this query does not establish that the place is valid.
+    /// 1 when `place` holds a float narrower than `f64`, else 0.
     fn float_narrow_place(&self, place: &MirPlace) -> i64 {
         let Ok(ty) = self.place_type(place) else {
             return 0;
@@ -4125,8 +3839,9 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Round a float through `f32` while preserving an `f64` carrier.
-    /// The round trip is idempotent on an already-rounded value.
+    /// Round a float through `f32`: the store and per-operation width of a
+    /// float narrower than `f64`. The round trip is exact on an already-rounded
+    /// value, so re-rounding is free.
     fn round_f32(&mut self, value: Value) -> Value {
         let narrow = self.builder.ins().fdemote(types::F32, value);
         self.builder.ins().fpromote(types::F64, narrow)
@@ -4253,10 +3968,6 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Read storage, a constant, or a previously assigned MIR value without forcing integer
-    /// narrowing. `None` is unit. Definition order/block locality are producer/validator
-    /// obligations; unknown value IDs decline, but this cache is not a substitute for MIR dominance
-    /// or same-block validation.
     fn operand(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
         match operand {
             MirOperand::Constant(constant) => self.constant(constant),
@@ -4314,10 +4025,6 @@ impl FunctionLower<'_, '_> {
 
     // STATEMENTS
 
-    /// Record the computation by value ID, then adapt it for its destination storage. Integer
-    /// fitting, whole-vector copying, union payload extraction, and projected stores are separate
-    /// from that cached expression result so later MIR value uses do not become reads of mutable
-    /// storage.
     fn assign(&mut self, place: &MirPlace, value: &MirValue) -> Lowered<()> {
         let target_rep = rep_of(self.state.input.types, self.place_type(place)?)?;
         let (computed, rep) = match (&value.kind, target_rep) {
@@ -4326,8 +4033,6 @@ impl FunctionLower<'_, '_> {
             }
             _ => self.value(value)?,
         };
-        // Value IDs name the expression before destination fitting/coercion. Recording a slot
-        // read instead would let a later assignment change what an earlier value operand means.
         self.values.insert(value.id, (computed, rep));
         let computed = match computed {
             Some(computed) if rep == Rep::Int && target_rep != Rep::Inf => {
@@ -4376,9 +4081,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Emit one statement, preserving MIR order and delegating projected call results through
-    /// scratch storage. Tensor/sparse-tensor/matrix construction declines rather than selecting an
-    /// approximate layout.
     fn statement(&mut self, statement: &MirStatement) -> Lowered<()> {
         match &statement.kind {
             MirStatementKind::Assign { place, value } => self.assign(place, value),
@@ -4428,10 +4130,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Resolve a direct/closure call or delegate a function-object call, then copy back mutable
-    /// arguments. Definition-based calls require empty type arguments and exactly one matching
-    /// source definition. Direct generators and failable calls outside `TryCall` decline; a missing
-    /// destination discards any ordinary result.
     fn call(
         &mut self,
         destination: Option<&MirPlace>,
@@ -4516,8 +4214,6 @@ impl FunctionLower<'_, '_> {
         let returns = self.call_arguments(&by_address, args, &params, &mut values)?;
         let call = self.builder.ins().call(reference, &values);
         let results = self.builder.inst_results(call).to_vec();
-        // Complete argument write-back before assigning the result: its destination may alias
-        // one of the argument places and must receive the call result last.
         self.read_back_arguments(args, &returns)?;
         if let Some(destination) = destination
             && let Some(result) = results.first()
@@ -4659,8 +4355,6 @@ impl FunctionLower<'_, '_> {
         let succeeded = self.builder.create_block();
         self.builder.ins().brif(status, failed, &[], succeeded, &[]);
 
-        // Both exits observe callee mutations. Do not place copy-back only on the success edge;
-        // each edge must restore arguments before defining its normal or error destination.
         self.builder.switch_to_block(succeeded);
         self.read_back_arguments(args, &returns)?;
         if let (Some(destination), true) = (destination, result_rep != Rep::Unit) {
@@ -4683,8 +4377,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Resolve one failable direct/closure target and its semantic carriers. The signature comes
-    /// from the module declaration, so this tuple needs no indirect signature/flags.
     fn try_direct_target(&mut self, callee: &MirCallee) -> Lowered<TryCallInfo> {
         let types_table = self.state.input.types;
         let mut environment = None;
@@ -4743,9 +4435,6 @@ impl FunctionLower<'_, '_> {
         ))
     }
 
-    /// Extract a function object and construct its failable indirect ABI from its semantic function
-    /// type. Include arena/environment parameters, status/result/error returns, and mutable-address
-    /// flags; non-functions, infallible signatures, and unit parameters decline.
     fn try_indirect_target(&mut self, operand: &MirOperand) -> Lowered<TryCallInfo> {
         let types_table = self.state.input.types;
         let (object, rep) = self.scalar(operand)?;
@@ -4798,9 +4487,6 @@ impl FunctionLower<'_, '_> {
         ))
     }
 
-    /// Dispatch compiler-owned MIR intrinsics, not arbitrary foreign symbols. Each case checks the
-    /// shape it relies on; unimplemented intrinsics decline. An emitted panic closes its block,
-    /// then creates a dead continuation so the remaining MIR terminator can still be built.
     fn runtime_call(
         &mut self,
         destination: Option<&MirPlace>,
@@ -4906,8 +4592,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Open a literal native route using raw decoded bytes plus byte length, not a text object.
-    /// MIR-handler routes decline before emitting the native open call; a destination is required.
     fn runtime_sermo_open(
         &mut self,
         destination: Option<&MirPlace>,
@@ -4939,8 +4623,6 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, handle, Rep::Record)
     }
 
-    /// Dispatch none/unit, integer, or boxed opener carriers to the native leaf ABI; others
-    /// decline.
     fn runtime_sermo_set_opener(&mut self, call: &MirRuntimeCall) -> Lowered<()> {
         let [handle, opener] = call.args.as_slice() else {
             return Err(Decline::new("sermo opener shape"));
@@ -4965,9 +4647,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Branch to a cold failure path and render its message there, using a default when none is
-    /// supplied. The generated abort closes only that path; successful execution continues in a
-    /// fresh block.
     fn runtime_assert(&mut self, call: &MirRuntimeCall) -> Lowered<()> {
         let Some(condition) = call.args.first() else {
             return Err(Decline::new("assert arity"));
@@ -4993,8 +4672,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Copy mutable container carriers through the runtime; reuse immutable/scalar carriers
-    /// unchanged.
     fn runtime_duplicate(
         &mut self,
         destination: Option<&MirPlace>,
@@ -5016,9 +4693,6 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, copied, rep)
     }
 
-    /// Append a present yielded item to a generator collector, then define the requested result
-    /// slot. Outside a generator there is no collector, so this forwards the eagerly completed
-    /// value instead.
     fn runtime_cede(
         &mut self,
         destination: Option<&MirPlace>,
@@ -5039,16 +4713,14 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, value, rep)
     }
 
-    /// Emit a runtime abort using a text handle and close the current block with a trap. This
-    /// constructs code only; the abort happens when that generated path executes.
+    /// Abort the process with `message`; the block ends in a trap.
     fn abort_with(&mut self, message: Value) -> Lowered<()> {
         self.call_runtime(&abi::ABORT_TEXT, &[message])?;
         self.builder.ins().trap(TrapCode::unwrap_user(1));
         Ok(())
     }
 
-    /// Define an unprojected result slot whose representation must equal `rep`. `None` leaves
-    /// storage unchanged (normally a unit result); this does not perform coercion.
+    /// Store `value` into `destination`, which must hold `rep`.
     fn define_result(
         &mut self,
         destination: &MirPlace,
@@ -5070,10 +4742,9 @@ impl FunctionLower<'_, '_> {
         self.render_text_at(value, rep, 0)
     }
 
-    /// Guard selected statically known nested tuple shapes from list-style runtime rendering. This
-    /// scan follows arrays, sets, options, and maps, but not record fields, and stops after 32
-    /// examined types. Unknown operand types pass through; this is not exhaustive display
-    /// validation.
+    /// A value that holds a tuple inside a collection or optional displays
+    /// through the runtime's list rendering, which has no tuple head: decline
+    /// to display it rather than print it wrong.
     fn refuse_nested_tuple_display(&self, operand: &MirOperand) -> Lowered<()> {
         let Ok(ty) = self.operand_type(operand) else {
             return Ok(());
@@ -5104,8 +4775,8 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Display flag: 1 for a statically known float narrower than `f64`, otherwise 0. Constants,
-    /// value IDs, and failed type queries yield 0, not a width inferred from the value.
+    /// `1` when the operand is a float narrower than `f64`: it displays at
+    /// its own width.
     pub(super) fn float_narrow(&self, operand: &MirOperand) -> i64 {
         let Ok(ty) = self.operand_type(operand) else {
             return 0;
@@ -5120,9 +4791,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Render a carrier through its runtime symbol, using `narrow` as the float display flag.
-    /// Text/character handles pass through; wide integers retain their exact carrier for display.
-    /// Function objects, tuples, and unit decline because this path has no faithful rendering ABI.
     fn render_text_at(&mut self, value: Value, rep: Rep, narrow: i64) -> Lowered<Value> {
         let rendered = match rep {
             Rep::Text | Rep::Char => return Ok(value),
@@ -5233,10 +4901,8 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(result), Rep::Text)
     }
 
-    /// Route one conversion to native conversation materialization, explicit conversion, or a
-    /// store. A store-site witness selects policy-aware storage; its absence selects explicit
-    /// conversion. Only conversation drains may omit a destination. All paths require exactly one
-    /// argument.
+    /// An implicit store into a typed integer slot (policy applied once, at
+    /// the store) or a scalar identity store.
     fn convert(
         &mut self,
         destination: Option<&MirPlace>,
@@ -5261,15 +4927,16 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Materialize a native conversation reply using the conversion's target type to choose its
-    /// ABI.
+    /// One conversation materialization: the leaf reply crossed at the
+    /// conversion's target type.
     ///
-    /// Without recovery, inspect the leaf fault after materialization: an open-data/text error
-    /// channel returns the fault, an infallible function aborts, and other error carriers decline.
-    /// With any recovery operand the implicit fault crossing is suppressed. Only integer, float,
-    /// and epoch-instant branches forward that operand as a materializer fallback; the boolean
-    /// branch passes false, and the remaining materializers receive no fallback argument here. A
-    /// unit drain may omit its destination; all value-producing targets require storage.
+    /// A leaf fault crosses the same way for every target: a failable
+    /// function returns it on its error channel (the `{kind, path}` record
+    /// for an open-data channel, the joined message for a `textus` one) and
+    /// a plain one aborts under the message — unless the conversion carries
+    /// its own `⊥` recovery, which already answered the fault. This mirrors
+    /// the MIR runner, where a leaf failure in a recoverable position
+    /// crosses as the two facts and never as platform text.
     fn sermo_convert(
         &mut self,
         destination: Option<&MirPlace>,
@@ -5308,8 +4975,8 @@ impl FunctionLower<'_, '_> {
             _ => return Err(Decline::new("sermo materialization target")),
         };
         let (handle, _rep) = self.scalar(argument)?;
-        // Reject unsupported fault channels before emitting a materialization that would
-        // otherwise produce a value without a representable alternate exit.
+        // The fault crossing runs after the materialization; a channel no
+        // crossing can serve declines the whole conversion before any code.
         let crossing = conversion.recovery.is_none();
         if crossing && !matches!(self.error_rep, None | Some(Rep::Opt | Rep::Text)) {
             return Err(Decline::new("sermo fault channel"));
@@ -5415,10 +5082,12 @@ impl FunctionLower<'_, '_> {
 
     /// The leaf-fault crossing for one materialized conversation.
     ///
-    /// A failable function returns `{kind, path}` on an open-data error channel or a joined message
-    /// on a text channel. An infallible function emits an abort; other carriers decline. Successful
-    /// materialization resumes in a fresh continuation. This emits no host effect during
-    /// compilation.
+    /// A failable function returns the fault on its error channel (the
+    /// `{kind, path}` record for an open-data channel, the joined message
+    /// for a `textus` one); a plain function aborts under the message, as an
+    /// uncaught panic does. This mirrors the MIR runner, where a leaf
+    /// failure in a recoverable position crosses as those two facts and
+    /// never as platform text.
     fn sermo_fault_crossing(&mut self, handle: Value) -> Lowered<()> {
         let failed = self
             .call_runtime(&abi::SERMO_FAILED, &[handle])?
@@ -5566,9 +5235,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Apply the analyzed store policy once before defining the destination variable. Integer and
-    /// decimal stores check/reduce their destination range; float stores round to cell width. Other
-    /// supported equal carriers pass through; this is not a general explicit conversion path.
     fn store_convert(
         &mut self,
         destination: &MirPlace,
@@ -5824,10 +5490,6 @@ impl FunctionLower<'_, '_> {
         Ok(stored)
     }
 
-    /// Apply trapping, saturating, or wrapping policy at a typed integer store, before carrier
-    /// fitting. Wide inputs keep their precision through range checks. Unsigned 64-bit values above
-    /// `i64::MAX` are not generally representable here; wrapping at unsupported widths declines
-    /// rather than guessing.
     fn int_store(
         &mut self,
         site: &radix_hir::HirStoreSite,
@@ -5919,9 +5581,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Emit a cold store-failure path retaining the original value and semantic store-site suffix.
-    /// Wide values cross as low/high words; the runtime receives raw suffix bytes/length and
-    /// signedness before a terminal trap. The successful path resumes in a newly created block.
     fn trap_store_if(
         &mut self,
         flag: Value,
@@ -5989,10 +5648,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Emit a diagnostic-output runtime call on stream 0 (normal) or 1 (warning/debug). Wide
-    /// integers and declared float widths retain specialized display; nested tuple shapes are
-    /// screened first. Functions, top-level tuples, and unit decline instead of printing
-    /// placeholders.
     fn print(&mut self, kind: MirDiagnosticKind, argument: &MirOperand) -> Lowered<()> {
         let stream = match kind {
             MirDiagnosticKind::Nota | MirDiagnosticKind::Scribe => 0,
@@ -6114,8 +5769,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Mask or sign-extend the representative without a trap; a signed width of 64 leaves it
-    /// unchanged.
     fn reduce_word(&mut self, value: Value, reduction: Reduction) -> Value {
         match reduction {
             Reduction::Mask(mask) => {
@@ -6206,10 +5859,6 @@ impl FunctionLower<'_, '_> {
         Ok(Some((self.reduce_word(computed, reduction), Rep::Int)))
     }
 
-    /// Lower a typed computation, selecting modular arithmetic before ordinary checked arithmetic.
-    /// Declared result types control wide integer computation and float rounding, not storage
-    /// identity. The caller records value IDs; tensor extent computation is outside this backend
-    /// subset.
     fn value(&mut self, value: &MirValue) -> Lowered<(Option<Value>, Rep)> {
         if let Some(reduction) = self.word_reduction(value.ty)
             && let Some((computed, rep)) = self.word_value(value, reduction)?
@@ -6262,8 +5911,6 @@ impl FunctionLower<'_, '_> {
         Ok((computed, rep))
     }
 
-    /// Choose exact wide negation/bit-not before narrowing ordinary integer operands.
-    /// Numeric-domain and overflow failures emit traps; unsupported operator/carrier pairs decline.
     fn unary(&mut self, op: MirUnOp, operand: &MirOperand, cap: bool) -> Lowered<(Value, Rep)> {
         let (value, rep) = self.scalar_wide(operand)?;
         if rep == Rep::Inf && op == MirUnOp::Neg {
@@ -6346,8 +5993,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Emit float exp/log with domain/result-finiteness guards rather than silently propagating
-    /// invalid results.
     fn exp_log(&mut self, op: MirUnOp, value: Value, rep: Rep) -> Lowered<(Value, Rep)> {
         let number = if rep == Rep::Int {
             self.builder.ins().fcvt_from_sint(types::F64, value)
@@ -6385,11 +6030,6 @@ impl FunctionLower<'_, '_> {
         Ok((result, Rep::Float))
     }
 
-    /// Dispatch using operand carriers and the semantic result carrier, retaining wide integer
-    /// inputs. Decimal/inf arithmetic and mixed integer/float comparison precede ordinary
-    /// homogeneous dispatch; optional equality boxes plain values, while record/list equality
-    /// compares contents, not addresses. `cap` requests exact wide arithmetic; `narrow` requests
-    /// float arithmetic rounded through `f32`.
     fn binary(
         &mut self,
         op: MirBinOp,
@@ -6499,7 +6139,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Compare instant handles through the runtime ordering ABI; arithmetic operators decline.
     fn instant_compare(&mut self, op: MirBinOp, a: Value, b: Value) -> Lowered<(Value, Rep)> {
         let cc = match op {
             MirBinOp::Eq => IntCC::Equal,
@@ -6517,7 +6156,6 @@ impl FunctionLower<'_, '_> {
         Ok((self.builder.ins().icmp(cc, order, zero), Rep::Bool))
     }
 
-    /// Compare record or list/tuple contents, inverting the runtime boolean only for inequality.
     fn structural_equal(
         &mut self,
         op: MirBinOp,
@@ -6540,9 +6178,6 @@ impl FunctionLower<'_, '_> {
         Ok((self.builder.ins().bxor(same, one), Rep::Bool))
     }
 
-    /// Keep arithmetic wide when required by either operand or the result type. Ordinary
-    /// add/sub/mul check overflow, comparisons handle mixed carrier widths, and division uses floor
-    /// rather than machine truncation rules. Unsupported integer operators decline.
     fn int_binary(&mut self, op: MirBinOp, a: Value, b: Value, cap: bool) -> Lowered<(Value, Rep)> {
         // A wide operand makes the operation exact whatever its result type
         // says (`(max + 1) % 1000` is typed by its divisor).
@@ -6603,12 +6238,15 @@ impl FunctionLower<'_, '_> {
         Ok(self.builder.ins().sshr(a, clamped))
     }
 
-    /// Float arithmetic at a declared width narrower than `f64` rounds its operands and its result
-    /// through `f32`, as the runner's `float_binop` does; the operation itself still runs in `f64`,
-    /// and comparisons take the operands exactly as stored.
+    /// Float arithmetic at a declared width narrower than `f64` rounds its
+    /// operands and its result through `f32`, as the runner's `float_binop`
+    /// does; the operation itself still runs in `f64`, and comparisons take
+    /// the operands exactly as stored.
     ///
-    /// Separate multiply/add/subtract instructions are emitted rather than an explicit `fma`. Final
-    /// host instruction selection is not verified by inspecting this builder; the focused execution
+    /// TARGET: Separate CLIF `fmul`, `fadd` and `fsub` retain separate
+    /// roundings; fusion requires the distinct `fma` instruction, which this
+    /// lowering does not emit. Both object and JIT routes use `host_isa`'s
+    /// `opt_level=speed` without changing that instruction contract. The host
     /// regression is `corpus/fractus/no-fused-multiply-add.fab`.
     fn float_binary(
         &mut self,
@@ -6723,8 +6361,6 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .icmp(IntCC::UnsignedLessThan, count, limit);
-            // Machine shifts may mask oversized counts. Select zero explicitly after the
-            // shift so that masking cannot turn a count outside the bit width into a valid one.
             let shifted = if op == MirBinOp::Shl {
                 let moved = self.builder.ins().ishl(a, count);
                 let mask = self.builder.ins().iconst(types::I64, mask);
@@ -6752,8 +6388,6 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Use runtime content equality/ordering and concatenation rather than comparing text-handle
-    /// addresses.
     fn text_binary(&mut self, op: MirBinOp, a: Value, b: Value) -> Lowered<(Value, Rep)> {
         let equal = |this: &mut Self| -> Lowered<Value> {
             this.call_runtime(&abi::TEXT_EQ, &[a, b])?
@@ -6787,8 +6421,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Combine already-evaluated boolean operands; short-circuit evaluation must be represented by
-    /// MIR control flow.
     fn bool_binary(&mut self, op: MirBinOp, a: Value, b: Value) -> Lowered<(Value, Rep)> {
         Ok(match op {
             MirBinOp::And => (self.builder.ins().band(a, b), Rep::Bool),
@@ -6829,28 +6461,24 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Guard signed `i64` addition overflow before returning the computed result.
     fn checked_add(&mut self, a: Value, b: Value) -> Lowered<Value> {
         let (result, flag) = self.builder.ins().sadd_overflow(a, b);
         self.overflow_guard(flag)?;
         Ok(result)
     }
 
-    /// Guard signed `i64` subtraction overflow before returning the computed result.
     fn checked_sub(&mut self, a: Value, b: Value) -> Lowered<Value> {
         let (result, flag) = self.builder.ins().ssub_overflow(a, b);
         self.overflow_guard(flag)?;
         Ok(result)
     }
 
-    /// Guard signed `i64` multiplication overflow before returning the computed result.
     fn checked_mul(&mut self, a: Value, b: Value) -> Lowered<Value> {
         let (result, flag) = self.builder.ins().smul_overflow(a, b);
         self.overflow_guard(flag)?;
         Ok(result)
     }
 
-    /// Use the shared numeric-overflow runtime text for a checked-arithmetic failure flag.
     fn overflow_guard(&mut self, flag: Value) -> Lowered<()> {
         self.trap_if(flag, trap_text::NUMERUS_OVERFLOW)
     }
@@ -6939,10 +6567,8 @@ impl FunctionLower<'_, '_> {
             .collect()
     }
 
-    /// Append explicit arguments after the caller-supplied arena/environment prefix. By-address
-    /// parameters use aligned eight-byte stack cells; the returned entries identify writable
-    /// place/temp arguments to copy back after the call. Value/constant arguments get a cell but no
-    /// copy-back. Argument counts and alias legality are assumed checked upstream.
+    /// The argument values of a call to `target`, a `mut` parameter the
+    /// callee rebinds going through a stack slot that is read back after.
     fn call_arguments(
         &mut self,
         by_address: &[bool],
@@ -7019,9 +6645,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Close a MIR block with explicit edges, a return ABI, or a trap. Normal/error returns copy
-    /// back by-address parameters and fill inactive failable-return components with zero. Generator
-    /// returns have no result components; `ReturnThread` remains unsupported.
     fn terminator(&mut self, terminator: &MirTerminator) -> Lowered<()> {
         match &terminator.kind {
             MirTerminatorKind::Return(_) if self.generator => {
@@ -7118,9 +6741,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Emit a case-order comparison chain followed by the required default edge. This supports
-    /// heterogeneous literal categories without depending on an integer jump-table layout;
-    /// unsupported case constants or unsigned literals outside the signed carrier decline.
     fn switch(
         &mut self,
         value: &MirOperand,
@@ -7168,8 +6788,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Resolve a MIR successor by ID; a missing target declines instead of inventing a fallthrough
-    /// edge.
     fn block(&self, id: MirBlockId) -> Lowered<Block> {
         self.blocks
             .get(&id)
