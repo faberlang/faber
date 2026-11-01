@@ -1,3 +1,19 @@
+//! Construct kernel reflection and host launch descriptions from MIR ABI facts.
+//!
+//! Signature synthesis lives in `abi/signature.rs`; resource layout conversion lives in
+//! `abi/resource.rs`. This module combines those facts with entry names, stage interfaces, and
+//! optional function-body information. Callers must keep function IDs, types, layouts, and interned
+//! throw text in the same program/context. Constructors do not validate the MIR body or check that
+//! a supplied function matches a signature. Entry names are stored verbatim; target spelling and
+//! uniqueness are caller obligations.
+//!
+//! Fallible constructors return `MirAbiError` for the layout, size, workgroup, or interface checks
+//! they perform. Fault-site enrichment instead leaves existing metadata unchanged on a count
+//! mismatch. Launch-plan construction trusts reflected resources and orders them without checking
+//! binding uniqueness. These operations allocate metadata, but do not emit diagnostics, access
+//! files, or launch work. Invalid arena IDs can panic and are caller errors. `abi/launch.rs` adapts
+//! the resulting plan to host API descriptors; device emission and execution belong to consumers.
+
 use crate::{MirFunction, MirFunctionId, MirValidationContext};
 use radix_hir::DefId;
 use std::collections::BTreeMap;
@@ -19,8 +35,23 @@ use super::{
 };
 
 impl MirKernelReflection {
+    /// Reflect a compute signature using its default workgroup and caller-supplied entry name.
+    ///
+    /// Resources retain `signature.resources()` order, not binding order. Types and layouts must
+    /// belong to `validation`; builtin inputs must have scalar layouts. The result owns its names
+    /// and resource metadata, starts with no graphics interface or partition bindings, and has MIR
+    /// provenance from `signature.function`. Fault slots initially all describe fatal index errors.
+    ///
+    /// Workgroup counts use componentwise ceiling division even for collection operations.
+    /// [`Self::for_device_unit`] uses a function body and effective launch workgroup to refine
+    /// fault sites and collection-operation geometry. Resource shapes and stage-I/O roles are not
+    /// inferred here; they begin as `None` and `Other`, respectively.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`MirAbiError`].
+    ///
+    /// Returns [`MirAbiError`] for missing or unsupported resource layouts, invalid builtin
+    /// layouts, byte-size overflow, or a zero signature workgroup component. This is not full MIR
+    /// or signature validation.
     pub fn from_signature(
         entry_name: impl Into<String>,
         signature: &MirKernelSignature,
@@ -57,14 +88,18 @@ impl MirKernelReflection {
         })
     }
 
-    /// Replace the signature-derived fault sites with the kernel's full list
-    /// (gpu-reset U9-6): tensor and vector index sites first (`Fatal`, the
-    /// index text), grouped-key axis sites next (`Fatal`), then one
-    /// `Recoverable` site per constant throw in block order, carrying the
-    /// thrown text. The signature alone knows only how many
-    /// sites the fault record holds, so a consumer that has the function applies
-    /// this after [`Self::from_signature`]. A kernel with no fault record is
-    /// untouched.
+    /// Enrich existing fault slots with constant throw messages and the decimal fault message.
+    ///
+    /// Call after [`Self::from_signature`] with the same function and context used for the
+    /// signature. Recounts tensor and vector indexes, grid-reduction helper tensors and grouped-key
+    /// axes, constant throws, and an optional `d64` arithmetic slot. Grouped scan axes are not
+    /// included in this recount. Throw slots follow the counted fatal prefix and become
+    /// recoverable; leading slots keep their classification and text. Constant throws are applied
+    /// in block order. The final decimal slot keeps its kind and receives `D64_FAULT_TEXT`.
+    ///
+    /// An empty slot list or a total-count mismatch leaves `self` unchanged without an error.
+    /// Unrecognized throw sites count as no throws. Without an interner, recognized throws receive
+    /// empty text; with one, their symbols must belong to it. Slot IDs are never renumbered.
     pub fn apply_fault_sites(
         &mut self,
         function: &MirFunction,
@@ -81,6 +116,7 @@ impl MirKernelReflection {
                 .map_or(0, |group| group.keys.len());
         let throws = super::throw_sites(function, &validation.types).unwrap_or_default();
         let d64 = usize::from(super::d64_fault_site(function, validation));
+        // Do not relabel slots unless the body agrees with the signature's record allocation.
         if indexes + throws.len() + d64 != self.fault_sites.len() {
             return;
         }
@@ -100,34 +136,16 @@ impl MirKernelReflection {
         }
     }
 
-    /// Recompute the reflection's workgroup grid and workgroup count against
-    /// the effective workgroup with collection-op-aware dispatch semantics.
+    /// Replace the workgroup and derive collection-operation-aware workgroup counts.
     ///
-    /// `from_signature` reflects the signature default: `workgroup_count` is
-    /// the naive `ceil(dispatch_size / workgroup)`. Fused-grid collection-op
-    /// kernels override `@workgroup_size` via the effective workgroup (the
-    /// caller's emitter policy — a target's tiled matmul tile or its
-    /// signature workgroup, …). This is the single shared correction every
-    /// reflection-producing consumer applies so the launch plan, chain
-    /// descriptor, and reflection JSON report the same dispatch contract:
-    /// - **matmul**: `dispatch_size` is the tile grid
-    ///   `(ceil(N/8), ceil(M/8), 1)` — one workgroup per output tile — so the
-    ///   workgroup count is `dispatch_size` verbatim, identical to the
-    ///   chain-descriptor path. Dividing by the tile would under-launch: a
-    ///   16×16 matmul would dispatch one (8,8) workgroup instead of four,
-    ///   silently leaving 3 of 4 output tiles zero (PRP-004).
-    /// - **everything else** (reduction, elementwise, non-collection):
-    ///   `dispatch_size` carries thread coverage, so the count is
-    ///   `ceil(dispatch_size / effective)`.
+    /// `function` must describe this reflection's kernel, and `effective` must be the workgroup
+    /// selected for emission. Matrix multiplication dispatch sizes already count output tiles, so
+    /// they are copied directly; dividing them again would leave tiles uncomputed. All other
+    /// bodies use componentwise `ceil(dispatch_size / effective)`.
     ///
-    /// Idempotent when the effective workgroup equals the signature default:
-    /// the count then equals the naive `from_signature` value, so
-    /// non-collection consumers are unchanged (C-A1-N).
-    ///
-    /// Semantics lifted from the former target-local
-    /// `apply_effective_workgroup` (decision D-A1, delivery D-W6-A1): this
-    /// method is the single source of truth for collection-op
-    /// `workgroup_count` semantics.
+    /// The stored `dispatch_size` is unchanged. Zero workgroup components are stored as supplied
+    /// but treated as one for division; this infallible method does not validate launch legality.
+    /// Repeating it with the same function and workgroup is idempotent.
     pub fn apply_effective_workgroup(
         &mut self,
         function: &MirFunction,
@@ -138,18 +156,21 @@ impl MirKernelReflection {
             collection_op_workgroup_count(function, self.dispatch_size, effective);
     }
 
-    /// The full per-kernel reflection of one device-artifact kernel unit,
-    /// independent of the emitting backend: [`Self::from_signature`] under the
-    /// validation context the emission signature was synthesized with, then
-    /// [`Self::apply_fault_sites`] (the full fault-site list from the
-    /// function), then [`Self::apply_effective_workgroup`] against
-    /// `effective_workgroup` (the device program's launch-plan workgroup, the
-    /// authoritative per-kernel fact — for a generic one-dimensional kernel it
-    /// differs from the signature's `1×1×1`). `entry_name` is the logical
-    /// entry the host launches by.
+    /// Build compute reflection with function-derived faults and effective launch geometry.
+    ///
+    /// Calls [`Self::from_signature`], [`Self::apply_fault_sites`], then
+    /// [`Self::apply_effective_workgroup`]. Supply the emission signature, matching function and
+    /// validation context, logical host entry name, and workgroup chosen for the device launch.
+    /// Identity agreement is a caller obligation, not checked here.
+    ///
+    /// The initial signature workgroup must be nonzero even if `effective_workgroup` replaces it.
+    /// Fault-count mismatches retain the signature's default fault descriptions as documented by
+    /// `apply_fault_sites`; this constructor does not turn them into errors.
     ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`MirAbiError`].
+    ///
+    /// Propagates resource-layout, builtin-layout, byte-size, and workgroup errors from
+    /// [`Self::from_signature`].
     pub fn for_device_unit(
         entry_name: impl Into<String>,
         function: &MirFunction,
@@ -163,8 +184,17 @@ impl MirKernelReflection {
         Ok(reflection)
     }
 
+    /// Build vertex-stage reflection from already resolved inputs and resources.
+    ///
+    /// `function` is the entry's MIR identity; `entry_name` is its host-visible name. Input and
+    /// resource order is preserved. Empty inputs are accepted here, although
+    /// [`Self::graphics_pipeline_reflection`] refuses them. Resources and vertex buffer layouts
+    /// are not validated. Varyings, builtins, faults, and other interfaces start empty, and compute
+    /// geometry fields are all ones as neutral placeholders, not a draw size.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`MirAbiError`].
+    ///
+    /// Returns [`MirAbiError`] if vertex input locations repeat.
     pub fn vertex_entry(
         function: MirFunctionId,
         entry_name: impl Into<String>,
@@ -193,11 +223,18 @@ impl MirKernelReflection {
         })
     }
 
-    /// Build a fragment-stage entry reflection. `varyings` are the values the
-    /// fragment consumes from the vertex stage; `fragment_outputs` are its
-    /// render-target outputs. Locations must be unique within each list.
+    /// Build MIR-backed fragment reflection from resolved interfaces and resources.
+    ///
+    /// `varyings` describe fragment inputs from the vertex stage; `fragment_outputs` describe
+    /// render-target outputs. Each list retains caller order and may be empty. Resources are
+    /// carried unchanged, without binding or type validation. Cross-stage compatibility is checked
+    /// separately by [`Self::graphics_pipeline_reflection`]. Other interfaces start empty; compute
+    /// geometry fields are neutral all-one placeholders.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`MirAbiError`].
+    ///
+    /// Returns [`MirAbiError`] for duplicate varying locations or duplicate fragment output
+    /// locations. The two location namespaces are checked independently.
     pub fn fragment_entry(
         function: MirFunctionId,
         entry_name: impl Into<String>,
@@ -228,11 +265,20 @@ impl MirKernelReflection {
         })
     }
 
-    /// Source-annotation fragment entry: an `@ fragment` function with an empty
-    /// body, paired with reflected varyings and render-target outputs supplied
-    /// by the driver/proof path.
+    /// Build fragment reflection for a source declaration without a corresponding MIR entry.
+    ///
+    /// The caller supplies resolved interfaces and resources; this method does not inspect a
+    /// source annotation or function body. `source_def` belongs to the caller's source definition
+    /// namespace. Its provenance is authoritative: the legacy `function` field is set to zero as
+    /// a placeholder and must not be interpreted as a MIR function reference.
+    ///
+    /// List ordering, empty interfaces, resource trust, and all-one geometry follow
+    /// [`Self::fragment_entry`]. Use the provenance accessors rather than the raw `function` field
+    /// to distinguish source-only entries.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`MirAbiError`].
+    ///
+    /// Returns [`MirAbiError`] for duplicate varying locations or duplicate output locations.
     pub fn source_fragment_entry(
         source_def: DefId,
         entry_name: impl Into<String>,
@@ -263,6 +309,9 @@ impl MirKernelReflection {
         })
     }
 
+    /// Return the MIR function identity, or `None` for a source-only declaration.
+    ///
+    /// Consults provenance rather than the legacy `function` field, which can be a placeholder.
     #[must_use]
     pub fn mir_function_provenance(&self) -> Option<MirFunctionId> {
         match self.provenance {
@@ -271,6 +320,9 @@ impl MirKernelReflection {
         }
     }
 
+    /// Return the source definition identity for a source-only entry, otherwise `None`.
+    ///
+    /// A MIR-backed entry does not expose its original source identity through this accessor.
     #[must_use]
     pub fn source_function_provenance(&self) -> Option<DefId> {
         match self.provenance {
@@ -279,32 +331,24 @@ impl MirKernelReflection {
         }
     }
 
-    /// Build a graphics pipeline reflection from a vertex + fragment stage pair.
+    /// Combine a vertex/fragment pair into owned host render-pipeline metadata.
     ///
-    /// This is the Stage 4 draw-prerequisite seam: it validates that the stages
-    /// are compatible (vertex + fragment, varying agreement) and produces the
-    /// target formats, topology, and vertex count a host needs to construct a
-    /// render pipeline and issue a draw call.
+    /// Requires a vertex entry with at least one vertex input, a fragment entry, and a nonempty
+    /// `color_targets` slice in host target order. Varying locations must match in both directions,
+    /// including format and interpolation. Empty varying lists are compatible. The result clones
+    /// both resource lists, records interface counts, defaults to triangle-list topology, and has
+    /// no depth/stencil state. Builders on [`MirGraphicsPipelineReflection`] can override these
+    /// defaults.
     ///
-    /// # Defaults
-    ///
-    /// | Field | Default | Builder |
-    /// |---|---|---|
-    /// | `primitive_topology` | `TriangleList` | `with_topology` |
-    /// | `depth_stencil` | `None` | `with_depth_stencil` + `with_stencil` |
-    ///
-    /// `color_target_formats` is set from the caller-supplied `color_targets`
-    /// slice directly — pass multiple targets for MRT; there is no single-target
-    /// default.
+    /// `vertex_count` is copied without restriction, including zero. This method does not recheck
+    /// duplicate interface locations, validate resources, or compare fragment output locations and
+    /// formats with `color_targets`; callers must establish those facts separately.
     ///
     /// # Errors
     ///
-    /// Returns an error when:
-    /// - the vertex entry is not a vertex shader stage
-    /// - the fragment entry is not a fragment shader stage
-    /// - the vertex has no vertex inputs
-    /// - color targets list is empty
-    /// - vertex and fragment varyings are not consistent
+    /// Returns [`MirAbiError`] for wrong stages, missing vertex inputs, missing color targets, or
+    /// incompatible varyings. Varying failures carry the pipeline-mismatch issue and the inner
+    /// validation message as detail.
     pub fn graphics_pipeline_reflection(
         vertex: &MirKernelReflection,
         fragment: &MirKernelReflection,
@@ -348,8 +392,26 @@ impl MirKernelReflection {
         })
     }
 
+    /// Derive an owned, deterministically ordered host binding plan without launching work.
+    ///
+    /// Uses only `resources` for buffer bindings: groups sort by declared group number and bindings
+    /// sort by declared binding number within each group. Dense group/binding indexes address plan
+    /// vectors; `resource_index` still addresses the original reflection list. Duplicate slots are
+    /// not rejected, so callers must supply a coherent resource list.
+    ///
+    /// Bindings cover the whole reflected buffer from byte offset zero, with no dynamic offsets.
+    /// Reflected byte length also becomes the binding length and minimum size; zero therefore
+    /// preserves the runtime-shaped resource's lack of a static minimum. Shader access widens
+    /// write-only resources to read/write storage because the binding vocabulary has no write-only
+    /// case. Each binding is visible only to this reflection's stage.
+    ///
+    /// Empty resources produce no bind groups. Vertex inputs, builtins, entry name, and geometry
+    /// are copied; required builtins merge explicit inputs and body calls. `bound_resources`, fault
+    /// descriptions, lane-range bindings, and slab origins are not added as bindings by this
+    /// method. Host consumers needing those facts must retain the reflection separately.
     #[must_use]
     pub fn launch_plan(&self) -> MirKernelLaunchPlan {
+        // Declared slots may be sparse; keep their ABI numbers separate from dense plan indexes.
         let mut bind_groups = BTreeMap::<u32, Vec<MirKernelLaunchBinding>>::new();
         for (resource_index, resource) in self.resources.iter().enumerate() {
             let shader_access = shader_access_for_resource(resource.access);
@@ -387,6 +449,8 @@ impl MirKernelReflection {
                 for (binding_index, binding) in bindings.iter_mut().enumerate() {
                     binding.binding_index = binding_index;
                 }
+                // Parallel summaries follow binding order, not reflection order. Derive them from
+                // the sorted rows so their counts and layout entries describe the same snapshot.
                 let resource_indexes = bindings
                     .iter()
                     .map(|binding| binding.resource_index)
@@ -518,6 +582,8 @@ impl MirKernelReflection {
                     .map(|entry| entry.layout_entry_index)
                     .collect::<Vec<_>>();
                 let layout_entry_index_count = layout_entry_indexes.len();
+                // Names and local IDs are optional provenance, so these filtered lists need not
+                // be positional peers of the full binding list or even of each other.
                 let source_locals = bindings
                     .iter()
                     .filter_map(|binding| binding.source_local)
@@ -606,6 +672,7 @@ impl MirKernelReflection {
         }
     }
 
+    /// Merge explicit builtin parameters and body calls with first-occurrence deduplication.
     fn required_builtins(&self) -> Vec<MirKernelBuiltin> {
         combined_builtin_dependencies(
             self.builtin_inputs.iter().map(|input| input.builtin),
@@ -614,8 +681,10 @@ impl MirKernelReflection {
     }
 }
 
-/// The fault sites a signature declares: its `FaultRecord` resource says how
-/// many, and every site is the fatal index bounds fault.
+/// Seed dense fatal index descriptions from the first fault-record resource in role order.
+///
+/// The signature supplies only a slot count, not throw text or decimal classification. No record
+/// (or a zero-slot record) yields an empty list; body-aware enrichment happens separately.
 fn fault_sites_for_signature(signature: &MirKernelSignature) -> Vec<MirFaultSite> {
     signature
         .resources()
