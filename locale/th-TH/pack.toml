@@ -3296,6 +3296,10 @@ help = "จัดโหมดพารามิเตอร์ของผู้
 message = "ไม่สามารถส่งพารามิเตอร์ `de` ไปยังตำแหน่ง `in` หรือ `ex` ได้"
 help = "จัดโหมดพารามิเตอร์ของผู้เรียกและฟังก์ชันปลายทางให้ตรงกัน"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "kernel argument ตัวที่ {position}{?binding| (`|`)} เขียนได้และใช้ที่เก็บร่วมกับ argument ตัวที่ {overlap}"
+help = "kernel เขียน argument `{in}` และ `{own}` ของตัวเอง โดย argument ทุกตัวยังคงมีชีวิตตลอดการเรียกใช้ทั้งหมด จึงห้ามให้ argument สองตัวชี้ที่เก็บเดียวกัน; ส่ง tensor ที่ไม่ซ้อนทับกัน หรือผูกสำเนาอิสระด้วย `← {copy}` / `materialize()` ก่อน"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "ไม่สามารถส่งค่า `ref` ไปยังตำแหน่ง `mut` หรือ `own` ได้"
 help = "ส่งค่า `mut` หรือ `own` หรือผูกผ่าน `copy`"
@@ -4372,6 +4376,32 @@ help = "ติดตั้ง opt ของ LLVM ไว้ข้าง llvm-as �
 [diagnostics.PKG001.issues.llvm_host_link_failed]
 message = "clang ลิงก์ {path} ไม่สำเร็จ: {detail}"
 help = "ตรวจสอบว่า clang ทำงานได้และอาร์ไคฟ์รันไทม์ตรงกับคอมไพเลอร์นี้; รายละเอียดคือผลลัพธ์ของ clang เอง"
+
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "เคอร์เนลเหล่านี้ขึ้นต่อกัน: `{writer}` เขียนและ `{reader}` อ่าน{?buffer| `|` เดียวกัน}."
+help = "{?writer_at|การเขียนอยู่ที่ |. |}{?reader_at|การอ่านอยู่ที่ |. |}กำหนด tensor ของค่านั้นแยกต่างหากระหว่างสองการเรียก หรือจัดลำดับการเรียกให้การอ่านเกิดก่อนการเขียนที่ตามมา"
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "เคอร์เนลอ่าน `{buffer}` ก่อนที่ค่าใดจะถูกเก็บไว้ในมัน"
+help = "ส่งค่าเข้ามา หรือเติม tensor ด้วยการเรียกเคอร์เนลก่อนหน้าก่อนที่จะอ่าน"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "เคอร์เนล `{kernel}` ใช้รูปแบบที่อุปกรณ์ {device} ปล่อยงานไม่ได้"
+help = "ตรวจพารามิเตอร์และเนื้อความของเคอร์เนลกับรูปแบบที่อุปกรณ์ที่เลือกรองรับ หรือเลือกอุปกรณ์อื่น"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "เคอร์เนล `{kernel}` ผสมการดำเนินการที่อุปกรณ์ {device} ปล่อยแยกไม่ได้"
+help = "แบ่งเคอร์เนลให้แต่ละการเรียกครอบคลุมการดำเนินการเดียว หรือรันแพ็กเกจบนอุปกรณ์ที่รองรับการรวมนี้"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "อุปกรณ์ {device} ปฏิเสธโปรแกรมนี้: {reason}"
+help = "เหตุผลระบุสิ่งที่อุปกรณ์จำกัด; เปลี่ยนโปรแกรมหรือเลือกอุปกรณ์อื่น"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "อุปกรณ์ {device} ล้มเหลวขณะรันโปรแกรมนี้: {reason}"
+help = "เหตุผลระบุสิ่งที่อุปกรณ์ส่งกลับ; ตรวจอุปกรณ์และอินพุตของเคอร์เนล แล้วรันอีกครั้ง"
 
 [diagnostics.PKG001.issues.c_compiler_unavailable]
 message = "การบิลด์แพ็กเกจ C ต้องการคอมไพเลอร์ C (`cc`, `gcc` หรือ `clang`) บน PATH แต่ไม่พบตัวใดเลย"

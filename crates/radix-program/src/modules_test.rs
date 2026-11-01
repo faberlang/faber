@@ -88,7 +88,8 @@ fn colliding_module_identities_are_refused_with_both_files_named() {
         parse_file("/pkg/src/_twin.fab", &["twin"]),
         parse_file("/pkg/src/twin_.fab", &["twin"]),
     ];
-    let collisions = detect_module_name_collisions(&files);
+    let entry = PathBuf::from("/pkg/src/main.fab");
+    let collisions = detect_module_name_collisions(&files, &entry);
     assert_eq!(collisions.len(), 1, "one collision, not one per file");
     let diag = &collisions[0];
     assert_eq!(diag.code.as_deref(), Some("PKG001"));
@@ -116,10 +117,19 @@ fn colliding_module_identities_are_refused_with_both_files_named() {
     );
     assert!(diag.file == "/pkg/src/twin_.fab");
 
+    let root_modules = vec![
+        parse_file("/pkg/src/main.fab", &[]),
+        parse_file("/pkg/src/mod.fab", &[]),
+    ];
+    assert!(
+        detect_module_name_collisions(&root_modules, &entry).is_empty(),
+        "the package entry and root mod.fab are emitted in separate roles"
+    );
+
     // Distinct identities collide with nothing.
     let distinct = vec![
         parse_file("/pkg/src/_twin.fab", &["twin"]),
         parse_file("/pkg/src/twin_.fab", &["other"]),
     ];
-    assert!(detect_module_name_collisions(&distinct).is_empty());
+    assert!(detect_module_name_collisions(&distinct, &entry).is_empty());
 }
