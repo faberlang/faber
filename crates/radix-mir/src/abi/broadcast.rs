@@ -1,12 +1,14 @@
-//! Typed broadcast fact for the device ABI (S6-C2).
+//! Rank-extension broadcast metadata derived from MIR tensor additions.
 //!
-//! The explicit bias-broadcast contract requires the device ABI to record the
-//! typed broadcast fact (operand/result shapes + broadcast declaration) as a
-//! carried fact (A3) — never inferred from names or declarations. This module
-//! owns the fact type and the resolver that derives it from a MIR function
-//! body (a rank-extension tensor-tensor `TensorAdd`, e.g. the S6-C2
-//! `addita_bias` lowering `[B,D]` + `[D]`). A mismatched broadcast pair fails
-//! closed before emission (A3/A7).
+//! Reads a function and its matching validation type arena, then returns at most one distinct
+//! operand/result shape triple. Only `TensorAdd` calls whose two operands resolve through local
+//! bindings participate; equal-shape additions need no broadcast fact. A participating unequal
+//! pair must add exactly one leading axis and preserve the higher-rank shape as its result.
+//!
+//! This is a read-only ABI query, not general broadcast inference or MIR validation. Unsupported
+//! shape pairs and conflicting facts return `MirAbiError`; skipped operands are not validated
+//! here. Consumers carry the result into kernel metadata rather than infer it from source names.
+//! Tensor shape decoding lives in `tensor_type`; launch contracts live in `abi::contract`.
 
 use crate::{
     MirAbiError, MirCollectionOp, MirFunction, MirRuntimeCall, MirStatementKind,
@@ -15,52 +17,61 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-/// How a tensor operand is broadcast against its elementwise peer. The
-/// declaration is a carried fact (A3), never derived from source spelling.
+/// Shape relation carried with a tensor addition, independent of source spelling.
+///
+/// This describes the supported relation, not proof that an arbitrary manually constructed
+/// shape triple satisfies it. Use [`rank_extension_broadcast_fact`] to derive a checked fact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirBroadcastDeclaration {
-    /// Rank extension: the lower-rank operand is replicated across the
-    /// leading axes of the higher-rank operand — LHS rank = RHS rank + 1 and
-    /// the lower-rank dims equal the higher-rank trailing dims (`[B,D]` +
-    /// `[D]` → `[B,D]`). The S6-C1 cotangent reduction (`SumAxis` over the
-    /// broadcast axes) owns the backward.
+    /// Replicate the lower-rank operand across one new leading axis of its peer.
+    ///
+    /// Either operand may have the higher rank. Its trailing dimensions must equal the
+    /// entire lower-rank shape, and the result must have the higher-rank shape; for example,
+    /// `[B, D] + [D] -> [B, D]`. This does not describe singleton-axis expansion within a rank.
     RankExtension,
 }
 
-/// The typed broadcast fact the device ABI records for a rank-extension
-/// elementwise op (S6-C2): the operand/result shapes and the broadcast
-/// declaration. The wire carries the mirror of this fact under a versioned
-/// bump with admission (A7); a shape mismatch fails closed at admission.
+/// Literal operand and result shapes for one rank-extension tensor addition.
+///
+/// Shapes retain call argument order: `lhs_shape` is not necessarily the higher-rank shape.
+/// Facts returned by [`rank_extension_broadcast_fact`] satisfy the declaration and result-shape
+/// relation. Public fields and deserialization do not enforce those relations on their own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirRankExtensionBroadcast {
-    /// Higher-rank operand shape (e.g. `[B, D]`).
+    /// First call operand's literal dimensions, in axis order; may be the lower-rank shape.
     pub lhs_shape: Vec<u64>,
-    /// Lower-rank operand shape (e.g. `[D]`).
+    /// Second call operand's literal dimensions, in axis order; may be the higher-rank shape.
     pub rhs_shape: Vec<u64>,
-    /// Result shape (equals the higher-rank operand shape for an elementwise
-    /// add).
+    /// Literal result dimensions, equal to whichever operand has the higher rank.
     pub result_shape: Vec<u64>,
-    /// The broadcast declaration.
+    /// Relation that a consumer must preserve when indexing the lower-rank operand.
     pub declaration: MirBroadcastDeclaration,
 }
 
-/// Resolve the typed rank-extension broadcast fact for a kernel function.
+/// Resolve the single distinct rank-extension broadcast fact present in a function.
 ///
-/// Scans the kernel body for tensor-tensor `TensorAdd` statements. Returns:
-/// - `Ok(None)` when the kernel has no tensor-tensor `TensorAdd` (no fact);
-/// - `Ok(Some(fact))` for a provable rank-extension pair
-///   (higher rank = lower rank + 1, lower dims = higher trailing dims,
-///   result = higher-rank shape);
-/// - `Err` (fail closed) for any tensor-tensor `TensorAdd` whose operand
-///   shapes are neither equal nor a provable rank extension — such a
-///   broadcast cannot be represented as a carried fact and must not reach
-///   emission (A3).
+/// `validation` must carry the type arena belonging to `function`. The scan follows stored block
+/// and statement order, including unreachable blocks, without mutating either input. Only
+/// collection `TensorAdd` runtime calls whose first two operands resolve to local types are
+/// considered. Missing operands and operands not resolved by that local-only lookup are skipped.
+///
+/// Equal operand shapes are skipped without checking the call's result shape. `Ok(None)` therefore
+/// means no participating unequal-shape addition was found, not that every addition was checked.
+/// Repeated identical facts are accepted; argument order is significant when comparing facts.
+/// `Ok(Some(fact))` proves that each participating unequal pair has a one-axis rank extension and
+/// a result equal to its higher-rank operand. Extent positivity and buffer layout are not checked.
 ///
 /// # Errors
 ///
-/// Returns [`MirAbiError`] when an operand type cannot be resolved to a
-/// static device-view shape or a tensor-tensor `TensorAdd` carries an
-/// invalid broadcast pair.
+/// Returns [`MirAbiError`] if a participating operand or required result type is not a tensor
+/// with literal dimensions, if an unequal pair violates the rank-extension/result relation, or
+/// if two additions yield different facts. An error aborts the scan rather than returning a
+/// partial fact.
+///
+/// # Panics
+///
+/// Panics if a type or shape index examined in `validation.types` is out of range. Operand
+/// lookup uses local base types, so callers must not use this query to validate projections.
 pub fn rank_extension_broadcast_fact(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -88,6 +99,8 @@ pub fn rank_extension_broadcast_fact(
             };
             let left_dims = tensor_literal_dims(left, validation).map_err(MirAbiError::new)?;
             let right_dims = tensor_literal_dims(right, validation).map_err(MirAbiError::new)?;
+            // Ordinary elementwise additions do not consume the function's one broadcast fact;
+            // their result typing remains the validator's responsibility.
             if left_dims == right_dims {
                 continue;
             }
@@ -99,6 +112,8 @@ pub fn rank_extension_broadcast_fact(
                     "tensor-tensor add broadcast pair {left_dims:?} + {right_dims:?} → {result_dims:?} is neither same-shape nor a rank extension (S6-C2 A3/A7); the typed broadcast fact cannot be recorded"
                 )));
             };
+            // A single carried triple cannot describe two different broadcasts, even if both
+            // would be individually valid. Refuse rather than silently keep the last one.
             if found.as_ref().is_some_and(|existing| existing != &fact) {
                 return Err(MirAbiError::new(format!(
                     "kernel carries conflicting rank-extension broadcast facts ({found:?} vs {fact:?})"
@@ -110,11 +125,11 @@ pub fn rank_extension_broadcast_fact(
     Ok(found)
 }
 
-/// Classify a tensor-tensor add shape triple as the rank-extension pair.
+/// Check the one-leading-axis relation without normalizing operand order.
 ///
-/// The higher-rank operand must be exactly one rank above the lower-rank
-/// operand and the lower-rank dims must equal the higher-rank trailing dims;
-/// the result must be the higher-rank shape (elementwise add preserves it).
+/// Returns `None` unless ranks differ by exactly one, the higher shape's suffix equals the
+/// lower shape, and the result equals the higher shape. Dimensions are compared as supplied;
+/// zero extents and empty lower-rank shapes are not separately rejected here.
 fn classify_rank_extension_pair(
     left_dims: &[u64],
     right_dims: &[u64],

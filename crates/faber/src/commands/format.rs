@@ -23,6 +23,9 @@ pub struct FormatCommand {
     /// `--width N`; wins over the package manifest `[format] width`. `None`
     /// from both sources means no wrapping.
     pub width: Option<NonZeroU32>,
+    /// `--normalize-kernel-heads`: re-emit every kernel with the keyword
+    /// declaration head instead of its authored `@ kernel fn` form.
+    pub normalize_kernel_heads: bool,
 }
 
 /// Effective wrap width for one file: `--width` > manifest `[format] width` >
@@ -53,7 +56,13 @@ pub fn cmd_format(command: &FormatCommand) {
         }
         let path = Path::new("<stdin>");
         // No package context on stdin: only the flag applies.
-        match format_single_doc(path, &source, command.width, command.diagnostic_mode) {
+        match format_single_doc(
+            path,
+            &source,
+            command.width,
+            command.diagnostic_mode,
+            command.normalize_kernel_heads,
+        ) {
             Ok(formatted) => {
                 print!("{formatted}");
                 return;
@@ -115,7 +124,13 @@ pub fn cmd_format(command: &FormatCommand) {
                 continue;
             }
         };
-        let formatted = match format_single_doc(path, &source, width, command.diagnostic_mode) {
+        let formatted = match format_single_doc(
+            path,
+            &source,
+            width,
+            command.diagnostic_mode,
+            command.normalize_kernel_heads,
+        ) {
             Ok(formatted) => formatted,
             Err(status) => {
                 tally.refuse(status);
@@ -302,6 +317,7 @@ pub(super) fn convert_single_doc(
     from: Option<&str>,
     source: &str,
     diagnostic_mode: radix::services::DiagnosticMode,
+    normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
     let name = path.display().to_string();
     let mut session = match format_session(path, from, source) {
@@ -321,6 +337,9 @@ pub(super) fn convert_single_doc(
     // the sibling declaration. Formatter re-emission opts into those access
     // markers separately, because it must validate and preserve source calls.
     session.config.preserve_imported_param_access_markers = false;
+    if normalize_kernel_heads {
+        session.config.normalize_kernel_heads = true;
+    }
     let emit_pack = match faber_cli::package::embedded_conversion_locale_pack(to) {
         Ok(pack) => pack,
         Err(diagnostic) => {
@@ -375,6 +394,7 @@ pub(super) fn format_single_doc(
     _source: &str,
     _width: Option<NonZeroU32>,
     _diagnostic_mode: radix::services::DiagnosticMode,
+    _normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
     eprintln!("error: formatting requires a faber build with feature `hir-faber`");
     Err(exit_status::UNAVAILABLE)
@@ -387,6 +407,7 @@ pub(super) fn convert_single_doc(
     _from: Option<&str>,
     _source: &str,
     _diagnostic_mode: radix::services::DiagnosticMode,
+    _normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
     eprintln!("error: reader-locale conversion requires a faber build with feature `hir-faber`");
     Err(exit_status::UNAVAILABLE)
@@ -404,6 +425,7 @@ pub(super) fn format_single_doc(
     source: &str,
     width: Option<NonZeroU32>,
     diagnostic_mode: radix::services::DiagnosticMode,
+    normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
     let name = path.display().to_string();
     let context_path = format_context_path(path);
@@ -423,6 +445,9 @@ pub(super) fn format_single_doc(
     // parameter access markers; omitting them turns valid `mut` calls into
     // read-only refusals.
     session.config.preserve_imported_param_access_markers = true;
+    if normalize_kernel_heads {
+        session.config.normalize_kernel_heads = true;
+    }
     let Some(emit_pack) = session.config.locale_pack.as_ref() else {
         // format_session always installs a resolved reader pack; reaching this
         // means the session invariant broke, so fail closed as a diagnostic.
