@@ -4,6 +4,16 @@
 //! `explains = [...]`, plus `legacy-redirects.toml`. The reference is therefore
 //! always the corpus of the commit this binary was built from: there is no
 //! on-disk pack, no index file, and nothing to drift from the compiler.
+//!
+//! This module owns the term table: which exemplum explains which term, which
+//! legacy spellings redirect where, and the raw source of every contributing
+//! exemplum. Parsing one exemplum into an entry lives in
+//! `crate::reference_parse`; indexing and validating entries into the
+//! lookup structure lives in [`crate::explain`]. Building is strict — a term
+//! explained by two files, a duplicated redirect, or a redirect whose
+//! canonical term nothing explains is an error — because half-correct help
+//! output is worse than a failed build. Nothing here reads or writes the
+//! filesystem: sources arrive as strings and the pack is pure data.
 
 use crate::explain::{Entry, ExplainError, Registry};
 use crate::explain_locale::Projection;
@@ -19,42 +29,70 @@ include!(concat!(env!("OUT_DIR"), "/reference_embedded.rs"));
 /// One explain term and the exemplum that owns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TermRecord {
+    /// The term a user may ask `faber explain` for: a canonical identity as
+    /// authored in the corpus, not a locale-projected spelling.
     pub term: String,
     /// Corpus-relative path of the exemplum whose `explains` lists this term.
     pub primary: String,
 }
 
-/// One legacy redirect from `legacy-redirects.toml`.
+/// One legacy redirect from `legacy-redirects.toml`: a historical or
+/// familiar spelling that resolves to a canonical term.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegacyRedirect {
+    /// The spelling being redirected away from; the query a user may type.
     pub term: String,
+    /// The canonical term the redirect resolves to. Guaranteed to exist in
+    /// the term table by [`ReferencePack::from_sources`].
     pub canonical: String,
+    /// One-line guidance, shown as the redirect entry's summary.
     pub message: String,
 }
 
 /// Resolved lookup against the term table (before exempla parsing).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedTerm<'a> {
+    /// The query is itself a term the corpus explains.
     Canonical(&'a TermRecord),
+    /// The query is a legacy spelling: `redirect` names it and `canonical`
+    /// is the entry to use instead.
     Legacy {
+        /// The matched redirect row.
         redirect: &'a LegacyRedirect,
+        /// The canonical term the redirect points at.
         canonical: &'a TermRecord,
     },
 }
 
 /// Term table built from exempla frontmatter.
+///
+/// Invariants established by [`Self::from_sources`]: every term is explained
+/// by exactly one file, every legacy term appears once and points at a term
+/// that exists, and `terms` is sorted by term so registry order does not
+/// depend on file order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReferencePack {
+    /// Term records, sorted by term string.
     terms: Vec<TermRecord>,
+    /// Term string to index into `terms`.
     term_index: BTreeMap<String, usize>,
+    /// Raw exemplum sources, kept only for files that explain at least one
+    /// term (the ones entry building needs).
     sources: BTreeMap<String, String>,
+    /// Legacy redirects in file order.
     legacy: Vec<LegacyRedirect>,
+    /// Legacy term to index into `legacy`.
     legacy_index: BTreeMap<String, usize>,
 }
 
 /// Failure building the reference from its sources.
+///
+/// One human-readable message: the reference is built once per process from
+/// embedded strings, so there is no code, issue, or span to attach — unlike
+/// compiler diagnostics, these errors are for maintainers fixing the corpus.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReferenceError {
+    /// What went wrong, prefixed with the corpus-relative path when known.
     pub message: String,
 }
 
@@ -74,23 +112,29 @@ impl ReferenceError {
     }
 }
 
+// Reference failures surface through the error type the explain command
+// already reports, so callers need no second handling path.
 impl From<ReferenceError> for ExplainError {
     fn from(error: ReferenceError) -> Self {
         ExplainError::new(error.message)
     }
 }
 
+/// The `explains` key of an exemplum's frontmatter. Its absence means the
+/// exemplum explains nothing and contributes no terms.
 #[derive(Debug, Default, Deserialize)]
 struct ExplainsFrontmatter {
     #[serde(default)]
     explains: Vec<String>,
 }
 
+/// On-disk shape of `legacy-redirects.toml`.
 #[derive(Debug, Deserialize)]
 struct LegacyRedirectsFile {
     redirects: Vec<LegacyRedirectRow>,
 }
 
+/// One `[[redirects]]` row.
 #[derive(Debug, Deserialize)]
 struct LegacyRedirectRow {
     term: String,
@@ -99,7 +143,8 @@ struct LegacyRedirectRow {
 }
 
 impl ReferencePack {
-    /// The reference compiled into this binary.
+    /// The reference compiled into this binary, built from the exempla and
+    /// legacy-redirect tables the build script generated into `OUT_DIR`.
     ///
     /// # Errors
     ///
@@ -112,8 +157,9 @@ impl ReferencePack {
     /// Build the term table from `(corpus-relative path, source)` pairs.
     ///
     /// A file contributes the terms its frontmatter lists under `explains`;
-    /// files without that key are ignored. Terms are ordered by term string so
-    /// the registry does not depend on file order.
+    /// files without that key are ignored, and their source text is not kept.
+    /// Terms are ordered by term string so the registry does not depend on
+    /// file order.
     ///
     /// # Errors
     ///
@@ -176,18 +222,23 @@ impl ReferencePack {
         })
     }
 
+    /// Every term record, sorted by term string.
     pub fn terms(&self) -> &[TermRecord] {
         &self.terms
     }
 
+    /// Number of distinct terms; one record per term, so this equals the
+    /// table's size.
     pub fn term_count(&self) -> usize {
         self.terms.len()
     }
 
+    /// Every legacy redirect, in file order.
     pub fn legacy_redirects(&self) -> &[LegacyRedirect] {
         &self.legacy
     }
 
+    /// The record for a canonical term, or `None` when no file explains it.
     pub fn term(&self, name: &str) -> Option<&TermRecord> {
         self.term_index.get(name).map(|index| &self.terms[*index])
     }
@@ -201,13 +252,16 @@ impl ReferencePack {
         self.sources.get(primary_path).map(String::as_str)
     }
 
+    /// The redirect for a legacy spelling, or `None` when the name is not one.
     pub fn legacy_redirect(&self, name: &str) -> Option<&LegacyRedirect> {
         self.legacy_index
             .get(name)
             .map(|index| &self.legacy[*index])
     }
 
-    /// Resolve a canonical term or legacy spelling.
+    /// Resolve a canonical term or legacy spelling. `None` means the query is
+    /// neither: the caller reports the miss, not a broken redirect chain
+    /// (every redirect's target exists by construction).
     pub fn resolve_term(&self, query: &str) -> Option<ResolvedTerm<'_>> {
         if let Some(record) = self.term(query) {
             return Some(ResolvedTerm::Canonical(record));
@@ -232,7 +286,7 @@ impl ReferencePack {
     }
 
     /// Parse exempla entries and build a [`Registry`] projected through one
-    /// reader locale pack (see [`crate::explain_locale`]).
+    /// reader locale pack (see `crate::explain_locale`).
     ///
     /// # Errors
     ///
@@ -256,6 +310,10 @@ impl ReferencePack {
         Ok(registry)
     }
 
+    /// One entry per term, then one derived entry per legacy redirect. A
+    /// redirect entry borrows its syntax and example from the canonical entry
+    /// it points at, so the canonicals are collected into a term-keyed map
+    /// before the redirects are built.
     fn build_entries(&self) -> Result<Vec<Entry>, ExplainError> {
         let mut entries = Vec::new();
 
@@ -283,6 +341,9 @@ impl ReferencePack {
     }
 }
 
+/// The `explains` terms of one exemplum: no frontmatter or no `explains` key
+/// means none. A frontmatter that is present but malformed is an error, so a
+/// mis-edited exemplum cannot silently drop out of the reference.
 fn explains_of(path: &str, source: &str) -> Result<Vec<String>, ReferenceError> {
     let split = split_frontmatter(source)
         .map_err(|error| ReferenceError::new(format!("{path}: {error}")))?;
@@ -294,6 +355,7 @@ fn explains_of(path: &str, source: &str) -> Result<Vec<String>, ReferenceError> 
     Ok(frontmatter.explains)
 }
 
+/// Parse `legacy-redirects.toml`; shape errors name the file.
 fn parse_legacy_redirects(text: &str) -> Result<Vec<LegacyRedirect>, ReferenceError> {
     let file: LegacyRedirectsFile = toml::from_str(text)
         .map_err(|err| ReferenceError::new(format!("invalid legacy-redirects.toml: {err}")))?;
