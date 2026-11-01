@@ -1,11 +1,15 @@
 //! The build target a target-native import binds the program to.
 //!
 //! `import python "math" m` names the target that will compile the program.
-//! A build for any other target is SEM017 `import_target_bound`. The check is
-//! target qualification, not analysis: the import's target word is HIR data, so
-//! it runs wherever the build target is known, over a freshly analyzed unit or
-//! one loaded from a FHIR artifact (which is written without a build target
-//! and is never refused here).
+//! A build for any other target is SEM017 `import_target_bound`. The check
+//! is target qualification, not analysis: the import's target word is HIR
+//! data, so it runs wherever the build target is known — over a freshly
+//! analyzed unit during collection (typecheck's `collect_target_import`,
+//! which skips FHIR analysis because an artifact is written for no build
+//! target) and again over the analyzed unit in the module driver's
+//! qualification step, which is what refuses a FHIR artifact replayed for a
+//! concrete build target. Both callers fail closed: the refusal is an error
+//! that stops the unit before code generation.
 
 use crate::{SemanticError, SemanticErrorKind};
 use radix_hir::{HirImport, HirItemKind, HirModule};
@@ -13,8 +17,13 @@ use radix_lexer::{Interner, Span};
 use radix_target::Target;
 
 /// The `import_target_bound` refusal of one target-native `import` when
-/// `build` is not the target it names; `None` when it matches (or the import
-/// names no target).
+/// `build` is not the target it names; `None` when it matches.
+///
+/// An import that names no target word is not target-native and never
+/// refuses. The parser already refuses an unknown target word
+/// (`PARSE050 import_target_unknown`), so a surviving word resolves to a
+/// target here; the `build` argument is spelled `"runner"` for the MIR
+/// stepper target because that is the user-facing word for it.
 #[must_use]
 pub fn mismatch(
     import: &HirImport,
@@ -22,6 +31,7 @@ pub fn mismatch(
     interner: &Interner,
     build: Target,
 ) -> Option<SemanticError> {
+    // No target word: an ordinary import, bound to no target.
     let word = interner.resolve(import.target?);
     if Target::from_import_word(word).is_some_and(|bound| bound == build) {
         return None;
