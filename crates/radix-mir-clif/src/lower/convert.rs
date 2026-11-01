@@ -594,7 +594,7 @@ fn sequence_copy(table: &TypeTable, source: TypeId, target_type: &Type) -> Optio
 
 /// Deferred message source paired with a generated failure flag, not a compiler diagnostic.
 #[derive(Clone, Copy)]
-enum Failure {
+pub(super) enum Failure {
     /// Compiler-known text materialized only if the emitted failure branch needs it.
     Static(&'static str),
     /// A runtime status code (see `abi::CONVERT_MESSAGE`).
@@ -668,7 +668,10 @@ impl FunctionLower<'_, '_> {
     ///
     /// `None` means absent recovery, a non-temp recovery, or no mapped CLIF entry; the caller then
     /// treats an existing recovery operand as a value. `lower.rs` builds both maps before emission.
-    fn recovery_region(&self, conversion: &MirConversion) -> Option<cranelift_codegen::ir::Block> {
+    pub(super) fn recovery_region(
+        &self,
+        conversion: &MirConversion,
+    ) -> Option<cranelift_codegen::ir::Block> {
         let Some(MirOperand::Temp(id)) = &conversion.recovery else {
             return None;
         };
@@ -682,7 +685,7 @@ impl FunctionLower<'_, '_> {
     /// the returned value is for the success continuation only. An eager default is coerced to
     /// `want`. With no failure check, neither recovery form changes the payload. Coercion and
     /// failure emission may decline; a runtime failure is not itself a compiler error.
-    fn finish_conversion(
+    pub(super) fn finish_conversion(
         &mut self,
         converted: Value,
         failed: Option<(Value, Failure)>,
@@ -1052,7 +1055,7 @@ impl FunctionLower<'_, '_> {
     ///
     /// Capacity counts elements and must fit `i64`. An overlong list is a generated failure, while
     /// an unrepresentable bound or missing runtime length result declines compilation.
-    fn over_capacity(
+    pub(super) fn over_capacity(
         &mut self,
         list: Value,
         capacity: Option<u64>,

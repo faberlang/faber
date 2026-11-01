@@ -165,6 +165,11 @@ pub unsafe fn run_program(arguments: Vec<String>, incipit: Incipit) -> i32 {
     // The entry hands back the process exit status (`main exit <expr>`), 0
     // when it returns nothing.
     let status = unsafe { incipit(arena_pointer) };
+    // The incipit may have installed handles whose slots live in the root
+    // arena. Remove every process-global reference before releasing it, and
+    // close stateful leaves at this same run boundary.
+    sermo::reset_conversations();
+    faber_leaf::reset_execution_state();
     drop(arena);
     flush();
     status
@@ -3040,18 +3045,11 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
         }
         TAG_MAP => {
             let map = unsafe { &*(bits as *const Map) };
-            let entries: Vec<(i32, i64, i32, i64)> = map
-                .entries
-                .iter()
-                .map(|&(key_tag, key, value_tag, value)| {
-                    let (value_tag, value) = if map.set {
-                        (value_tag, value)
-                    } else {
-                        box_open_element(arena, value_tag, value)
-                    };
-                    (key_tag, key, value_tag, value)
-                })
-                .collect();
+            // Match the runner's `Value::Map`: entries carry their values
+            // directly, not as an optional/open-data box. Map projection
+            // reads these raw tags for both dynamically boxed and host-reply
+            // maps; boxing only this producer made nested values unreadable.
+            let entries = map.entries.as_slice().to_vec();
             (
                 TAG_MAP,
                 arena.put(Map {
