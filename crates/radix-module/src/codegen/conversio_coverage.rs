@@ -1,6 +1,6 @@
 //! Four-tier conversio coverage classifier (oracle).
 //!
-//! The conversio (`↦`) analog of [`super::coverage`]. Where the `HIR` coverage
+//! The conversio (`↦`) analog of `super::coverage`. Where the `HIR` coverage
 //! matrix asks "can target X lower grammar production Y over the corpus", this
 //! matrix asks "can target X lower the `↦` operator for the family pair
 //! (src, tgt)". The universe is the **type-family** cartesian product, not the
@@ -44,7 +44,7 @@
 //! ## Honesty scope
 //!
 //! This reports lowering structure, not runtime value correctness — the same
-//! scope as [`super::coverage`]. A `Dedicated` cell means a backend arm exists;
+//! scope as `super::coverage`. A `Dedicated` cell means a backend arm exists;
 //! it does not guarantee the generated code produces correct values.
 
 /// Four-tier conversio coverage verdict.
