@@ -1376,7 +1376,7 @@ fn local_alias_of_module_binding_called_bare_is_refused() {
         r#"importa ex "./util" util ut u
 
 incipit {
-    let _ u2 ← u
+    sit _ u2 ← u
     u2(21)
 }
 "#,
