@@ -870,7 +870,7 @@ pub struct RunnerPrepared {
     /// Source definition to function lookup, avoiding name resolution during calls.
     def_to_function: FxHashMap<DefId, MirFunctionId>,
     /// One owned clone per block; each loop visit only increments its reference count.
-    block_cache: FxHashMap<(MirFunctionId, MirBlockId), Rc<MirBlock>>,
+    block_cache: FxHashMap<(MirFunctionId, MirBlockId), Rc<CachedBlock>>,
     /// Value-id static types per function (`MirStatementKind::Assign`), for
     /// display-width resolution at diagnostics.
     value_types: FxHashMap<(MirFunctionId, MirValueId), MirType>,
@@ -977,6 +977,227 @@ fn modular_word_aliased(types: &TypeTable, mut ty: TypeId) -> Option<NumericWidt
     }
 }
 
+/// PERF: one pre-decoded scalar assignment, the fast-path twin of an
+/// `MirStatementKind::Assign` whose value is a move or one of the numeric
+/// binops. All type-ladder decisions (width, decimal/bits/modular policy,
+/// store rounding) are resolved once at prepare time; the executor reads
+/// slots and calls the same arithmetic helpers the generic path calls.
+pub(crate) struct FastOp {
+    /// Source span for the identical error reports the generic path produces.
+    span: Span,
+    /// `true` stores into a local, `false` into a temp.
+    dest_local: bool,
+    /// Destination slot id.
+    dest: u32,
+    /// `MirValueId` recorded when the frame's function reads value operands.
+    value_id: MirValueId,
+    /// `None` moves `lhs`; `Some((op, width))` applies the numeric binop.
+    binop: Option<(MirBinOp, NumericWidth)>,
+    lhs: FastOperand,
+    rhs: FastOperand,
+    /// Resolved declared float width of the result; a float result rounds at
+    /// this store exactly as `apply_declared_float_width` does.
+    result_float_width: Option<NumericWidth>,
+}
+
+/// PERF: a decoded scalar operand: a slot read or an immediate constant.
+#[derive(Clone, Copy)]
+pub(crate) enum FastOperand {
+    Temp(u32),
+    Local(u32),
+    Int(i64),
+    UInt(u64),
+    Float(f64),
+    Bool(bool),
+    Nil,
+    Unit,
+}
+
+/// PERF: a leading run of pre-decoded scalar assignments in one block. The
+/// executor runs `ops` and then the generic statement loop continues at
+/// `len` (the remainder was not decodable). `None` per block when no
+/// statement decoded.
+pub(crate) struct FastBlock {
+    ops: Vec<FastOp>,
+}
+
+
+/// PERF: prepare-time static type of a decodable fast operand (temps and
+/// projection-free places). Mirrors the `MirOperand::Temp`/`Place` arms of
+/// `operand_static_type` (param-only locals stay untyped); constants and
+/// value-id operands answer `None`, which leaves the statement to the
+/// generic executor.
+fn fast_operand_type(slots: &FunctionSlots, operand: &MirOperand) -> Option<TypeId> {
+    match operand {
+        MirOperand::Temp(id) => slots.temp_ty(*id),
+        MirOperand::Place(place) => match place.base {
+            MirPlaceBase::Temp(id) if place.projections.is_empty() => slots.temp_ty(id),
+            MirPlaceBase::Local(id)
+                if place.projections.is_empty() && !slots.local_param_only(id) =>
+            {
+                slots.local_ty(id)
+            }
+            _ => None,
+        },
+        MirOperand::Value(_) | MirOperand::Constant(_) => None,
+    }
+}
+
+/// PERF: decode one block's leading scalar assignments. A statement decodes
+/// when it is an `Assign` to an unprojected local or temp whose value is a
+/// move between decodable operands or one of the numeric binops whose whole
+/// type ladder resolves conservatively at prepare time: decimal anywhere,
+/// raw-bits results, modular results, and (for the operators whose probes
+/// matter) modular-origin operands all decline to the generic executor, so
+/// the fast path and the generic path agree by construction.
+fn decode_fast_block(
+    block: &MirBlock,
+    slots: &FunctionSlots,
+    types: &TypeTable,
+    facts: &WidthFacts,
+) -> Option<Box<FastBlock>> {
+    let mut ops = Vec::new();
+    for statement in &block.statements {
+        let MirStatementKind::Assign { place, value } = &statement.kind else {
+            break;
+        };
+        if !place.projections.is_empty() {
+            break;
+        }
+        let (dest_local, dest) = match place.base {
+            MirPlaceBase::Local(id) => (true, id.0),
+            MirPlaceBase::Temp(id) => (false, id.0),
+        };
+        let mut binop = None;
+        let mut result_float_width = None;
+        #[allow(clippy::option_if_let_else)]
+        let decoded_lhs;
+        let decoded_rhs;
+        match &value.kind {
+            MirValueKind::Operand(operand) => {
+                let Some(decoded) = fast_operand(operand) else {
+                    break;
+                };
+                decoded_lhs = Some(decoded);
+                decoded_rhs = None;
+            }
+            MirValueKind::Binary { op, lhs, rhs } => {
+                let op = *op;
+                if !matches!(
+                    op,
+                    MirBinOp::Add
+                        | MirBinOp::Sub
+                        | MirBinOp::Mul
+                        | MirBinOp::Div
+                        | MirBinOp::Mod
+                        | MirBinOp::Eq
+                        | MirBinOp::NotEq
+                        | MirBinOp::Lt
+                        | MirBinOp::Gt
+                        | MirBinOp::LtEq
+                        | MirBinOp::GtEq
+                ) {
+                    break;
+                }
+                let (Some(lhs_operand), Some(rhs_operand)) = (fast_operand(lhs), fast_operand(rhs))
+                else {
+                    break;
+                };
+                // Decimal anywhere keeps the generic ladder. A slot operand's
+                // declared type must resolve and be non-decimal; a scalar
+                // constant is never a decimal side or a modular origin at run
+                // time (its type resolution is `None` there too), so constants
+                // pass by construction.
+                let operand_decimal = |operand: &MirOperand| match operand {
+                    MirOperand::Constant(_) => false,
+                    other => {
+                        fast_operand_type(slots, other)
+                            .and_then(|ty| facts.effective(types, ty))
+                            .is_some_and(NumericWidth::is_decimal)
+                            || fast_operand_type(slots, other).is_none()
+                    }
+                };
+                if operand_decimal(lhs) || operand_decimal(rhs) {
+                    break;
+                }
+                let width = facts.effective(types, value.ty.semantic_id());
+                if width.is_some_and(NumericWidth::is_decimal) {
+                    break;
+                }
+                // Raw-bits and modular-word results keep the generic ladder.
+                if facts.bits(types, value.ty.semantic_id()).is_some()
+                    || facts.modular(types, value.ty.semantic_id()).is_some()
+                {
+                    break;
+                }
+                // The modular-origin probes: statically resolvable here. For
+                // Mul/Div/Mod under an integer result width, a slot operand
+                // that is a modular word declines; constants and float result
+                // widths never probe (see eval_binop's gate).
+                let operand_modular = |operand: &MirOperand| match operand {
+                    MirOperand::Constant(_) => false,
+                    other => fast_operand_type(slots, other)
+                        .is_some_and(|ty| facts.modular(types, ty).is_some()),
+                };
+                if matches!(op, MirBinOp::Mul | MirBinOp::Div | MirBinOp::Mod)
+                    && width.is_none_or(|width| !width.is_float())
+                    && (operand_modular(lhs) || operand_modular(rhs))
+                {
+                    break;
+                }
+                binop = Some((op, width.unwrap_or(NumericWidth::I64)));
+                // `apply_declared_float_width` rounds float results at the
+                // declared width; other widths round nothing.
+                result_float_width = width.filter(|width| width.is_float());
+                decoded_lhs = Some(lhs_operand);
+                decoded_rhs = Some(rhs_operand);
+            }
+            _ => break,
+        }
+        ops.push(FastOp {
+            span: statement.span,
+            dest_local,
+            dest,
+            value_id: value.id,
+            binop,
+            // A move never reads its rhs; a binop decoded both operands.
+            lhs: decoded_lhs.unwrap_or(FastOperand::Unit),
+            rhs: decoded_rhs.unwrap_or(FastOperand::Unit),
+            result_float_width,
+        });
+    }
+    (!ops.is_empty()).then(|| Box::new(FastBlock { ops }))
+}
+
+/// Decode a constant or slot operand; `None` when the operand needs the
+/// generic evaluator (projected place, value id, structured constant).
+fn fast_operand(operand: &MirOperand) -> Option<FastOperand> {
+    match operand {
+        MirOperand::Temp(id) => Some(FastOperand::Temp(id.0)),
+        MirOperand::Place(place) if place.projections.is_empty() => match place.base {
+            MirPlaceBase::Temp(id) => Some(FastOperand::Temp(id.0)),
+            MirPlaceBase::Local(id) => Some(FastOperand::Local(id.0)),
+        },
+        MirOperand::Place(_) => None,
+        MirOperand::Value(_) => None,
+        MirOperand::Constant(constant) => match constant {
+            MirConstant::Int(value) => Some(FastOperand::Int(*value)),
+            MirConstant::UInt(value) => Some(FastOperand::UInt(*value)),
+            MirConstant::Float(value) => Some(FastOperand::Float(*value)),
+            MirConstant::Bool(value) => Some(FastOperand::Bool(*value)),
+            MirConstant::Nil => Some(FastOperand::Nil),
+            MirConstant::Unit => Some(FastOperand::Unit),
+            _ => None,
+        },
+    }
+}
+
+/// A cached block plus its pre-decoded scalar prefix.
+pub(crate) struct CachedBlock {
+    mir: MirBlock,
+    fast: Option<Box<FastBlock>>,
+}
+
 impl RunnerPrepared {
     /// Index a coherent program and its companion metadata once for repeated execution.
     ///
@@ -993,12 +1214,25 @@ impl RunnerPrepared {
     ) -> Self {
         let mut def_to_function = FxHashMap::default();
         let mut block_cache = FxHashMap::default();
+        let slot_types = index_slot_types(program, types);
+        let width_facts = WidthFacts::build(types);
         for function in &program.functions {
             if let Some(def_id) = function.source {
                 def_to_function.insert(def_id, function.id);
             }
+            let slots = slot_types
+                .get(&function.id)
+                .map(std::rc::Rc::clone)
+                .unwrap_or_else(|| Rc::new(FunctionSlots::empty()));
             for block in &function.blocks {
-                block_cache.insert((function.id, block.id), Rc::new(block.clone()));
+                let fast = decode_fast_block(block, &slots, types, &width_facts);
+                block_cache.insert(
+                    (function.id, block.id),
+                    Rc::new(CachedBlock {
+                        mir: block.clone(),
+                        fast,
+                    }),
+                );
             }
         }
         Self {
@@ -1007,12 +1241,12 @@ impl RunnerPrepared {
             block_cache,
             value_types: index_value_types(program),
             value_reading_functions: index_value_reading_functions(program),
-            slot_types: index_slot_types(program, types),
+            slot_types,
             field_float_widths: index_field_float_widths(context, types),
             field_char_set: index_field_char_set(context, types),
             field_bits_widths: index_field_bits_widths(context, types),
             field_tuple_parts: index_field_tuple_parts(context, types),
-            width_facts: WidthFacts::build(types),
+            width_facts,
         }
     }
 }
@@ -2648,17 +2882,38 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             let mut frame_returned = false;
             let mut suspended = false;
             let mut try_call_shape_failure = None;
+            // PERF: pre-decoded scalar prefix. Runs only when nothing the
+            // generic loop does around each statement can trigger (no
+            // dispatcher to poll, no statistics, no generator resume, no
+            // mutable-reference aliases); the remainder of the block then
+            // continues through the generic loop below.
+            let mut index = resume_at;
+            if index == 0
+                && self.kernel_dispatcher.is_none()
+                && self.stats.is_none()
+                && self
+                    .frames
+                    .last()
+                    .is_some_and(|frame| frame.aliases.is_empty())
+                && let Some(fast) = block_data.fast.as_deref()
+            {
+                if let Err(error) = self.run_fast_ops(fast) {
+                    self.fail(error);
+                    continue;
+                }
+                index = fast.ops.len();
+            }
             // PERF: index loop over the statements; the iterator chain
             // (`enumerate().skip()`) paid a nested `next` call per statement.
-            let statement_count = block_data.statements.len();
-            let mut index = resume_at;
+            let statement_count = block_data.mir.statements.len();
             while index < statement_count {
-                let Some(statement) = block_data.statements.get(index) else {
+                let Some(statement) = block_data.mir.statements.get(index) else {
                     break;
                 };
                 let shape_guard_for_try_call = index + 1 == statement_count
-                    && shape_guard_precedes_try_call(statement, &block_data.terminator.kind);
-                let fill_result_dropped = fill_result_is_dropped(statement, &block_data, index);
+                    && shape_guard_precedes_try_call(statement, &block_data.mir.terminator.kind);
+                let fill_result_dropped =
+                    fill_result_is_dropped(statement, &block_data.mir, index);
                 let result = self.execute_statement_inner(
                     statement,
                     shape_guard_for_try_call,
@@ -2700,7 +2955,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 continue;
             }
 
-            let terminator = &block_data.terminator;
+            let terminator = &block_data.mir.terminator;
             match &terminator.kind {
                 MirTerminatorKind::Return(operand) => {
                     let value = match operand {
@@ -2887,7 +3142,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         &self,
         function_id: MirFunctionId,
         block_id: MirBlockId,
-    ) -> Result<Rc<MirBlock>, RunnerError> {
+    ) -> Result<Rc<CachedBlock>, RunnerError> {
         self.prepared
             .block_cache
             .get(&(function_id, block_id))
@@ -2925,6 +3180,113 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// The two flags are block-context facts, not intrinsic capabilities: they select routing of
     /// a final shape guard and the mutating posture of a dropped tensor fill. A `FrameReturned`
     /// result means no destination write or subsequent statement may use the original frame.
+
+    /// PERF: execute a block's pre-decoded scalar assignment prefix. Reads
+    /// and writes go through the same slot discipline and error texts as the
+    /// generic `Assign` arm, arithmetic goes through the same helpers
+    /// (`add_values`, `numeric_binop`, `compare_values`, `values_equal`), and
+    /// the type-ladder decisions were proven at decode time. Only reachable
+    /// when the frame takes no mutable-reference aliases and no dispatcher or
+    /// statistics collector is installed.
+    fn run_fast_ops(&mut self, fast: &FastBlock) -> Result<(), RunnerError> {
+        let frame_index = self
+            .frames
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| RunnerError::internal(Span::default(), "no active frame"))?;
+        let records_values = self.frames[frame_index].records_values;
+        for op in &fast.ops {
+            let lhs = self.read_fast_operand(frame_index, op.lhs, op.span)?;
+            let computed = match op.binop {
+                None => lhs,
+                Some((binop, width)) => {
+                    let rhs = self.read_fast_operand(frame_index, op.rhs, op.span)?;
+                    match binop {
+                        MirBinOp::Add => add_values(lhs, rhs, width, op.span)?,
+                        MirBinOp::Sub => {
+                            numeric_binop(lhs, rhs, binop, |a, b| a - b, width, op.span)?
+                        }
+                        MirBinOp::Mul => {
+                            numeric_binop(lhs, rhs, binop, |a, b| a * b, width, op.span)?
+                        }
+                        MirBinOp::Div => {
+                            numeric_binop(lhs, rhs, binop, |a, b| a / b, width, op.span)?
+                        }
+                        MirBinOp::Mod => {
+                            numeric_binop(lhs, rhs, binop, exact_int::float_floor_rem, width, op.span)?
+                        }
+                        MirBinOp::Eq => Value::Bool(values_equal(&lhs, &rhs)),
+                        MirBinOp::NotEq => Value::Bool(!values_equal(&lhs, &rhs)),
+                        MirBinOp::Lt
+                        | MirBinOp::Gt
+                        | MirBinOp::LtEq
+                        | MirBinOp::GtEq => compare_values(lhs, rhs, binop, op.span)?,
+                        _ => {
+                            return Err(RunnerError::internal(
+                                op.span,
+                                "fast op decoded an unsupported operator",
+                            ));
+                        }
+                    }
+                }
+            };
+            // `apply_declared_float_width`: float results round at the
+            // declared width (decode resolved it; other widths never round).
+            let computed = match (computed, op.result_float_width) {
+                (Value::Float(value), Some(width)) => Value::Float(round_float(value, width)),
+                (computed, _) => computed,
+            };
+            if records_values {
+                let frame = &mut self.frames[frame_index];
+                frame.values.insert(op.value_id, computed.clone());
+            }
+            let base = if op.dest_local {
+                MirPlaceBase::Local(MirLocalId(op.dest))
+            } else {
+                MirPlaceBase::Temp(MirTempId(op.dest))
+            };
+            self.write_base_place(frame_index, &base, computed, op.span)?;
+        }
+        Ok(())
+    }
+
+    /// PERF: read one pre-decoded operand with the generic path's error
+    /// texts. Aliases are excluded by the fast-path gate, so a local read is
+    /// a slot clone.
+    fn read_fast_operand(
+        &self,
+        frame_index: usize,
+        operand: FastOperand,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        match operand {
+            FastOperand::Temp(id) => self
+                .frames
+                .get(frame_index)
+                .and_then(|frame| frame.temps.get(id as usize))
+                .and_then(|slot| slot.as_ref())
+                .cloned()
+                .ok_or_else(|| {
+                    RunnerError::internal(span, format!("uninitialized temp t{id}"))
+                }),
+            FastOperand::Local(id) => self
+                .frames
+                .get(frame_index)
+                .and_then(|frame| frame.locals.get(id as usize))
+                .and_then(|slot| slot.as_ref())
+                .cloned()
+                .ok_or_else(|| {
+                    RunnerError::internal(span, format!("uninitialized local l{id}"))
+                }),
+            FastOperand::Int(value) => Ok(Value::Int(value)),
+            FastOperand::UInt(value) => Ok(Value::UInt(value)),
+            FastOperand::Float(value) => Ok(Value::Float(value)),
+            FastOperand::Bool(value) => Ok(Value::Bool(value)),
+            FastOperand::Nil => Ok(Value::Nil),
+            FastOperand::Unit => Ok(Value::Unit),
+        }
+    }
+
     fn execute_statement_inner(
         &mut self,
         statement: &radix_mir::MirStatement,
@@ -3826,7 +4188,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let mut current = entry;
         loop {
             let block = self.block_snapshot(function_id, current)?;
-            for statement in &block.statements {
+            for statement in &block.mir.statements {
                 // WHY: a region statement that fails through the alternate exit
                 // has already popped this frame; the rest of the region must
                 // not run against the caller's frame.
@@ -3841,7 +4203,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     ));
                 }
             }
-            let next = match &block.terminator.kind {
+            let next = match &block.mir.terminator.kind {
                 MirTerminatorKind::Goto(target) => {
                     (!main_reachable.contains(target)).then_some(*target)
                 }
@@ -4144,6 +4506,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Read a place in the active frame, following aliases and projections; no active frame is an
     /// internal error. The returned carrier may retain shared storage with its source.
+    #[inline]
     fn read_place(&mut self, place: &MirPlace, span: Span) -> Result<Value, RunnerError> {
         let frame = self
             .frames
@@ -4155,6 +4518,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// [`Self::read_place`] against an explicit frame: write-backs and other
     /// cross-frame helpers resolve places in the caller, not the top frame.
+    #[inline]
     fn read_place_at(
         &mut self,
         frame_index: usize,
@@ -4177,6 +4541,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Store into the active frame, rebuilding projected parents as needed. Aliases, register
     /// copying, and bare-f32 narrowing are applied at the eventual base store.
+    #[inline]
     fn write_place(
         &mut self,
         place: &MirPlace,
@@ -4250,6 +4615,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// Follow caller aliases to the owning base, then narrow floats/copy register-class storage
     /// before replacing a declared slot. This is not the general implicit integer-policy check;
     /// conversion/store metadata drives that work in `store.rs`.
+    #[inline]
     fn write_base_place(
         &mut self,
         frame_index: usize,
@@ -4257,7 +4623,14 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         value: Value,
         span: Span,
     ) -> Result<(), RunnerError> {
-        if let MirPlaceBase::Local(id) = base {
+        // PERF: most frames take no mutable-reference parameters; skip the
+        // alias hash lookup entirely when the table is empty.
+        if let MirPlaceBase::Local(id) = base
+            && self
+                .frames
+                .get(frame_index)
+                .is_some_and(|frame| !frame.aliases.is_empty())
+        {
             let alias = self
                 .frames
                 .get(frame_index)
@@ -4551,6 +4924,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     }
 
     /// Read an unprojected caller/current-frame base; locals can alias, temporaries cannot.
+    #[inline]
     fn read_base_place(
         &self,
         frame_index: usize,
