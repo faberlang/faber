@@ -1,9 +1,21 @@
-//! Lower parsed `@` metadata into normalized [`HirAnnotation`] records.
+//! Normalize parsed annotation syntax into HIR metadata and callable constraints.
 //!
-//! This module owns the annotation syntax-to-HIR normalization for built-in annotation
-//! families (cli, imperium, optio, operandus, nondum, radix, verte) and braced/sugar forms.
-//! It does not resolve annotation contracts, validate field types against contract schemas,
-//! or decide annotation semantics — those belong to semantic analysis and later phases.
+//! `lower/decl.rs` and the other lowering callers supply syntax from the same program,
+//! interner, resolver, and type table as the enclosing `Lowerer`. Resolved contract
+//! applications, when supplied, are looked up by source span and copied without revalidation;
+//! contract discovery, attachment checks, and payload validation live in `annotation_contract`.
+//! Built-in syntax views otherwise normalize sugar and braced forms into `HirAnnotation` fields.
+//! Unpromoted statement annotations retain raw tokens rather than executable HIR expressions.
+//!
+//! Symbols and type IDs in the result remain local to those companion arenas. Item-owned type
+//! fields can also record authored forms in `HirPresentation`; annotation and type-field ordinals
+//! identify their sites. This file applies closed type domains to callable generic parameters and
+//! extracts availability and device-role metadata, but does not typecheck annotation expressions
+//! or establish target legality. Declaration lowering consumes these facts before typechecking.
+//!
+//! Helpers mutate lowering state and may accumulate diagnostics while retaining recovery HIR.
+//! The semantic coordinator in `lib.rs` stops before typechecking on lowering errors; a returned
+//! annotation alone is not evidence of successful analysis. No files are read or processes run.
 
 use super::Lowerer;
 use crate::{ContractPayloadValue, Primitive, ResolvedContractApplication, Type, TypeId};
@@ -21,6 +33,8 @@ use radix_syntax::{
     verte_from_stmt,
 };
 
+/// Copy a contract pass's constant payload without introducing executable expressions.
+/// Symbols keep their original interner identity; no parsing or type validation occurs here.
 fn lower_contract_payload(value: &ContractPayloadValue) -> HirAnnotationValue {
     match value {
         ContractPayloadValue::String(sym) => HirAnnotationValue::String(*sym),
@@ -31,9 +45,20 @@ fn lower_contract_payload(value: &ContractPayloadValue) -> HirAnnotationValue {
     }
 }
 
-/// Try to parse a `nondum` annotation into an [`HirAvailability`] record.
+/// Extract availability metadata from a normalized `nondum` annotation.
 ///
-/// Returns `None` when the annotation family is not `"nondum"`.
+/// `interner` must own the annotation's family, field-name, and payload symbols. Returns `None`
+/// only for another family. A matching family always yields `HirAvailability::Nondum`: absent
+/// or wrongly tagged `target` and `ratio` fields leave the corresponding options `None`,
+/// meaning no target restriction and no supplied reason. Unknown fields are ignored, and the
+/// last correctly tagged occurrence of each recognized field wins.
+///
+/// This is a read-only projection, not a validity check: it emits no diagnostics and neither
+/// resolves target names nor checks raw token arguments.
+///
+/// # Panics
+///
+/// Panics if a family or inspected field-name symbol is outside `interner`'s allocated range.
 #[must_use]
 pub fn try_parse_nondum_annotation(
     annotation: &HirAnnotation,
@@ -65,6 +90,11 @@ pub fn try_parse_nondum_annotation(
 }
 
 impl Lowerer<'_> {
+    /// Lower an item's annotation list while capturing type forms under its definition ID.
+    ///
+    /// The caller supplies the carrying item's ID and must not nest an existing capture: this
+    /// clears the owner afterward instead of restoring an outer owner. Empty input returns an
+    /// empty list; the owner and all captured sites belong to this lowering run.
     pub(super) fn lower_item_annotations(
         &mut self,
         def_id: DefId,
@@ -76,6 +106,10 @@ impl Lowerer<'_> {
         lowered
     }
 
+    /// Preserve annotation order, resetting the type-field counter for each annotation.
+    ///
+    /// Uses any active carrying owner but does not create one. Annotation ordinals beyond
+    /// `u32` saturate at `u32::MAX`; the final ordinal/counter remain in lowering state.
     pub(super) fn lower_annotations(&mut self, annotations: &[Annotation]) -> Vec<HirAnnotation> {
         annotations
             .iter()
@@ -89,8 +123,12 @@ impl Lowerer<'_> {
             .collect()
     }
 
-    /// Lower a type-valued annotation field, capturing its authored form when
-    /// a carrying owner is in scope.
+    /// Lower a type-valued annotation field, capturing its authored form when both a carrying
+    /// owner and an annotation ordinal are in scope; otherwise return only its semantic type.
+    ///
+    /// The field counter counts type-valued fields, not every field in the record. All paths
+    /// advance it once. Type diagnostics and error types follow `lower/types.rs`; this entry
+    /// uses ordinary type-position rules, not parameter or signature rules.
     pub(super) fn lower_annotation_type(&mut self, ty: &TypeExpr) -> TypeId {
         let field_ordinal = self.annotation_field_ordinal;
         self.annotation_field_ordinal += 1;
@@ -111,6 +149,12 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Normalize one annotation, preferring a span-matched resolved contract application.
+    ///
+    /// Without a resolved application, built-in variants use canonical fields and unknown
+    /// families retain generic fields or raw tokens. No contract validity is inferred from
+    /// that fallback. Call through `lower_annotations` when ordinal-based type capture matters;
+    /// this method alone does not initialize that context.
     pub(super) fn lower_annotation(&mut self, annotation: &Annotation) -> HirAnnotation {
         if let Some(resolved) = self
             .annotation_contracts
@@ -136,9 +180,8 @@ impl Lowerer<'_> {
             // Standalone `@ conversio` marker; the ordered pair is derived
             // and enrolled from the function signature by `lower_functio`.
             AnnotationKind::Conversio => self.unit_annotation("conversio", annotation.span),
-            // `@ ad '<route>'`: family `ad`, one `route` string field
-            // ([`radix_hir::HirAnnotation::ad_route`]); validation and route
-            // collection belong to `passes::ad_routes`.
+            // `@ ad '<route>'` carries one route string; `HirAnnotation::ad_route`
+            // reads it. Validation and route collection belong to `passes::ad_routes`.
             AnnotationKind::Ad(ad) => {
                 let mut lowered = HirAnnotation::with_fields(
                     self.intern_field_name("ad"),
@@ -174,6 +217,10 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Copy already validated contract fields and retain their resolved contract identity.
+    ///
+    /// The supplied span is the application site, not the contract declaration. These records
+    /// have no raw arguments and use braced presentation, even if their syntax was sugar.
     fn lower_resolved_contract(
         resolved: &ResolvedContractApplication,
         span: Span,
@@ -198,6 +245,10 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Recognize built-in braced views before falling back to a generic field record.
+    ///
+    /// The `contract` marker copies only string literal fields, relying on earlier validation;
+    /// other unrecognized records lower expression/type fields without schema checks here.
     fn lower_braced_annotation(&mut self, braced: &BracedAnnotation, span: Span) -> HirAnnotation {
         let family_owned = self.interner.resolve(braced.name.name).to_owned();
 
@@ -309,6 +360,9 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Normalize a recognized option record to the same field vocabulary as option sugar.
+    /// Missing optional properties emit no field; `ubique` is emitted only when true. Defaults
+    /// stay expression trees for later analysis rather than being evaluated as metadata here.
     fn lower_braced_optio(
         &mut self,
         family: Symbol,
@@ -367,6 +421,9 @@ impl Lowerer<'_> {
         HirAnnotation::with_fields(family, fields, span)
     }
 
+    /// Normalize a recognized operand record, retaining its type and binding unconditionally.
+    /// Rest/global flags are presence-only true fields; omitted descriptions and defaults do
+    /// not create placeholders. Type fields participate in the active authored-type capture.
     fn lower_braced_operandus(
         &mut self,
         family: Symbol,
@@ -416,6 +473,8 @@ impl Lowerer<'_> {
         HirAnnotation::with_fields(family, fields, span)
     }
 
+    /// Lower a generic record field without interpreting its name or folding its expression.
+    /// Field spans remain the syntax spans; type-valued fields use the active capture context.
     fn lower_braced_field(&mut self, field: &AnnotationField) -> HirAnnotationField {
         let name = field.name.name;
         let value = match &field.value {
@@ -433,6 +492,7 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Build a fieldless bare marker; the braced path must remain distinct for re-emission.
     fn unit_annotation(&mut self, family: &str, span: Span) -> HirAnnotation {
         let mut annotation =
             HirAnnotation::with_fields(self.intern_field_name(family), Vec::new(), span);
@@ -442,6 +502,10 @@ impl Lowerer<'_> {
         annotation
     }
 
+    /// Promote recognized token-based families into fields without reparsing arbitrary ones.
+    ///
+    /// Known empty markers stay bare. The fallback preserves tokens verbatim, leaves fields
+    /// empty, and uses braced presentation; this flag is not a universal syntax witness.
     fn lower_statement_annotation(&mut self, stmt: &AnnotationStmt, span: Span) -> HirAnnotation {
         let family = stmt.name.name;
         let family_name = self.interner.resolve(family);
@@ -484,6 +548,8 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Share availability normalization between sugar and braced views.
+    /// An absent target or reason produces no field, not a sentinel symbol or empty string.
     fn lower_nondum_fields(
         &mut self,
         family: Symbol,
@@ -509,6 +575,8 @@ impl Lowerer<'_> {
         HirAnnotation::with_fields(family, fields, span)
     }
 
+    /// Represent a selected `radix` lane as a string-valued field for downstream lane analysis.
+    /// This does not resolve or validate the lane against declarations.
     fn lower_radix_lane_fields(
         &mut self,
         family: Symbol,
@@ -529,6 +597,8 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Preserve a braced type domain as a parameter symbol plus ordered `allowed` type fields.
+    /// Concrete-member checks and duplicate elimination occur when applying the constraint.
     fn lower_braced_radix_typus(
         &mut self,
         family: Symbol,
@@ -550,6 +620,8 @@ impl Lowerer<'_> {
         HirAnnotation::with_fields(family, fields, span)
     }
 
+    /// Build target-specific emission metadata, preferring a method over a format if both exist.
+    /// Target/method/format validity is not checked here; omitted options produce no fields.
     fn lower_verte_fields(
         &mut self,
         family: Symbol,
@@ -579,6 +651,8 @@ impl Lowerer<'_> {
         HirAnnotation::with_fields(family, fields, span)
     }
 
+    /// Carry nucleus role and non-default safety tier without deciding device-role legality.
+    /// Fragment roles force braced presentation because their role is encoded as a field.
     fn lower_nucleum_annotation(
         &mut self,
         nucleum: &NucleumAnnotation,
@@ -614,6 +688,7 @@ impl Lowerer<'_> {
         annotation
     }
 
+    /// Normalize CLI-name sugar into the same string `nomen` field as a braced CLI record.
     fn lower_cli_annotation(&mut self, cli: &CliAnnotation, span: Span) -> HirAnnotation {
         HirAnnotation {
             family: self.intern_field_name("cli"),
@@ -629,6 +704,7 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Normalize command-name sugar into a string `nomen` field; command validation is separate.
     fn lower_imperium_annotation(
         &mut self,
         imperium: &ImperiumAnnotation,
@@ -648,6 +724,8 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Normalize option sugar, preserving optional properties only when supplied.
+    /// Types use authored capture and defaults remain HIR expressions, matching the braced path.
     fn lower_optio_annotation(&mut self, optio: &OptioAnnotation, span: Span) -> HirAnnotation {
         let mut fields = vec![HirAnnotationField {
             name: self.intern_field_name("binding"),
@@ -701,6 +779,8 @@ impl Lowerer<'_> {
         HirAnnotation::with_fields(self.intern_field_name("optio"), fields, span)
     }
 
+    /// Normalize operand sugar without deciding CLI cardinality, binding, or default validity.
+    /// The canonical fields match the braced path, including presence-only rest/global flags.
     fn lower_operandus_annotation(
         &mut self,
         operandus: &OperandusAnnotation,
@@ -749,6 +829,8 @@ impl Lowerer<'_> {
         HirAnnotation::with_fields(self.intern_field_name("operandus"), fields, span)
     }
 
+    /// Lower type-domain sugar to the same repeated `allowed` fields as the braced form.
+    /// Preserve input order here; constraint application handles admission and deduplication.
     fn lower_radix_typus_domain(
         &mut self,
         domain: &RadixTypusDomainAnnotation,
@@ -770,6 +852,16 @@ impl Lowerer<'_> {
         HirAnnotation::with_fields(self.intern_field_name("radix"), fields, span)
     }
 
+    /// Merge `radix` closed domains into an already lowered callable generic row.
+    ///
+    /// Parameters are matched by symbol in this row, not by resolver lookup. Unknown names,
+    /// non-type parameters, contract-bounded parameters, and non-concrete members diagnose at
+    /// the offending field. Invalid members are skipped while valid members still accumulate;
+    /// an empty result is `OneOf([])`, not an unconstrained `Any` parameter. Annotations lacking
+    /// a symbol-valued `param`, and fields with unrecognized names/value tags, are ignored.
+    ///
+    /// Repeated domains extend an existing `OneOf`; semantic equality removes aliases and
+    /// duplicates after sorting. Diagnostics do not roll back earlier changes to the row.
     pub(super) fn apply_type_param_constraints_from_annotations(
         &mut self,
         type_params: &mut [HirTypeParam],
@@ -808,8 +900,8 @@ impl Lowerer<'_> {
             let mut allowed = match &type_params[param_index].constraint {
                 HirTypeParamConstraint::Any => Vec::new(),
                 HirTypeParamConstraint::OneOf(existing) => existing.clone(),
-                // A closed type list and a contract bound are two admission
-                // rules for one parameter; D1.9 keeps them separate.
+                // A closed type list and a contract bound use distinct constraint
+                // variants; reject the combination rather than overwrite the bound.
                 HirTypeParamConstraint::Implet(_) => {
                     self.current_span = param_field.span;
                     self.error("radix_typus_bounded_param");
@@ -830,22 +922,19 @@ impl Lowerer<'_> {
                 }
                 allowed.push(ty);
             }
-            // BO-S-4: collect → sort → adjacent dedup (O(n log n + n·equals))
-            // instead of O(n²) pairwise is_distinct_union_member scans.
-            //
-            // The sort key must cluster `equals`-true members (union_member_sort_key):
-            // a `typus` alias and the type it resolves to are distinct arena
-            // entries whose raw TypeId ordinals need not be adjacent — an
-            // unrelated member listed between them survives dedup_by(equals),
-            // so the constraint carries a redundant member and
-            // type_param_constraints_equal (union_members_equal length guard)
-            // no longer equates the alias spelling with the primitive spelling.
+            // Sorting before adjacent dedup avoids a quadratic distinct-member scan.
+            // Equal aliases must cluster by semantic key, not just by arena ordinal:
+            // otherwise an unrelated member between an alias and its target survives
+            // deduplication, and length-based constraint comparison sees a false difference.
             allowed.sort_by_key(|id| (self.types.union_member_sort_key(*id).0, id.0));
             allowed.dedup_by(|a, b| self.types.equals(*a, *b));
             type_params[param_index].constraint = HirTypeParamConstraint::OneOf(allowed);
         }
     }
 
+    /// Project every `nondum` record into availability metadata in annotation order.
+    /// Empty means none matched; duplicates are retained and fields follow the permissive
+    /// rules of `try_parse_nondum_annotation`, without new diagnostics.
     pub(super) fn lower_availability_from_annotations(
         &self,
         annotations: &[HirAnnotation],
@@ -856,6 +945,8 @@ impl Lowerer<'_> {
             .collect()
     }
 
+    /// Test family spelling only, without considering fields, raw arguments, or contract IDs.
+    /// The interner must own the supplied annotation symbols; an empty list returns false.
     pub(super) fn annotation_family_is(
         annotations: &[HirAnnotation],
         interner: &radix_lexer::Interner,
@@ -866,8 +957,12 @@ impl Lowerer<'_> {
             .any(|annotation| interner.resolve(annotation.family) == family)
     }
 
-    /// Entry vs fragment bits for the nucleus surface. Both true is a conflict
-    /// left visible so `device_role_for_hir_function` can fail closed.
+    /// Return `(entry, fragment)` presence bits for normalized `nucleum` annotations.
+    ///
+    /// Only a boolean-true `fragment` field selects the fragment role; any other `nucleum`
+    /// record selects entry. No matching annotations yields `(false, false)`. Separate entry
+    /// and fragment records yield both true, preserving the conflict for MIR lowering's
+    /// exclusive-role check instead of silently choosing one role.
     pub(super) fn nucleum_role_bits(
         annotations: &[HirAnnotation],
         interner: &radix_lexer::Interner,
@@ -891,13 +986,18 @@ impl Lowerer<'_> {
         (entry, fragment)
     }
 
+    /// Intern compiler-owned canonical field/family spelling in the program's symbol arena.
     fn intern_field_name(&mut self, name: &str) -> Symbol {
         self.interner.intern(name)
     }
 
-    /// Whether an `allowed` domain member names a concrete type: no `ignotum`,
-    /// generic parameter, or unresolved hole anywhere inside it. Exhaustive on
-    /// purpose, so a new compound type cannot count as concrete by default.
+    /// Test the type structure accepted in an `allowed` domain member.
+    ///
+    /// Reject unknown/error types, generic type parameters, inference variables, and marker
+    /// holes through every traversed type component. Function types must also have no generic
+    /// row. Nominal definitions are accepted without inspecting their declarations; dimensions,
+    /// bounds, and applied size arguments are not checked for concreteness here. The exhaustive
+    /// match requires each new type carrier to make an explicit admission decision.
     fn type_param_domain_member_is_concrete(&self, ty: TypeId) -> bool {
         match self.types.get(ty) {
             Type::Primitive(Primitive::Ignotum)

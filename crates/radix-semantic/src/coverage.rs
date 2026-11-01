@@ -5,7 +5,7 @@
 //! per exemplum, per target, no external toolchains.
 //!
 //! Each classifier inspects compiler-owned facts (`HIR` shape + type table)
-//! and returns a [`Lowerability`] verdict with named [`CapabilityGap`]s.
+//! and returns a `Lowerability` verdict with named `CapabilityGap`s.
 //! This is the pre-emission decision layer; deep codegen still validates
 //! at emission time, but the matrix uses the classifier result.
 //!
