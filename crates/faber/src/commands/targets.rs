@@ -114,7 +114,7 @@ const FABER_CAPABILITY_ROWS: &[(&str, &str, &str)] = &[(
 /// reaches are the device routes selected by `--device`
 /// ([`DeviceChoice::run_target_spelling`], the same match that maps a device
 /// choice to its route) and the compiled targets `--target` builds and runs
-/// ([`RunTarget`]). A built FMIR image, a FHIR envelope, a native host
+/// (`RunTarget`). A built FMIR image, a FHIR envelope, a native host
 /// executable and a Rust package are build outputs, never `faber run` inputs.
 fn faber_run_reaches(target: Target) -> bool {
     let name = target.to_string();
