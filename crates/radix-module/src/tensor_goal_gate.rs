@@ -1,26 +1,28 @@
-//! Assertion-based regression gates for sized numerics, tensor types, and conversions.
+//! Focused assertion entry points for sized numeric types, tensors, and numeric conversions.
 //!
-//! These public harness entry points allocate local type arenas and analyze fixed Latin-source
-//! snippets through `crate::driver::analyze_source`. They are not semantic pipeline passes and do
-//! not emit or execute a program. Failures panic rather than return diagnostics, so they belong in
-//! a test/proof harness, not a user-source error path. Locale setup may read the checkout's Latin
-//! reader pack; the companion `tensor_goal_gate_test.rs` invokes both gates as unit tests.
+//! Integration and in-crate tests call these functions; they are not a semantic pipeline phase.
+//! Each call constructs fresh type/session state, checks arena behavior or analyzes small Latin
+//! source strings, and returns only by passing its assertions. A regression panics with the
+//! failing assertion or analysis diagnostics instead of returning a recoverable service result.
+//! Analysis uses the driver's locale configuration and may read locale resources; these gates
+//! do not emit target code, run the source program, or invoke external build tools. General
+//! assignability and typechecking remain in `crate::semantic`, coordinated by `crate::driver`.
 
 use crate::diagnostics::DiagnosticArg;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::semantic::{NumericWidth, Primitive, Type, TypeTable};
 
-/// Assert `i32`-to-`i64` widening (not narrowing), the Rust `i32` spelling, tensor element storage,
-/// and tensor declaration admission through semantic analysis.
+/// Assert numeric widening, rank-zero tensor construction, and tensor parameter acceptance.
 ///
-/// The tensor assertion checks its stored element type; it is not an exhaustive shape or backend
-/// support proof. The analyzed declaration uses an unspecified tensor shape and a Latin session.
-/// All arenas and the session are local; no output artifact or external tool is produced.
+/// Uses a fresh type arena to check `i32`-to-`i64` assignability (not the reverse), the Rust
+/// spelling of `i32`, and preservation of an `f32` tensor element type. Then analyzes a Latin
+/// declaration with an unspecified tensor shape. This is analysis acceptance, not a backend
+/// tensor-support or execution proof; repeated tensor construction is not compared for identity.
 ///
 /// # Panics
 ///
-/// Panics if any gate assertion fails: width assignability, the Rust `i32` spelling, stored tensor
-/// element type, or successful analysis of the tensor declaration.
+/// Panics if any gate assertion fails: width assignability, the `i32` type
+/// spelling, tensor element preservation, or the tensor-declaration typecheck.
 pub fn run_types_gate() {
     let mut types = TypeTable::new();
     let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
@@ -36,8 +38,8 @@ pub fn run_types_gate() {
 
     let rank0 = types.rank0_shape();
     let _tensor_id = types.tensor_with_shape(elem, rank0);
-    // Type-arena admission is separate from backend representability. This gate makes no emitter
-    // call, so accepting a tensor here does not establish that a target can spell or execute it.
+    // Arena construction is target-neutral. Backend type-spelling rejection belongs in
+    // codegen tests, so source acceptance here must not depend on a source emitter's subset.
 
     let session = Session::new(Config::default().with_latin_locale());
     let result = analyze_source(
@@ -49,11 +51,11 @@ pub fn run_types_gate() {
     assert!(result.is_ok(), "tensor decl should typecheck: {:?}", result.err());
 }
 
-/// Assert analysis accepts text-to-`i32` and text-to-`f32` conversions and rejects `numerus<f32>`.
+/// Assert sized string-conversion acceptance and rejection of the retired numeric wrapper.
 ///
-/// The rejection must include the exact named arguments `issue`, `form`, and `bare`; localized
-/// prose is deliberately not compared. These are typechecking checks only: the conversions are
-/// not executed and their runtime values are not asserted. A local Latin session supplies keywords.
+/// Analyzes Latin snippets converting text to `i32` and `f32`; it does not execute conversions
+/// or check their runtime values. The negative snippet must fail with the exact structured
+/// `issue`/`form`/`bare` argument list for `numeric_wrapper_retired`, not localized prose.
 ///
 /// # Panics
 ///

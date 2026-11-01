@@ -1,39 +1,42 @@
-//! Serialize optional GPU reflection from compiler output into a versioned JSON sidecar.
+//! Schema-versioned JSON projection of GPU reflection attached to compiler output.
 //!
-//! Metal/WGSL output carriers supply `crate::mir::MirGpuReflection`; MIR ABI reflection owns the
-//! resource facts, launch-plan derivation, and WebGPU-shaped descriptor projection. This module
-//! owns JSON field names and enum spellings, not shader analysis, target admission, or GPU launch.
-//! The service is exposed with `mir-core`; individual output arms require their backend features.
+//! Accepts Metal/WGSL text output carrying `crate::mir::MirGpuReflection` and returns owned,
+//! pretty-printed JSON, or no payload when that output has no supported reflection. The MIR ABI
+//! types own reflection, launch-plan grouping, and WebGPU descriptor derivation. These private
+//! serialization records deliberately expose selected fields rather than the full Rust model;
+//! this is not an artifact codec from which MIR or complete reflection can be reconstructed.
 //!
-//! Supplied reflection must already be coherent. Kernels/resources retain reflection order; launch
-//! groups and bindings use the order established by `launch_plan`. Stored launch/pipeline counts
-//! and byte facts are copied, not validated or repaired. Numeric type/layout/function/local IDs
-//! keep their original arena scopes; the JSON does not include the arenas for semantic type IDs.
-//!
-//! An absent sidecar, a non-GPU output, or no enabled GPU emitter returns `Ok(None)`, not an empty
-//! document. Present reflection, even with no kernels, produces pretty JSON or a serialization
-//! error. All work is in memory: callers in Faber's emit commands own writing/printing the sidecar.
-//! No diagnostics, device allocations, filesystem operations, or external processes originate here.
+//! Producers must supply coherent resources, byte sizes, stage facts, and companion identity
+//! domains. This layer preserves reflection list order and upstream launch-plan indexes/counts
+//! without validating device limits or repairing metadata. Type/layout IDs refer to the originating
+//! arenas, local IDs to their declaring function, and function IDs to the originating MIR program;
+//! serialization does not resolve them. Empty lists remain empty JSON arrays. Optional names are
+//! omitted; other absent IDs can be null as documented below. Serialization errors propagate as
+//! `serde_json::Error`, not diagnostics.
+//! No source is analyzed, files written, processes launched, or device resources allocated here.
+//! Product emit adapters consume the returned string and own writing/reporting failures.
 
 use serde::Serialize;
 
-/// Wire-shape discriminator emitted in every present sidecar, not a backend or device version.
+/// Version of this selected JSON surface, independent of MIR/image schema versions.
 const GPU_REFLECTION_SCHEMA_VERSION: u32 = 1;
 
-/// Serialize a present Metal/WGSL reflection sidecar as owned, pretty-printed JSON.
+/// Serialize the supported GPU reflection on a compiler output into owned, pretty-printed JSON.
 ///
-/// Borrows `output` without changing it. `Ok(None)` means its variant is not a supported GPU
-/// output, its optional reflection is absent, or neither GPU emitter feature is enabled.
-/// `Ok(Some(json))` includes schema version 1, the emitter spelling (`metal-text` or `wgsl-text`),
-/// and the reflection payload; an empty kernel list is still serialized. No trailing newline or
-/// file is added.
+/// With the corresponding features enabled, accepts `Output::MetalText` and `Output::WgslText`
+/// and labels them `metal-text` and `wgsl-text`. Returns `Ok(None)` for other output variants or
+/// a supported variant whose reflection is `None`; builds without either backend always return
+/// `Ok(None)`. A present reflection with zero kernels still yields `Some` JSON, not absence.
 ///
-/// This projects existing facts and derived launch descriptors; it does not validate shader code,
-/// check device limits, resolve arena IDs, or prove that a GPU execution route exists.
+/// The payload includes a schema version, selected entry/resource facts, derived launch plans
+/// and WebGPU-shaped descriptors, and an optional graphics pipeline summary. IDs are numeric
+/// references into the originating compiler state, not portable type definitions. No metadata
+/// validation or GPU availability check is performed, and the borrowed output is not mutated.
+/// The caller owns writing the string and deciding whether unavailable reflection is an error.
 ///
 /// # Errors
 ///
-/// Returns `serde_json::Error` if serialization fails. Absence of reflection is not an error.
+/// Propagates `serde_json::Error` if serialization fails; no partial JSON string is returned.
 pub fn output_reflection_json(output: &crate::Output) -> Result<Option<String>, serde_json::Error> {
     #[cfg(not(any(feature = "mir-metal", feature = "mir-wgsl")))]
     {
@@ -60,12 +63,8 @@ pub fn output_reflection_json(output: &crate::Output) -> Result<Option<String>, 
     }
 }
 
-/// Top-level wire envelope; `pipeline` is omitted when no graphics pipeline was reflected.
-///
-/// This is a sidecar projection, not a complete serialization of `MirGpuReflection`. Empty
-/// `kernels` is retained as an array, and vector order comes from the reflection producer.
-/// Throughout the schema, absent optional source names omit their keys, while absent source locals
-/// serialize as null. Empty lists remain arrays rather than denoting a missing sidecar.
+/// Top-level selected schema, kept separate from MIR's own serialization contract.
+/// `pipeline == None` omits the key; `kernels` retains producer order even when empty.
 #[derive(Serialize)]
 struct GpuReflectionJson {
     schema_version: u32,
@@ -75,10 +74,10 @@ struct GpuReflectionJson {
     pipeline: Option<GraphicsPipelineReflectionJson>,
 }
 
-/// Entry-point metadata plus an independently derived host launch description.
-///
-/// The optional top-level `function` is a MIR provenance convenience and is omitted for source-only
-/// entries. `provenance` carries the tagged identity in either case; an entry name is not an ID.
+/// One entry's identity, selected interfaces, and host launch description.
+/// `function` is omitted for source-only entries, not replaced by the MIR model's placeholder ID.
+/// Stage-specific lists can be empty; full varyings, fragment outputs, bound resources, and fault
+/// metadata are not projected here. `vertex_input_count` is derived from the projected input list.
 #[derive(Serialize)]
 struct KernelReflectionJson {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -97,11 +96,9 @@ struct KernelReflectionJson {
     workgroup_count: WorkgroupCountJson,
 }
 
-/// Tagged identity distinguishing a MIR function ID from a source `DefId`.
-///
-/// Exactly one of `function` and `source_def` is populated by the converter; the other key is
-/// omitted. The integer is scoped to its producing compilation, not a persistent cross-sidecar
-/// identity.
+/// Tagged identity domain: `mir-function` carries `function`, `source-function` carries
+/// `source_def`. The unused key is omitted, so identical numeric IDs in different domains do not
+/// imply the same identity. Neither value is a persistent cross-program lookup key.
 #[derive(Serialize)]
 struct KernelProvenanceJson {
     kind: &'static str,
@@ -111,10 +108,9 @@ struct KernelProvenanceJson {
     source_def: Option<u32>,
 }
 
-/// Host binding plan derived by MIR ABI reflection, including handle-free WebGPU descriptors.
-///
-/// Builtins remain separate from resource bindings. Workgroup size, dispatch coverage, and native
-/// grid are distinct facts; none is recalculated by the JSON conversion.
+/// Host-facing launch projection derived by the MIR reflection API, not recomputed from JSON.
+/// Groups/layouts use the producer's sorted ABI order, while compact indexes and original ABI
+/// numbers remain distinct. Workgroup, dispatch extent, and workgroup count are separate facts.
 #[derive(Serialize)]
 struct KernelLaunchPlanJson {
     entry_name: String,
@@ -131,14 +127,14 @@ struct KernelLaunchPlanJson {
     workgroup_count: WorkgroupCountJson,
 }
 
-/// Pipeline layout summaries in launch-group order, with the producer's stored count.
+/// Ordered group-layout summaries; count and compact group slots come from the launch plan.
 #[derive(Serialize)]
 struct KernelLaunchPipelineLayoutJson {
     bind_group_layout_count: usize,
     bind_group_layouts: Vec<KernelLaunchPipelineBindGroupLayoutJson>,
 }
 
-/// One compact layout slot paired with the original, possibly sparse ABI group number.
+/// A compact plan group slot paired with its possibly sparse ABI `group` number.
 #[derive(Serialize)]
 struct KernelLaunchPipelineBindGroupLayoutJson {
     bind_group_index: usize,
@@ -146,9 +142,8 @@ struct KernelLaunchPipelineBindGroupLayoutJson {
     layout_entry_count: usize,
 }
 
-/// Offset-mode summary fields flattened into the containing bind-group JSON object.
-///
-/// The Rust wrapper groups related flags without introducing a nested wire key.
+/// Offset-mode summary flags flattened into the containing group's JSON object.
+/// Grouping these fields in Rust must not introduce a nested object into the selected schema.
 #[derive(Serialize)]
 struct KernelLaunchOffsetModeFlagsJson {
     requires_dynamic_offsets: bool,
@@ -156,11 +151,15 @@ struct KernelLaunchOffsetModeFlagsJson {
     has_mixed_offset_modes: bool,
 }
 
-/// One launch group with binding rows and redundant host-friendly summary arrays.
+/// Bindings and redundant summaries for one ABI group, copied without reconciliation.
 ///
-/// Per-binding arrays follow the plan's binding order. Source-local and source-name summaries omit
-/// missing values independently, so they are not parallel arrays for every binding. Counts are
-/// copied, including distinct-mode counts; the serializer does not reconcile inconsistent input.
+/// Per-binding vectors follow launch binding order. `resource_indexes` reference the original
+/// reflection resource list; `binding_indexes` are ABI binding numbers despite their name, while
+/// `layout_entry_indexes` are dense group-local positions. Filtered fixed/dynamic subsets retain
+/// binding order. `source_locals` and `source_names` independently omit absent values and need not
+/// be parallel to the complete binding list. Each named vector's count is copied;
+/// `offset_mode_count` instead counts distinct fixed/dynamic modes. Offsets/sizes are bytes;
+/// flags request dynamic offsets without supplying their runtime values.
 #[derive(Serialize)]
 struct KernelLaunchBindGroupJson {
     bind_group_index: usize,
@@ -224,10 +223,9 @@ struct KernelLaunchBindGroupJson {
     bindings: Vec<KernelLaunchBindingJson>,
 }
 
-/// Layout-facing subset of a launch entry, with indexes for correlation rather than GPU handles.
-///
-/// A missing `source_local` is JSON null; a missing `source_name` omits that key. This subset does
-/// not include every field of the underlying MIR launch-layout entry.
+/// Selected layout entry with resource/entry correlation and minimum binding size in bytes.
+/// The fuller WebGPU layout descriptor below also exposes backing range and compact binding index.
+/// Absent `source_local` becomes null; absent `source_name` is omitted.
 #[derive(Serialize)]
 struct KernelLaunchBindGroupLayoutEntryJson {
     layout_entry_index: usize,
@@ -243,10 +241,10 @@ struct KernelLaunchBindGroupLayoutEntryJson {
     source_name: Option<String>,
 }
 
-/// One resource's launch binding: source access, shader access, type identity, and byte ranges.
-///
-/// Byte lengths and offsets describe a binding; they neither allocate a buffer nor validate its
-/// range/alignment. Optional source metadata is not needed to identify the ABI slot.
+/// One binding's ABI slot, source/shader access, cell layout, and byte-range description.
+/// Cell width is bytes per whole element, not necessarily a scalar lane. Source access and shader
+/// access are carried separately because a source write can require a read-write shader binding.
+/// Absent source local is null; absent source name is omitted. Ranges are not checked here.
 #[derive(Serialize)]
 struct KernelLaunchBindingJson {
     binding_index: usize,
@@ -274,10 +272,9 @@ struct KernelLaunchBindingJson {
     source_name: Option<String>,
 }
 
-/// WebGPU-shaped descriptor projection, valid as data even for a Metal sidecar.
-///
-/// All objects are descriptions without live GPU handles. Counts/indexes retain adapter semantics;
-/// `dispatch_workgroup_dimension_count` is three, not the number of nontrivial axes.
+/// WebGPU-shaped descriptor data derived by the MIR launch-plan adapter.
+/// These are descriptions, not live GPU objects or a promise of WebGPU execution support. Stored
+/// counts/index vectors are preserved; dispatch uses workgroup counts, not raw dispatch extents.
 #[derive(Serialize)]
 struct WebGpuLaunchAdapterJson {
     pipeline_layout_descriptor: WebGpuPipelineLayoutDescriptorJson,
@@ -297,7 +294,8 @@ struct WebGpuLaunchAdapterJson {
     dispatch_workgroups: WebGpuDispatchWorkgroupsJson,
 }
 
-/// Compact bind-group layout references with wire names fixed by the serde rename attributes.
+/// Compact references to bind-group layouts. Serde renames keep the JSON's `bind_group_layout_*`
+/// keys independent of the shorter private Rust field names.
 #[derive(Serialize)]
 struct WebGpuPipelineLayoutDescriptorJson {
     #[serde(rename = "bind_group_layout_count")]
@@ -308,7 +306,7 @@ struct WebGpuPipelineLayoutDescriptorJson {
     layout_index_count: usize,
 }
 
-/// One layout descriptor preserving compact entry indexes separately from ABI binding numbers.
+/// One group's layout descriptors in plan order, retaining ABI group and compact entry indexes.
 #[derive(Serialize)]
 struct WebGpuBindGroupLayoutDescriptorJson {
     bind_group_index: usize,
@@ -319,10 +317,9 @@ struct WebGpuBindGroupLayoutDescriptorJson {
     entries: Vec<WebGpuBindGroupLayoutEntryDescriptorJson>,
 }
 
-/// Shader visibility and buffer requirements for one WebGPU-shaped layout entry.
-///
-/// Retains byte-range and source correlation metadata as well as the compact descriptor indexes;
-/// this is not a direct host-API descriptor containing buffer handles.
+/// WebGPU-facing layout entry with visibility, buffer kind, and byte-size constraints.
+/// Resource/entry/binding positions remain separate from the ABI binding number. Optional source
+/// metadata follows the same null-local/omitted-name convention as launch bindings.
 #[derive(Serialize)]
 struct WebGpuBindGroupLayoutEntryDescriptorJson {
     binding: u32,
@@ -342,7 +339,7 @@ struct WebGpuBindGroupLayoutEntryDescriptorJson {
     source_name: Option<String>,
 }
 
-/// Binding descriptors for one ABI group, retaining the adapter's entry order and stored counts.
+/// One group's bound-resource descriptors, retaining compact entry references and stored counts.
 #[derive(Serialize)]
 struct WebGpuBindGroupDescriptorJson {
     bind_group_index: usize,
@@ -353,7 +350,9 @@ struct WebGpuBindGroupDescriptorJson {
     entries: Vec<WebGpuBindGroupEntryDescriptorJson>,
 }
 
-/// One handle-free buffer binding descriptor with original resource/type/source correlation.
+/// A bound buffer range plus enough semantic and source correlation for host inspection.
+/// No buffer handle is serialized. All offsets/lengths/minimum sizes are bytes; element counts
+/// remain cell counts and can carry the runtime-shaped sentinel described on resource reflection.
 #[derive(Serialize)]
 struct WebGpuBindGroupEntryDescriptorJson {
     binding: u32,
@@ -381,7 +380,8 @@ struct WebGpuBindGroupEntryDescriptorJson {
     source_name: Option<String>,
 }
 
-/// Vertex-buffer slot with byte stride, step mode, and attribute indexes in adapter order.
+/// One vertex-buffer layout with byte stride and attribute references in adapter order.
+/// An absent source name is omitted; it is not required to identify the buffer's compact slot.
 #[derive(Serialize)]
 struct WebGpuVertexBufferLayoutDescriptorJson {
     buffer_index: usize,
@@ -395,7 +395,7 @@ struct WebGpuVertexBufferLayoutDescriptorJson {
     source_name: Option<String>,
 }
 
-/// One attribute's compact index, shader location, format, and byte offset within its buffer.
+/// Attribute format and byte offset paired with a shader location and compact attribute index.
 #[derive(Serialize)]
 struct WebGpuVertexAttributeDescriptorJson {
     attribute_index: usize,
@@ -406,7 +406,7 @@ struct WebGpuVertexAttributeDescriptorJson {
     source_name: Option<String>,
 }
 
-/// Native workgroup-grid dimensions copied from the launch adapter, not thread extents.
+/// Native dispatch grid in workgroups along all three axes, with no extra division or rounding.
 #[derive(Serialize)]
 struct WebGpuDispatchWorkgroupsJson {
     x: u64,
@@ -414,7 +414,8 @@ struct WebGpuDispatchWorkgroupsJson {
     z: u64,
 }
 
-/// Declared builtin parameter in its function-local namespace, separate from buffer resources.
+/// Declared builtin parameter: local ID in the originating function plus type/layout and axis.
+/// A missing source name is omitted, but the required local ID is always serialized.
 #[derive(Serialize)]
 struct KernelBuiltinInputReflectionJson {
     source_local: u32,
@@ -426,10 +427,11 @@ struct KernelBuiltinInputReflectionJson {
     layout: &'static str,
 }
 
-/// Reflected buffer resource and element ABI facts before host launch-plan projection.
-///
-/// `group`/`binding` are ABI slot numbers, not compact vector positions. Byte lengths may be zero
-/// for runtime-shaped resources; the serializer preserves that sentinel without inferring a size.
+/// Selected typed-buffer ABI facts, preserving producer resource order and group/binding slots.
+/// `element_count` counts cells; `u64::MAX - 1` is the MIR ABI's runtime-shaped sentinel, not an
+/// allocatable cell count. `buffer_byte_len == 0` can describe a runtime-sized resource with no
+/// static minimum. Shape dimensions and stage-I/O roles are not projected. A missing source local
+/// is null; a missing source name is omitted, including for synthesized resources.
 #[derive(Serialize)]
 struct KernelResourceReflectionJson {
     group: u32,
@@ -449,7 +451,8 @@ struct KernelResourceReflectionJson {
     source_name: Option<String>,
 }
 
-/// Vertex input location, wire format, stepping, and byte layout from reflection.
+/// Selected vertex attribute facts; offset and stride are bytes, location is a shader input slot.
+/// No source name is required. The full MIR reflection's stage-I/O role is not projected.
 #[derive(Serialize)]
 struct VertexInputReflectionJson {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -461,10 +464,8 @@ struct VertexInputReflectionJson {
     stride_bytes: u64,
 }
 
-/// Opaque semantic type ID plus optional layout ID from the originating MIR context.
-///
-/// A missing layout is serialized as null, not an inferred physical layout. Neither numeric ID is
-/// a portable type description or an index into a table included in this sidecar.
+/// Arena-scoped semantic type ID plus optional physical-layout ID, not a portable type schema.
+/// `layout == None` serializes as null: no layout ID is carried, not a type-analysis failure.
 #[derive(Serialize)]
 struct TypeRefJson {
     semantic: u32,
@@ -472,7 +473,7 @@ struct TypeRefJson {
     layout: Option<u32>,
 }
 
-/// Threads per workgroup along each axis, copied from effective reflection geometry.
+/// Effective threads per workgroup in each axis; graphics reflection can use unit dimensions.
 #[derive(Serialize)]
 struct WorkgroupJson {
     x: u32,
@@ -480,10 +481,8 @@ struct WorkgroupJson {
     z: u32,
 }
 
-/// Family-dependent coverage dimensions, not necessarily a thread or workgroup count.
-///
-/// MIR reflection may describe element/thread extents or a matrix-multiplication tile grid; this
-/// projection preserves the producer's meaning rather than dividing by workgroup size.
+/// Operation-dependent dispatch coverage, which can be thread extents or a tile grid.
+/// Consumers must not universally interpret these values as thread counts.
 #[derive(Serialize)]
 struct DispatchSizeJson {
     x: u64,
@@ -491,7 +490,7 @@ struct DispatchSizeJson {
     z: u64,
 }
 
-/// Native workgroup grid already computed by reflection; independent of JSON array counts.
+/// Already-derived workgroup grid, distinct from both workgroup size and dispatch coverage.
 #[derive(Serialize)]
 struct WorkgroupCountJson {
     x: u64,
@@ -499,10 +498,9 @@ struct WorkgroupCountJson {
     z: u64,
 }
 
-/// Optional graphics-pipeline summary with ordered stage resources and render-state facts.
-///
-/// Stored counts are retained, even where their corresponding lists are outside this projection
-/// (such as varyings). Absent depth/stencil state omits the key rather than inventing defaults.
+/// Selected draw/pipeline summary and per-stage buffer resources in producer order.
+/// Counts are copied from reflection rather than cross-checked against entry interfaces. Absent
+/// depth/stencil state omits the key; this is not the full graphics pipeline reflection model.
 #[derive(Serialize)]
 struct GraphicsPipelineReflectionJson {
     color_target_formats: Vec<&'static str>,
@@ -518,7 +516,7 @@ struct GraphicsPipelineReflectionJson {
     depth_stencil: Option<DepthStencilStateJson>,
 }
 
-/// Reflected depth/stencil policy, including both face states and unmodified stencil masks.
+/// Depth comparison/write policy and stencil masks with independent front/back face operations.
 #[derive(Serialize)]
 struct DepthStencilStateJson {
     depth_write_enabled: bool,
@@ -529,7 +527,7 @@ struct DepthStencilStateJson {
     stencil_back: StencilFaceStateJson,
 }
 
-/// Comparison and stencil-operation spellings for one face of a depth/stencil state.
+/// Canonical comparison and failure/pass operation spellings for one stencil face.
 #[derive(Serialize)]
 struct StencilFaceStateJson {
     compare: &'static str,
@@ -540,7 +538,7 @@ struct StencilFaceStateJson {
 
 #[cfg(feature = "mir-core")]
 impl GpuReflectionJson {
-    /// Wrap producer-ordered kernels and an optional pipeline in the current wire envelope.
+    /// Attach the JSON schema/target labels without coupling the ABI model to this wire shape.
     fn from_reflection(target: &'static str, reflection: &crate::mir::MirGpuReflection) -> Self {
         Self {
             schema_version: GPU_REFLECTION_SCHEMA_VERSION,
@@ -555,10 +553,7 @@ impl GpuReflectionJson {
     }
 }
 
-/// Project one entry, deriving a launch plan from this same reflection snapshot.
-///
-/// Only the vertex-input count is recomputed here from its vector; launch/pipeline counts retain
-/// their producers' values. This projection does not serialize every reflection fact.
+/// Project selected entry facts and derive the host launch view from the same reflection snapshot.
 #[cfg(feature = "mir-core")]
 fn kernel_reflection_json(kernel: &crate::mir::MirKernelReflection) -> KernelReflectionJson {
     KernelReflectionJson {
@@ -602,7 +597,7 @@ fn kernel_reflection_json(kernel: &crate::mir::MirKernelReflection) -> KernelRef
     }
 }
 
-/// Keep source-definition and MIR-function namespaces distinct rather than fabricating a MIR ID.
+/// Keep source-definition IDs distinct from MIR IDs instead of leaking a placeholder function ID.
 #[cfg(feature = "mir-core")]
 fn kernel_provenance_json(provenance: crate::mir::MirKernelProvenance) -> KernelProvenanceJson {
     match provenance {
@@ -615,10 +610,8 @@ fn kernel_provenance_json(provenance: crate::mir::MirKernelProvenance) -> Kernel
     }
 }
 
-/// Project the plan and its WebGPU adapter together so both describe the same binding snapshot.
-///
-/// The adapter is built even for Metal output: it describes host setup, not a backend availability
-/// claim. Geometry is copied verbatim; this layer must not rederive the dispatch grid.
+/// Include both the target-neutral launch description and its derived WebGPU-shaped host view.
+/// The adapter owns descriptor derivation; serialization must not duplicate that ABI logic.
 fn launch_plan_json(plan: &crate::mir::MirKernelLaunchPlan) -> KernelLaunchPlanJson {
     let webgpu_adapter = plan.webgpu_adapter();
     KernelLaunchPlanJson {
@@ -657,7 +650,7 @@ fn launch_plan_json(plan: &crate::mir::MirKernelLaunchPlan) -> KernelLaunchPlanJ
     }
 }
 
-/// Preserve compact group ordering and the plan's stored layout count without revalidation.
+/// Preserve group-layout order and stored counts so compact references still name the same slots.
 fn launch_pipeline_layout_json(
     pipeline_layout: &crate::mir::MirKernelLaunchPipelineLayout,
 ) -> KernelLaunchPipelineLayoutJson {
@@ -671,7 +664,7 @@ fn launch_pipeline_layout_json(
     }
 }
 
-/// Retain both the compact group index and ABI number; they need not be numerically equal.
+/// Retain both dense plan position and sparse ABI group identity in a layout summary.
 fn launch_pipeline_bind_group_layout_json(
     bind_group_layout: &crate::mir::MirKernelLaunchPipelineBindGroupLayout,
 ) -> KernelLaunchPipelineBindGroupLayoutJson {
@@ -682,10 +675,9 @@ fn launch_pipeline_bind_group_layout_json(
     }
 }
 
-/// Copy binding summaries without sorting or recomputing counts, preserving index correlations.
-///
-/// In particular, ABI `binding_indexes` are not dense vector offsets, and source metadata arrays
-/// may be shorter than the binding list because missing source values were filtered upstream.
+/// Project correlated binding summaries without sorting, filtering, or recomputing their counts.
+/// The MIR launch-plan producer owns consistency; independently rebuilding these arrays could
+/// change indexes relative to the detailed binding/layout records.
 fn launch_bind_group_json(group: &crate::mir::MirKernelLaunchBindGroup) -> KernelLaunchBindGroupJson {
     KernelLaunchBindGroupJson {
         bind_group_index: group.bind_group_index,
@@ -761,22 +753,22 @@ fn launch_bind_group_json(group: &crate::mir::MirKernelLaunchBindGroup) -> Kerne
     }
 }
 
-/// Map resource roles in input order, keeping one wire spelling per supplied summary entry.
+/// Render roles in existing binding order so they stay aligned with per-binding summaries.
 fn resource_role_names(roles: &[crate::mir::MirKernelResourceRole]) -> Vec<&'static str> {
     roles.iter().map(|role| resource_role_name(*role)).collect()
 }
 
-/// Preserve the producer's device-visible access, which can differ from source write-only access.
+/// Use canonical shader-access spellings rather than localized source access names.
 fn shader_access_names(accesses: &[crate::mir::MirKernelShaderAccess]) -> Vec<&'static str> {
     accesses.iter().map(|access| access.spelling()).collect()
 }
 
-/// Expose raw function-local IDs without treating them as cross-function or persistent identities.
+/// Expose function-local numeric IDs without treating them as global source identities.
 fn local_ids(locals: &[crate::mir::MirLocalId]) -> Vec<u32> {
     locals.iter().map(|local| local.0).collect()
 }
 
-/// Preserve layout-entry order so compact indexes still correlate with binding rows.
+/// Keep layout entry order because other launch fields refer to compact entry positions.
 fn launch_bind_group_layout_entries_json(
     entries: &[crate::mir::MirKernelLaunchBindGroupLayoutEntry],
 ) -> Vec<KernelLaunchBindGroupLayoutEntryJson> {
@@ -786,12 +778,12 @@ fn launch_bind_group_layout_entries_json(
         .collect()
 }
 
-/// Preserve plan binding order rather than sorting ABI slots a second time.
+/// Keep launch binding order rather than original reflection resource order.
 fn launch_bindings_json(bindings: &[crate::mir::MirKernelLaunchBinding]) -> Vec<KernelLaunchBindingJson> {
     bindings.iter().map(launch_binding_json).collect()
 }
 
-/// Emit the sidecar's layout-entry subset, omitting absent names but retaining null local IDs.
+/// Project minimum layout constraints and correlation, without inventing source provenance.
 fn launch_bind_group_layout_entry_json(
     entry: &crate::mir::MirKernelLaunchBindGroupLayoutEntry,
 ) -> KernelLaunchBindGroupLayoutEntryJson {
@@ -808,7 +800,7 @@ fn launch_bind_group_layout_entry_json(
     }
 }
 
-/// Copy source/shader access separately and preserve semantic/layout IDs and byte units.
+/// Preserve source and shader access separately with the supplied byte-range constraints.
 fn launch_binding_json(binding: &crate::mir::MirKernelLaunchBinding) -> KernelLaunchBindingJson {
     KernelLaunchBindingJson {
         binding_index: binding.binding_index,
@@ -834,7 +826,7 @@ fn launch_binding_json(binding: &crate::mir::MirKernelLaunchBinding) -> KernelLa
     }
 }
 
-/// Project handle-free descriptor families and their correlation indexes without device probing.
+/// Copy the adapter's descriptor/index/count snapshot; this does not create host GPU objects.
 fn webgpu_launch_adapter_json(adapter: &crate::mir::MirWebGpuLaunchAdapter) -> WebGpuLaunchAdapterJson {
     WebGpuLaunchAdapterJson {
         pipeline_layout_descriptor: webgpu_pipeline_layout_descriptor_json(&adapter.pipeline_layout_descriptor),
@@ -859,7 +851,7 @@ fn webgpu_launch_adapter_json(adapter: &crate::mir::MirWebGpuLaunchAdapter) -> W
     }
 }
 
-/// Keep the adapter's compact layout references; serde supplies the public wire-key names.
+/// Preserve compact layout references; field renames on the JSON carrier define emitted keys.
 fn webgpu_pipeline_layout_descriptor_json(
     layout: &crate::mir::MirWebGpuPipelineLayoutDescriptor,
 ) -> WebGpuPipelineLayoutDescriptorJson {
@@ -870,7 +862,7 @@ fn webgpu_pipeline_layout_descriptor_json(
     }
 }
 
-/// Preserve adapter group order for compact pipeline-layout references.
+/// Retain adapter group order for pipeline-layout descriptor references.
 fn webgpu_bind_group_layout_descriptors_json(
     groups: &[crate::mir::MirWebGpuBindGroupLayoutDescriptor],
 ) -> Vec<WebGpuBindGroupLayoutDescriptorJson> {
@@ -880,7 +872,7 @@ fn webgpu_bind_group_layout_descriptors_json(
         .collect()
 }
 
-/// Retain one group's entry indexes and stored counts rather than reconciling them here.
+/// Keep the group's ABI identity alongside compact entry references and detailed layout rows.
 fn webgpu_bind_group_layout_descriptor_json(
     group: &crate::mir::MirWebGpuBindGroupLayoutDescriptor,
 ) -> WebGpuBindGroupLayoutDescriptorJson {
@@ -894,7 +886,7 @@ fn webgpu_bind_group_layout_descriptor_json(
     }
 }
 
-/// Keep layout entries in adapter order so entry indexes remain meaningful.
+/// Retain layout-entry order so index vectors and detailed entries still correlate.
 fn webgpu_bind_group_layout_entry_descriptors_json(
     entries: &[crate::mir::MirWebGpuBindGroupLayoutEntryDescriptor],
 ) -> Vec<WebGpuBindGroupLayoutEntryDescriptorJson> {
@@ -904,7 +896,7 @@ fn webgpu_bind_group_layout_entry_descriptors_json(
         .collect()
 }
 
-/// Retain ABI slot, compact indexes, and byte facts without creating a host buffer descriptor.
+/// Expose descriptor access/size constraints without validating a physical buffer allocation.
 fn webgpu_bind_group_layout_entry_descriptor_json(
     entry: &crate::mir::MirWebGpuBindGroupLayoutEntryDescriptor,
 ) -> WebGpuBindGroupLayoutEntryDescriptorJson {
@@ -925,7 +917,7 @@ fn webgpu_bind_group_layout_entry_descriptor_json(
     }
 }
 
-/// Retain the group's adapter-order entries and its separately stored summary counts.
+/// Project binding descriptors with their existing compact entry references and counts.
 fn webgpu_bind_group_descriptor_json(
     group: &crate::mir::MirWebGpuBindGroupDescriptor,
 ) -> WebGpuBindGroupDescriptorJson {
@@ -939,7 +931,7 @@ fn webgpu_bind_group_descriptor_json(
     }
 }
 
-/// Preserve descriptor group order; ABI group numbers may be sparse.
+/// Retain group order shared with the adapter's pipeline and layout descriptors.
 fn webgpu_bind_group_descriptors_json(
     groups: &[crate::mir::MirWebGpuBindGroupDescriptor],
 ) -> Vec<WebGpuBindGroupDescriptorJson> {
@@ -949,7 +941,7 @@ fn webgpu_bind_group_descriptors_json(
         .collect()
 }
 
-/// Keep binding entries in adapter order for correlation with layout descriptors.
+/// Retain bound-entry order and the resource indexes assigned by the launch-plan producer.
 fn webgpu_bind_group_entry_descriptors_json(
     entries: &[crate::mir::MirWebGpuBindGroupEntryDescriptor],
 ) -> Vec<WebGpuBindGroupEntryDescriptorJson> {
@@ -959,7 +951,7 @@ fn webgpu_bind_group_entry_descriptors_json(
         .collect()
 }
 
-/// Project binding facts, preserving source access separately from shader-visible access.
+/// Carry semantic cell facts and byte-range facts together without converting IDs to type names.
 fn webgpu_bind_group_entry_descriptor_json(
     binding: &crate::mir::MirWebGpuBindGroupEntryDescriptor,
 ) -> WebGpuBindGroupEntryDescriptorJson {
@@ -987,7 +979,7 @@ fn webgpu_bind_group_entry_descriptor_json(
     }
 }
 
-/// Keep adapter buffer-slot order rather than regrouping attributes by source name.
+/// Retain adapter buffer order so descriptor-index vectors remain meaningful.
 fn webgpu_vertex_buffer_layout_descriptors_json(
     descriptors: &[crate::mir::MirWebGpuVertexBufferLayoutDescriptor],
 ) -> Vec<WebGpuVertexBufferLayoutDescriptorJson> {
@@ -997,7 +989,7 @@ fn webgpu_vertex_buffer_layout_descriptors_json(
         .collect()
 }
 
-/// Copy one vertex buffer layout, retaining byte stride and compact attribute references.
+/// Preserve byte stride, step mode, and attribute references for one vertex-buffer slot.
 fn webgpu_vertex_buffer_layout_descriptor_json(
     descriptor: &crate::mir::MirWebGpuVertexBufferLayoutDescriptor,
 ) -> WebGpuVertexBufferLayoutDescriptorJson {
@@ -1013,7 +1005,7 @@ fn webgpu_vertex_buffer_layout_descriptor_json(
     }
 }
 
-/// Preserve attribute order and indexes within the originating vertex-buffer layout.
+/// Retain attribute order as well as explicit shader locations; the two identities differ.
 fn webgpu_vertex_attribute_descriptors_json(
     attributes: &[crate::mir::MirWebGpuVertexAttributeDescriptor],
 ) -> Vec<WebGpuVertexAttributeDescriptorJson> {
@@ -1023,7 +1015,7 @@ fn webgpu_vertex_attribute_descriptors_json(
         .collect()
 }
 
-/// Keep shader location distinct from compact attribute index; copy the offset in bytes.
+/// Pair a compact attribute index with its shader location and canonical format spelling.
 fn webgpu_vertex_attribute_descriptor_json(
     attribute: &crate::mir::MirWebGpuVertexAttributeDescriptor,
 ) -> WebGpuVertexAttributeDescriptorJson {
@@ -1036,12 +1028,12 @@ fn webgpu_vertex_attribute_descriptor_json(
     }
 }
 
-/// Copy native workgroup dimensions without applying workgroup-size division again.
+/// Copy the already-derived native workgroup grid; dispatch coverage is not recomputed here.
 fn webgpu_dispatch_workgroups_json(dispatch: &crate::mir::MirWebGpuDispatchWorkgroups) -> WebGpuDispatchWorkgroupsJson {
     WebGpuDispatchWorkgroupsJson { x: dispatch.x, y: dispatch.y, z: dispatch.z }
 }
 
-/// Preserve the resource's ABI/type facts, including zero lengths for runtime-shaped resources.
+/// Expose buffer ABI facts without resolving type IDs or expanding runtime-sized counts.
 fn resource_reflection_json(resource: &crate::mir::MirKernelResourceReflection) -> KernelResourceReflectionJson {
     KernelResourceReflectionJson {
         group: resource.group,
@@ -1059,7 +1051,7 @@ fn resource_reflection_json(resource: &crate::mir::MirKernelResourceReflection) 
     }
 }
 
-/// Keep source names optional and copy byte offsets/strides without deriving vertex layouts here.
+/// Preserve shader location and authored buffer byte layout in the selected vertex-input view.
 fn vertex_input_reflection_json(input: &crate::mir::MirVertexInputReflection) -> VertexInputReflectionJson {
     VertexInputReflectionJson {
         source_name: input.source_name.clone(),
@@ -1071,7 +1063,7 @@ fn vertex_input_reflection_json(input: &crate::mir::MirVertexInputReflection) ->
     }
 }
 
-/// Expose a builtin parameter's local identity, builtin axis, and type without adding a binding.
+/// Keep builtin parameter provenance separate from resource bindings and body-called builtins.
 fn builtin_input_reflection_json(
     input: &crate::mir::MirKernelBuiltinInputReflection,
 ) -> KernelBuiltinInputReflectionJson {
@@ -1085,13 +1077,13 @@ fn builtin_input_reflection_json(
     }
 }
 
-/// Project raw arena IDs only; resolving them requires the original semantic/layout tables.
+/// Expose both identity domains without requiring the originating arenas for serialization.
 fn type_ref_json(ty: crate::mir::MirType) -> TypeRefJson {
     TypeRefJson { semantic: ty.semantic_id().0, layout: ty.layout_id().map(|layout| layout.0) }
 }
 
-/// Copy stage-separated resources and optional depth/stencil state without validating stage
-/// linkage.
+/// Project selected pipeline facts, stage resource lists, and optional depth/stencil state.
+/// The producer owns interface/count consistency; this projection is not a graphics validator.
 fn pipeline_reflection_json(pipeline: &crate::mir::MirGraphicsPipelineReflection) -> GraphicsPipelineReflectionJson {
     GraphicsPipelineReflectionJson {
         color_target_formats: pipeline
@@ -1139,7 +1131,7 @@ fn pipeline_reflection_json(pipeline: &crate::mir::MirGraphicsPipelineReflection
     }
 }
 
-/// Choose explicit input/output wire spellings independently of Rust enum debug formatting.
+/// Fixed JSON role vocabulary, deliberately independent of localized source spellings.
 fn resource_role_name(role: crate::mir::MirKernelResourceRole) -> &'static str {
     match role {
         crate::mir::MirKernelResourceRole::Input => "input",
@@ -1147,7 +1139,7 @@ fn resource_role_name(role: crate::mir::MirKernelResourceRole) -> &'static str {
     }
 }
 
-/// Choose source-access wire spellings; shader access has its own, potentially widened vocabulary.
+/// Fixed JSON source-access vocabulary; keep `read-write` distinct from shader-access derivation.
 fn resource_access_name(access: crate::mir::MirKernelResourceAccess) -> &'static str {
     match access {
         crate::mir::MirKernelResourceAccess::Read => "read",

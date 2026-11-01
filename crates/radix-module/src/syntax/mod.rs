@@ -1,10 +1,10 @@
-//! Stable module-compiler path for the untyped syntax API owned by `radix-syntax`.
+//! Compatibility view of the untyped syntax model owned by `radix-syntax`.
 //!
-//! This facade adds no nodes, validation, diagnostics, or I/O. The parser produces these trees;
-//! semantic collection, resolution, and AST-to-HIR lowering consume them. Keep a tree with its
-//! lexer interner and source context: symbols are interner-local, spans are byte ranges, and syntax
-//! node IDs are not semantic definition IDs. A tree retained after parser recovery is not proof of
-//! valid source or successful typechecking. Node and traversal contracts live in `radix-syntax`.
+//! The parser produces these nodes; semantic collection, resolution, and HIR lowering consume
+//! them. Keep a tree with its lexer interner and source context: symbols and syntax node IDs are
+//! local to that parse, and spans are byte ranges. A recovered tree is not proof of validity.
+//! This module adds no transformations, diagnostics, or I/O; definitions and traversal contracts
+//! remain in `radix-syntax`, not in the driver or HIR model.
 
-/// Re-export the syntax owner's nodes, trivia, annotation views, spans, and traversal helpers.
+/// Re-export the source-shaped nodes, trivia, annotation views, spans, and traversal API unchanged.
 pub use radix_syntax::*;

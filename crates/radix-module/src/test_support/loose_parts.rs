@@ -1,16 +1,15 @@
-//! Bridge hand-built HIR fixtures to the production HIR codegen dispatcher.
+//! Synthetic HIR fixtures forwarded to the shared source-codegen boundary.
 //!
-//! Callers supply a module, its type arena, and its interner, including deliberately malformed HIR
-//! for rejection tests. This seam copies the arenas/tree into `AnalyzedModule::from_loaded`,
-//! computes function facts, and defaults the other analysis metadata. It does not parse, resolve,
-//! typecheck, reconstruct imports, or establish the invariants of a real successful analysis.
-//! Fixtures needing richer semantic or presentation facts must use the driver instead.
+//! Tests use this seam for shapes that source analysis cannot construct, including deliberately
+//! invalid HIR. It copies the supplied HIR, type arena, and interner into an `AnalyzedModule`
+//! through the artifact-loader constructor and computes function facts. Other semantic tables
+//! and presentation are empty/default; this is not evidence that semantic analysis succeeded.
 //!
-//! Dispatch uses application mode, Latin keyword/display surfaces, and no module name. Shared
-//! gates and target-specific rejection remain production code; there is no separate test dispatch.
-//! Snapshot failure becomes `CodegenError` before dispatch. No files or processes are created here;
-//! returned output is in memory. See `crate::codegen::generate_from_analyzed_with_options` for the
-//! consumer boundary and `crate::driver::analyze_source` for source-backed fixtures.
+//! Fixture authors must keep symbols and type IDs coherent with the supplied arenas, except for
+//! the precise defect under test. Dispatch applies production rejection gates and target feature
+//! checks with application mode and Latin spellings. It does not run the front end, discover
+//! imports, or supply package analysis. Errors are `CodegenError` values; the seam performs no
+//! file/process I/O. Use source-based driver tests when a backend depends on real analysis facts.
 
 use crate::codegen::{CodegenError, OutputMode, Target, generate_from_analyzed_with_options};
 use crate::diagnostics::DiagnosticArg;
@@ -19,27 +18,30 @@ use crate::lexer::Interner;
 use crate::locale::{KeywordSurface, latin_locale_pack};
 use crate::semantic::TypeTable;
 
-/// Copy synthetic HIR and companion arenas into a minimal carrier and request HIR emission.
+/// Emit a synthetic HIR fixture with copied arenas and minimal analysis metadata.
 ///
-/// `TypeId`s and symbols in `hir` must refer to `types` and `interner`; copying preserves their
-/// numeric identities and leaves the caller's values unchanged. Only function facts are computed.
-/// Resolver, import/provenance tables, presentation, shape obligations, and other metadata use the
-/// loader defaults, so this is not a substitute for successful semantic analysis. Invalid fixtures
-/// are useful for rejection tests but are not guaranteed to be diagnosed rather than panic.
+/// `hir` must use `types` and `interner` for its type and symbol IDs; copies retain their numeric
+/// identities. Apart from function facts, resolver/import/provenance/shape/provider tables are
+/// defaulted rather than derived. The synthetic carrier uses stamp zero, reserved from live
+/// analyses, and is forwarded to [`generate_from_analyzed_with_options`] with Latin spellings,
+/// `OutputMode::Application`, and no module name. Inputs are not mutated.
 ///
-/// The returned `crate::Output` uses application mode with Latin keyword/display spelling. A MIR
-/// target needs driver lowering, and FHIR serialization needs the artifact workflow, not this seam.
+/// Prefer a real analyzed module for facts this seam cannot synthesize. A deliberately malformed
+/// fixture may test a documented rejection, but arbitrary invalid IDs are not made safe here:
+/// downstream arena lookups may panic. Success proves only that shared dispatch accepted this
+/// fixture for the selected HIR emitter, not semantic validity or executable behavior.
 ///
 /// # Errors
 ///
-/// Returns [`CodegenError`] with issue `type_table_snapshot_failed` if copying the type arena fails
-/// integrity checks. Otherwise forwards shared-gate, unavailable-target, wrong-route, and backend
-/// errors from [`generate_from_analyzed_with_options`].
+/// Returns [`CodegenError`] with issue `type_table_snapshot_failed` if the copied type snapshot
+/// cannot be reconstructed. Otherwise propagates dispatch errors, including recovery HIR,
+/// unsupported type/leaf use, unavailable targets, targets outside this HIR dispatch route,
+/// and backend-specific refusals. No compiler diagnostic conversion occurs here.
 ///
 /// # Panics
 ///
-/// Malformed arena references or missing synthetic semantic facts can reach assertion/indexing
-/// paths in function-fact analysis or an emitter. This helper adds no general validation pass.
+/// May panic in function-fact analysis or emission if fixture symbols/type IDs violate the
+/// corresponding arena contracts. This helper does not validate all HIR references.
 pub fn generate_from_loose_parts(
     target: Target,
     hir: &HirModule,
@@ -55,9 +57,8 @@ pub fn generate_from_loose_parts(
         // unreachable for analyzed units (`AnalysisStamp::next` starts at 1).
         crate::semantic::AnalysisStamp::from_persisted(0),
         interner.clone(),
-        // `TypeTable` is not `Clone`; snapshot reconstruction preserves arena positions while
-        // rebuilding interning state. Its integrity checks also reject dangling type/index IDs;
-        // passing that check still does not validate the fixture's HIR or recompute side tables.
+        // Snapshot reconstruction is the available copy path for the non-Clone type arena.
+        // It preserves IDs and checks primitives and referenced arena bounds before dispatch.
         type_table,
         crate::semantic::Resolver::default(),
         hir.clone(),

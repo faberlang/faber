@@ -1,19 +1,20 @@
-//! Fixture paths, compiler assertions, and Cargo-managed temporary storage for tests.
+//! Fixture construction and assertions for module-driver and emitter tests.
 //!
-//! Available to this crate's tests and to consumers enabling `test-support`. Source-backed helpers
-//! call the production driver and return its output/diagnostics; synthetic HIR construction lives
-//! in `loose_parts`. Assertions compare stable diagnostic facts rather than localized prose.
+//! Available in test builds or through the `test-support` feature. Source helpers use the real
+//! driver and return its diagnostics/output; `loose_parts` supplies deliberately synthetic HIR
+//! without promising analyzed-state completeness. Span factories carry byte coordinates but no
+//! source identity. Assertions compare stable diagnostic facts rather than localized rendering.
 //!
-//! Corpus/runtime paths derive from this crate's manifest directory, with explicit environment
-//! overrides where documented. Path constructors do not establish fixture validity. Runtime lookup
-//! and temp helpers inspect the filesystem; temp helpers create directories and may remove old
-//! matching directories. They panic on required setup failures and never silently use system temp.
-//! Compilation may read locale/import support but these helpers do not themselves execute emitted
-//! programs or launch their host compilers. Use `crate::driver` for the pipeline contract.
+//! Path helpers use this crate's checkout layout and explicit environment overrides. Merely
+//! constructing corpus paths does not check existence. Runtime lookup and temporary-directory
+//! helpers perform filesystem I/O; temporary fixtures stay under a Cargo-managed root with RAII
+//! cleanup and best-effort stale-directory sweeping. Compile helpers may load locale/import files
+//! and emit in-memory artifacts, but do not build or execute emitted programs. Contract violations
+//! and setup failures panic where documented, so tests fail at the relevant boundary.
 
-/// Minimal analyzed-carrier construction for hand-built HIR emission and rejection fixtures.
+/// Minimal-carrier construction for synthetic HIR codegen fixtures; see its analysis limitations.
 pub mod loose_parts;
-/// Convenience re-export of the synthetic-HIR seam; its contract lives in `loose_parts`.
+/// Synthetic fixture entry point owned by [`loose_parts`], not a replacement for source analysis.
 pub use loose_parts::generate_from_loose_parts;
 
 use crate::CompileResult;
@@ -23,34 +24,34 @@ use crate::driver::{Config, ModuleCompileRequest, Session, compile};
 use crate::lexer::Span;
 use std::path::{Path, PathBuf};
 
-/// Return the checkout language-corpus root, `../../corpus` relative to this crate's manifest.
+/// Return the checkout's language-corpus root, derived from this crate's manifest directory.
 ///
-/// The path is not canonicalized and existence is not checked. This locates source fixtures, not a
-/// package manifest or installed support directory.
+/// The path is `<repo>/corpus`; it is not canonicalized or checked for existence. This helper
+/// assumes the source-tree layout rather than locating corpus data beside an installed binary.
 #[must_use]
 pub fn corpus_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus")
 }
 
-/// Join a fixture path onto [`corpus_dir`] without reading or checking it.
+/// Join a fixture path onto [`corpus_dir`] without reading or validating it.
 ///
-/// Callers should pass a corpus-relative path. Ordinary `Path::join` rules apply: an absolute path
-/// replaces the root, and parent components are not rejected, so this is not a containment check.
+/// Callers intending an in-corpus fixture must supply a relative path without parent traversal.
+/// Absolute paths replace the root under normal `Path::join` semantics; no confinement is enforced.
 pub fn corpus_file(rel: impl AsRef<Path>) -> PathBuf {
     corpus_dir().join(rel)
 }
 
-/// Locate `runtime/<name>` under an explicit support root or the checkout.
+/// Find a runtime support directory by name, probing an override before the checkout.
 ///
-/// `FABER_SUPPORT_PATH_OVERRIDE` takes precedence only when its `runtime/<name>` is a directory;
-/// otherwise the checkout's runtime directory is used. `name` is a trusted relative runtime name,
-/// not a validated path component. Filesystem lookup is performed, but no directory is created.
-/// Returns a canonical path when canonicalization succeeds, or the selected path unchanged
-/// otherwise.
+/// `FABER_SUPPORT_PATH_OVERRIDE`, when set, names a root containing `runtime/<name>`; an existing
+/// override directory wins. Otherwise uses `<repo>/runtime/<name>` relative to this manifest.
+/// Names such as `rust`, `go`, or `typescript` are conventions, not an enforced whitelist: callers
+/// must supply a trusted relative name. Returns a canonical path when possible, or the selected
+/// path unchanged if canonicalization fails. No runtime contents or toolchain are validated.
 ///
 /// # Panics
 ///
-/// Panics with the selected path when neither the override nor the checkout provides a directory.
+/// Panics with the selected path if neither the override nor the checkout provides a directory.
 #[must_use]
 pub fn runtime_dir(name: &str) -> PathBuf {
     let overridden = std::env::var_os("FABER_SUPPORT_PATH_OVERRIDE")
@@ -65,18 +66,18 @@ pub fn runtime_dir(name: &str) -> PathBuf {
     runtime.canonicalize().unwrap_or(runtime)
 }
 
-/// Environment variable opting emitted-Rust smoke tests into a runtime path dependency.
+/// Environment variable opting emitted-Rust Cargo smoke tests into an external runtime crate.
 ///
-/// The value is a crate-root path, not a support root containing `runtime/`. The resolver checks
-/// only for `Cargo.toml`, not that the manifest names the intended runtime package.
+/// The value is a crate-root path, conventionally `runtime/rust`. This is separate from
+/// `FABER_SUPPORT_PATH_OVERRIDE`, which names a root containing runtime directories.
 pub const FABER_RUNTIME_CRATE_ENV: &str = "FABER_RUST_RUNTIME_CRATE";
 
-/// Resolve the opt-in runtime crate root used by generated-Rust Cargo smoke tests.
+/// Resolve the opt-in runtime path used by emitted-Rust smoke-test path dependencies.
 ///
-/// Reads [`FABER_RUNTIME_CRATE_ENV`] and checks for a `Cargo.toml` file beneath it. Returns `None`
-/// when unset or when that file is absent; callers use this to skip optional smoke checks rather
-/// than fail setup. A present manifest is not parsed or checked for package identity. Returns a
-/// canonical path when possible, otherwise the supplied path. Does not invoke Cargo.
+/// Returns `None` if [`FABER_RUNTIME_CRATE_ENV`] is unset or `<value>/Cargo.toml` is not a file;
+/// callers use that result to skip optional smoke checks. A present manifest is not parsed, so
+/// package identity and buildability are not verified. Returns a canonical path when possible,
+/// otherwise the supplied path. This lookup probes the filesystem but never invokes Cargo.
 #[must_use]
 pub fn faber_runtime_crate_path() -> Option<PathBuf> {
     let raw = std::env::var_os(FABER_RUNTIME_CRATE_ENV)?;
@@ -87,42 +88,42 @@ pub fn faber_runtime_crate_path() -> Option<PathBuf> {
     Some(path.canonicalize().unwrap_or(path))
 }
 
-/// Return the default zero-width byte span at offset zero for synthetic IR.
+/// Return the synthetic fixture span `0..0`, with no file identity.
 ///
-/// No source file or source identity is attached; use [`test_span_between`] when locations matter.
+/// This is also a valid empty span at the start of a real source; it is not an absence marker.
 #[must_use]
 pub fn test_span() -> Span {
     Span::default()
 }
 
-/// Construct a half-open byte span `start..end` for a hand-built fixture.
+/// Construct the half-open byte span `start..end` for a hand-built fixture.
 ///
-/// Offsets are bytes, not line/column positions. Callers must keep `start <= end` and ensure the
-/// range belongs to the fixture's source; this helper only forwards to `Span::new`.
+/// Callers must keep offsets ordered and relative to the fixture's source buffer. Source bounds
+/// and UTF-8 boundaries are not checked.
 ///
 /// # Panics
 ///
-/// Panics when `start > end` if debug assertions are enabled.
+/// Panics when `start > end` with debug assertions enabled, as `Span::new` does.
 #[must_use]
 pub fn test_span_between(start: u32, end: u32) -> Span {
     Span::new(start, end)
 }
 
-/// Create a fresh driver session for `target`, using default policy and checkout locale discovery.
+/// Create a fresh driver session for the requested target with development locale discovery.
 ///
-/// This does not prove that the target's feature is enabled. Source frontmatter can select a reader
-/// pack from the discovered locale root; use [`test_session_la`] for Latin source without explicit
-/// frontmatter. No source is compiled by creating the session.
+/// Uses default configuration plus the target and checkout reader-pack root when discoverable.
+/// Does not explicitly install the Latin reader pack: fixtures needing that fallback should use
+/// [`test_session_la`], while frontmatter locales require a resolvable pack. Target selection here
+/// does not check feature availability or compile any source.
 #[must_use]
 pub fn test_session(target: Target) -> Session {
     Session::new(Config::default().with_target(target).with_dev_locale_root())
 }
 
-/// Create [`test_session`]'s configuration with a Latin (`la`) default reader pack.
+/// Create [`test_session`]'s target/development policy with the built-in Latin reader pack.
 ///
-/// Latin setup may read the checkout pack and falls back to the built-in pack when resolution
-/// fails. The selection is not explicit: a source's frontmatter may still override it. Target
-/// availability is not checked and no source is compiled here.
+/// Use this for canonical Latin snippets without relying on the default reader choice. The helper
+/// constructs a session; it does not analyze source or prove that the selected backend is enabled.
 #[must_use]
 pub fn test_session_la(target: Target) -> Session {
     Session::new(
@@ -133,19 +134,18 @@ pub fn test_session_la(target: Target) -> Session {
     )
 }
 
-/// Create and return a reusable Cargo-associated temporary root for test data.
+/// Resolve and create the shared Cargo test temporary root.
 ///
-/// Uses `CARGO_TARGET_TMPDIR` verbatim when set; the caller/environment must keep that value under
-/// the Cargo target tree. Otherwise derives `<target-dir>/tmp` from a binary directly under
-/// `<target-dir>/<profile>/deps`, `examples`, or `benches`. Paths are not canonicalized. The root
-/// is shared across calls and is not removed here; [`test_temp_dir`] supplies owned child
-/// directories.
+/// Prefers `CARGO_TARGET_TMPDIR` verbatim, trusting Cargo/the caller to supply a managed location.
+/// Otherwise derives `<target-dir>/tmp` from the running executable shaped as
+/// `<target-dir>/<profile>/{deps,examples,benches}/<binary>`. Does not canonicalize the result or
+/// prove that an environment override lies in a Cargo tree. No system-temp fallback is used, so
+/// normal fixture cleanup and `cargo clean` can share ownership of test data.
 ///
 /// # Panics
 ///
-/// Panics if no environment override is set and the executable path cannot be resolved or has an
-/// unrecognized layout, or if creating the root fails. There is no system-temp fallback: orphaned
-/// test data must remain reachable by `cargo clean`.
+/// Panics if no override exists and the executable cannot be resolved or does not have the expected
+/// layout, or if creating the root fails.
 #[must_use]
 pub fn cargo_managed_temp_root() -> PathBuf {
     let root = if let Some(dir) = std::env::var_os("CARGO_TARGET_TMPDIR") {
@@ -181,18 +181,18 @@ pub fn cargo_managed_temp_root() -> PathBuf {
     root
 }
 
-/// Best-effort cleanup of old directories whose names start with `prefix` under the managed root.
+/// Best-effort removal of stale fixture directories, attempted once per process per prefix.
 ///
-/// Attempts a sweep once per exact prefix per process, including after a failed read or removal.
-/// Only entries with readable modification times older than 24 hours are selected; metadata, scan,
-/// and removal errors are ignored. This is not a liveness check: callers must choose a narrow owned
-/// prefix and not rely on a matching directory surviving longer than that age. An empty prefix
-/// matches every name. Calls sharing a prefix do not wait for a previously started sweep to finish.
+/// Only UTF-8 names starting with `prefix` and modification times older than 24 hours qualify.
+/// Callers must choose a fixture-specific prefix: no ownership or active-use check protects
+/// an old matching directory. Regular files are not removed by `remove_dir_all`. Directory listing,
+/// metadata, clock, and removal failures are ignored. The prefix is recorded before I/O, so failed
+/// attempts are not retried; concurrent callers do not wait for the sweep to finish.
 ///
 /// # Panics
 ///
-/// Panics if the process-local sweep mutex is poisoned or [`cargo_managed_temp_root`] cannot
-/// resolve or create its root.
+/// Panics if the sweep mutex is poisoned or [`cargo_managed_temp_root`] cannot resolve/create its
+/// root. Filesystem failures after root creation are otherwise best effort.
 pub fn sweep_managed_temp(prefix: &str) {
     static SWEPT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let mut swept = SWEPT.lock().expect("sweep lock");
@@ -225,17 +225,17 @@ pub fn sweep_managed_temp(prefix: &str) {
     }
 }
 
-/// Create an owned, randomly suffixed test directory under [`cargo_managed_temp_root`].
+/// Create an owned temporary fixture directory under [`cargo_managed_temp_root`].
 ///
-/// Uses the prefix `radix-test-dir-<label>-<process-id>-` plus a random suffix. Supply a trusted
-/// short label without path separators. First attempts [`sweep_managed_temp`] for the shared
-/// fixture prefix. The returned `tempfile::TempDir` attempts removal on drop; crash or cleanup
-/// failures can leave directories for the stale sweep or `cargo clean` to reclaim.
+/// First attempts the shared stale sweep for `radix-test-dir-`, then creates a unique directory
+/// whose prefix contains `label` and the process ID. Supply a filename-safe label; it is not
+/// sanitized. `TempDir` removes the directory on drop on a best-effort basis; crash leftovers stay
+/// under the managed root for [`sweep_managed_temp`] or `cargo clean`.
 ///
 /// # Panics
 ///
-/// Panics if root resolution, the sweep lock, or directory creation fails. Never falls back to the
-/// system temporary directory.
+/// Panics on managed-root/sweep setup failure or when the temporary directory cannot be created.
+/// Never silently falls back to the system temporary directory.
 #[must_use]
 pub fn test_temp_dir(label: &str) -> tempfile::TempDir {
     sweep_managed_temp("radix-test-dir-");
@@ -247,11 +247,11 @@ pub fn test_temp_dir(label: &str) -> tempfile::TempDir {
         .expect("create temp dir under the cargo-managed temp root")
 }
 
-/// Return one compact assertion label per diagnostic, preserving order and duplicates.
+/// Collect compact labels for assertion messages, preserving diagnostic order and duplicates.
 ///
-/// Formats `code:issue` when both exist, the code or issue alone when only one exists, and debug
-/// severity when neither exists. Empty input yields an empty vector. Labels are failure-message
-/// summaries, not replacements for checking severity, named arguments, or spans.
+/// Each label is `code:issue` when both exist, the single available fact otherwise, or debug-form
+/// severity when neither exists. Empty input yields an empty vector. These labels omit spans,
+/// arguments, and localized prose; they are explanatory text, not a diagnostic identity key.
 #[must_use]
 pub fn diagnostic_facts(diagnostics: &[Diagnostic]) -> Vec<String> {
     diagnostics
@@ -265,10 +265,9 @@ pub fn diagnostic_facts(diagnostics: &[Diagnostic]) -> Vec<String> {
         .collect()
 }
 
-/// Return whether any named argument on `diag` exactly matches both `name` and `value`.
+/// Return whether any named argument exactly matches both `name` and `value`.
 ///
-/// Returns false for no match, including an empty argument list. Extra arguments and duplicate
-/// names do not prevent a match; use [`assert_diagnostic_args_eq`] for full ordered equality.
+/// Other arguments, ordering, and duplicate names are ignored; empty arguments return false.
 #[must_use]
 pub fn diagnostic_arg_eq(diag: &Diagnostic, name: &str, value: &str) -> bool {
     diag.args
@@ -276,11 +275,13 @@ pub fn diagnostic_arg_eq(diag: &Diagnostic, name: &str, value: &str) -> bool {
         .any(|arg| arg.name == name && arg.value == value)
 }
 
-/// Assert that at least one argument exactly matches `name` and `value`; allow other arguments.
+/// Require at least one exact `name`/`value` argument pair on a diagnostic.
+///
+/// Other arguments and duplicate names are allowed; no severity or code requirement is imposed.
 ///
 /// # Panics
 ///
-/// Panics with the actual argument list when [`diagnostic_arg_eq`] finds no match.
+/// Panics with the actual arguments when no pair matches.
 pub fn assert_diagnostic_arg(diag: &Diagnostic, name: &str, value: &str) {
     assert!(
         diagnostic_arg_eq(diag, name, value),
@@ -289,41 +290,42 @@ pub fn assert_diagnostic_arg(diag: &Diagnostic, name: &str, value: &str) {
     );
 }
 
-/// Assert exact equality of the diagnostic's complete ordered named-argument list.
+/// Require the entire diagnostic argument vector to equal `args`, including order and duplicates.
 ///
-/// Order, duplicates, and extra entries matter; an empty expected slice requires no arguments.
-/// This does not check severity, code, issue separately, message text, or source spans.
+/// An empty expected slice requires no arguments. Severity, code, issue, and source span are not
+/// independently constrained beyond any facts explicitly encoded in the arguments.
 ///
 /// # Panics
 ///
-/// Panics when the actual and expected lists differ.
+/// Panics when the vectors differ.
 pub fn assert_diagnostic_args_eq(diag: &Diagnostic, args: &[DiagnosticArg]) {
     assert_eq!(diag.args, args);
 }
 
-/// Return true when no argument is named `legacy_message`, regardless of its value.
+/// Return whether no argument is named `legacy_message`, regardless of its value.
 ///
-/// An empty slice passes. This checks only that prose-attachment key, not argument completeness.
+/// Empty arguments pass. This checks one prohibited prose-attachment key, not the validity or
+/// localization independence of every other argument.
 #[must_use]
 pub fn args_have_no_legacy_message(args: &[DiagnosticArg]) -> bool {
     !args.iter().any(|arg| arg.name == "legacy_message")
 }
 
-/// Apply [`args_have_no_legacy_message`] to a diagnostic's argument list.
+/// Apply [`args_have_no_legacy_message`] to a diagnostic's structured arguments.
 ///
-/// A diagnostic with no arguments passes; localized rendered message text is not inspected.
+/// Does not inspect rendered text, severity, or any fields outside the argument vector.
 #[must_use]
 pub fn diagnostic_has_no_legacy_message(diag: &Diagnostic) -> bool {
     args_have_no_legacy_message(&diag.args)
 }
 
-/// Assert that structured arguments contain no `legacy_message` prose attachment.
+/// Require arguments to omit the `legacy_message` prose-attachment key.
 ///
-/// `context` labels the failure message only. Empty argument lists pass.
+/// `context` labels the assertion failure only; empty arguments satisfy the check.
 ///
 /// # Panics
 ///
-/// Panics when any argument has that name, even if its value is empty.
+/// Panics with the supplied context if any argument uses that name, even with an empty value.
 pub fn assert_args_have_no_legacy_message(args: &[DiagnosticArg], context: &str) {
     assert!(
         args_have_no_legacy_message(args),
@@ -331,13 +333,14 @@ pub fn assert_args_have_no_legacy_message(args: &[DiagnosticArg], context: &str)
     );
 }
 
-/// Require at least one error diagnostic with exactly the supplied stable code and issue slug.
+/// Require an error-severity diagnostic with both the exact stable code and issue slug.
 ///
-/// Other diagnostics are allowed and ordering is irrelevant. Does not match localized message text.
+/// Extra diagnostics are allowed; empty input fails. Matches one diagnostic, rather than allowing
+/// the requested code and issue to come from separate entries.
 ///
 /// # Panics
 ///
-/// Panics with compact diagnostic facts when no matching error exists, including on empty input.
+/// Panics with compact diagnostic facts if no entry matches all three conditions.
 pub fn assert_has_error_issue(diagnostics: &[Diagnostic], code: &str, issue: &str) {
     assert!(
         diagnostics
@@ -348,13 +351,13 @@ pub fn assert_has_error_issue(diagnostics: &[Diagnostic], code: &str, issue: &st
     );
 }
 
-/// Assert that no diagnostic, of any severity, has the supplied issue slug.
+/// Require that no diagnostic carries the given issue slug, regardless of severity or code.
 ///
-/// An empty diagnostic list passes. Codes and localized prose do not participate in the check.
+/// Empty input passes. This excludes one issue, not all errors or warnings.
 ///
 /// # Panics
 ///
-/// Panics with compact diagnostic facts when any diagnostic carries `issue`.
+/// Panics with compact diagnostic facts when any entry carries the issue.
 pub fn assert_no_issue(diagnostics: &[Diagnostic], issue: &str) {
     assert!(
         !diagnostics.iter().any(|diag| diag.issue() == Some(issue)),
@@ -363,16 +366,16 @@ pub fn assert_no_issue(diagnostics: &[Diagnostic], issue: &str) {
     );
 }
 
-/// Compile supplied source through the production driver and require `CompileResult::success`.
+/// Compile supplied source with the session policy and require `CompileResult::success`.
 ///
-/// Uses the session's target/locale policy and a default `ModuleCompileRequest`. `name` supplies
-/// the diagnostic/source context; `source` is the text to compile. Compilation can read
-/// support/import files but this helper does not write or execute its output. Returns the full
-/// result unchanged; warnings are allowed if output exists and no error diagnostic remains.
+/// Uses `ModuleCompileRequest::default()` and returns the complete result unchanged. Success
+/// requires output and no error diagnostics; warnings may remain. `name` supplies diagnostic/source
+/// context and does not cause this wrapper to read the root text instead of `source`. The driver
+/// may read locale/import resources, but this helper does not build or run emitted artifacts.
 ///
 /// # Panics
 ///
-/// Panics with compact diagnostic facts if output is absent or any diagnostic is an error.
+/// Panics with diagnostic facts if output is absent or any error diagnostic remains.
 #[must_use]
 pub fn compile_ok(session: &Session, name: &str, source: &str) -> CompileResult {
     let result = compile(session, name, source, ModuleCompileRequest::default());
@@ -384,16 +387,16 @@ pub fn compile_ok(session: &Session, name: &str, source: &str) -> CompileResult 
     result
 }
 
-/// Compile supplied source through the production driver and require unsuccessful compilation.
+/// Compile supplied source with a default request and require unsuccessful compilation.
 ///
-/// Uses a default `ModuleCompileRequest` with the supplied session and returns the result
-/// unchanged. Failure means output is absent or an error diagnostic exists; it does not by itself
-/// require a particular diagnostic, phase, or issue. Driver support/import reads may occur; output
-/// is neither written nor executed by this helper.
+/// Returns the full result for more precise rejection assertions. Failure means
+/// `CompileResult::success` is false: output is absent or an error exists. It does not itself
+/// require an error diagnostic or prove that output is absent. Uses the session's target/locale
+/// policy and performs the same driver work as [`compile_ok`], without running emitted code.
 ///
 /// # Panics
 ///
-/// Panics when `CompileResult::success` is true, including warning-only success.
+/// Panics with diagnostic facts if compilation instead succeeds.
 #[must_use]
 pub fn compile_fail(session: &Session, name: &str, source: &str) -> CompileResult {
     let result = compile(session, name, source, ModuleCompileRequest::default());
@@ -405,14 +408,14 @@ pub fn compile_fail(session: &Session, name: &str, source: &str) -> CompileResul
     result
 }
 
-/// Require failed compilation and at least one error diagnostic with the supplied issue slug.
+/// Require unsuccessful compilation and an error diagnostic with the exact issue slug.
 ///
-/// Uses [`compile_fail`] and ignores code, argument order, extra diagnostics, and localized prose.
-/// Compilation inherits that helper's driver configuration and support/import reads.
+/// Uses [`compile_fail`]; other diagnostics are allowed and no diagnostic code or argument ordering
+/// is required. No output value escapes this assertion helper.
 ///
 /// # Panics
 ///
-/// Panics if compilation succeeds or if no error carries `issue`.
+/// Panics if compilation succeeds or if the failed result lacks a matching error diagnostic.
 pub fn assert_compile_fails_with_issue(session: &Session, name: &str, source: &str, issue: &str) {
     let result = compile_fail(session, name, source);
     assert!(
@@ -425,16 +428,15 @@ pub fn assert_compile_fails_with_issue(session: &Session, name: &str, source: &s
     );
 }
 
-/// Require failed compilation and a diagnostic with exactly the supplied ordered argument list.
+/// Require unsuccessful compilation and one diagnostic with exactly the expected argument vector.
 ///
-/// Uses [`compile_fail`]. Unlike [`assert_compile_fails_with_issue`], the matching diagnostic need
-/// not be an error; severity and code are not checked. Extra arguments on that diagnostic fail the
-/// match, while other diagnostics are allowed. Empty `args` matches any argument-free diagnostic.
-/// Compilation inherits the helper's driver configuration and support/import reads.
+/// Uses [`compile_fail`]. Matching is order- and duplicate-sensitive, but does not require that the
+/// matching diagnostic itself has error severity; another diagnostic may account for failure.
+/// Empty `args` matches a diagnostic with no arguments, not an empty diagnostic list.
 ///
 /// # Panics
 ///
-/// Panics if compilation succeeds or no diagnostic's complete argument list equals `args`.
+/// Panics if compilation succeeds or if no diagnostic has the exact argument vector.
 pub fn assert_compile_fails_with_args(session: &Session, name: &str, source: &str, args: &[DiagnosticArg]) {
     let result = compile_fail(session, name, source);
     assert!(

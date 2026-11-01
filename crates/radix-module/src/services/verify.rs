@@ -1,16 +1,15 @@
-//! Coordinate source analysis, HIR aspect recognition, and optional Lean checking.
+//! Source analysis followed by HIR aspect recognition and optional Lean checking.
 //!
-//! Source text and a diagnostic name enter the prepared-program analysis path, which may discover
-//! imports when the name identifies a file. Successful analysis supplies coherent HIR and types to
-//! `crate::aspect`; recognition, proof generation, and coverage classification live there, not
-//! here. Analysis failure returns diagnostics without coverage. Otherwise success requires at least
-//! one coverage entry and every entry to be proven; a clean analysis alone is not verification.
+//! This service accepts source text and locale/import policy, obtains a coherent analyzed module
+//! through `crate::program`, and returns diagnostics plus per-obligation coverage. Recognition,
+//! proof generation, and coverage classification belong to `crate::aspect`; product adapters own
+//! rendering and exit status. No target code is emitted and the source program is not executed.
 //!
-//! Locale/import preparation can read support files. A configured Lean checker may write temporary
-//! projects and launch Lake/Lean; tool failures remain coverage evidence, not source diagnostics.
-//! Without a checker, recognized records are marked unavailable rather than trusted. This service
-//! does not execute the input program, print a report, or exit the process; the caller owns those
-//! product decisions.
+//! Analysis failure returns no coverage. Once analysis succeeds, missing tools and checker failures
+//! are coverage outcomes rather than compiler diagnostics. Success requires at least one coverage
+//! entry and every entry to be `Proven`; an empty report is not a proof. Analysis can read locale,
+//! import, and manifest files. A configured Lean checker can write temporary projects, invoke
+//! `lake`/`lean`, and kill a timed-out build; cleanup is best effort in the checker.
 
 use crate::aspect::{
     HirAspectBackendKind, HirAspectCheckResult, HirAspectCheckStatus, HirAspectCoverageReport, HirAspectCoverageStatus,
@@ -20,54 +19,59 @@ use crate::aspect::{
 use crate::diagnostics::Diagnostic;
 use crate::driver::{AnalyzedModule, Config, Session};
 
-/// Evidence used for recognized obligations when the caller supplies no checker configuration.
+/// Evidence used when no checker was requested, distinct from a failed tool invocation.
 const LEAN_UNSET_SUMMARY: &str = "no Lean checker was configured";
 
-/// Analysis diagnostics and aspect-verification outcome for one source input.
+/// Owned analysis diagnostics and aspect-verification outcome for one source module.
 ///
-/// An empty diagnostic list is not proof of verification: inspect `success` and `coverage`.
+/// Inspect both channels: failed verification need not produce an error diagnostic. The service
+/// constructs consistent fields, but public fields also permit caller-constructed values.
 #[derive(Debug)]
 pub struct VerifySourceResult {
-    /// `None` when preparation or analysis failed; `Some` may contain no aspect entries.
+    /// `None` if import preparation or source analysis failed; otherwise `Some`, even when the
+    /// report has no entries or the checker is unavailable. Presence alone does not mean proven.
     pub coverage: Option<HirAspectCoverageReport>,
     /// Preparation/analysis diagnostics in producer order, possibly empty or warning-only.
-    /// Checker failures are represented in `coverage` instead of being appended here.
+    /// Checker evidence lives in `coverage`, not in this vector.
     pub diagnostics: Vec<Diagnostic>,
-    /// True only after successful analysis with nonempty coverage whose entries are all `Proven`.
-    /// Missing tools, failed/skipped/abstracted entries, and no entries all leave this false.
+    /// True only after successful analysis with nonempty, entirely `Proven` coverage.
+    /// Failed, skipped, abstracted, and empty coverage all yield false.
     pub success: bool,
 }
 
-/// Analyze and verify source using the default configuration and checkout locale-root discovery.
+/// Analyze and verify supplied source using the default development locale configuration.
 ///
-/// `name` labels diagnostics and participates in file/import discovery; `source` is the supplied
-/// source text, not a filename to read. `None` for `checker_config` records checker-unavailable
-/// evidence for recognized obligations and cannot produce success. This does not run the program.
-/// Use [`verify_source_with_config`] when embedding with a caller-owned locale policy.
+/// `name` labels diagnostics and, if it names an existing file, anchors import preparation; the
+/// root text is still `source`. Uses `Config::default().with_dev_locale_root()` and delegates to
+/// [`verify_source_with_config`]. `checker_config == None` records unavailable-checker evidence
+/// without attempting Lean; it does not opt out of the all-proven success requirement.
 ///
 /// # Errors
 ///
-/// Preparation and analysis failures are returned in `VerifySourceResult::diagnostics` with no
-/// coverage. Checker I/O, toolchain, timeout, and proof failures are returned as coverage evidence
-/// with `success == false`, not as a Rust `Err`.
+/// Failures are carried in [`VerifySourceResult`], not a Rust `Result`: preparation/analysis
+/// errors suppress coverage, while checker failures remain in coverage with `success == false`.
 #[must_use]
 pub fn verify_source(name: &str, source: &str, checker_config: Option<LeanAspectCheckerConfig>) -> VerifySourceResult {
     verify_source_with_config(name, source, checker_config, &Config::default().with_dev_locale_root())
 }
 
-/// Analyze and verify source under a caller-owned configuration.
+/// Analyze and verify source under a caller-supplied driver configuration.
 ///
-/// Clones `locale_config` into a fresh session, preserving its reader-pack root and loader for
-/// frontmatter resolution. Other configuration fields are also retained. `name` may trigger
-/// file/import discovery; `source` supplies the text. Neither argument is written by this service.
-/// A configured checker may create temporary proof files and invoke Lake/Lean; with `None`, only
-/// recognition and checker-unavailable coverage are produced.
+/// Clones `locale_config` into a new session, preserving its reader-pack root, loader, and other
+/// analysis policy. The caller must supply the locale resources required by frontmatter. `name`
+/// is the diagnostic/import origin: an existing file enables file-backed import preparation,
+/// while other names use the default import contract. The supplied root text is not reread.
+///
+/// `Some(checker_config)` enables the external Lean checker and its temporary-file/process effects;
+/// `None` records `ToolchainMissing` for each recognized obligation without invoking a checker.
+/// Unrecognized or unprovable candidates retain the coverage summarizer's own classification.
+/// No output is printed, no target artifact is written, and no process exit is requested here.
 ///
 /// # Errors
 ///
-/// Preparation/analysis failures return diagnostics, `coverage: None`, and `success: false`.
-/// After analysis, checker failures stay in coverage and success requires nonempty, all-proven
-/// entries. Diagnostics from successful analysis are retained independently of that predicate.
+/// Preparation or analysis failure returns diagnostics, `coverage: None`, and `success: false`.
+/// Otherwise analysis diagnostics accompany `Some(coverage)`. Missing tools, timeout, checker
+/// errors, or unproven entries make success false through coverage, not this diagnostic list.
 #[must_use]
 pub fn verify_source_with_config(
     name: &str,
@@ -87,10 +91,8 @@ pub fn verify_source_with_config(
     VerifySourceResult { coverage: Some(coverage), diagnostics: analysis.diagnostics, success }
 }
 
-/// Recognize aspects against one analysis's own type arena, then join ordered checker results.
-///
-/// Recognition does not use source-name rendering; the report and type identities come from the
-/// same analyzed module. The checker owns temporary-project creation and cleanup.
+/// Recognize aspects in one analyzed HIR/type pair and preserve report order when checking.
+/// The summarizer pairs results with recognized records by position, not by a fresh name lookup.
 fn coverage_for_analysis(
     analysis: &AnalyzedModule,
     checker_config: Option<LeanAspectCheckerConfig>,
@@ -103,7 +105,7 @@ fn coverage_for_analysis(
     summarize_hir_aspect_coverage(&aspect_report, &check_results, HirAspectBackendKind::Lean)
 }
 
-/// Refuse vacuous success: checking no obligations must not certify an unverified program.
+/// Refuse vacuous success: neither zero obligations nor an undecided obligation proves coverage.
 #[must_use]
 fn coverage_proves_success(coverage: &HirAspectCoverageReport) -> bool {
     let entries = coverage.entries();
@@ -113,10 +115,8 @@ fn coverage_proves_success(coverage: &HirAspectCoverageReport) -> bool {
             .all(|entry| entry.status == HirAspectCoverageStatus::Proven)
 }
 
-/// Supply one unavailable result per recognized record, in report order.
-///
-/// Coverage joins checker results positionally over recognized records only; skipped and unproven
-/// candidates must not consume a placeholder and shift subsequent results.
+/// Supply one unavailable result per recognized record so coverage retains every obligation.
+/// Other record kinds are classified by the summarizer without consuming a checker result.
 #[must_use]
 fn checker_unavailable_results(report: &HirAspectReport) -> Vec<HirAspectCheckResult> {
     report
