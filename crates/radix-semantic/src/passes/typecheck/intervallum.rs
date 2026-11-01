@@ -1,14 +1,18 @@
-//! Type rules for `intervallum<T>` construction and range-membership
-//! (`∈` / `∉` and the `intra` keyword) consumption.
+//! Typechecking of interval construction, membership, and helper-backed range operations.
 //!
-//! COMPILER PHASE: Semantic typecheck
-//! INPUT: HIR `Intervallum` expressions (start, end, optional step) and range-membership
-//! operands with resolved bound and step types
-//! OUTPUT: Checked `intervallum<T>` / `intervallum<T, S>` expressions with
-//! validated numeric bound types; a stored stepped range carries its literal
-//! step in the type (`intervallum<T, S>`), while a run-time step stays
-//! inline-only; diagnostics for non-numeric steps, unsupported bound types,
-//! range operand mismatches, and `longitudo` bound restrictions
+//! `expr` delegates `Intervallum` endpoint and step expressions here; `ops`, `convert`,
+//! `access`, and `range` use the resulting bound and stride queries. All HIR and type IDs
+//! must belong to the checker's resolver and type arena. Bound admission uses the shared
+//! `is_intervallum_bound_type` predicate; integer endpoint joins live in `integer_range`.
+//!
+//! Checking annotates child expressions, solves inference variables, interns interval and
+//! stride types, and appends diagnostics without stopping traversal. A returned interval
+//! type can therefore accompany errors: only the enclosing typecheck result establishes
+//! validity. Stored strides must be positive integer literals with integer bounds;
+//! direct consumers may instead retain a step expression in HIR for lowering.
+//!
+//! These routines perform no file or process I/O. `finalize` resolves remaining type facts;
+//! `radix-mir-lower` owns execution-shaped range lowering, not this module.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -25,6 +29,13 @@ const ISSUE_RANGE_OPERAND_TYPE_MISMATCH: &str = "range_operand_type_mismatch";
 const ISSUE_RANGE_OPERAND_MUST_BE_NUMERIC: &str = "range_operand_must_be_numeric";
 
 impl TypeChecker<'_> {
+    /// Check an expression at a site that consumes an inline interval's step.
+    ///
+    /// A root `Intervallum` enables `allow_intervallum_step` for the duration of
+    /// expression checking; other roots delegate without changing that flag.
+    /// Range loops and bracket windows use this to keep a dynamic step in HIR
+    /// rather than require it in the stored type. The previous flag is restored
+    /// on normal return. Child type annotations and diagnostics are retained.
     pub fn check_expr_allowing_direct_intervallum_step(
         &mut self,
         expr: &mut HirExpression,
@@ -40,6 +51,18 @@ impl TypeChecker<'_> {
         ty
     }
 
+    /// Check interval children and synthesize an interval type in this arena.
+    ///
+    /// `step == None` denotes the implicit unit stride. An unresolved bound or
+    /// step defaults toward `numerus`; bounds must satisfy the shared interval
+    /// predicate, and an explicit step must be numeric. Syntactically constant
+    /// nonpositive steps are diagnosed without attempting constant evaluation.
+    /// Integer endpoints first use the range join; other pairs require exact
+    /// equality. Stored steps additionally pass `stored_intervallum_step`.
+    ///
+    /// Diagnostics do not necessarily produce `error_type`: invalid children or
+    /// a rejected stored step can leave an interval recovery type. The enclosing
+    /// expression checker installs the returned type on the parent HIR node.
     pub fn check_intervallum_expr(
         &mut self,
         start: &mut HirExpression,
@@ -90,15 +113,14 @@ impl TypeChecker<'_> {
         self.types.intervallum(bound)
     }
 
-    /// The type of a *stored* stepped range carries its step: in a value
-    /// position (`let`/`sit` initializer, call argument, return value) nothing
-    /// consumes the step, so the range type itself records it.
+    /// Encode a stored stride, or leave the interval on its default stride.
     ///
-    /// The step is a compile-time constant (operator ruling): only a positive
-    /// integer literal interns a stepped type. A run-time step (`0‥10 per k`)
-    /// or a step over a non-integer bound stays inline-only and is refused
-    /// here rather than silently dropped. Positions that consume the step on
-    /// the spot (`for range` headers, bracket windows) are unchanged.
+    /// Only a positive integer literal over integer bounds produces `Some`.
+    /// `None` means no explicit step, a direct consumer owns the step expression,
+    /// or the step was rejected with `intervallum_value_step_unsupported`. The
+    /// caller still constructs an unstepped recovery type after that diagnostic;
+    /// it must not treat `None` alone as evidence of a valid unit-stride value.
+    /// This check does not fold constant expressions or inspect named constants.
     fn stored_intervallum_step(
         &mut self,
         step: Option<&HirExpression>,
@@ -136,6 +158,12 @@ impl TypeChecker<'_> {
         None
     }
 
+    /// Require a bound accepted by `is_intervallum_bound_type`.
+    ///
+    /// Accepts bare/sized `numerus` and `instans` types. Follows inference
+    /// substitutions and aliases, constrains an unresolved inference variable
+    /// to `numerus`, and diagnoses unsupported concrete types at `span`. An
+    /// existing error type is ignored to avoid cascading errors.
     pub fn require_intervallum_bound(&mut self, ty: TypeId, span: radix_lexer::Span) {
         let resolved = self.resolve_inferred_type(ty);
         if resolved == self.error_type {
@@ -151,6 +179,11 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Return the bound of an interval after following substitutions and aliases.
+    ///
+    /// `None` means the resolved outer type is not an interval, including an
+    /// unresolved inference variable or an error type. No diagnostic is emitted;
+    /// access markers are not peeled here, and the bound itself is not resolved.
     pub fn intervallum_bound_type(&self, ty: TypeId) -> Option<TypeId> {
         match self.types.get(self.resolve_inferred_type(ty)) {
             Type::Intervallum(bound, _) => Some(*bound),
@@ -158,13 +191,20 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Return the resolved interval ID, preserving its bound and stride.
+    ///
+    /// Follows substitutions and aliases but does not peel access markers.
+    /// `None` is a nondiagnostic miss, including unresolved and error types.
     pub fn intervallum_type_id(&self, ty: TypeId) -> Option<TypeId> {
         let resolved = self.resolve_inferred_type(ty);
         matches!(self.types.get(resolved), Type::Intervallum(..)).then_some(resolved)
     }
 
-    /// Whether `ty` is a range whose compile-time step is exactly one. A
-    /// non-range type is not a step-one range, so it answers `false`.
+    /// Test whether the resolved interval's stride index is literally one.
+    ///
+    /// Follows type substitutions and aliases, but does not solve symbolic stride
+    /// expressions. Non-intervals and nonliteral strides return `false` without
+    /// diagnostics; this is a representation test, not arithmetic equivalence.
     pub fn intervallum_step_is_one(&self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved) {
@@ -176,6 +216,12 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Require an interval conversion target and return its resolved ID.
+    ///
+    /// Returns `None` without a new issue for unresolved inference or error types.
+    /// Other non-intervals also return `None`, but append the invalid-conversion
+    /// issue `intervallum_target_not_range`. This does not infer an interval for
+    /// an unknown target or validate its bound and stride afresh.
     pub fn resolve_intervallum_type(
         &mut self,
         ty: TypeId,
@@ -194,7 +240,10 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// Helper-backed interval operations currently lower to `Intervallum<i64>`.
+    /// Test the bare `numerus` bound required by helper-backed interval operations.
+    ///
+    /// Follows substitutions and aliases. Sized numerics and instant types return
+    /// `false` without diagnostics, even when they are valid interval bounds.
     pub fn is_intervallum_runtime_numerus_bound(&mut self, bound: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(bound)),
@@ -202,7 +251,11 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// v1 `longitudo` is bare-numerus-only; sized numerics and `instans` wait on runtime helpers.
+    /// Admit `longitudo` only for a bare-`numerus` interval bound.
+    ///
+    /// Returns `false` and emits `intervallum_longitudo_bound` for any other
+    /// bound. Callers pass the bound, not the enclosing interval type; this is
+    /// stricter than general interval construction because of the helper boundary.
     pub fn check_intervallum_longitudo_bound(
         &mut self,
         bound: TypeId,
@@ -215,9 +268,13 @@ impl TypeChecker<'_> {
         false
     }
 
-    /// The range rule of membership: the right operand is an `intervallum` and
-    /// the left is a numeric value of its bound type. Reached by the `intra`
-    /// keyword and by `check_membership` once it has resolved a range.
+    /// Validate membership of a value in an interval without computing a result.
+    ///
+    /// `rhs_ty` must resolve to an interval; otherwise the diagnostic uses
+    /// `rhs_span` and checking stops here. The left operand must be an admitted
+    /// interval bound type (or an inference variable) and is assignment-unified
+    /// with the interval's bound at `lhs_span`. `ops` uses this for `intra` and
+    /// range membership. No stride or dynamic containment test is performed.
     pub fn check_intra_operand(
         &mut self,
         lhs_ty: TypeId,
@@ -243,9 +300,11 @@ impl TypeChecker<'_> {
     }
 }
 
-/// A range step is a positive stride (direction comes from the bounds), so a
-/// literal zero or negative step is a compile error. A non-literal step is
-/// checked at run time by the range lowering.
+/// Recognize literal zero, nonpositive floats, and negated numeric literals.
+///
+/// This is deliberately a syntactic rejection check, not constant evaluation:
+/// expressions and named constants return `false`. The caller checks numeric
+/// typing separately; this predicate alone does not establish a positive stride.
 fn constant_step_is_not_positive(step: &HirExpression) -> bool {
     use radix_hir::{HirLiteral, HirUnOp};
     match &step.kind {
