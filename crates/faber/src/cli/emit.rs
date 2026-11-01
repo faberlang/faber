@@ -1,4 +1,18 @@
-//! `faber emit` CLI shapes, including the HIR-backed Faber target.
+//! Command-line shapes for `faber emit`: the parsed argument record and the
+//! target spelling table.
+//!
+//! This module describes only the CLI surface: clap turns argv into
+//! [`EmitArgs`] and accepts `--target` values against [`FaberCliTarget`],
+//! whose variants carry the user-facing spellings, aliases, and hidden
+//! engine-only names that artifact-producing commands refuse by name.
+//! Execution, output writing, and postprocessing live in
+//! `crate::commands::emit`; backend identity and availability live with
+//! `Target` in `radix::module::codegen`, which [`FaberCliTarget::to_radix`]
+//! maps onto. Nothing here reads files, runs tools, or exits the process:
+//! an unknown spelling fails in clap before these types exist, a spelling
+//! whose backend is not compiled into the binary is refused by the product
+//! target gate during dispatch, and the two engine-only spellings are
+//! refused by name (see [`FaberCliTarget::is_in_memory_engine`]).
 
 use clap::{Args, ValueEnum};
 use radix::module::codegen::Target;
@@ -48,11 +62,22 @@ pub struct EmitArgs {
     /// Input file or package path, or '-' / omitted for stdin
     pub input: Vec<String>,
 
+    /// Library-home override for import resolution, shared with the other
+    /// package-aware commands (`super::LibraryHomeArgs`); `None` defers to
+    /// the manifest `[paths] library_home` and then the embedded home
     #[command(flatten)]
     pub library: super::LibraryHomeArgs,
 }
 
-/// Target names accepted by `faber emit`.
+/// Target spellings accepted by `--target` on `faber emit`, `faber build`,
+/// and `faber check`.
+///
+/// The variant set is a spelling table, not a capability claim: an enum
+/// variant can name a backend whose feature is not compiled into the binary,
+/// and dispatch refuses such a target through the product gate. Two hidden
+/// spellings name in-memory engines rather than output targets; they exist in
+/// this table so the artifact commands can refuse them by name with a precise
+/// message instead of clap's generic invalid-value error.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
 pub enum FaberCliTarget {
     /// Rust backend.
@@ -60,7 +85,8 @@ pub enum FaberCliTarget {
     #[value(name = "rust")]
     HirRust,
 
-    /// Canonical Faber re-emission.
+    /// Canonical Faber re-emission through the HIR re-emitter. Single-file
+    /// only: dispatch refuses `--package` for this spelling.
     #[value(name = "faber", alias = "fab")]
     HirFaber,
 
@@ -168,19 +194,28 @@ pub enum FaberCliTarget {
 }
 
 impl FaberCliTarget {
-    /// Return true when emit should reject package mode for canonical Faber output.
+    /// Return true when the spelling is canonical Faber re-emission, for
+    /// which emit refuses package mode (single-file input only).
     pub fn is_faber(self) -> bool {
         matches!(self, Self::HirFaber)
     }
 
     /// Whether this spelling names an engine that runs in memory and has no
     /// build or emit output: `clif-jit` (Cranelift, in this process) and
-    /// `runner` (the MIR interpreter).
+    /// `runner` (the MIR interpreter). `build` and `emit` refuse both by
+    /// name; `run` is their only consumer.
     pub fn is_in_memory_engine(self) -> bool {
         matches!(self, Self::ClifJit | Self::Runner)
     }
 
-    /// Convert to the radix backend target.
+    /// Map the spelling onto the radix backend target.
+    ///
+    /// Every spelling maps, including the engine-only ones: `clif-jit`
+    /// lowers exactly as `clif` does (the difference is the execution
+    /// route), and `runner` maps onto the MIR interpreter target. Callers
+    /// that produce artifacts must refuse those two spellings first
+    /// ([`Self::is_in_memory_engine`]); the mapping itself does not guard
+    /// them.
     pub fn to_radix(self) -> Target {
         match self {
             FaberCliTarget::HirFaber => Target::HirFaber,

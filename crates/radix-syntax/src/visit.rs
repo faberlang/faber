@@ -16,9 +16,10 @@
 //! Guarded walkers count active frames on the current thread. Excess depth calls
 //! [`Visitor::on_depth_exceeded`] and prunes that descent; siblings may still be
 //! visited. The default hook silently ignores the report, so consumers requiring
-//! a complete answer must record failure themselves. Direct recursion through
-//! `SecusClause::Sin` is not guarded by this counter; stack safety for arbitrary
-//! trees or custom callbacks is not verified by the depth limit.
+//! a complete answer must record failure themselves. Every recursion through a
+//! guarded walker acquires a frame, so [`MAX_VISIT_DEPTH`] bounds each chain;
+//! stack safety for arbitrary trees or custom callbacks is still not verified by
+//! the depth limit.
 //!
 //! Walkers return no result or diagnostics, mutate only depth bookkeeping and
 //! visitor state, and do no I/O themselves. Callback effects and panics belong
@@ -920,9 +921,14 @@ fn walk_fac_stmt<V: Visitor>(visitor: &mut V, fac: &FacStmt) {
 /// Walk a `secus` chain's conditions, bodies, and catches in structural order.
 ///
 /// A `Sin` arm exposes its condition and children directly, not through a
-/// `visit_stmt` callback for the nested conditional. Recursive `Sin` tails add
-/// no depth frame, so their chain length is not bounded by [`MAX_VISIT_DEPTH`].
+/// `visit_stmt` callback for the nested conditional. Each clause acquires its
+/// own depth frame, so a recursive `Sin` tail is bounded like any other
+/// recursion: past [`MAX_VISIT_DEPTH`] links the next clause reports
+/// [`DepthExceeded`] and prunes that descent.
 fn walk_secus_clause<V: Visitor>(visitor: &mut V, clause: &SecusClause) {
+    let Some(_frame) = DepthFrame::enter(visitor) else {
+        return;
+    };
     match clause {
         SecusClause::Sin { stmt, .. } => {
             visitor.visit_expr(&stmt.cond);

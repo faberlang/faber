@@ -1,42 +1,57 @@
-//! Pre-lex `+++` TOML frontmatter splitting.
+//! Delimiter-only splitting of optional source-file frontmatter before lexing.
 //!
-//! GRAMMAR:
-//!   sourceFile := frontmatter? program
-//!   frontmatter := '+++' NEWLINE tomlBody NEWLINE '+++' NEWLINE?
+//! Takes borrowed UTF-8 source and returns borrowed TOML/body slices plus the
+//! body's byte offset into the original text. No bytes are rewritten: CRLF and
+//! LF are accepted, and an empty TOML block or empty body is permitted. A missing
+//! block returns the whole source as the body with offset zero.
 //!
-//! Frontmatter is stripped before lexing. The Faber lexer never tokenizes `+++`
-//! delimiters; a line that is only `+++` would otherwise become three `Plus`
-//! tokens.
+//! An opening delimiter must be exactly `+++` on the first line. A leading BOM
+//! is rejected even without frontmatter; an exact delimiter on a later line is
+//! rejected if there was no opening delimiter on line one. With an opening line,
+//! the next exact delimiter ends metadata, even if its text resembles TOML data.
 //!
-//! INVARIANTS
-//! ==========
-//! - Opening `+++` must be the entire first line (no leading comments or BOM).
-//! - When frontmatter is absent, `body` spans the full source and
-//!   `body_byte_offset` is `0`.
-//! - `body_byte_offset` is a byte index into the original source text.
-//! - An empty Faber body after a well-formed frontmatter block is valid.
+//! This module returns structural errors, does not parse TOML, and performs no
+//! I/O or diagnostic emission. `file_frontmatter` decodes the extracted text;
+//! `source::peel_raw_source` composes the two steps. Lexer spans then address the
+//! body; callers retain the offset to relate diagnostics to the original file.
 
+/// Exact delimiter spelling; surrounding spaces are not accepted.
 const DELIMITER: &str = "+++";
+/// Rejected at byte zero so a hidden prefix cannot change delimiter recognition.
 const BOM: char = '\u{FEFF}';
 
-/// Result of peeling optional `+++` frontmatter from a source file.
+/// Borrowed slices and original-text offset from `split_frontmatter`.
+///
+/// For results produced by the splitter, `body` is exactly the suffix beginning
+/// at `body_byte_offset`. The offset is in bytes, not lines or Unicode scalars.
+/// It bounds the metadata prefix only; this type does not prove a body-size limit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitFrontmatter<'a> {
-    /// Raw TOML between delimiters; `None` when the file has no frontmatter block.
+    /// Unparsed text between delimiter lines, including its original line endings.
+    /// `None` means no opening block; `Some("")` means an explicitly empty block.
     pub frontmatter_text: Option<&'a str>,
-    /// Source passed to the Faber lexer (body after the closing delimiter).
+    /// Source after the closing delimiter line, or the full source without a block.
+    /// May be empty and is not checked for Faber syntax here.
     pub body: &'a str,
-    /// Byte offset in the original source where `body` begins.
+    /// Byte offset into the original source at which `body` begins; zero without a block.
+    /// Includes both delimiter lines and the closing line ending, when present.
     pub body_byte_offset: u32,
 }
 
-/// Errors while splitting frontmatter delimiters (not TOML schema validation).
+/// Structural frontmatter failures, before TOML or Faber parsing.
+///
+/// These carry no source span; `Display` supplies a human-readable explanation
+/// for the source-loading layer to wrap in a diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrontmatterError {
+    /// The source starts with a UTF-8 BOM, whether or not a metadata block follows.
     ByteOrderMark,
+    /// An exact delimiter line occurs later, but the first line is not a delimiter.
     OpeningDelimiterNotFirstLine,
+    /// The first line opens metadata but no subsequent closing delimiter is found.
     Unterminated,
-    /// The body begins beyond `u32::MAX` bytes (sources are limited to 4 GB).
+    /// The metadata prefix puts the body offset beyond `u32::MAX` bytes.
+    /// This check does not measure the body's length or the complete source size.
     SourceTooLarge,
 }
 
@@ -55,13 +70,19 @@ impl std::fmt::Display for FrontmatterError {
 
 impl std::error::Error for FrontmatterError {}
 
-/// Split optional `+++` TOML frontmatter from UTF-8 source text.
+/// Split optional `+++` metadata without copying or validating its contents.
+///
+/// Delimiters occupy an entire line, with LF or CRLF endings; the closing line
+/// may end at EOF. The returned body begins after that line and its ending, if
+/// present. Without a first-line opener, input is unchanged unless a later exact
+/// delimiter line is found. Non-delimiter text, including padded `+++`, is not
+/// itself a structural error. TOML decoding belongs to `parse_file_frontmatter`.
 ///
 /// # Errors
 ///
-/// Returns [`FrontmatterError`] when a byte order mark precedes frontmatter,
-/// the opening `+++` is not on the first line, frontmatter is unterminated, or
-/// the body byte offset exceeds `u32::MAX` (source files larger than 4 GB).
+/// Returns [`FrontmatterError`] for a leading BOM, a later delimiter without a
+/// first-line opener, an unclosed block, or a body offset beyond `u32::MAX`.
+/// Does not check body length or enforce a size limit on the complete source.
 pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, FrontmatterError> {
     if source.starts_with(BOM) {
         return Err(FrontmatterError::ByteOrderMark);
@@ -78,6 +99,8 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
         return Ok(SplitFrontmatter { frontmatter_text: None, body: source, body_byte_offset: 0 });
     }
 
+    // Count original bytes rather than rebuilding lines: source offsets must
+    // include both bytes of a CRLF and preserve the exact body suffix.
     let after_open = source
         .char_indices()
         .find(|(_, ch)| *ch == '\n')
@@ -97,6 +120,8 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
         frontmatter_end = cursor;
     }
 
+    // A closing delimiter at EOF legitimately produces an empty body. Only
+    // absence of a closing line is an error, not absence of program text.
     let body_start = body_start.ok_or(FrontmatterError::Unterminated)?;
     let body_byte_offset = u32::try_from(body_start).map_err(|_| FrontmatterError::SourceTooLarge)?;
     let frontmatter_text = &source[after_open..frontmatter_end];
@@ -104,6 +129,9 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
     Ok(SplitFrontmatter { frontmatter_text: Some(frontmatter_text), body: &source[body_start..], body_byte_offset })
 }
 
+/// Find the first exact delimiter's zero-based line number without TOML context.
+/// Used only without a first-line opener, so later delimiters cannot silently
+/// pass through to lexing as if they were ordinary program text.
 fn delimiter_line_index(source: &str) -> Option<usize> {
     source
         .lines()

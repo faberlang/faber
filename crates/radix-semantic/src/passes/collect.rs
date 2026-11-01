@@ -1,43 +1,51 @@
-//! AST declaration collection for the semantic front end.
+//! Top-level declaration collection before AST name and type resolution.
 //!
-//! `collect` is the first semantic pass after parsing. It performs a shallow
-//! scan of top-level AST statements and reserves [`DefId`](radix_hir::DefId)
-//! entries in the resolver for declarations that later phases must be able to
-//! reference. It intentionally does not inspect function bodies, lower type
-//! expressions, or infer values; its job is to make forward references possible
-//! and make duplicate top-level names unambiguous before resolution starts.
+//! `collect` reads parser AST and mutates the caller's resolver in its current scope. The semantic
+//! coordinator supplies the module/global scope after registering builtins and locale type
+//! spellings. Names and spans must belong to the same source/interner as the resolver. New symbol
+//! records have fresh resolver-local `DefId`s, no type, and `mutable == false`; later resolution
+//! and HIR lowering establish declaration details. The accepted type-table argument is not read or
+//! changed here.
 //!
-//! INVARIANTS
-//! ==========
-//! - The input is still parser AST; HIR does not exist yet.
-//! - Every accepted top-level declaration receives exactly one resolver symbol.
-//! - Duplicate names in the current resolver scope are hard semantic errors.
-//! - Enum and union variants are registered as named symbols so pattern
-//!   resolution can validate variant spelling without typechecking.
-//! - Imported names bind the user-visible name: an alias when present, otherwise
-//!   the imported name itself.
+//! This is a shallow declaration scan, not a body visitor or import loader. It registers named
+//! declarations, parent-qualified enum/union variants, module import bindings, and selective-import
+//! locals so later statements can refer forward. Variants do not occupy the bare-name scope. Import
+//! aliases and inferred names select the caller-visible binding; checking exports against imported
+//! interfaces and building schema columns belong to `resolve.rs` and the resolver's import
+//! machinery.
 //!
-//! ERROR STRATEGY
-//! ==============
-//! The pass accumulates duplicate-definition and invalid-top-level-binding
-//! diagnostics instead of stopping at the first failure. Later semantic phases
-//! should not run after collect errors because ambiguous or missing `DefId`s
-//! would make name resolution unreliable.
+//! Errors accumulate in source traversal order while successfully inserted symbols remain visible;
+//! even failed symbol insertion can consume a definition ID. There is no rollback. Default-name
+//! import ambiguity, duplicate selective aliases, ordinary duplicate definitions, and unsupported
+//! top-level destructuring produce structured semantic errors. Existing module import bindings may
+//! be reused, and the resolver permits module bindings over type names, so not every repeated
+//! spelling is a duplicate. The coordinator stops before HIR lowering on collection errors. This
+//! pass neither reads imported files nor launches tools, and it does not validate other top-level
+//! statement kinds.
 
 use crate::{Resolver, SemanticError, SemanticErrorKind, Symbol, SymbolKind, TypeTable};
 use radix_syntax::{Program, StmtKind};
 
-/// Register top-level AST declarations in the resolver before name resolution.
+/// Reserve top-level definition identities for subsequent AST resolution and HIR lowering.
 ///
-/// This pass establishes the global symbol set that makes same-file forward
-/// references legal. The `TypeTable` parameter is intentionally unused here:
-/// collect creates identities, while resolve/typecheck are responsible for
-/// lowering type expressions and assigning type information to symbols.
+/// Supply a parsed `program` and its resolver with the intended module scope current. Existing
+/// builtin, locale-type, and preseeded module bindings are allowed; this pass does not create or
+/// exit a scope. `program` is read-only, `_types` is unchanged, and successful definitions are
+/// inserted with no type information. Imports bind aliases when present, otherwise their selected
+/// names; selective members become local symbols rather than module namespace symbols.
+///
+/// `Ok(())` means only that collection found no errors, not that names, types, imports, or
+/// executable statements are valid. Repeated collection is not generally idempotent: module
+/// bindings can be reused, but ordinary declarations collide. Enum/union variants are unique within
+/// their parent, not across unrelated parents. Unsupported top-level statements are left for later
+/// phases.
 ///
 /// # Errors
 ///
-/// Returns duplicate definition and related collection errors as a list of
-/// [`SemanticError`]s.
+/// Returns a nonempty list of structured `SemanticError`s for duplicates, ambiguous inferred import
+/// names, repeated selective aliases, or a top-level variable pattern other than one identifier.
+/// Processing continues after errors, retaining earlier and later successful insertions in
+/// `resolver`; callers must not lower this partial state as if collection had succeeded.
 pub fn collect(
     program: &Program,
     resolver: &mut Resolver,
@@ -46,7 +54,8 @@ pub fn collect(
     let mut errors = Vec::new();
     // Namespace bindings introduced by this file's imports, with whether each
     // is a default (path- or `regio`-derived) name. Two imports that would
-    // bind the same default name are ambiguous (D7.7); alias one.
+    // bind the same default name are ambiguous; an explicit alias disambiguates them.
+    // This list tracks named/wildcard namespace imports, not selective local imports.
     let mut import_bindings: Vec<(radix_lexer::Symbol, bool)> = Vec::new();
 
     for stmt in &program.statements {
@@ -104,9 +113,8 @@ pub fn collect(
                 );
             }
             StmtKind::Schema(decl) => {
-                // The schema name is a type-namespace identity (per the
-                // typus/genus declared-type precedent) and never a runtime
-                // value; resolve builds the ordered column metadata.
+                // Only the schema's type identity is needed for forward references here;
+                // resolve owns its ordered column metadata, not a runtime value binding.
                 define_symbol(
                     resolver,
                     &mut errors,
@@ -123,6 +131,8 @@ pub fn collect(
                     decl.name.span,
                     SymbolKind::Enum,
                 );
+                // Variant insertion needs a valid parent; a duplicate enum name must not attach
+                // this declaration's members to the earlier definition.
                 for member in &decl.members {
                     if let Some(enum_def) = enum_def
                         && resolver
@@ -141,6 +151,8 @@ pub fn collect(
                     decl.name.span,
                     SymbolKind::Enum,
                 );
+                // A union uses the same parent-qualified variant namespace as an enum, so equal
+                // variant spellings in different parents need not collide.
                 for variant in &decl.variants {
                     if let Some(enum_def) = enum_def
                         && resolver
@@ -192,11 +204,9 @@ pub fn collect(
                     import_bindings.push((alias.name, false));
                     define_import_symbol(resolver, &mut errors, alias.name, alias.span, false);
                 }
-                // EOT-2M: each selective member binds a caller-owned immutable
-                // local named by the alias when spelled, the exported name
-                // otherwise. Member resolution against the imported file
-                // interface happens in resolve; here the locals must exist and
-                // be distinct within the list.
+                // Selective members need local identities before resolution checks the imported
+                // interface. Detect duplicate aliases within this list separately so that error
+                // keeps its specific issue instead of becoming a generic scope collision.
                 radix_syntax::ImportKind::Selective { members } => {
                     let mut bound = Vec::new();
                     for member in members {
@@ -234,7 +244,10 @@ pub fn collect(
 }
 
 /// Whether an import binding repeats an earlier import's name where at least
-/// one of the two is a default name nobody spelled (D7.7: "alias one").
+/// one of the two is an inferred default rather than an explicitly selected binding.
+///
+/// Ordinary explicit/explicit duplicates are left to resolver insertion. `earlier` contains only
+/// namespace imports from this collection call; an empty list never collides.
 fn default_import_name_collides(
     earlier: &[(radix_lexer::Symbol, bool)],
     name: radix_lexer::Symbol,
@@ -245,6 +258,11 @@ fn default_import_name_collides(
         .any(|&(bound, bound_default)| bound == name && (is_default || bound_default))
 }
 
+/// Reuse a visible module binding or reserve a new namespace import symbol.
+///
+/// `inferred` selects the inferred-name collision diagnostic for an existing non-type value. Type
+/// entries can be replaced by module bindings under the resolver's namespace policy. Reusing a
+/// module is intentionally idempotent and does not verify that its import path matches this source.
 fn define_import_symbol(
     resolver: &mut Resolver,
     errors: &mut Vec<SemanticError>,
@@ -276,6 +294,11 @@ fn define_import_symbol(
     define_symbol(resolver, errors, name, span, SymbolKind::Module);
 }
 
+/// Allocate an untyped, initially immutable symbol and attempt current-scope insertion.
+///
+/// `Some` is the fresh inserted identity. `None` appends a generic duplicate-definition diagnostic
+/// without replacing the existing binding; the allocated ID is still consumed. Declaration-specific
+/// type and mutability facts are deferred to resolution rather than inferred from `kind` here.
 fn define_symbol(
     resolver: &mut Resolver,
     errors: &mut Vec<SemanticError>,
