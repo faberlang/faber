@@ -6148,9 +6148,7 @@ impl FunctionBuilder<'_> {
             Type::SizedNumeric(Primitive::Numerus, width) => width
                 .integer_range()
                 .and_then(|(min, max)| Some((i64::try_from(min).ok()?, i64::try_from(max).ok()?))),
-            Type::Primitive(Primitive::Numerus) if self.context.range_guard_i64_edges => {
-                Some((i64::MIN, i64::MAX))
-            }
+            Type::Primitive(Primitive::Numerus) if self.context.range_guard_i64_edges => Some((i64::MIN, i64::MAX)),
             _ => None,
         }
     }
