@@ -20,22 +20,22 @@
 //! - **Stable ids only**: partitions reference the semantic program by
 //!   launch/buffer ids, the program's own kernel index space, and
 //!   `(buffer, version, producing launch)` result triples — never by name,
-//!   order, or binding position.
-//! - **Closed collective set**: [`CollectiveKind::Broadcast`] is the only
-//!   admitted collective; the enum has no variant for any other kind, so no
-//!   plan can name one.
-//! - **Labeled transfers**: every transfer is labeled
-//!   [`TransportPath::HostStaged`] and carries byte count, direction,
-//!   dtype/layout, producer/consumer content versions, and a completion
-//!   boundary.
-//! - **Completion boundaries, not generations**: an
-//!   [`ExecutionCommitBoundary`] names the barrier/launch set that commits a
-//!   value; it is deliberately not a value-generation number.
-//! - **Deterministic derivation**: `derive` is a pure function — identical
-//!   input yields identical output, byte-for-byte.
+//!   order, or binding position (A3).
+//! - **Admissible collectives (v1)**: [`CollectiveKind::Broadcast`] only;
+//!   AllReduce/AllGather/AllToAll/ReduceScatter are declared unsupported and
+//!   fail before launch (T2 §3/§8).
+//! - **Host-staged transfers**: every transfer is labeled
+//!   [`TransportPath::HostStaged`] (T2 §7 — silent host staging forbidden)
+//!   and carries byte count, direction, dtype/layout, producer/consumer
+//!   generations, and a completion boundary.
+//! - **`ExecutionCommitBoundary`**, never "execution generation" (naming
+//!   contract §3).
+//! - **Deterministic derivation**: `derive` is a pure function —
+//!   identical input yields byte-identical output (exit-gate bullet 1).
 //! - **N=1 synthesis**: `synthesize` is a pure constructor — a
-//!   single-device program becomes a one-partition plan with an empty
-//!   communication graph.
+//!   single-device `DeviceProgram` becomes a 1-partition plan with an
+//!   empty communication graph (MD3H-R1 / MD-A15). Run-time only; never
+//!   hashed into A10 program bytes.
 //! - **Canonical encoding**: [`encode_logical_plan`] is the stable
 //!   field-ordered byte substrate behind the FMIR logical-plan identity
 //!   hash.

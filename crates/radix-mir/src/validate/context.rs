@@ -350,10 +350,8 @@ impl<'a> MirValidationContext<'a> {
 
     /// Rebuild cached zero-based tags from every variant list, discarding the old cache.
     ///
-    /// Call after inserting, removing, or reordering `enum_variants`;
-    /// [`crate::ValidatedMir::new`] does so automatically. Each variant must occur only once
-    /// across all lists and agree with `variant_parents`: this method does not check either
-    /// condition, and duplicate keys overwrite according to map iteration order.
+    /// Call after bulk inserts into `enum_variants` (lowerers populate that map
+    /// directly). `ValidatedMir::new` runs this automatically.
     pub fn rebuild_variant_positions(&mut self) {
         self.variant_positions.clear();
         for variants in self.enum_variants.values() {

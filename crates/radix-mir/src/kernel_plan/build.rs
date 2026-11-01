@@ -414,10 +414,16 @@ impl CollectionKernelPlan {
 
     /// Construct a declared distributed-sum recipe with a shared-memory tree fallback.
     ///
-    /// `length` is the source buffer's logical element count, supplied by the caller from the
-    /// kernel signature. Declaration metadata and term-body MIR are cloned, not revalidated.
-    /// The lane width determines shared slots, the halving-tree barrier schedule, and
-    /// `ceil(length / lane_width)` partial outputs; the padding policy is zero-fill.
+    /// Like the transformer recipes, the filum sum has **no**
+    /// `CollectionOpContract` variant: the declaration facts come from the
+    /// `MirIntrinsic::FilumReduce` runtime call the module lowering emitted
+    /// (filum metadata, term-body MIR, coordinate binders), and `length` is
+    /// the source buffer's element count resolved from the kernel signature
+    /// — never guessed from the body. The tree-floor facts
+    /// (`workgroup_x`, `shared_memory`, `barriers`, `oob_padding`) mirror
+    /// the [`CollectionKernelPlan::TreeReduction`] recipe exactly, so a
+    /// backend with no native collective arm emits the shared-memory tree
+    /// floor by construction (the plan law of this module).
     ///
     /// Returns `None` for zero length or a lane width that is zero or not a power of two.
     /// The constructor does not enforce the shared-memory limit; call [`Self::validate`] before

@@ -89,11 +89,9 @@ impl std::fmt::Display for MirTypeError {
 
 impl std::error::Error for MirTypeError {}
 
-/// Per-function local/temp type lookup used by `place_base_ty`.
-///
-/// Re-exported from the shared local-type lookup implementation. Implementations supply
-/// slot types in their owning function's ID namespace; `None` means no type is available
-/// for that slot. This interface does not resolve place projections.
+/// Shared `MirType` lookup for place-base resolution, re-exported here for
+/// the public `radix_mir::ty` surface (the trait itself lives in
+/// `crate::local_ty`, where the shared params-then-locals lookup also lives).
 pub use crate::local_ty::MirTypeLookup;
 
 /// Unwrap aliases followed by one option or union layer to a semantic payload type.

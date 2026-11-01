@@ -137,9 +137,11 @@ pub struct SourceSpanFact {
 
 /// Closed expression vocabulary for operations admitted by the shared device classifiers.
 ///
-/// The collection classifier in `device_program_plans` and [`is_admitted_tensor_unary`] decide
-/// admission; this enum names only the subset that the expression builder can represent. An
-/// admitted collection operation with no name here is still refused, rather than approximated.
+/// Collection-op membership is decided by `is_elementwise_collection_op`;
+/// `Relu`/`Gelu` name both their collection and tensor-unary spellings, and
+/// `Tanh`/`Exp`/`Sqrt`/`F16Round` name the admitted tensor unaries
+/// ([`is_admitted_tensor_unary`]) that have no collection spelling. The enum
+/// only names an already-classified op; it never re-derives admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementwiseOp {
     /// Per-element addition from [`MirCollectionOp::TensorAdd`].
@@ -373,27 +375,11 @@ impl std::error::Error for ElementwiseBarrierError {}
 
 /// Compose the selected local result of a typed device slice into a per-element expression.
 ///
-/// `function` and `validation` must describe the same semantic arena and layout IDs. The caller
-/// must establish MIR well-formedness, legal terminators, and effect safety: this routine checks
-/// exactly one block, but does not validate its terminator or reject every non-elementwise effect.
-/// [`crate::kernel_decomposition`] supplies a synthetic function for each candidate slice.
-///
-/// A normal or alternate return's local is preferred as output; otherwise the last statement with
-/// a local destination supplies it. Its pure-forward chain must end at an admitted producer. Each
-/// recorded producer/forward destination has at most one read occurrence across the body and
-/// terminator. Reads in otherwise unused statements still count; fill's shape-only receiver does
-/// not. Unprojected candidate writes with no reads are skipped unless they target parameters.
-/// Projected destinations are refused before liveness filtering.
-///
-/// The owned result preserves operator nesting, MIR argument order, and statement-ordered producer
-/// provenance. Inputs are deduplicated external locals with explicit mappings to the final shape.
-/// Coverage includes all recorded producers/forwards, not just the selected expression's ancestry;
-/// callers using it to replace statements must separately exclude independent work in the slice.
-/// Direct tensor rows require literal axes; type aliases are not peeled during shape extraction.
-/// Layout lookup is best effort and can leave `shape.layout` as `None` on success.
-///
-/// No MIR is changed and no diagnostic is emitted. Type-preserving forward checks can populate
-/// semantic equality caches in the supplied type table.
+/// Classification uses [`is_recipe_op`] / `is_elementwise_collection_op`
+/// (the `kernel_plan/` recipe-authority boundary). Shapes come from the
+/// type table; layout is consulted from the validation layout table; reads
+/// come from `crate::read_analysis`. The expression preserves MIR operand
+/// order and never reassociates.
 ///
 /// # Errors
 ///
