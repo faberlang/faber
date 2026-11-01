@@ -4,6 +4,11 @@
 //! resolver's root rule (`faber.toml` else `<home>/<name>/src`). It does not
 //! parse `cista.toml`, does not discover store/lock roots, and does not
 //! re-derive `LibraryProvider` from a manifest.
+//!
+//! Failures are classed: usage for an invalid name or non-library package,
+//! config for a missing home, no-input for an unknown provider or source
+//! root, and the diagnostic's own class otherwise. The command prints the
+//! resolved checkout header only after resolution succeeds.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -23,14 +28,39 @@ use faber_cli::library::{
 /// need it must use [`specifier_identity`] on `name`.
 #[derive(Debug)]
 pub(crate) struct DevLibraryCheckout {
+    /// The provider name as given; also the import-specifier segment that
+    /// identity is derived from.
     pub name: String,
+    /// The resolved library home the checkout was found under.
     pub home: ResolvedLibraryHome,
+    /// `<home>/<name>`: the provider's checkout directory.
     pub provider_repo: PathBuf,
+    /// Directory the interface graph's `*.fab` files are collected from.
     pub source_root: PathBuf,
+    /// Which root rule located the package (`faber.toml` or the `src`
+    /// fallback).
     pub root_rule: LibraryRootRule,
+    /// Package spec handed to package analysis, with the entry widened to
+    /// the whole source root.
     pub spec: PackageSpec,
 }
 
+/// Failure of `faber check-library` before or during analysis. Each variant
+/// knows its sysexits class; `exit_status` and `into_message` turn one into
+/// the process outcome:
+///
+/// * `InvalidName` — the name is not a valid provider segment (nonempty,
+///   `[A-Za-z0-9_-]`).
+/// * `MissingLibraryHome` — no library home is configured: neither
+///   `--library-home` nor a manifest `[paths] library_home`; this command
+///   deliberately does not install the embedded home.
+/// * `UnknownProvider` — `<home>/<name>` is not a directory.
+/// * `MissingSourceRoot` — the provider checkout has neither `faber.toml`
+///   nor `src/`.
+/// * `NotALibrary` — the checkout's manifest declares a non-`lib` build
+///   kind; application packages belong to `faber check`.
+/// * `Diagnostic` — a structured diagnostic from a manifest read or
+///   package discovery failure.
 #[derive(Debug)]
 pub(crate) enum CheckLibraryError {
     InvalidName {
@@ -64,6 +94,8 @@ impl CheckLibraryError {
         }
     }
 
+    /// The one-line stderr message for this failure. Companion of
+    /// `exit_status`; the command prints and exits with both.
     fn into_message(self) -> String {
         match self {
             Self::InvalidName { name } => {
@@ -97,6 +129,8 @@ impl CheckLibraryError {
     }
 }
 
+/// Refuse a name that is not a valid provider segment (nonempty,
+/// `[A-Za-z0-9_-]`) before any filesystem access.
 fn validate_provider_name(name: &str) -> Result<(), CheckLibraryError> {
     if is_valid_provider_segment(name) {
         Ok(())
@@ -108,12 +142,17 @@ fn validate_provider_name(name: &str) -> Result<(), CheckLibraryError> {
 }
 
 /// Resolve `<name>` from the library home using the resolver root rule.
+/// Fails with [`CheckLibraryError::MissingLibraryHome`] when no home is
+/// configured.
 pub(crate) fn resolve_dev_library(name: &str) -> Result<DevLibraryCheckout, CheckLibraryError> {
     validate_provider_name(name)?;
     let home = resolved_library_home().ok_or(CheckLibraryError::MissingLibraryHome)?;
     resolve_dev_library_from(name, home)
 }
 
+/// Resolve `<name>` from a caller-supplied home instead of the ambient one.
+/// Same root rule and errors as [`resolve_dev_library`]; used by tests and
+/// other holders of an already-resolved home.
 pub(crate) fn resolve_dev_library_from(
     name: &str,
     home: ResolvedLibraryHome,
@@ -142,6 +181,13 @@ pub(crate) fn resolve_dev_library_from(
     })
 }
 
+/// Build the package spec for the located root.
+///
+/// A `faber.toml` root must declare `build.kind = "lib"` — an application
+/// package is refused — and its spec's entry widens to the whole source root
+/// so analysis covers the full interface graph. A `src/` fallback root has
+/// no manifest: the spec marks it manifest-less with `src/` as both source
+/// root and entry.
 fn spec_for_root_rule(
     name: &str,
     provider_repo: &Path,
@@ -178,6 +224,9 @@ fn spec_for_root_rule(
     }
 }
 
+/// The `key=value` header `faber check-library` prints before analysis:
+/// resolved home and provenance, name, specifier identity, source root, and
+/// root rule, one per line.
 pub(crate) fn render_checkout(checkout: &DevLibraryCheckout) -> String {
     format!(
         "library_home={}\nlibrary_home_source={}\nname={}\nidentity={}\nroot={}\nroot_rule={}\n",
@@ -190,6 +239,10 @@ pub(crate) fn render_checkout(checkout: &DevLibraryCheckout) -> String {
     )
 }
 
+/// The compilation target to check against: the manifest `[build] target`
+/// when a `faber.toml` root declares one, else the default (`HirRust`). A
+/// manifest that cannot be read propagates its diagnostic; the `src`
+/// fallback root has no manifest to consult.
 fn check_target(
     provider_repo: &Path,
     root_rule: LibraryRootRule,
@@ -203,8 +256,14 @@ fn check_target(
     }
 }
 
-/// Analyze the library interface graph. Does not include `.proba`.
+/// Analyze the library interface graph and return its diagnostics, warnings
+/// included. `.proba` test sources are not part of the graph. Setup failures
+/// (target, locale, resolver) come back as a one-element vector so callers
+/// can treat the result uniformly.
 pub(crate) fn check_dev_library(checkout: &DevLibraryCheckout) -> Vec<Diagnostic> {
+    // Locale resolution probes the manifest for a faber.toml root; a src/
+    // fallback root has no manifest, so the source root stands in as the
+    // probe path.
     let locale_input = match checkout.root_rule {
         LibraryRootRule::FaberToml => checkout.provider_repo.as_path(),
         LibraryRootRule::SrcFallback => checkout.source_root.as_path(),
@@ -229,6 +288,7 @@ pub(crate) fn check_dev_library(checkout: &DevLibraryCheckout) -> Vec<Diagnostic
         &config,
         checkout.spec.clone(),
         &resolver,
+        // No .proba sources and no test filter: the interface graph alone.
         false,
         None,
         &faber_cli::package::faber_analysis_seams(),
@@ -238,6 +298,11 @@ pub(crate) fn check_dev_library(checkout: &DevLibraryCheckout) -> Vec<Diagnostic
     }
 }
 
+/// Run `faber check-library`: resolve the named library, print the checkout
+/// header, analyze the interface graph, and print its diagnostics. Exits 0
+/// after `ok: <name>` when no diagnostic is an error, and with the classed
+/// resolution status or `DATA_ERROR` otherwise; nothing is analyzed when
+/// resolution fails.
 pub(super) fn cmd_check_library(args: CheckLibraryArgs) {
     let checkout = match resolve_dev_library(&args.name) {
         Ok(checkout) => checkout,
