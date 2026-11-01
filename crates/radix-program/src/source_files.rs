@@ -1,13 +1,38 @@
-//! Stable, package-contained discovery of Faber source files.
+//! Filesystem discovery and parsing of individual package sources.
+//!
+//! Discovery returns sorted `.fab` paths, plus `.proba` paths when requested,
+//! after checking canonical containment and source-count/metadata-byte limits.
+//! Returned paths retain the spelling rooted at the caller's `source_root`;
+//! canonical paths are used for containment checks, not for deduplication.
+//! Directory aliases are followed without a visited-directory set, so callers
+//! must supply an acyclic directory tree. These checks are not a filesystem
+//! snapshot or a sandbox against concurrent path changes.
+//!
+//! Loading reads one UTF-8 file, peels frontmatter, selects its reader pack,
+//! and returns parsed syntax with its own interner and body-relative spans.
+//! It does not resolve imports or establish analyzed HIR. The `analyze` module
+//! consumes these results to build `PackageFile` values and the package graph;
+//! manifest/frontmatter compatibility rules live in `frontmatter`.
+//!
+//! Discovery fails closed with diagnostics rather than returning partial paths.
+//! Loading appends diagnostics to the caller's collection and returns `None`
+//! on failure; advisory diagnostics may accompany success. Files and locale
+//! packs are read, but this module writes no files and launches no processes.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Maximum number of Faber source files discovered under one package source
-/// root. This bounds directory volume before parsing or analysis begins.
+/// Maximum selected source-path count accepted by one directory discovery.
+///
+/// Both `.fab` and included `.proba` paths count, including aliases of the same
+/// file. Exactly this many paths is allowed; the next one fails discovery.
+/// Direct single-file loads do not enforce this limit.
 pub const MAX_PACKAGE_SOURCE_FILES: usize = 4096;
-/// Maximum aggregate byte length of Faber source files discovered under one
-/// package source root.
+/// Maximum sum of selected files' metadata lengths, in bytes, per discovery.
+///
+/// The limit includes frontmatter and counts aliases separately. It does not
+/// measure directory entries or verify that files keep the same size when
+/// later read. A sum equal to the limit is accepted; overflow is rejected.
 pub const MAX_PACKAGE_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
 use radix_module::diagnostics::Diagnostic;
@@ -22,27 +47,62 @@ use crate::library::LocaleLoader;
 use crate::manifest::FaberManifest;
 use radix_module::diagnostics::DiagnosticConvert;
 
+/// Parsed source and the reader context required for package graph loading.
+///
+/// `load_package_source` constructs this only after successful lexing and
+/// parsing. Keep `program` with `interner`: its symbols belong to that interner,
+/// and its spans index `body`, not `raw_source`. This is untyped syntax, not a
+/// certificate of successful semantic analysis.
+///
+/// Fields are public for transfer into the package carrier; manual construction
+/// must preserve the same text, offset, and interner relationships.
 pub struct LoadedPackageSource {
+    /// Complete UTF-8 file contents, including any frontmatter delimiters.
     pub raw_source: String,
+    /// Peeled source text supplied to the lexer and parser.
     pub body: String,
+    /// Byte offset where `body` begins in `raw_source`; zero without frontmatter.
     pub body_byte_offset: u32,
+    /// Parsed `+++` metadata, or `None` when the file has no frontmatter block.
     pub frontmatter: Option<FileFrontmatter>,
+    /// Reader pack used for parsing and retained for subsequent analysis.
+    ///
+    /// The loader currently always returns `Some`, resolving a missing selection
+    /// to the driver's English default or failing. The optional carrier also
+    /// permits manually constructed values with no retained pack.
     pub locale_pack: Option<radix_module::locale::LocalePack>,
-    /// A locale is declared by `--locale`, the manifest, or the source
-    /// frontmatter; the product default is not a declaration.
+    /// Whether reader selection was explicit in config, manifest, or frontmatter.
+    ///
+    /// The default pack alone is not a declaration. Analysis uses this flag to
+    /// distinguish a deliberate selection from a default eligible for advisory
+    /// wrong-locale detection; it does not record which declaration won.
     pub locale_declared: bool,
+    /// Successfully parsed, not yet resolved or typechecked source program.
     pub program: Program,
+    /// Symbol storage belonging to `program`; do not substitute another file's.
     pub interner: Interner,
 }
 
-/// Walk `source_root` for package sources.
+/// Discover selected source paths recursively beneath `source_root`.
 ///
-/// - Always includes `*.fab` product modules.
-/// - When `include_proba` is true (the `faber test` path), also includes
-///   `*.proba` test sources. Normal `faber build` / `faber run` keep
-///   `include_proba = false` so tests never enter the production graph.
+/// Includes lowercase `.fab` extensions and, when `include_proba` is true,
+/// lowercase `.proba` extensions. Hidden directories are not skipped. Results
+/// are sorted by path and retain the input root's spelling; an empty tree
+/// succeeds with an empty vector. The caller must provide a directory tree
+/// without directory-symlink cycles: canonical containment is checked for every
+/// entry, but canonical directory identities are not tracked.
+///
+/// This reads directory entries and file metadata, not source contents. Paths
+/// may change before the caller loads them; containment is checked at traversal
+/// time only. The source limits apply before any test-source filter is applied.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+///
+/// Returns I/O diagnostics for unreadable roots, entries, or metadata, and a
+/// `PKG001` diagnostic for an entry resolving outside the canonical root.
+/// These failures accumulate and suppress the entire path result. Exceeding
+/// either source limit, including byte-count overflow, returns immediately with
+/// a single limit diagnostic instead of any previously accumulated failures.
 pub fn package_source_files(
     source_root: &Path,
     include_proba: bool,
@@ -77,6 +137,8 @@ pub fn package_source_files(
                     continue;
                 }
             };
+            // Check every entry before deciding whether to descend or select
+            // it: even an otherwise ignored entry must not escape the root.
             if !canonical_path.starts_with(&canonical_root) {
                 diagnostics.push(
                     crate::package_diagnostic_error(format!(
@@ -144,6 +206,10 @@ pub fn package_source_files(
     }
 }
 
+/// Describe a discovery limit using machine-readable observed/limit arguments.
+///
+/// The canonical root identifies the failed traversal rather than blaming the
+/// last file visited, whose position depends on directory iteration order.
 fn package_source_limit_diagnostic(
     source_root: &Path,
     issue: &str,
@@ -158,6 +224,11 @@ fn package_source_limit_diagnostic(
         .with_arg("limit", limit)
 }
 
+/// Test the final extension without reading or canonicalizing the path.
+///
+/// Accepts exactly `.fab`, or `.proba` when `include_proba` is true. Missing,
+/// non-UTF-8, and differently cased extensions are rejected. This is a naming
+/// predicate, not a check that the path exists or names a regular file.
 #[must_use]
 pub fn is_package_source_path(path: &Path, include_proba: bool) -> bool {
     match path.extension().and_then(|extension| extension.to_str()) {
@@ -167,6 +238,10 @@ pub fn is_package_source_path(path: &Path, include_proba: bool) -> bool {
     }
 }
 
+/// Recognize the exact lowercase `.proba` extension without filesystem access.
+///
+/// Missing or non-UTF-8 extensions return false. Existence and file type are
+/// left to the caller, just as for `is_package_source_path`.
 #[must_use]
 pub fn is_proba_source_path(path: &Path) -> bool {
     path.extension().and_then(|extension| extension.to_str()) == Some("proba")
@@ -176,6 +251,34 @@ pub fn is_proba_source_path(path: &Path) -> bool {
 #[path = "source_files_test.rs"]
 mod source_files_test;
 
+/// Read and parse one package source, retaining its text and reader context.
+///
+/// `manifest`, when present, must describe this file's package. It supplies
+/// frontmatter compatibility checks and enables bodyless functions only when
+/// `build.kind` is `lib`. This function neither discovers nor validates the
+/// whole manifest, and does not apply directory-discovery size limits. It also
+/// does not check the path's extension or canonical containment; discovery and
+/// import-resolution callers own those checks.
+///
+/// Reader selection is explicit config first, then file frontmatter, then a
+/// configured pack, then `locale_loader(path, None)`, then the driver's English
+/// default. A declared frontmatter locale must yield a pack from the loader;
+/// it may not silently select the default. Manifest locale selection itself is
+/// the caller/configuration loader's responsibility, not a lookup here.
+///
+/// Appends this file's diagnostics without clearing existing entries. Lexer
+/// and parser spans remain body-relative; newly produced diagnostic line
+/// numbers are adjusted for frontmatter. Warnings and locale advisories can
+/// accompany `Some`, so success does not imply an empty diagnostic collection.
+/// Import binding, semantic analysis, and HIR construction happen later.
+///
+/// # Errors
+///
+/// Returns `None` after appending diagnostics for read/UTF-8 failures, malformed
+/// frontmatter, manifest conflicts, unavailable or invalid reader packs, lexer
+/// errors, parser errors, or a successful parse lacking a program. Failed parses
+/// are not returned as recovered syntax. A locale-loader error is forwarded as
+/// supplied, so the callback is responsible for its own diagnostic file context.
 pub fn load_package_source(
     path: &Path,
     manifest: Option<&FaberManifest>,
@@ -228,11 +331,12 @@ pub fn load_package_source(
         body, frontmatter, ..
     } = peeled;
     let body = body.to_owned();
+    // Keep earlier files' diagnostics untouched when translating body-relative
+    // lines back to physical lines, including an inserted wrong-locale note.
     let source_diagnostic_start = diagnostics.len();
-    // WHY: a wrong-locale read hides behind this file's lex and parse errors.
-    // The note is advisory only; it never changes the locale the file is read in.
-    // A source with no declared locale reads the no-locale default (`en`).
-    // The resolved pack also feeds analysis.
+    // A wrong-locale read can hide behind lex and parse errors. The note is
+    // advisory only; it never retries parsing under another reader pack.
+    // Retain the effective default pack so later analysis uses the same reader.
     let locale_pack = match locale_pack {
         Some(pack) => Some(pack),
         None => match radix_module::driver::default_code_pack(config) {
@@ -345,6 +449,13 @@ pub fn load_package_source(
     })
 }
 
+/// Resolve declared/configured reader selection before applying the default.
+///
+/// The outer `None` means a diagnostic was appended and loading must stop;
+/// `Some(None)` means no pack was supplied and the caller must load the default.
+/// An explicit config selection bypasses frontmatter locale validation, even
+/// when that explicit selection contains no pack. Otherwise a frontmatter
+/// declaration must load successfully, and loader diagnostics are preserved.
 fn resolve_locale_pack(
     path: &Path,
     config: &Config,
