@@ -61,18 +61,11 @@ const FOLD_CEILING_BITS: u64 = 1 << 20;
 
 /// Evaluate a supported literal-only integer expression to an owned exact value.
 ///
-/// Recognizes integer/big-integer literals, unary negation and bitwise complement,
-/// and binary `+`, `-`, `*`, floor division/remainder, bitwise operations, and shifts.
-/// Does not read `expr.ty`, follow paths, unwrap conversions, or inspect checker
-/// state. Bitwise operations use infinite two's-complement semantics; right shift
-/// is arithmetic. The borrowed HIR is not changed and no diagnostics are emitted.
-///
-/// `None` means an unsupported expression/operator, malformed big-literal digits,
-/// zero divisor, negative shift count, unrepresentable left-shift count, or a binary
-/// fold declined by the bit-length ceiling. Binary folds try checked `i128` first
-/// and then `Magnus`; literal parsing and unary operations do not apply that ceiling.
-/// This is a foldability query, not a guarantee that the expression is well-typed
-/// or that its value fits its eventual destination slot.
+/// Floor division and remainder follow ruling 14; every operator computes the
+/// exact value (ruling 17). The fold runs on `i128` while both operands fit
+/// it and on the shared bignum otherwise, so it never gives up on size; it
+/// gives up only on a zero divisor, a negative shift count and the
+/// `FOLD_CEILING_BITS` ceiling.
 #[must_use]
 pub fn const_int_exact(expr: &HirExpression) -> Option<Magnus> {
     match &expr.kind {
