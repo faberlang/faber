@@ -1,13 +1,15 @@
 //! Pure path-pattern selection for package test-source loading.
 //!
 //! The package loader in `analyze` applies these filters to `.proba` roots;
-//! production `.fab` modules remain available through imports. Patterns match
-//! normalized relative-path text, with excludes taking precedence over includes.
-//! Only `*` is special, and it crosses directory separators.
+//! production `.fab` modules remain available through imports. This selects
+//! source files, not individual test names, suites, or tags within those files.
+//! Patterns match normalized relative-path text, with excludes taking precedence
+//! over includes. Only `*` is special, and it crosses directory separators.
 //!
-//! No files are read and no diagnostics are produced. Path normalization is
-//! lexical and lossy, not a containment check: callers supply paths in a common
-//! source-root namespace. Discovery and import safety checks live elsewhere.
+//! No files are read and no diagnostics are produced; patterns have no separate
+//! validation step. Path normalization is lexical and lossy, not a containment
+//! check: callers supply paths in a common source-root namespace. Discovery and
+//! import safety checks live in `source_files` and `import_graph`, respectively.
 
 use std::path::{Component, Path};
 
@@ -24,8 +26,10 @@ use std::path::{Component, Path};
 pub struct TestSourceFilter {
     /// Alternatives that admit a path; empty means no inclusion restriction.
     /// An empty string is a literal empty-path pattern, not an absent pattern.
+    /// Entries use the same separator normalization as `allows_relative`.
     pub include: Vec<String>,
     /// Patterns that veto a path even when an include matches; empty vetoes none.
+    /// Uses the same wildcard and bare-basename rules as `include`.
     pub exclude: Vec<String>,
 }
 
@@ -76,9 +80,10 @@ impl TestSourceFilter {
     /// Match relative-path text, applying includes first and excludes last.
     ///
     /// Backslashes become `/` and repeated leading `./` prefixes are removed;
-    /// interior dot components are not resolved. No filesystem access or
-    /// extension validation occurs. Empty text is permitted and obeys the same
-    /// pattern rules as any other input.
+    /// interior dot components are not resolved. This differs from `allows_path`,
+    /// whose component-based conversion discards parent components rather than
+    /// keeping their text. No filesystem access or extension validation occurs.
+    /// Empty text is permitted and obeys the same pattern rules as any other input.
     #[must_use]
     pub fn allows_relative(&self, rel: &str) -> bool {
         let rel = normalize_rel(rel);
@@ -133,9 +138,12 @@ fn relative_display(source_root: &Path, path: &Path) -> String {
 /// A pattern containing neither `/` nor `*` can also match the final filename
 /// at any depth, either literally or with a `.proba`/`.fab` suffix added or
 /// stripped. Trailing suffix stripping uses `trim_end_matches`, so repeated
-/// occurrences of the same suffix are stripped as well. No existence or source
-/// extension check is implied. Matching uses recursive backtracking and has no
-/// pattern-length or work limit; callers should supply short path patterns.
+/// occurrences of the same suffix are stripped as well. Bare-name matching is
+/// only a fallback: patterns containing `/` or `*` must match the complete path.
+/// Thus `math` can select `nested/math.proba`, but `math*` cannot skip the leading
+/// `nested/`. No existence or source extension check is implied. Matching uses
+/// recursive backtracking and has no pattern-length or work limit; callers
+/// should supply short path patterns, not unbounded adversarial input.
 #[must_use]
 pub fn path_pattern_matches(pattern: &str, rel: &str) -> bool {
     let pattern = normalize_rel(pattern);
@@ -146,7 +154,8 @@ pub fn path_pattern_matches(pattern: &str, rel: &str) -> bool {
     if glob_match(&pattern, &rel) {
         return true;
     }
-    // Bare stem convenience: `--include math` matches `math.proba`.
+    // Bare names are a separate convenience, not an implicit `*/` on every pattern;
+    // adding that prefix to wildcard patterns would change directory-sensitive filters.
     if !pattern.contains('/') && !pattern.contains('*') {
         let file_name = rel.rsplit('/').next().unwrap_or(&rel);
         if file_name == pattern
@@ -167,8 +176,8 @@ pub fn path_pattern_matches(pattern: &str, rel: &str) -> bool {
 /// or directory-boundary constraints. Multiple stars can revisit the same
 /// suffixes, so this is not a linear-time glob implementation.
 fn glob_match(pattern: &str, text: &str) -> bool {
-    // Try an empty wildcard before consuming another byte so a trailing suffix
-    // can match at the earliest possible boundary.
+    // Keeping the star in the consuming branch lets it absorb any number of bytes;
+    // advancing it first lets the remaining literal suffix decide when to stop.
     fn rec(p: &[u8], t: &[u8]) -> bool {
         match (p.first(), t.first()) {
             (None, None) => true,
