@@ -1,16 +1,14 @@
-//! Termination predicate for HIR blocks.
+//! Conservative HIR fallthrough classification for source emitters.
 //!
-//! One definition of "this block never falls through", shared by every
-//! backend that drops dead trailing code after a block that already returned
-//! or threw. The predicate reads HIR only and is deliberately conservative: a
-//! false negative keeps the code that is there today, a false positive would
-//! delete live code.
+//! Reads only a borrowed block and returns a boolean, without rewriting HIR, consulting semantic
+//! side tables, or performing I/O. Emitters can use a positive result when omitting trailing glue;
+//! a negative result means "not proven", not "execution must reach the end". CFG reachability and
+//! general divergence analysis belong elsewhere, notably MIR control flow.
 //!
-//! A block terminates when its last element does: `redde`, an `iace`/`mori`
-//! expression, a nested plain block that terminates, or an `si` with an
-//! `else` whose two arms both terminate. Loops, `discerne`, and `custodi` are
-//! never treated as terminating, and a breakable block that contains `rumpe`
-//! can leave early and so does not terminate.
+//! Only the tail expression, or the last statement when no tail exists, supplies a proof. Return,
+//! throw, panic, nested blocks and an unhandled conditional with two terminating arms qualify.
+//! Loops, matches, handled expressions and other forms do not. Any nested `rumpe` in a block with
+//! a breakable marker prevents a positive result, even if that break belongs to a nested scope.
 
 use crate::breakable::block_contains_rumpe;
 use radix_hir::{HirBlock, HirExpression, HirExpressionKind, HirStatementKind};
@@ -19,12 +17,20 @@ use radix_hir::{HirBlock, HirExpression, HirExpressionKind, HirStatementKind};
 #[path = "terminates_test.rs"]
 mod tests;
 
-/// Whether control can never reach the end of `block`.
+/// Whether the recognized final element proves that `block` cannot fall through.
+///
+/// Assumes well-formed HIR control flow. `true` is a structural proof, not a claim that execution
+/// finishes: throwing or panicking also qualifies. Empty blocks and unrecognized final forms
+/// return `false`; earlier terminating statements are not searched. No type facts are needed.
 #[must_use]
 pub fn block_always_terminates(block: &HirBlock) -> bool {
+    // A break can resume after the wrapper even when the syntactic tail terminates. The shared
+    // finder over-approximates nested breaks; keeping extra glue is safer than deleting live glue.
     if block.breakable.is_some() && block_contains_rumpe(block) {
         return false;
     }
+    // A tail is the final element; examining the last statement as well would give a different
+    // answer for malformed or unreachable-tail HIR, which this predicate does not normalize.
     if let Some(tail) = &block.expr {
         return expression_always_terminates(tail);
     }
@@ -38,6 +44,9 @@ pub fn block_always_terminates(block: &HirBlock) -> bool {
     }
 }
 
+/// Recognize only forms whose fallthrough behavior is known without evaluating conditions.
+///
+/// A conditional with a catch on its then arm is excluded because recovery may resume execution.
 fn expression_always_terminates(expr: &HirExpression) -> bool {
     match &expr.kind {
         HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
