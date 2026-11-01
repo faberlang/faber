@@ -299,7 +299,7 @@ pub struct PreparedPackageMir<'a> {
     /// S1-6 device request (`[device] device`), if declared.
     pub device_selection: Option<DeviceSelection>,
     /// S5-U5b declared training step count (`[device] steps`), if declared.
-    /// Absent selects the portable default [`DEFAULT_TRAINING_STEPS`].
+    /// Absent selects the portable default `DEFAULT_TRAINING_STEPS`.
     pub device_steps: Option<u32>,
     /// Whether the package declared any `[device]` surface (device or
     /// inputs) — the opt-in that constructs a device payload.
