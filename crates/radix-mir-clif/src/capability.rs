@@ -1,22 +1,24 @@
-//! CLIF pre-emission capability classifier (goal `radix-mir-clif`, unit C2).
+//! Structural CLIF capability checks before Cranelift emission.
 //!
-//! Walks a validated MIR program in storage order and returns a
-//! [`Lowerability`] verdict *before* emission, naming a gap for every
-//! construct outside the current CLIF subset. The subset widens as units
-//! C3-C19 land; the walker and the gap vocabulary are this unit's deliverable.
+//! The normal inputs are validated MIR and the token's type/signature tables. Validation
+//! owns MIR well-formedness; this module only asks whether known shapes have native support.
+//! The fixture entry accepts a bare program plus its matching type table and cannot check
+//! optional-parameter facts that require callable signatures. Type IDs must belong to that
+//! table, and alias/reference chains traversed here must terminate.
 //!
-//! BOUNDARY (mirrors the LLVM classifier): this classifies target
-//! lowerability only. It does not re-check type correctness (owned by
-//! `MirValidationContext`) and it does not duplicate emitter printing.
-//! Only gaps deterministic from MIR structure are classified; deep-emit
-//! `unsupported()` remains the safety net for anything unenumerated.
+//! The visitor records gaps in traversal order without deduplication; nested type helpers
+//! generally return the first gap they find rather than enumerating every unsupported child.
+//! Whole-program and entry-reachable checks are separate APIs. Reachability follows selected
+//! static edges, not arbitrary function-value flow, and does not prune unreachable blocks.
+//! `Lowerability::Capable` means this walk found no gap, not that emission, linking or
+//! execution is guaranteed to succeed. The private lowering remains the fail-closed boundary
+//! for missing representations and metadata not caught here.
 //!
-//! Shape strings are the corpus contract: `diagnostic_contains` fragments
-//! in the clif known-fail rows pin them, so they change only with a suite
-//! regeneration. Policy declines (device shapes, net leaves per D7) use
-//! [`CapabilityGap::TargetPolicyRejection`]; not-yet subset shapes use
-//! [`CapabilityGap::UnsupportedMirShape`]; unresolved semantic types reuse
-//! the LLVM wording (`unresolved type`) so shared semantics stay aligned.
+//! Gap slugs distinguish subset, policy, layout and ABI failures; shape text describes the
+//! offending construct for driver diagnostics and focused rejection fixtures. This module
+//! returns facts without printing diagnostics, changing MIR, reading files or calling tools.
+//! `emit` uses the reachable verdict before preparing lowering metadata; the product layer
+//! separately qualifies native conversation routes and supplies the runtime implementations.
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
@@ -32,20 +34,27 @@ use radix_mir::{
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
 
-/// Slug for shapes the CLIF subset does not cover yet.
+/// Diagnostic category for MIR shapes not implemented by the CLIF lowering.
+/// Used for structural subset gaps and for later emission failures lacking a richer category.
 pub const SLUG_CLIF_SUBSET: &str = "clif-subset";
-/// Slug for shapes CLIF rejects by policy (device family, net leaves).
+/// Diagnostic category for shapes excluded by target policy, such as device operations.
+/// Distinct from an implementation gap: adding a representation alone does not admit them.
 pub const SLUG_CLIF_POLICY: &str = "clif-policy";
 
-/// A gap kind plus its stable shape text.
+/// Internal classification of a diagnostic shape before assigning its public gap category.
 enum Gap {
+    /// No native implementation for this otherwise representable construct.
     Subset(String),
+    /// A target-policy exclusion, rather than an implementation to attempt.
     Policy(String),
+    /// A semantic/layout fact needed to select a representation is unresolved.
     Layout(String),
+    /// A call lacks an in-program definition or another required ABI fact.
     Abi(String),
 }
 
 impl Gap {
+    /// Keep category selection centralized so the same shape has the same diagnostic slug.
     fn into_capability_gap(self) -> CapabilityGap {
         match self {
             Self::Subset(shape) => CapabilityGap::UnsupportedMirShape {
@@ -68,18 +77,24 @@ impl Gap {
     }
 }
 
-/// CLIF capability classifier. Collects every structural gap in storage
-/// order; the first gap drives the diagnostic shape substring.
+/// Consuming MIR visitor that accumulates known CLIF capability gaps.
+///
+/// Borrows coherent types and callable signatures for one program. Construction is internal;
+/// callers select the appropriate facts and scope through [`classify_clif_lowerability`],
+/// [`classify_clif_reachable`] or [`classify_with_types`]. Gaps are not deduplicated, and the
+/// first collected gap is the primary shape when the emission layer renders a refusal.
 pub struct ClifCapability<'a> {
+    /// Semantic arena in which every inspected `MirType` must be meaningful.
     types: &'a TypeTable,
     /// Callable signatures the validation context carries (keyed by source
     /// `DefId`): the only place an `optional` parameter is still visible, since
     /// lowering inlines defaults at call sites and types bare-optionals as the
     /// plain parameter.
     signatures: &'a FxHashMap<DefId, MirFunctionSignature>,
+    /// Source identities implemented by any function in the program, even outside the filter.
     function_sources: FxHashSet<DefId>,
-    /// When set, only these functions are classified (the entry's call
-    /// closure); unreachable library code is never lowered, so it is never a gap.
+    /// `Some` filters functions to the static reachable set; `None` inspects all functions.
+    /// This filter does not restrict program-wide source and conversation-type collection.
     reachable: Option<FxHashSet<MirFunctionId>>,
     /// Semantic types of the conversation handles this program opens. The type
     /// table carries no `sermo` identity, so the handle is recognized by the
@@ -87,6 +102,7 @@ pub struct ClifCapability<'a> {
     /// reads it back from the same program-wide table (a handle passed to a
     /// helper keeps that type).
     sermo_handles: FxHashSet<TypeId>,
+    /// Collected gap occurrences in visitor order; empty means no known refusal was found.
     gaps: Vec<CapabilityGap>,
 }
 
@@ -111,7 +127,11 @@ fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
     handles
 }
 
-/// Collects the functions a body calls directly.
+/// Collect static reachability edges: direct calls, function constants and cursor producers.
+///
+/// Indirect callees are not resolved by value-flow analysis. The shared value walker visits
+/// a closure's environment operand but not its body function ID, so this collector does not
+/// discover that edge; the later lowering still checks any body it actually emits.
 struct DirectCallees<'a> {
     sources: &'a FxHashMap<DefId, MirFunctionId>,
     found: Vec<MirFunctionId>,
@@ -148,7 +168,11 @@ impl MirVisitor for DirectCallees<'_> {
     }
 }
 
-/// The functions reachable from `entry` through direct calls.
+/// Follow the collector's static edges from an optional program-scoped entry ID.
+///
+/// `None` yields an empty set. The seen set terminates recursion and duplicate edges; a
+/// missing function ID stays in the set but has no body to walk. Definition-source lookup
+/// keeps one function per `DefId`, so this is not specialization-aware call resolution.
 fn reachable_from(program: &MirProgram, entry: Option<MirFunctionId>) -> FxHashSet<MirFunctionId> {
     let sources: FxHashMap<DefId, MirFunctionId> = program
         .functions
@@ -192,6 +216,7 @@ pub(crate) fn is_mut_union(types: &TypeTable, param: &MirParam) -> bool {
 }
 
 impl<'a> ClifCapability<'a> {
+    /// Start with no gaps and no reachability filter; program-wide identities are filled later.
     fn new(types: &'a TypeTable, signatures: &'a FxHashMap<DefId, MirFunctionSignature>) -> Self {
         Self {
             types,
@@ -203,9 +228,13 @@ impl<'a> ClifCapability<'a> {
         }
     }
 
-    /// Classify a whole program. Returns [`Lowerability::Capable`] when no
-    /// structural gap is found; otherwise every gap collected, in storage
-    /// order.
+    /// Inspect `program` using this classifier's borrowed facts and optional function filter.
+    ///
+    /// Consumes the visitor so results cannot leak between programs. The program must use the
+    /// same type/signature identities used at construction; this method does not validate it.
+    /// Program-wide source and conversation-handle facts are collected even for a filtered
+    /// walk. Returns `Lowerability::Capable` when no gap was recorded, otherwise a nonempty
+    /// `Lowerability::Rejected` vector in visitor order, including repeated gap occurrences.
     #[must_use]
     pub fn classify_program(mut self, program: &MirProgram) -> Lowerability {
         self.function_sources = program
@@ -222,12 +251,16 @@ impl<'a> ClifCapability<'a> {
         }
     }
 
+    /// Retain every occurrence so first-gap order is not changed by deduplication here.
     fn record(&mut self, gap: Gap) {
         self.gaps.push(gap.into_capability_gap());
     }
 
-    /// Classify one semantic type against the CLIF subset. `None` means the
-    /// type is inside the subset (scalars and the control-only shapes).
+    /// Find the first known representation gap for a semantic type, recursively if needed.
+    ///
+    /// `None` means no gap was found, not that all uses of the type can be emitted. Nominal
+    /// structs/enums are accepted without expanding their fields here; lowering reads that
+    /// metadata separately. This check does not require or validate the `MirType` layout ID.
     fn type_gap(&self, ty: MirType) -> Option<Gap> {
         match self.types.get(ty.semantic_id()) {
             Type::Primitive(
@@ -326,6 +359,7 @@ impl<'a> ClifCapability<'a> {
         }
     }
 
+    /// Check key then value representation, retaining the separate character-display refusal.
     fn map_type_gap(&self, key: TypeId, value: TypeId) -> Option<Gap> {
         self.type_gap(MirType::semantic(key))
             .or_else(|| self.type_gap(MirType::semantic(value)))
@@ -337,6 +371,8 @@ impl<'a> ClifCapability<'a> {
             })
     }
 
+    /// Admit only concrete synchronous function-value signatures whose components are supported.
+    /// Reference wrappers on parameters describe passing mode, not a distinct value carrier.
     fn function_type_gap(&self, sig: &radix_types::FuncSig) -> Option<Gap> {
         if !sig.type_params.is_empty() || sig.is_async || sig.is_generator {
             return Some(Gap::Subset("function value".to_owned()));
@@ -357,6 +393,7 @@ impl<'a> ClifCapability<'a> {
             })
     }
 
+    /// Peel aliases before selecting a representation; unresolved targets remain layout gaps.
     fn alias_type_gap(&self, inner: TypeId) -> Option<Gap> {
         let mut inner = inner;
         loop {
@@ -375,6 +412,8 @@ impl<'a> ClifCapability<'a> {
         }
     }
 
+    /// Mutable references are admitted here only for the listed shared-handle containers.
+    /// Other pointee kinds need a representation this type-level check does not provide.
     fn mutable_reference_gap(&self, inner: TypeId) -> Option<Gap> {
         if matches!(
             self.types.get(inner),
@@ -391,6 +430,7 @@ impl<'a> ClifCapability<'a> {
         }
     }
 
+    /// Exclude ambiguous/nested boxed members before checking each union payload's carrier.
     fn union_member_gap(&self, member: TypeId) -> Option<Gap> {
         if matches!(
             self.types.get(member),
@@ -405,8 +445,9 @@ impl<'a> ClifCapability<'a> {
         self.type_gap(MirType::semantic(member))
     }
 
-    /// Whether `id` is a `littera`: a map or set display of one is not
-    /// lowered (the runner's quoting of a letter there is not pinned).
+    /// Whether `id` is directly `littera`, without alias expansion.
+    /// Map/set checks retain a named character-display refusal rather than admitting all
+    /// scalar element types solely because they have a payload carrier.
     fn is_letter(&self, id: TypeId) -> bool {
         matches!(self.types.get(id), Type::Primitive(Primitive::Littera))
     }
@@ -493,6 +534,7 @@ impl<'a> ClifCapability<'a> {
             }
     }
 
+    /// Whether the slot is directly `ignotum`, without alias expansion, and can omit storage.
     fn is_unknown(&self, ty: MirType) -> bool {
         matches!(
             self.types.get(ty.semantic_id()),
@@ -500,12 +542,14 @@ impl<'a> ClifCapability<'a> {
         )
     }
 
+    /// Record at most one nested representation gap per requested type check.
     fn check_type(&mut self, ty: MirType) {
         if let Some(gap) = self.type_gap(ty) {
             self.record(gap);
         }
     }
 
+    /// Reject unsupported constant families; scalar/string/function payloads need no work here.
     fn constant_gap(constant: &MirConstant) -> Option<Gap> {
         match constant {
             MirConstant::Int(_)
@@ -524,6 +568,7 @@ impl<'a> ClifCapability<'a> {
         }
     }
 
+    /// Separate host aggregate construction from device-only allocation shapes.
     fn aggregate_gap(kind: &MirAggregateKind) -> Option<Gap> {
         match kind {
             MirAggregateKind::Tuple
@@ -543,12 +588,15 @@ impl<'a> ClifCapability<'a> {
         }
     }
 
+    /// Share the scalar and open-data allowlists without accepting arbitrary runtime intrinsics.
     fn supported_conversion(&self, intrinsic: &MirIntrinsic) -> bool {
         let scalar = self.supported_scalar_conversion(intrinsic);
         let open = self.supported_open_conversion(intrinsic);
         scalar || open
     }
 
+    /// Admit known conversion families, reusing lowering predicates for representation decisions.
+    /// Store conversions are handled separately by the runtime-call visitor.
     fn supported_scalar_conversion(&self, intrinsic: &MirIntrinsic) -> bool {
         let renders_text = matches!(
             intrinsic,
@@ -608,6 +656,7 @@ impl<'a> ClifCapability<'a> {
         renders_text || sermo_materialization || numeric || sequence || type_check || set_to_list
     }
 
+    /// Admit the implemented boxing/unboxing routes for open data, not every type coercion.
     fn supported_open_conversion(&self, intrinsic: &MirIntrinsic) -> bool {
         let open_data = matches!(
             intrinsic,
@@ -658,6 +707,7 @@ impl<'a> ClifCapability<'a> {
         open_data || open_identity || open_map
     }
 
+    /// Operation-level collection allowlist; operand-specific constraints may still decline late.
     fn supported_collection(op: MirCollectionOp) -> bool {
         matches!(
             op,
@@ -726,6 +776,7 @@ impl<'a> ClifCapability<'a> {
         ) || Self::supported_lift_or_interval(op)
     }
 
+    /// Lifted elementwise and interval operations use dedicated lowering rather than scalar calls.
     fn supported_lift_or_interval(op: MirCollectionOp) -> bool {
         matches!(
             op,
@@ -754,6 +805,7 @@ impl<'a> ClifCapability<'a> {
         )
     }
 
+    /// Reject value-level shapes independently of operand traversal and bit-operation typing.
     fn value_gap(value: &MirValue) -> Option<Gap> {
         match &value.kind {
             MirValueKind::Option(MirOptionOp::Chain { link, .. })
@@ -846,8 +898,8 @@ impl MirVisitor for ClifCapability<'_> {
             MirValueKind::Unary { op, .. } => *op == MirUnOp::BitNot,
             _ => false,
         };
-        // Bitwise work on raw-bits values lowers at the type's width; on
-        // numbers it is not lowered yet.
+        // Support follows the declared result kind, not just the bitwise opcode:
+        // numeric integer carriers and explicitly sized raw-bit carriers take different paths.
         let integer_result = matches!(
             &value.kind,
             MirValueKind::Binary { .. } | MirValueKind::Unary { .. }
@@ -896,6 +948,8 @@ impl MirVisitor for ClifCapability<'_> {
     }
 
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) {
+        // This conversion remains an explicit refusal even for a small runtime payload;
+        // accepting based on constant values would make target support depend on folding.
         if let MirIntrinsic::Convert(conversion) = &call.intrinsic
             && conversion.store.is_none()
             && matches!(
@@ -913,6 +967,8 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
+        // A store carries its own narrowing policy. Admitting its supported source/target
+        // carriers here leaves policy-specific checks to the conversion lowering.
         if let MirIntrinsic::Convert(conversion) = &call.intrinsic
             && conversion.store.is_some()
             && self.type_gap(conversion.source_ty).is_none()
@@ -934,9 +990,9 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        // Scalar to text rendering, interpolation, and text length. A
-        // conversation handle is not a renderable scalar: `sermo ↦ textus`
-        // materializes a frame and has no CLIF symbol yet, so it stays a gap.
+        // Conversation-to-value conversion is materialization, not ordinary scalar display.
+        // The conversion predicate recognizes only reply shapes with a lowering path; other
+        // operations can pass this family-level gate and still be refused by the emitter.
         if self.supported_conversion(&call.intrinsic)
             || matches!(
                 call.intrinsic,
@@ -995,12 +1051,19 @@ impl MirVisitor for ClifCapability<'_> {
     }
 }
 
-/// The `ad` routes a program opens as conversations, deduplicated, in
-/// storage order.
+/// Collect decoded literal conversation routes in first-occurrence storage order.
 ///
-/// The package leaf gate reads this: a route naming a native leaf the
-/// `clif` target does not declare is a target-capability refusal, decided
-/// before the subset classifier runs.
+/// Scans every function/block, including unreachable code. Only `SermoOpen` calls with exactly
+/// one constant string operand contribute; computed routes and other operand forms are skipped.
+/// The interner must be the one owning those string symbols. Duplicate decoded strings collapse,
+/// and an empty vector means no matching literal opens were found, not that no route can open.
+///
+/// This supplies route facts for target qualification; it does not itself check whether a native
+/// leaf implements a route or whether execution will open it. No runtime calls or I/O occur.
+///
+/// # Panics
+///
+/// An out-of-range string symbol panics in interner lookup; the supplied interner must match MIR.
 #[must_use]
 pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) -> Vec<String> {
     use radix_mir::{MirConstant, MirOperand, MirStatementKind};
@@ -1030,7 +1093,11 @@ pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) ->
     routes
 }
 
-/// Classify a validated program against the CLIF target before emission.
+/// Classify all functions in validated MIR using its coherent type and callable-signature facts.
+///
+/// Includes unused library functions, unlike [`classify_clif_reachable`]. Returns `Capable`
+/// if no known gap is found, otherwise `Rejected` with a nonempty vector of gap occurrences
+/// in visitor order. Does not emit, mutate the token or prove that later lowering will succeed.
 #[must_use]
 pub fn classify_clif_lowerability(validated: &ValidatedMir<'_>) -> Lowerability {
     ClifCapability::new(
@@ -1040,8 +1107,17 @@ pub fn classify_clif_lowerability(validated: &ValidatedMir<'_>) -> Lowerability 
     .classify_program(validated.program())
 }
 
-/// Classify only the functions reachable from `entry` (what the lowering will
-/// actually emit). A program with no entry emits nothing, so it is capable.
+/// Classify functions discovered from `entry` by the static reachability collector.
+///
+/// `entry` is a program-scoped function ID, normally selected by `MirNames`. `None` visits no
+/// function bodies and returns `Capable`; an unknown ID likewise has no body to inspect and
+/// is not diagnosed here. The lowering separately checks that a selected entry exists.
+///
+/// Edges include direct function/definition calls, constant function operands and cursor-stream
+/// producers. Indirect value flow and closure body IDs are not followed by this collector.
+/// Within each discovered function all blocks are visited, even unreachable ones. Uses the
+/// token's matching types/signatures and returns gaps in visitor order, not call-discovery order.
+/// Acceptance is only a pre-pass verdict; lowering can still find a named refusal.
 #[must_use]
 pub fn classify_clif_reachable(
     validated: &ValidatedMir<'_>,
@@ -1056,8 +1132,18 @@ pub fn classify_clif_reachable(
     classifier.classify_program(program)
 }
 
-/// Classify with an explicit type table (fixture entry; same walk). A fixture
-/// carries no callable signatures, so no parameter is optional here.
+/// Classify every function with caller-supplied types and no callable-signature metadata.
+///
+/// Intended for fixtures that already satisfy MIR invariants and use IDs from `types`.
+/// An empty signature map prevents the optional-parameter declaration check; it does not
+/// establish that parameters are non-optional. No MIR validation or emission is performed.
+/// A `Capable` result only means this reduced-fact walk found no gap; `Rejected` retains
+/// every recorded occurrence in visitor order.
+///
+/// # Panics
+///
+/// Out-of-range type IDs panic in type-table lookup. Alias/reference chains traversed by
+/// this classifier must terminate; this entry does not check that precondition.
 #[must_use]
 pub fn classify_with_types(program: &MirProgram, types: &TypeTable) -> Lowerability {
     ClifCapability::new(types, &FxHashMap::default()).classify_program(program)

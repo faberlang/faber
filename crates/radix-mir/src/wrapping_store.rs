@@ -1,16 +1,20 @@
 //! Conservative wrapping-store region analysis.
 //!
-//! The store rule (numeric model §1, items 2–3): arithmetic computes the
-//! exact value and a sized cell applies its policy once, where the value
-//! lands — nothing traps mid-expression. A chain of arithmetic temporaries
-//! whose only observation is one explicit store into a plain `wrapping<W>`
-//! cell may therefore be reduced in the ring ℤ/2^W throughout: the
-//! reduction homomorphism ℤ → ℤ/2^W commutes with the admitted operations,
-//! and the store applies it exactly once regardless. The MIR backends that
-//! carry exact (wide) integer temporaries with per-operation carrier checks
-//! used to trap on this shape (the swarm's G03, `(z ⊻ (z ⇒ 30)) * m` into a
-//! `wrapping<u64>`); this analysis hands them the set of temporaries they
-//! may compute at word width instead.
+//! The store rule (`docs/design/numeric-model.md` §1, items 2–3):
+//! arithmetic computes the exact value and a sized cell applies its policy
+//! once, where the value lands — nothing traps mid-expression. A chain of
+//! arithmetic temporaries whose only observation is one explicit store into
+//! a plain `wrapping<W>` cell may therefore be reduced in the ring ℤ/2^W
+//! throughout: the reduction homomorphism ℤ → ℤ/2^W commutes with the
+//! admitted operations, and the store applies it exactly once regardless.
+//!
+//! Consumer: the exact-integer emitter of the LLVM backend
+//! (`crates/radix-mir-llvm/src/emit/exact_int.rs`), which carries exact
+//! (wide) integer temporaries with per-operation carrier checks and used to
+//! trap on such chains — `(z ⊻ (z ⇒ 30)) * m` stored into `wrapping<u64>`
+//! overflows the multiply's `numerus<u64>` carrier before the store could
+//! wrap — so it asks this analysis which temporaries it may compute at
+//! word width instead. No other backend consults the regions.
 //!
 //! WHY: per-function facts, not a rewrite. The analysis claims nothing about
 //! the source language — no typing rule changes, no MIR is rewritten — it
@@ -33,7 +37,7 @@
 //!   not a whole-cell landing), and a projected read of a temporary is never
 //!   a chain edge.
 //! - *Only operations that commute with reduction.* `+ - *`, the bitwise
-//!   pair operations on two's complement, `⇦` (multiplication by 2ⁿ), unary
+//!   pair operations on two's complement, `⇐` (multiplication by 2ⁿ), unary
 //!   `-` and `¬` preserve the value mod 2^W. `/`, `%` (floor on the exact
 //!   value) and `⇒` (`⌊x/2ⁿ⌋`) do not, so a temporary defined by one is a
 //!   terminal leaf: it stays exact, and the chain does not continue through
@@ -46,10 +50,11 @@
 //!   exact integer family (`numerus`, sized `numerus<W>`, `inf`) joins.
 //! - *Plain word destinations only.* A ranged wrapping cell
 //!   (`wrapping<W, lo‥hi>`) reduces modulo `hi − lo + 1` offset by `lo`,
-//!   which does not commute with arithmetic; `wrapping<inf>` has no width to
-//!   reduce at. Both are refused as destinations.
+//!   which does not commute with arithmetic; `saturating<W>` clamps rather
+//!   than reduces; `wrapping<inf>` has no width to reduce at. All three are
+//!   refused as destinations.
 //!
-//! EDGE: `⇦`'s count operand stays exact. The shift count is a semantic
+//! EDGE: `⇐`'s count operand stays exact. The shift count is a semantic
 //! parameter (`x·2ⁿ` on the exact value), not a ring element: an exact count
 //! of 2⁶⁴+5 reduces to 5 at word width and shifts differently, so the count
 //! never joins the chain even when nothing else reads it.
@@ -86,8 +91,10 @@ pub struct WrappingStoreRegion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WrappingStoreSite {
     /// A store-conversion node: [`MirIntrinsic::Convert`] carrying a
-    /// `store` site whose target is a plain `wrapping<W>` cell (a
-    /// declaration, assignment, argument, return or inc/dec store).
+    /// `store` site whose target is a plain `wrapping<W>` cell. The site's
+    /// kind names the source store position (declaration, assignment,
+    /// argument, return, field, element, …); every kind is admitted, because
+    /// the only policy that matters here is the destination cell's.
     Conversion,
     /// A plain assignment of one unconverted operand into an unprojected
     /// `wrapping<W>` slot.
@@ -99,6 +106,12 @@ pub enum WrappingStoreSite {
 /// A store with no reducible chain (a constant or copy landing, a
 /// word-typed top operation, a refused chain) yields no region: the fact is
 /// only useful when at least one temporary may be reduced.
+///
+/// `types` must resolve every semantic type the function's places and
+/// values carry (an id missing from the table panics in `TypeTable::get`);
+/// a base missing from the function's declared params, locals or temps
+/// simply yields no region for that statement. The analysis only reads:
+/// no MIR is rewritten and no diagnostic is produced.
 #[must_use]
 pub fn wrapping_store_regions(
     function: &MirFunction,
@@ -261,7 +274,7 @@ fn walk_chain(
         match &value.kind {
             MirValueKind::Binary { op, lhs, rhs } if bin_op_reduces(*op) => {
                 claimed.push(temp);
-                // EDGE: `⇦`'s count is a semantic parameter, not a ring
+                // EDGE: `⇐`'s count is a semantic parameter, not a ring
                 // element; it stays exact (see the module docs).
                 if !matches!(op, MirBinOp::Shl) {
                     pending.push((rhs, def_index));
@@ -335,7 +348,7 @@ fn is_exact_integer_ty(types: &TypeTable, ty: TypeId) -> bool {
 
 /// Whether a binary operation commutes with reduction mod 2^W.
 /// `+ - *` are the ring operations; the bitwise pair operations act on the
-/// low W bits of the two's-complement representation; `⇦` is multiplication
+/// low W bits of the two's-complement representation; `⇐` is multiplication
 /// by 2ⁿ. `/` and `%` floor and `⇒` is `⌊x/2ⁿ⌋` on the exact value — none
 /// of them commute, and the comparisons and boolean connectives are not
 /// integer ring operations at all.
@@ -375,6 +388,13 @@ struct TempUses {
 }
 
 impl TempUses {
+    /// One pass over writes and definitions, then one over statement reads:
+    /// a `MirOperand::Value` read resolves through `value_temp`, so every
+    /// definition must be recorded before any read is counted. Terminator
+    /// reads run in the first pass, after their own block's statements have
+    /// recorded definitions — a value id is only usable in its defining
+    /// block, which MIR validation enforces — so the two passes see the
+    /// same map.
     fn collect(function: &MirFunction) -> Self {
         let mut uses = Self {
             reads: FxHashMap::default(),
@@ -398,14 +418,20 @@ impl TempUses {
         uses
     }
 
+    /// Reads of `temp` across the whole function, the chain edge included;
+    /// one read means the edge is the temp's only observation.
     fn read_count(&self, temp: MirTempId) -> u32 {
         self.reads.get(&temp).copied().unwrap_or(0)
     }
 
+    /// Writes of `temp`, counting statement destinations and `TryCall` edge
+    /// writes alike; one write means single definition.
     fn write_count(&self, temp: MirTempId) -> u32 {
         self.writes.get(&temp).copied().unwrap_or(0)
     }
 
+    /// The block and statement index of `temp`'s first unprojected temp
+    /// assignment, if any statement defines it that way.
     fn definition(&self, temp: MirTempId) -> Option<(MirBlockId, usize)> {
         self.defs.get(&temp).copied()
     }
@@ -444,6 +470,10 @@ impl TempUses {
         }
     }
 
+    /// The read side of the walk: every operand position a statement can
+    /// carry is an observation, so a missed form here would silently let a
+    /// twice-observed temporary reduce. Destinations contribute only their
+    /// index-projection reads; the base slot is a write, counted above.
     fn count_statement_reads(&mut self, statement: &MirStatement) {
         match &statement.kind {
             MirStatementKind::Assign { place, value } => {
@@ -498,6 +528,9 @@ impl TempUses {
         }
     }
 
+    /// Every operand a terminator carries is an observation outside the
+    /// statement stream: a returned, branched-on, switched-on or tried-call
+    /// operand that also feeds a store would be a second read of its temp.
     fn count_terminator_reads(&mut self, terminator: &MirTerminatorKind) {
         match terminator {
             MirTerminatorKind::Return(Some(operand))
@@ -531,6 +564,10 @@ impl TempUses {
         }
     }
 
+    /// A runtime call reads its arguments, and a conversion additionally
+    /// reads its inline recovery and struct-default operands: those run
+    /// when the conversion's own policy needs them, so a chain temp there
+    /// is observed outside the chain.
     fn count_runtime_call_reads(&mut self, call: &MirRuntimeCall) {
         for arg in &call.args {
             self.count_operand_reads(arg);
@@ -570,6 +607,9 @@ impl TempUses {
         }
     }
 
+    /// An `Index` or `ProvenIndex` projection reads its operand, in operand
+    /// positions and in destination places alike (the destination's base
+    /// slot stays a write).
     fn count_place_index_reads(&mut self, place: &MirPlace) {
         for projection in &place.projections {
             if let MirProjection::Index(operand) | MirProjection::ProvenIndex(operand) = projection
@@ -626,6 +666,8 @@ impl TempUses {
         }
     }
 
+    /// Only a closure callee reads operands (its captured environment); a
+    /// function or definition callee is a pure reference.
     fn count_callee_reads(&mut self, callee: &MirCallee) {
         match callee {
             MirCallee::Function(_) | MirCallee::Definition { .. } => {}
@@ -634,6 +676,8 @@ impl TempUses {
         }
     }
 
+    /// Aggregate fields read their operands; a keyed aggregate reads its
+    /// keys as well (a key is evaluated, so it observes its operand).
     fn count_aggregate_reads(&mut self, aggregate: &MirAggregate) {
         match &aggregate.fields {
             MirAggregateFields::Ordered(items) => {

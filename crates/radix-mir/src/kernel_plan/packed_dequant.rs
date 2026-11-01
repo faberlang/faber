@@ -1,14 +1,26 @@
-//! Host-side packed dequant probes (R-PACK-02 layout bodies).
+//! Host reference arithmetic for Q5_K and Q6_K packed weight superblocks.
 //!
-//! These kernels are the CPU reference the per-layout emit units compare
-//! against the GI2-1 goldens. They are not a device execution path and they
-//! are not a whole-model F32 expansion: each call dequants one stored
-//! block.
+//! Each decoder borrows exactly one little-endian stored block and returns 256 f32 values in
+//! logical weight order. Only the byte count is validated; every bit pattern of scales and quants
+//! is accepted, including non-finite half scales. Layout admission, other decoders, and the generic
+//! block dispatcher live in `packed.rs`; block sizes are owned by `abi::PackedStorageLayout`.
+//!
+//! These routines and the dense GEMM probe require no MIR arenas or side tables. They neither
+//! execute device kernels nor expand a model automatically, read files, or launch tools. Wrong
+//! block sizes return `PackedDequantError`; the indexing helpers instead rely on the documented
+//! caller bounds. `packed_dequant_test.rs` checks synthetic Q5_K values, a dot product, and both
+//! size refusals; those checks are not evidence of device execution or complete external-format
+//! conformance.
 
 use super::packed::PackedDequantError;
 use crate::abi::PackedStorageLayout;
 
-/// IEEE-754 binary16 → binary32 (`ggml_compute_fp16_to_fp32`).
+/// Expand IEEE-754 binary16 bits into binary32 without floating-point arithmetic.
+///
+/// Every finite half is represented exactly, including subnormals and signed zero. Infinities
+/// retain their sign; NaN fraction bits are shifted into the binary32 payload without
+/// canonicalization. All 16-bit inputs are accepted; byte order must be handled before calling this
+/// function.
 #[must_use]
 pub fn half_to_f32(bits: u16) -> f32 {
     let sign = u32::from(bits >> 15) & 0x1;
@@ -18,6 +30,8 @@ pub fn half_to_f32(bits: u16) -> f32 {
         if frac == 0 {
             sign << 31
         } else {
+            // Half subnormals have no implicit leading one; normalize the fraction before
+            // constructing the binary32 exponent and removing that leading bit.
             let p = 32 - frac.leading_zeros();
             (sign << 31) | ((p + 102) << 23) | ((frac << (24 - p)) - (1 << 23))
         }
@@ -29,7 +43,14 @@ pub fn half_to_f32(bits: u16) -> f32 {
     f32::from_bits(bits32)
 }
 
-/// `get_scale_min_k4` — 6-bit scale + 6-bit min from `scales[12]`.
+/// Decode one unsigned six-bit `(scale, minimum)` pair from a packed scale table.
+///
+/// The Q4_K/Q5_K table has 12 bytes encoding eight pairs. Callers supply `index` in `0..8` and at
+/// least 12 bytes; trailing bytes are ignored. Pairs 0 through 3 take their low six bits directly;
+/// pairs 4 through 7 combine nibbles with the high bits stored in the earlier bytes.
+///
+/// # Panics Panics if a byte indexed by the selected pair is absent. Indices outside `0..8` are
+/// unsupported and are not checked separately from slice indexing.
 #[must_use]
 pub fn get_scale_min_k4(index: usize, scales: &[u8]) -> (u8, u8) {
     if index < 4 {
@@ -42,12 +63,15 @@ pub fn get_scale_min_k4(index: usize, scales: &[u8]) -> (u8, u8) {
     }
 }
 
-/// `block_q5_K` (`d`, `dmin`, `scales[12]`, `qh[32]`, `qs[128]`) → 256 f32.
+/// Decode one 176-byte Q5_K superblock into 256 logical f32 weights.
 ///
-/// Mirrors `dequantize_row_q5_K` at the GI2-1 ggml pin (`a957b7747`).
+/// The layout is two little-endian half scales (`d`, `dmin`), 12 packed scale/minimum bytes, 32
+/// high-bit bytes, and 128 nibble bytes. Each group of 32 values uses `d * scale * quant - dmin *
+/// minimum`, with a five-bit unsigned quant. Output order is the logical element order, not byte
+/// order in the nibble array; the input is not modified.
 ///
-/// # Errors
-/// [`PackedDequantError::BlockBytesMismatch`] when `block` is not 176 bytes.
+/// # Errors Returns [`PackedDequantError::BlockBytesMismatch`] unless `block` is exactly 176 bytes.
+/// Payload values, including non-finite scales, are not otherwise validated.
 pub fn dequant_q5_k(block: &[u8]) -> Result<[f32; 256], PackedDequantError> {
     let want = PackedStorageLayout::Q5_K.block_bytes() as usize;
     if block.len() != want {
@@ -67,6 +91,8 @@ pub fn dequant_q5_k(block: &[u8]) -> Result<[f32; 256], PackedDequantError> {
     let mut ql_off = 0usize;
     let mut is = 0usize;
     let mut out = 0usize;
+    // Each nibble byte serves two adjacent 32-element groups. Successive pairs reuse the same
+    // high-bit bytes with the next two bit planes, preserving logical order.
     for _pair in 0..4 {
         let (sc, m) = get_scale_min_k4(is, scales);
         let d1 = d * f32::from(sc);
@@ -93,12 +119,15 @@ pub fn dequant_q5_k(block: &[u8]) -> Result<[f32; 256], PackedDequantError> {
     Ok(y)
 }
 
-/// `block_q6_K` (`ql[128]`, `qh[64]`, `scales[16]`, `d`) → 256 f32.
+/// Decode one 210-byte Q6_K superblock into 256 logical f32 weights.
 ///
-/// Mirrors `dequantize_row_q6_K` at the GI2-1 ggml pin (`a957b7747`).
+/// The layout is 128 low-nibble bytes, 64 high-bit bytes, 16 signed scale bytes, and one
+/// little-endian half scale `d`. Six-bit quants are biased by 32 to obtain `-32..=31`; each
+/// 16-element group is multiplied by its signed scale and `d`. The returned array restores logical
+/// weight order without modifying the input.
 ///
-/// # Errors
-/// [`PackedDequantError::BlockBytesMismatch`] when `block` is not 210 bytes.
+/// # Errors Returns [`PackedDequantError::BlockBytesMismatch`] unless `block` is exactly 210 bytes.
+/// Payload values, including non-finite scales, are not otherwise validated.
 #[allow(clippy::cast_possible_truncation)]
 pub fn dequant_q6_k(block: &[u8]) -> Result<[f32; 256], PackedDequantError> {
     let want = PackedStorageLayout::Q6_K.block_bytes() as usize;
@@ -113,6 +142,8 @@ pub fn dequant_q6_k(block: &[u8]) -> Result<[f32; 256], PackedDequantError> {
     let qh = &block[128..192];
     let sc = &block[192..208];
     let mut y = [0.0f32; 256];
+    // A 128-value half-block interleaves four 32-value bands in the low/high arrays. The scale
+    // index advances every 16 values, independently of those band boundaries.
     for n in [0usize, 128] {
         let sc_base = n / 16;
         let ql_off = n / 2;
@@ -128,6 +159,8 @@ pub fn dequant_q6_k(block: &[u8]) -> Result<[f32; 256], PackedDequantError> {
             let q4 =
                 i32::from((ql[ql_off + l + 32] >> 4) | (((qh[qh_byte_off + l] >> 6) & 3) << 4))
                     - 32;
+            // Scale bytes are signed multipliers; treating them as unsigned changes the format even
+            // though the six-bit quant itself was reconstructed unsigned.
             let sc0 = f32::from(sc[sc_base + is].cast_signed());
             let sc2 = f32::from(sc[sc_base + is + 2].cast_signed());
             let sc4 = f32::from(sc[sc_base + is + 4].cast_signed());
@@ -141,12 +174,21 @@ pub fn dequant_q6_k(block: &[u8]) -> Result<[f32; 256], PackedDequantError> {
     Ok(y)
 }
 
-/// Packed GEMM over already-dequantized right columns: `C[m,n] = A[m,k] · W`.
+/// Compute a dense f32 reference product using output-major stored weight rows.
 ///
-/// The weight operand is the dequantized superblock (never a whole-model
-/// F32 table) in the container's `[out][in]` row-major layout (out-row
-/// `col` holds the `k` input weights — GEA2-U5g layout truth). Used by the
-/// R-PACK-02 per-layout probes.
+/// `left` is row-major `[m, k]`, `right` is row-major `[n, k]`, and the owned result is row-major
+/// `[m, n]`: `out[row, col] = sum(left[row, kk] * right[col, kk])`. Thus `right` is the container's
+/// `[out, in]` weight order, not a conventional row-major `[k, n]` matrix. The caller supplies
+/// already-dequantized weights; this helper imposes no per-block size limit.
+///
+/// Supply at least `m * k` left elements and `n * k` right elements, with all dimension products
+/// and indices representable in `usize`. Extra elements are ignored. Zero `m` or `n` returns an
+/// empty vector; zero `k` returns a zero-filled output. Accumulation follows increasing `kk` in f32
+/// with no compensation or non-finite-value checks.
+///
+/// # Panics Panics on an accessed out-of-bounds input, an unrepresentable output allocation, or
+/// index arithmetic overflow when overflow checks are enabled. Saturating the allocation length is
+/// not input-shape validation.
 #[must_use]
 pub fn packed_gemm_f32(left: &[f32], right: &[f32], m: usize, k: usize, n: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; m.saturating_mul(n)];
@@ -162,23 +204,27 @@ pub fn packed_gemm_f32(left: &[f32], right: &[f32], m: usize, k: usize, n: usize
     out
 }
 
-/// Crafted `Q5_K` superblock: `d = 1`, `dmin = 0`, every scale `1`, every
-/// quant nibble `1`, high bits off → every logical element is `1.0`.
+/// Construct a deterministic Q5_K superblock whose 256 decoded values are all `1.0`.
+///
+/// The owned bytes use half scales `d = 1`, `dmin = 0`, unit group scales and nibbles, and zero
+/// high bits. This is a small arithmetic fixture, not representative coverage of signed,
+/// non-finite, high-bit, or nonzero-minimum cases.
 #[must_use]
 pub fn synthetic_q5_k_ones_block() -> [u8; 176] {
     let mut block = [0u8; 176];
-    // f16 1.0 = 0x3C00
+    // Encode the half scale directly so the fixture does not depend on a float-to-half helper. A
+    // zero minimum and zero high-bit planes isolate nibble/scale reconstruction.
     block[0] = 0x00;
     block[1] = 0x3c;
-    // dmin = +0
     block[2] = 0x00;
     block[3] = 0x00;
-    // scales[0..4] = 1, scales[4..8] = 0 (mins), scales[8..12] = 1
+    // Upper scale bits stay zero. Unit low nibbles supply scales for the later four groups without
+    // also setting their packed minimum fields.
     for i in 0..4 {
         block[4 + i] = 1;
         block[12 + i] = 1;
     }
-    // qs: low and high nibble both 1
+    // Populate both nibble planes so neither group of a 64-value pair is left zero.
     for byte in &mut block[48..176] {
         *byte = 0x11;
     }

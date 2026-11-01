@@ -1,67 +1,44 @@
-//! Four-tier conversio coverage classifier (oracle).
+//! Read-only predictions for conversion coverage at type-family granularity.
 //!
-//! The conversio (`↦`) analog of [`super::coverage`]. Where the `HIR` coverage
-//! matrix asks "can target X lower grammar production Y over the corpus", this
-//! matrix asks "can target X lower the `↦` operator for the family pair
-//! (src, tgt)". The universe is the **type-family** cartesian product, not the
-//! exempla corpus.
+//! The inputs are a source family, destination family, and coverage target; the
+//! output is one tier for that cell. Unlike grammar coverage, this domain is a
+//! Cartesian product of families, not source fixtures. It requires no HIR, symbol
+//! arena, type table, installed backend, or external tool. `from_type_id` is only
+//! an adapter for attributing a semantic type to a row or column.
 //!
-//! Since Phase 2 the classifier is the **cross-check oracle**, not the
-//! measurement: the retired harness (`corpus_matrix::exempla_e2e::conversio_target_matrix`,
-//! deleted 2026-10-24 with the e2e driver) measured fixture-backed cells through
-//! the real frontend, MIR probes, and HIR emit-arm detection; `faber corpus` is
-//! the target verifier now. This module predicts the same tiers read-only for
-//! cells without fixtures and for the oracle role.
+//! The rejection predicate runs first for every target. HIR-oriented branches then
+//! distinguish explicit modeled arms from fallback paths; MIR-oriented branches
+//! return dedicated or not-emitted without a fallback tier. Per-target exclusions
+//! take precedence over dedicated-arm checks within their branch.
 //!
-//! ## Tiers
+//! These are hand-maintained rules, not target availability or execution results.
+//! Agreement with every current semantic/emit path is not verified here. Width,
+//! element type, shape, literal requirements, conversion modifiers, and runtime
+//! value correctness cannot be established from a family cell. In particular,
+//! the Wasm rule deliberately models only a small text/scalar subset.
 //!
-//! | Glyph | Tier | Meaning |
-//! |---|---|---|
-//! | ✓ | `Dedicated` | the target has a dedicated lowering arm for this pair |
-//! | ◐ | `Fallback` | accepted by semantics, but the target only has the unspecialized fallback (not guaranteed to compile) |
-//! | ✕ | `Rejected` | the typechecker rejects this pair before any backend runs |
-//! | — | `NotEmitted` | the target cannot lower this pair at all |
-//!
-//! Tier precedence for one (src, tgt, target) cell:
-//!
-//! ```text
-//! Rejected  >  NotEmitted  >  Dedicated  >  Fallback
-//! ```
-//!
-//! `Rejected` is target-independent: it mirrors the semantic `↦` policy in
-//! `semantic/passes/typecheck/convert.rs`. `NotEmitted` / `Dedicated` /
-//! `Fallback` are per-target and mirror each backend's dispatch.
-//!
-//! ## Family-level granularity
-//!
-//! v1 treats each aggregate family (`tensor`, `vector`, `matrix`, `sparsa`,
-//! `intervallum`) as one cell. Conditional rejections that depend on concrete
-//! type instances — element mismatch, shape mismatch, literal-required sources,
-//! sized-numeric widths (e.g. ``fractus<f32>``) — are NOT family-level verdicts.
-//! A cell reports the unconditional verdict; the conditional cases are
-//! footnoted in `CONVERSIO_MATRIX.md`.
-//!
-//! ## Honesty scope
-//!
-//! This reports lowering structure, not runtime value correctness — the same
-//! scope as [`super::coverage`]. A `Dedicated` cell means a backend arm exists;
-//! it does not guarantee the generated code produces correct values.
+//! Actual conversion legality lives in the public semantic checker at
+//! `crates/radix-semantic/src/passes/typecheck/convert.rs`; `codegen/mod.rs` and the
+//! selected emitter own admission and output. This module does not run them,
+//! emit diagnostics, mutate arenas, or perform I/O. Its companion tests pin the
+//! prediction rules and domain spellings, not successful host compilation.
 
-/// Four-tier conversio coverage verdict.
+/// Predicted conversion-lowering tier, not a measured capability or correctness proof.
+/// The semantic-rejection tier always takes precedence over target-specific tiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConversioCoverage {
-    /// ✓ dedicated lowering — a backend arm exists for this family pair.
+    /// ✓ the model identifies an explicit lowering path for this family pair.
     Dedicated,
-    /// ◐ accepted but only via the unspecialized fallback — not guaranteed to compile.
+    /// ◐ no modeled dedicated arm; a fallback may be reached and need not compile.
     Fallback,
-    /// ✕ semantically rejected — the typechecker denies this pair before codegen.
+    /// ✕ the model rejects the pair independently of the selected target.
     Rejected,
-    /// — not emitted by the target — the backend cannot lower this family pair.
+    /// — admitted by the rejection model but excluded by the target prediction.
     NotEmitted,
 }
 
 impl ConversioCoverage {
-    /// Markdown glyph used in `CONVERSIO_MATRIX.md`.
+    /// Return the display glyph: `✓`, `◐`, `✕`, or `—`, respectively.
     #[must_use]
     pub fn glyph(self) -> &'static str {
         match self {
@@ -72,7 +49,7 @@ impl ConversioCoverage {
         }
     }
 
-    /// Stable machine-readable tier name used in the harness TSV.
+    /// Return the stable lowercase tier label; not-emitted uses a hyphen.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -86,41 +63,63 @@ impl ConversioCoverage {
 
 /// Coarse type-family universe for the conversio matrix.
 ///
-/// One cell per family. The ML aggregate families (`Tensor`, `Vector`,
-/// `Matrix`, `Sparsa`) and `Intervallum` collapse their shape/element variance
-/// into a single row/column.
+/// One row/column per family. Numeric widths, aggregate elements and shapes,
+/// instant precision, and sync/async or failable wrappers collapse into their
+/// matching family. There is no row for every possible semantic type; absence
+/// from this universe is not a semantic rejection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConversioTypeFamily {
     // Scalar lane (HIR).
+    /// Integer family, including sized integers recognized by `from_type`.
     Numerus,
+    /// Floating-point family, including sized floats recognized by `from_type`.
     Fractus,
+    /// Boolean scalar family.
     Bivalens,
+    /// Text scalar family; bounded text variants are not mapped by `from_type`.
     Textus,
+    /// ASCII scalar family; bounded ASCII variants are not mapped by `from_type`.
     Ascii,
+    /// Byte-buffer primitive family, distinct from arrays of numeric elements.
     Octeti,
     // Dynamic / data lane (HIR).
+    /// Regular-expression value family.
     Regex,
+    /// JSON value family, distinct from the dynamic `Valor` carrier.
     Json,
+    /// Dynamic value-carrier family.
     Valor,
+    /// Instant family, collapsing both primitive and sized precisions.
     Instans,
+    /// Modular-word family, collapsing word widths and arithmetic policies.
     Modulus,
     // Collection lane (HIR).
+    /// Array family, collapsing ordinary, bounded, and ranged array forms.
     Lista,
+    /// Map family, ignoring key and value types.
     Tabula,
+    /// Set family, ignoring element type.
     Copia,
+    /// Interval family, ignoring element and bound details.
     Intervallum,
     // ML aggregate lane (systems).
+    /// Tensor family, ignoring element type, rank, and shape.
     Tensor,
+    /// Vector family, ignoring element type and lane count.
     Vector,
+    /// Matrix family, ignoring element type and dimensions.
     Matrix,
+    /// Sparse tensor family, ignoring element type and shape.
     Sparsa,
     // Stream / async lane (cross).
+    /// Cursor family, combining synchronous and asynchronous cursors.
     Cursor,
+    /// Promise family, combining ordinary and failable promises.
     Promissum,
 }
 
 impl ConversioTypeFamily {
-    /// All families in stable matrix order.
+    /// Every tracked family in stable row/column order; not a list of all semantic types.
     pub const ALL: &[Self] = &[
         Self::Numerus,
         Self::Fractus,
@@ -145,14 +144,11 @@ impl ConversioTypeFamily {
         Self::Promissum,
     ];
 
-    /// Exhaustive domain anchor for [`ALL`](Self::ALL): one arm per family,
-    /// no wildcard (defect-audit B6-T3).
+    /// Return an exhaustive spelling anchor for the family domain.
     ///
-    /// Adding a family fails this match's compilation, and the coverage
-    /// tests then fail until `ALL` carries the new family — the `ALL.len()`
-    /// assertion this replaces stayed green when `ALL` lagged the enum. The
-    /// tests pin each spelling to [`name`](Self::name) so this anchor and
-    /// the display name cannot drift apart.
+    /// The wildcard-free match forces new variants to choose a spelling. Companion
+    /// tests compare `ALL` against explicit expected names and compare this method
+    /// with `name`; a length-only check would miss replacing one family with another.
     #[must_use]
     pub fn universe_spelling(self) -> &'static str {
         match self {
@@ -180,7 +176,7 @@ impl ConversioTypeFamily {
         }
     }
 
-    /// Display name matching the matrix column/row labels.
+    /// Return the canonical lowercase row/column label, independent of reader locale.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -208,12 +204,13 @@ impl ConversioTypeFamily {
         }
     }
 
-    /// Map a semantic type to its matrix family, when the type has a family.
+    /// Attribute a semantic type to a tracked family without resolving aliases.
     ///
-    /// Used by the measured harness to attribute emit-arm records and MIR
-    /// verdicts to cells. `None` for families the matrix does not track
-    /// (`nihil`, `vacuum`, `numquam`, `ignotum`, options, refs, records,
-    /// atomics — conditional/instance-level shapes, not family cells).
+    /// Recognizes only the explicitly matched constructors. Numeric widths,
+    /// instant precision, collection details, and cursor/promise wrappers are
+    /// discarded. `None` means untracked, including optional/reference/alias,
+    /// nominal/record, policy-numeric, and bounded-string forms; it is not an
+    /// unsupported-conversion verdict. The type is borrowed without mutation.
     #[must_use]
     pub fn from_type(ty: &crate::semantic::Type) -> Option<Self> {
         use crate::semantic::{Primitive, Type};
@@ -243,53 +240,52 @@ impl ConversioTypeFamily {
         }
     }
 
-    /// Resolve a `TypeId` in the analyzed unit's type table to a family.
+    /// Resolve an arena-local type ID, then apply `from_type` without alias peeling.
+    ///
+    /// `id` must belong to `types`; a numerically valid ID from another arena can
+    /// silently classify the wrong type. `None` has the same untracked meaning as
+    /// in `from_type`, not a missing arena entry.
+    ///
+    /// # Panics
+    ///
+    /// Panics through `TypeTable::get` if `id` is outside the table.
     #[must_use]
     pub fn from_type_id(types: &crate::semantic::TypeTable, id: crate::semantic::TypeId) -> Option<Self> {
         Self::from_type(types.get(id))
     }
 }
 
-/// Targets with a conversio emit path.
+/// Prediction columns, distinct from the driver's available-target inventory.
 ///
-/// Phase 1 covered the Rust `HIR` backend and the `wasm-text` `MIR` lane.
-/// Phase 2 Stage 3 added the remaining MIR text targets; Stage 4 adds the
-/// `ts`/`go`/`faber` HIR backends. Each variant's tier logic mirrors that
-/// backend's dispatch. `metal-text` (frozen probe) and `scena` (hidden
-/// legacy) are intentionally absent.
+/// Variants select local rules even when their corresponding emitters are not
+/// compiled in. A variant or a dedicated prediction does not establish a public
+/// product route, toolchain availability, or execution support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConversioCoverageTarget {
-    /// Native Rust `HIR` backend — owns the `emit_unspecialized_conversio_target`
-    /// fallback that the `Fallback` (◐) tier surfaces.
+    /// Rust HIR prediction: dedicated scalar/composite arms or a fallback.
     Rust,
-    /// TypeScript `HIR` backend — dedicated arms per target type plus a
-    /// `x as T` type-assertion fallback; `modulus` hard-blocked by the driver.
+    /// TypeScript HIR prediction: modular words and tensor-to-bytes are excluded.
     TypeScript,
-    /// Go `HIR` backend — scalar/text/valor/regex arms plus a `.(T)` type-
-    /// assertion fallback; `modulus` hard-blocked; `↦ <range>` clamp rejected.
+    /// Go HIR prediction: excludes unrepresentable families and both byte/tensor directions.
     Go,
-    /// Faber `HIR` printer — re-emits the `↦` spelling; every semantic-
-    /// accepted pair is dedicated (no unspecialized fallback).
+    /// Faber source re-emission prediction: every non-rejected pair is dedicated.
     Faber,
-    /// `llvm-text` MIR probe — per-type runtime modules (`octeti`, `instans`,
-    /// `tensor`, `sparsa`, `regex_rt`, `valor_aggregate`) plus text↔scalar and
-    /// valor↔scalar host-ABI conversion symbols. The richest MIR lane.
+    /// LLVM-text prediction: both families must be in the modeled value set.
     LlvmText,
-    /// `wasm-text` MIR probe — lowers `↦` to a generic `Convert` runtime import
-    /// gated by the v1 convert-symbol allow-list (text↔number today).
+    /// Wasm-text prediction: only the modeled text/scalar parse/render subset.
     WasmText,
-    /// `wasm` binary MIR probe — wasm-text emit plus binary encode.
+    /// Binary Wasm prediction, sharing the Wasm-text rule without checking encoding.
     Wasm,
-    /// `wgsl-text` MIR probe — GPU-shader emit; no `Convert` handling.
+    /// WGSL-text prediction: every non-rejected pair is not-emitted.
     WgslText,
-    /// `sexp-struct` MIR probe — structural S-expression lowerability.
+    /// Structural S-expression prediction, including byte/tensor pairs.
     SexpStructural,
-    /// `sexp` MIR probe — S-expression text emit.
+    /// Executable S-expression prediction, excluding both byte/tensor directions.
     Sexp,
 }
 
 impl ConversioCoverageTarget {
-    /// Display name matching the matrix column headers.
+    /// Return the canonical prediction-column label, not a feature-availability check.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -306,7 +302,7 @@ impl ConversioCoverageTarget {
         }
     }
 
-    /// All targets in stable column order (HIR lane then MIR lane).
+    /// All modeled columns in stable order: HIR-oriented first, then MIR-oriented.
     pub const ALL: &[Self] = &[
         Self::Rust,
         Self::TypeScript,
@@ -323,8 +319,11 @@ impl ConversioCoverageTarget {
 
 /// Predict the coverage tier for one (src, tgt, target) cell without emitting.
 ///
-/// Pure: no I/O, no mutation, no `TypeTable` or HIR. The harness calls this once
-/// per family pair per target.
+/// `src` and `tgt` are ordered: reversing them can change the verdict. All enum
+/// combinations produce a tier without HIR, arena access, mutation, or I/O. The
+/// target-independent rejection model wins over every target rule. A returned
+/// dedicated tier records a modeled path, not a concrete typechecking, emission,
+/// or runtime proof.
 #[must_use]
 pub fn classify_conversio_coverage(
     src: ConversioTypeFamily,
@@ -343,10 +342,8 @@ pub fn classify_conversio_coverage(
             }
         }
         ConversioCoverageTarget::TypeScript => {
-            // `octeti ↦ tensor via Le|Be` reads the bytes through a `DataView`
-            // on TypeScript; its inverse `tensor ↦ octeti via Le|Be` declines
-            // by name (`ts_tensor_to_list_b8_unsupported`). Go declines
-            // both directions.
+            // Keep the byte/tensor prediction asymmetric: TypeScript models
+            // decoding but excludes encoding before the shared dedicated set.
             if driver_modular_word_blocked(src, tgt)
                 || (src == ConversioTypeFamily::Tensor && tgt == ConversioTypeFamily::Octeti)
             {
@@ -358,11 +355,11 @@ pub fn classify_conversio_coverage(
             }
         }
         ConversioCoverageTarget::Go => {
-            // No modulus block: the Go backend lowers words (measured; the
-            // block now survives on TypeScript only).
+            // Modular words have a Go prediction of their own; the TypeScript
+            // modular-word exclusion must not be applied to this branch.
             if go_family_unrepresentable(src) || go_family_unrepresentable(tgt) || octeti_tensor_declined(src, tgt) {
-                // Go's `type_to_go` rejects these families outright; no
-                // lowering exists, not even the `.(T)` type-assertion fallback.
+                // Representation exclusions outrank any shared scalar-arm rule;
+                // a fallback cannot supply a missing target value representation.
                 ConversioCoverage::NotEmitted
             } else if go_has_dedicated_conversio_arm(src, tgt) {
                 ConversioCoverage::Dedicated
@@ -371,8 +368,8 @@ pub fn classify_conversio_coverage(
             }
         }
         ConversioCoverageTarget::Faber => {
-            // The Faber backend re-emits the `↦` spelling itself; every
-            // semantic-accepted pair is a dedicated arm (no fallback exists).
+            // Printing the conversion syntax requires no target coercion arm;
+            // all pairs surviving this module's rejection model use that path.
             ConversioCoverage::Dedicated
         }
         ConversioCoverageTarget::LlvmText => {
@@ -382,8 +379,8 @@ pub fn classify_conversio_coverage(
                 ConversioCoverage::NotEmitted
             }
         }
-        // The `wasm` binary lane shares the wasm-text emit path plus a
-        // binary-encode step; the prediction mirrors wasm-text for both.
+        // Text and binary Wasm share the same family prediction; encoding
+        // constraints are not represented by a conversion cell.
         ConversioCoverageTarget::WasmText | ConversioCoverageTarget::Wasm => {
             if wasm_text_lowers_conversio(src, tgt) {
                 ConversioCoverage::Dedicated
@@ -391,18 +388,13 @@ pub fn classify_conversio_coverage(
                 ConversioCoverage::NotEmitted
             }
         }
-        // GPU (wgsl-text) lanes have no `Convert` handling today;
-        // semantic-accepted pairs are not emitted. Measurement re-grounds
-        // these columns; the prediction is the conservative oracle.
+        // No conversion path is modeled for the shader-text column.
         ConversioCoverageTarget::WgslText => ConversioCoverage::NotEmitted,
-        // S-expression lanes admit the tensor capability cluster
-        // (35a4bb122): tensor-target conversions from tensor-shaped and
-        // text-shaped sources, text formatting from scalar/text sources,
-        // and the identity vector cell. Everything else is not emitted.
+        // Both S-expression columns share a modeled pair set; the executable
+        // column additionally excludes byte/tensor reinterpretation.
         ConversioCoverageTarget::SexpStructural | ConversioCoverageTarget::Sexp => {
-            // The structural dump carries `octeti ↦ tensor via Le|Be` and its
-            // inverse; the executable `sexp` emitter has no route for either
-            // ("tensor conversion contract").
+            // Structural representation does not imply executable conversion;
+            // retain the executable column's extra exclusion before the allow-list.
             if target == ConversioCoverageTarget::Sexp && octeti_tensor_declined(src, tgt) {
                 ConversioCoverage::NotEmitted
             } else if sexp_lowers_conversio(src, tgt) {
@@ -414,9 +406,9 @@ pub fn classify_conversio_coverage(
     }
 }
 
-/// `octeti ↦ tensor<E, [shape]> via Le|Be` and its inverse
-/// `tensor<E, [shape]> ↦ octeti via Le|Be`: the pairs TypeScript and Go decline
-/// by name rather than mis-emit through the list or text arms.
+/// Identify either byte-buffer/tensor direction before generic arm prediction.
+/// Go and executable S-expression columns exclude both; TypeScript excludes only
+/// tensor-to-bytes. Endianness and shape cannot be inspected at this granularity.
 fn octeti_tensor_declined(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     matches!(
         (src, tgt),
@@ -425,23 +417,22 @@ fn octeti_tensor_declined(src: ConversioTypeFamily, tgt: ConversioTypeFamily) ->
     )
 }
 
-/// Mirrors the mir-sexp emitter's admitted conversio surface
-/// (`radix-mir-sexp/src/capability.rs`): `X ↦ tensor` for tensor-shaped
-/// sources, scalar/text `X ↦ textus` formatting, `vector ↦ vector`,
-/// `tabula ↦ lista`, and the scalar `valor` boxing and extraction rows.
+/// Shared S-expression pair allow-list, evaluated after semantic rejection.
+/// Includes collection projections, dynamic-value bridges, tensor and text
+/// targets, selected numeric coercions, and vector identity. A regex source is
+/// excluded before the later text-target match can admit it.
 fn sexp_lowers_conversio(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
-    // Every regex construct is MIR-to-sexp unsupported (`regex_engine_diverges`,
-    // RX-10f): a regex source is never lowered, whatever the target.
+    // The regex-source exclusion intentionally outranks the text formatting set
+    // below, which still lists Regex among its candidate source families.
     if src == ConversioTypeFamily::Regex {
         return false;
     }
-    // `tabula ↦ lista` projects the keys or the values (`map_list.rs`); scalar
-    // `↦ valor` boxes by identity and `valor ↦ scalar` checks the carrier
-    // (`valor.rs`), both under their own prefix rows ahead of the text rows.
+    // Map/list projection is a dedicated prediction independent of its key/value
+    // selector, which the family pair cannot encode.
     if src == ConversioTypeFamily::Tabula && tgt == ConversioTypeFamily::Lista {
         return true;
     }
-    // `tensor ↦ lista` is the flat data as a list (`tensor_list.rs`).
+    // Flat tensor/list projection is distinct from construction of a tensor target.
     if src == ConversioTypeFamily::Tensor && tgt == ConversioTypeFamily::Lista {
         return true;
     }
@@ -454,9 +445,8 @@ fn sexp_lowers_conversio(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> 
                 | ConversioTypeFamily::Textus
         )
     };
-    // A `lista`, `tabula` or `tensor` boxes behind a `valor` (a genus too, which
-    // has no family), and a `valor` extracts to a `lista` or `tabula`
-    // (`valor_carrier.rs`); `valor ↦ tensor` is the tensor row below.
+    // Scalar and selected composite boxing are explicit predictions; nominal
+    // values are outside the family universe and cannot be attributed here.
     let composite_source = matches!(
         src,
         ConversioTypeFamily::Lista | ConversioTypeFamily::Tabula | ConversioTypeFamily::Tensor
@@ -464,7 +454,7 @@ fn sexp_lowers_conversio(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> 
     if tgt == ConversioTypeFamily::Valor && (boxable(src) || src == ConversioTypeFamily::Modulus || composite_source) {
         return true;
     }
-    // `valor ↦ valor` is the identity (a `{…}` object literal boxed).
+    // Dynamic extraction and identity precede the broader tensor-target set.
     if src == ConversioTypeFamily::Valor
         && (boxable(tgt)
             || matches!(
@@ -503,9 +493,8 @@ fn sexp_lowers_conversio(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> 
                 | ConversioTypeFamily::Regex
         );
     }
-    // Integer ↦ integer slot and integer/float ↦ float lower through the exact
-    // Racket carriers (`is_integer_conversion` / `is_float_conversion`; words
-    // count as integers).
+    // Word sources join the integer coercion set, but word-target legality has
+    // already been filtered by the target-independent rejection model.
     let is_integer =
         |family: ConversioTypeFamily| matches!(family, ConversioTypeFamily::Numerus | ConversioTypeFamily::Modulus);
     if is_integer(src) && (is_integer(tgt) || tgt == ConversioTypeFamily::Fractus) {
@@ -520,11 +509,12 @@ fn sexp_lowers_conversio(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> 
 // ===========================================================================
 // Semantic rejection (✕) — target-independent
 //
-// Mirrors `semantic/passes/typecheck/convert.rs`. Only unconditional family
-// rejections are encoded here; conditional rejections (element/shape mismatch,
-// literal-required sources, sized-numeric widths) are footnoted, not cells.
+// The semantic conversion checker is the authority. This local model can only
+// encode unconditional family rules, not element/shape mismatches, literal
+// requirements, or width-specific restrictions.
 // ===========================================================================
 
+/// Numeric/truth families excluded from ambiguous raw-byte reinterpretation.
 fn is_numeric_family(family: ConversioTypeFamily) -> bool {
     matches!(
         family,
@@ -532,11 +522,13 @@ fn is_numeric_family(family: ConversioTypeFamily) -> bool {
     )
 }
 
+/// Integer and float families excluded from scalar/tensor conversion in this model.
 fn is_scalar_extract_family(family: ConversioTypeFamily) -> bool {
     matches!(family, ConversioTypeFamily::Numerus | ConversioTypeFamily::Fractus)
 }
 
-/// `true` when the typechecker rejects the (src, tgt) family pair.
+/// Apply the target-independent family rejection model, not the actual typechecker.
+/// Identity is not universally admitted: special-family restrictions run first.
 fn semantic_conversio_rejected(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     // Ambiguous byte-reinterpretation pairs (`{numerus,fractus,bivalens} ↔ octeti`).
     if is_numeric_family(src) && tgt == ConversioTypeFamily::Octeti {
@@ -546,9 +538,8 @@ fn semantic_conversio_rejected(src: ConversioTypeFamily, tgt: ConversioTypeFamil
         return true;
     }
 
-    // D11.6 ruling 24: `↦` into a `wrapping`/`saturating` word admits integer
-    // sources (the `numerus` family, words included) only; float, text, and
-    // every other family are `unsupported_conversio`.
+    // Word targets admit only integer-like sources in this model; allowing text
+    // or float here would bypass the word-specific conversion restriction.
     if tgt == ConversioTypeFamily::Modulus
         && !matches!(src, ConversioTypeFamily::Numerus | ConversioTypeFamily::Modulus)
     {
@@ -646,13 +637,12 @@ fn collection_conversio_rejected(src: ConversioTypeFamily, tgt: ConversioTypeFam
 // ===========================================================================
 // Rust HIR backend — Dedicated (✓) vs Fallback (◐)
 //
-// Mirrors `codegen/rust/expr/convert.rs` and its `convert/` + `valor_conversio/`
-// submodules. A pair is `Dedicated` when an explicit arm or a `try_emit_*`
-// path owns it; otherwise the semantic-accepted pair reaches
-// `emit_unspecialized_conversio_target` (the `Fallback` tier).
+// Model explicit scalar and composite paths separately. Pairs surviving the
+// rejection model but absent from both sets receive Fallback, not NotEmitted;
+// that distinction does not promise the fallback source will compile.
 // ===========================================================================
 
-/// `true` when the Rust backend has a dedicated lowering for this pair.
+/// Combine the Rust scalar and composite dedicated-arm predictions.
 fn rust_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     // Scalar / byte / truthiness arms (the explicit primitive match).
     if rust_dedicated_scalar_arm(src, tgt) {
@@ -663,6 +653,8 @@ fn rust_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioType
     rust_dedicated_composite_arm(src, tgt)
 }
 
+/// Shared scalar/text/byte/truthiness prediction reused by other HIR columns.
+/// Callers must apply semantic and target-specific exclusions independently.
 fn rust_dedicated_scalar_arm(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     use ConversioTypeFamily::{Ascii, Bivalens, Fractus, Instans, Numerus, Octeti, Regex, Textus};
     matches!(
@@ -672,12 +664,14 @@ fn rust_dedicated_scalar_arm(src: ConversioTypeFamily, tgt: ConversioTypeFamily)
             | (Textus | Numerus | Bivalens, Fractus)
             | (Textus | Numerus | Fractus | Ascii, Bivalens)
             | (Numerus | Fractus | Ascii | Octeti | Instans, Textus)
-            // D10.6: integer values pack into the ASCII carrier via their digits.
+            // Integer-to-ASCII belongs to digit formatting, not byte reinterpretation.
             | (Textus | Numerus | Octeti, Ascii)
             | (Textus | Ascii, Regex | Octeti)
     )
 }
 
+/// Predict explicit Rust aggregate, instant, JSON, dynamic-value, and interval paths.
+/// Shape, width, conversion modifiers, and runtime validation are not represented.
 fn rust_dedicated_composite_arm(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     use ConversioTypeFamily::{
         Ascii, Bivalens, Copia, Cursor, Fractus, Instans, Intervallum, Json, Lista, Matrix, Numerus, Octeti, Sparsa,
@@ -695,7 +689,8 @@ fn rust_dedicated_composite_arm(src: ConversioTypeFamily, tgt: ConversioTypeFami
         return true;
     }
 
-    // Cross-collection bridges (`try_emit_collection_conversio`).
+    // Collection bridges include vector/matrix construction from lists; concrete
+    // dimensions are deliberately not part of the family prediction.
     if matches!(
         (src, tgt),
         (Lista, Copia | Tensor | Cursor | Vector | Matrix) | (Copia | Tensor | Cursor | Tabula, Lista)
@@ -703,8 +698,8 @@ fn rust_dedicated_composite_arm(src: ConversioTypeFamily, tgt: ConversioTypeFami
         return true;
     }
 
-    // Instans precision, `valor`/`textus → instans`, and `numerus → instans`
-    // (epoch units via `Instans::from_epoch_integer`, rg1 `55a44a9fc`).
+    // Instant precision and parsing/epoch-source bridges share a family verdict;
+    // the concrete precision and epoch interpretation are outside this model.
     if matches!((src, tgt), (Instans | Valor | Textus | Numerus, Instans)) {
         return true;
     }
@@ -724,7 +719,7 @@ fn rust_dedicated_composite_arm(src: ConversioTypeFamily, tgt: ConversioTypeFami
         return true;
     }
 
-    // `T ↦ valor` boxing (`try_emit_into_valor_conversio`).
+    // Dynamic boxing is explicit only for the modeled source families.
     if tgt == Valor
         && matches!(
             src,
@@ -748,42 +743,31 @@ fn rust_dedicated_composite_arm(src: ConversioTypeFamily, tgt: ConversioTypeFami
 // ===========================================================================
 // TypeScript / Go HIR backends — Dedicated (✓) vs Fallback (◐)
 //
-// Both backends mirror the Rust scalar/text bridge set with per-backend
-// differences: TS has collection/tensor/vector arms, Go covers scalars plus
-// valor/regex; each has a type-assertion fallback for the rest. The driver
-// hard-blocks `modulus` on both (modular edge-vector parity), so modular-word
-// cells render `—`. These are oracle predictions; measurement owns the cells.
+// These predictions reuse Rust arm sets but apply distinct exclusions first.
+// TypeScript excludes modular words; Go models word coercions explicitly and
+// excludes selected value representations. Remaining pairs receive Fallback.
 // ===========================================================================
 
-/// The TypeScript backend hard-blocks `modulus` (`modulus is not supported by
-/// the ts target until modular edge-vector parity is landed`). Go lowers
-/// words; the driver's own `reject_modular_word_target` now covers only the
-/// Metal/WGSL text lanes.
+/// TypeScript-only modular-word exclusion used before dedicated-arm prediction.
+/// The helper's name is historical; it does not query driver policy or availability.
 fn driver_modular_word_blocked(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     src == ConversioTypeFamily::Modulus || tgt == ConversioTypeFamily::Modulus
 }
 
-/// `true` when the TypeScript backend has a dedicated arm for the pair.
+/// Reuse the Rust dedicated set for TypeScript, but remove every JSON edge.
 fn ts_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     use ConversioTypeFamily::Json;
-    // TS mirrors the Rust scalar/byte/truthiness bridges, the tensor/sparsa
-    // element bridges, cross-collection bridges, instans precision, valor
-    // extraction/boxing, and the intervallum clamp. It has no json arms (json
-    // targets fall to the type-assertion fallback) — and the frontend rejects
-    // json-family conversions anyway, so the disagreement is semantic drift.
+    // JSON has no dedicated TypeScript prediction even when the shared Rust
+    // model admits it; absent an earlier exclusion these cells become Fallback.
     rust_has_dedicated_conversio_arm(src, tgt) && tgt != Json && src != Json
 }
 
-/// `true` when the Go backend has a dedicated arm for the pair.
+/// Add Go instant/dynamic-value/word/regex predictions to the shared scalar set.
 fn go_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     use ConversioTypeFamily::{Ascii, Bivalens, Fractus, Instans, Modulus, Numerus, Octeti, Regex, Textus, Valor};
-    // Go's dedicated set: scalar/text/byte/truthiness bridges, instans
-    // formatting/parsing, valor boxing (`any(...)`), valor→scalar/byte
-    // extraction, and regex sources. Tensor/sparsa targets have no dedicated
-    // arm — they are representable (`rt.TensorTensor`/`rt.SparsaSparsa`) but lower
-    // through the `.(T)` type-assertion fallback (Fallback tier), and
-    // vector/matrix/intervallum families are not representable in Go at all
-    // (NotEmitted; see `go_family_unrepresentable`).
+    // The scalar set is shared, while instant/dynamic/word bridges below are
+    // Go-specific. Tensor/sparse pairs without an explicit rule receive Fallback;
+    // vector/matrix/interval pairs were already excluded by the caller.
     if rust_dedicated_scalar_arm(src, tgt) {
         return true;
     }
@@ -805,7 +789,8 @@ fn go_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioTypeFa
     ) {
         return true;
     }
-    // Regex targets and valor-sourced regex have dedicated Go arms.
+    // The arm model includes dynamic-value-to-regex, but the semantic rejection
+    // filter currently rules that pair out before this helper can be consulted.
     if tgt == Regex && matches!(src, Textus | Ascii | Valor) {
         return true;
     }
@@ -814,12 +799,11 @@ fn go_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioTypeFa
     matches!((src, tgt), (Valor, Numerus | Fractus | Bivalens | Textus | Ascii | Octeti))
 }
 
-/// Families the Go backend cannot represent as values at all.
+/// Value-family exclusions for the Go prediction, not an emitter query.
 ///
-/// Mirrors `radix-hir-go`'s `types::type_to_go`, which returns
-/// `unsupported` for `vector` and `matrix`, and `codegen-error:... not
-/// emitted` for `intervallum`. Any conversio involving one of these families
-/// cannot be emitted — not even through the `.(T)` type-assertion fallback.
+/// The model excludes vector, matrix, and interval in either source or target
+/// position. This check runs before dedicated/fallback selection so a shared arm
+/// does not accidentally claim support for an excluded representation.
 fn go_family_unrepresentable(family: ConversioTypeFamily) -> bool {
     matches!(
         family,
@@ -830,19 +814,14 @@ fn go_family_unrepresentable(family: ConversioTypeFamily) -> bool {
 // ===========================================================================
 // MIR lanes — Dedicated (✓) vs NotEmitted (—)
 //
-// `↦` lowers at HIR→MIR into `MirIntrinsic::Convert` (+ dedicated collection
-// ops). Each MIR text target emits the intrinsic per its own runtime surface.
-// There is no unspecialized fallback in any MIR lane: either the target emits
-// the runtime call (Dedicated) or it cannot represent the family (NotEmitted).
-// MIR columns therefore have no `Fallback` tier.
+// MIR-oriented predictions have no Fallback tier: the modeled runtime or value
+// representation is present (Dedicated) or absent (NotEmitted). This table does
+// not lower HIR to MIR, validate MIR, or invoke the selected emitter.
 // ===========================================================================
 
-/// Families llvm-text's per-type runtime modules can represent as values.
-///
-/// llvm-text owns `octeti`, `instans`, `tensor`, `sparsa`, `regex_rt`, and
-/// `valor_aggregate` runtime modules plus host-ABI text↔scalar / valor↔scalar
-/// symbols. Register-class and async families (`json`, `vector`, `matrix`,
-/// `modulus`, `cursor`, `promissum`) have no value profile today.
+/// LLVM-text value-family allow-list used by the coarse pair prediction.
+/// This only models representations; it does not inspect a concrete conversion
+/// intrinsic or establish that every pair of admitted families has a runtime call.
 fn mir_llvm_text_representable(family: ConversioTypeFamily) -> bool {
     use ConversioTypeFamily::{
         Ascii, Bivalens, Copia, Fractus, Instans, Intervallum, Lista, Numerus, Octeti, Regex, Sparsa, Tabula, Tensor,
@@ -868,23 +847,16 @@ fn mir_llvm_text_representable(family: ConversioTypeFamily) -> bool {
     )
 }
 
-/// `true` when llvm-text can lower the pair to a runtime conversion call.
+/// Predict dedicated when both LLVM-text families have modeled representations.
+/// The semantic rejection filter must run before this intentionally coarse test.
 fn mir_llvm_text_lowers_conversio(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     mir_llvm_text_representable(src) && mir_llvm_text_representable(tgt)
 }
 
-/// `true` when wasm-text can lower the pair to a runtime `Convert` call.
-///
-/// Conservative oracle: predicts the Phase-2-era v1 allow-list (text↔scalar
-/// parse/render plus `bivalens → textus`). The current
-/// `radix-mir-wasm` dispatch (`convert_v1_symbol`) has grown well beyond it —
-/// inline core-Wasm scalar coercions (incl. `modulus`), octeti/instans/regex/
-/// valor rows, lista↔copia, tabula→lista, tensor/sparsa bridges, and
-/// lista↔cursor no-ops. Measurement owns these cells: the harness re-grounds
-/// fixture-backed verdicts and `CONVERSIO_MATRIX.md` → Measured divergences
-/// records the drift (wasm-text: 59 cells predicted `—` measured ✓). The
-/// prediction stays conservative so a cell is never claimed dedicated without
-/// a fixture.
+/// Conservative Wasm text/scalar subset, shared by text and binary columns.
+/// Only text-to-integer/float and integer/float/boolean-to-text are modeled.
+/// Current emitter parity outside this subset is not verified; extending actual
+/// runtime support does not automatically update this hand-maintained prediction.
 fn wasm_text_lowers_conversio(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     matches!(
         (src, tgt),
