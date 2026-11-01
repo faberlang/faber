@@ -1,23 +1,28 @@
-//! Shim host for the extracted HIR→MIR lowering (`radix-mir-lower`).
+//! Module-driver access to analyzed-HIR lowering and its integration tests.
 //!
-//! Goal `radix-crate-dag`, unit C-M1: the lowering's production files moved to
-//! the `radix-mir-lower` crate. This module keeps `crate::mir::lower::*`
-//! resolving for the monolith.
+//! Production lowering lives in `radix_mir_lower::lower`; this file re-exports it without
+//! adding a second lowering path. `lower_analyzed_unit` requires a coherent analyzed application
+//! view, extends owned copies of its type and symbol arenas, and returns `LoweredMirUnit` with
+//! a `ValidatedMir` token and companion specialization/device metadata. Missing semantic facts,
+//! unsupported HIR, and invalid produced MIR use the `MirError` channel, not partial success.
+//! Neither this adapter nor the lowerer executes the program or launches target tools.
 //!
-//! It also hosts the lowering's companion tests, which stay in `radix-module`
-//! because they reach the driver (which sits above the extracted crate). Those
-//! tests were written against the module's whole scope — their `use super::*`
-//! pulled in the lowering's own imports alongside its items — so the
-//! re-export block below restores that scope. It is test-only: production code
-//! reaches the lowering through the glob on line 13.
+//! The test-only imports and child adapters preserve the scope used by companion tests that
+//! also call the module driver. They are not additional production API requirements. Semantic
+//! analysis belongs upstream in `radix-semantic`; validation belongs to `radix-mir`, and the
+//! parent `mir` module exposes the resulting program to execution and emission consumers.
 
+/// Production lowering API owned by `radix_mir_lower::lower`; no wrapper changes its contracts.
 pub use radix_mir_lower::lower::*;
 
-// The moved module's imported scope, re-exported for its companion tests.
+// Companion tests use `super::*`; keep their driver-facing scope separate from production APIs.
+/// Hash containers from `handroll` used to assemble fixture side tables.
 #[cfg(test)]
 pub use handroll::{FxHashMap, FxHashSet};
+/// HIR traversal hooks owned by `radix_hir::visit`, used to inspect lowered-source fixtures.
 #[cfg(test)]
 pub use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
+/// HIR node constructors and definition identities owned by `radix-hir`.
 #[cfg(test)]
 pub use radix_hir::{
     DefId, HirArrayElement, HirBinOp, HirBlock, HirCape, HirCasuArm, HirConst, HirConversioTarget, HirExpression,
@@ -25,16 +30,22 @@ pub use radix_hir::{
     HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind, HirParamMode, HirPattern, HirRangeKind,
     HirScribeKind, HirStatement, HirStatementKind, HirStruct, HirTypeParam, HirUnOp,
 };
+/// Lexer-owned interner, symbols, and spans; fixtures must keep symbols with their interner.
 #[cfg(test)]
 pub use radix_lexer::{Interner, Span, Symbol};
+/// Device metadata and launch-entry classification owned by `radix_mir::device`.
 #[cfg(test)]
 pub use radix_mir::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, is_public_entry};
+/// Device lane-operation vocabulary owned by `radix_mir::lane_op`.
 #[cfg(test)]
 pub use radix_mir::lane_op::LaneOp;
+/// Failure carrier for proof-consuming MIR patches, owned by `radix_mir::validate`.
 #[cfg(test)]
 pub use radix_mir::validate::PatchProgramError;
+/// Deferred vector expansion and typed zero construction owned by `radix_mir::vector_expand`.
 #[cfg(test)]
 pub use radix_mir::vector_expand::{expand_vector_ops, numeric_zero_constant};
+/// MIR construction and validation vocabulary owned by `radix-mir`, for companion fixtures.
 #[cfg(test)]
 pub use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlock, MirBlockId,
@@ -50,27 +61,33 @@ pub use radix_mir::{
     MirTerminatorKind, MirType, MirTypeCheckOp, MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind,
     MirVectorOp, ValidatedMir, dump_program, instantiate_existing_generic_type, type_contains_param,
 };
+/// Expression visitor contract owned by `radix_mir_lower::lower::expr`.
 #[cfg(test)]
 pub use radix_mir_lower::lower::expr::HirExpressionLoweringVisitor;
+/// Coherent analyzed-input view owned by `radix_semantic::analyzed_application`.
 #[cfg(test)]
 pub use radix_semantic::analyzed_application::AnalyzedModuleApplicationView;
+/// Analyzed CLI option, operand, and default descriptors owned by `radix_semantic::cli`.
 #[cfg(test)]
 pub use radix_semantic::cli::{CliDefault, CliOperand, CliOption, CliType};
+/// Imported constant values owned by `radix_semantic::file_interface`.
 #[cfg(test)]
 pub use radix_semantic::file_interface::InterfaceConstValue;
+/// Semantic types, shape facts, and arena-local identities for constructing analyzed fixtures.
 #[cfg(test)]
 pub use radix_semantic::{
     ConversionPair, IndexExpr, IndexId, NumericWidth, Primitive, RuntimeExtentId, RuntimeSizeBinding, ShapeRelation,
     ShapeRelationBoundary, Type, TypeId, TypeTable,
 };
+/// Collection/kernel intrinsic identities and access posture owned by `radix-types`.
 #[cfg(test)]
 pub use radix_types::{MirCollectionOp, MirKernelBuiltin, SemanticMutability};
+/// Standard shared-state carriers used in fixture metadata; not process-global lowering state.
 #[cfg(test)]
 pub use std::sync::{Arc, Mutex};
 
-// Submodule shims: one per moved module that owns a companion test. Their tests
-// stay here, and their `super::` must keep naming the same module path it named
-// before the move.
+// These child adapters keep driver-dependent tests above the lowering crate in the dependency
+// graph. Their glob imports provide test construction tools, not a second lowering implementation.
 #[cfg(test)]
 mod expr;
 #[cfg(test)]

@@ -1,7 +1,20 @@
-//! Shared format gates for the canonical (HIR) pipeline.
+//! Reusable syntax and fixed-point checks for Faber re-emission tests.
 //!
-//! Used by Faber re-emit tests and `faber-cli` format tests so one definition
-//! drives re-parse and idempotency checks.
+//! Syntax gates accept a peeled Faber body, not raw `+++` frontmatter, and prove
+//! only successful lexing/parsing with a program present. Format gates accept a
+//! raw source document and call the checked HIR re-emission workflow in `compile`;
+//! idempotency adds a second pass and byte-for-byte output comparison. Neither
+//! kind of gate executes the program or establishes cross-target equivalence.
+//!
+//! Explicit-session formatting requires a stored reader pack and uses it for
+//! output. Convenience formatting resolves the source's frontmatter locale or
+//! the driver's default (`en`) once, then retains that pack across both passes.
+//! Reparse-only helpers without a pack load the default through a fresh config.
+//!
+//! Errors are test-facing strings rather than compiler diagnostic carriers, and
+//! functions return failures rather than asserting or panicking. Locale loading
+//! and format analysis may read files, including imports and embeds; these
+//! helpers do not write formatted files or launch processes.
 
 use super::reemit_faber;
 use crate::driver::Session;
@@ -9,25 +22,32 @@ use crate::lexer;
 use crate::locale::LocalePack;
 use crate::parser;
 
-/// Lex and parse Faber source; returns a human-readable error on failure.
+/// Require a peeled body to lex and parse under the driver's default reader (`en`).
+///
+/// Loads the pack using a fresh default config. It does not inspect frontmatter,
+/// typecheck, or retain the parsed program. Success requires no lexical or parse
+/// errors and a present program, not semantic validity.
 ///
 /// # Errors
 ///
-/// Returns a string with lex or parse error details when the source is invalid.
+/// Returns a human-readable string for default-pack loading failure, lexical or
+/// parse errors, or a successful parse result lacking its program.
 pub fn lex_parse(code: &str) -> Result<(), String> {
     lex_parse_with_pack(code, None)
 }
 
-/// Lex and parse Faber source under an explicit reader pack (the no-locale
-/// default when `None`), returning a human-readable error on failure.
+/// Require a peeled body to lex and parse under a selected reader pack.
 ///
-/// Canonical-format output is emitted in the pack that lexed the input, so the
-/// re-parse gate must use that same pack: a Latin-default re-parse would reject
-/// (or mis-parse) localized keyword spellings.
+/// `Some(pack)` uses that pack directly; `None` loads the driver's default (`en`)
+/// using a fresh default config, not a Latin fallback. Use the pack that produced
+/// localized output so a different keyword surface cannot invalidate the check.
+/// No frontmatter peeling or semantic analysis occurs.
 ///
 /// # Errors
 ///
-/// Returns a string with lex or parse error details when the source is invalid.
+/// Returns a test-facing string for default-pack loading failure, lexical or
+/// parse errors, or a parse result without a program. Error details include
+/// Debug output and are not a stable diagnostic serialization.
 pub fn lex_parse_with_pack(code: &str, pack: Option<&LocalePack>) -> Result<(), String> {
     let lex = match pack {
         Some(pack) => lexer::lex_with_locale_pack(code, pack),
@@ -49,26 +69,36 @@ pub fn lex_parse_with_pack(code: &str, pack: Option<&LocalePack>) -> Result<(), 
     Ok(())
 }
 
-/// One canonical (HIR) format pass via [`super::reemit_faber`].
+/// Format one raw source document using its resolved reader pack for output.
 ///
-/// The session pack is the source's own locale (frontmatter, else Latin
-/// default), matching the D-B format entry.
+/// Resolves frontmatter or the default reader (`en`) through a development-root
+/// config, then delegates to `canonical_format_once_with_session`. `name` labels
+/// diagnostics and, when it names a file, anchors imports and embedded inputs.
+/// Returns the checked emitted body, without restoring frontmatter delimiters.
 ///
 /// # Errors
 ///
-/// Returns diagnostic error messages when formatting fails, or when formatting
-/// succeeds without producing output.
+/// Returns a string for malformed frontmatter, locale loading failure, or failed
+/// checked re-emission, including missing output. Semantic and round-trip checks
+/// belong to `reemit_faber`, not just the reparse helpers.
 pub fn canonical_format_once(name: &str, source: &str) -> Result<String, String> {
     let session = source_locale_session(name, source)?;
     canonical_format_once_with_session(&session, name, source)
 }
 
-/// One canonical (HIR) format pass through a caller-selected reader locale.
+/// Format one raw source document with the session's stored pack as output locale.
+///
+/// Requires `session.config.locale_pack` to be `Some`. Input reader selection
+/// still follows driver precedence, including the pack's explicit-selection
+/// flag; storing a pack alone need not override source frontmatter. `name` is
+/// both a diagnostic label and a possible filesystem anchor. Returns only the
+/// emitted Faber body; no formatted file is written.
 ///
 /// # Errors
 ///
-/// Returns diagnostic error messages when formatting fails, or when formatting
-/// succeeds without producing output.
+/// Returns a string for a missing session pack or failed analysis, emission,
+/// round-trip validation, or missing output. Compiler failures are summarized
+/// by error diagnostic code and issue, not their localized message text.
 pub fn canonical_format_once_with_session(session: &Session, name: &str, source: &str) -> Result<String, String> {
     let emit_pack = session
         .config
@@ -79,6 +109,9 @@ pub fn canonical_format_once_with_session(session: &Session, name: &str, source:
     format_result("canonical", result)
 }
 
+/// Reduce checked re-emission to source bytes or a compact code/issue summary.
+/// Warnings do not fail a successful result and are not returned to the test;
+/// missing output fails even when no error diagnostic was recorded.
 fn format_result(kind: &str, result: super::FaberReemitResult) -> Result<String, String> {
     if !result.success() {
         let messages: Vec<_> = result
@@ -95,27 +128,39 @@ fn format_result(kind: &str, result: super::FaberReemitResult) -> Result<String,
         .ok_or_else(|| format!("{kind} format succeeded without output"))
 }
 
-/// `canonical(canonical(x)) == canonical(x)` and both passes re-parse under
-/// the source's own locale pack.
+/// Require two checked format passes to reach a byte-identical fixed point.
+///
+/// Resolves the raw source's reader pack once from frontmatter or the default
+/// (`en`), then uses it for output and both reparse gates. Returns the first
+/// formatted body on success. `name` has the same diagnostic and filesystem
+/// meaning as in `canonical_format_once`.
 ///
 /// # Errors
 ///
-/// Returns a string describing the failure when formatting is not idempotent,
-/// or when any pass fails to lex/parse.
+/// Returns a string for frontmatter or locale failures, any format/reparse
+/// failure, or unequal first and second outputs. This is a formatting stability
+/// check, not program execution.
 pub fn assert_canonical_idempotent(name: &str, source: &str) -> Result<String, String> {
     let session = source_locale_session(name, source)?;
     assert_canonical_idempotent_with_session(&session, name, source)
 }
 
-/// `canonical(canonical(x)) == canonical(x)` under a caller-selected session;
-/// both passes and both re-parse gates use the session's reader pack.
+/// Require a checked formatting fixed point under one caller-supplied session.
+///
+/// The session must store a pack. Each format pass uses that pack for output;
+/// both output bodies must also lex and parse under it. Input locale precedence
+/// is the same as in `canonical_format_once_with_session`. Returns the first
+/// body's exact bytes on success, even when the original source was different.
 ///
 /// # Errors
 ///
-/// Returns a string describing the failure when formatting is not idempotent,
-/// or when any pass fails to lex/parse.
+/// Returns a string for a missing pack, failed formatting or reparsing, or a
+/// byte difference between the two outputs. The mismatch error names `name`
+/// without computing a textual diff; failures are returned, not panicked.
 pub fn assert_canonical_idempotent_with_session(session: &Session, name: &str, source: &str) -> Result<String, String> {
     let first = canonical_format_once_with_session(session, name, source)?;
+    // Reparse before attempting another semantic pass so malformed output is
+    // reported at the syntax boundary rather than as a later formatting error.
     assert_canonical_reparses_with_session(session, &first, &format!("{name} (first pass)"))?;
     let second = canonical_format_once_with_session(session, name, &first)?;
     if first != second {
@@ -125,38 +170,53 @@ pub fn assert_canonical_idempotent_with_session(session: &Session, name: &str, s
     Ok(first)
 }
 
-/// Canonical output must lex and parse without errors (Latin default pack).
+/// Require a peeled output body to parse with the driver's default reader (`en`).
+///
+/// `label` only prefixes an error; it is not opened as a source path. This checks
+/// syntax and program presence, not semantic validity or output idempotency.
 ///
 /// # Errors
 ///
-/// Returns a description of the parse failure when the code does not re-parse.
+/// Returns the labeled locale-loading, lexing, or parsing failure from `lex_parse`.
 pub fn assert_canonical_reparses(code: &str, label: &str) -> Result<(), String> {
     lex_parse(code).map_err(|detail| format!("{label}: {detail}"))
 }
 
-/// Canonical output must lex and parse under the reader pack that produced it
-/// (Latin default when `None`).
+/// Require a peeled output body to parse under an optional explicit reader pack.
+///
+/// `Some(pack)` should be the output pack; `None` loads the default reader (`en`)
+/// through a fresh config. `label` is diagnostic text only, not a filesystem path.
 ///
 /// # Errors
 ///
-/// Returns a description of the parse failure when the code does not re-parse.
+/// Returns the labeled locale-loading or syntax failure from `lex_parse_with_pack`.
 pub fn assert_canonical_reparses_with(code: &str, label: &str, pack: Option<&LocalePack>) -> Result<(), String> {
     lex_parse_with_pack(code, pack).map_err(|detail| format!("{label}: {detail}"))
 }
 
-/// Canonical output must lex and parse under a session's reader pack.
+/// Require a peeled output body to parse using the pack stored in a session.
+///
+/// Unlike session-based format gates, this permits an absent pack and then loads
+/// the default (`en`) with a fresh config. Other session settings, including its
+/// locale root and loader, are not passed to that fallback. `label` only provides
+/// error context; no source file is opened by that name.
 ///
 /// # Errors
 ///
-/// Returns a description of the parse failure when the code does not re-parse.
+/// Returns a labeled default-pack loading failure, lexical/parse error, or missing
+/// parsed program. It does not validate semantics or peel frontmatter.
 pub fn assert_canonical_reparses_with_session(session: &Session, code: &str, label: &str) -> Result<(), String> {
     let pack = session.config.locale_pack.as_ref();
     lex_parse_with_pack(code, pack).map_err(|detail| format!("{label}: {detail}"))
 }
 
-/// Build the session a format entry uses for this source: the reader pack
-/// selected by the frontmatter locale, pinned into the session so both
-/// idempotency passes lex the same surface.
+/// Resolve the raw source's pack once and store it for repeatable test passes.
+///
+/// Uses development locale discovery, not a product-supplied embedded loader.
+/// Normal resolution chooses frontmatter or `en`; a resolver result of `None`
+/// uses the built-in Latin pack. Peeling and locale failures become strings.
+/// The resulting pack is marked explicit so frontmatter cannot change the reader
+/// between passes after the original declaration has been peeled away.
 fn source_locale_session(name: &str, source: &str) -> Result<Session, String> {
     use crate::driver::Config;
     use crate::driver::peel_raw_source;

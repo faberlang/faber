@@ -1,8 +1,20 @@
-//! Re-exports index expression types for the semantic module's public API.
+//! Alias-use type rebuilding and the semantic API for type-level index terms.
 //!
-//! This file is the re-export boundary for `IndexExpr`, `IndexId`, and `IndexVar`.
-//! The canonical source is the `radix-types` foundation crate.
+//! The index data model is owned by `radix-types`; this module re-exports it
+//! without introducing another ID namespace. HIR type lowering calls the local
+//! helpers to substitute an alias's type parameters and to give supported
+//! bounded-capacity holes a fresh identity at each use. Index constraint solving
+//! belongs to `index_infer` and `index_unify`, not to these rebuilding walks.
+//!
+//! Inputs are type/index IDs and symbols from the supplied `TypeTable` and its
+//! interner. Rebuilt carriers are interned in that same mutable table; existing
+//! nodes are not edited. These walks assume valid, acyclic type structure and
+//! report no diagnostics. Unsupported carriers are left unchanged, so neither
+//! helper promises a general substitution over every type or index expression.
+//! There is no file access or process execution here.
 
+/// Canonical index terms, arena handles, inference variables, and runtime origins
+/// from `radix-types`. Handles remain local to their accompanying type arena.
 pub use radix_types::{IndexExpr, IndexId, IndexVar, RuntimeExtentId};
 
 use crate::{Type, TypeId, TypeTable};
@@ -11,8 +23,20 @@ use radix_lexer::Symbol;
 
 /// Substitute declared type parameters in an alias body with lowered arguments.
 ///
-/// A parameter absent from `vars` remains unchanged, as it belongs to an
-/// enclosing generic declaration rather than this alias application.
+/// `vars` maps interned parameter names to type IDs in `types`. A parameter
+/// absent from the map remains unchanged, allowing enclosing generic parameters
+/// to survive. Only type-valued positions are substituted: capacities, shapes,
+/// widths, and size-valued application arguments are retained, not evaluated.
+/// The caller in `lower/types.rs` uses this path for aliases with type-only
+/// declared arguments; size-parameter applications take a different path.
+///
+/// Rebuilding may intern new carriers and preserves alias definition identity.
+/// Unhandled carriers return their original ID. The interval arm uses the
+/// default-step constructor rather than preserving the original step.
+///
+/// # Panics
+///
+/// Panics if a traversed type ID is outside the supplied arena.
 pub(crate) fn substitute_alias_params(
     types: &mut TypeTable,
     ty: TypeId,
@@ -141,6 +165,8 @@ pub(crate) fn substitute_alias_params(
                 ..sig
             })
         }
+        // Size arguments are index terms, not type parameters. Substituting
+        // them requires the separate size-argument machinery in type lowering.
         Type::Applied(base, args) => {
             let base = substitute_alias_params(types, base, vars);
             let args = args
@@ -179,10 +205,22 @@ pub(crate) fn substitute_alias_params(
     }
 }
 
-/// Copy a type, replacing each capacity `IndexExpr::Infer` with a fresh hole.
+/// Rebuild supported bounded carriers with independent capacity inference holes.
 ///
-/// Alias use sites share one interned body. Freshening so each use of
-/// `typus X = ascii<_>` solves independently (CS-2).
+/// Alias use sites share an interned body. A direct `IndexExpr::Infer` capacity
+/// must be freshened so solving one use of an alias such as `ascii<_>` does not
+/// constrain every other use. Each visited capacity occurrence gets its own
+/// variable and index entry in `types`; non-hole capacities retain their IDs.
+///
+/// The walk handles bounded ASCII, text, bytes, and arrays, plus element types
+/// of ranged arrays and alias bodies. Ranged-array bounds are retained. All
+/// other carriers are returned unchanged; it does not search arbitrary nested
+/// types or holes inside compound index expressions. The result belongs to the
+/// same type arena, whose allocations are the only effect.
+///
+/// # Panics
+///
+/// Panics if a traversed type or capacity index ID is outside `types`.
 pub fn freshen_bounded_capacity_holes(types: &mut TypeTable, ty: TypeId) -> TypeId {
     match types.get(ty).clone() {
         Type::BoundedAscii { capacity } => {
@@ -214,6 +252,7 @@ pub fn freshen_bounded_capacity_holes(types: &mut TypeTable, ty: TypeId) -> Type
     }
 }
 
+/// Replace a root hole only; symbolic capacities and their children are shared.
 fn freshen_index_infer(types: &mut TypeTable, id: IndexId) -> IndexId {
     if matches!(types.get_index(id), IndexExpr::Infer(_)) {
         let var = types.fresh_index_infer_var();

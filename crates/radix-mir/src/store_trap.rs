@@ -30,6 +30,11 @@ pub fn store_kind_phrase(kind: HirStoreKind) -> &'static str {
 /// The message after the formatted value: ` does not fit in `<ty>` (<position>)`
 /// plus the inference note, and (when `negative_unsigned`) the note that a
 /// negative value cannot be stored in an unsigned slot.
+///
+/// `slot` names the destination when the site carries one (a declared local,
+/// an argument, a field); `None` falls back to the bare kind phrase and to
+/// "the slot" in the inference note. The returned string begins with a
+/// space: it is appended directly after the runtime-formatted value.
 #[must_use]
 pub fn store_trap_suffix(
     site: &HirStoreSite,
