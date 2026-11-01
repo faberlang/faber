@@ -125,6 +125,7 @@ fn unsupported_plan_failure(plan: ArtifactPlan, input: &Path) -> PackageCompileR
 pub fn compile_package(config: &Config, input: &Path, seams: &EmissionSeams) -> CompileResult {
     let mut result = compile_package_result(config, input, seams);
     fold_go_modules_into_output(&mut result);
+    fold_python_modules_into_output(&mut result, input);
     std::mem::replace(
         &mut result.compile_result,
         compile_failure(Vec::new()).compile_result,
@@ -162,6 +163,39 @@ fn fold_go_modules_into_output(result: &mut PackageCompileResult) {
         output => result.compile_result.output = output,
     }
 }
+
+/// Refuse the Python multi-module collection on the single-stream path.
+///
+/// Python has no fold: every unit is its own module namespace, so the entry
+/// references its siblings through module bindings (`planum.area`) and a
+/// merged source would drop those bindings. Silently emitting only the entry
+/// (unrunnable, siblings unreferenced) is the failure this refuses by name;
+/// `faber build --target python` writes the module set instead. A package
+/// whose assembly produced no sibling modules (single unit) keeps the entry
+/// stream.
+#[cfg(feature = "hir-python")]
+fn fold_python_modules_into_output(result: &mut PackageCompileResult, input: &Path) {
+    if result.python_modules.is_empty() {
+        return;
+    }
+    result.compile_result.output = None;
+    result.compile_result.diagnostics.push(
+        crate::package_diagnostic_error(format!(
+            "the Python target cannot emit a package to a single stream: {} sibling \
+             module(s) would be dropped; `faber build --target python` writes the \
+             module set instead",
+            result.python_modules.len()
+        ))
+        .with_file(input.display().to_string())
+        .with_arg("issue", "package_python_single_stream_unsupported")
+        .with_arg("target", "python")
+        .with_arg("siblings", result.python_modules.len().to_string()),
+    );
+}
+
+/// Without `hir-python` there is no Python collection to refuse.
+#[cfg(not(feature = "hir-python"))]
+fn fold_python_modules_into_output(_result: &mut PackageCompileResult, _input: &Path) {}
 
 /// Without `hir-go` there is no Go output to fold.
 #[cfg(not(feature = "hir-go"))]

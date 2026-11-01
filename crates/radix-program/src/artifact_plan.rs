@@ -763,19 +763,8 @@ fn plan_python_artifacts(
         };
         let file = if unit.is_entry {
             PathBuf::from("main.py")
-        } else if unit.module_segments.is_empty() {
-            PathBuf::from("__init__.py")
         } else {
-            let mut path = PathBuf::new();
-            let last = unit.module_segments.len() - 1;
-            for (idx, segment) in unit.module_segments.iter().enumerate() {
-                if idx == last {
-                    path.push(format!("{segment}.py"));
-                } else {
-                    path.push(segment);
-                }
-            }
-            path
+            PathBuf::from(crate::python::python_module_file(unit))
         };
         push_unique_node(
             nodes,
