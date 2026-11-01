@@ -2,7 +2,7 @@
 //!
 //! This module indexes the exempla entries embedded in the binary
 //! (see [`crate::reference`]) and exposes rendering-friendly lookup/search results. `.fab` parsing lives in
-//! [`crate::reference_parse`]; this module owns registry indexing and validation.
+//! `crate::reference_parse`; this module owns registry indexing and validation.
 //!
 //! INVARIANTS
 //! ==========
