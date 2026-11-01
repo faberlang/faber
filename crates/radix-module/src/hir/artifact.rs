@@ -1,11 +1,21 @@
-//! HIR artifact loader for deserializing pre-analyzed compilation units.
+//! Rebuild one analyzed module and its companion arenas from FHIR bytes.
 //!
-//! This module owns the public entry point for loading a
-//! [`radix_hir_fhir::HirArtifact`] from a `postcard` binary and converting it
-//! into an [`AnalyzedModule`]. The schema version gate (F3) and
-//! referential-integrity validation (U2.3) run inside the `radix-hir-fhir`
-//! format crate; this module only reconstructs arenas from the validated
-//! artifact (U2.2).
+//! [`load_fhir`] delegates schema-version, wire-shape, and referential-integrity gates to
+//! [`radix_hir_fhir::decode`], then reconstructs runtime lookup structures. The package loader uses
+//! the same reconstruction path after validating its envelope. Snapshot construction is the inverse
+//! adapter in [`crate::hir::serialize`]; format definitions and codecs remain in `radix_hir_fhir`.
+//!
+//! Numeric identities retain their unit-local meaning: the ordered string table, type snapshot,
+//! resolver snapshot, HIR, presentation, and analysis side tables must describe the same unit.
+//! Reconstruction restores cached lookups and carried facts without parsing, resolving, inferring,
+//! or reading provider source. Diagnostics are not persisted; annotation contracts, qualified
+//! identities, and graphics-source facts start at their defaults. Package import identities and
+//! embedded inputs are not restored here. Loading is not a fresh target-admission certificate.
+//!
+//! Decode or snapshot failures return `HirArtifactError`, with no partially returned module.
+//! Work is in memory only: nested provider units receive new shared containers, but no file is
+//! opened, process launched, or diagnostic emitted. The driver can then lend the reconstructed
+//! analyzed carrier to codegen or MIR lowering under the selected target's own gates.
 
 use crate::driver::AnalyzedModule;
 use crate::driver::GraphicsSourceFacts;
@@ -23,10 +33,10 @@ use radix_types::TypeTable;
 use std::collections::BTreeMap;
 
 // ---------------------------------------------------------------------------
-// Wire → live type mappings (F18, F20)
+// Wire-to-live mappings preserve identities; they do not repeat semantic analysis.
 // ---------------------------------------------------------------------------
 
-/// Map a wire GPU kernel builtin to the live `MirKernelBuiltin` (F13, F20).
+/// Preserve the kernel builtin identity without deriving it again from an annotation spelling.
 fn map_gpu_builtin(wire: GpuBuiltinWire) -> radix_types::MirKernelBuiltin {
     match wire {
         GpuBuiltinWire::GlobalInvocationX => radix_types::MirKernelBuiltin::GlobalInvocationX,
@@ -47,6 +57,7 @@ fn map_gpu_builtin(wire: GpuBuiltinWire) -> radix_types::MirKernelBuiltin {
     }
 }
 
+/// Retain builtin, custom-provider, and deferred policies as distinct carried decisions.
 fn map_tensor_edge_policy(wire: radix_hir_fhir::ResolvedTensorEdgePolicyWire) -> radix_hir::ResolvedTensorEdgePolicy {
     match wire {
         radix_hir_fhir::ResolvedTensorEdgePolicyWire::Builtin(policy) => {
@@ -61,10 +72,13 @@ fn map_tensor_edge_policy(wire: radix_hir_fhir::ResolvedTensorEdgePolicyWire) ->
     }
 }
 
+/// Keep shape and shift-expression identities in the artifact's original namespaces.
 fn map_tensor_shift_context(wire: radix_hir_fhir::TensorShiftContextWire) -> radix_hir::TensorShiftContext {
     radix_hir::TensorShiftContext { source_shape: wire.source_shape, shift_expression: wire.shift_expression }
 }
 
+/// Rebuild policy lookups and provider requirements without rerunning policy selection.
+/// The codec must already have validated referenced expressions, bindings, and types.
 fn map_tensor_edge_policy_table(wire: radix_hir_fhir::TensorEdgePolicyTableWire) -> radix_hir::TensorEdgePolicyTable {
     radix_hir::TensorEdgePolicyTable {
         calls: wire
@@ -126,7 +140,7 @@ fn map_tensor_edge_policy_table(wire: radix_hir_fhir::TensorEdgePolicyTableWire)
     }
 }
 
-/// Map a wire resolved-use key to the live type (F20).
+/// Keep local definition keys distinct from portable import identities.
 fn map_resolved_use_key(wire: ResolvedUseKeyWire) -> ResolvedUseKey {
     match wire {
         ResolvedUseKeyWire::Local(def_id) => ResolvedUseKey::Local(def_id),
@@ -134,7 +148,7 @@ fn map_resolved_use_key(wire: ResolvedUseKeyWire) -> ResolvedUseKey {
     }
 }
 
-/// Map a wire resolved-use kind to the live type (F20).
+/// Preserve the recorded use category rather than rediscovering it by walking HIR.
 fn map_resolved_use_kind(wire: ResolvedUseKindWire) -> ResolvedUseKind {
     match wire {
         ResolvedUseKindWire::Path => ResolvedUseKind::Path,
@@ -145,7 +159,7 @@ fn map_resolved_use_kind(wire: ResolvedUseKindWire) -> ResolvedUseKind {
     }
 }
 
-/// Map a wire resolved use to the live type (F20).
+/// Carry the enclosing and local identities with the resolved import/definition key.
 fn map_resolved_use(wire: ResolvedUseWire) -> ResolvedUse {
     ResolvedUse {
         key: map_resolved_use_key(wire.key),
@@ -155,7 +169,7 @@ fn map_resolved_use(wire: ResolvedUseWire) -> ResolvedUse {
     }
 }
 
-/// Map a wire capture mode to the live type (F20).
+/// Preserve read, mutation, and consumption as distinct capture facts.
 fn map_capture_mode(wire: CaptureModeWire) -> CaptureMode {
     match wire {
         CaptureModeWire::Read => CaptureMode::Read,
@@ -164,12 +178,12 @@ fn map_capture_mode(wire: CaptureModeWire) -> CaptureMode {
     }
 }
 
-/// Map a wire capture fact to the live type (F20).
+/// Pair a capture mode with its unchanged unit-local definition identity.
 fn map_capture_fact(wire: CaptureFactWire) -> CaptureFact {
     CaptureFact { def_id: wire.def_id, mode: map_capture_mode(wire.mode) }
 }
 
-/// Map a wire function fact to the live type (F20).
+/// Rebuild set/map lookups while retaining failure, posture, capture, and alternate-exit facts.
 fn map_function_fact(wire: FunctionFactWire) -> FunctionFact {
     FunctionFact {
         direct_failure: wire.has_direct_failure,
@@ -184,7 +198,7 @@ fn map_function_fact(wire: FunctionFactWire) -> FunctionFact {
     }
 }
 
-/// Map a wire function-fact table to the live type (F20).
+/// Rebuild per-definition facts and the optional module-entry fact from the same snapshot.
 fn map_function_fact_table(wire: FunctionFactTableWire) -> FunctionFactTable {
     FunctionFactTable::from_raw(
         wire.entries
@@ -195,7 +209,7 @@ fn map_function_fact_table(wire: FunctionFactTableWire) -> FunctionFactTable {
     )
 }
 
-/// Map a wire provenance table to the live type (SCR-04).
+/// Restore returned-borrow origins, required region relations, and last-use sites as carried facts.
 fn map_provenance_table(wire: radix_hir_fhir::FunctionProvenanceTableWire) -> FunctionProvenanceTable {
     use radix_hir_fhir::{FunctionProvenanceWire, LastUseWire, RegionRelationshipWire, ReturnedBorrowWire};
     use radix_types::{RegionRelationship, ReturnedBorrowProvenance};
@@ -224,7 +238,10 @@ fn map_provenance_table(wire: radix_hir_fhir::FunctionProvenanceTableWire) -> Fu
     FunctionProvenanceTable::from_rows(wire.functions.into_iter().map(map_row).collect())
 }
 
-/// Map a wire CLI program to the live `CliProgram` (F18).
+/// Restore the validated CLI contract without reanalyzing source declarations.
+///
+/// CLI record spans are not carried by these wire rows, so commands, options, and operands receive
+/// default spans. Binding IDs and symbols still refer to this artifact's reconstructed arenas.
 fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
     use radix_hir_fhir::{
         CliCommandWire, CliDefaultWire, CliExitWire, CliModeWire, CliOperandWire, CliOptionWire, CliTypeWire,
@@ -341,51 +358,43 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
 // load_fhir
 // ---------------------------------------------------------------------------
 
-/// Deserialize a [`radix_hir_fhir::HirArtifact`] from a `postcard` byte slice
-/// and return a fully reconstructed [`AnalyzedModule`].
+/// Load a single-unit postcard artifact as an owned analyzed module, without frontend re-entry.
 ///
-/// # Schema versioning (F3)
+/// The format decoder rejects unsupported schema versions and wire-shape hashes before accepting
+/// the payload, then validates references and trailing bytes. Ordered symbols, type/index IDs,
+/// resolver definitions, HIR, presentation, and carried facts retain their original relationships;
+/// type caches and resolved-use lookup maps are rebuilt. Builtin definitions come from the current
+/// compiler's resolver implementation rather than from arbitrary serialized builtin records.
 ///
-/// `schema_version` is the first wire field, so the loader reads the version
-/// prefix before interpreting the payload and rejects any mismatch — forward
-/// or backward — with [`HirArtifactError::UnsupportedSchemaVersion`]. The
-/// schema version ratchets on every breaking HIR change; there is no
-/// compatibility decoder for earlier schemas.
-///
-/// # Arena reconstruction (U2.2)
-///
-/// Reconstructs all arenas from their snapshot forms:
-/// - [`TypeTable`] from [`radix_types::TypeTableSnapshot`] (caches rebuilt per CTM E.2)
-/// - [`Interner`] from ordered `Vec<String>` (stable `Symbol(u32)` indices)
-/// - [`Resolver`] from [`radix_hir_fhir::ResolverSnapshot`] (builtin `DefId`
-///   values re-derived as compiler constants, not deserialized)
-/// - [`ResolvedUseIndex`] from `Vec<ResolvedUse>` (lookup maps rebuilt)
-/// - Wire DTOs mapped to live types (F18, F20)
+/// Original diagnostics and source identity are not returned on `AnalyzedModule`. Some metadata is
+/// initialized empty rather than recomputed; see the module header. Success establishes format and
+/// reconstruction acceptance, not that a particular output target can emit the unit. No filesystem
+/// access, diagnostic reporting, or tool execution occurs.
 ///
 /// # Errors
 ///
-/// Returns [`HirArtifactError`] for any deserialization, truncation,
-/// schema-mismatch, or dangling-index problem. Never panics on the load
-/// path (F7).
+/// Returns `HirArtifactError` for truncated or malformed bytes, unsupported schema or wire shape,
+/// failed referential integrity, or an invalid type snapshot in the unit or a nested provider.
 pub fn load_fhir(bytes: &[u8]) -> Result<AnalyzedModule, HirArtifactError> {
-    // F3 schema-version gate and U2.3 referential-integrity validation run
-    // inside the format crate's decode; only arena reconstruction remains
-    // here (U2.2).
+    // Decode must precede reconstruction: the constructors below rely on validated arena indices.
     let artifact = radix_hir_fhir::decode(bytes)?;
     reconstruct_unit(artifact)
 }
 
-/// Reconstruct an [`AnalyzedModule`] from a validated
-/// [`radix_hir_fhir::HirArtifact`] (U2.2).
+/// Reconstruct a unit already accepted by the FHIR codec's integrity checks.
 ///
-/// Shared by the single-unit loader and the FHIR package loader
-/// (`crate::hir::package`), which reconstructs every embedded unit through
-/// this same path so package units and standalone units rebuild identically.
+/// Both standalone and package loaders use this adapter so their arenas and side tables are
+/// rebuilt consistently. This function does not repeat schema, wire-shape, or reference validation;
+/// callers must not pass an arbitrary deserialized artifact. It consumes the snapshot, including
+/// nested provider snapshots, and returns no partial unit on failure.
+///
+/// # Errors
+///
+/// Returns `HirArtifactError::MalformedSnapshot` if a unit or provider type snapshot cannot be
+/// rebuilt. Other integrity failures must have been caught by the caller's decode step.
 pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<AnalyzedModule, HirArtifactError> {
-    // TypeTable: rebuild from snapshot (CTM E.2), then restore the typecheck
-    // binder's resolved generic call vectors (schema v10) so specialization
-    // reads the original explicit/inferred/defaulted facts instead of
-    // re-running inference.
+    // Rebuild caches before installing the binder's generic call vectors. Specialization needs
+    // the original explicit/inferred/defaulted choices, not inference rerun against loaded HIR.
     let mut types = TypeTable::from_snapshot(artifact.types)
         .map_err(|msg| HirArtifactError::MalformedSnapshot { kind: "types", detail: msg })?;
     types.resolved_generic_calls = artifact.resolved_generic_calls;
@@ -403,13 +412,13 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
         .into_iter()
         .collect();
 
-    // Interner: rebuild from ordered string table.
+    // Preserve order: a symbol is an index into this exact string table, not a textual lookup key.
     let interner = Interner::from_string_table(artifact.interner);
 
-    // Resolver: rebuild from snapshot (F5, F19). Builtins are compiler constants.
+    // User definitions come from the snapshot; builtin identities are fixed by the compiler.
     let resolver = Resolver::from_snapshot(artifact.resolver);
 
-    // ResolvedUseIndex: rebuild lookup maps from uses vector (F20).
+    // Persisted use rows are authoritative; rebuild indexes without walking or resolving HIR.
     let resolved_uses: Vec<ResolvedUse> = artifact
         .resolved_uses
         .into_iter()
@@ -417,20 +426,16 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
         .collect();
     let resolved_uses = ResolvedUseIndex::from_snapshot(resolved_uses);
 
-    // FunctionFactTable: map wire → live (F20).
     let function_facts = map_function_fact_table(artifact.function_facts);
 
-    // CliProgram: map wire → live (F18).
     let cli_program = artifact.cli_program.map(map_cli_program);
 
-    // GPU builtins: map wire → live (F13, F20).
     let gpu_builtins: Vec<(crate::hir::DefId, radix_types::MirKernelBuiltin)> = artifact
         .gpu_builtins
         .into_iter()
         .map(|(def_id, builtin)| (def_id, map_gpu_builtin(builtin)))
         .collect();
 
-    // Capability provenance: map wire → live (SCR-04).
     let provenance = map_provenance_table(artifact.capability_provenance);
 
     let analysis_stamp = crate::semantic::AnalysisStamp::from_persisted(artifact.analysis_stamp);
@@ -479,16 +484,13 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
         GraphicsSourceFacts::default(),
         Vec::new(), // diagnostics
     );
-    // Reinstall the provider carriage (schema v14, ARCH-U4): the loaded
-    // surface must emit provider imports from carried units exactly as the
-    // direct surface does, with no disk re-derivation.
+    // Provider imports must use the carried analyses, not fresh disk reads that could silently
+    // bind a different provider version than the one checked for this unit.
     unit.provider_units = provider_units;
     unit.shape_obligations = map_shape_obligations(artifact.shape_obligations);
     unit.kernel_requirements = map_kernel_requirements(artifact.kernel_requirements);
     unit.kernel_requirements.apply_tiers(&kernel_tiers);
-    // Program display tokens follow the unit's code locale (schema v44):
-    // restore the words the author's locale prints so a loaded unit does not
-    // fall back to the Latin defaults.
+    // Display words are part of the analyzed unit's locale, not the loader's current default.
     unit.display_tokens = crate::runtime_contract::display_tokens::DisplayTokens {
         true_: artifact.display_tokens.true_,
         false_: artifact.display_tokens.false_,
@@ -498,6 +500,9 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
     Ok(unit)
 }
 
+/// Restore serialized per-kernel target reports; region reports are not carried and remain empty.
+/// Tiers start at `Default` here and are restored from HIR annotations by the reconstruction
+/// caller.
 fn map_kernel_requirements(
     wire: radix_hir_fhir::KernelRequirementsWire,
 ) -> crate::semantic::passes::kernel_requirements::KernelRequirementsReport {
@@ -575,6 +580,7 @@ fn map_kernel_requirements(
     }
 }
 
+/// Preserve symbolic bounds rather than evaluating them in a newly inferred environment.
 fn map_kernel_value_range(
     wire: radix_hir_fhir::KernelValueRangeWire,
 ) -> crate::semantic::passes::kernel_requirements::KernelValueRange {
@@ -584,6 +590,7 @@ fn map_kernel_value_range(
     }
 }
 
+/// Rebuild the owned symbolic range tree, retaining shape ordinals and definition references.
 fn map_kernel_range_expr(
     wire: radix_hir_fhir::KernelRangeExprWire,
 ) -> crate::semantic::passes::kernel_requirements::KernelRangeExpr {
@@ -613,6 +620,7 @@ fn map_kernel_range_expr(
     }
 }
 
+/// Preserve structured admission failures and source spans for later target reporting.
 fn map_kernel_requirement_failure(
     wire: radix_hir_fhir::KernelRequirementFailureWire,
 ) -> crate::semantic::passes::kernel_requirements::KernelRequirementFailure {
@@ -655,6 +663,8 @@ fn map_kernel_requirement_failure(
     }
 }
 
+/// Rebuild call, function, store, and size-binding lookups together with proven index sites.
+/// These are checked relations carried from analysis, not newly discharged shape obligations.
 fn map_shape_obligations(wire: radix_hir_fhir::ShapeObligationTableWire) -> crate::semantic::ShapeObligationTable {
     let map_relations = |relations: Vec<radix_hir_fhir::ShapeRelationWire>| {
         relations
@@ -716,12 +726,13 @@ fn map_shape_obligations(wire: radix_hir_fhir::ShapeObligationTableWire) -> crat
     }
 }
 
-/// Rebuild a live [`crate::driver::ProviderUnitView`] from its wire form,
-/// recursing through each fragment's nested view. Diagnostics are not wire
-/// facts: carriage units carry warnings-only diagnostics by construction and
-/// the emitter's fail-closed error check reads them only for `Failed`-free
-/// entries, so loaded carriage units reconstruct with empty diagnostics — the
-/// same treatment the loader gives the consumer unit's own diagnostics.
+/// Rebuild nested provider analyses in fresh `Arc<Mutex<_>>` containers without source access.
+///
+/// Failed carriage entries keep their messages rather than becoming missing imports. Unit entries
+/// restore their own arenas and nested view; diagnostics start empty because diagnostic vectors
+/// are not carried by this format. Callers must have validated each provider's references already.
+/// Invalid provider type snapshots return `HirArtifactError::MalformedSnapshot` before any consumer
+/// unit is returned; earlier local allocations are dropped on failure.
 fn provider_units_live(
     wire: BTreeMap<String, radix_hir_fhir::ProviderCarriageEntryWire>,
 ) -> Result<crate::driver::ProviderUnitView, HirArtifactError> {
