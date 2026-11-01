@@ -1,19 +1,17 @@
-//! ST2-2.7: evaluate one deferred `comptime` site over the linked import
-//! closure.
+//! Linked MIR evaluation for deferred `comptime` initializers that reach imports.
 //!
-//! Package analysis leaves a module whose `comptime` bodies reach an import
-//! unevaluated (ST2-2.4). [`run_deferred_site`] is the evaluator callback the
-//! package layer hands to
-//! [`radix_module::driver::evaluate_deferred`] (ST2-2.5): it clones the nodes
-//! of the module's local import closure, links them with the test-link
-//! machinery (ST2-2.3) around the scratch module and runs the site on the MIR
-//! runner, returning the value the caller installs as the initializer
-//! literal.
+//! Package analysis supplies an analyzed module, its local import graph, and already evaluated
+//! dependency nodes. `evaluate_deferred_module` asks the module driver to check imported effects,
+//! build each scratch evaluation function, and install successful values back into the analysis.
+//! This module clones and links the local closure per requested site, then delegates execution
+//! to `radix_module::driver::run_linked_function` under its step budget and buffered host.
 //!
-//! PERF: the per-site closure clone and link are confined to modules that
-//! defer a site (a module with no import-reaching comptime pays nothing); the
-//! fact that would change this is a package with many deferred sites measured
-//! slow, and the follow-up is one link per module instead of one per site.
+//! Original package nodes remain unchanged; the supplied analysis and library cache may change.
+//! Library lookup/linking can load analysis through that cache. The shared evaluator temporarily
+//! replaces the process panic hook while trapping aborts. Link failures become semantic errors at
+//! the site span; module-level failures return diagnostics and must stop code generation.
+//! Per-site cloning avoids work for modules with no deferred sites; sharing a link across sites
+//! would require evidence that repeated closure construction is a significant cost.
 
 use super::{
     AnalyzedProgramNode, BTreeMap, Config, DefId, Diagnostic, LibraryInterfaceCache,
@@ -30,24 +28,31 @@ use radix_module::semantic::{SemanticError, SemanticErrorKind};
 /// The package facts a deferred evaluation links against: the analyzed nodes
 /// of the module's import closure and the build configuration.
 pub(crate) struct DeferredLink<'a> {
+    /// Package identity/layout retained when constructing a scratch analyzed program.
     pub(crate) spec: &'a PackageSpec,
+    /// Local import edges used both for effect lookup and for closure membership.
     pub(crate) imports: &'a ModuleGraph,
+    /// Module templates and evaluated dependency analyses, keyed in the graph's module namespace.
     pub(crate) nodes: &'a BTreeMap<ModuleId, AnalyzedProgramNode>,
+    /// Lowering policy for the linked evaluation; must match the supplied analyses.
     pub(crate) config: &'a Config,
+    /// Explicit library lookup policy shared with package analysis; no resolver is guessed here.
     pub(crate) library_resolver: &'a LibraryResolver,
 }
 
 /// Evaluate every deferred `comptime` site of `module` over the linked import
 /// closure and install the values into `analysis`.
 ///
-/// `nodes` must already hold `module` (its node is the template the import
+/// `link.nodes` must already hold `module` (its node is the template the import
 /// effects resolve against) and the evaluated nodes of every module it
 /// imports. `source` is the text the site spans index into; a loaded unit has
-/// none and passes an empty string.
+/// none and passes an empty string. `anchor_path` labels diagnostics and names the scratch unit
+/// for linking. Successful sites may already be installed when another site fails; this is not
+/// a transactional update. The caller must discard error-bearing analysis before code generation.
 ///
 /// # Errors
-///
-/// The diagnostics of every site that failed; the unit must not reach codegen.
+/// Returns driver diagnostics for forbidden/unavailable imports, failed evaluation, or refolding
+/// failures. The module driver owns evaluation order, cycle handling, and literal installation.
 pub(crate) fn evaluate_deferred_module(
     link: &DeferredLink<'_>,
     module: &ModuleId,
@@ -97,7 +102,12 @@ pub(crate) fn evaluate_deferred_module(
 /// # Errors
 ///
 /// A `SemanticError` carrying `praefixum_unsupported` when the closure cannot
-/// link or run; runner failures surface through [`run_linked_function`].
+/// link; runner failures surface through `run_linked_function` as failure, unsupported operation,
+/// missing-result, or step-limit issues. This helper returns a value but does not install it.
+///
+/// # Panics
+/// Panics if a successful linker callback omits the requested synthetic function from its
+/// identity map. The linker is responsible for returning that map entry on success.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_deferred_site(
     spec: &PackageSpec,
@@ -112,6 +122,8 @@ pub(crate) fn run_deferred_site(
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
 ) -> Result<Value, SemanticError> {
+    // Evaluate only the synthetic initializer. A cloned module's ordinary entry or CLI dispatch
+    // would add unrelated roots and could execute code outside the requested site.
     scratch.hir.entry = None;
     scratch.cli_program = None;
 
@@ -149,6 +161,8 @@ pub(crate) fn run_deferred_site(
         library_resolver: library_resolver.clone(),
         routes: crate::route_table::RouteTable::default(),
     };
+    // Keep the original scratch identity as the lookup key: the linker's synthetic DefId and
+    // final MirFunctionId are package-local and need not equal the evaluation function's DefId.
     let function_key = (anchor_path.to_path_buf(), synthetic);
     let scope = TestPackageScope {
         remap_anchor: anchor_path.to_path_buf(),

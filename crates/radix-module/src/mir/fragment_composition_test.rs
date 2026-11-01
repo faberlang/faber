@@ -11,8 +11,9 @@ use crate::mir::MirLoweringOptions;
 use crate::mir::{
     MirBinOp, MirBlock, MirBlockId, MirCallee, MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, MirDeviceRole,
     MirFunction, MirFunctionId, MirFunctionOrigin, MirFunctionVisibility, MirKernelShaderStage, MirLocal, MirLocalId,
-    MirMonomorphization, MirOperand, MirParam, MirParamMode, MirPlace, MirStatement, MirStatementKind,
-    MirSyntheticFunctionIdentity, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
+    MirMonomorphization, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProjection, MirStatement,
+    MirStatementKind, MirSyntheticFunctionIdentity, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId,
+    MirValueKind,
 };
 use crate::semantic::TypeTable;
 use crate::test_support::{test_span, test_span_between};
@@ -198,6 +199,56 @@ fn mutation_surviving_call_fires_the_gate() {
             .iter()
             .any(|err| err.issue == ISSUE_EXPANSION && err.reason == "survived"),
         "a surviving fragment call must fire the composition gate, got {errors:?}"
+    );
+}
+
+/// A destination with projections has the projection's result type, not its
+/// base local's type, and this pass carries no projection-type table. The
+/// site must be refused (it reports `survived` through the expansion gate)
+/// rather than spliced with a result assign typed by the base slot: here the
+/// callee returns `u32` while the destination base is an `f32` local, so a
+/// splice would publish the result with the base type `f32`.
+#[test]
+fn projected_call_destination_is_refused_not_typed_by_its_base() {
+    let mut types = TypeTable::new();
+    let f32 = f32_ty(&mut types);
+    let u32 = crate::mir::test_support::u32_type(&mut types);
+    let helper = identity_fragment(1, FRAGMENT, u32);
+    let destination = MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(1)),
+        projections: vec![MirProjection::Field(crate::lexer::Symbol(0))],
+    };
+    let entry = function(
+        0,
+        ENTRY,
+        vec![param(0, u32)],
+        u32,
+        vec![MirLocal { id: MirLocalId(1), name: None, ty: f32, mutable: false, span: test_span() }],
+        vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: Some(destination),
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                },
+                span: CALL_SPAN(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(0))))),
+                span: test_span(),
+            },
+            span: test_span(),
+        }],
+        Some(MirKernelShaderStage::Compute),
+    );
+    let mut functions = vec![entry, helper];
+    let errors = compose_fns(&mut functions);
+    assert!(
+        errors
+            .iter()
+            .any(|err| err.issue == ISSUE_EXPANSION && err.reason == "survived"),
+        "a projected destination cannot be typed by this pass; the site must report survived, got {errors:?}"
     );
 }
 

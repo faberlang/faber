@@ -1,5 +1,24 @@
-//! Lean proof-checker runner — invokes `lake build` with timeout and
-//! normalizes output into the backend-neutral [`HirAspectCheckResult`].
+//! Lean proof-checker backend for aspect obligations.
+//!
+//! [`LeanAspectChecker`] implements [`HirAspectVerifier`] by generating a
+//! throwaway Lean project — theorem source plus a `lakefile.toml` — under
+//! the system temp root, running `lake build` under a wall-clock deadline,
+//! and normalizing the outcome into backend-neutral
+//! [`HirAspectCheckResult`] values.
+//!
+//! Failure policy is fail-closed throughout. A passing build is not yet a
+//! proof: the generated source is scanned for `sorry` tokens and audited
+//! with `#print axioms` against a fixed allowlist, and every gap — missing
+//! toolchain, timeout, unresolved audit import, disallowed axiom, `sorry` —
+//! surfaces as a failure or an explicit undecided status, never as a pass.
+//! Records whose aspect has no registered proof generator get a
+//! deterministic failure naming the kind instead of a placeholder theorem.
+//!
+//! Side effects: subprocesses (`lake`, `lean`), temporary files and
+//! directories (removed best effort), and a process kill on timeout. The
+//! checker's verify path writes only under its own temp directories; the
+//! axiom audit creates its wrapper file next to the module it is given (in
+//! the verify flow that module lives in the checker's temp project).
 
 use std::fmt::Write;
 use std::io::Read;
@@ -21,19 +40,27 @@ use super::{
 #[path = "lean_checker_test.rs"]
 mod tests;
 
-/// Default deadline for a single `lake build` invocation.
+/// Default deadline for a single `lake build` invocation; the value behind
+/// `LeanAspectCheckerConfig::default`.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
 
-/// Best-effort side effects where the `Result` is intentionally ignored.
+/// Best-effort side effects where the `Result` is intentionally ignored: a
+/// cleanup or logging failure must not mask the operation's real outcome.
 #[inline]
 fn ignore_result<T, E>(_result: Result<T, E>) {}
 
 /// Raw output captured from a `lake build` invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LakeResult {
+    /// Process exit code; `None` when the process could not be launched,
+    /// was killed on timeout, or exited by signal.
     pub exit_code: Option<i32>,
+    /// Captured stdout (possibly empty).
     pub stdout: String,
+    /// Captured stderr; carries the human-readable reason whenever
+    /// `exit_code` is `None`.
     pub stderr: String,
+    /// Whether the configured deadline expired and the child was killed.
     pub timed_out: bool,
 }
 
@@ -41,7 +68,8 @@ pub struct LakeResult {
 // trust mechanism types
 // ---------------------------------------------------------------------------
 
-/// A single axiom that a Lean declaration depends on.
+/// One axiom edge from a `#print axioms` audit: the Lean declaration
+/// `declaration` transitively depends on the axiom `axiom_name`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AxiomDependency {
     /// Name of the axiom (e.g. `propext`, `Classical.choice`).
@@ -51,12 +79,18 @@ pub struct AxiomDependency {
 }
 
 /// Collected axiom dependencies from a `#print axioms` audit.
+///
+/// Trustworthiness is explicit: when `unresolved_import` is set, the
+/// dependency list is incomplete by construction and must not be read as
+/// "no axioms". Consumers classify through [`LeanAspectChecker::classify_axioms`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AxiomAudit {
-    /// Every axiom→declaration edge found during the audit.
+    /// Every axiom→declaration edge found during the audit; trustworthy
+    /// only when `unresolved_import` is false.
     pub dependencies: Vec<AxiomDependency>,
     /// The audit could not resolve the wrapper import (or read the module),
-    /// so the collected evidence is not trustworthy.
+    /// so the collected evidence is not trustworthy and must not classify
+    /// as allowed.
     pub unresolved_import: bool,
 }
 
@@ -71,9 +105,8 @@ pub enum AxiomVerdict {
         disallowed: Vec<AxiomDependency>,
     },
     /// The `#print axioms` audit could not resolve the wrapper import (or
-    /// could not run at all), so no allowlist decision is possible.
-    /// Operator ruling 6a0fafde option (b): an unresolved import is a
-    /// FAILURE, never a silent `Allowed`.
+    /// could not run at all), so no allowlist decision is possible. An
+    /// unresolved import is a failure, never a silent `Allowed`.
     UnresolvedImport,
 }
 
@@ -87,13 +120,18 @@ pub enum SorryVerdict {
 }
 
 /// Configuration for the Lean checker toolchain.
+///
+/// Bare command names (`lake`, `lean`) are resolved on `PATH` at run time;
+/// multi-component paths must point at an existing file. Equality and
+/// cloning make the config usable as test fixture data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeanAspectCheckerConfig {
     /// Path to the `lake` binary (or bare command found on `PATH`).
     pub lake_bin: PathBuf,
     /// Path to the `lean` binary (or bare command found on `PATH`).
     pub lean_bin: PathBuf,
-    /// Maximum wall-clock time for a single `lake build` invocation.
+    /// Maximum wall-clock time for a single `lake build` invocation; the
+    /// child is killed when it expires.
     pub timeout: Duration,
 }
 
@@ -110,8 +148,12 @@ impl Default for LeanAspectCheckerConfig {
 /// Lean proof-checker — invokes `lake build` and normalizes output into
 /// backend-neutral [`HirAspectCheckResult`] values.
 ///
-/// Holds the toolchain configuration and a reference to the Lean project
-/// directory that will be built.
+/// Holds the toolchain configuration and a project directory. Note the
+/// split: [`Self::verify`](HirAspectVerifier::verify) does not build
+/// `project_dir` — it generates and builds its own throwaway project under
+/// the system temp root — while [`Self::run_lake_build`] builds exactly the
+/// directory it is given, so callers driving an existing project use that
+/// method directly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeanAspectChecker {
     config: LeanAspectCheckerConfig,
@@ -119,7 +161,9 @@ pub struct LeanAspectChecker {
 }
 
 impl LeanAspectChecker {
-    /// Create a new checker from toolchain config and project directory.
+    /// Create a new checker from toolchain config and project directory
+    /// (the directory exposed by [`Self::project_dir`]; see the type docs
+    /// for how verify treats it).
     #[must_use]
     pub fn new(config: LeanAspectCheckerConfig, project_dir: PathBuf) -> Self {
         Self { config, project_dir }
@@ -128,8 +172,14 @@ impl LeanAspectChecker {
     /// Invoke `lake build` in `project_dir` with the configured timeout.
     ///
     /// Returns a [`LakeResult`] with `timed_out: true` when the process
-    /// exceeds the deadline.  When `lake` or `lean` is not reachable the
-    /// result carries `exit_code: None` and a human-readable stderr message.
+    /// exceeds the deadline (the child is killed and reaped first).  When
+    /// `lake` or `lean` is not reachable the result carries `exit_code:
+    /// None` and a human-readable stderr message; the same shape is used
+    /// for spawn and wait failures, so this method never panics or errors —
+    /// classification is the caller's job (see [`normalize_result`]).
+    ///
+    /// Effects: one `lake` subprocess with piped stdout/stderr, run with
+    /// `project_dir` as its working directory.
     #[must_use]
     pub fn run_lake_build(&self, project_dir: &Path) -> LakeResult {
         if !self.toolchain_available() {
@@ -208,8 +258,23 @@ impl LeanAspectChecker {
     /// Audit axiom usage by invoking `lean` with `#print axioms` for each
     /// declaration found in `module_path`.
     ///
-    /// Creates a temporary wrapper `.lean` file, runs the Lean toolchain on
-    /// it, and parses the `#print axioms` output into an [`AxiomAudit`].
+    /// Creates a temporary wrapper `.lean` file **next to the audited
+    /// module** (`_axiom_audit_<module>.lean`), runs the Lean toolchain on
+    /// it with `LEAN_PATH` pointing at the package's build output, and
+    /// parses the `#print axioms` output into an [`AxiomAudit`]. The wrapper
+    /// is removed afterwards (best effort); only a crash between write and
+    /// removal can leave it behind.
+    ///
+    /// A module with no extractable declarations short-circuits to the
+    /// default (clean, empty) audit — the generated module always contains
+    /// named theorems, so verify never takes that path.
+    ///
+    /// Fail-closed: an unreadable module, a failed wrapper write, or output
+    /// without a single resolved audit line yields `unresolved_import:
+    /// true` — never an empty-looking pass.
+    ///
+    /// Effects: reads `module_path`, writes and removes the wrapper file in
+    /// its parent directory, and spawns one `lean` subprocess.
     #[must_use]
     pub fn audit_axioms(&self, module_path: &Path) -> AxiomAudit {
         let Ok(source) = std::fs::read_to_string(module_path) else {
@@ -264,12 +329,14 @@ impl LeanAspectChecker {
 
     /// Classify an [`AxiomAudit`] against the built-in allowlist.
     ///
-    /// Allowed axioms: `propext`, `Classical.choice`, `Quot.sound`.
-    /// Any axiom not in that set is rejected.
+    /// Allowed axioms: `propext`, `Classical.choice`, `Quot.sound` — the
+    /// standard logical axioms of Lean's core library. Anything else (for
+    /// example `sorryAx` behind a placeholder proof) rejects.
+    ///
+    /// Fail-closed: an unresolved wrapper import can never classify as
+    /// `Allowed`.
     #[must_use]
     pub fn classify_axioms(audit: &AxiomAudit) -> AxiomVerdict {
-        // Fail-closed (operator ruling 6a0fafde option (b)): an unresolved
-        // wrapper import can never classify as Allowed.
         if audit.unresolved_import {
             return AxiomVerdict::UnresolvedImport;
         }
@@ -293,8 +360,10 @@ impl LeanAspectChecker {
     /// Scan Lean source for `sorry` tokens.
     ///
     /// Returns [`SorryVerdict::Found`] with 1-based line numbers for every
-    /// line containing the token `sorry` outside of a comment or string
-    /// literal (simple heuristic — scans whole words only).
+    /// line containing the token `sorry` outside of a comment. The scan is
+    /// a whole-word, line-based heuristic (see `contains_sorry_token`), not
+    /// a Lean parser: it errs toward flagging, so a false positive fails
+    /// the check rather than letting an apology through.
     #[must_use]
     pub fn scan_for_sorry(source: &str) -> SorryVerdict {
         let line_numbers: Vec<usize> = source
@@ -311,6 +380,10 @@ impl LeanAspectChecker {
         }
     }
 
+    // Both binaries are required: the build path runs `lake`, the audit
+    // path runs `lean`. A bare name is assumed reachable on PATH (a spawn
+    // failure surfaces later as an Error result); an explicit path must
+    // point at an existing file.
     fn toolchain_available(&self) -> bool {
         is_bare_or_found(&self.config.lake_bin) && is_bare_or_found(&self.config.lean_bin)
     }
@@ -346,6 +419,11 @@ impl LeanAspectChecker {
 // ---------------------------------------------------------------------------
 
 impl HirAspectVerifier for LeanAspectChecker {
+    // Pipeline: split the recognized records into checkable / refused /
+    // gate-hole classes, generate one Lean project for the checkable set,
+    // run `lake build`, then tighten a passing build with the trust checks
+    // (`sorry` scan, axiom audit). Results are re-assembled in report order
+    // so each recognized record gets exactly one verdict.
     fn verify(&self, report: &HirAspectReport) -> Vec<HirAspectCheckResult> {
         let recognized: Vec<&HirAspectRecord> = report
             .records()
@@ -357,12 +435,12 @@ impl HirAspectVerifier for LeanAspectChecker {
             return vec![];
         }
 
-        // No-fall-through gate: registered kinds without landed proof content
-        // never reach the generic `True := trivial` generator. They get a
-        // deterministic Failed result naming the unproven kind instead of a
-        // fabricated verdict. Gate-hole records (APA-L3) are named findings:
-        // they short-circuit before any toolchain path so a gate-admitted
-        // impure form is never downgraded to an ignorable failed proof.
+        // No-fall-through gate: registered kinds without a proof generator
+        // never reach the placeholder-theorem path. They get a deterministic
+        // Failed result naming the unproven kind instead of a fabricated
+        // verdict. Gate-hole records are named findings: they short-circuit
+        // before any toolchain path so a gate-admitted impure form is never
+        // downgraded to an ignorable failed proof.
         let (refused, gate_holes) = classify_unproven_records(&recognized);
 
         let checkable: Vec<&HirAspectRecord> = recognized
@@ -422,7 +500,7 @@ impl HirAspectVerifier for LeanAspectChecker {
             );
         }
 
-        // Run lake build via the U1 runner.
+        // Run the generated project through `lake build`.
         let lake = self.run_lake_build(&temp_dir);
         let build_result = normalize_result(lake);
 
@@ -437,7 +515,9 @@ impl HirAspectVerifier for LeanAspectChecker {
             );
         }
 
-        // Run trust checks via the U2 mechanism.
+        // Trust checks: a passing build is not yet a proof. The generated
+        // source must carry no `sorry`, and its axioms must all be
+        // allowlisted.
         let sorry_verdict = LeanAspectChecker::scan_for_sorry(&lean_source);
         let axiom_audit = self.audit_axioms(&lean_path);
         let axiom_verdict = LeanAspectChecker::classify_axioms(&axiom_audit);
@@ -544,7 +624,9 @@ fn lean_result(status: HirAspectCheckStatus, evidence: HirAspectEvidence) -> Hir
     HirAspectCheckResult { status, evidence, counterexample: Vec::new(), backend: HirAspectBackendKind::Lean }
 }
 
-/// Lake project name used for generated temp projects.
+/// Lake project name used for generated temp projects; also the generated
+/// module file name (`FaberGenerated.lean`) and the lib root named in the
+/// lakefile.
 const LAKE_PROJECT_NAME: &str = "FaberGenerated";
 
 /// Generate a minimal `lakefile.toml` for the temp project.
@@ -569,8 +651,13 @@ fn generate_lakefile_toml() -> String {
 
 /// Generate a Lean source file from recognized aspect records.
 ///
-/// Each record produces one theorem declaration.  Stub theorems use
-/// `trivial` until the G4 codegen backend supplies real proof content.
+/// Preludes are emitted only when some record needs them. Each record
+/// becomes one theorem declaration named by `theorem_label`, with real
+/// proof content for the AIR aspects (from their proof modules) and the
+/// established placeholder theorem for `discerne omnia` — see the
+/// `DiscerneOmnia` arm below for what that placeholder does and does not
+/// prove. Records that carry no structural contract appear only as
+/// comments; no proof is fabricated for them.
 #[must_use]
 fn generate_lean_source(records: &[&HirAspectRecord]) -> String {
     let mut out = String::new();
@@ -605,6 +692,9 @@ fn generate_lean_source(records: &[&HirAspectRecord]) -> String {
         let label = theorem_label(record, i);
         match record.aspect {
             HirAspectKind::MaskNeutrality => {
+                // The fallback is unreachable through the collector: the
+                // mask recognizer always attaches the family detail. It
+                // exists so a hand-built record cannot panic the generator.
                 let family = match &record.detail {
                     HirAspectDetail::MaskNeutrality { family } => *family,
                     _ => MaskNeutralityFamily::Reduce,
@@ -613,6 +703,8 @@ fn generate_lean_source(records: &[&HirAspectRecord]) -> String {
                 out.push('\n');
             }
             HirAspectKind::UnrollEquivalence => {
+                // Same as above: the recognizer always attaches lanes; the
+                // empty fallback only keeps hand-built records total.
                 let lanes = match &record.detail {
                     HirAspectDetail::UnrollEquivalence { lanes, .. } => lanes.clone(),
                     _ => Vec::new(),
@@ -636,10 +728,13 @@ fn generate_lean_source(records: &[&HirAspectRecord]) -> String {
                 }
             },
             HirAspectKind::DiscerneOmnia => {
-                // DiscerneOmnia remains the established generator.  AIR kinds
-                // are admitted here only when their owning line has registered
-                // a real generator; no kind may fall through this branch as a
-                // proof of an AIR claim.
+                // The established discerne generator: a placeholder theorem
+                // proving only `True`. A passing build therefore shows that
+                // the project compiled, not that the arm set is exhaustive
+                // — exhaustiveness was decided at recognition time. AIR
+                // kinds are admitted only through their real generators
+                // above; no kind may fall through to this placeholder as
+                // if it were a proof of an AIR claim.
                 write!(out, "theorem {label} : True := trivial\n\n").ok();
             }
         }
@@ -649,6 +744,10 @@ fn generate_lean_source(records: &[&HirAspectRecord]) -> String {
 }
 
 /// Build a deterministic theorem label from a record's node id and index.
+///
+/// Node ids are unique within one HIR, so `aspect_<kind>_<node>` is unique
+/// among node-derived labels; span-less records fall back to the record
+/// index, and its `record_` prefix keeps it distinct from any node id.
 fn theorem_label(record: &HirAspectRecord, index: usize) -> String {
     match record.node_id {
         Some(node_id) => format!("aspect_{}_{}", aspect_label(record), node_id.0),
@@ -656,7 +755,8 @@ fn theorem_label(record: &HirAspectRecord, index: usize) -> String {
     }
 }
 
-/// Short label for the aspect kind.
+/// Short stable label for the aspect kind, shared by theorem names and
+/// evidence text.
 fn aspect_label(record: &HirAspectRecord) -> &'static str {
     match record.aspect {
         HirAspectKind::DiscerneOmnia => "discerne_omnia",
@@ -668,25 +768,35 @@ fn aspect_label(record: &HirAspectRecord) -> &'static str {
 
 /// Whether a checker-ready proof generator is registered for the kind.
 ///
-/// Only kinds with landed line-proof content may reach `generate_lean_source`.
-/// A registered kind without its record-level structural contract stays on
-/// the refusal path via [`has_proof_content`]; no kind may fall through the
-/// generic `True := trivial` placeholder as if it were a proven obligation.
+/// Only kinds with a registered generator may reach `generate_lean_source`,
+/// so no kind falls through to the `True := trivial` placeholder as if it
+/// were a proven obligation unless that placeholder *is* its generator.
+/// GatePurity is admitted only with its structural term — bare registration
+/// cannot become a proof. The other three kinds are admitted
+/// unconditionally: their recognizers always attach the detail their
+/// generators need (and the generator fallbacks keep hand-built records
+/// total).
 fn has_proof_content(record: &HirAspectRecord) -> bool {
     match record.aspect {
         HirAspectKind::DiscerneOmnia | HirAspectKind::MaskNeutrality | HirAspectKind::UnrollEquivalence => true,
-        // APA-L3: GatePurity is real only with the recognized structural
-        // term; bare registration cannot become a proof.
+        // GatePurity is real only with the recognized structural term; bare
+        // registration cannot become a proof.
         HirAspectKind::GatePurity => matches!(record.detail, HirAspectDetail::GatePurity { .. }),
     }
 }
 
-/// Whether the record is a named Line-3 gate-hole finding.
+/// Whether the record is a named gate-hole finding (see
+/// `HirAspectDetail::GatePurityHole`).
 fn is_gate_hole_record(record: &HirAspectRecord) -> bool {
     matches!(record.detail, HirAspectDetail::GatePurityHole { .. })
 }
 
-/// Create a unique temporary project directory.
+/// Create a unique temporary project directory under the system temp root.
+///
+/// Uniqueness is process id plus a monotonic in-process counter: distinct
+/// across concurrent processes and across repeated calls in one process.
+/// Returns a human-readable error string (not `io::Error`) because the
+/// caller turns it directly into an `Error` check result.
 fn make_temp_project_dir() -> Result<std::path::PathBuf, String> {
     let base = std::env::temp_dir().join("radix-lean-checker");
     std::fs::create_dir_all(&base).map_err(|e| format!("failed to create temp base: {e}"))?;
@@ -716,6 +826,11 @@ static NEXT_TEMP_INDEX: AtomicU64 = AtomicU64::new(0);
 /// | `exit_code == Some(nonzero)` | `Failed` |
 /// | `exit_code == None` + toolchain-not-found evidence | `ToolchainMissing` |
 /// | `exit_code == None` (other) | `Error` |
+///
+/// Evidence carries stdout on success and stderr otherwise. The
+/// toolchain-missing split relies on substring matching over the combined
+/// output, so an unusual launcher error message may classify as `Error`
+/// rather than `ToolchainMissing` — both leave the obligation undecided.
 #[must_use]
 pub fn normalize_result(lake_output: LakeResult) -> HirAspectCheckResult {
     if lake_output.timed_out {
@@ -734,8 +849,9 @@ pub fn normalize_result(lake_output: LakeResult) -> HirAspectCheckResult {
     match exit_code {
         0 => lean_result(HirAspectCheckStatus::Proven, HirAspectEvidence(lake_output.stdout)),
         _ => {
-            // Non-zero exit — syntax error, type error, etc.
-            // U2 adds more granular classification (sorry, axioms).
+            // Non-zero exit — syntax error, type error, etc. The trust
+            // checks below never run for a failed build; they only tighten
+            // a passing one.
             lean_result(HirAspectCheckStatus::Failed, HirAspectEvidence(lake_output.stderr))
         }
     }
@@ -754,7 +870,8 @@ pub fn normalize_result(lake_output: LakeResult) -> HirAspectCheckResult {
 /// 3. Every axiom dependency is in the allowlist (`Allowed`).
 ///
 /// If the lake build itself did not produce `Proven` the original result is
-/// returned unchanged — the trust checks only tighten a passing build.
+/// returned unchanged — the trust checks only tighten a passing build, so
+/// their evidence never replaces the build's own failure reason.
 #[must_use]
 pub fn combined_verdict(
     lake_result: HirAspectCheckResult,
@@ -808,11 +925,10 @@ pub fn combined_verdict(
 #[must_use]
 pub fn parse_axiom_output(output: &str) -> AxiomAudit {
     let mut dependencies = Vec::new();
-    // Fail-closed (operator ruling 6a0fafde option (b), APA P2-1): the
-    // audit is trustworthy only when the wrapper import demonstrably
-    // resolved — at least one parsed `'decl'` audit line — or when an
-    // explicit error says it did not. Empty or unparsable output (the
-    // silent unresolved import) must never classify as Allowed.
+    // Fail-closed: the audit is trustworthy only when the wrapper import
+    // demonstrably resolved — at least one parsed `'decl'` audit line — or
+    // when an explicit error says it did not. Empty or unparsable output
+    // (the silent unresolved import) must never classify as Allowed.
     let mut resolved_decl_line = false;
     let unresolved_import = is_unresolved_import_evidence(output);
 
@@ -844,7 +960,7 @@ pub fn parse_axiom_output(output: &str) -> AxiomAudit {
 
 /// Whether `#print axioms` output carries explicit error evidence (unresolved
 /// wrapper import, unknown identifier, missing toolchain) instead of parsed
-/// axiom lines.
+/// axiom lines. Substring heuristic over lowercased output.
 fn is_unresolved_import_evidence(output: &str) -> bool {
     let haystack = output.to_lowercase();
     haystack.contains("unknown import")
@@ -856,8 +972,12 @@ fn is_unresolved_import_evidence(output: &str) -> bool {
 
 /// Extract candidate Lean declaration names from source text.
 ///
-/// Simple heuristic: recognises `theorem`, `lemma`, `def`, `example`, and
-/// `axiom` prefixes.
+/// Simple line-based heuristic: recognises `theorem`, `lemma`, `def`,
+/// `example`, and `axiom` prefixes. Decorated declarations (attributes,
+/// modifiers) are missed, which only shrinks the audit — except when *no*
+/// declaration is found, where `audit_axioms` returns a clean empty audit;
+/// the generator therefore emits unadorned declarations so every theorem is
+/// found.
 fn extract_declarations(source: &str) -> Vec<String> {
     let prefixes: &[&str] = &["theorem ", "lemma ", "def ", "example ", "axiom "];
     let mut names = Vec::new();
@@ -889,7 +1009,9 @@ fn extract_declarations(source: &str) -> Vec<String> {
 /// Check whether a single source line contains a `sorry` token.
 ///
 /// Strips inline comments (both `--` and `/--`) before scanning so that
-/// commented-out `sorry` tokens are not flagged.
+/// commented-out `sorry` tokens are not flagged. Anything else — a `sorry`
+/// inside a string literal or a multi-line block comment — is still
+/// flagged; the false positive is deliberate (fail toward flagging).
 fn contains_sorry_token(line: &str) -> bool {
     // Strip `--` line-comments.
     let without_comments = match line.find("--") {
@@ -913,6 +1035,9 @@ fn contains_sorry_token(line: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 fn is_bare_or_found(path: &Path) -> bool {
+    // A bare single-component name is assumed reachable on PATH (a spawn
+    // failure surfaces later as an Error result); anything longer must
+    // name an existing file.
     if path.components().count() == 1 {
         // Bare command — assume it is reachable on PATH.
         true
@@ -921,11 +1046,16 @@ fn is_bare_or_found(path: &Path) -> bool {
     }
 }
 
+// Substring heuristic over lowercased output: distinguishes "tool not
+// installed" from other launch failures for the ToolchainMissing status.
 fn is_toolchain_missing_evidence(output: &str) -> bool {
     let haystack = output.to_lowercase();
     haystack.contains("not found") || haystack.contains("no such file") || haystack.contains("cannot find")
 }
 
+// Reads a captured pipe to EOF after the process has exited (so the pipe
+// closes); a read failure yields an empty string rather than failing the
+// check.
 fn drain_pipe<R: Read>(pipe: Option<R>) -> String {
     let mut output = String::new();
     if let Some(mut reader) = pipe {

@@ -1,4 +1,17 @@
-//! `emit_object`: validated MIR to a native object file.
+//! Shared preparation and error boundary for host object and JIT emission.
+//!
+//! Normal callers supply `ValidatedMir` and its matching interner. `prepare` selects an
+//! explicit entry with `MirNames`, classifies its reachable functions, copies validation
+//! metadata and extends a private type table for nullable fields/omitted arguments. MIR and
+//! its validation context stay unchanged. No explicit entry means no MIR bodies are emitted;
+//! the lowering still builds entry shims with default display words and a zero exit status.
+//!
+//! `lower` owns Cranelift instructions, host ISA configuration, runtime imports and shims.
+//! This module returns object bytes or a finalized executable image, never executes it, and
+//! turns both capability gaps and later lowering failures into `ClifError`. It does not
+//! print diagnostics, write files or launch tools; the driver and product layer own those
+//! effects. `emit_program` deliberately bypasses preparation for callers supplying all
+//! lowering inputs themselves; it is not a substitute for MIR validation.
 
 use radix_lexer::Interner;
 use radix_mir::names::MirNames;
@@ -9,24 +22,44 @@ use radix_types::{Type, TypeTable};
 use crate::capability::{SLUG_CLIF_SUBSET, classify_clif_reachable};
 use crate::lower::{JitProgram, ProgramInput, StructMeta, lower_program, lower_program_jit};
 
-/// A relocatable native object for the host triple.
+/// Owned relocatable object for the compiler process's host triple, not a linked executable.
+///
+/// Contains generated program/entry code and relocations for used runtime symbols. A later
+/// link must provide the matching CLIF runtime and host toolchain libraries. Emission itself
+/// does not persist the object or invoke that link.
 #[derive(Debug, Clone)]
 pub struct ClifObject {
-    /// Object file bytes (Mach-O or ELF, per host).
+    /// Serialized native object bytes in the format selected by Cranelift for the host.
+    /// The vector is an opaque binary artifact, not UTF-8 source or a portable MIR image.
     pub bytes: Vec<u8>,
 }
 
-/// A decline or failure of the CLIF backend. `category` is the first gap's
-/// slug, `shape` its shape text; `detail` joins every gap in storage order.
+/// Structured target refusal or dependency failure returned without emitting diagnostics.
+///
+/// A pre-pass refusal uses the first gap for `category` and `shape`; `detail` joins distinct
+/// shape strings in first-occurrence order. Repeated gaps remain in the classifier's result
+/// but appear only once here. A late lowering/Cranelift failure uses the subset category and
+/// repeats its single description in `shape` and `detail`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClifError {
+    /// Human-readable summary for the driver; not a localized diagnostic or stable error code.
     pub message: String,
+    /// First capability gap's slug, or the subset slug for a late failure.
     pub category: String,
+    /// First capability gap's shape, or the single late-failure description.
     pub shape: String,
+    /// Comma-separated distinct shapes in traversal order, or the late-failure description.
+    /// This is display text, not a lossless encoding of the classifier's gap list.
     pub detail: String,
 }
 
 impl ClifError {
+    /// Collapse a nonempty rejection into the driver's first-gap diagnostic fields.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an empty slice. The classifier constructs `Rejected` only after finding
+    /// at least one gap, so `prepare` supplies a nonempty slice.
     fn from_gaps(gaps: &[CapabilityGap]) -> Self {
         let first = gaps.first().expect("rejected carries a gap");
         let mut shapes: Vec<&str> = Vec::new();
@@ -44,6 +77,7 @@ impl ClifError {
         }
     }
 
+    /// Preserve a lowering failure without inventing a capability category it did not carry.
     fn late_decline(shape: &str) -> Self {
         Self {
             message: format!("clif target declines: {shape}; gaps: {shape}"),
@@ -54,17 +88,27 @@ impl ClifError {
     }
 }
 
-/// Everything the lowering reads that validation derives: the entry, the
-/// output words and the `genus` metadata. Both routes build it the same way,
-/// after the same capability pre-pass.
+/// Lowering inputs derived once for both output routes, after capability classification.
+///
+/// The cloned table retains the original type IDs and may add optional types referenced
+/// by `structs`. These extensions belong together and must outlive the lowering call;
+/// they never replace the validated program's semantic arena.
 struct Prepared {
+    /// Selected MIR function ID, or no executable body (entry shims are still emitted).
     entry: Option<radix_mir::MirFunctionId>,
+    /// Display words in true, false, none, tuple order.
     tokens: [String; 4],
+    /// Original types plus any optional types needed by the copied metadata.
     table: TypeTable,
+    /// Field/variant order, types, names, handlers and captured-closure environments.
     structs: StructMeta,
 }
 
-/// Classify `validated` against the CLIF subset and gather the lowering inputs.
+/// Select the entry, reject known reachable gaps, and copy coherent lowering metadata.
+///
+/// Classification precedes type-table extension so it inspects the validated input, not a
+/// backend-adjusted approximation. An absent display-token entry uses the English defaults.
+/// Returns a first-gap `ClifError` on rejection, before invoking Cranelift.
 fn prepare(validated: &ValidatedMir<'_>, interner: &Interner) -> Result<Prepared, ClifError> {
     let program = validated.program();
     let types = validated.validation().types.as_table();
@@ -82,6 +126,8 @@ fn prepare(validated: &ValidatedMir<'_>, interner: &Interner) -> Result<Prepared
     // Optional fields and parameters keep a plain declared type; the lowering
     // sees them as the optional they behave as, in a table extended for it.
     let mut table = types.clone();
+    // Both nominal structs and variants are runtime records. Their definition IDs remain
+    // the keys, while the validation context's field order keeps layout and display aligned.
     let mut structs = StructMeta {
         order: validation
             .struct_field_order
@@ -132,12 +178,25 @@ fn prepare(validated: &ValidatedMir<'_>, interner: &Interner) -> Result<Prepared
     })
 }
 
-/// Emit a native object for `validated`.
+/// Emit a host-native relocatable object from validated MIR and its matching interner.
+///
+/// Selects the explicit entry using `MirNames`, classifies reachable functions, then lowers
+/// with copied validation metadata and display words. No entry yields no MIR bodies, but
+/// still produces the no-op program entry and C `main` shim. Success means object emission
+/// completed, not that the runtime has been linked or the program executed. The input token
+/// and interner are borrowed without mutation; bytes are returned without filesystem I/O.
 ///
 /// # Errors
 ///
-/// Returns [`ClifError`] naming the first gap when the program is outside the
-/// CLIF subset, or the failing shape when the lowering declines late.
+/// Returns [`ClifError`] for known capability gaps before emission, or for a late unsupported
+/// shape, host-ISA/configuration error, Cranelift definition error or object serialization
+/// failure. Pre-pass errors retain the first gap's category and all distinct shape texts;
+/// late failures use the subset category even for dependency errors.
+///
+/// # Panics
+///
+/// An out-of-range symbol panics during interner lookup. The validation token does not
+/// establish that a separately supplied interner is the matching one.
 pub fn emit_object(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
@@ -153,17 +212,30 @@ pub fn emit_object(
     )
 }
 
-/// Compile `validated` into this process's memory.
+/// Compile validated MIR into finalized executable memory without running the program.
 ///
-/// The same capability pre-pass and the same lowering as [`emit_object`]; only
-/// the module the functions are defined in differs. `runtime` is the explicit
-/// table of the runtime's `extern "C"` entry points: every runtime symbol the
-/// program imports must be listed.
+/// Requires the same coherent interner as [`emit_object`] and shares its entry selection,
+/// capability pre-pass and metadata preparation. The JIT uses non-position-independent host
+/// code and omits the C `main` shim; the returned `JitProgram` exposes the arena-taking program
+/// entry. Keep the image alive while it can run, and let the matching runtime establish the
+/// arena and execution state before calling that entry.
+///
+/// `runtime` supplies `(exact symbol name, host C function address)` pairs for every runtime
+/// import the generated program uses. An empty table is not sufficient even for an entry-less
+/// image, whose shim imports display-token setup. The JIT also registers its own libc/libm
+/// helpers. Runtime address validity and signature compatibility are not verified: callers
+/// must supply the matching ABI implementations and keep them callable for the image's life.
+/// No generated program code is invoked, no file is written and no linker process is launched.
 ///
 /// # Errors
 ///
-/// Returns the identical [`ClifError`] [`emit_object`] returns for a program
-/// outside the CLIF subset, or the failing shape when the lowering declines.
+/// Returns [`ClifError`] for the shared pre-pass gaps, late unsupported shapes or Cranelift
+/// construction/finalization failures. A missing named import is a late subset-category
+/// refusal before finalization, rather than a deferred lookup during execution.
+///
+/// # Panics
+///
+/// As with [`emit_object`], out-of-range symbols panic if the supplied interner does not match.
 pub fn emit_jit(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
@@ -181,7 +253,11 @@ pub fn emit_jit(
     lower_program_jit(&input, runtime).map_err(|decline| ClifError::late_decline(&decline.shape))
 }
 
-/// `ty` as an optional: unchanged when it already admits none.
+/// Give `ty` an optional representation in the lowering-owned table when needed.
+///
+/// Alias/reference wrappers are peeled for the new option's inner type. If that inner type
+/// already admits none, retain the original `MirType` (including any layout handle);
+/// otherwise return a semantic-only option type allocated or reused by the cloned table.
 fn optional_of(table: &mut TypeTable, ty: MirType) -> MirType {
     let mut inner = ty.semantic_id();
     while let Type::Alias(_, next) | Type::Ref(_, next) = table.get(inner) {
@@ -193,6 +269,10 @@ fn optional_of(table: &mut TypeTable, ty: MirType) -> MirType {
     MirType::semantic(table.option(inner))
 }
 
+/// Recognize explicit option/none/unknown types and unions containing one, through aliases.
+///
+/// This is a representation test, not flow analysis: unknown slots can receive none even
+/// though they do not establish a usable concrete runtime value.
 fn admits_none(table: &TypeTable, ty: radix_types::TypeId) -> bool {
     match table.get(ty) {
         Type::Alias(_, inner) => admits_none(table, *inner),
@@ -203,8 +283,15 @@ fn admits_none(table: &TypeTable, ty: radix_types::TypeId) -> bool {
     }
 }
 
-/// Parameters some call passes none to although their declared type does not
-/// admit it: the `optional` modifier. An omitted argument is passed as none.
+/// Infer optional parameter carriers from none-like operands at statically resolved calls.
+///
+/// Scans all functions, not only the entry's reachable set. Direct function IDs and source
+/// definitions with exactly one body are resolved; ambiguous definitions and indirect calls
+/// are skipped. Only literal nil and unprojected none-admitting local/temp operands count,
+/// not arbitrary value IDs. The result is keyed by callee ID and zero-based parameter index;
+/// absence means no widening was inferred, not proof that an argument is always present.
+/// Adds optional types to `table` without changing MIR. Lowering currently uses these entries
+/// to refuse unsupported optional-omission signatures rather than silently miscompile them.
 fn optional_params(
     program: &MirProgram,
     table: &mut TypeTable,
@@ -239,6 +326,8 @@ fn optional_params(
             _ => false,
         };
         let mut calls: Vec<(radix_mir::MirFunctionId, &[MirOperand])> = Vec::new();
+        // A source definition can name several specialized bodies. Without one unique
+        // candidate, attributing omitted arguments to a particular signature would guess.
         let resolve = |callee: &MirCallee| match callee {
             MirCallee::Function(id) => Some(*id),
             MirCallee::Definition { source, .. } => {
@@ -291,6 +380,10 @@ fn optional_params(
     found
 }
 
+/// Copy the entry's display words in true/false/none/tuple order, defaulting if absent.
+///
+/// The selected entry alone supplies this program-wide runtime setting; per-function words
+/// are not installed when individual function bodies are entered.
 fn display_tokens(validated: &ValidatedMir<'_>, entry: radix_mir::MirFunctionId) -> [String; 4] {
     let table = &validated.validation().display_tokens;
     match table.for_function(entry) {
@@ -304,12 +397,31 @@ fn display_tokens(validated: &ValidatedMir<'_>, entry: radix_mir::MirFunctionId)
     }
 }
 
-/// Lower a program that already passed the capability pre-pass. Exposed for
-/// fixture tests that have no validation context.
+/// Emit an object from caller-prepared MIR, arenas and lowering metadata.
+///
+/// This low-level fixture boundary does not validate, classify capabilities, infer an entry
+/// or derive metadata. Callers must provide well-formed MIR already checked against the CLIF
+/// subset, a matching type table/interner, and `StructMeta` whose definition/symbol/type IDs
+/// belong to those inputs. Empty metadata is suitable only when the program needs none of
+/// its facts. Prefer [`emit_object`] for validated compiler output.
+///
+/// `entry` selects the program-scoped function ID to lower and must name a parameterless
+/// function with the program-entry return convention (unit or integer status). `None` omits
+/// MIR bodies but still emits entry shims returning zero. `tokens` is ordered true, false,
+/// none, tuple; strings are used verbatim, with no locale lookup or implicit defaults here.
+/// Returns owned object bytes without writing files, linking or executing program code.
 ///
 /// # Errors
 ///
-/// Returns [`ClifError`] naming the shape the lowering declined.
+/// Returns [`ClifError`] with the subset category for named lowering refusals (including
+/// missing entries/callees or required metadata), Cranelift errors and object-emission
+/// failures. Success does not replace MIR validation or prove the later host link succeeds.
+///
+/// # Panics
+///
+/// This is not a checked boundary for arbitrary MIR. Out-of-range type IDs or symbols can
+/// panic in arena lookup; callers must establish the coherence normally carried by
+/// `ValidatedMir` and its matching interner.
 pub fn emit_program(
     program: &MirProgram,
     types: &TypeTable,

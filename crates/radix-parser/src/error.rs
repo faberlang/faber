@@ -1,17 +1,20 @@
-//! Parse-error data contract for the compiler front end.
+//! Structured failures at the lexer-to-syntax boundary.
 //!
-//! The parser reports syntax failures as lightweight diagnostics: a broad
-//! category, named template facts, and source span. Human-readable prose belongs
-//! to the diagnostics catalog and renderer, not parser emit sites.
+//! This module owns error records and builders, not grammar recovery or diagnostic prose.
+//! `crate::parse_with_options` collects these records in `crate::ParseResult`: lexer failures
+//! retain their original typed identity and prevent syntax-tree construction, while grammar
+//! failures can accompany a recovered tree. Recovery itself lives in `crate::Parser`.
 //!
-//! INVARIANTS
-//! ==========
-//! - Lexer failures are converted to `LexError` so callers can handle one parse
-//!   result shape even when AST construction never begins.
-//! - Every parser-produced error carries the current token span at the point the
-//!   grammar contract failed.
-//! - Error kinds should remain semantic enough for diagnostics, but not so
-//!   granular that every grammar production needs a one-off enum variant.
+//! Producers supply a broad category, owned named facts, and a source-buffer byte span.
+//! Builders preserve those inputs without checking ranges or catalog keys; producers must
+//! keep the facts and source coordinates coherent. Inspecting an error needs no interner or
+//! syntax arena, but source-aware reporting requires the matching file identity and buffer.
+//!
+//! `radix-diagnostics` owns the shared taxonomy. The syntax catalog in `radix-semantic` and
+//! locale renderers own message text; `radix_module::diagnostics::from_parse_error`
+//! attaches catalog codes, typed phase identity, and source context for reporting. Operations
+//! here only construct or format data: they do not print diagnostics, read files, launch
+//! processes, or decide whether parsing continues.
 
 use radix_diagnostics::{DiagnosticArg, PhaseErrorKind};
 use radix_lexer::Span;
@@ -20,32 +23,51 @@ use radix_lexer::Span;
 // ERROR TYPES
 // =============================================================================
 
-/// Syntax diagnostic emitted while building an `AST`.
+/// Owned syntax-failure record, also used to transport lexer failures.
 ///
-/// `kind` is the machine-readable bucket, `args` carries named facts for
-/// diagnostics, and `span` points to the token where parsing knew the construct
-/// could not satisfy the grammar.
+/// The category and named facts describe a failure without embedding a localized message.
+/// This record contains neither source text nor recovery state: an error can accompany a
+/// partial syntax tree. Use [`crate::ParseResult::success`] to check the whole parse outcome.
+/// Public fields and builders do not enforce agreement between category, facts, and span.
 #[derive(Debug, Clone)]
 pub struct ParseError {
-    /// Broad diagnostic category for reporting and tests.
+    /// Broad category used for parser catalog selection and machine-readable matching.
+    ///
+    /// This does not identify the specific grammar issue or say whether recovery succeeded.
+    /// A retained lexer identity in [`ParseError::error_kind`] takes precedence during conversion.
     pub kind: ParseErrorKind,
 
-    /// Named facts for catalog templates and future locale renderers.
+    /// Ordered, owned facts for catalog templates, such as an `issue` key and source spellings.
+    ///
+    /// An empty vector means no facts were supplied, not that the error has no message.
+    /// Keys and values are not validated here; supply the facts required by the selected issue.
     pub args: Vec<DiagnosticArg>,
 
-    /// Source location attached to the offending or missing construct.
+    /// Half-open byte range in the source buffer that produced the tokens.
+    ///
+    /// May identify the current token, an earlier token, or a whole construct. An empty range
+    /// can mark missing syntax or EOF; `0..0` is not an absence sentinel. The producer must
+    /// supply ordered, in-bounds offsets and pair them with the same buffer when reporting.
     pub span: Span,
 
-    /// Typed phase error kind preserved from upstream phases (e.g. lex).
+    /// Optional upstream identity, retained when a lexer failure crosses the parser API.
     ///
-    /// Set when this error bridges a `LexError` and the typed kind must
-    /// survive the parse-phase boundary without Debug-text reconstruction.
+    /// `None` means no upstream identity was retained; conversion uses `kind` instead. The
+    /// lexer bridge sets `Some(PhaseErrorKind::Lex(...))` together with `kind = LexError` and
+    /// preserves the lexer's span and arguments. `from_parse_error` in
+    /// `radix_module::diagnostics` honors that lexer identity before the parser category,
+    /// preserving the lexer catalog code and phase. Other `Some` variants are representable
+    /// but are not used as overrides by that converter.
     pub error_kind: Option<PhaseErrorKind>,
 }
 
 impl ParseError {
-    /// Build a structured parser error whose primary text should come from the
-    /// diagnostics catalog.
+    /// Construct an error with the supplied category and span, but no facts or upstream identity.
+    ///
+    /// Both inputs are stored unchanged; the caller must supply a well-formed source-relative
+    /// range and attach any arguments required by the catalog issue. Even `kind = LexError`
+    /// leaves `error_kind` as `None`: a lexer bridge must populate that field separately.
+    /// Construction performs no catalog lookup, validation, or diagnostic reporting.
     #[must_use]
     pub fn structured(kind: ParseErrorKind, span: Span) -> Self {
         Self {
@@ -56,7 +78,12 @@ impl ParseError {
         }
     }
 
-    /// Attach a named template argument.
+    /// Append a named template fact and return the updated error for builder chaining.
+    ///
+    /// `name` is a static catalog key; `value` becomes owned text without escaping or schema
+    /// validation. Existing arguments keep their order. Empty keys, empty values, and duplicate
+    /// names are accepted rather than replaced; supply each key once because catalog lookup
+    /// uses the first match. The category, span, and upstream identity remain unchanged.
     #[must_use]
     pub fn with_arg(mut self, name: &'static str, value: impl Into<String>) -> Self {
         self.args.push(DiagnosticArg::new(name, value));
@@ -64,19 +91,29 @@ impl ParseError {
     }
 }
 
-/// Parser diagnostic taxonomy — owned by `radix-diagnostics` so `Diagnostic`
-/// can carry the typed kind without a crate cycle. Re-exported here for the
-/// historical `radix_parser::ParseErrorKind` / `radix::parser::ParseErrorKind` path.
+/// Shared syntax-failure taxonomy, re-exported for parser callers.
+///
+/// This is [`radix_diagnostics::ParseErrorKind`], not a parser-local copy: diagnostic records
+/// can carry the same typed category without depending on the parser and creating a crate
+/// cycle. Named arguments distinguish issues within a category; catalog codes and message
+/// rendering live outside this enum.
 pub use radix_diagnostics::ParseErrorKind;
 
 // =============================================================================
 // STANDARD TRAIT IMPLEMENTATIONS
 // =============================================================================
 
+/// Format only the category's debug name, not a source-aware or localized diagnostic.
+///
+/// Arguments, span, and upstream identity are omitted. Formatter failures propagate to the caller.
 impl std::fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Keep this fallback independent of the source context and locale catalogs used for prose.
         write!(f, "{:?}", self.kind)
     }
 }
 
+/// Expose a leaf error with the default `source()` of `None`.
+///
+/// A lexer bridge retains typed identity and facts, not the original lexer error object.
 impl std::error::Error for ParseError {}

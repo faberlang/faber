@@ -4,7 +4,8 @@
 //! target reader-locale surface (HIR-backed round-trip — the machinery the
 //! former `faber format --locale` mode used). Conversion is never implicit:
 //! `--to` is required, unknown locales fail closed listing embedded packs.
-//! Report-only unless `--write` is given.
+//! Report-only unless `--write` is given. Exit statuses are classed (usage,
+//! no-input, cant-create); drift found in report mode exits plain failure.
 //! See `docs/operator/convert-command.md`.
 
 use super::format::{RewriteTally, RewriteVerb};
@@ -14,22 +15,49 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Arguments for `faber convert`.
+/// Arguments for `faber convert`: the handler-side image of the parsed CLI
+/// shape (`ConvertArgs` in the cli module).
 #[derive(Debug, Clone)]
 pub struct ConvertCommand {
+    /// How diagnostics render (compact vs message and help), from
+    /// `--no-diagnostics`.
     pub diagnostic_mode: radix::services::DiagnosticMode,
+    /// Files or directories to convert; empty resolves to the current
+    /// directory. Roots collect `*.fab` recursively (skipping `target`,
+    /// `.git`, `node_modules`), sorted and deduplicated.
     pub paths: Vec<PathBuf>,
+    /// The one target reader locale every selected file converts to.
     pub to: String,
+    /// Forced source reader locale; `None` lets each file pick its own
+    /// (frontmatter, package manifest, product default).
     pub from: Option<String>,
+    /// `--check`: report-only mode spelled explicitly.
     pub check: bool,
+    /// `--stdout`: print one converted document instead of reporting or
+    /// writing.
     pub stdout: bool,
+    /// `--write`: rewrite files whose bytes would change.
     pub write: bool,
+    /// `--stdin`: read one document from stdin and print the conversion.
     pub stdin: bool,
     /// `--normalize-kernel-heads`: re-emit every kernel with the keyword
     /// declaration head instead of its authored `@ kernel fn` form.
     pub normalize_kernel_heads: bool,
 }
 
+/// Run `faber convert` over the selected files.
+///
+/// Mode precedence: `--stdin` converts one stdin document and prints it,
+/// `--stdout` prints one file's conversion, `--write` rewrites changed files
+/// in place, and everything else is report-only (the default, spelled
+/// `--check`) listing files that would change.
+///
+/// Exit statuses: `USAGE` for an unknown locale or `--stdout` with several
+/// files, `NO_INPUT` for an unreadable input or no `.fab` files found, the
+/// first classed refusal status when any file refused conversion (nothing
+/// is written for a refused file), plain `FAILURE` when report mode found
+/// drift, and `CANT_CREATE` when a rewrite failed. Report lines and
+/// summaries go to stdout; errors go to stderr.
 pub fn cmd_convert(command: &ConvertCommand) {
     validate_target_locale(&command.to);
 
@@ -161,6 +189,9 @@ pub fn cmd_convert(command: &ConvertCommand) {
     }
 }
 
+/// Fail closed (`USAGE`) unless `locale` names an embedded reader pack,
+/// listing the available spellings so the mistake can be corrected in place.
+/// Runs before anything is read, so a bad locale never touches a file.
 fn validate_target_locale(locale: &str) {
     let available = available_locales();
     if available.iter().any(|existing| existing == locale) {
@@ -185,6 +216,9 @@ fn convert_single_doc(
 ) -> Result<String, i32> {
     #[cfg(not(feature = "hir-faber"))]
     {
+        // Consume the parameters so the signature stays identical across
+        // feature sets; the refusal below is the whole contract of this
+        // build.
         drop((
             path,
             to,
