@@ -1,13 +1,31 @@
-//! The program entry shims: `faber_clif_incipit` and, for a linked
-//! executable, the C `main`.
+//! Host entry wrappers shared by object and JIT emission.
+//!
+//! `lower_module` supplies an optional declared entry and four display tokens in the order true,
+//! false, none, tuple. This module defines exported `faber_clif_incipit(arena) -> i32`, installing
+//! those tokens before calling the MIR entry. It additionally exports C `main(argc, argv)` for
+//! process-mode objects; in-process images leave launch and arena ownership to their host.
+//!
+//! The entry must need only the hidden arena argument. No entry is valid and returns status zero;
+//! an entry with an initial `i64` return supplies its low 32 bits as status, otherwise status is zero.
+//! This is an ABI convention, not signature validation or alternate-exit handling.
+//!
+//! Emission interns token bytes and mutates module declarations/definitions, returning `Decline`
+//! on runtime-import or Cranelift failures without rollback. It neither runs the entry nor launches
+//! a process. `runtime/clif/src/lib.rs` owns argument capture, root-arena lifetime, and flushing;
+//! `jit.rs` owns the finished object bytes or finalized in-memory image.
 
 use super::{
     AbiParam, DataId, EntryMode, FuncId, FunctionBuilder, FunctionBuilderContext, InstBuilder,
     Linkage, Lowered, ModuleState, abi, cranelift_error, types,
 };
 
-/// `faber_clif_incipit` (tokens, then the program entry), and in
-/// [`EntryMode::Process`] the C `main`. Returns the id of the incipit.
+/// Define the incipit and, in process mode, C `main`; return the incipit's module-local ID.
+///
+/// `entry`, when present, must be declared in this module with an arena-only parameter list and
+/// the supported ordinary entry return convention. `None` still installs tokens but runs no MIR.
+/// In-process mode omits `main`, allowing the host to call the incipit with its own runtime setup.
+/// Token data and function definitions are retained in `state`; import, declaration, or definition
+/// failures return `Decline`. The caller must not request duplicate exported entry symbols.
 pub(super) fn define_entry_shims(
     state: &mut ModuleState<'_>,
     entry: Option<FuncId>,
@@ -44,6 +62,7 @@ pub(super) fn define_entry_shims(
             let length = i64::try_from(token.len()).unwrap_or(0);
             args.push(builder.ins().iconst(types::I64, length));
         }
+        // Entry output must see the program's display vocabulary on its very first runtime call.
         let set_ref = state.module.declare_func_in_func(set_tokens, builder.func);
         builder.ins().call(set_ref, &args);
         let mut status = builder.ins().iconst(types::I32, 0);
@@ -59,8 +78,8 @@ pub(super) fn define_entry_shims(
             let entry_ref = state.module.declare_func_in_func(entry, builder.func);
             let call = builder.ins().call(entry_ref, &[arena]);
             if returns_status {
-                // The status is a `numerus`; the process keeps its low 32 bits,
-                // as the runner does.
+                // MIR carries the status as `numerus`, but the incipit's host ABI returns i32;
+                // truncation deliberately retains the low 32 bits instead of range-checking.
                 let code = builder.inst_results(call)[0];
                 status = builder.ins().ireduce(types::I32, code);
             }
@@ -79,6 +98,7 @@ pub(super) fn define_entry_shims(
     }
     let main_target = state.runtime_id(&abi::MAIN)?;
 
+    // Delegate process setup to the runtime so linked and JIT launches share arena/argv handling.
     // main(argc, argv) -> __faber_clif_v1_main(argc, argv, faber_clif_incipit)
     let mut main_signature = state.module.make_signature();
     main_signature.params.push(AbiParam::new(types::I32));
