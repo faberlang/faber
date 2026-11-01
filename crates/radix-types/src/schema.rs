@@ -38,7 +38,7 @@ pub struct SchemaColumnDef {
     pub source: LexSymbol,
 
     /// Faber type — the typed column contract (`T` or `T ∪ nihil`), interned
-    /// in the shared [`TypeTable`] (field 3).
+    /// in the shared `TypeTable` (field 3).
     pub ty: TypeId,
 
     /// Required / nullability — `true` when the column is required

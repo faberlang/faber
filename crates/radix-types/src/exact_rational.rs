@@ -1,6 +1,6 @@
 //! Exact arithmetic for literal-only float folding and numeric conversion.
 //!
-//! [`ExactRational`] stores an integer numerator over a positive denominator using the shared
+//! `ExactRational` stores an integer numerator over a positive denominator using the shared
 //! `Magnus` bignum. Decimal text and finite binary floats enter without rounding; arithmetic
 //! stays exact until a consumer selects a float width. Each conversion rounds directly to
 //! that width, nearest with ties to even, including subnormals and overflow to infinity.
@@ -8,7 +8,7 @@
 //! a negative nonzero value can still round to negative zero on underflow.
 //!
 //! Bounded constructors and arithmetic return `None` for invalid arithmetic or when stored
-//! components/intermediate products exceed [`CEILING_BITS`]. This is a folding refusal, not
+//! components/intermediate products exceed `CEILING_BITS`. This is a folding refusal, not
 //! a diagnostic: `radix-semantic`'s float-literal fold leaves refused expressions unchanged.
 //! Integer construction, negation, comparisons, and rounding are not ceiling-enforcing APIs.
 //! Ratios are not reduced, so the budget can refuse an unreduced intermediate even when its
