@@ -16,8 +16,8 @@
 //!    lowers type aliases into the shared type table.
 //! 3. HIR lowering happens outside this module, after collect/resolve errors
 //!    have been reported.
-//! 4. [`typecheck`] assigns and verifies expression/statement types on HIR.
-//!    [`filum_independence`] then admits independent iteration on every target.
+//! 4. `typecheck` assigns and verifies expression/statement types on HIR.
+//!    `filum_independence` then admits independent iteration on every target.
 //! 5. [`air_unroll`] rewrites eligible AIR-lane concrete-`N` `itera ab` range
 //!    loops into straight-line bindings before purity admission.
 //! 6. [`air_purity`] is the fail-closed AIR-lane subset gate.
