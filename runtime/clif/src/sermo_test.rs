@@ -467,6 +467,24 @@ fn a_list_of_strings_opener_crosses_positionally() {
 }
 
 #[test]
+fn boxed_byte_list_opener_unboxes_before_whole_list_detection() {
+    let handle = open("consolum:funde");
+    assert!(handle > 0, "open returned {handle}");
+    let first = boxed_opener(crate::TAG_BITS, 0x61);
+    let second = boxed_opener(crate::TAG_BITS, 0x62);
+    let list = boxed_list(&[
+        (crate::TAG_OPT, i64::try_from(first as usize).unwrap()),
+        (crate::TAG_OPT, i64::try_from(second as usize).unwrap()),
+    ]);
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), handle, list) };
+    assert_eq!(
+        opener_of(handle),
+        [faber_leaf::Arg::Bytes(vec![0x61, 0x62])],
+        "transparent open-data boxes must not hide the byte-list shape"
+    );
+}
+
+#[test]
 fn a_whole_byte_list_opener_is_one_bytes_argument() {
     let handle = open("consolum:funde");
     assert!(handle > 0, "open returned {handle}");

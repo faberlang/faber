@@ -422,9 +422,15 @@ fn reopen_arguments(slot: &mut Slot, arguments: Vec<Arg>) {
 fn opener_arguments(present: &super::Present) -> Vec<Arg> {
     if present.tag == super::TAG_LIST {
         let items = list_elements(present.bits);
-        if !items.is_empty() && items.iter().all(|(tag, _)| *tag == super::TAG_BITS) {
+        let unboxed = items
+            .iter()
+            .map(|&(tag, bits)| unbox_open_element(tag, bits))
+            .collect::<Option<Vec<_>>>();
+        if let Some(elements) = unboxed.filter(|elements| {
+            !elements.is_empty() && elements.iter().all(|(tag, _)| *tag == super::TAG_BITS)
+        }) {
             return vec![Arg::Bytes(
-                items
+                elements
                     .iter()
                     .map(|(_, bits)| u8::try_from(*bits).unwrap_or(0))
                     .collect(),
@@ -436,6 +442,17 @@ fn opener_arguments(present: &super::Present) -> Vec<Arg> {
             .collect();
     }
     element_arg(present.tag, present.bits).into_iter().collect()
+}
+
+/// Remove the transparent open-data boxes before applying whole-byte-list detection.
+fn unbox_open_element(mut tag: i32, mut bits: i64) -> Option<(i32, i64)> {
+    while tag == super::TAG_OPT {
+        // SAFETY: a TAG_OPT element is null (nihil) or a live Present box
+        // created by the valor boxing path.
+        let present = unsafe { (bits as *const super::Present).as_ref() }?;
+        (tag, bits) = (present.tag, present.bits);
+    }
+    Some((tag, bits))
 }
 
 /// One leaf argument for a tagged list element (the runner's `value_to_arg`).
