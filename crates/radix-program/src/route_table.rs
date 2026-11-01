@@ -6,10 +6,11 @@
 //! import closure, so merely importing a module links its handlers regardless of symbol use. This
 //! module does not discover that closure or perform runtime routing.
 //!
-//! A builder merges each path once, retains the first handler for a route, and exposes a table only
-//! if no cross-module duplicates were found. Paths must already use one canonical lexical spelling:
-//! deduplication does not normalize them or include the package label. Tables iterate by route text
-//! for deterministic consumer input. Target-specific adapter construction happens after this phase.
+//! Each module's routes come from its `FileInterface::routes` facts
+//! (per-file legality and in-file duplicates are `passes::ad_routes` work).
+//! This module merges them and reports a route served by two different
+//! modules — in one package or across packages — as `SEM005`
+//! `ad_route_duplicate`, naming both definitions.
 //!
 //! Merging is in memory except for best-effort source reads when rendering duplicate diagnostics.
 //! Missing source loses line/context information, not the duplicate error. `local_route_table`
