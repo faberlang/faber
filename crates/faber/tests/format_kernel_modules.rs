@@ -182,6 +182,7 @@ fn broken<size M, size N>(tensor<f32, [M, N]> a, tensor<f32, [M, N]> b) → tens
         "--stdout",
         malformed_path.to_str().expect("utf8 malformed path"),
     ]);
+    let malformed_stderr = String::from_utf8_lossy(&malformed_output.stderr);
     assert!(
         !malformed_output.status.success(),
         "an exported but malformed kernel declaration must remain refused"
@@ -191,8 +192,7 @@ fn broken<size M, size N>(tensor<f32, [M, N]> a, tensor<f32, [M, N]> b) → tens
         "malformed source produces no formatted text"
     );
     assert!(
-        String::from_utf8_lossy(&malformed_output.stderr).contains("PARSE"),
-        "the malformed source must retain a parse diagnostic:\n{}",
-        String::from_utf8_lossy(&malformed_output.stderr)
+        malformed_stderr.contains("PARSE"),
+        "the malformed source must retain a parse diagnostic:\n{malformed_stderr}"
     );
 }

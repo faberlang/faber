@@ -10,6 +10,7 @@
 
 pub mod big_literal;
 mod capability;
+pub mod companion_abi;
 mod def_id;
 pub mod exact_rational;
 mod filtrum;
@@ -25,6 +26,7 @@ pub mod type_graph;
 mod types;
 pub mod vocabulary;
 pub use big_literal::Magnus;
+pub use companion_abi::BackwardCompanionAbi;
 
 pub use capability::{
     CAPABILITY_VOCABULARY_VERSION, CapabilityAnswer, CapabilityFamily, CapabilityKind,
