@@ -88,7 +88,15 @@ fn ensure_runtime_archive(release: bool) -> Result<PathBuf, Diagnostic> {
             "clif_runtime_archive_unavailable",
         ));
     }
-    let target_dir = root.join("target");
+    // The archive builds into its own cargo target directory, never the
+    // shared checkout `target`: cargo holds one exclusive build-directory
+    // lock per target dir for the whole length of a pass, so even a no-op
+    // archive check in the workspace target queues behind every concurrent
+    // cargo pass there (a workspace test build, the stage-4b housekeeping
+    // legs), and a run of clif builds burns its whole budget waiting out
+    // unrelated compiles. Only sibling clif builds share this directory,
+    // and after the first build every run there is a sub-second no-op.
+    let target_dir = root.join("target").join("clif-runtime");
     let mut build = Command::new("cargo");
     build
         .args(["build", "--locked", "--manifest-path"])
