@@ -1,33 +1,50 @@
-//! Tensor elementwise lifting of scalar operators (gpu-reset rule 15, K4).
+//! Elementwise lifting of scalar operators over tensors and registers.
 //!
-//! A lifted operator is the scalar operator applied per element, so tensors get
-//! no second arithmetic model:
+//! Ownership: a lifted operator is the scalar operator applied per element,
+//! so aggregates get no second arithmetic model. This module owns that
+//! lifting for `tensor` operands and for register `vector`/`matrix`
+//! operands: arithmetic, comparisons, boolean logic, the `⤒ ⤓` lanewise
+//! extrema, `vel` coalescing, and the `✓ ✗` mask select. The list and
+//! queue/stack counterparts live in `lista_lift.rs` and
+//! `queue_stack_lift.rs`; whole-value equality and the mask/truth-value
+//! policy live in `aggregate_compare.rs`; the scalar operator rules, the
+//! range and join helpers called below, and the `check_binary` dispatcher
+//! live in `ops.rs` and `integer_range.rs`; shapes are constrained through
+//! `index_infer.rs`.
 //!
-//! - `+ - * / % ÷`, unary `-`, `⤒ ⤓`, comparisons, `et`/`aut`/`non`, `vel` and
-//!   the `✓ ✗` select lift over a tensor against a scalar or a same-shape
-//!   tensor. `* / %` lift only against a scalar (`tensor * tensor` keeps its
-//!   K10 status quo: not handled here).
+//! - Over a tensor, `+ - * / % ÷` and unary `-` lift against a scalar on
+//!   either side, and `÷` also between two same-shape tensors; `+ -` between
+//!   two tensors keep the `addita` path in `ops.rs` (the same elementwise
+//!   rule). `* / %` lift only against a scalar: `tensor * tensor` is not
+//!   handled here, and `/` and `%` between two tensors name their glyphs.
+//! - `⤒ ⤓`, comparisons, `et`/`aut`/`non`, `vel` and the `✓ ✗` select lift
+//!   over a tensor against a scalar or a same-shape tensor.
 //! - The element type of a lifted integer operator is the scalar range rule
 //!   for that operator (`u8 + u8` → `u16`, `u8 - u8` → `i16`, `u8 / u8` →
-//!   `u8`, an untyped constant taking part by value); width applies only at
-//!   the store (operator ruling 2026-10-15, need, superseding ruling
-//!   19(g)'s per-operation element store). Floats keep the lossless F9 join
-//!   lattice; `wrapping`/`saturating` word elements keep the word ring.
-//! - `÷` takes its width from ruling 23 per element. Comparisons produce
-//!   `tensor<bivalens, S>`.
-//! - No implicit broadcasting is added: two tensors must have the same shape.
+//!   `u8`, an untyped constant taking part by value); the width applies only
+//!   at the store, so an intermediate widens. Floats keep the lossless
+//!   scalar join lattice; `wrapping`/`saturating` word elements keep the
+//!   word ring.
+//! - `÷` takes its width from the scalar true-division rule, per element.
+//!   Comparisons produce `tensor<bivalens, S>`.
+//! - No implicit broadcasting is added: two aggregates must have the same
+//!   shape.
 //!
-//! The runner is the oracle for these forms (`MirLiftOp`); every other target
-//! fails closed.
+//! A register `vector` or `matrix` takes the same arithmetic rule: `+ - * /
+//! % ÷` against a scalar on either side, unary `-`, and `÷`, `⤒`, `⤓` against
+//! a same-shape register. `vector * vector` and `matrix * matrix` are errors
+//! that point at `⊙` and `·`; `/` between two aggregates points at `⊘` and
+//! `÷`, and `%` between two aggregates says it lifts only against a scalar
+//! (tensors share both). Registers also lift comparisons, `et`/`aut`/`non`
+//! and the `✓ ✗` select, through the helpers here and in
+//! `aggregate_compare.rs`. `≈ ≉` on any aggregate fail closed with a
+//! deferral diagnostic: the tolerance semantics for aggregates is not
+//! settled.
 //!
-//! A register `vector` or `matrix` takes the same arithmetic rule (the K4 note
-//! "the same lifting rule applies to vector and matrix", rule 15.1): `+ - * /
-//! % ÷` against a scalar on either side, unary `-`, and `÷`, `⤒`, `⤓` against a
-//! same-shape register. `vector * vector` and `matrix * matrix` are errors that
-//! point at `⊙` and `·`; `/` between two aggregates points at `⊘` and `÷`, and
-//! `%` between two aggregates says it lifts only against a scalar (tensors
-//! share both). `≈ ≉` on a register wait for L7 like the tensor form. Registers
-//! lift no comparison, logic or select yet.
+//! Check-time success says nothing about target support: the MIR runner is
+//! the oracle for these forms (`MirLiftOp` in `radix-mir`), and source
+//! emitters refuse unsupported shapes through the shared `tensor_lift_gate`
+//! rejection gate in `radix-codegen-shared`.
 
 use super::{
     ARGUMENT_TYPE_MISMATCH, BOOLEAN_OPERAND_REQUIRED, BOOLEAN_OPERANDS_REQUIRED,
@@ -40,7 +57,9 @@ use crate::IndexId;
 use crate::passes::typecheck::integer_range::const_int_value;
 use radix_hir::HirCallArg;
 
-/// `≈`/`≉` on tensors wait for the numeric contract's tolerance ruling (L7).
+/// `≈`/`≉` over a tensor, register or sparsa: refused at check time with a
+/// deferral diagnostic, because the tolerance semantics for aggregates is
+/// not settled.
 pub(in crate::passes::typecheck) const ISSUE_TENSOR_APPROX_COMPARISON_DEFERRED: &str =
     "tensor_approx_comparison_deferred";
 /// `vel` lifts only over `T ∪ nihil` elements.
@@ -49,6 +68,7 @@ pub(in crate::passes::typecheck) const ISSUE_TENSOR_COALESCE_ELEMENT_NULLABLE_RE
 /// Decimal elements have no lifted form yet.
 pub(in crate::passes::typecheck) const ISSUE_TENSOR_LIFT_DECIMAL_ELEMENT: &str =
     "tensor_lift_decimal_element_unsupported";
+/// A select mask whose elements are not `bivalens`.
 const ISSUE_CONDITION_MUST_BE_BIVALENS: &str = "condition_must_be_bivalens";
 /// `vector * vector` is not elementwise; the glyphs say which product is meant.
 pub(in crate::passes::typecheck) const ISSUE_VECTOR_MULTIPLY_REQUIRES_GLYPH: &str =
@@ -75,39 +95,57 @@ pub(super) fn approx_glyph(op: HirBinOp) -> &'static str {
 
 /// How one operand takes part in a lifted operator.
 pub(super) enum LiftSide {
+    /// A `tensor` operand: its element type and shape.
     Tensor {
+        /// The element type the scalar rule sees (already resolved).
         elem: TypeId,
+        /// The shape index of the tensor.
         shape: IndexId,
     },
     /// A vector or matrix: keeps its own rules, never lifted here.
     Register,
+    /// Any other type; the payload is the operand's own type as passed in,
+    /// unresolved, so callers that need its value resolve it themselves.
     Scalar(TypeId),
 }
 
 /// Which register a lifted form operates on.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RegisterKind {
+    /// A `vector<T, N>`: the extent is the width index.
     Vector,
+    /// A `matrix<T, S>`: the extent is the shape index.
     Matrix,
 }
 
 /// A `vector` or `matrix` operand of a lifted form: the `extent` is the width
 /// index of a vector or the shape index of a matrix.
 pub(super) struct RegisterOperand {
+    /// Vector or matrix; drives the result constructor and the diagnostics.
     pub(super) kind: RegisterKind,
+    /// The resolved element type.
     pub(super) elem: TypeId,
+    /// The width (vector) or shape (matrix) index.
     pub(super) extent: IndexId,
 }
 
 /// The operands of a lifted operator with their shared shape.
 struct LiftPair {
+    /// The left element type, or the left scalar's type when it broadcast.
     l_elem: TypeId,
+    /// The right element type, or the right scalar's type when it broadcast.
     r_elem: TypeId,
+    /// Whether the left operand was the aggregate side.
     l_tensor: bool,
+    /// Whether the right operand was the aggregate side.
     r_tensor: bool,
+    /// The shared shape index, taken from the tensor side.
     shape: IndexId,
 }
 
+/// Outcome of pairing the operands of a lifted operator: the pair is not a
+/// lift at all (the caller keeps its own rule), the pairing already reported
+/// its failure, or a usable pair.
 enum LiftPairing {
     NotLifted,
     Failed,
@@ -115,6 +153,10 @@ enum LiftPairing {
 }
 
 impl TypeChecker<'_> {
+    /// Classify one operand of a lifted form: a tensor (element and shape), a
+    /// register, or anything else as a scalar carrying the operand's own
+    /// type. Applied aliases are expanded and access markers peeled first, so
+    /// a view of a tensor still lifts.
     pub(super) fn lift_side(&mut self, ty: TypeId) -> LiftSide {
         let resolved = self.value_carrier_type(ty);
         let (_, payload) = self.types.peel_access_marker(resolved);
@@ -170,11 +212,11 @@ impl TypeChecker<'_> {
     }
 
     /// `+ - * / % ÷` between a register and a scalar (either side), and `÷`
-    /// between two registers of one kind and shape. The element is the F9
-    /// join of the register element and the scalar, as for a tensor (`÷` by
-    /// ruling 23), and the result is a new register of the same shape. Two
-    /// registers under `* / %` are the glyph diagnostics; every other pair
-    /// keeps its own rule.
+    /// between two registers of one kind and shape. The element is the
+    /// scalar elementwise join of the register element and the scalar, as for
+    /// a tensor (`÷` takes the scalar true-division width), and the result is
+    /// a new register of the same shape. Two registers under `* / %` are the
+    /// glyph diagnostics; every other pair keeps its own rule.
     fn check_register_lift_arith(
         &mut self,
         op: HirBinOp,
@@ -223,7 +265,7 @@ impl TypeChecker<'_> {
         };
         // The integer element takes the scalar range rule per operator (an
         // intermediate widens; the width applies only at the store). Every
-        // other shape keeps the F9 join of the operands.
+        // other shape keeps the scalar join of the operands.
         let elem = self.lift_arith_element(op, lhs, rhs, l_elem, r_elem, span);
         if self.is_error(elem) {
             return Some(self.error_type);
@@ -319,10 +361,13 @@ impl TypeChecker<'_> {
         Some(self.value_carrier_type(operand_ty))
     }
 
+    /// The result of a lifted tensor operator: `tensor<elem, shape>`.
     pub(super) fn lift_result(&mut self, elem: TypeId, shape: IndexId) -> TypeId {
         self.types.tensor_with_shape(elem, shape)
     }
 
+    /// `tensor<bivalens, shape>`: the result of a lifted comparison or logic
+    /// form.
     pub(super) fn lift_bool_result(&mut self, shape: IndexId) -> TypeId {
         let bivalens = self.bool_type();
         self.lift_result(bivalens, shape)
@@ -419,6 +464,9 @@ impl TypeChecker<'_> {
         true
     }
 
+    /// Admit only the aggregate sides through the tensor element rule: a
+    /// broadcast scalar is checked separately, so an untyped literal can
+    /// still adopt the element type instead of being rejected here.
     fn lift_pair_elements_admitted(&mut self, pair: &LiftPair, span: radix_lexer::Span) -> bool {
         (!pair.l_tensor || self.lift_element_admitted(pair.l_elem, span))
             && (!pair.r_tensor || self.lift_element_admitted(pair.r_elem, span))
@@ -449,7 +497,7 @@ impl TypeChecker<'_> {
     }
 
     /// Element type of a lifted `+ - * / % ÷`: the scalar range rule per
-    /// operator for integers, `÷` by ruling 23.
+    /// operator for integers, `÷` with the scalar true-division width.
     fn lift_arith_element(
         &mut self,
         op: HirBinOp,
@@ -470,11 +518,11 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Element type of a lifted integer arithmetic pair under `op`: the scalar
-    /// range rule per operator (operator ruling 2026-10-15, need), so
-    /// an intermediate widens and the width applies only at the store. A word,
-    /// float, decimal, `inf`, inference hole or device function keeps the F9
-    /// join of [`Self::lift_join_element`].
+    /// Element type of a lifted integer arithmetic pair under `op`: the
+    /// scalar range rule for that operator, so an intermediate widens and the
+    /// width applies only at the store. A word, float, decimal, `inf`,
+    /// inference hole or device function keeps the scalar join fallback of
+    /// [`Self::lift_join_element`].
     pub(in crate::passes::typecheck) fn lift_range_element(
         &mut self,
         op: HirBinOp,
@@ -624,13 +672,13 @@ impl TypeChecker<'_> {
         Some(self.lift_bool_result(pair.shape))
     }
 
-    /// Comparisons over aggregates (advisor rulings 2026-10-04). `≡ ≢` compare
-    /// whole values on every type and give one `bivalens` (see
-    /// `check_aggregate_equality`); `< > ≤ ≥ ≅ ≇` lift per element like `+`, over
-    /// a tensor or a register `vector`/`matrix` against a scalar or a same-shape
-    /// peer, giving a bool aggregate of the same kind and shape. The element rule
-    /// is the scalar rule for the glyph (ordering and `≅ ≇` join by value).
-    /// `≈ ≉` wait for the numeric contract (L7).
+    /// Comparisons over aggregates. `≡ ≢` compare whole values on every type
+    /// and give one `bivalens` (see `check_aggregate_equality`);
+    /// `< > ≤ ≥ ≅ ≇` lift per element like `+`, over a tensor or a register
+    /// `vector`/`matrix` against a scalar or a same-shape peer, giving a bool
+    /// aggregate of the same kind and shape. The element rule is the scalar
+    /// rule for the glyph (ordering and `≅ ≇` join by value). `≈ ≉` fail
+    /// closed: the tolerance semantics for aggregates is not settled.
     pub(in crate::passes::typecheck) fn check_tensor_lift_compare(
         &mut self,
         op: HirBinOp,
@@ -646,8 +694,8 @@ impl TypeChecker<'_> {
         ) {
             return self.check_aggregate_equality(lhs, rhs, lhs_ty, rhs_ty);
         }
-        // `≈ ≉` over a register or a sparsa waits for the same L7 ruling as
-        // over a tensor.
+        // `≈ ≉` over a register or a sparsa fail closed exactly like the
+        // tensor form, so every aggregate kind gets one deferral diagnostic.
         if matches!(op, HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq)
             && (self.register_operand(lhs_ty).is_some()
                 || self.register_operand(rhs_ty).is_some()
@@ -870,7 +918,12 @@ impl TypeChecker<'_> {
     /// evaluated and each element takes the branch its mask element selects.
     /// The mask is a bool tensor, vector or matrix, and so is the result: a
     /// branch is a scalar or an aggregate of the mask's kind and shape.
-    /// `mask_ty` is the already-checked condition type.
+    /// `mask_ty` is the already-checked condition type; `expected` is the
+    /// enclosing expression's hint, whose element steers branch literals.
+    /// Only two plain blocks — a lone tail expression each — form a select;
+    /// any other shape is reported as a mask misused as a truth-value
+    /// condition. Branch elements join like the arms of a conditional, with
+    /// integer constants joining by value.
     pub(in crate::passes::typecheck) fn check_tensor_select(
         &mut self,
         cond: &HirExpression,
@@ -887,6 +940,10 @@ impl TypeChecker<'_> {
             },
         };
         let span = cond.span;
+        // A select is an expression form: both branches must be a lone tail
+        // expression for the elementwise reading. A block with statements or
+        // a missing else makes the construct a conditional, and a bool
+        // aggregate is not a truth value — report that instead.
         let plain_branch = |block: &HirBlock| block.statements.is_empty() && block.expr.is_some();
         let Some(else_block) =
             else_block.filter(|block| plain_branch(block) && plain_branch(then_block))
@@ -930,7 +987,8 @@ impl TypeChecker<'_> {
 
     /// Check one select branch (a lone tail expression) and return the element
     /// type it contributes with its integer-constant value, if any. An
-    /// aggregate branch must be the mask's kind and shape.
+    /// aggregate branch must be the mask's kind and shape; a register branch
+    /// beside a tensor mask (or the reverse) is a mismatch.
     fn check_select_branch(
         &mut self,
         block: &mut HirBlock,
@@ -975,9 +1033,11 @@ impl TypeChecker<'_> {
     }
 }
 
-/// What a select mask ranges over: a tensor's shape or a register's kind and
-/// extent.
+/// What a select mask ranges over: a tensor's shape, or a register's kind and
+/// extent. The result takes the same frame as its mask.
 enum SelectFrame {
+    /// A tensor mask: the result is `tensor<T, shape>`.
     Tensor(IndexId),
+    /// A register mask: the result keeps the register's kind and extent.
     Register(RegisterOperand),
 }
