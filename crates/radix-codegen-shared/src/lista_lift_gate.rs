@@ -1,15 +1,17 @@
-//! Fail-closed gate for the elementwise list forms on HIR-backed targets.
+//! HIR operator-shape rejection for selected elementwise list operations.
 //!
-//! `+ - * /` between a list and a scalar of the list's own element type, and
-//! `+ -` between two lists, keep their HIR emitters. The forms added with the
-//! 2026-10-04 aggregate-operator rulings have only the MIR runner as their
-//! executor: `%` and `÷` over a list, unary `-` over a list, the glyph forms
-//! `⊙ ⊘` over two lists, the per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` over
-//! numeric lists, and a list against a scalar whose type joins the element to
-//! a wider one (`list<u8> + 300`). Left alone, a HIR emitter would
-//! print the scalar operator between a list and a number, which is a wrong
-//! program, not a missing one. This gate rejects those expressions before any
-//! HIR emitter runs, naming the operator and the target.
+//! This visitor reads expression and operand types from the matching analyzed
+//! arena. It detects unary negation/not, selected binary arithmetic/boolean and
+//! comparison forms, and ordinary arithmetic whose result element differs from
+//! the first list operand's element type. It handles unbounded, bounded, and ranged
+//! arrays behind aliases/access markers. It does not lower or evaluate operators.
+//!
+//! The Faber and Python target identities bypass this gate. Other targets are
+//! checked without consulting availability or whether they are HIR/MIR consumers;
+//! callers must choose the appropriate route. Missing types can prevent a match
+//! and must be diagnosed upstream. Success proves only absence of a gated shape,
+//! not full list-operation support. The first match returns a structured error
+//! with operator and target labels, without I/O or direct diagnostic emission.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -20,10 +22,16 @@ use radix_types::{Type, TypeId, TypeTable};
 
 const ISSUE: &str = "lista_lift_unsupported_on_target";
 
+/// Refuse a selected elementwise list shape unless the target bypasses the gate.
+///
+/// Requires coherent analyzed HIR and types. Empty or unmatched HIR succeeds;
+/// Faber and Python return success without visiting expressions. The visitor
+/// preserves encounter order when selecting the first offending operator.
+///
 /// # Errors
 ///
-/// Returns a [`CodegenError`] naming the first elementwise list expression
-/// that only the MIR runner executes.
+/// Returns [`CodegenError`] with issue `lista_lift_unsupported_on_target` and
+/// `op`/`target` facts for the first recognized shape. It carries no source span.
 pub fn reject_lista_lift(
     hir: &HirModule,
     types: &TypeTable,
@@ -47,9 +55,8 @@ pub fn reject_lista_lift(
     if matches!(target, Target::HirFaber) {
         return Ok(());
     }
-    // The Python emitter lowers every gated form as a comprehension over its
-    // list carrier, with the runner's equal-length trap (radix-hir-python
-    // lift.rs); the other HIR targets keep failing closed here.
+    // Python has a separate admission exemption; do not infer support for other
+    // target identities from this expression-shape check.
     if matches!(target, Target::HirPython) {
         return Ok(());
     }
@@ -85,7 +92,11 @@ fn lista_element(types: &TypeTable, ty: Option<TypeId>) -> Option<TypeId> {
     }
 }
 
-/// The label of a list form only the runner executes, when `expr` is one.
+/// Diagnostic operator label for a gated list form, or `None` when unmatched.
+///
+/// Comparisons require a list result to distinguish elementwise results from
+/// whole-value equality. Ordinary arithmetic compares result and operand element
+/// types; it does not independently recompute the numeric join.
 fn lista_form(types: &TypeTable, expr: &HirExpression) -> Option<&'static str> {
     match &expr.kind {
         HirExpressionKind::Unary(HirUnOp::Neg, operand) => {
@@ -128,8 +139,8 @@ fn lista_form(types: &TypeTable, expr: &HirExpression) -> Option<&'static str> {
                     }
                 }
                 HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div => {
-                    // The existing emitters take a list element and a scalar of
-                    // that same type; a join to a wider element is new.
+                    // A result with a different element type needs more than the
+                    // same-element carrier operations this gate leaves admitted.
                     let result = lista_element(types, expr.ty)?;
                     let operand = left.or(right)?;
                     return (!types.equals(result, operand)).then_some(match op {

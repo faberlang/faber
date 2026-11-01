@@ -21,12 +21,12 @@
 //!
 //! A row carries no body, parameter list or trap text: bodies are target code
 //! in each runtime package. A row exists only for a helper some runtime package
-//! carries, so each namespace unit adds its rows to the real [`TABLE`] with the
+//! carries, so each namespace unit adds its rows to the real `TABLE` with the
 //! runtime it moves.
 //!
 //! Store-family helpers (`StoreFn`) enforce a width limit and may only be
-//! spelled at a store site: [`spell`] refuses them and [`spell_store`], which
-//! demands the [`HirStoreSite`], is the one way to spell one.
+//! spelled at a store site: `spell` refuses them and `spell_store`, which
+//! demands the `HirStoreSite`, is the one way to spell one.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -106,7 +106,7 @@ pub const DISPLAY_OPTION_VACUUM_WITH: RuntimeItem = display_rust_row("option_vac
 /// `display.valor_with`: `valor` printing the module's display tokens.
 pub const DISPLAY_VALOR_WITH: RuntimeItem = display_rust_row("valor_with");
 /// `display.DisplayTokens`: the output words of one locale (Rust runtime; the
-/// type stays in `faber::display`, see [`spelling`]).
+/// type stays in `faber::display`, see `spelling`).
 pub const DISPLAY_DISPLAY_TOKENS: RuntimeItem = RuntimeItem {
     ns: Namespace::Display,
     name: "DisplayTokens",
@@ -1572,7 +1572,7 @@ pub enum RuntimeKind {
     /// An ordinary helper function.
     Fn,
     /// A store-family helper (`store`, `wrap` or `clamp`): spellable only at a
-    /// store site, through [`spell_store`].
+    /// store site, through `spell_store`.
     StoreFn,
     /// A runtime type.
     Type,
@@ -1592,9 +1592,9 @@ pub struct RuntimeItem {
 /// Why a row has no spelling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpellError {
-    /// A `StoreFn` row went through [`spell`]; use [`spell_store`].
+    /// A `StoreFn` row went through `spell`; use `spell_store`.
     StoreOnly,
-    /// A non-`StoreFn` row went through [`spell_store`]; use [`spell`].
+    /// A non-`StoreFn` row went through `spell_store`; use `spell`.
     NotStore,
     /// The target has no runtime-helper spelling rule.
     NoRuntime(Target),
@@ -1613,7 +1613,7 @@ pub fn spell(target: Target, item: &RuntimeItem) -> Result<String, SpellError> {
     spelling(target, item)
 }
 
-/// The spelling of a store-family helper. The [`HirStoreSite`] is the witness
+/// The spelling of a store-family helper. The `HirStoreSite` is the witness
 /// that the call sits at a store site; it does not change the spelling.
 ///
 /// # Errors
@@ -1715,7 +1715,7 @@ impl RuntimeRefs {
     ///
     /// # Errors
     ///
-    /// The errors of [`spell`]; nothing is recorded on an error.
+    /// The errors of `spell`; nothing is recorded on an error.
     pub fn spell(&self, target: Target, item: &RuntimeItem) -> Result<String, SpellError> {
         let spelled = spell(target, item)?;
         self.note(item.ns);
