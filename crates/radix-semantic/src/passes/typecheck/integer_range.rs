@@ -15,8 +15,9 @@
 //! handled before bounded interval arithmetic because `inf` has no finite interval.
 //!
 //! Range arithmetic uses saturating endpoints and conservative bounds, not a proof that
-//! every value in an interval is reachable. Device functions generally bypass host range
-//! widening; interval-endpoint joins are deliberately shared with them. Word-policy
+//! every value in an interval is reachable. Scalar integer arithmetic and its store
+//! checks use the same value ranges in host and device functions; host-only branch,
+//! intrinsic, and reduction refinements retain their own admission paths. Word-policy
 //! admission remains coordinated with `numeric_twin.rs`; checked stores and runtime
 //! narrowing nodes belong to `store.rs`, and explicit conversion rules to `convert.rs`.
 //!
@@ -746,17 +747,18 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Select a host scalar result type for integer `+`, `-`, `*`, floor division/remainder.
+    /// Select the result type for integer `+`, `-`, `*`, floor division/remainder.
     ///
     /// Operands must already be checked and their types belong to this checker. `None`
-    /// delegates unsupported families, word rings, open/error types, device functions,
-    /// or unsupported operators to the caller. `Some(error_type)` means a handled join
-    /// failed and has emitted a diagnostic at `span` or an offending constant's span.
+    /// delegates unsupported families, word rings, open/error types, or unsupported
+    /// operators to the caller. `Some(error_type)` means a handled join failed and has
+    /// emitted a diagnostic at `span` or an offending constant's span.
     ///
     /// Policy agreement precedes the `inf` join; constants alone use the optional slot
     /// hint, and constants beside bounded values must fit the combined 64-bit range.
-    /// Other results select a width from declared ranges, capped at 64 bits rather than
-    /// proving the actual expression value fits that type. Store checks remain necessary.
+    /// Other results select a width from declared value ranges, capped at 64 bits rather
+    /// than proving the actual expression value fits that type. Store checks remain
+    /// necessary in both host and device functions.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn arithmetic_range_type(
         &mut self,
@@ -907,21 +909,21 @@ impl TypeChecker<'_> {
         self.types.tensor_with_shape(element, shape)
     }
 
-    /// Test whether a nonconstant host expression's interval reaches above `i64::MAX`.
+    /// Test whether an expression's interval reaches outside the signed `i64` range.
     ///
     /// This keeps a checked store necessary even when a capped arithmetic expression
-    /// and its destination both have the `i64` type. Constants and device expressions
-    /// return `false` here; constant fit checks and device policy use separate paths.
-    /// An unavailable interval also returns `false`, not a general proof of safety.
+    /// and its destination both have the `i64` type. Constants return `false` here;
+    /// constant fit checks use their exact values. An unavailable interval also returns
+    /// `false`, not a general proof of safety.
     pub(super) fn exceeds_i64(&self, expr: &HirExpression, ty: TypeId) -> bool {
-        if self.current_device_function || is_const_int(expr) {
+        if is_const_int(expr) {
             return false;
         }
         self.value_range(expr, Some(ty))
-            .is_some_and(|(_, hi)| hi > i128::from(i64::MAX))
+            .is_some_and(|(lo, hi)| lo < i128::from(i64::MIN) || hi > i128::from(i64::MAX))
     }
 
-    /// Recover a host integer expression's interval without truncating it to its type width.
+    /// Recover an integer expression's interval without truncating it to its type width.
     ///
     /// `ty` overrides `expr.ty`; with neither, only foldable `i128` constants have a range.
     /// Arithmetic recurses into value operands so a capped `i64` type cannot hide a wider
@@ -931,9 +933,8 @@ impl TypeChecker<'_> {
     /// declared leaf width when those paths have no interval.
     ///
     /// `None` means no usable interval, including ordinary `inf` leaves or unavailable
-    /// arithmetic children. Endpoints saturate in `i128`. This query
-    /// does not run device admission itself; callers needing host-only behavior guard
-    /// that context. No diagnostics or HIR mutations are performed.
+    /// arithmetic children. Endpoints saturate in `i128`. No diagnostics or HIR mutations
+    /// are performed.
     pub(super) fn value_range(&self, expr: &HirExpression, ty: Option<TypeId>) -> Option<IntRange> {
         if let Some(value) = const_int_value(expr) {
             return Some((value, value));
@@ -1084,7 +1085,9 @@ impl TypeChecker<'_> {
         rhs_ty: TypeId,
         span: radix_lexer::Span,
     ) -> TypeId {
-        if let Some((l, r)) = self.range_operands(lhs, rhs, lhs_ty, rhs_ty) {
+        if !self.current_device_function
+            && let Some((l, r)) = self.range_operands(lhs, rhs, lhs_ty, rhs_ty)
+        {
             return self.division_float_type(&[l, r]);
         }
         let joined = self.numeric_arithmetic_bin(lhs_ty, rhs_ty, span);
@@ -1143,14 +1146,14 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Select a host integer result type for AND, OR, XOR, and arithmetic shifts.
+    /// Select a value-range result type for AND, OR, XOR, and arithmetic shifts.
     ///
-    /// Inputs are checked operands in this arena. `None` delegates word rings, device
-    /// functions, unsupported families/types, or operators. `Some(error_type)` denotes
-    /// diagnosed rejection; `Some(type)` is a capped range result or constant-slot type.
-    /// Non-shift policy agreement is checked before `inf`; unfit constants and bounded
-    /// signed/`u64` pairs with no lossless join are refused. Shifts do not require matching
-    /// operand policies, and negative counts must be checked separately by the caller.
+    /// Inputs are checked operands in this arena. `None` delegates word rings,
+    /// unsupported families/types, or operators. `Some(error_type)` denotes diagnosed
+    /// rejection; `Some(type)` is a capped range result or constant-slot type. Non-shift
+    /// policy agreement is checked before `inf`; unfit constants and bounded signed/`u64`
+    /// pairs with no lossless join are refused. Shifts do not require matching operand
+    /// policies, and negative counts must be checked separately by the caller.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn bitwise_range_type(
         &mut self,
@@ -1210,10 +1213,10 @@ impl TypeChecker<'_> {
         Some(self.width_type(range::smallest_width(result)))
     }
 
-    /// Classify a checked host pair only when both can participate in integer range typing.
+    /// Classify a checked pair when both can participate in integer range typing.
     ///
-    /// Device contexts, resolved error/monomorphic-hole types, and `Other` classifications
-    /// return `None` without diagnostics. Constants are classified by value before width.
+    /// Resolved error/monomorphic-hole types and `Other` classifications return `None`
+    /// without diagnostics. Constants are classified by value before width.
     fn range_operands(
         &self,
         lhs: &HirExpression,
@@ -1221,9 +1224,6 @@ impl TypeChecker<'_> {
         lhs_ty: TypeId,
         rhs_ty: TypeId,
     ) -> Option<(Operand, Operand)> {
-        if self.current_device_function {
-            return None;
-        }
         for ty in [lhs_ty, rhs_ty] {
             let resolved = self.resolve_inferred_type(ty);
             if resolved == self.error_type || self.is_infer(resolved) {
@@ -1238,22 +1238,19 @@ impl TypeChecker<'_> {
         Some((l, r))
     }
 
-    /// Select a range type for nonconstant host integer negation or bitwise complement.
+    /// Select a range type for nonconstant integer negation or bitwise complement.
     ///
-    /// Constants, word rings, device contexts, unsupported operators, and noninteger types
-    /// return `None` so the caller keeps its existing rules. `inf` stays `inf`; bounded
-    /// participating widths use their declared interval and the 64-bit width cap. Does
-    /// not diagnose or apply the destination's store policy.
+    /// Constants, word rings, unsupported operators, and noninteger types return `None`
+    /// so the caller keeps its existing rules. `inf` stays `inf`; bounded participating
+    /// widths use their declared interval and the 64-bit width cap. Does not diagnose or
+    /// apply the destination's store policy.
     pub(super) fn unary_range_type(
         &mut self,
         op: radix_hir::HirUnOp,
         operand: &HirExpression,
         operand_ty: TypeId,
     ) -> Option<TypeId> {
-        if self.current_device_function
-            || is_const_int(operand)
-            || self.in_word_ring(operand, &[operand_ty])
-        {
+        if is_const_int(operand) || self.in_word_ring(operand, &[operand_ty]) {
             return None;
         }
         let width = self.range_int_width(operand_ty)?;
@@ -1475,16 +1472,16 @@ impl TypeChecker<'_> {
 
     /// Filter an outer type hint so a nonconstant operand keeps its own integer width.
     ///
-    /// Devices and constants receive `expected` unchanged. Other host operands discard
-    /// a monomorphic-hole or participating integer hint, preventing the operand from
-    /// binding the result slot before negation/complement can widen the result. `None`
-    /// means check the operand without that contextual hint, not an invalid operand.
+    /// Constants receive `expected` unchanged. Other operands discard a monomorphic-hole
+    /// or participating integer hint, preventing the operand from binding the result slot
+    /// before negation/complement can widen the result. `None` means check the operand
+    /// without that contextual hint, not an invalid operand.
     pub(super) fn unary_operand_expected(
         &self,
         operand: &HirExpression,
         expected: Option<TypeId>,
     ) -> Option<TypeId> {
-        if self.current_device_function || is_const_int(operand) {
+        if is_const_int(operand) {
             return expected;
         }
         // A non-constant operand keeps its own type, so a plain integer slot
