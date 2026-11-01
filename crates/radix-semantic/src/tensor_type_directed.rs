@@ -2,8 +2,10 @@
 //!
 //! Given a type ID and its arena, this module exposes the tensor payload and concrete shape
 //! without changing HIR or resolving inference. Aliases and at most one access marker are peeled;
-//! IDs must be valid in the supplied table, with acyclic type/index references.
-//! Unavailable, invalid, or unrepresentable dimensions return `None`, not diagnostics.
+//! IDs must be valid in the supplied table, with acyclic type/index references. Success preserves
+//! the original element/shape identities and adds an owned axis-ordered extent vector; it does
+//! not create a new semantic type. Unavailable, invalid, or unrepresentable dimensions return
+//! `None`, not diagnostics, so callers needing a specific failure reason must inspect separately.
 //!
 //! `passes::typecheck::tensor_type_directed` and `passes::typecheck::intrinsics` own argument
 //! validation and diagnostic emission. Runtime-shape receiver operations are distinct from
@@ -21,7 +23,8 @@ use super::{Type, TypeId, TypeTable, i64s_from_literal_index};
 pub struct CompleteTensorType {
     /// Element type in the input type table; no element admissibility check is implied.
     pub elem: TypeId,
-    /// Original tensor shape index in that table, before dimension evaluation.
+    /// Original tensor shape index in that table, before dimension evaluation. A scalar shape
+    /// yields one axis in `dims`; a tuple shape yields one axis per tuple child.
     pub shape: super::index::IndexId,
     /// Evaluated extents in axis order. An empty vector is a rank-zero tuple shape;
     /// zero extents are retained, and no total element-count/product check is performed.
@@ -62,7 +65,9 @@ fn normalized_type(ty: TypeId, types: &TypeTable) -> &Type {
 /// Accepts literal dimensions and fully concrete affine/exact-division terms, including a
 /// scalar shape as one axis and an empty tuple as rank zero. Returns `None` for non-tensors,
 /// symbolic/runtime/inference/unspecified dimensions, invalid arithmetic, or values above
-/// `i64::MAX`. It neither substitutes inferred types nor validates the element type.
+/// `i64::MAX`. One failing axis rejects the whole shape; there is no partial extent vector.
+/// It neither substitutes inferred types nor validates or dereferences the element type.
+/// A zero extent or rank-zero shape is complete here, even if an operation disallows it.
 ///
 /// # Panics
 /// Panics on out-of-range type or index IDs. References must belong to `types` and be acyclic.
@@ -82,8 +87,12 @@ pub fn complete_tensor_type(ty: TypeId, types: &TypeTable) -> Option<CompleteTen
 /// Recognize a tensor through aliases and at most one access-marker wrapper.
 ///
 /// Returns `true` even for a symbolic, inferred, or unspecified shape, without resolving a
-/// type inference hole to a tensor. `ty` and its referenced types must be valid and acyclic
-/// in `types`; out-of-range IDs panic through arena lookup.
+/// type inference hole to a tensor. Nested access markers beyond the first return `false`.
+/// Unlike `complete_tensor_type`, this query never visits the shape index or the element.
+/// `ty` and aliases traversed during normalization must be valid and acyclic in `types`.
+///
+/// # Panics
+/// Panics on an out-of-range type ID encountered during normalization.
 #[must_use]
 pub fn is_tensor_type(ty: TypeId, types: &TypeTable) -> bool {
     matches!(normalized_type(ty, types), Type::Tensor(_, _))

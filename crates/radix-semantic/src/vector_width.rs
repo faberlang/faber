@@ -1,15 +1,19 @@
 //! Width-expression lowering and limited shape recognition for `vector<T, size N>`.
 //!
 //! Widths share the type table's index arena with tensor shapes but denote a single dimension.
-//! Lowering accepts a scalar `FiguraExpr` or unwraps a one-element surface tuple, using the
-//! caller's resolver and extending its type table. Errors carry an issue plus explanatory
+//! Lowering delegates `FiguraExpr` terms after unwrapping a one-element outer surface tuple,
+//! using the caller's resolver and extending its type table. Syntax symbols must share that
+//! resolver's interner; returned IDs belong to the supplied table. Only the outer tuple arity
+//! is checked here, not every nested term's scalar shape. Errors carry an issue plus explanatory
 //! message; this module does not emit diagnostics or roll back arena allocations on failure.
 //!
 //! Read-only queries require valid, acyclic index references from the supplied table and
 //! separate shape recognition from concrete `u8` extraction. Neither establishes a positive
 //! width or target-supported lane count. Type lowering/checking must enforce those additional
 //! constraints. General shape arithmetic and name resolution live in `figura`/`radix-types`;
-//! these helpers perform no file access, tool invocation, or runtime evaluation.
+//! these helpers perform no file access, tool invocation, or runtime evaluation. Resolution in
+//! `passes::resolve` uses this lowerer; HIR type lowering in `lower::types` has an extent-context
+//! lowerer of its own. Do not assume changing this helper alone changes every width entry path.
 
 use super::index::{IndexExpr, IndexId};
 use super::{Resolver, TypeTable};
@@ -61,12 +65,14 @@ impl VectorWidthError {
     }
 }
 
-/// Lower a surface scalar width into the index arena owned by `types`.
+/// Lower surface width syntax into `types` without final scalar or lane-count validation.
 ///
 /// A one-element tuple is unwrapped once; the resulting expression is delegated to the
 /// shared `Figura` lowerer with `resolver`. The returned ID belongs to `types`. This is not
-/// a final lane-count check: zero and symbolic dimensions can lower successfully. Arena
-/// allocations already made by delegated lowering remain on failure.
+/// a final scalar-shape or lane-count check: zero, symbolic dimensions, and nested tuples
+/// can lower successfully. A tuple exposed after unwrapping is handled by the general shape
+/// lowerer, not recursively unwrapped by this helper. Syntax names must share the resolver's
+/// symbol context. Arena allocations already made by delegated lowering remain on failure.
 ///
 /// # Errors
 /// Returns `VectorWidthError` for an outer tuple with other than one element, unresolved or
@@ -96,7 +102,8 @@ pub fn lower_vector_width_expr(
 ///
 /// Literal, concrete affine, and exact-division terms can succeed, including zero. Returns
 /// `None` for symbolic/runtime/inference/unspecified terms, non-scalar tuples, invalid
-/// arithmetic, or values above 255. No inference substitution or target-width check is done.
+/// arithmetic, or values above 255. A nested tuple child fails scalar evaluation rather than
+/// being recursively unwrapped. No inference substitution or target-width check is done.
 ///
 /// # Panics
 /// Panics on an out-of-range index ID; all traversed IDs must belong to `types` and be acyclic.
@@ -126,8 +133,9 @@ fn index_literal_u8(index_id: IndexId, types: &TypeTable) -> Option<u8> {
 /// Bare literals, parameters, and inference holes are accepted. Affine/division terms must
 /// have no concrete evaluation error and be rooted in a literal or parameter, not a runtime
 /// extent or inference hole. A tuple is checked only for length one, without inspecting its
-/// child; runtime and unspecified terms are otherwise refused. Thus `true` is not a proof
-/// of a concrete, positive, or target-supported lane count.
+/// child; runtime and unspecified terms are otherwise refused. For example, a one-child
+/// tuple containing an unspecified term passes this predicate but fails `literal_vector_width`.
+/// Thus `true` is not a proof of a scalar, concrete, positive, or target-supported lane count.
 ///
 /// # Panics
 /// Panics on out-of-range traversed IDs; references must belong to `types` and be acyclic.
@@ -143,6 +151,8 @@ pub fn is_vector_width_shape(index_id: IndexId, types: &TypeTable) -> bool {
             radix_types::evaluate_index_dimension(index_id, types).is_ok()
                 && is_static_width_term(*numerator, types)
         }
+        // This branch recognizes the width container only. Evaluating its child is a
+        // separate query, so callers must not treat this result as a usable lane count.
         IndexExpr::Tuple(dims) => dims.len() == 1,
         IndexExpr::Runtime(_) | IndexExpr::Unspecified => false,
     }
