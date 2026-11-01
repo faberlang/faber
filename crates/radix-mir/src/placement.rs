@@ -185,8 +185,8 @@ pub enum PlacementError {
     /// access modes).
     BindingMismatch,
     /// The kernel reported a runtime execution failure via non-zero status
-    /// code. This is distinct from `BindingMismatch`, which is detected
-    /// before dispatch, and from `KernelNotFound`, which means the kernel
+    /// code. This is distinct from [`BindingMismatch`], which is detected
+    /// before dispatch, and from [`KernelNotFound`], which means the kernel
     /// was never compiled. The exact failure reason is host-specific.
     RuntimeFailure,
     /// A sync operation timed out before the barrier was acknowledged.

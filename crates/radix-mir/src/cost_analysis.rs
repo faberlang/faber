@@ -2,7 +2,7 @@
 //!
 //! This module owns the v1 cost-class vocabulary, the revisable cost-basis
 //! table, the pure conversion classifier, and the site walker over
-//! `ValidatedMir`. Size amplification, loop membership, and F/U buckets
+//! [`ValidatedMir`]. Size amplification, loop membership, and F/U buckets
 //! are walker-applied. Per-function roll-up *rendering* belongs to `faber
 //! cost`; [`cost_rollups`] produces the data.
 
@@ -384,7 +384,7 @@ pub enum CostSiteKind {
     ExternCall,
 }
 
-/// One cost site in a `ValidatedMir` program.
+/// One cost site in a [`ValidatedMir`] program.
 ///
 /// **Span decider (U2):** `Span` is a byte range with no file id. MIR does
 /// not carry a multi-file def→path map; diagnostics attach `file` separately
