@@ -1,4 +1,4 @@
-//! Persistent SQLite owner and DB1 query decoding.
+//! Persistent SQLite owner and query decoding.
 
 mod ledger;
 mod prepared;
@@ -15,7 +15,6 @@ use crate::value::Arg;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, Rows, Statement, params_from_iter};
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 pub(super) enum QueryAction {
@@ -56,22 +55,19 @@ pub(super) fn next_request(
     }
 }
 
-#[allow(clippy::needless_pass_by_value)]
 pub(crate) fn run_session(
     handle: i64,
-    state: Arc<SessionState>,
-    connection: Connection,
-    path: String,
-    commands: Receiver<SessionCommand>,
+    state: &SessionState,
+    mut connection: Connection,
+    path: &str,
+    commands: &Receiver<SessionCommand>,
 ) {
     state.set_owner(std::thread::current().id());
-    let mut connection = connection;
     user_sql::install(&connection);
     let mut ledger = prepared::TokenLedger::default();
     let mut closed_by_request = false;
     loop {
-        let Some(action) =
-            prepared::idle_loop(&mut connection, &path, &commands, &state, &mut ledger)
+        let Some(action) = prepared::idle_loop(&mut connection, path, commands, state, &mut ledger)
         else {
             break;
         };
@@ -80,9 +76,9 @@ pub(crate) fn run_session(
             prepared::IdleAction::EnterTransaction(begin) => {
                 if !prepared::transaction_loop(
                     &mut connection,
-                    &path,
-                    &commands,
-                    &state,
+                    path,
+                    commands,
+                    state,
                     begin,
                     &mut ledger,
                 ) {
@@ -107,7 +103,7 @@ pub(crate) fn run_session(
     // Requests accepted behind the last processed command still own their
     // reply callbacks; each is answered exactly once before the receiver
     // drops them.
-    super::registry::drain_unanswered(&commands, &state);
+    super::registry::drain_unanswered(commands, state);
 }
 
 #[cfg(test)]
@@ -195,14 +191,13 @@ pub(super) fn open_query(
             return QueryAction::Idle;
         }
     };
-    run_query(path, statement, values, columns, reply, commands, state)
+    run_query(path, statement, &values, columns, reply, commands, state)
 }
 
-#[allow(clippy::needless_pass_by_value)]
 fn run_query(
     path: &str,
     mut statement: Statement<'_>,
-    values: Vec<Value>,
+    values: &[Value],
     columns: Vec<String>,
     reply: ReplyCallback,
     commands: &Receiver<SessionCommand>,
@@ -334,7 +329,7 @@ fn column_metadata(statement: &Statement<'_>, path: &str) -> Result<Vec<String>,
         .collect::<Vec<_>>();
     let mut seen = BTreeSet::new();
     for name in &names {
-        if !seen.insert(name.clone()) {
+        if !seen.insert(name.as_str()) {
             let mut fault = DbFault::admission(
                 ROUTE_QUERY,
                 None,
@@ -377,8 +372,9 @@ pub(super) fn next_reply(done: bool, row: Reply) -> Reply {
     ])
 }
 fn row_reply(row: &rusqlite::Row<'_>, ordinal: i64, path: &str) -> Result<Reply, LeafError> {
-    let mut cells = Vec::with_capacity(row.as_ref().column_count());
-    for index in 0..row.as_ref().column_count() {
+    let column_count = row.as_ref().column_count();
+    let mut cells = Vec::with_capacity(column_count);
+    for index in 0..column_count {
         let name = row.as_ref().column_name(index).unwrap_or("<unknown>");
         let value = row.get_ref(index).map_err(|error| {
             fault_error(DbFault::sqlite(ROUTE_NEXT, Some(path.to_owned()), &error))

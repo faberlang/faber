@@ -1269,6 +1269,121 @@ fn test_and_verify_install_the_embedded_library_fallback() {
 }
 
 #[test]
+fn build_installs_the_embedded_library_fallback_on_its_single_file_lanes() {
+    // `faber build` routes a lone `.fab` file through the package loader for
+    // the package targets but through the standalone single-file path for
+    // `go`, `ts`, `python`, `c` and `llvm-text` (package/cmd.rs
+    // `use_package_compiler`); those lanes refuse `norma:*` imports with
+    // PKG001 `unknown_library_module` on a released or relocated binary
+    // unless dispatch installs the embedded home. A manifest-named target
+    // routes the same way as an explicit `--target`.
+    for target in ["go", "ts", "python", "c", "llvm-text"] {
+        let cli = Cli::try_parse_from(["faber", "build", "--target", target, "main.fab"])
+            .unwrap_or_else(|err| panic!("parse build --target {target}: {err}"));
+        let command = cli.command.expect("build subcommand");
+        assert!(
+            command.installs_embedded_library_fallback(),
+            "build --target {target} on a lone file must install the embedded library fallback"
+        );
+    }
+
+    let manifest_dir = tempfile::tempdir().expect("temp");
+    std::fs::create_dir_all(manifest_dir.path().join("src")).expect("package src");
+    std::fs::write(
+        manifest_dir.path().join("faber.toml"),
+        "[package]\nname = \"lane\"\n\n[build]\ntarget = \"go\"\n",
+    )
+    .expect("manifest");
+    let entry = manifest_dir.path().join("src/main.fab");
+    std::fs::write(&entry, "main {\n}\n").expect("entry");
+    let cli = Cli::try_parse_from(["faber", "build", entry.to_str().expect("utf-8 path")])
+        .expect("parse build with manifest target");
+    assert!(
+        cli.command
+            .expect("build subcommand")
+            .installs_embedded_library_fallback(),
+        "a manifest naming a single-file-lane target routes the same as --target"
+    );
+}
+
+#[test]
+fn build_package_lanes_do_not_install_the_embedded_library_fallback() {
+    // Package-routed builds resolve imports through the package loader,
+    // which falls back to the embedded home itself; pre-installing it as the
+    // configured setting would only materialize the embedded runtime for a
+    // lane that does not need it.
+    for argv in [
+        vec!["faber", "build", "--target", "rust", "main.fab"],
+        vec!["faber", "build", "--package", "--target", "go", "main.fab"],
+    ] {
+        let cli = Cli::try_parse_from(argv.clone())
+            .unwrap_or_else(|err| panic!("parse {}: {err}", argv.join(" ")));
+        let command = cli.command.expect("build subcommand");
+        assert!(
+            !command.installs_embedded_library_fallback(),
+            "{command:?} is package-routed and must not install the fallback"
+        );
+    }
+
+    let package_dir = tempfile::tempdir().expect("temp");
+    std::fs::create_dir_all(package_dir.path().join("src")).expect("package src");
+    std::fs::write(package_dir.path().join("src/main.fab"), "main {\n}\n").expect("entry");
+    let dir_arg = package_dir.path().to_str().expect("utf-8 path");
+    let cli = Cli::try_parse_from(["faber", "build", dir_arg]).expect("parse build <dir>");
+    assert!(
+        !cli.command
+            .expect("build subcommand")
+            .installs_embedded_library_fallback(),
+        "a directory input is package-routed"
+    );
+}
+
+#[test]
+fn check_air_installs_the_embedded_library_fallback() {
+    // `faber check --air` keeps a plain file in the single-file pipeline
+    // (the advisory AIR report is single-file only); that lane resolves
+    // imports through the standalone module resolver and needs the embedded
+    // home on a released binary. Plain `check` routes `.fab` inputs through
+    // the package loader and needs no pre-installed home.
+    let cli =
+        Cli::try_parse_from(["faber", "check", "--air", "main.fab"]).expect("parse check --air");
+    assert!(
+        cli.command
+            .expect("check subcommand")
+            .installs_embedded_library_fallback(),
+        "check --air stays on the single-file pipeline"
+    );
+    let cli = Cli::try_parse_from(["faber", "check", "main.fab"]).expect("parse check");
+    assert!(
+        !cli.command
+            .expect("check subcommand")
+            .installs_embedded_library_fallback(),
+        "plain check routes a .fab input through the package loader"
+    );
+}
+
+#[test]
+fn verify_probes_its_input_for_the_manifest_library_home() {
+    // `verify` is a gated single-file command; its input path must reach the
+    // manifest walk, or a package's `[paths] library_home` is ignored for it.
+    let cli = Cli::try_parse_from(["faber", "verify", "src/main.fab"]).expect("parse verify");
+    let (flag, probe) = cli
+        .command
+        .expect("verify subcommand")
+        .library_home_inputs();
+    assert_eq!(
+        flag.as_deref(),
+        None,
+        "verify carries no --library-home flag"
+    );
+    assert_eq!(
+        probe.as_deref(),
+        Some(std::path::Path::new("src/main.fab")),
+        "verify must probe its input for the manifest walk"
+    );
+}
+
+#[test]
 fn provenance_reporting_commands_never_install_the_embedded_fallback() {
     // `doctor` and `check-library` report the resolved library home's
     // provenance themselves; a pre-installed home would misreport the
