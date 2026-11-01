@@ -359,6 +359,14 @@ pub struct FormatArgs {
     /// than N overflows rather than breaking
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub width: Option<u32>,
+
+    /// Normalize kernel declarations to the keyword head: every kernel
+    /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`
+    /// (operator ruling 2026-10-30). Ordinary formatting keeps the authored
+    /// head; only this flag rewrites it. `@ kernel` markers stay accepted
+    /// either way.
+    #[arg(long)]
+    pub normalize_kernel_heads: bool,
 }
 
 /// Arguments for `faber convert`.
@@ -400,6 +408,14 @@ pub struct ConvertArgs {
     /// result to stdout (incompatible with path arguments and the other modes)
     #[arg(long, conflicts_with_all = ["check", "write", "stdout", "paths"])]
     pub stdin: bool,
+
+    /// Normalize kernel declarations to the keyword head: every kernel
+    /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`
+    /// (operator ruling 2026-10-30). Ordinary conversion keeps the authored
+    /// head; only this flag rewrites it. `@ kernel` markers stay accepted
+    /// either way.
+    #[arg(long)]
+    pub normalize_kernel_heads: bool,
 }
 
 /// Arguments for `faber field-modifier-codemod`.

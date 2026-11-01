@@ -425,6 +425,7 @@ fn dispatch(command: Command) {
             stdout: args.stdout,
             write: args.write,
             stdin: args.stdin,
+            normalize_kernel_heads: args.normalize_kernel_heads,
         }),
         Command::Format(args) => cmd_format(&format::FormatCommand {
             diagnostic_mode: diagnostic_mode(args.no_diagnostics),
@@ -434,6 +435,7 @@ fn dispatch(command: Command) {
             write: args.write,
             stdin: args.stdin,
             width: args.width.and_then(std::num::NonZeroU32::new),
+            normalize_kernel_heads: args.normalize_kernel_heads,
         }),
         Command::FieldModifierCodemod(args) => {
             cmd_field_modifier_codemod(&field_modifier_codemod::FieldModifierCodemodCommand {

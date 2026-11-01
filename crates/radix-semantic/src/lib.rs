@@ -1021,6 +1021,7 @@ pub(crate) fn empty_presentation() -> HirPresentation {
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        kernel_head_defs: Vec::new(),
         region: None,
     }
 }
