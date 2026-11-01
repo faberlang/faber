@@ -98,7 +98,13 @@ pub enum DeviceProgramBuildError {
     /// that close the loop.
     LaunchOrder {
         /// The deterministic cycle witness.
-        witness: DependencyCycleWitness,
+        ///
+        /// Boxed: the witness is by far the largest payload of this error
+        /// (two call sites with names and host spans), and an unboxed field
+        /// inflates every `Result<_, DeviceProgramBuildError>` past the
+        /// large-`Err` lint threshold for a payload that is built once and
+        /// only read.
+        witness: Box<DependencyCycleWitness>,
     },
     /// The shared static-shape fold rejected a selected device function.
     ShapeFold(ShapeFoldError),
@@ -771,14 +777,18 @@ pub fn build_device_program(
         .filter(|buffer| buffer.param)
         .map(|buffer| buffer.id)
         .collect();
-    device_program.launches = dependency_ordered_launches(
-        &device_program,
-        &param_buffer_ids,
-        &builder.wiring,
-    )
-    .map_err(|cycle| DeviceProgramBuildError::LaunchOrder {
-        witness: cycle_witness(validated, interner, &device_program, &builder.wiring, cycle),
-    })?;
+    device_program.launches =
+        dependency_ordered_launches(&device_program, &param_buffer_ids, &builder.wiring).map_err(
+            |cycle| DeviceProgramBuildError::LaunchOrder {
+                witness: Box::new(cycle_witness(
+                    validated,
+                    interner,
+                    &device_program,
+                    &builder.wiring,
+                    cycle,
+                )),
+            },
+        )?;
 
     // S5A-U1: declare the observation-eligible results with their cadence —
     // the constructor's DECLARED fact from the training program's structure,
@@ -819,7 +829,7 @@ pub fn build_device_program(
             // failure are one user-facing fact: fold the typed edge into the
             // same witness so both paths name the buffer and the two calls.
             DeviceProgramError::DependencyCycle { edge } => DeviceProgramBuildError::LaunchOrder {
-                witness: cycle_witness(
+                witness: Box::new(cycle_witness(
                     validated,
                     interner,
                     &device_program,
@@ -833,7 +843,7 @@ pub fn build_device_program(
                             consumer: edge.consumer,
                         }),
                     },
-                ),
+                )),
             },
             other => DeviceProgramBuildError::Program(other),
         })?;
