@@ -1,30 +1,23 @@
-//! Typed artifact completeness gate (DDCP3-U4 — gate bullet 5).
+//! Preparation facts derived from a host/device partition and cross-checked against artifacts.
 //!
-//! Gate bullet 5 (ddcp3-delivery.md / CAMPAIGN.md): **every symbol, resource,
-//! dimension, and argument layout a backend materializer needs for
-//! preparation is present in typed artifacts** — the revised `DeviceArtifact`
-//! packet + the partition/callsite record + the [`HostDeviceCall`] typed
-//! bindings. No backend materializer reconstructs a preparation fact from
-//! emitted MSL/PTX/LLVM/WGSL text.
+//! `derive_region_preparation_facts` projects one boundary region into ordered member,
+//! resource, and launch-dimension rows. `check_preparation_completeness` compares those
+//! facts with a partition record, typed host calls, and a packet-facts adapter. Inputs
+//! must describe the same partition and type-ID namespace; this is not MIR validation
+//! or device-program legality checking. `crate::host_partition` produces the partition;
+//! `crate::boundary_abi` owns call records and the numeric direct-call argument layout.
 //!
-//! This module owns the gate: it derives the **complete typed preparation
-//! bundle** for every prepared region from the typed surfaces and fails
-//! closed with a named [`CompletenessError`] rule when any fact is missing or
-//! inconsistent. The returned [`RegionPreparationFacts`] is the
-//! **materializer-consumed surface**: a backend materializer prepares a
-//! region from this bundle — the concrete prepared-region symbol identity,
-//! the bounded numeric argument layout, the member kernel/entrypoint facts,
-//! the typed resource facts, the launch-dimension facts, and the
-//! declared-observation count — and never reparses emitted text.
+//! The gate returns bundles in boundary-call order or the first `CompletenessError`.
+//! It requires record membership, a callsite row, equal call members/layout, nonempty
+//! emitted symbols, and reflected coverage of declared binding numbers. It does not
+//! compare all fields of those records: names, binding groups, call bindings, effects,
+//! and symbol uniqueness are not established here. Extra rows are ignored. Derivation
+//! copies launch dimensions without validating them; an empty region yields zero
+//! dispatch extent. Preparation consumers must retain the earlier validation proofs.
 //!
-//! This unit is also the **typed-artifact-level `HotPathGate` proof** (gate 4;
-//! the DDCP3-U2 proof is the emission-level proof): the bundle is bounded
-//! numeric fields against the static region identity (`§HotPathGate` rules
-//! 1–4 — the layout carries exactly the numeric dispatch extent and the
-//! bundle has no lookup structure, so nothing is resolved after
-//! preparation), synchronization counts come from declared observations
-//! (rule 5), and the execution-descriptor identity is a distinct typed
-//! domain, never FNV (rule 6 / CTO9-5).
+//! All work is in-memory. No emitted text is parsed, code loaded, buffers allocated
+//! on a device, files written, diagnostics published, or processes launched. Packet
+//! adaptation remains with the caller, avoiding a dependency on the FMIR codec.
 
 use crate::MirFunctionId;
 use crate::boundary_abi::{HostDeviceCall, MemberKernel, RegionArgumentLayout, region_launch_ids};
@@ -32,165 +25,163 @@ use crate::host_partition::{HostPartition, PartitionRecord};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// The complete typed preparation bundle for ONE prepared submission region
-/// (gate bullet 5) — the materializer-consumed surface.
+/// Owned preparation data for one region, without device handles or emitted code.
 ///
-/// Every fact a backend materializer needs to prepare the region is carried
-/// here, derived from the typed partition facts — never reconstructed from
-/// emitted text. There is no `Option`/map field: nothing is looked up after
-/// preparation (the region is referenced by its fixed identity only;
-/// `§HotPathGate` rule 4).
+/// Rows follow the partition's member/resource order and retain program-local IDs.
+/// Constructing this public record directly carries no completeness proof; derive it
+/// from a validated partition and use the gate for the packet/record cross-checks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegionPreparationFacts {
-    /// Stable region identity (1-based) — the compiler-owned identity the
-    /// direct region symbol names (the emitted-symbol suffix is the leaf's
-    /// spelling of this typed identity).
+    /// One-based boundary-call position in this partition, not a persistent global ID.
+    /// Conversion to `u32` saturates at `u32::MAX` in the derivation helpers.
     pub region: u32,
-    /// The bounded numeric argument layout of the region's direct call
-    /// (`§HotPathGate` rule 1/3).
+    /// Numeric direct-call layout; currently the first member's x-axis thread coverage.
     pub argument_layout: RegionArgumentLayout,
-    /// The region's member kernel/entrypoint identity facts.
+    /// Kernel and logical-entry pairs in region order; empty for an empty region.
     pub members: Vec<MemberKernel>,
-    /// The typed resource facts of the region's member kernels.
+    /// Member resource rows in member order, then each member's resource order.
+    /// Shared buffers may appear more than once because bindings are per kernel.
     pub resources: Vec<PreparedResourceFact>,
-    /// The typed launch-dimension facts of the region's member kernels.
+    /// One copied launch-dimension row per member, in member order.
     pub dimensions: Vec<LaunchDimensionFact>,
-    /// The count of declared observation rows (result readbacks) whose
-    /// producing launch belongs to the region's member kernels — the
-    /// synchronization/readback count source (`§HotPathGate` rule 5: declared
-    /// observations, never kernel count).
+    /// Number of result rows produced by member launches, saturated to `u32::MAX`.
+    /// Zero means no declared readbacks; this is not inferred from kernel count.
     pub declared_observations: u32,
 }
 
-/// One typed resource fact a backend materializer needs to prepare a region's
-/// buffer slots (gate bullet 5). Typed facts, never reconstructed from text.
+/// One member-kernel resource slot copied from typed device-program facts.
+///
+/// This describes a binding, not an allocated buffer or a backend-specific handle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreparedResourceFact {
-    /// The owning member kernel of the slot.
+    /// Owning MIR function ID in the partition's program.
     pub kernel: MirFunctionId,
-    /// The program buffer identity (`BufferId` value — the identity key,
-    /// never the buffer name).
+    /// Numeric program `BufferId`, shared by resources that reference the same buffer.
     pub buffer: u32,
-    /// The buffer's program role (typed).
+    /// Program-level input, output, or intermediate role; not per-slot access mode.
     pub role: crate::boundary_abi::CallBindingRole,
-    /// The slot's target-neutral first-level binding index.
+    /// Target-neutral first-level binding group.
     pub group: u32,
-    /// The slot's second-level binding index within the group.
+    /// Second-level binding number within the group, not the resource vector index.
     pub binding: u32,
-    /// The slot's element count (shape fact).
+    /// Number of elements copied from this resource's buffer-version shape.
     pub element_count: u64,
-    /// The slot's element type (semantic type id — a typed fact).
+    /// Semantic `TypeId` number in the originating arena; not a portable type code.
     pub element_type: u32,
 }
 
-/// One typed launch-dimension fact of a region's member kernel (gate bullet
-/// 5 — every dimension a materializer needs is a typed fact).
+/// Launch geometry copied from one member kernel without recomputing its contract.
+///
+/// The gate does not validate nonzero dimensions or relationships among these triples.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaunchDimensionFact {
-    /// The member kernel's MIR function identity.
+    /// Numeric MIR function ID in the partition's program.
     pub kernel: u32,
-    /// Threads per workgroup (x, y, z).
+    /// Threads per workgroup as `(x, y, z)`.
     pub workgroup: (u64, u64, u64),
-    /// Dispatch extent per axis (x, y, z).
+    /// Operation-dependent dispatch extents as `(x, y, z)`; not always thread counts.
     pub dispatch: (u64, u64, u64),
-    /// Derived workgroup count per axis (x, y, z).
+    /// Workgroup grid as `(x, y, z)`, copied from the launch plan.
     pub workgroup_count: (u64, u64, u64),
 }
 
-/// The typed packet-facts view of the revised `DeviceArtifact` packet
-/// (DDCP3-U4 / gate bullet 5): the materializer-relevant typed facts a
-/// backend needs to prepare a region's artifacts — the entrypoint symbol map
-/// (logical entry → emitted symbol) and the backend reflection rows (declared
-/// resource bindings). Mirrored here as a plain-data view so the completeness
-/// gate (radix-mir) can cross-check the fmir packet (`FmirDeviceArtifact`)
-/// without a radix-mir → radix-mir-fmir dependency (the dependency direction
-/// is fmir → mir); the fmir→view adapter is assembled at the caller route
-/// (residual for DDCP3-U5 / the driver).
+/// Caller-built view of the packet fields needed by this gate.
+///
+/// The adapter from `FmirDeviceArtifact` belongs to the caller so the MIR model need
+/// not depend on its serializer. `Default` has no rows and only passes for a partition
+/// with no required entries. This view does not verify packet versions or digests.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactPacketFacts {
-    /// The packet's entrypoint symbol map: logical entrypoint identity →
-    /// emitted symbol (resolved at preparation, never on the hot path).
+    /// Logical-entry to emitted-symbol rows. The gate uses the first matching entry
+    /// and requires its symbol to be nonempty; it does not check symbol uniqueness.
     pub entrypoint_symbols: Vec<EntrypointSymbolFact>,
-    /// The packet's backend reflection rows: logical entrypoint identity →
-    /// declared resource bindings.
+    /// Logical-entry resource-reflection rows. The first matching entry is used;
+    /// only coverage of declared binding numbers is compared.
     pub reflected_kernels: Vec<ReflectedKernelFact>,
 }
 
-/// One entrypoint-symbol-map row of the packet facts view.
+/// One packet mapping from a logical entry identity to an emitted launch symbol.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntrypointSymbolFact {
-    /// The logical entrypoint identity.
+    /// Logical entry identity compared as an exact string; no naming rule is inferred.
     pub entry: String,
-    /// The emitted symbol the host launches by (non-empty at preparation).
+    /// Emitted launch symbol. The gate rejects an empty string but does not resolve it.
     pub symbol: String,
 }
 
-/// One reflected-kernel row of the packet facts view.
+/// Packet reflection for one logical entry, without backend-specific layout parsing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReflectedKernelFact {
-    /// The logical entrypoint identity.
+    /// Logical entry identity used for exact-string matching to a member.
     pub entry: String,
-    /// The declared resource bindings (canonical order at hash time).
+    /// Declared resource rows. Ordering and extras are ignored by this gate; an empty
+    /// list passes only if the member has no required binding numbers.
     pub resources: Vec<ReflectedResourceFact>,
 }
 
-/// One declared resource binding of a reflected-kernel row.
+/// One declared binding number and its descriptive name.
+///
+/// No group or type is represented, so this row cannot prove full binding identity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReflectedResourceFact {
-    /// The declared resource name.
+    /// Recorded resource name; not consulted by the completeness comparison.
     pub name: String,
-    /// The declared binding index.
+    /// Declared binding number checked for membership, independent of row order.
     pub binding: u32,
 }
 
-/// A fail-closed typed diagnostic naming the missing or inconsistent
-/// preparation fact (gate bullet 5). Every variant names the region (and,
-/// where relevant, the kernel/entry) and the rule that failed — nothing is
-/// text-parsed.
+/// First missing or inconsistent preparation fact found by the gate.
+///
+/// Region numbers are one-based boundary-call positions. Errors carry data for caller
+/// reporting; returning an error does not itself publish a diagnostic or perform I/O.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompletenessError {
-    /// The partition record has no region row for a derived boundary call
-    /// (or the derivation index is out of range).
+    /// No boundary call at the requested index, or no corresponding record row.
+    /// `region` identifies the expected one-based region.
     AbsentRegionRecord { region: u32 },
-    /// The record's region row disagrees with the derived partition.
+    /// Recorded members differ in identity or order from the partition.
+    /// `region` identifies the inconsistent region.
     RegionRecordMismatch { region: u32 },
-    /// The record has no callsite mapping for a derived region.
+    /// No record callsite row refers to `region`; callsite contents are not checked.
     AbsentCallsite { region: u32 },
-    /// No typed `HostDeviceCall` row exists for a derived region.
+    /// No typed host-call row refers to `region`.
     AbsentHostDeviceCall { region: u32 },
-    /// A typed `HostDeviceCall` row disagrees with the derived partition.
+    /// The first host-call row has different members or argument layout.
+    /// `region` identifies the row and `detail` describes which comparison failed.
     HostDeviceCallMismatch { region: u32, detail: String },
-    /// The region has no derivable dispatch extent (missing dimension fact).
+    /// Diagnostic vocabulary for a missing extent in `region`. Current derivation
+    /// does not produce this variant: empty membership instead retains zero extent.
     AbsentDispatchExtent { region: u32 },
-    /// A member kernel has no typed logical entrypoint identity.
+    /// A member function has no matching kernel unit in the device program.
+    /// `region` identifies its region and `kernel` is the missing MIR function ID.
+    /// An empty entry string on an existing unit is not rejected by derivation.
     AbsentMemberEntry { region: u32, kernel: MirFunctionId },
-    /// The packet's entrypoint symbol map lacks a member entry (or carries
-    /// an empty emitted symbol).
+    /// No packet symbol row for the member entry, or its first symbol is empty.
     AbsentPacketEntrypointSymbol {
-        /// The region whose member entry is missing.
+        /// Region containing the member whose packet fact is missing or inconsistent.
         region: u32,
-        /// The member kernel.
+        /// Member MIR function ID in the partition's program.
         kernel: MirFunctionId,
-        /// The member's logical entrypoint identity.
+        /// Logical entry identity used for the packet lookup.
         entry: String,
     },
-    /// The packet's reflection lacks a row for a member kernel.
+    /// No packet reflection row matches the member's logical entry.
     AbsentPacketReflectionRow {
-        /// The region whose member reflection is missing.
+        /// Region containing the member whose packet fact is missing or inconsistent.
         region: u32,
-        /// The member kernel.
+        /// Member MIR function ID in the partition's program.
         kernel: MirFunctionId,
-        /// The member's logical entrypoint identity.
+        /// Logical entry identity used for the packet lookup.
         entry: String,
     },
-    /// The packet's reflected resource bindings disagree with the typed
-    /// partition resource facts.
+    /// At least one declared member binding number is absent from reflection.
+    /// Extra reflected bindings and resource names do not cause this error.
     PacketReflectionMismatch {
-        /// The region whose reflection disagrees.
+        /// Region containing the member whose packet fact is missing or inconsistent.
         region: u32,
-        /// The member kernel.
+        /// Member MIR function ID in the partition's program.
         kernel: MirFunctionId,
-        /// The member's logical entrypoint identity.
+        /// Logical entry identity used for the packet lookup.
         entry: String,
     },
 }
@@ -265,24 +256,24 @@ impl fmt::Display for CompletenessError {
 
 impl std::error::Error for CompletenessError {}
 
-/// Derive the complete typed preparation bundle for ONE prepared region from
-/// the typed partition (gate bullet 5): the region's stable identity (the
-/// direct region symbol's suffix), the bounded numeric argument layout, the
-/// member kernel/entrypoint identities, the typed resource facts, the typed
-/// launch-dimension facts, and the declared-observation count. Every fact
-/// comes from the typed surfaces — never reconstructed from emitted text. A
-/// missing fact fails closed with the named [`CompletenessError`] rule.
+/// Project the boundary call at zero-based `index` into an owned preparation bundle.
 ///
-/// This is the **materializer-consumed surface**: a backend materializer
-/// prepares a region from the returned bundle and never reparses emitted
-/// MSL/PTX/LLVM/WGSL text.
+/// `partition` must already have coherent member IDs, resource versions, and launch
+/// plans. This helper does not consult a packet or record and does not revalidate
+/// geometry. The argument extent multiplies the first member's x workgroup count
+/// by its x workgroup width, not all three axes. Empty regions keep an extent of
+/// zero; member entry strings are copied verbatim, including empty ones.
 ///
 /// # Errors
 ///
-/// Returns [`CompletenessError::AbsentDispatchExtent`] when the region has
-/// no derivable dispatch extent, or
-/// [`CompletenessError::AbsentMemberEntry`] when a member kernel lacks a
-/// typed logical entrypoint identity.
+/// Returns `AbsentRegionRecord` when `index` is outside `boundary_calls`, or
+/// `AbsentMemberEntry` when a member ID has no device kernel unit. The current
+/// implementation does not return `AbsentDispatchExtent`.
+///
+/// # Panics
+///
+/// In overflow-checking builds, `index + 1` or the first member's x-axis coverage
+/// multiplication can panic on overflow. Callers must keep both values representable.
 pub fn derive_region_preparation_facts(
     partition: &HostPartition,
     index: usize,
@@ -337,8 +328,8 @@ pub fn derive_region_preparation_facts(
             ),
         });
         if position == 0 {
-            // The bounded numeric dispatch extent of the region's first
-            // member kernel launch (the DDCP3-U2-frozen direct-call ABI).
+            // The direct-call argument describes the first member's x coverage,
+            // while full per-member geometry remains available in `dimensions`.
             dispatch_extent = unit.launch.workgroup_count.x * u64::from(unit.launch.workgroup.x);
         }
     }
@@ -353,24 +344,28 @@ pub fn derive_region_preparation_facts(
     })
 }
 
-/// The typed completeness gate (DDCP3-U4 / gate bullet 5): prove the typed
-/// artifacts — the revised `DeviceArtifact` packet facts (`packet`), the
-/// partition/callsite record (`record`), and the typed [`HostDeviceCall`]
-/// bindings (`calls`) — jointly carry every symbol, resource, dimension, and
-/// argument layout a backend materializer needs to prepare every region of
-/// the partition. Returns the complete per-region preparation bundles (the
-/// materializer-consumed surface) or fails closed with the named
-/// [`CompletenessError`] rule.
+/// Cross-check preparation facts for every boundary call, in partition order.
 ///
-/// The gate cross-checks the record's membership/callsite/effect-boundary
-/// rows and the packet's entrypoint-symbol + reflection facts against the
-/// derived partition — a missing or inconsistent fact is a completeness
-/// failure, never a silent reconstruction from emitted text.
+/// The inputs must come from the same partition snapshot. Success returns the
+/// same projections as `derive_region_preparation_facts`, not packet symbols or
+/// loaded device objects. A partition with no boundary calls returns an empty vector.
+///
+/// Checks record member order and callsite presence, host-call member/layout equality,
+/// a nonempty emitted symbol, and reflection containing every required binding number.
+/// Only the first row matching a region/entry is used. Extra rows and reflected
+/// bindings are permitted. Callsite contents, host-call bindings/failure/effect fields,
+/// resource names/groups/types, symbol resolvability, and dimension validity are not
+/// compared. Consequently this is not a substitute for packet integrity or legality
+/// validation, nor a proof that every preparation-relevant field agrees.
 ///
 /// # Errors
 ///
-/// Returns a [`CompletenessError`] naming the region (and kernel/entry where
-/// relevant) for the first missing or inconsistent preparation fact.
+/// Returns the first `CompletenessError` from derivation or these cross-checks; no
+/// partial bundle vector is returned. Errors follow boundary-call and member order.
+///
+/// # Panics
+///
+/// Has the arithmetic overflow preconditions of `derive_region_preparation_facts`.
 pub fn check_preparation_completeness(
     partition: &HostPartition,
     record: &PartitionRecord,
@@ -382,8 +377,8 @@ pub fn check_preparation_completeness(
         let region = u32::try_from(index + 1).unwrap_or(u32::MAX);
         let bundle = derive_region_preparation_facts(partition, index)?;
 
-        // The partition/callsite record: the region row + at least one
-        // callsite mapping must exist and agree with the derived partition.
+        // Compare independent recorded membership before trusting packet entry
+        // facts; a well-formed packet for another partition is not sufficient.
         let record_region = record
             .regions
             .iter()
@@ -396,8 +391,6 @@ pub fn check_preparation_completeness(
             return Err(CompletenessError::AbsentCallsite { region });
         }
 
-        // The typed HostDeviceCall bindings: a row for the region whose
-        // members + argument layout agree with the derived bundle.
         let call_row = calls
             .iter()
             .find(|row| row.region == region)
@@ -416,9 +409,6 @@ pub fn check_preparation_completeness(
             });
         }
 
-        // The packet: every member's entrypoint-symbol row (non-empty
-        // emitted symbol) and reflection row covering the member's declared
-        // resource bindings.
         for member in &bundle.members {
             let symbol = packet
                 .entrypoint_symbols
@@ -445,6 +435,8 @@ pub fn check_preparation_completeness(
                     kernel: member.kernel,
                     entry: member.entry.clone(),
                 })?;
+            // This is intentionally a coverage test, not vector equality. The
+            // adapter exposes no group/type information and names are descriptive.
             let declared_bindings: Vec<u32> = bundle
                 .resources
                 .iter()
@@ -469,10 +461,11 @@ pub fn check_preparation_completeness(
     Ok(bundles)
 }
 
-/// The count of declared observation rows (result readbacks) whose producing
-/// launch belongs to the region's member kernels (`§HotPathGate` rule 5: the
-/// synchronization/readback count comes from **declared observations** —
-/// never from kernel count).
+/// Count declared readbacks produced by any launch of a member kernel.
+///
+/// Count result rows, not kernels or unique buffers: several observations may refer
+/// to one launch. Invalid launch kernel indexes are skipped by `region_launch_ids`;
+/// the result count saturates to `u32::MAX` rather than truncating.
 fn declared_observations_for(partition: &HostPartition, member_kernels: &[MirFunctionId]) -> u32 {
     let launch_ids = region_launch_ids(partition, member_kernels);
     let count = partition
