@@ -3253,7 +3253,7 @@ impl FunctionBuilder<'_> {
         // rather than the walk's condition block, and the guard on every
         // back edge only reads the hoisted parts.
         let carrier_edges = self.range_carrier_edges(index_ty);
-        let guard_setup_id = carrier_edges.map(|_| self.fresh_block(range.span));
+        let guard_setup_id = carrier_edges.as_ref().map(|_| self.fresh_block(range.span));
         let stride_settling_exit = guard_setup_id.unwrap_or(cond_id);
         match range.step {
             Some(step) => {
@@ -3500,7 +3500,7 @@ impl FunctionBuilder<'_> {
             // wherever the guard applies; the guard on every back edge only
             // reads them.
             let carrier_edges = self.range_carrier_edges(index_ty);
-            let guard_setup_id = carrier_edges.map(|_| self.fresh_block(span));
+            let guard_setup_id = carrier_edges.as_ref().map(|_| self.fresh_block(span));
             let stride_settling_exit = guard_setup_id.unwrap_or(exit);
             match step {
                 Some(step) => {
@@ -5249,27 +5249,33 @@ impl FunctionBuilder<'_> {
     }
 
     /// Inclusive edges of a range counter's integer carrier, at the counter's
-    /// own width, when the guard can spell them as `i64` constants.
+    /// own width. Signed carriers use `Int`; unsigned carriers use `UInt`, so
+    /// the full `u64` endpoint remains representable in the guard.
     ///
-    /// A sized `numerus` width whose range fits the `i64` constant carrier
-    /// guards at its own edges, so a device kernel coordinate (an `i32`
-    /// carrier) never materializes a constant its width cannot represent.
     /// The default carrier (bare `numerus`, the `i64` walk) guards at the
-    /// `i64` edges — the exact i64-edge corpus walk — unless this lowering
-    /// runs for a target whose scalar cannot hold an `i64` constant (BASIC's
-    /// 32-bit float mantissa), which walks unguarded: a float add cannot
-    /// trap, and the edge constant would be refused at emit time. Every
-    /// other carrier — the unbounded `inf` binder (its walk is exact past
-    /// the 64-bit edges, so no edge guards it), `u64` (its top edge does not
-    /// fit the `i64` constant carrier), and non-integer carriers — returns
-    /// `None` and walks unguarded.
-    fn range_carrier_edges(&self, ty: MirType) -> Option<(i64, i64)> {
+    /// `i64` edges unless this lowering runs for a target whose scalar cannot
+    /// hold an `i64` constant (BASIC's 32-bit float mantissa), which walks
+    /// unguarded. The unbounded `inf` binder has no carrier edge to guard.
+    fn range_carrier_edges(&self, ty: MirType) -> Option<(MirConstant, MirConstant)> {
         let (_, carrier) = self.types.peel_access_marker(ty.semantic_id());
         match self.types.get(carrier) {
-            Type::SizedNumeric(Primitive::Numerus, width) => width
-                .integer_range()
-                .and_then(|(min, max)| Some((i64::try_from(min).ok()?, i64::try_from(max).ok()?))),
-            Type::Primitive(Primitive::Numerus) if self.context.range_guard_i64_edges => Some((i64::MIN, i64::MAX)),
+            Type::SizedNumeric(Primitive::Numerus, width) => {
+                let (min, max) = width.integer_range()?;
+                if width.is_unsigned_int() {
+                    Some((
+                        MirConstant::UInt(u64::try_from(min).ok()?),
+                        MirConstant::UInt(u64::try_from(max).ok()?),
+                    ))
+                } else {
+                    Some((
+                        MirConstant::Int(i64::try_from(min).ok()?),
+                        MirConstant::Int(i64::try_from(max).ok()?),
+                    ))
+                }
+            }
+            Type::Primitive(Primitive::Numerus) if self.context.range_guard_i64_edges => {
+                Some((MirConstant::Int(i64::MIN), MirConstant::Int(i64::MAX)))
+            }
             _ => None,
         }
     }
@@ -5400,8 +5406,8 @@ impl FunctionBuilder<'_> {
     fn lower_range_guard_parts(
         &mut self,
         step: MirLocalId,
-        carrier_min: i64,
-        carrier_max: i64,
+        carrier_min: MirConstant,
+        carrier_max: MirConstant,
         continuation: MirBlockId,
         bivalens: MirType,
         index_ty: MirType,
@@ -5419,12 +5425,7 @@ impl FunctionBuilder<'_> {
         );
         let descending_init_id = self.fresh_block(span);
         let reduce_id = self.fresh_block(span);
-        self.assign(
-            MirPlace::local(brink),
-            MirOperand::Constant(MirConstant::Int(carrier_max)),
-            index_ty,
-            span,
-        );
+        self.assign(MirPlace::local(brink), MirOperand::Constant(carrier_max), index_ty, span);
         self.terminate_current(
             MirTerminatorKind::Branch {
                 condition: sign.clone(),
@@ -5434,12 +5435,7 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.switch_to(descending_init_id);
-        self.assign(
-            MirPlace::local(brink),
-            MirOperand::Constant(MirConstant::Int(carrier_min)),
-            index_ty,
-            span,
-        );
+        self.assign(MirPlace::local(brink), MirOperand::Constant(carrier_min), index_ty, span);
         self.terminate_current(MirTerminatorKind::Goto(reduce_id), span);
         self.switch_to(reduce_id);
         let reduced = self.binary_temp(
