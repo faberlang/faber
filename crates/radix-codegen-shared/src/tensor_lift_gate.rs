@@ -25,6 +25,10 @@ use radix_lexer::Interner;
 use radix_target::Target;
 use radix_types::{Type, TypeId, TypeTable};
 
+// Diagnostic issue identities, one per rejection family. The Rust register
+// lift refuses the lane combinations it cannot spell under these same strings,
+// and tests assert them by value, so renaming one is a diagnostic-identity
+// change, not a local refactor.
 const ISSUE: &str = "tensor_lift_unsupported_on_target";
 const VECTOR_ISSUE: &str = "vector_lift_unsupported_on_target";
 const MATRIX_ISSUE: &str = "matrix_lift_unsupported_on_target";
@@ -75,6 +79,8 @@ pub fn reject_tensor_lift(
     interner: &Interner,
     target: Target,
 ) -> Result<(), CodegenError> {
+    /// Visitor state for one program scan: the borrowed companions plus, at
+    /// most, the first classified witness.
     struct Gate<'a> {
         types: &'a TypeTable,
         interner: &'a Interner,
@@ -84,10 +90,13 @@ pub fn reject_tensor_lift(
     }
     impl HirVisitor for Gate<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
+            // Keep the first witness only; a later form must not replace it.
             if self.found.is_some() {
                 return;
             }
             self.found = lifted_form(self.types, self.interner, self.target, expr)
+                // Rust spells every locally classified lift in its own emitter,
+                // so a match here is dropped rather than diagnosed here.
                 .filter(|_| !matches!(self.target, Target::HirRust))
                 .map(|(family, label)| (family, label, Operands::Scalar))
                 .or_else(|| {
@@ -180,6 +189,9 @@ fn peel_aliases(types: &TypeTable, mut ty: TypeId) -> TypeId {
 
 /// Follow aliases and at most one access-marker reference through `TypeTable`'s shared rule.
 fn peeled(types: &TypeTable, ty: TypeId) -> TypeId {
+    // The outer alias pass is defensive: `peel_access_marker` follows aliases
+    // on both sides of the marker and never returns an `Alias` payload today,
+    // and the extra pass pins that property instead of assuming it.
     peel_aliases(types, types.peel_access_marker(ty).1)
 }
 
