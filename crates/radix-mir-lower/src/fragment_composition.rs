@@ -1,22 +1,24 @@
-//! Device-call MIR composition (post-monomorphization, DFV2-4).
+//! Bounded composition of concrete device calls into device-side MIR callers.
 //!
-//! Every call from device code (`@ nucleum` compute or its graphics-fragment
-//! sugar) to a concrete device function — local or imported, entry or private
-//! helper — is cloned into the caller: parameters bind to call-site values
-//! exactly once, locals/blocks/values are alpha-renamed, the cloned return
-//! path joins the caller's destination, and source spans stay with the cloned
-//! nodes. Host callers are the launch boundary, never composition inputs.
-//! Cycles are rejected before any clone. Expansion budgets fail closed —
-//! there is no "emit a call instead" escape. A composed private compute
-//! helper with no remaining reference is pruned so no standalone helper
-//! symbol survives; fragment bodies stay for the package body sidecar.
+//! This pass runs after specialization and shape finalization. The caller supplies functions,
+//! monomorphization records, source-definition roles, synthetic-function metadata, and the source
+//! definitions that must remain launchable. All IDs must belong to the same program; cloned types
+//! and symbols keep their existing arenas. Signature and effect checking belongs to
+//! `fragment_instantiation`, not to this rewriting pass.
 //!
-//! Documented budget defaults (starting anchors):
-//! - depth 16
-//! - `65_536` cloned MIR nodes per `Entry`
-//! - `32_768` cloned MIR nodes per root call site
-//! - `1_024` concrete instances per `Entry`
-//! - 1 inline per call site
+//! Resolvable device-call cycles are rejected before mutation. Expansion then binds arguments,
+//! renames function-local IDs, and connects normal and error exits to the caller. Host callers
+//! are not expanded: their calls remain launch boundaries. Successful composition leaves no
+//! recognized device-to-device `Call` or `TryCall`; it prunes previously inlined, unreferenced
+//! compute helpers, but retains launch definitions and fragment bodies needed by package linking.
+//! This is not general indirect-call elimination or a reachability analysis.
+//!
+//! Budget, unresolved-call, lane-binding, and splice failures return structured diagnostics with
+//! source spans. Budget exhaustion never falls back to an unexpanded call. Failure after cycle
+//! checking can leave partial mutations, so callers must reject that program rather than emit it.
+//! The pass changes only the function vector: it does not update the borrowed metadata tables,
+//! validate the resulting MIR, perform I/O, or run tools. `lower::apply_device_form_lowering` and
+//! `lower::package_instantiate` coordinate this pass; MIR validation follows in their callers.
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_diagnostics::DiagnosticArg;
@@ -34,20 +36,43 @@ use radix_semantic::arg_value;
 use std::cell::Cell;
 use std::rc::Rc;
 
+/// Diagnostic issue for a cycle in the resolved device-to-device call graph.
 pub const ISSUE_CYCLE: &str = "nucleum_fragment_cycle";
+/// Diagnostic issue for budget exhaustion, unresolved expansion, or a surviving device call.
+///
+/// The diagnostic's `reason` and named arguments distinguish these failures. Lane-binding
+/// conflicts use the separate `nucleum_lane_fragment_clash` issue.
 pub const ISSUE_EXPANSION: &str = "nucleum_fragment_expansion";
 
-/// Documented bounded defaults for the composition budgets.
+/// Inclusive upper bounds for one function's expansion, not for the whole program.
+///
+/// A fresh account is used for each expanded kernel, synthetic kernel, or remaining fragment
+/// body. Despite the field names, an account is not restricted to public launch entries.
+/// Zero is a real limit, not an unlimited sentinel; a call exceeding any limit is rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExpansionBudget {
+    /// Maximum nested call depth; the caller's original statements start at depth zero.
     pub max_depth: u32,
+    /// Maximum charged nodes across all inlines in one expansion account.
+    ///
+    /// Each inline charges callee locals, temporaries, blocks, statements, terminators, and
+    /// parameters. This is an accounting estimate, not the final output size: it includes lane
+    /// parameters and excludes some synthesized control-flow and writeback nodes.
     pub max_cloned_nodes_per_entry: u32,
+    /// Maximum charged nodes for an original call site and all calls introduced by its splice.
+    /// Sibling original sites have separate allowances within the same expansion account.
     pub max_cloned_nodes_per_root_callsite: u32,
+    /// Maximum inline operations per account, including repeated uses of the same callee.
+    /// This does not count distinct monomorphization keys.
     pub max_concrete_instances: u32,
+    /// Maximum inlines for one `(callee ID, block ID, statement index)` key in an account.
+    /// A terminator uses `u32::MAX` instead of a statement index; keys are not source identities.
     pub max_inlines_per_callsite: u32,
 }
 
 impl ExpansionBudget {
+    /// Default limits: depth 16, 65,536 nodes per account, 32,768 nodes per root call site,
+    /// 1,024 inline operations per account, and one inline per recorded site key.
     pub const DOCUMENTED_DEFAULTS: Self = Self {
         max_depth: 16,
         max_cloned_nodes_per_entry: 65_536,
@@ -66,8 +91,12 @@ thread_local! {
 
 /// Run `f` with the composition budgets overridden to `budget`.
 ///
-/// The override is thread-local and restored on return, so one test's budget
-/// cannot leak into another.
+/// This affects [`active_budget`], not a composition call's explicit `budget` argument.
+/// Nested overrides restore the previous value, including during panic unwinding; other
+/// threads are unaffected. The closure's return value is forwarded unchanged.
+///
+/// # Panics
+/// A panic from `f` propagates after the override is restored during unwinding.
 pub fn with_budget_override<R>(budget: ExpansionBudget, f: impl FnOnce() -> R) -> R {
     struct Reset(Option<ExpansionBudget>);
     impl Drop for Reset {
@@ -80,7 +109,9 @@ pub fn with_budget_override<R>(budget: ExpansionBudget, f: impl FnOnce() -> R) -
     f()
 }
 
-/// Active budget: the thread-local override when set, else the documented defaults.
+/// Return the current thread's override, or [`ExpansionBudget::DOCUMENTED_DEFAULTS`] if absent.
+///
+/// This only reads thread-local state; explicit-budget composition APIs do not call it themselves.
 #[must_use]
 pub fn active_budget() -> ExpansionBudget {
     if let Some(budget) = BUDGET_OVERRIDE.with(Cell::get) {
@@ -89,18 +120,31 @@ pub fn active_budget() -> ExpansionBudget {
     ExpansionBudget::DOCUMENTED_DEFAULTS
 }
 
-/// One composition diagnostic.
+/// A structured reason to reject the partially composed program.
+///
+/// Consumers should use the issue and named arguments for diagnostic identity, not match the
+/// prose returned by [`Self::message`]. Constructing this value does not render a diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FragmentCompositionError {
+    /// Diagnostic catalog issue: a cycle, expansion failure, or lane-binding conflict.
     pub issue: &'static str,
+    /// Failure discriminator, such as `depth`, `unresolved`, or `survived`.
+    /// Lane conflicts currently carry descriptive text instead of a short discriminator.
     pub reason: &'static str,
+    /// Primary source span: normally the call site, or a function span for cycle diagnostics.
     pub span: Span,
-    /// Secondary span for dual-site composition diagnostics.
+    /// Callee or lane-definition span when available; `None` means no secondary site was attached.
     pub definition_span: Option<Span>,
+    /// Named rendering facts, such as `kind`, `observed`, `limit`, and the labeled call `chain`.
+    /// Not every issue supplies every argument; an empty vector is permitted.
     pub args: Vec<DiagnosticArg>,
 }
 
 impl FragmentCompositionError {
+    /// Render developer-facing English prose without emitting it.
+    ///
+    /// Unknown issues or missing cycle arguments fall back to `issue: reason`. Source locations
+    /// and catalog help text are left to the caller's diagnostic renderer.
     #[must_use]
     pub fn message(&self) -> String {
         let rendered = match self.issue {
@@ -119,6 +163,7 @@ fn nucleum_fragment_cycle_message(args: &[DiagnosticArg]) -> Option<String> {
     Some(format!("nucleum fragment call cycle: {cycle}"))
 }
 
+/// Render known refusal kinds specially, then use whatever budget details are present.
 fn nucleum_fragment_expansion_message(reason: &str, args: &[DiagnosticArg]) -> String {
     let kind = arg_value(args, "kind").or(Some(reason));
     let observed = arg_value(args, "observed");
@@ -138,21 +183,37 @@ fn nucleum_fragment_expansion_message(reason: &str, args: &[DiagnosticArg]) -> S
     }
 }
 
-/// Compose every device call into its caller with the explicit metadata
-/// carrier for source-less synthetic kernel closures (KCM-05). Returns
-/// diagnostics; empty is success.
+/// Compose recognized device calls in place, preserving public launch definitions.
 ///
-/// `launch_entries` are the source defs of launchable `@ nucleum @ publica`
-/// entries: they stay program functions even when device code also calls
-/// them. Every other private compute helper that was inlined at least once
-/// and has no remaining reference is pruned after composition; fragment
-/// bodies stay (the package body sidecar attaches from this program).
+/// Supply concrete, shape-finalized MIR whose calls have passed signature and effect checking.
+/// Function IDs must be unique; local, temporary, block, and value IDs must be coherent within
+/// each function and leave room for fresh `u32` IDs. `monomorphizations`, `roles`, and `metadata`
+/// must describe this same program. A kernel role includes private compute helpers, not just
+/// launch entries. Synthetic kernels are recognized by their explicit origin metadata, never
+/// by an absent source definition or a compute shader stage alone.
 ///
-/// The carrier classifies a synthetic closure as device-side for
-/// composition — a kernel caller's direct call composes, and a composed
-/// closure with no remaining reference is pruned — without ever making it a
-/// launch entry (`launch_entries` stays `DefId`-keyed and synthetic
-/// functions carry no source).
+/// `launch_entries` contains source `DefId`s that must not be pruned. Previously inlined compute
+/// helpers and synthetic kernels are removed only if the ordinary-call reference scan finds no
+/// remaining reference. Fragment bodies stay available for the package body sidecar. If generic
+/// templates outside `functions` still refer to helpers, use [`compose_keeping_template_callees`].
+/// `interner` supplies diagnostic labels; `None` falls back to numeric definition/function IDs.
+///
+/// This mutates bodies and may remove functions, but does not remap types or symbols, update
+/// the borrowed side tables, or validate the result. Non-lane arguments bind once; bare-local
+/// MutRef arguments alias the caller slot, while other MutRef places use a mutable copy written
+/// back on normal return. Pass `budget` explicitly; to honor the thread-local override, obtain
+/// it with [`active_budget`].
+///
+/// # Errors
+/// Returns an empty vector on success, or cycle, expansion, or lane-binding diagnostics on
+/// rejection. Cycles are checked before rewriting; later errors do not roll back earlier
+/// splices or lane promotion. A nonempty result must prevent emission of the mutated program.
+/// Success proves absence of the device call sites recognized by this module, not general MIR
+/// validity or backend support. Unclassified or indirect callees require other checks.
+///
+/// # Panics
+/// Some node-count arithmetic and fresh-ID increments are unchecked. Overflow can panic in
+/// builds with overflow checks; inputs and requested expansion must fit the `u32` ID/count space.
 pub fn compose_with_metadata(
     functions: &mut Vec<MirFunction>,
     monomorphizations: &[MirMonomorphization],
@@ -174,13 +235,19 @@ pub fn compose_with_metadata(
     )
 }
 
-/// [`compose_with_metadata`] for a unit that exports generic templates.
+/// Compose as in [`compose_with_metadata`], retaining helpers referenced by generic templates.
 ///
-/// A generic template is not in `functions` (it instantiates at the package
-/// link), so its calls are invisible to the prune scan. A private helper the
-/// template calls must survive the unit's composition, or the instantiated
-/// kernel meets a call to a function the program no longer has. Every callee a
-/// template names is therefore treated as referenced.
+/// `templates` are bodies excluded from the executable `functions` vector and instantiated
+/// later by package linking. Their `Call` and `TryCall` targets are treated as live references
+/// during pruning, using function IDs or source `DefId`s in the same namespace as `functions`.
+/// The templates themselves are neither rewritten nor checked for cycles here. An empty slice
+/// is equivalent to [`compose_with_metadata`]. All other input and mutation contracts are shared.
+///
+/// # Errors
+/// Returns the same diagnostics as [`compose_with_metadata`], with the same lack of rollback.
+///
+/// # Panics
+/// The same `u32` arithmetic limits as [`compose_with_metadata`] apply.
 pub fn compose_keeping_template_callees(
     functions: &mut Vec<MirFunction>,
     monomorphizations: &[MirMonomorphization],
@@ -214,11 +281,16 @@ pub fn compose_keeping_template_callees(
     pass.errors
 }
 
-/// Device call sites that remain in `functions`, using the explicit
-/// synthetic-kernel metadata carrier.
+/// Find remaining recognized device-to-device `Call` and `TryCall` sites without mutation.
 ///
-/// Only device callers are scanned: a host caller's call to a device entry
-/// is the launch/partition boundary, not a composition survivor.
+/// The companion identity/role tables must describe `functions`, as for [`compose_with_metadata`].
+/// Results contain the caller's function ID and call-site span, in function/block/statement order
+/// with each block's terminator last. Multiple sites can have the same caller ID and span.
+///
+/// Host callers are excluded because their device calls form launch boundaries. Unresolved
+/// definitions count only when a same-source function establishes device identity; indirect
+/// callees and unknown sources do not count. Empty means no recognized survivor, not full MIR
+/// validity or proof that all callees were resolved.
 #[must_use]
 pub fn surviving_fragment_calls_with_metadata(
     functions: &[MirFunction],
@@ -242,7 +314,11 @@ pub fn surviving_fragment_calls_with_metadata(
     survivors
 }
 
-/// Fail-closed gate: any remaining device call is a composition error.
+/// Convert each site found by [`surviving_fragment_calls_with_metadata`] into a refusal.
+///
+/// Shares that scan's table requirements and recognition limits. Every result has
+/// [`ISSUE_EXPANSION`], reason `survived`, the call-site span, and no definition span. An empty
+/// vector passes this gate; the function neither mutates nor validates the program.
 #[must_use]
 pub fn reject_surviving_fragment_calls_with_metadata(
     functions: &[MirFunction],
@@ -267,6 +343,10 @@ pub fn reject_surviving_fragment_calls_with_metadata(
         .collect()
 }
 
+/// One invocation's mutable program and borrowed identity tables.
+///
+/// `inlined` spans all expansion roots so pruning runs only after the final survivor check.
+/// Each root's budget accounting is separate and lives in `expand_function`.
 struct CompositionPass<'a> {
     functions: &'a mut Vec<MirFunction>,
     monomorphizations: &'a [MirMonomorphization],
@@ -283,6 +363,8 @@ struct CompositionPass<'a> {
 }
 
 impl CompositionPass<'_> {
+    /// Reject recursion first, expand kernels before remaining device helpers, then gate and prune.
+    /// Earlier roots may already have changed when a later root fails; this is not transactional.
     fn run(&mut self) {
         if !self.reject_cycles() {
             return;
@@ -325,15 +407,12 @@ impl CompositionPass<'_> {
         }
     }
 
-    /// Prune private `@ nucleum` helpers that were composed into their
-    /// callers and no longer have any call reference: a composed unit leaves
-    /// no standalone compute-helper symbol in the program. Launch entries
-    /// always stay; helpers still referenced by host code stay; fragment
-    /// bodies stay (the package body sidecar attaches from the lowered
-    /// program, and the graphics survivor scan owns their symbol proof).
-    /// Composed synthetic kernel closures prune under the same law — they
-    /// are private device helpers by carrier fact and can never be launch
-    /// entries (`launch_entries` is `DefId`-keyed).
+    /// Remove only previously inlined kernel/synthetic helpers with no recorded reference.
+    /// Launch definitions, fragment bodies needed by package linking, and functions never
+    /// inlined all stay. References are collected once from Call/TryCall targets in both
+    /// executable functions and retained templates, by function ID or source definition.
+    /// This is conservative rather than transitive dead-code elimination; closure/value
+    /// references are not part of the scan.
     fn prune_composed_helpers(&mut self) {
         if self.inlined.is_empty() {
             return;
@@ -388,6 +467,8 @@ impl CompositionPass<'_> {
         });
     }
 
+    /// Return whether the resolvable device graph is acyclic without changing any function.
+    /// Roots include private and otherwise unreferenced device functions, not just launch entries.
     fn reject_cycles(&mut self) -> bool {
         let graph = self.fragment_graph();
         let mut visiting = FxHashSet::default();
@@ -401,6 +482,8 @@ impl CompositionPass<'_> {
         self.errors.is_empty()
     }
 
+    /// Build deduplicated edges only between resolved device functions.
+    /// Unresolved device calls remain expansion errors rather than graph edges.
     fn fragment_graph(&self) -> FxHashMap<MirFunctionId, Vec<MirFunctionId>> {
         let resolver = self.resolver();
         let mut graph = FxHashMap::default();
@@ -422,6 +505,8 @@ impl CompositionPass<'_> {
         graph
     }
 
+    /// Detect back edges with an active-path set, deduplicating closed cycles by rotation.
+    /// Once an error exists, finish the active traversal but do not start a disconnected root.
     fn dfs_cycles(
         &mut self,
         node: MirFunctionId,
@@ -466,6 +551,8 @@ impl CompositionPass<'_> {
         visited.insert(node);
     }
 
+    /// Rescan the rewritten caller after each splice so newly exposed device calls also expand.
+    /// The account charges every splice, even repeated calls to the same concrete function.
     fn expand_function(&mut self, caller_id: MirFunctionId) {
         let mut account = Account::new();
         // Nesting is tracked per statement, not per block: sibling calls in
@@ -504,6 +591,9 @@ impl CompositionPass<'_> {
             if !self.is_device_callee(&callee) {
                 return;
             }
+            // Lane parameters are not call arguments. Resolve their shared iteration binding
+            // before copying the body; an explicit lane may promote a caller that has no lane.
+            // Promotion precedes budget checks and is another reason errors cannot roll back.
             if let Some(fragment_lane) = lane_param(&callee) {
                 let caller_had_lane = self.function(caller_id).and_then(lane_param).is_some();
                 let promoted = !caller_had_lane && fragment_lane.mode == MirParamMode::Lane;
@@ -515,6 +605,8 @@ impl CompositionPass<'_> {
                     .and_then(|caller| caller.name)
                     .zip(fragment_lane.name)
                     .is_some_and(|(caller, fragment)| caller == fragment);
+                // Inherited bindings identify the enclosing lane by interned name. Two
+                // independently explicit bindings clash even if their names happen to agree.
                 let allowed = match caller_lane {
                     None => false,
                     Some(_) if fragment_lane.mode == MirParamMode::LaneInherited => same_name,
@@ -631,10 +723,9 @@ impl CompositionPass<'_> {
             pass.push_expansion("callsite", site.span, inlines, pass.budget.max_inlines_per_callsite, &chain);
             return false;
         }
-        // A failable call composes only for a callee with an error
-        // channel (U9-6b: a throwing kernel); the instantiation check has
-        // already refused any callee whose error is not a text and any
-        // caller that cannot throw.
+        // A TryCall needs a callee error channel to reconnect its alternate exit.
+        // The preceding instantiation check owns the stricter text-error and caller checks;
+        // this pass does not repeat signature/effect validation.
         if site.is_try_call && callee.error_ty.is_none() {
             pass.push_expansion("failable", site.span, 1, 0, &chain);
             return false;
@@ -655,6 +746,8 @@ impl CompositionPass<'_> {
         true
     }
 
+    /// Add the local/parameter pair needed to share a callee's explicit lane with its caller.
+    /// Kernel and synthetic-kernel roots own the lane; fragment callers inherit it.
     fn add_propagated_lane_param(&mut self, caller_id: MirFunctionId, fragment_lane: &MirParam) {
         let Some(index) = self
             .functions
@@ -688,6 +781,8 @@ impl CompositionPass<'_> {
         });
     }
 
+    /// Prepare argument bindings and fresh storage, then splice a nonempty callee body.
+    /// `None` means the recorded site/body cannot be spliced, not that mutation was rolled back.
     fn inline_call(&mut self, caller_id: MirFunctionId, site: &CallSite, callee: &MirFunction) -> Option<InlineBlocks> {
         let caller_index = self
             .functions
@@ -719,7 +814,7 @@ impl CompositionPass<'_> {
         let mut ids = IdGen::from_function(target);
         let mut alpha = Alpha::default();
         let mut binds = Vec::new();
-        // GEA3-A2b: an `in` (MutRef) parameter carries mutating ownership, so
+        // A MutRef parameter carries mutating ownership, so
         // its binding may not terminate at a fresh immutable clone — the
         // callee's writes must reach the caller's actual place. A bare caller
         // local aliases in place (the runner's MutRef place-alias contract);
@@ -822,6 +917,17 @@ impl CompositionPass<'_> {
         binds: Vec<MirStatement>,
         mut_writebacks: &[(MirPlace, MirLocalId, MirType)],
     ) -> Option<InlineBlocks> {
+        // A destination with projections has the projection's result type, not
+        // its base type, and this pass carries no projection-type table to
+        // compute it. Splicing would type the result assign with the base
+        // type, so the site stays unresolved and reports `survived` instead.
+        if site
+            .destination
+            .as_ref()
+            .is_some_and(|place| !place.projections.is_empty())
+        {
+            return None;
+        }
         let try_route = try_route_of(target, site);
         let stmt_index = match site.stmt_index {
             Some(index) => index,
@@ -846,7 +952,7 @@ impl CompositionPass<'_> {
             }
             tail.remove(0);
         }
-        // CDC-3: a single-block Return-terminated callee splices directly
+        // A single-block Return-terminated callee splices directly
         // into the caller block — arg binds, remapped statements, result
         // assign, then the caller's own tail and original terminator. No
         // entry Goto, no continue block, no fresh block ids, so the composed
@@ -908,8 +1014,8 @@ impl CompositionPass<'_> {
         Some(InlineBlocks { cloned: cloned_ids, continue_id: Some(continue_id) })
     }
 
-    /// Statements for the CDC-3 direct splice: the remapped callee body,
-    /// mut-output writebacks, and the result assign.
+    /// Build a straight-line splice without changing the caller's original terminator.
+    /// Normal-return writebacks precede the optional result assignment, just as in a call.
     fn direct_splice_statements(
         callee_block: &MirBlock,
         site: &CallSite,
@@ -923,7 +1029,7 @@ impl CompositionPass<'_> {
             .iter()
             .map(|stmt| remap_stmt(stmt, alpha, ids))
             .collect();
-        // GEA3-A2b: publish mut-output clones after the callee body and
+        // Publish mut-output clones after the callee body and
         // before the result assign, so a destination overlapping a mut
         // place keeps call semantics (param writes precede the
         // return-value assign).
@@ -949,6 +1055,7 @@ impl CompositionPass<'_> {
         spliced
     }
 
+    /// Attach budget facts and, when the chain includes a callee, its definition span.
     fn push_expansion(&mut self, reason: &'static str, span: Span, observed: u32, limit: u32, chain: &[MirFunctionId]) {
         // The innermost chain link is the callee that tripped the budget; its
         // definition is the secondary span. A one-link chain names only the
@@ -1003,8 +1110,8 @@ impl CompositionPass<'_> {
         )
     }
 
-    /// Expansion roots: launch entries plus synthetic kernel closures (their
-    /// own device calls compose inside the region body).
+    /// First-pass expansion roots: every kernel-role function, including private compute
+    /// helpers, plus synthetic kernel closures. Launch visibility matters only for pruning.
     fn is_entry(&self, function: &MirFunction) -> bool {
         matches!(
             role_of(function, self.roles, self.metadata),
@@ -1013,6 +1120,8 @@ impl CompositionPass<'_> {
     }
 }
 
+/// Read-only call resolution shared by graph construction, expansion, and survivor checks.
+/// This recognizes direct calls only; it does not devirtualize closure or value callees.
 struct Resolver<'a> {
     functions: &'a [MirFunction],
     monomorphizations: &'a [MirMonomorphization],
@@ -1088,6 +1197,9 @@ impl Resolver<'_> {
         }
     }
 
+    /// Resolve a function ID or the first matching source/type-argument monomorphization.
+    /// Empty type arguments permit a same-source fallback; explicit unmatched arguments do not.
+    /// Shape arguments are not present on `MirCallee` and are not compared here.
     fn resolve_function(&self, callee: &MirCallee) -> Option<&MirFunction> {
         match callee {
             MirCallee::Function(id) => self.functions.iter().find(|function| function.id == *id),
@@ -1117,24 +1229,30 @@ impl Resolver<'_> {
     }
 }
 
+/// Snapshot of one ordinary or failable call before its surrounding body is rewritten.
+/// Recollect after each splice: vector positions are not persistent call-site identities.
 #[derive(Clone)]
 struct CallSite {
+    /// Position in the caller's block vector; distinct from the block's MIR identity.
     block_index: usize,
     block_id: MirBlockId,
+    /// `None` selects the block's TryCall terminator instead of a statement.
     stmt_index: Option<usize>,
     is_try_call: bool,
+    /// `None` discards the normal return value, not the callee's effects.
     destination: Option<MirPlace>,
     callee: MirCallee,
     args: Vec<MirOperand>,
     span: Span,
 }
 
+/// Structural changes needed to update nesting after a successful splice.
 struct InlineBlocks {
     /// Fresh block ids the splice added (cloned callee blocks).
     cloned: Vec<MirBlockId>,
-    /// The block control continues in after a Goto-join splice; `None` when
-    /// the splice added no blocks (the caller's own block continues in
-    /// place).
+    /// Fresh continuation holding an ordinary call's original tail and terminator.
+    /// `None` means either an in-place splice or a TryCall reusing its existing `ok` block;
+    /// the latter can still add cloned blocks.
     continue_id: Option<MirBlockId>,
 }
 
@@ -1246,11 +1364,14 @@ fn nest_cloned_blocks(
     }
 }
 
+/// Budget charges for one expanded function, independent of other expansion roots.
 struct Account {
+    /// Sum of estimates charged by successful inline operations, not final MIR size.
     nodes: u32,
+    /// Number of successful inline operations, not distinct callee identities.
     instances: u32,
     /// Per-caller expansion steps; the key omits the caller id because one
-    /// `Account` never spans two expansion roots.
+    /// `Account` never spans two expansion roots. `u32::MAX` denotes a terminator site.
     sites: FxHashMap<(MirFunctionId, MirBlockId, u32), u32>,
     /// Next root call-site id; ids stay stable for the life of the account so
     /// nested sites can charge back to the site that pulled them in.
@@ -1267,7 +1388,9 @@ impl Account {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RoleKind {
+    /// Any source with the kernel role; this alone does not prove launch visibility.
     Entry,
+    /// A source with the fragment role, whose body must survive helper pruning.
     Fragment,
     /// A source-less synthetic kernel closure: device-side for composition
     /// (its direct call composes into kernel callers, and it composes its
@@ -1278,6 +1401,8 @@ enum RoleKind {
     Other,
 }
 
+/// Prefer a source role, then explicit synthetic-kernel origin metadata; otherwise stay host-side.
+/// A shader stage or missing source alone is insufficient evidence of a device role.
 fn role_of(
     function: &MirFunction,
     roles: &FxHashMap<DefId, MirDeviceRole>,
@@ -1299,6 +1424,7 @@ fn role_of(
     RoleKind::Other
 }
 
+/// Prefer a nonempty interned name, falling back to source identity and then MIR function identity.
 fn function_label(function: &MirFunction, interner: Option<&Interner>) -> String {
     if let (Some(interner), Some(name)) = (interner, function.name) {
         let resolved = interner.resolve(name);
@@ -1312,6 +1438,8 @@ fn function_label(function: &MirFunction, interner: Option<&Interner>) -> String
     }
 }
 
+/// Rotate a closed cycle to start at its smallest function ID without reversing edge direction.
+/// The final repeated node is restored so differently chosen DFS roots deduplicate equally.
 fn normalize_cycle(cycle: &[MirFunctionId]) -> Vec<MirFunctionId> {
     if cycle.len() < 2 {
         return cycle.to_vec();
@@ -1348,6 +1476,9 @@ fn saturating_u32(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
+/// Estimate a clone as declarations plus blocks, statements, and one terminator per block.
+/// The caller adds parameter charges; values and synthesized splice/writeback nodes are not
+/// counted separately. Additions assume totals fit `u32`, despite length conversion saturating.
 fn count_nodes(function: &MirFunction) -> u32 {
     let stmts = function
         .blocks
@@ -1360,6 +1491,10 @@ fn count_nodes(function: &MirFunction) -> u32 {
         + saturating_u32(function.blocks.len())
 }
 
+/// Look up the base slot's type, or `None` if the slot is absent from this function.
+/// Callers refuse destinations with projections before calling this, so the returned
+/// type is always the destination's type: this does not compute a projection's result
+/// type.
 fn place_ty(function: &MirFunction, place: &MirPlace) -> Option<MirType> {
     match place.base {
         MirPlaceBase::Local(id) => function
@@ -1378,6 +1513,9 @@ fn place_ty(function: &MirFunction, place: &MirPlace) -> Option<MirType> {
     }
 }
 
+/// One callee clone's function-local renaming maps; semantic types, symbols, and function IDs
+/// are program-wide inputs and stay unchanged. Storage/blocks are seeded before copying uses;
+/// values are allocated lazily so every reference to one old value receives the same fresh ID.
 #[derive(Default)]
 struct Alpha {
     locals: FxHashMap<MirLocalId, MirLocalId>,
@@ -1386,6 +1524,9 @@ struct Alpha {
     values: FxHashMap<MirValueId, MirValueId>,
 }
 
+/// Fresh function-local IDs above the caller's current maxima, including parameter locals.
+/// `from_function` scans existing declarations/assignments, not vector lengths, so sparse IDs
+/// are valid. Subsequent increments assume expansion will not exhaust the `u32` namespace.
 struct IdGen {
     local: u32,
     temp: u32,
@@ -1442,6 +1583,8 @@ impl IdGen {
 }
 
 impl Alpha {
+    // Storage and block lookups preserve unmapped IDs. The preparation pass must seed every
+    // callee-local identity that needs renaming; this fallback is not a validity check.
     fn local(&self, id: MirLocalId) -> MirLocalId {
         self.locals.get(&id).copied().unwrap_or(id)
     }
@@ -1467,6 +1610,7 @@ impl Alpha {
         }
     }
 
+    /// Rename both storage and computed index operands; field/projection descriptors stay intact.
     fn place(&mut self, place: &MirPlace, ids: &mut IdGen) -> MirPlace {
         MirPlace {
             base: match place.base {
@@ -1489,6 +1633,7 @@ impl Alpha {
         place.map(|place| self.place(place, ids))
     }
 
+    /// Keep global callee identities while renaming captured environments or indirect operands.
     fn callee(&mut self, callee: &MirCallee, ids: &mut IdGen) -> MirCallee {
         match callee {
             MirCallee::Function(id) => MirCallee::Function(*id),
@@ -1504,6 +1649,7 @@ impl Alpha {
         }
     }
 
+    /// Clone a computation with fresh local uses/identity and unchanged semantic type and span.
     fn value_node(&mut self, value: &MirValue, ids: &mut IdGen) -> MirValue {
         MirValue {
             id: self.value(value.id, ids),
@@ -1530,6 +1676,7 @@ impl Alpha {
         }
     }
 
+    /// Rename nested optional operands, including call/index operands inside a chain link.
     fn option_op(&mut self, op: &MirOptionOp, ids: &mut IdGen) -> MirOptionOp {
         match op {
             MirOptionOp::None => MirOptionOp::None,
@@ -1557,6 +1704,7 @@ impl Alpha {
         }
     }
 
+    /// Preserve aggregate shape and field order while renaming every payload, spread, and key.
     fn aggregate(&mut self, aggregate: &MirAggregate, ids: &mut IdGen) -> MirAggregate {
         MirAggregate {
             kind: aggregate.kind.clone(),
@@ -1598,6 +1746,7 @@ impl Alpha {
         }
     }
 
+    /// Most intrinsic descriptors contain no local IDs; conversions and filum bodies do.
     fn intrinsic(&mut self, intrinsic: &MirIntrinsic, ids: &mut IdGen) -> MirIntrinsic {
         match intrinsic {
             MirIntrinsic::Convert(conversion) => MirIntrinsic::Convert(self.conversion(conversion, ids)),
@@ -1629,6 +1778,7 @@ impl Alpha {
         filum
     }
 
+    /// Conversion policy/types stay global, but recovery and default-field operands are local uses.
     fn conversion(&mut self, conversion: &MirConversion, ids: &mut IdGen) -> MirConversion {
         let mut conversion = conversion.clone();
         conversion.recovery = conversion
@@ -1651,6 +1801,7 @@ impl Alpha {
     }
 }
 
+/// Clone a block using the preallocated CFG map and preserve its source span.
 fn remap_block(block: &MirBlock, alpha: &mut Alpha, ids: &mut IdGen) -> MirBlock {
     MirBlock {
         id: alpha.block(block.id),
@@ -1664,6 +1815,8 @@ fn remap_block(block: &MirBlock, alpha: &mut Alpha, ids: &mut IdGen) -> MirBlock
     }
 }
 
+/// Rename destinations as well as inputs: leaving either in the callee namespace can alias
+/// an unrelated caller slot. Keep the original statement span for diagnostics.
 fn remap_stmt(stmt: &MirStatement, alpha: &mut Alpha, ids: &mut IdGen) -> MirStatement {
     MirStatement {
         kind: match &stmt.kind {
@@ -1688,6 +1841,8 @@ fn remap_stmt(stmt: &MirStatement, alpha: &mut Alpha, ids: &mut IdGen) -> MirSta
     }
 }
 
+/// Rename local operands and every successor while retaining the original exit kind.
+/// Return-to-continuation rewriting is separate because it needs the caller's call-site route.
 fn remap_terminator(terminator: &MirTerminator, alpha: &mut Alpha, ids: &mut IdGen) -> MirTerminator {
     MirTerminator {
         kind: match &terminator.kind {
@@ -1729,6 +1884,7 @@ fn remap_terminator(terminator: &MirTerminator, alpha: &mut Alpha, ids: &mut IdG
     }
 }
 
+/// Publish a copied MutRef parameter to an already caller-relative place on normal return.
 fn writeback_stmt(place: &MirPlace, local: MirLocalId, ty: MirType, span: Span, ids: &mut IdGen) -> MirStatement {
     MirStatement {
         kind: MirStatementKind::Assign {
@@ -1744,6 +1900,10 @@ fn writeback_stmt(place: &MirPlace, local: MirLocalId, ty: MirType, span: Span, 
     }
 }
 
+/// Reconnect exits after alpha-renaming. Normal returns publish mutable copies, optionally
+/// assign the result, and join the continuation. Error returns either propagate unchanged or
+/// assign the existing error slot and branch to its handler; without a route they become
+/// unreachable. This relies on prior effect checking to rule out an unexpected error channel.
 fn rewrite_return_into(
     block: &mut MirBlock,
     destination: Option<&MirPlace>,
@@ -1755,7 +1915,7 @@ fn rewrite_return_into(
 ) {
     match &block.terminator.kind {
         MirTerminatorKind::Return(operand) => {
-            // GEA3-A2b: publish mut-output clones at the return edge, before
+            // Publish mut-output clones at the return edge, before
             // the result assign, so param writes precede the return-value
             // assign exactly as the uncomposed call ordered them.
             for (place, local, ty) in mut_writebacks {
@@ -1805,6 +1965,7 @@ fn rewrite_return_into(
     }
 }
 
+/// Keep caller destinations/routes outside the callee's renaming map by reconnecting last.
 fn remap_and_connect(
     block: &MirBlock,
     alpha: &mut Alpha,
@@ -1830,8 +1991,8 @@ struct TryRoute {
     propagates: bool,
 }
 
-/// Remove `target` when no terminator reaches it any more (the error block of
-/// a failable call whose callee throws now leave the caller directly).
+/// Remove an old error block only after all incoming CFG edges have disappeared.
+/// Propagated callee errors can bypass it, but another call may still share that block.
 fn drop_unreferenced_block(function: &mut MirFunction, target: MirBlockId) {
     let referenced = function.blocks.iter().any(|block| {
         let mut hit = false;
@@ -1843,6 +2004,7 @@ fn drop_unreferenced_block(function: &mut MirFunction, target: MirBlockId) {
     }
 }
 
+/// Enumerate explicit CFG edges for the conservative error-block deletion check.
 fn visit_successors(kind: &MirTerminatorKind, mut visit: impl FnMut(MirBlockId)) {
     match kind {
         MirTerminatorKind::Goto(block) => visit(*block),
@@ -1876,6 +2038,9 @@ fn operand_is_place(operand: &MirOperand, place: &MirPlace) -> bool {
     }
 }
 
+/// Recover a TryCall's existing continuations, or `None` for an ordinary/stale call site.
+/// Only a statement-free block returning the identical error place can be bypassed: a handler
+/// with work to do must remain on the error path.
 fn try_route_of(caller: &MirFunction, site: &CallSite) -> Option<TryRoute> {
     if !site.is_try_call {
         return None;

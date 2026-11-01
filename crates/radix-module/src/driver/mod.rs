@@ -1882,7 +1882,19 @@ fn generate_sexp_output(analysis: &mut AnalyzedModule, no_fuse: bool) -> Result<
 #[cfg(feature = "mir-basic")]
 fn generate_basic_output(analysis: &mut AnalyzedModule, no_fuse: bool) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse)?;
+    // BASIC's scalar is a Commodore float with a 32-bit mantissa: it cannot
+    // hold the `i64` edge constants of the default `numerus` walk's
+    // increment guard (the emitter refuses them by name), and its float add
+    // never traps, so the walk lowers without that guard. Sized-width
+    // edges (`i32`, …) still guard: they fit their own carrier.
+    let mir = lower_mir_with_options_for_target(
+        analysis,
+        no_fuse,
+        crate::mir::MirLoweringOptions {
+            range_guard_i64_edges: crate::mir::RangeGuardI64Edges::Omit,
+            ..crate::mir::MirLoweringOptions::default()
+        },
+    )?;
     let code = crate::mir::emit_basic_text(&mir.validated, &mir.interner).map_err(|error| codegen::CodegenError {
         message: error.message,
         args: vec![
@@ -1988,11 +2000,13 @@ fn backward_primal_metadata(analysis: &AnalyzedModule, air_program: &crate::air:
             continue;
         }
 
-        // Collect differentiable tensor params dynamically.
+        // Collect differentiable tensor params dynamically. The filter is
+        // the shared companion-ABI predicate, the one the semantic signature
+        // and the AIR transform lay gradient slots out with.
         let mut selected_input_types = Vec::new();
         let mut selected_param_sources = Vec::new();
         for param in &hir_function.params {
-            if crate::semantic::tensor_type_directed::is_tensor_type(param.ty, &analysis.types) {
+            if crate::semantic::companion_abi::differentiates(param.ty, &analysis.types) {
                 selected_input_types.push(param.ty);
                 selected_param_sources.push(param.def_id);
             }
@@ -2882,12 +2896,21 @@ fn lower_mir_with_context_for_target(
     analysis: &mut AnalyzedModule,
     no_fuse: bool,
 ) -> Result<crate::mir::LoweredMirUnit<'_>, SpannedCodegenError> {
+    lower_mir_with_options_for_target(analysis, no_fuse, crate::mir::MirLoweringOptions::default())
+}
+
+#[cfg_attr(not(feature = "device"), allow(unused_variables))]
+#[cfg(feature = "mir-core")]
+fn lower_mir_with_options_for_target(
+    analysis: &mut AnalyzedModule,
+    no_fuse: bool,
+    options: crate::mir::MirLoweringOptions,
+) -> Result<crate::mir::LoweredMirUnit<'_>, SpannedCodegenError> {
     #[cfg(feature = "device")]
     let bundle = prepare_air_backward_bundle(analysis)?;
     #[cfg_attr(not(feature = "device"), allow(unused_mut))]
     let mut lowered =
-        crate::mir::lower_analyzed_unit(analysis.application_view(), crate::mir::MirLoweringOptions::default())
-            .map_err(mir_errors_to_spanned)?;
+        crate::mir::lower_analyzed_unit(analysis.application_view(), options).map_err(mir_errors_to_spanned)?;
     #[cfg(feature = "device")]
     if let Some(bundle) = bundle {
         lowered = apply_air_backward_bundle(lowered, bundle, analysis, no_fuse)?;
@@ -4954,6 +4977,7 @@ fn empty_presentation() -> HirPresentation {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     }

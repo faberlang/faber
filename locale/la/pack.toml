@@ -1853,6 +1853,18 @@ help = "parametrum omitte et coordinatam iterationis per `{apud}` in ansa `{filu
 message = "corpus nuclei tractatorem localem ('{construct}') ponere non potest"
 help = "errorem ad vocationem lancientem perveniat, ubi hospes eum tractat"
 
+[diagnostics.SEM008.issues.nucleum_trapping_store]
+message = "conditio latitudinis {width} in nucleo deficere potest"
+help = "proba conditonem intra ambitum esse, aut cella volvente (`modulus`) aut saturata (`saturatus`) utere"
+
+[diagnostics.SEM008.issues.nucleum_wide_intermediate]
+message = "amplitudo intermedia nuclei {extent} ambitum intermedium integrum superat"
+help = "intermedia integra intra 64 bits serva et intermedia decimalia intra portatorem 128-bit eorum"
+
+[diagnostics.SEM008.issues.nucleum_extent_unproven]
+message = "amplitudo integra nuclei {extent} in ambitum portabilem cadere non probatur"
+help = "coërce amplitudinem ad valores intra ambitum integrum portabilem"
+
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "regio '{fac} {machina}' aliam '{fac} {machina}' continere non potest"
 help = "unam regionem machinae serva et nuclea ex ea directe voca"
@@ -5690,6 +5702,51 @@ help = "opt LLVM iuxta llvm-as aut in PATH instrue, deinde iterum aedifica"
 [diagnostics.PKG001.issues.llvm_host_link_failed]
 message = "clang {path} nectere non potuit: {detail}"
 help = "vide ut clang operetur et archivum runtime cum hoc compilatore congruat; detail est exitus ipsius clang"
+
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote, no
+# compiler-internal vocabulary. `device_dependency_cycle` args: `writer`,
+# `reader`, optional `buffer`, optional `writer_at` / `reader_at`
+# (file:line of the two calls when they sit in the entry source file).
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "hi nuclei inter se dependent: `{writer}` scribit et `{reader}` legit{?buffer| eundem `|`}."
+help = "{?writer_at|Scriptura apud | est. }{?reader_at|Lectio apud | est. }Da valori tensorem proprium inter vocationes, aut vocationes ita ordina ut lectio ante scripturam quae sequitur fiat."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "nucleus `{buffer}` legit antequam ullus valor in eo conditur"
+help = "valorem trade, aut tensorem vocatione nuclei priore imple antequam legatur"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "nucleus `{kernel}` formam adhibet quam machina {device} mittere non potest"
+help = "parametra et corpus nuclei cum formis quas machina electa sustinet compara, aut aliam machinam elige"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "nucleus `{kernel}` operationes miscet quas machina {device} separata mittere non potest"
+help = "nucleum divide ut unaquaeque vocatio unam operationem complectatur, aut fasculum in machina quae coniunctionem sustinet exsecutare"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "machina {device} hoc programma recusat: {reason}"
+help = "causa nominat quid machina limitet; programma muta aut aliam machinam elige"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "machina {device} hoc programma exsequens defecit: {reason}"
+help = "causa nominat quid machina reddiderit; machinam et argumenta nuclei inspice, deinde iterum exsecutare"
+
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "aedificatio pacti C compilatorem C (`cc`, `gcc` aut `clang`) in PATH poscit, et nullus inventus est"
+help = "GCC aut Clang institue, aut cura ut `cc`, `gcc` aut `clang` in PATH sit, deinde iterum aedifica"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "runtime C insitum parare non potuit: {detail}"
+help = "hic faber binarius caput runtime C insitum habet; defectum ut vitium packaging refertur"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "{step} cum '{compiler}' defecit: {detail}"
+help = "compilator C unitatem emissam reppulit; detail est exitus ipsius compilatoris"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "{step} cum '{compiler}' defecit: {detail}"
+help = "compilator C binarium nectere non potuit; detail est exitus ipsius nectentis"
 
 # Advice rows (info severity, never an error): "serialized by the backend".
 # `faber check --device D [--partitions N]` names each kernel D runs

@@ -93,7 +93,14 @@ fn device_section_builder(
             &lowered.companions,
             declared_steps,
             &lowered.device_function_metadata,
-        )?
+        )
+        .map_err(|mut diagnostics| {
+            super::device::attach_dependency_cycle_locations(
+                &mut diagnostics,
+                &prepared.entry_path,
+            );
+            diagnostics
+        })?
     else {
         // The selected entry lowers to no compute kernel: no device
         // payload. An explicit GPU request fails closed at run time
@@ -907,7 +914,12 @@ fn session_dispatcher(
         None
     };
     let (mut image, omitted, image_timing) =
-        device_image_for_lowered_with(lowered, backend, cuda_libdevice.as_deref(), true)?;
+        device_image_for_lowered_with(lowered, backend, cuda_libdevice.as_deref(), true).map_err(
+            |mut diagnostics| {
+                super::device::attach_dependency_cycle_locations(&mut diagnostics, input);
+                diagnostics
+            },
+        )?;
     let image_build_ns = elapsed_nanoseconds(image_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
     if image.kernels.is_empty() {
@@ -1238,11 +1250,21 @@ impl DeviceSessionRun {
 /// session (admitting a GPU or failing closed with `E_DEVICE_NONE_ADMITTED`),
 /// and a package without kernels runs on the CPU route unchanged.
 ///
+/// The question is answered from the HOST form (the sequential oracle), not
+/// the device form: a kernel whose device form refuses to lower still
+/// declares a kernel, and answering through the same failing lowering
+/// misclassified such packages as kernel-free, so the `cpu`/`auto` fallback
+/// paths silently ran the reference route with no diagnostic. The host form
+/// carries the same `shader_stage` and lowers every package the front end
+/// accepts (it is the form the reference route itself runs), so the answer
+/// stands even when the device form refuses.
+///
 /// # Errors
-/// Structured diagnostics when the package does not lower.
+/// Structured diagnostics when the package does not lower in the host form.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn package_declares_kernels(config: &Config, input: &Path) -> Result<bool, Vec<Diagnostic>> {
-    with_interpreted_lowered_package_mir(config, input, lowered_declares_kernels)
+    let host_form = config.clone().with_host_kernels();
+    with_interpreted_lowered_package_mir(&host_form, input, lowered_declares_kernels)
 }
 
 /// Whether a lowered unit contains a compute-shader function. The lowered

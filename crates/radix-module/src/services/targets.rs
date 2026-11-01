@@ -388,6 +388,13 @@ fn faber_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             package: true,
             note: "file emission; `faber build` on a package writes a self-contained Node project (`tsc` and `node` from PATH); `faber run --target ts` builds and runs it",
         },
+        crate::codegen::Target::HirC => TargetCapabilities {
+            check: true,
+            build: true,
+            run: false,
+            package: true,
+            note: "preview: readable C from checked HIR, output matches the runner, no undefined behavior emitted, unsupported constructs rejected by name; `faber build` on a package writes one C translation unit per module and builds a native binary with the host C compiler (`cc`, `gcc` or `clang` from PATH); default in faber, outside full-targets",
+        },
         crate::codegen::Target::HirFhir => TargetCapabilities {
             check: true,
             build: true,

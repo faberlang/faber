@@ -279,6 +279,7 @@ impl Command {
             Self::Run(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Test(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Format(args) => (None, args.paths.first().cloned()),
+            Self::Verify(args) => (None, args.input.first().map(PathBuf::from)),
             Self::CheckLibrary(args) => (args.library.library_home.clone(), None),
             Self::Doctor(args) => (args.library.library_home.clone(), None),
             _ => (None, None),
@@ -291,16 +292,47 @@ impl Command {
     /// (`library_homes`), which on a released or relocated binary has no
     /// in-tree `lib/` to fall back to: without the embedded home a lone file
     /// importing `norma:*` refuses with PKG001 `unknown_library_module` while
-    /// the package-routed targets pass. Commands that report home provenance
+    /// the package-routed targets pass. `build` installs it exactly on its
+    /// single-file lanes (`go`, `ts`, `python`, `c`, `llvm-text`, …: every
+    /// target/input pair `use_package_compiler` routes away from the package
+    /// loader), and `check` on the `--air` lane, which keeps a plain file in
+    /// the single-file pipeline. Commands that report home provenance
     /// (`doctor`, `check-library`) are excluded on purpose: they read the
     /// ambient resolution themselves and must not observe a pre-installed
     /// home, or their embedded provenance would misreport as configured.
     pub fn installs_embedded_library_fallback(&self) -> bool {
-        matches!(
-            self,
-            Self::Emit(_) | Self::Format(_) | Self::Test(_) | Self::Verify(_)
-        )
+        match self {
+            Self::Emit(_) | Self::Format(_) | Self::Test(_) | Self::Verify(_) => true,
+            Self::Build(args) => build_runs_a_single_file_lane(args),
+            Self::Check(args) => args.air,
+            _ => false,
+        }
     }
+}
+
+/// Whether `faber build` runs its input through a single-file lane: the
+/// target/input routing [`package::use_package_compiler`] sends anywhere but
+/// the package loader. Those lanes resolve imports through the standalone
+/// module resolver and need the embedded home on a released binary; the
+/// package-routed lanes resolve through the package loader, which falls back
+/// to the embedded home itself.
+///
+/// The target is what `cmd_build` resolves: the explicit `--target` flag,
+/// else the manifest `[build] target`, else the portable default. A manifest
+/// that cannot be read here is resolved again (and reported) by the command
+/// itself; this predicate only decides the fallback, so it treats the error
+/// as "no manifest target".
+fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
+    let path = std::path::Path::new(&args.input);
+    let target = match args.target {
+        Some(target) => target.to_radix(),
+        None => faber_cli::package::manifest_build_target_for_input(path)
+            .ok()
+            .flatten()
+            // The same default `faber build` applies when no target is named.
+            .unwrap_or_else(|| FaberCliTarget::HirRust.to_radix()),
+    };
+    !faber_cli::package::use_package_compiler(target, path, args.package)
 }
 
 /// Arguments for `faber doctor`.
@@ -362,6 +394,14 @@ pub struct FormatArgs {
     /// than N overflows rather than breaking
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub width: Option<u32>,
+
+    /// Normalize kernel declarations to the keyword head: every kernel
+    /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`
+    /// (operator ruling 2026-10-30). Ordinary formatting keeps the authored
+    /// head; only this flag rewrites it. `@ kernel` markers stay accepted
+    /// either way.
+    #[arg(long)]
+    pub normalize_kernel_heads: bool,
 }
 
 /// Arguments for `faber convert`.
@@ -403,6 +443,14 @@ pub struct ConvertArgs {
     /// result to stdout (incompatible with path arguments and the other modes)
     #[arg(long, conflicts_with_all = ["check", "write", "stdout", "paths"])]
     pub stdin: bool,
+
+    /// Normalize kernel declarations to the keyword head: every kernel
+    /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`
+    /// (operator ruling 2026-10-30). Ordinary conversion keeps the authored
+    /// head; only this flag rewrites it. `@ kernel` markers stay accepted
+    /// either way.
+    #[arg(long)]
+    pub normalize_kernel_heads: bool,
 }
 
 /// Arguments for `faber field-modifier-codemod`.

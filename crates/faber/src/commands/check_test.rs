@@ -345,8 +345,9 @@ fn check_default_prints_one_explain_footer_for_the_first_error() {
     );
 }
 
-/// `run`, `build` and `format` print the help line by default and omit it under
-/// `--no-diagnostics`.
+/// A bodyless function produces a diagnostic on each route: the public
+/// Cranelift build route and the runner/formatter routes all retain the help
+/// footer by default and omit it under `--no-diagnostics`.
 #[test]
 fn run_build_and_format_print_help_by_default_and_omit_it_when_disabled() {
     let root = tempfile::tempdir().expect("create fixture root");
@@ -357,13 +358,15 @@ fn run_build_and_format_print_help_by_default_and_omit_it_when_disabled() {
     )
     .expect("write source");
 
-    // `build` defaults to the Rust target, which the public build does not have.
-    let mut commands = vec!["run", "format"];
-    if cfg!(feature = "hir-rust") {
-        commands.push("build");
+    // The public Cranelift target exercises build diagnostics without relying
+    // on the private Rust backend.
+    let mut commands = vec![vec!["run"], vec!["format"]];
+    if cfg!(feature = "mir-clif") {
+        commands.push(vec!["build", "--target", "clif"]);
     }
-    for command in commands {
-        let default = run_faber_stderr(&[command], &file);
+    for args in commands {
+        let command = args[0];
+        let default = run_faber_stderr(&args, &file);
         assert!(
             default.contains("\nhelp:"),
             "`faber {command}` prints the help line by default:\n{default}"
@@ -373,7 +376,9 @@ fn run_build_and_format_print_help_by_default_and_omit_it_when_disabled() {
             1,
             "`faber {command}` prints one footer:\n{default}"
         );
-        let compact = run_faber_stderr(&[command, "--no-diagnostics"], &file);
+        let mut compact_args = args.clone();
+        compact_args.push("--no-diagnostics");
+        let compact = run_faber_stderr(&compact_args, &file);
         assert!(
             !compact.contains("help:") && !compact.contains("explain: faber explain"),
             "`faber {command} --no-diagnostics` is compact:\n{compact}"
