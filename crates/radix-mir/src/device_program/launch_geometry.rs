@@ -1,29 +1,27 @@
-//! Launch geometry computed from a call site's runtime argument shapes.
+//! Runtime-shape launch geometry and scratch layout for supported device kernel plans.
 //!
-//! [`KernelLaunchPlan`] is derived at compile time from the static signature
-//! plan. A runtime-extent tensor has no static shape, so a launch must derive
-//! its geometry from the shapes of the actual call arguments.
-//! [`geometry_for_call`] is that pure derivation. It owns no geometry rule of
-//! its own: the generic one-dimensional workgroup policy is
-//! [`generic_1d_workgroup`] (with its [`GENERIC_1D_MAX_ELEMENTS`] bound), the
-//! per-axis grid is the shared `ceil(dispatch / workgroup)` rule, and a matmul
-//! plan launches its tile grid verbatim (the rule
-//! [`collection_op_workgroup_count`](crate::abi::collection_op_workgroup_count)
-//! applies to matmul bodies). A missing fact fails closed with a
-//! [`GeometryError`]; no plan is special-cased and nothing is guessed.
+//! Static `KernelLaunchPlan` facts are not enough when tensor extents vary per call. This module
+//! reads a `KernelUnit` and one axis vector per resource, in that resource vector's order, and
+//! returns target-neutral grid/block dimensions, ordered launch stages, or a scan scratch layout.
+//! No MIR/type arena is consulted or mutated, no scratch is allocated, and no work is submitted.
+//! The host dispatcher owns binding, allocation, empty-reduction fallback, and stage sequencing.
 //!
-//! Plan coverage:
+//! Single-launch coverage is deliberately bounded: elementwise, gather, and unbatched row softmax
+//! use output element counts; lane grids use their named source; transpose uses the first read
+//! resource; tree reductions use plan partials; single-lane bodies use one lane; matmul uses the
+//! call's tile grid. [`launch_stages_for_call`] adds two-stage whole-grid reduction and three-stage
+//! scan. Other plans return [`GEOMETRY_PLAN_NOT_COVERED`] instead of guessed dimensions.
 //!
-//! | plan | geometry |
-//! | --- | --- |
-//! | `Elementwise`, unbatched `RowSoftmax` | generic 1-D over the output element count |
-//! | `Gather` | generic 1-D over the output element count |
-//! | `TiledMatMul` | tile grid `(ceil(N/tile), batch · ceil(M/tile))`, verbatim; the batch is `1` for a rank-2 contraction |
-//! | `LaneGrid` | generic 1-D over the element count of the source resource's call-site shape |
-//! | `Transpose` | `plan.workgroup_x` lanes over the input element count |
-//! | `TreeReduction` | `plan.partials` workgroups of `plan.workgroup_x` lanes |
-//! | `GridReduce` | two stages ([`LaunchStages::Staged`], via [`launch_stages_for_call`]): `p = min(ceil(n / workgroup), partials_cap)` workgroups, then one; an empty ungrouped source (`n = 0`) is [`LaunchStages::Empty`], no launch |
-//! | every other plan | [`GeometryError`] `geometry_plan_not_covered` |
+//! Callers supply an already admitted, internally consistent plan and correctly ordered resources.
+//! The common single-launch checks enforce resource count, any declared rank, nonzero extents,
+//! and checked element products, but do not compare declared literal axes or all operand/output
+//! relationships. Scan has its own checks. Geometry derivation is not complete call validation or
+//! a target-specific hardware-limit check. Errors are returned as structured [`GeometryError`]
+//! values without emitting diagnostics or doing I/O.
+//!
+//! [`generic_1d_workgroup`] owns generic block sizing, and the ABI owns per-axis ceiling division;
+//! matmul grids already count tiles and bypass that division. See `types.rs` for static launch
+//! construction, `program.rs` for schema consistency, and `kernel_plan` for algorithmic facts.
 
 use crate::abi::{
     MirKernelDispatchSize, MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind,
@@ -33,72 +31,101 @@ use crate::kernel_plan::{CollectionKernelPlan, MatMulDims, matmul_class_for_exte
 
 use super::types::{GENERIC_1D_MAX_ELEMENTS, KernelUnit, generic_1d_workgroup};
 
-/// Launch geometry of one call: grid (workgroup count) and block (threads per
-/// workgroup), per axis. Target-neutral; consumers convert to their own type.
+/// Target-neutral geometry of one launch, with axes ordered x, y, z.
+///
+/// Grid entries count workgroups, not threads. Consumers translate these dimensions to their
+/// runtime API and apply target limits; fitting in `u32` alone does not establish hardware support.
+/// Public construction does not validate zero dimensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CallGeometry {
+    /// Workgroups along each axis; scan derivation can produce zero grids for an empty source.
     pub grid: [u32; 3],
+    /// Threads per workgroup along each axis, normally nonzero for an admitted plan.
     pub block: [u32; 3],
 }
 
-/// The launches one call makes: one for every plan but a whole-grid
-/// reduction, which makes two back to back (stage 1 on `<entry>`, stage 2 on
-/// [`grid_reduce_combine_entry`]) through a dispatcher-owned partials scratch,
-/// or none when its source is empty.
+/// Ordered launch geometries needed to execute one call.
+///
+/// Multi-stage plans require dispatcher-owned scratch shared between stages. The array order is
+/// semantic: later stages consume earlier results and must not run before them. This value does
+/// not allocate scratch, encode synchronization, or select a target API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaunchStages {
-    /// No launch: an ungrouped `GridReduce` whose reduced source has a zero
-    /// extent. There is nothing to fold, so the call's result is the
-    /// reduction's `coalesce` fallback, which the dispatcher stores itself
-    /// (operator ruling 2026-10-14: a zero-length reduction source returns
-    /// its fallback on every device, as on the host).
+    /// No launch for an ungrouped `GridReduce` with an empty source.
+    /// The dispatcher must store the reduction's declared `coalesce` fallback itself.
     Empty,
-    /// One launch.
+    /// One launch on the selected entry, with no companion stage.
     Single(CallGeometry),
-    /// A `GridReduce` call: stage 1 then stage 2, in this order.
+    /// Whole-grid reduction: source partials on the base entry, then combination on
+    /// [`grid_reduce_combine_entry`], using the same partials scratch.
     Staged([CallGeometry; 2]),
-    /// Local prefixes, summary carries, then application to every output.
+    /// Scan: local prefixes on the base entry, summaries on [`scan_carries_entry`], then output
+    /// application on [`scan_apply_entry`]. Prefix and summary scratch persist across all stages.
     Scan([CallGeometry; 3]),
 }
 
-/// The entry-point name of a `GridReduce` kernel's stage 2, given the name of
-/// its stage 1 entry. The one place the convention lives: the Metal emitter
-/// names the second entry point with it and the dispatcher launches it.
+/// Form a whole-grid reduction's combination entry name by appending `_combine`.
+///
+/// This is a naming convention, not symbol lookup: empty or invalid target identifiers are not
+/// rejected or sanitized. The emitter must materialize the companion entry under this name.
 #[must_use]
 pub fn grid_reduce_combine_entry(entry: &str) -> String {
     format!("{entry}_combine")
 }
 
-/// A failed geometry derivation: a stable issue code plus named arguments.
+/// Structured geometry refusal for diagnostic conversion at the caller boundary.
+///
+/// `code` is the stable identity; argument values provide context, not localized prose to match
+/// as an API. Neither constructing this record nor returning it emits a diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeometryError {
     /// Stable issue code (`geometry_*`).
     pub code: &'static str,
-    /// Named arguments, in a stable order.
+    /// Named context arguments in construction order. May be empty, and names vary by failure
+    /// site; callers should preserve names rather than infer their meaning from positions.
     pub args: Vec<(&'static str, String)>,
 }
 
+/// The common shape list has a different length from the resource list.
 pub const GEOMETRY_SHAPE_COUNT: &str = "geometry_shape_count";
+/// A common or plan-specific rank check found a different number of axes.
 pub const GEOMETRY_RANK_MISMATCH: &str = "geometry_rank_mismatch";
+/// A common element-count check found a zero axis where emptiness is not admitted.
 pub const GEOMETRY_ZERO_EXTENT: &str = "geometry_zero_extent";
+/// An element product, dispatch product, or grid narrowing exceeded its integer range.
 pub const GEOMETRY_EXTENT_OVERFLOW: &str = "geometry_extent_overflow";
+/// The requested geometry API has no route for this algorithmic plan.
 pub const GEOMETRY_PLAN_NOT_COVERED: &str = "geometry_plan_not_covered";
+/// A plan-specific shape, capacity, or index-width constraint could not be satisfied.
 pub const GEOMETRY_SHAPE_NOT_COVERED: &str = "geometry_shape_not_covered";
 
 impl GeometryError {
+    /// Keep error identity separate from rendered context; no localization or reporting occurs.
     fn new(code: &'static str, args: Vec<(&'static str, String)>) -> Self {
         Self { code, args }
     }
 }
 
-/// Compute the launch geometry of `unit` for a call whose arguments have the
-/// given runtime `shapes`, one per entry of `unit.resources` in resource order
-/// (inputs, then outputs, exactly as the unit lists them).
+/// Compute one supported plan's launch geometry from actual resource shapes.
+///
+/// Supply one vector of element extents per `unit.resources` entry, including outputs; scalar
+/// kernel arguments are not entries in this list. An empty axis vector has product one. When a
+/// resource carries a declared shape, only its rank is compared, not its literal dimensions or
+/// static flattened count. Shapes are otherwise used as runtime facts.
+///
+/// Plan-specific domains follow the module's coverage list. Matmul expects its two operand shapes
+/// first; generic output selection uses the first non-read resource. `unit.launch` is not used as
+/// a runtime override. The caller must establish all remaining call/plan relationships, including
+/// buffer sizes and output-shape correctness. Use [`launch_stages_for_call`] for reductions/scans
+/// requiring companion launches; a tree-reduction geometry only covers its partial-producing pass.
 ///
 /// # Errors
 ///
-/// Returns a [`GeometryError`] when a shape does not match its resource or the
-/// launch dimensions cannot be derived.
+/// Returns [`GeometryError`] for shape-count or declared-rank mismatch, zero extents, overflowing
+/// products/grids, missing domain resources, unsupported plans (including `GridReduce` and `Scan`
+/// in this single-launch API), or a covered plan's incompatible operand/index-width facts.
+/// Common shape checks run before plan selection, so a malformed shape can mask an unsupported
+/// plan error.
 pub fn geometry_for_call(
     unit: &KernelUnit,
     shapes: &[Vec<u64>],
@@ -122,10 +149,8 @@ pub fn geometry_for_call(
                 "GridReduce (two stages: use launch_stages_for_call)".to_owned(),
             )],
         )),
-        // A tree reduction launches one workgroup per partial slot. A single
-        // partial is the final value; combining several partials is a host
-        // step the dispatcher does not run (fail closed rather than return a
-        // partial as the reduction).
+        // This describes the partial-producing pass, not a complete multi-partial reduction.
+        // Geometry alone cannot supply the combination step; the consumer must handle or refuse it.
         CollectionKernelPlan::TreeReduction(reduction) => {
             // One workgroup per partial: the dispatch is the thread count, so
             // the shared `ceil(dispatch / workgroup)` rule yields exactly
@@ -156,9 +181,8 @@ pub fn geometry_for_call(
             source_resource,
             rank,
         } => {
-            // The lane domain is the call-site shape of the source resource,
-            // `rank` axes, through the generic 1-D rule. Routed directly: the
-            // kind is deliberately not in `is_generic_1d_plan` (ruling P2).
+            // The lowering-carried source resource defines the lane domain; choosing the first
+            // read or written buffer instead can dispatch the wrong number of lanes.
             let Some(shape) = shapes.get(*source_resource) else {
                 return Err(GeometryError::new(
                     GEOMETRY_SHAPE_NOT_COVERED,
@@ -204,14 +228,18 @@ pub fn geometry_for_call(
     }
 }
 
-/// Per-resource element counts of a call, after the shape-count, rank and
-/// zero-extent checks every plan shares.
+/// Checked per-resource products for the single-launch path; no resource may be empty.
+/// Rank is checked only when the resource carries a declared shape.
 fn element_counts(unit: &KernelUnit, shapes: &[Vec<u64>]) -> Result<Vec<u64>, GeometryError> {
     element_counts_allowing_empty(unit, shapes, None)
 }
 
-/// [`element_counts`], except that the resource `empty` (when named) may have
-/// a zero extent: its count is then `0`.
+/// Check shape-list length and any declared ranks, then compute flattened element counts.
+///
+/// `empty` names the sole resource allowed to contain a zero extent; `None` permits none. A zero
+/// on that resource yields count zero without multiplying its other axes. This exception admits
+/// the fallback-only whole-grid reduction path while still checking all other resources.
+/// Declared literal extents and flattened static counts are deliberately not compared here.
 fn element_counts_allowing_empty(
     unit: &KernelUnit,
     shapes: &[Vec<u64>],
@@ -242,19 +270,31 @@ fn element_counts_allowing_empty(
     Ok(counts)
 }
 
-/// Compute every launch of a call: [`geometry_for_call`]'s single launch for
-/// each plan but `GridReduce`, whose two stages are
-/// `p = min(ceil(n / workgroup), partials_cap)` workgroups of `workgroup`
-/// lanes, then one workgroup of `workgroup` lanes. `n` is the element count of
-/// the reduced source's call-site shape. A zero extent in the reduced source of
-/// an ungrouped reduction is [`LaunchStages::Empty`] (no launch); a zero
-/// extent anywhere else, or in a grouped reduction's source, is refused as for
-/// every plan.
+/// Derive all launch stages, preserving their required producer-before-consumer order.
+///
+/// `shapes` follows [`geometry_for_call`]'s resource-order convention. Plans other than `Scan` and
+/// `GridReduce` delegate to that API and return [`LaunchStages::Single`].
+///
+/// For ungrouped whole-grid reduction, let `n` be the named source's element count and `w` the
+/// plan workgroup. The grids are `min(ceil(n / w), partials_cap)` workgroups, then one.
+/// A zero source extent returns [`LaunchStages::Empty`] after common shape/rank checks and
+/// source-rank validation, before capacity and index-width checks on the nonempty path.
+///
+/// Grouped reduction multiplies both stage grids by the plan's group count, limits partial rows
+/// through `kernel_plan::grouped_partial_rows`, and requires every written shape to equal the
+/// declared group shape. An empty grouped source or any other empty resource is refused.
+///
+/// Scan delegates shape/scratch rules to [`scan_layout_for_call`]. Its grids are `blocks * groups`,
+/// `ceil(groups / workgroup)`, and `ceil(elements / workgroup)`. An empty scan stays a
+/// [`LaunchStages::Scan`] with zero first/last grids; it does not use `Empty`.
 ///
 /// # Errors
 ///
-/// Returns a [`GeometryError`] when a shape does not match its resource or the
-/// launch dimensions cannot be derived.
+/// Propagates delegated shape/plan errors. Reduction additionally refuses an absent/wrong-rank
+/// source, more than `i32::MAX` source elements, zero workgroup/group count, overflowing group
+/// counts or stage extents, inconsistent grouped output shapes, and grids that do not fit `u32`.
+/// Scan stage grid overflow returns [`GEOMETRY_EXTENT_OVERFLOW`]. No target limits or actual
+/// scratch allocations are checked; the caller supplies a valid admitted plan.
 pub fn launch_stages_for_call(
     unit: &KernelUnit,
     shapes: &[Vec<u64>],
@@ -413,6 +453,8 @@ pub fn launch_stages_for_call(
     Ok(LaunchStages::Staged([stage1, stage2]))
 }
 
+/// Multiply element extents with checked arithmetic, identifying the resource on error.
+/// A rank-zero shape has count one; a zero axis is refused even if a later axis is nonzero.
 fn element_count(resource: usize, shape: &[u64]) -> Result<u64, GeometryError> {
     let mut product: u64 = 1;
     for &extent in shape {
@@ -445,6 +487,8 @@ fn rank_mismatch(resource: usize, expected: usize, actual: usize) -> GeometryErr
     )
 }
 
+/// Choose the first write/read-write slot as the output domain, or refuse if no such slot exists.
+/// `counts` must come from the matching resource-order shape pass; no multi-output union is formed.
 fn output_count(unit: &KernelUnit, counts: &[u64]) -> Result<u64, GeometryError> {
     unit.resources
         .iter()
@@ -458,6 +502,8 @@ fn output_count(unit: &KernelUnit, counts: &[u64]) -> Result<u64, GeometryError>
         })
 }
 
+/// Choose the first strictly read-only slot, excluding read-write buffers from this input domain.
+/// Requires aligned resource/count vectors and returns a shape refusal if no input qualifies.
 fn first_input(unit: &KernelUnit, counts: &[u64]) -> Result<u64, GeometryError> {
     unit.resources
         .iter()
@@ -471,8 +517,11 @@ fn first_input(unit: &KernelUnit, counts: &[u64]) -> Result<u64, GeometryError> 
         })
 }
 
-/// Generic 1-D launch over `elements` threads: the shared workgroup policy,
-/// refused above the 32-bit index bound the generated bodies address with.
+/// Derive a one-dimensional thread-per-element launch within the signed 32-bit index domain.
+///
+/// `elements` above `i32::MAX` is refused. Counts above `GENERIC_1D_MAX_ELEMENTS` but within that
+/// limit remain valid with the conservative one-thread workgroup selected by the shared policy.
+/// The caller has already established a nonempty resource list for the synthetic signature.
 fn generic_1d(unit: &KernelUnit, elements: u64) -> Result<CallGeometry, GeometryError> {
     if elements > i32::MAX as u64 {
         return Err(GeometryError::new(
@@ -490,11 +539,9 @@ fn generic_1d(unit: &KernelUnit, elements: u64) -> Result<CallGeometry, Geometry
         z: 1,
     };
     let signature = default_signature(unit, dispatch);
-    // A thread-per-output recipe the wide-workgroup policy has measured
-    // (`Elementwise`, unbatched `RowSoftmax`) widens its block; an unmeasured
-    // recipe (`Gather`) keeps the signature workgroup. `LaneGrid` is not in
-    // `is_generic_1d_plan` yet widens by ruling P2, so it keeps naming the
-    // rule directly with `None`.
+    // Gather retains the conservative block; elementwise and unbatched row softmax use the
+    // shared widening policy. LaneGrid also takes that policy, but is not classified as a generic
+    // static recipe, so pass None to request generic sizing without changing that classification.
     let plan = match &unit.plan {
         CollectionKernelPlan::LaneGrid { .. } => None,
         plan => Some(plan),
@@ -503,18 +550,24 @@ fn generic_1d(unit: &KernelUnit, elements: u64) -> Result<CallGeometry, Geometry
     finish(dispatch, workgroup)
 }
 
-/// The matmul plan a call launches. A literal plan is launched as built. A
-/// run-time-extent plan (design note item 7) is the one `Tiled` plan
-/// `from_contract` built, cloned with its class swapped to the one the
-/// call-site shapes select, [`matmul_class_for_extents`]: the same selection
-/// the literal path makes for the same numbers. The K == 1 outer update stays
-/// literal-only and is refused for run-time extents.
+/// Clone a matmul plan and resolve its runtime body class from the first two operand shapes.
+///
+/// The left shape must be rank 2 through 4, interpreted as leading batch axes then `(M, K)`.
+/// The right is rank 2 through left-rank with `(K, N)` trailing axes, or rank 1 `(K)` with a rank-2
+/// left (then `N = 1`). Right batch axes must be an exact prefix of the left batch axes. Extra
+/// shapes, including an output shape, are ignored by this helper.
+///
+/// Literal plans are returned unchanged after operand-shape checks; their stored `(M, K, N)`
+/// are not compared with the call. Runtime plans with flattened left batch count greater than one
+/// select `Tiled`; otherwise [`matmul_class_for_extents`] selects the class. Other plan fields are
+/// retained, so callers must provide an admitted plan compatible with the chosen body.
 ///
 /// # Errors
 ///
-/// Returns a [`GeometryError`] when the operand shapes are not a rank 2..=4
-/// left with a rank 2..=left-rank (or rank-1, rank-2 left) right and agreeing
-/// inner dimensions, or the shapes select a literal-only body.
+/// Returns [`GEOMETRY_SHAPE_NOT_COVERED`] for missing operands, unsupported ranks, mismatched inner
+/// dimensions, zero extents, overflowing batch products, incompatible batch prefixes/divisibility,
+/// or a runtime plan with `K == 1` (the outer-update body is literal-only). This does not validate
+/// resource-list length, output shape, grid limits, or literal plan/call dimension equality.
 pub fn matmul_launch_plan(
     matmul: &crate::kernel_plan::MatMulPlan,
     shapes: &[Vec<u64>],
@@ -552,7 +605,10 @@ pub fn matmul_launch_plan(
     Ok(plan)
 }
 
-/// The classes a run-time-extent matmul unit emits an entry for, Tiled first.
+/// Body classes enumerated when preparing runtime-extent matmul entry points, `Tiled` first.
+///
+/// This is a dispatch/materialization list, not evidence that every class is supported on every
+/// target or that the current call selects it. Use [`matmul_launch_plan`] for call-specific choice.
 pub const MATMUL_CLASSES: [crate::kernel_plan::MatMulClass; 4] = {
     use crate::kernel_plan::MatMulClass;
     [
@@ -563,12 +619,12 @@ pub const MATMUL_CLASSES: [crate::kernel_plan::MatMulClass; 4] = {
     ]
 };
 
-/// The device-artifact entry symbol of `class` for a run-time-extent matmul
-/// unit named `entry` (design note section 5 rule 1: one entry per class).
-/// The Tiled class keeps the unit's own entry; the other three are
-/// class-suffixed siblings. The emitter names its class entries with this
-/// function and the dispatcher launches the one [`matmul_launch_plan`]
-/// selects, so the two cannot disagree.
+/// Form a runtime matmul class entry name under the shared suffix convention.
+///
+/// `Tiled` keeps `entry`; the other classes append `__one_row`, `__gemv`, or `__simdgroup`.
+/// Emitters must materialize these names and dispatchers select the class with
+/// [`matmul_launch_plan`]. No identifier validation, symbol lookup, or collision check is done;
+/// even an empty base is accepted as text.
 #[must_use]
 pub fn matmul_class_entry(entry: &str, class: crate::kernel_plan::MatMulClass) -> String {
     use crate::kernel_plan::MatMulClass;
@@ -580,25 +636,30 @@ pub fn matmul_class_entry(entry: &str, class: crate::kernel_plan::MatMulClass) -
     }
 }
 
-/// The extents of one matmul call: the contraction `(m, k, n)` plus the batch
-/// facts the launch folds into `dispatch_y`.
+/// The contraction `(m, k, n)` and flattened batch counts folded into the tile grid's y axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct MatMulExtents {
+    /// Left rows per batch.
     m: u64,
+    /// Agreed contraction width.
     k: u64,
+    /// Right columns; one for a rank-one right operand.
     n: u64,
     /// Product of the left operand's leading axes, row-major; `1` for a rank-2
     /// contraction.
     batch: u64,
-    /// Product of the right operand's leading axes, row-major. The right batch
-    /// axes are an elementwise prefix of the left's (the GQA share); `1` for a
-    /// rank-2 right.
+    /// Product of the right operand's leading axes, row-major. Those axes must be an exact prefix
+    /// of the left batch axes; `1` for a rank-2 right operand.
     right_batch: u64,
 }
 
 /// The extents and batch facts of the two operand call-site shapes: the left
 /// operand is rank 2..=4 (`l_batch, m, k`), the right one rank 1 (only with a
 /// rank-2 left) or rank 2..=left-rank (`r_batch, k, n`).
+///
+/// Batch sharing is a prefix relation, not arbitrary broadcasting. Validate ranks before slicing
+/// trailing axes, require equal inner dimensions and positive extents, and check leading-axis
+/// products before computing tile grids. Shapes after the first two are not consulted.
 fn matmul_extents(shapes: &[Vec<u64>]) -> Result<MatMulExtents, GeometryError> {
     let uncovered = |reason: &str| {
         GeometryError::new(
@@ -654,8 +715,12 @@ fn matmul_extents(shapes: &[Vec<u64>]) -> Result<MatMulExtents, GeometryError> {
     })
 }
 
-/// Tile grid `(ceil(N/tile), batch · ceil(M/tile))`, launched verbatim: one
-/// padded row-block per flattened batch index.
+/// Tile grid `(ceil(N/tile), batch * ceil(M/tile))`, without dividing by the workgroup again.
+///
+/// Literal plans additionally require matching left/right batch products, but not matching stored
+/// contraction dimensions. The caller supplies a valid plan; a zero tile defensively becomes one,
+/// while workgroup dimensions are copied without validation. Checked row-block multiplication and
+/// `u32` narrowing refuse unrepresentable grids.
 fn tiled_matmul(
     matmul: &crate::kernel_plan::MatMulPlan,
     shapes: &[Vec<u64>],
@@ -704,8 +769,9 @@ fn tiled_matmul(
     })
 }
 
-/// Derive the grid from `dispatch` and `workgroup` by the shared
-/// `ceil(dispatch / workgroup)` rule and narrow it to 32 bits.
+/// Convert thread dispatch extents to grid counts using ABI ceiling division, then narrow to `u32`.
+/// Zero workgroup axes fail as an uncovered shape; zero dispatch axes remain zero grid axes.
+/// No target-specific block, grid, or total-thread limits are applied.
 fn finish(
     dispatch: MirKernelDispatchSize,
     workgroup: MirWorkgroupSize,
@@ -727,8 +793,11 @@ fn finish(
     })
 }
 
-/// A signature carrying only what [`generic_1d_workgroup`] reads: the ABI
-/// default `1x1x1` workgroup and the call's dispatch.
+/// Build a synthetic signature for [`generic_1d_workgroup`], not a replacement kernel ABI.
+///
+/// Only workgroup/dispatch and plan determine sizing; placeholder resources keep the real
+/// function/element type while avoiding reconstruction of the entire static signature. Requires
+/// at least one resource, as established by generic domain selection before calling this helper.
 fn default_signature(
     unit: &KernelUnit,
     dispatch_size: MirKernelDispatchSize,
@@ -767,6 +836,8 @@ fn default_signature(
     }
 }
 
+/// Diagnostic labels for refusals, keeping unsupported batched row softmax distinct from its
+/// supported unbatched form. Labels are context, not the error's stable code.
 fn plan_name(plan: &CollectionKernelPlan) -> &'static str {
     match plan {
         CollectionKernelPlan::Elementwise => "Elementwise",
@@ -797,26 +868,51 @@ fn plan_name(plan: &CollectionKernelPlan) -> &'static str {
 #[path = "launch_geometry_test.rs"]
 mod tests;
 
-/// Checked scratch/partition layout shared by scan launch and binding.
+/// Per-call scan partition and byte capacities shared by geometry and scratch binding.
+///
+/// Produced by [`scan_layout_for_call`]; this record allocates no storage and is publicly
+/// constructible without checks. Prefix storage covers padded source chunks; summary storage
+/// reserves the full plan capacity even when fewer block rows are active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScanLayout {
+    /// Flattened source element count; may be zero for a source with a zero axis.
     pub elements: u64,
+    /// Active block rows per group, bounded by the plan's grouped partial-row policy.
+    /// Stage one launches `blocks * groups` workgroups; zero for an empty source.
     pub blocks: u64,
+    /// Source elements per block row, `ceil(elements / blocks)`, or zero when `blocks` is zero.
     pub chunk_elements: u64,
+    /// Nonzero plan-declared group count, not inferred from the runtime source shape.
     pub groups: u64,
+    /// Nonzero threads per workgroup shared by all three scan stages.
     pub workgroup: u32,
+    /// Prefix scratch bytes: `blocks * chunk_elements * plan.element_bytes`, including padding.
+    /// No extra group-count factor is applied; zero when there are no active blocks.
     pub prefix_bytes: u64,
+    /// Summary scratch bytes: `plan.blocks_cap * groups * partial_layout.element_bytes()`.
+    /// This reserves full capacity, not just the active `blocks` rows.
     pub partials_bytes: u64,
 }
 
-/// Resolve a scan's source-shaped result and fixed group/scratch capacities.
+/// Resolve a scan's source-shaped output, partition counts, and scratch byte requirements.
+///
+/// `shapes` has one axis vector per resource, including outputs. The plan's named source must have
+/// the plan rank, and every non-read resource must have exactly that source shape. This path does
+/// not run the common declared-resource rank checks, inspect other read-resource shapes, or compare
+/// static element counts. The caller supplies the remaining call and plan invariants.
+///
+/// Source products may be zero but must fit signed 32-bit indexing; a rank-zero source has product
+/// one if admitted by the supplied plan. Empty sources yield zero blocks/chunk/prefix bytes but
+/// still reserve full summary capacity. Active rows shrink with group count through
+/// `kernel_plan::grouped_partial_rows`, matching the partition used by the emitted stages.
 ///
 /// # Errors
 ///
-/// Returns a [`GeometryError`] when the unit is not a scan plan, the call's
-/// shapes do not match the declared resources or ranks, the source element
-/// count exceeds the portable index width, a layout capacity is zero, or a
-/// scratch size overflows.
+/// Returns [`GEOMETRY_SHAPE_NOT_COVERED`] with a `reason` for a non-scan plan, wrong resource-list
+/// length, absent/wrong-rank source, overflowing source count, too many source elements, an output
+/// shape unlike the source, zero workgroup/capacity/group count/element width, or scratch-byte
+/// overflow. It does not check target allocation limits or narrow stage grids; the latter belongs
+/// to [`launch_stages_for_call`].
 pub fn scan_layout_for_call(
     unit: &KernelUnit,
     shapes: &[Vec<u64>],
@@ -864,8 +960,8 @@ pub fn scan_layout_for_call(
     if *workgroup == 0 || *blocks_cap == 0 || *group_count == 0 || *element_bytes == 0 {
         return Err(fail("scan layout has a zero width or capacity"));
     }
-    // Stage 1 launches `blocks * groups` workgroups: the rows shrink with
-    // the group count exactly as in the emitted kernels.
+    // All stage emitters must use the same row limit: the prefix pass launches `blocks * groups`
+    // workgroups, so reducing rows keeps its lane indices within the shared 32-bit grid domain.
     let blocks = elements.div_ceil(u64::from(*workgroup)).min(u64::from(
         crate::kernel_plan::grouped_partial_rows(*blocks_cap, *workgroup, u64::from(*group_count)),
     ));
@@ -894,11 +990,19 @@ pub fn scan_layout_for_call(
     })
 }
 
-/// Companion entry names for the two stages after local scan prefixes.
+/// Form the scan summary-carry entry by appending `_carries` to the local-prefix entry.
+///
+/// Returns text without checking symbol existence, identifier validity, or collisions. The
+/// dispatcher uses this for the second geometry in [`LaunchStages::Scan`].
 #[must_use]
 pub fn scan_carries_entry(entry: &str) -> String {
     format!("{entry}_carries")
 }
+
+/// Form the final scan output-application entry by appending `_apply` to the base entry.
+///
+/// Returns text without validation; the emitter must materialize this symbol for the third
+/// geometry in [`LaunchStages::Scan`]. An empty base is not rejected.
 #[must_use]
 pub fn scan_apply_entry(entry: &str) -> String {
     format!("{entry}_apply")
