@@ -1,22 +1,19 @@
-//! Compiler-owned Python package assembly.
+//! Assemble analyzed package modules as Python source files, without writing or executing them.
 //!
-//! Mirrors the Wasm lane's posture: the compiler assembles the package itself,
-//! with no product toolchain seam. Every unit is emitted through the shared
-//! HIR→Python codegen as a standalone module — per-module `.py` emission with
-//! imports derived from analyzed identity — and the collection travels in
-//! [`PackageCompileResult::python_modules`] (the Go `go_modules` analog).
+//! `emit.rs` checks route availability before calling this assembler. Each node supplies coherent
+//! analyzed HIR, types, symbols, function effects, display tokens, and tensor-order facts to the
+//! Python emitter. The entry becomes the main output string; non-entry `(relative filename, code)`
+//! pairs travel in `PackageCompileResult::python_modules` for the product writer.
 //!
-//! Filenames and imports share one law: both derive from the analyzed module
-//! identity of the unit. A sibling at `src/sub/thing.fab` is written as
-//! `sub/thing.py`, and every importer's `import` line spells the same segments
-//! dotted (`import sub.thing as thing`) through the package-import override
-//! installed on the codegen — never the textual import path, which cannot
-//! express `../` escapes, frontmatter groups, or identifier sanitization. The
-//! product writer (`faber build -t python`) consumes the collection and the
-//! entry directly; there is no single-stream fold. Because identifier
-//! sanitization can map two identities to one file (`main_.fab` and the
-//! entry both spell `main`), assembly refuses colliding module names by
-//! name instead of letting the writer overwrite one with the other.
+//! Sibling filenames and import overrides both derive from analyzed module segments, not textual
+//! import paths, so aliases, frontmatter groups, and parent-directory imports agree with the written
+//! layout. Empty non-entry identities become `__init__.py`; empty identities are not installed as
+//! import overrides. Target-native and unresolved imports retain the emitter's own spelling policy.
+//!
+//! Assembly requires an entry and rejects Python filename collisions, including claims on the fixed
+//! entry filename, before generating any module. A missing entry or emission failure returns
+//! diagnostics without partial output. Existing package diagnostics are copied into the result;
+//! consumers still own the diagnostic admission check. No filesystem I/O or target tools run here.
 
 use std::path::Path;
 
@@ -34,6 +31,11 @@ use crate::package_diagnostic_error;
 
 /// Assemble a Python package: every unit as a standalone `.py` module with
 /// its analyzed imports, plus the entry module the writer runs.
+///
+/// The graph and per-unit import identities must already be installed by package analysis. Sibling
+/// files follow node-map order and use slash-separated relative paths. `input` is only a diagnostic
+/// anchor. Missing or inconsistent entry identity, collisions, and the first codegen error return a
+/// failure with no output; a successful assembly does not write the returned files.
 pub(crate) fn compile_package_python(
     package: &AnalyzedProgram,
     input: &Path,
@@ -182,7 +184,10 @@ fn python_module_file(segments: &[String]) -> String {
     }
 }
 
-/// Emit one analyzed unit as a standalone Python module.
+/// Emit one coherent analyzed unit, carrying the same side tables used by single-module dispatch.
+///
+/// Imported names must be registered before emission because the local name catalog cannot derive
+/// sibling definition spellings. Emitter errors propagate without a placeholder source module.
 fn generate_python_unit(
     unit: &AnalyzedProgramNode,
 ) -> Result<String, radix_module::codegen::CodegenError> {
@@ -223,7 +228,8 @@ fn failable_facts(analysis: &AnalyzedModule) -> radix_hir_python::FailableFacts 
 /// when the path itself cannot (`../other`, a frontmatter group, or segments
 /// that need Python identifier sanitization). Imports the analysis did not
 /// resolve to a sibling (libraries, target natives) keep the textual
-/// transform.
+/// transform. A missing identity table returns an empty override map. Empty segment vectors are
+/// skipped rather than mapped to `__init__`; later inserts for a raw path replace earlier entries.
 fn sibling_import_modules(analysis: &AnalyzedModule) -> std::collections::BTreeMap<String, String> {
     let mut modules = std::collections::BTreeMap::new();
     let Some(identities) = analysis.package_import_identities.as_ref() else {

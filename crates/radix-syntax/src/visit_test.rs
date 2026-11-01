@@ -5,8 +5,8 @@ use crate::{
     AstParamMode, BinOp, BinaryExpr, BindingPattern, BlockStmt, CapeClause, CasuArm, ClausuraBody,
     ClausuraExpr, ContractRefExpr, DiscerneStmt, Expr, ExprKind, FacStmt, FuncDecl, FuncTypeExpr,
     GenericParamDefault, GenericParamKind, Ident, IfBody, IteraMode, IteraStmt, Literal, Param,
-    Pattern, PatternBind, ProbandumBody, ProbandumDecl, SiStmt, Stmt, StmtKind, TypeExpr,
-    TypeExprKind, TypeParam,
+    Pattern, PatternBind, ProbandumBody, ProbandumDecl, SecusClause, SiStmt, Stmt, StmtKind,
+    TypeExpr, TypeExprKind, TypeParam,
 };
 use crate::{PraeparaBlock, PraeparaKind};
 use radix_lexer::{Span, Symbol};
@@ -287,6 +287,7 @@ fn walk_func_decl_err() {
         body: None,
         annotations: vec![],
         leading_trivia: vec![],
+        kernel_head: false,
     };
     let stmt = Stmt {
         id: 0,
@@ -334,6 +335,30 @@ fn walk_probandum_setup() {
     assert_eq!(visitor.blocks, 1, "must visit setup block");
 }
 
+/// A `si` statement with `depth` recursive `SecusClause::Sin` tails: the
+/// root condition plus `depth` else-if links.
+fn deep_sin_chain(depth: usize) -> SiStmt {
+    let mut stmt = SiStmt {
+        cond: Box::new(lit_expr(0)),
+        then: IfBody::Block(test_block()),
+        catch: None,
+        else_: None,
+    };
+    for i in 0..depth {
+        let id = u32::try_from(i.saturating_add(1)).unwrap_or(u32::MAX);
+        stmt = SiStmt {
+            cond: Box::new(lit_expr(id)),
+            then: IfBody::Block(test_block()),
+            catch: None,
+            else_: Some(SecusClause::Sin {
+                stmt: Box::new(stmt),
+                leading_trivia: Vec::new(),
+            }),
+        };
+    }
+    stmt
+}
+
 #[test]
 fn walk_si_walks_catch_binding_and_body() {
     let si = SiStmt {
@@ -359,6 +384,47 @@ fn walk_si_walks_catch_binding_and_body() {
 
     assert_eq!(visitor.idents, 1, "must visit catch binding");
     assert_eq!(visitor.blocks, 2, "must visit then and catch bodies");
+}
+
+/// A recursive `SecusClause::Sin` tail is one recursion level like any
+/// other: past [`MAX_VISIT_DEPTH`] links the walker must refuse the next
+/// clause instead of descending unbounded.
+#[test]
+fn sin_tail_chain_beyond_max_depth_fails_closed() {
+    let si = deep_sin_chain(MAX_VISIT_DEPTH + 10);
+    let stmt = Stmt {
+        id: 0,
+        kind: StmtKind::Si(si),
+        span: Span::new(0, 1),
+        annotations: vec![],
+        leading_trivia: vec![],
+    };
+
+    let mut probe = DepthProbe::new();
+    probe.visit_stmt(&stmt);
+    assert_eq!(
+        probe.exceeded_at,
+        Some(MAX_VISIT_DEPTH + 1),
+        "the sin chain must be bounded by MAX_VISIT_DEPTH like other recursion"
+    );
+}
+
+/// A `sin` chain inside the walker budget walks every clause without a
+/// depth report.
+#[test]
+fn sin_tail_chain_within_max_depth_walks_clean() {
+    let si = deep_sin_chain(MAX_VISIT_DEPTH / 4);
+    let stmt = Stmt {
+        id: 0,
+        kind: StmtKind::Si(si),
+        span: Span::new(0, 1),
+        annotations: vec![],
+        leading_trivia: vec![],
+    };
+
+    let mut probe = DepthProbe::new();
+    probe.visit_stmt(&stmt);
+    assert!(probe.exceeded_at.is_none());
 }
 
 #[test]
@@ -470,6 +536,7 @@ fn plain_func(name: u32) -> FuncDecl {
         body: None,
         annotations: vec![],
         leading_trivia: vec![],
+        kernel_head: false,
     }
 }
 

@@ -483,6 +483,7 @@ impl<'a> LoweringContextMaps<'a> {
             cli_record_fields_by_type,
             cli_adapter_active,
             kernel_lowering: KernelLowering::Device,
+            range_guard_i64_edges: true,
         }
     }
 
