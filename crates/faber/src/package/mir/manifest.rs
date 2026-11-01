@@ -1,11 +1,14 @@
-//! Product half of the package-MIR artifact manifest surface (RP5).
+//! Project product `[device]` settings into package-MIR preparation inputs.
 //!
-//! RP5: the compiler half of this module (artifact root/dir helpers, the
-//! `image.toml` writer, manifest validation, TOML escaping) moved to
-//! `radix-program/src/mir/manifest.rs`. The `[device]` manifest projection
-//! stays faber-side (ownership-freeze §4/§5.2): the product view reads the
-//! `[device]` table through faber's manifest helpers, and the compiler subset
-//! receives the resolved config through [`radix::program::mir::MirSeams`].
+//! Reads the governing `faber.toml` through the strict product parser and returns owned
+//! `DeviceManifestConfig`: named `f32` inputs, optional image selection, optional steps,
+//! and an explicit payload opt-in bit. Discovery/read/selection errors and zero steps
+//! return diagnostics; a discovered layout without a manifest yields an empty config.
+//! This does not validate input shapes, build a device image, or open a device.
+//!
+//! `faber_mir_seams` passes this projection to `radix::program::mir`, whose driver
+//! carries it into preparation. Portable-image encoding and manifest writing are owned
+//! by `radix::program::mir`; runtime selection is resolved separately by product commands.
 
 use std::path::Path;
 
@@ -13,11 +16,17 @@ use radix::module::diagnostics::Diagnostic;
 
 use radix::program::mir::DeviceManifestConfig;
 
-/// Read the package's `[device]` surface for the S1-6 device payload:
-/// `[device] inputs` (typed f32 host inputs), `[device] device` (the
-/// selection request recorded in the image), and `[device] steps` (the
-/// S5-U5b declared training step count). Absent manifest → no device
-/// declaration.
+/// Read device-image defaults for an input accepted by package-layout discovery.
+///
+/// Rounds manifest inputs to `f32` without shape/range validation. `reference` and `cpu`
+/// are filtered out of image selection, but their input maps are retained. `declared`
+/// is true exactly when the resulting input map is nonempty or selection is present:
+/// an explicit `auto` opts in, while steps alone or an empty table do not. `steps == None`
+/// leaves the image builder's default intact.
+///
+/// # Errors
+/// Returns discovery or strict manifest read/parse diagnostics, an unsupported device
+/// spelling, or `package_device_steps_zero`. Does not run full product validation.
 pub(super) fn manifest_device_config(
     input: &Path,
 ) -> Result<DeviceManifestConfig, Vec<Diagnostic>> {
@@ -29,9 +38,8 @@ pub(super) fn manifest_device_config(
     let manifest = super::super::read_manifest(&layout.manifest_path)
         .map_err(|diagnostic| vec![*diagnostic])?;
     let inputs = super::super::manifest_device_inputs(&manifest.device.inputs);
-    // `reference` and `cpu` record no device section (they run on the MIR runner
-    // and builds none): it projects to no selection here; `faber run`
-    // resolves it from the manifest itself.
+    // Image selection describes a portable device payload, not the in-process CPU or
+    // reference route. Filtering the request must not discard explicitly supplied inputs.
     let selection = super::super::manifest_device_choice(
         manifest.device.device.as_deref(),
         &layout.manifest_path,
@@ -44,9 +52,8 @@ pub(super) fn manifest_device_config(
         )
     })
     .map(super::super::DeviceChoice::selection);
-    // S5-U5b: a zero declared step count is a contradiction (a RepeatingStep
-    // program must drive at least one step) — fail closed at the point of
-    // use, never treated as "absent".
+    // This projection can be called after parsing without full product validation, so
+    // enforce the nonzero step invariant again rather than treating zero as unspecified.
     let steps = manifest.device.steps;
     if let Some(0) = steps {
         return Err(vec![

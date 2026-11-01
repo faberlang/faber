@@ -1,16 +1,15 @@
 //! Product policy and rendering for `faber cost`, a static report over validated MIR.
 //!
-//! Package discovery, analysis, linking, and MIR validation live in the package driver;
-//! `radix_mir::cost_sites` owns classification. This command copies sites and resolved function
-//! names out of the lowering callback, filters them, and builds versioned JSON or human text.
-//! It neither emits an artifact nor executes the input program. Cost units are relative classes,
-//! not time; foldable and uncosted sites are separate from numeric classes.
+//! Compiles a package to `ValidatedMir` through the same discovery/config
+//! front half as `faber check`, then classifies conversion and uncosted-extern
+//! sites. No emit. Cost units are relative classes, not time.
 //!
-//! Function IDs and optional source `DefId` values belong to the lowered program. Spans are byte
-//! ranges without file identity. The only source buffer loaded for display is the package entry:
-//! any span that fits that buffer receives its path and line, even if it originated in another
-//! module. Multi-file provenance is not verified by this display heuristic. Retained lines are
-//! UTF-8-safe, length-capped, and shared between sites on the same physical line.
+//! **Span rendering (U2 decider):** v1 has no multi-file def→path map. Site
+//! identity is function id + optional `DefId` + statement span. File context
+//! is attached from the package entry source when the span falls inside that
+//! buffer — not a new package-relative span type. Site `source_line` values
+//! are length-capped and interned per unique line so a hostile long line
+//! cannot amplify report memory with site count.
 //!
 //! Filtering precedes every roll-up, so totals describe visible sites only. Numeric sites sort
 //! by descending class, then uncosted and foldable sites; functions without visible sites vanish.
