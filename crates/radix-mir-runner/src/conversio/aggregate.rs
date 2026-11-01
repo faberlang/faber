@@ -1249,9 +1249,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
 
     /// Synthesize a fresh empty/zero value only for the direct target forms listed below.
     ///
-    /// JSON policy supplies only nihil/option nil. Valor policy also admits selected scalar and
-    /// collection zeros. `None` means the field is required without a declared default; it is
-    /// distinct from `Some(Value::Nil)`. Target aliases are not resolved by this helper.
+    /// JSON policy supplies only nihil/nullable nil, resolving aliases first. Valor policy
+    /// also admits selected direct scalar and collection zeros. `None` means the field is
+    /// required without a declared default; it is distinct from `Some(Value::Nil)`.
     fn missing_struct_field_default(
         &self,
         target: TypeId,
@@ -1260,7 +1260,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         let nullable = match missing_policy {
             MissingFieldPolicy::Json => {
                 self.types.nullable_inner(target).is_some()
-                    || matches!(self.types.get(target), Type::Primitive(Primitive::Nihil))
+                    || matches!(
+                        self.types.get(self.resolve_conversion_target(target)),
+                        Type::Primitive(Primitive::Nihil)
+                    )
             }
             MissingFieldPolicy::Valor => matches!(
                 self.types.get(target),

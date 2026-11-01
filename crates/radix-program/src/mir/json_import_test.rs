@@ -50,8 +50,7 @@ main {
     assert_eq!(host.stdout_lines, ["3", "11"]);
 }
 
-#[test]
-fn package_mir_applies_local_and_imported_json_field_defaults_at_depth() {
+fn run_json_defaults_fixture(source: &str) -> Vec<String> {
     let dir = crate::test_support::test_temp_dir("json-field-defaults");
     let src = dir.join("src");
     fs::create_dir_all(&src).expect("create sources");
@@ -73,13 +72,26 @@ locale = "en"
         "@ public\n@ json {}\nclass Data { mut int count\nmut f64 cfl = 0.5 }\n",
     )
     .expect("write imported model");
-    fs::write(
-        src.join("main.fab"),
+    fs::write(src.join("main.fab"), source).expect("write entry");
+    let mut host = BufferHost::default();
+    run_package_mir(
+        &Config::default(),
+        &src.join("main.fab"),
+        &crate::test_support::test_mir_seams(),
+        &mut host,
+    )
+    .expect("JSON defaults and nullable fields must decode through package MIR");
+    host.stdout_lines
+}
+
+#[test]
+fn package_mir_applies_local_and_imported_json_field_defaults_at_depth() {
+    let output = run_json_defaults_fixture(
         r#"import from "norma:json" json
 import from "./model" model
 
 @ json {}
-class LocalData { mut f64 cfl = 1.25 }
+class LocalData { mut f64 cfl = 0.5 + 0.75 }
 
 @ json {}
 class Envelope {
@@ -116,16 +128,78 @@ main {
     }
 }
 "#,
-    )
-    .expect("write entry");
+    );
+    assert_eq!(output, ["0.75", "1.5", "1.75", "required field"]);
+}
 
-    let mut host = BufferHost::default();
-    run_package_mir(
-        &Config::default(),
-        &src.join("main.fab"),
-        &crate::test_support::test_mir_seams(),
-        &mut host,
-    )
-    .expect("JSON field defaults must lower for local, imported, and nested genera");
-    assert_eq!(host.stdout_lines, ["0.75", "1.5", "1.75", "required field"]);
+#[test]
+fn package_mir_decodes_nullable_json_fields_with_defaults_atomically() {
+    let output = run_json_defaults_fixture(
+        r#"import from "norma:json" json
+import from "./model" model
+
+@ json {}
+class LocalData { mut f64 cfl = 0.5 + 0.75 }
+
+@ json {}
+class NullableEnvelope {
+    mut model.Data ∪ none child
+    mut list<LocalData ∪ none> local
+    mut map<string, model.Data ∪ none> index
+    mut f64 ∪ none ratio = 0.5
+    mut int note optional
+}
+
+fn attempt_nullable(string wire) → void {
+    do {
+        let json doc ← json.parse(wire)
+        let NullableEnvelope decoded ← doc ↦ NullableEnvelope
+        print decoded.child?.cfl coalesce (-1.0)
+        print decoded.local[0]?.cfl coalesce (-1.0)
+        print decoded.index["first"]?.cfl coalesce (-1.0)
+        print decoded.ratio
+        print decoded.note
+    }
+    catch err {
+        print "nullable conversion failed"
+    }
+}
+
+main {
+    attempt_nullable(«{"child":{"count":6},"local":[{}],"index":{"first":{"count":7}}}»)
+    attempt_nullable(«{"child":null,"local":[null],"index":{"first":null},"ratio":null,"note":null}»)
+    attempt_nullable(«{"local":[{}],"index":{"first":{"count":7}},"ratio":2.5,"note":8}»)
+    attempt_nullable(«{"child":{"count":6,"cfl":"bad"},"local":[{}],"index":{"first":{"count":7}}}»)
+    attempt_nullable(«{"local":[{"cfl":"bad"}],"index":{"first":{"count":7}}}»)
+    attempt_nullable(«{"local":[{}],"index":{"first":{}}}»)
+    attempt_nullable(«{"local":[{}],"index":{"first":null},"ratio":"bad"}»)
+    attempt_nullable(«{"local":[{}],"index":{"first":null},"note":"bad"}»)
+}
+"#,
+    );
+    assert_eq!(
+        output,
+        [
+            "0.5",
+            "1.25",
+            "0.5",
+            "0.5",
+            "none",
+            "-1",
+            "-1",
+            "-1",
+            "none",
+            "none",
+            "-1",
+            "1.25",
+            "0.5",
+            "2.5",
+            "8",
+            "nullable conversion failed",
+            "nullable conversion failed",
+            "nullable conversion failed",
+            "nullable conversion failed",
+            "nullable conversion failed",
+        ]
+    );
 }

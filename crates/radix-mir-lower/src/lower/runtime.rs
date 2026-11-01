@@ -4950,8 +4950,8 @@ impl FunctionBuilder<'_> {
         Some(sermo)
     }
 
-    /// Collect construction defaults for a `valor` conversion target; other sources return an empty
-    /// set.
+    /// Collect construction defaults for a `valor` or `json` conversion target; other sources
+    /// return an empty set.
     ///
     /// Defaults lower in the caller; failures propagate as `None`.
     fn valor_genus_struct_defaults(
@@ -4975,8 +4975,8 @@ impl FunctionBuilder<'_> {
     /// Walk supported struct/container target types, accumulating per-definition defaults.
     ///
     /// Every `Alias`/`Ref` layer is peeled, not just one: a target may be reached
-    /// through an alias of an alias. Only array, map-value, set, tensor, and option
-    /// wrappers recurse; other type families stop.
+    /// through an alias of an alias. Collection wrappers and nullable payloads recurse;
+    /// other type families stop.
     fn collect_type_struct_defaults(
         &mut self,
         ty: TypeId,
@@ -4990,6 +4990,10 @@ impl FunctionBuilder<'_> {
         }
         match self.types.get(ty).clone() {
             Type::Struct(def_id) => self.collect_struct_defaults(def_id, seen, defaults, span),
+            Type::Union(_) => match self.types.nullable_inner(ty) {
+                Some(inner) => self.collect_type_struct_defaults(inner, seen, defaults, span),
+                None => Some(()),
+            },
             Type::Array(inner)
             | Type::Queue(inner)
             | Type::Stack(inner)
