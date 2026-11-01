@@ -18,7 +18,7 @@
 //! runtime error or alternate-exit value stops iteration and identifies the failing lane. Setup
 //! errors have no lane. The helpers impose no step limit or deadline and use
 //! [`RunnerKernelPolicy::Execute`] for nested kernels; callers must admit suitable synchronous
-//! bodies. [`run_device_form_call_prepared`] returns one call's value and mutable rebindings,
+//! bodies. `run_device_form_call_prepared` returns one call's value and mutable rebindings,
 //! whereas the lane-sequence wrappers discard returns and keep rebindings in a local argument copy.
 
 use crate::host::Host;

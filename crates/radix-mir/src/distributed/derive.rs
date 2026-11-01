@@ -1,5 +1,4 @@
-//! Deterministic derivation of per-device partitions + the execution graph
-//! (MD2-D1, exit-gate bullet 1).
+//! Deterministic derivation of per-device partitions + the execution graph.
 //!
 //! `derive(program, facts)` is a **pure** function: identical `(program,
 //! facts)` produce identical output, byte-for-byte. Every iteration order is
@@ -8,9 +7,9 @@
 //!
 //! The derivation is also **total**: any input derives a deterministic
 //! result. Consistency rules (missing owners, conflicting replica contracts,
-//! undeclared byte contracts, cycles) are the fail-before-launch validation
-//! gate's (MD2-V1), not this function's — this module never rejects and
-//! never invents facts.
+//! undeclared byte contracts, cycles) belong to the fail-before-launch
+//! validation gate ([`crate::distributed::validate`]), not this function —
+//! this module never rejects and never invents facts.
 
 use crate::MirType;
 use crate::abi::MirKernelResourceAccess;
@@ -49,12 +48,13 @@ use crate::layout::MirTensorStorageLayout;
 ///    deduplicated per `(buffer, version, source, destination)`. The byte
 ///    count is the value's **declared** byte contract — never invented. A
 ///    buffer with no declared fact yields no transfer (an undeclared
-///    cross-device value fails the MD2-V1 completeness gate).
+///    cross-device value fails the completeness check of the validation
+///    gate).
 /// 4. **Replicated values** — a replicated buffer referenced on more than
 ///    one partition emits one [`CollectiveOperation`] broadcast (primary
 ///    replica → all participants) representing the replication composition;
-///    the per-copy copies are composed at MD3 from labeled host-staged
-///    transfers + local kernels (no collective library).
+///    the per-copy moves are composed by the executor from labeled
+///    host-staged transfers + local kernels (no collective library).
 /// 5. **Barriers** — one barrier per declared result row at its commit
 ///    boundary, with the participant partition set (every partition holding
 ///    or referencing the result's buffer).
@@ -243,8 +243,8 @@ fn append_transfers(
         let buffer = entry.identity.id;
         let Some(fact) = fact_for(facts, buffer) else {
             // No declared contract for the buffer: no value/byte facts to
-            // carry on a transfer. The completeness gate (MD2-V1) rejects a
-            // plan with an undeclared cross-device value.
+            // carry on a transfer. The completeness check of the validation
+            // gate rejects a plan with an undeclared cross-device value.
             continue;
         };
         let owner = buffer_owner(facts, default_owner, buffer);
