@@ -28,6 +28,50 @@ fn stub_function(artifact: &mut crate::artifact::HirArtifact) -> &mut radix_hir:
 }
 
 #[test]
+fn file_interface_identity_rejects_empty_provider_and_module_path() {
+    use crate::artifact::{FileInterfaceSnapshot, InterfaceLibraryIdentityWire};
+    for identity in [
+        InterfaceLibraryIdentityWire {
+            provider: String::new(),
+            package: Some("package".to_owned()),
+            module_path: vec!["module".to_owned()],
+        },
+        InterfaceLibraryIdentityWire {
+            provider: "provider".to_owned(),
+            package: None,
+            module_path: Vec::new(),
+        },
+    ] {
+        let mut artifact = stub_artifact();
+        artifact.resolver.file_interfaces.push((
+            Symbol(0),
+            FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
+                exports: Vec::new(),
+                unavailable: Vec::new(),
+                const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                identity: Some(identity),
+            },
+        ));
+        let error = decode(&encode(&artifact).expect("encode malformed identity"))
+            .expect_err("incomplete file-interface identity must fail closed");
+        assert!(
+            matches!(
+                error,
+                crate::error::HirArtifactError::MalformedSnapshot {
+                    kind: "file interface identity",
+                    ..
+                }
+            ),
+            "unexpected rejection: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn decode_accepts_intervallum_child_hir_ids() {
     let mut artifact = stub_artifact();
     let body = HirBlock::simple(
