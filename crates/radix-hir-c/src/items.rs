@@ -17,7 +17,7 @@
 //! `CodegenError` values. Partial state is discarded by the enclosing emission pass; no files are
 //! written, diagnostics rendered, or initializers executed by the compiler here.
 
-use crate::error::unsupported;
+use crate::error::{constant_cycle, unsupported};
 use crate::expr::{Operand, Value};
 use crate::names::Namer;
 use crate::ty::{Inner, Ty, classify, returns};
@@ -26,10 +26,12 @@ use handroll::FxHashSet;
 use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::ident::sanitize_ident;
 use radix_codegen_shared::names::prefixed_binding_name;
+use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
     DefId, HirConst, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind,
     HirLiteral, HirModule, HirParamMode, HirStatementKind,
 };
+use radix_lexer::Symbol;
 use std::fmt::Write as _;
 
 /// Checked C call surface of a same-module function or genus method.
@@ -97,6 +99,48 @@ pub(crate) struct FunctionText {
     exported: bool,
 }
 
+/// A constant and its source location in HIR, retained while initialization
+/// dependencies are ordered.
+#[derive(Clone, Copy)]
+enum ConstantSource<'a> {
+    Module(&'a HirItem, &'a HirConst),
+    Class(DefId, DefId),
+}
+
+struct ConstantNode<'a> {
+    def_id: DefId,
+    label: String,
+    value: &'a HirExpression,
+    class_key: Option<(DefId, Symbol)>,
+    source: ConstantSource<'a>,
+}
+
+struct ConstantDependencies<'a> {
+    module_constants: &'a handroll::FxHashSet<DefId>,
+    class_constants: &'a handroll::FxHashMap<(DefId, Symbol), DefId>,
+    found: &'a mut handroll::FxHashSet<DefId>,
+}
+
+impl HirVisitor for ConstantDependencies<'_> {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        match &expr.kind {
+            HirExpressionKind::Path(def_id) if self.module_constants.contains(def_id) => {
+                self.found.insert(*def_id);
+            }
+            HirExpressionKind::Field(base, name) => {
+                if let HirExpressionKind::Path(genus_id) = &base.kind
+                    && let Some(def_id) = self.class_constants.get(&(*genus_id, *name))
+                {
+                    self.found.insert(*def_id);
+                }
+            }
+            _ => {}
+        }
+        walk_expr(self, expr);
+    }
+}
+
+/// The file-scope text, in the order the translation unit needs it.
 /// File-scope fragments retained until entry emission finishes discovering calls and helpers.
 ///
 /// Empty strings/vectors mean no declarations of that category, not failure. Function linkage is
@@ -109,8 +153,9 @@ pub(crate) struct Items {
     pub(crate) genus_order: Vec<DefId>,
     /// Module and class constant storage declarations, preceding function text.
     pub(crate) constants: String,
-    /// Assignments for constants that cannot initialize at C file scope, in collection order.
-    /// Run before the entry body with its arena; rejected when emitting a module without `main`.
+    /// Assignments to module and class constants that cannot be initialized
+    /// at file scope (they allocate in the arena `main` owns); they run before
+    /// the entry block, in dependency order.
     pub(crate) initializers: String,
     /// Bodies and unnamed prototypes in collected function/method order.
     functions: Vec<FunctionText>,
@@ -137,6 +182,80 @@ impl Items {
         }
         out
     }
+}
+
+fn constant_initialization_order(nodes: &[ConstantNode<'_>]) -> Result<Vec<usize>, CodegenError> {
+    let indices: handroll::FxHashMap<_, _> = nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| (node.def_id, index))
+        .collect();
+    let module_constants: handroll::FxHashSet<_> = nodes
+        .iter()
+        .filter_map(|node| matches!(node.source, ConstantSource::Module(..)).then_some(node.def_id))
+        .collect();
+    let class_constants: handroll::FxHashMap<_, _> = nodes
+        .iter()
+        .filter_map(|node| node.class_key.map(|key| (key, node.def_id)))
+        .collect();
+    let mut edges = vec![Vec::new(); nodes.len()];
+    for (index, node) in nodes.iter().enumerate() {
+        let mut found = handroll::FxHashSet::default();
+        ConstantDependencies {
+            module_constants: &module_constants,
+            class_constants: &class_constants,
+            found: &mut found,
+        }
+        .visit_expr(node.value);
+        let mut dependencies: Vec<_> = found
+            .into_iter()
+            .filter_map(|def_id| indices.get(&def_id).copied())
+            .collect();
+        dependencies.sort_unstable();
+        edges[index] = dependencies;
+    }
+
+    fn visit(
+        index: usize,
+        nodes: &[ConstantNode<'_>],
+        edges: &[Vec<usize>],
+        state: &mut [u8],
+        stack: &mut Vec<usize>,
+        order: &mut Vec<usize>,
+    ) -> Result<(), CodegenError> {
+        if state[index] == 2 {
+            return Ok(());
+        }
+        if state[index] == 1 {
+            let start = stack
+                .iter()
+                .position(|active| *active == index)
+                .unwrap_or(0);
+            let mut names: Vec<_> = stack[start..]
+                .iter()
+                .map(|active| nodes[*active].label.as_str())
+                .collect();
+            names.push(nodes[index].label.as_str());
+            return Err(constant_cycle(&names.join(" -> ")));
+        }
+        state[index] = 1;
+        stack.push(index);
+        for dependency in &edges[index] {
+            visit(*dependency, nodes, edges, state, stack, order)?;
+        }
+        stack.pop();
+        state[index] = 2;
+        order.push(index);
+        Ok(())
+    }
+
+    let mut state = vec![0; nodes.len()];
+    let mut stack = Vec::new();
+    let mut order = Vec::with_capacity(nodes.len());
+    for index in 0..nodes.len() {
+        visit(index, nodes, &edges, &mut state, &mut stack, &mut order)?;
+    }
+    Ok(order)
 }
 
 /// The C storage class of one function text. A function another unit imports
@@ -282,18 +401,21 @@ impl Emitter<'_> {
                 }
             }
         }
-        for item in &hir.items {
-            if let HirItemKind::Constant(constant) = &item.kind {
-                let (declaration, initializer) = self.constant(item, constant)?;
-                items.constants.push_str(&declaration);
-                items.initializers.push_str(&initializer);
-            }
-        }
-        for item in &hir.items {
-            if let HirItemKind::Struct(_) = &item.kind {
-                let (declarations, initializers) = self.class_constants(item.def_id)?;
-                items.constants.push_str(&declarations);
-                items.initializers.push_str(&initializers);
+        let constant_nodes = self.constant_nodes(hir);
+        let init_order = constant_initialization_order(&constant_nodes)?;
+        for index in init_order {
+            let node = &constant_nodes[index];
+            match node.source {
+                ConstantSource::Module(item, constant) => {
+                    let (declaration, initializer) = self.constant(item, constant)?;
+                    items.constants.push_str(&declaration);
+                    items.initializers.push_str(&initializer);
+                }
+                ConstantSource::Class(genus_id, constant_id) => {
+                    let (declaration, initializer) = self.class_constants(genus_id, constant_id)?;
+                    items.constants.push_str(&declaration);
+                    items.initializers.push_str(&initializer);
+                }
             }
         }
         items.genus_order = order;
@@ -308,6 +430,43 @@ impl Emitter<'_> {
             });
         }
         Ok(items)
+    }
+
+    fn constant_nodes<'a>(&self, hir: &'a HirModule) -> Vec<ConstantNode<'a>> {
+        let mut nodes = Vec::new();
+        for item in &hir.items {
+            match &item.kind {
+                HirItemKind::Constant(constant) => nodes.push(ConstantNode {
+                    def_id: item.def_id,
+                    label: self.names.resolve_symbol(constant.name).to_owned(),
+                    value: &constant.value,
+                    class_key: None,
+                    source: ConstantSource::Module(item, constant),
+                }),
+                HirItemKind::Struct(genus) => {
+                    let genus_name = self.names.resolve_symbol(genus.name);
+                    for field in &genus.fields {
+                        if field.is_static()
+                            && let Some(value) = &field.init
+                        {
+                            nodes.push(ConstantNode {
+                                def_id: field.def_id,
+                                label: format!(
+                                    "{}.{}",
+                                    genus_name,
+                                    self.names.resolve_symbol(field.name)
+                                ),
+                                value,
+                                class_key: Some((item.def_id, field.name)),
+                                source: ConstantSource::Class(item.def_id, field.def_id),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        nodes
     }
 
     /// Admit only untargeted relative imports in package mode.

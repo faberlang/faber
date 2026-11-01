@@ -605,13 +605,14 @@ impl Emitter<'_> {
         self.loops = 0;
         self.returns = Returns::Main;
         self.current = None;
-        // Constants built at run time are set before the entry block runs.
+        // Run-time-built constants are set in dependency order before the entry
+        // block runs.
         let mut body = items.initializers.clone();
         if self.module_only && !body.is_empty() {
             // The initializer would run in no translation unit's `main`: a
             // module constant this target cannot carry statically refuses.
             return Err(unsupported(
-                "run-time module constant initializer without an entry",
+                "run-time constant initializer without an entry",
             ));
         }
         if !self.module_only {
