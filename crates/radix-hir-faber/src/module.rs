@@ -1,4 +1,20 @@
-//! Canonical Faber source emission for analyzed HIR.
+//! Assembly and per-module context for analyzed HIR-to-Faber source emission.
+//!
+//! `FaberCodegen` borrows the matching type arena and interner, accepts qualified import
+//! spellings, and reads HIR plus its presentation sidecar through `generate`. The caller
+//! must keep all IDs, symbols, and authored-form witnesses coherent with those arenas:
+//! this leaf does not resolve names or repeat semantic analysis. `radix-module` dispatch
+//! supplies analyzed input and normalizes presentation witnesses before calling the leaf.
+//!
+//! Generation installs presentation indexes, gathers names, then writes region, declarations,
+//! entry, and program-end trivia in that order. Builtin declarations are not authored output;
+//! test suite paths are reconstructed around consecutive test items. Rendering details live
+//! in `decl`, `expr`, `stmt`, and `types`, with locale spelling supplied by `surface`.
+//!
+//! Recovery expressions and legacy context-dependent `Cede` nodes fail before rendering.
+//! Authored-type errors are deferred during rendering but prevent returning any output.
+//! These checks are not a full HIR/presentation validator. Effects are confined to generator
+//! state and an in-memory writer: file writing, reparsing, and external tools belong to callers.
 
 use crate::surface::KeywordSurface;
 use crate::trivia::{TriviaIndex, write_leading_trivia};
@@ -14,25 +30,33 @@ use radix_lexer::{Interner, Span, Symbol, TokenKind};
 use radix_types::{TypeId, TypeTable};
 use std::cell::RefCell;
 
-/// Canonical Faber output from HIR re-emission.
+/// Owned Faber source returned after the emitter's rejection checks succeed.
+///
+/// This carrier is text, not an analyzed module or proof that a second parse/typecheck has
+/// succeeded. The caller chooses whether to write it, re-analyze it, or apply line wrapping.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FaberOutput {
-    /// Emitted Faber source, including a trailing newline when required by callers.
+    /// Complete emitted text, with construct and trivia newlines supplied by the writers.
+    ///
+    /// An empty module with no renderable presentation may yield an empty string. This field
+    /// adds no frontmatter or unconditional final newline beyond what rendering produced.
     pub code: String,
 }
 
-/// Canonical Faber code generator.
+/// Stateful source re-emitter borrowing one module's analyzed type and symbol arenas.
 ///
-/// Carries the per-unit fact pair — the analyzed [`TypeTable`] and the
-/// [`Interner`] — on the context itself (installed once at
-/// [`FaberCodegen::new`]) plus the resolved trivia index for the current
-/// generation; render methods read them through `&self`, so a fresh
-/// [`FaberCodegen::new`] with empty spellings reproduces trivia-free
-/// canonical output exactly.
+/// Construct with [`Self::new`], optionally install import spellings or normalization policy,
+/// then call [`Self::generate`] with matching HIR and presentation. Generation replaces the
+/// per-call name and presentation indexes, but retains the borrowed arenas, imported spellings,
+/// and normalization policy. Reuse is therefore only appropriate for coherent input against
+/// those same facts; the generator does not remap IDs between modules.
+///
+/// Interior mutability supports runtime-name scopes and recording the first type-rendering
+/// error through shared render methods. No rendered text escapes on a reported error.
 pub struct FaberCodegen<'a> {
-    /// Analyzed type facts for the unit being emitted.
+    /// Analyzed types; every `TypeId` in HIR, presentation, and import maps uses this arena.
     pub(crate) types: &'a TypeTable,
-    /// The unit's interner (symbol spelling resolution).
+    /// Matching symbol arena for HIR and presentation; numeric symbol IDs are not portable.
     pub(crate) interner: &'a Interner,
     /// Current unit bindings used to recover source names for runtime Figura
     /// leaves that retain a semantic `DefId` rather than a Symbol.
@@ -94,9 +118,11 @@ pub struct FaberCodegen<'a> {
     /// assignment, or effect-hoisted block); only these re-emit as
     /// `place.method(arg)`.
     pub(crate) numeric_twin_ids: FxHashSet<radix_hir::HirId>,
-    /// Ids of `empty` literals the checker rewrote into the typed zero; only
-    /// these re-emit as `empty` rather than `Type {}`.
+    /// Ids of empty literals rewritten to typed zero; only these recover the localized
+    /// empty-literal keyword rather than printing the synthesized `Type {}` form.
     pub(crate) empty_dense_ids: FxHashSet<radix_hir::HirId>,
+    /// Expression IDs authored with an inferred constructor head; these recover `_`
+    /// rather than exposing a typed constructor or bare literal produced by analysis.
     pub(crate) inferred_constructor_ids: FxHashSet<radix_hir::HirId>,
     /// `HirId` → authored axis-reduction call facts for the expression
     /// typecheck expanded from `t.summa(axis n)` / `t.media(axis n)`: those
@@ -110,7 +136,7 @@ pub struct FaberCodegen<'a> {
     pub(crate) destructure_bindings: FxHashMap<radix_hir::HirId, radix_hir::HirDestructureBinding>,
     /// Definitions whose awaited initializer used the `↢` spelling.
     pub(crate) await_assignment_bindings: FxHashSet<DefId>,
-    /// Locals authored `fixum T x = e` (D5.10), printed with `=`.
+    /// Locals authored as compile-time bindings (`fixum T x = e`), printed with `=`.
     pub(crate) compile_time_locals: FxHashSet<DefId>,
     /// Authored `ordo` enumerations by enum def id: emission re-sugars these
     /// with the `ordo` vocabulary and member discriminants.
@@ -123,7 +149,7 @@ pub struct FaberCodegen<'a> {
     /// index node's `HirId`: those nodes re-emit as `.label`, every other
     /// index read keeps `[i]`.
     pub(crate) tuple_label_accesses: FxHashMap<radix_hir::HirId, Symbol>,
-    /// Authored build-time embed paths (`insere "path"`, D8.10), keyed by the
+    /// Authored build-time embed paths (`insere "path"`), keyed by the
     /// folded literal's `HirId`: those literals re-emit as the embed.
     pub(crate) insere_exprs: FxHashMap<radix_hir::HirId, Symbol>,
     /// Authored template text and actual labels, keyed by application id.
@@ -132,15 +158,15 @@ pub struct FaberCodegen<'a> {
     /// runtime-provided local each introduced: those locals re-emit as the
     /// signature modifier, not as body statements.
     pub(crate) function_modifier_bindings: FxHashMap<DefId, radix_hir::HirFunctionModifierKind>,
-    /// Definitions authored with the keyword kernel declaration head; exactly
-    /// these functions re-emit `kernel name(..) [mode]` instead of the
-    /// `@ nucleum` annotation line (operator ruling 2026-10-30).
+    /// Definitions authored with the keyword kernel declaration head; these functions retain
+    /// that head. With normalization enabled, annotation-form kernels use the keyword head too.
     pub(crate) kernel_head_defs: FxHashSet<DefId>,
     /// Explicit normalization opt-in: every function carrying the kernel
     /// marker re-emits the keyword head, whatever the authored form was.
     /// Ordinary re-emission keeps both authored spellings and leaves this off.
     pub(crate) kernel_head_normalization: bool,
-    /// First malformed authored type form observed during emission.
+    /// First type-rendering or slot-ordinal error; `None` means none recorded this call.
+    /// Reset on presentation installation and taken before returning from generation.
     type_emission_error: RefCell<Option<CodegenError>>,
 }
 
@@ -161,11 +187,11 @@ impl std::fmt::Debug for FaberCodegen<'_> {
 }
 
 impl<'a> FaberCodegen<'a> {
-    /// Build a code generator for one emission over the given analyzed facts.
+    /// Borrow a coherent type table and interner for subsequent emission.
     ///
-    /// The type table and interner ride the context for the generator's
-    /// lifetime instead of threading through every emit signature; emission
-    /// methods read them through `&self`.
+    /// Starts with empty import/name/presentation indexes and kernel-head normalization off.
+    /// The caller must later supply HIR and presentation from these same arenas; construction
+    /// does not inspect or validate them. No files are read and neither borrowed arena is mutated.
     #[must_use]
     pub fn new(types: &'a TypeTable, interner: &'a Interner) -> Self {
         Self {
@@ -209,15 +235,14 @@ impl<'a> FaberCodegen<'a> {
 
     /// Install the import-contract spellings before [`Self::generate`].
     ///
-    /// `imported_type_spellings` / `imported_def_spellings` /
-    /// `imported_pattern_spellings` map imported nominal [`TypeId`]s and
-    /// [`DefId`]s to their qualified source spelling (`base.Vector3`); pass
-    /// empty maps when no import contract is available and imported types
-    /// fall back to `def_N`.
+    /// Clones and replaces all three maps; the caller retains its originals. Keys must use
+    /// the same [`TypeId`] and [`DefId`] namespaces as the HIR and type arena. Values must be
+    /// source spellings valid for the output reader: no escaping or resolution is performed.
     ///
-    /// `FxHashMap` parameters are intentional (mirrors `TypeTable` /
-    /// interner maps); do not generalize over `BuildHasher` for call-site
-    /// simplicity.
+    /// The maps respectively name imported nominal types, value/construction references, and
+    /// union-qualified variant patterns (`base.Kind.VARIANT`). Pattern keys also identify
+    /// imported variant constructors. Empty maps mean no imported spelling is available;
+    /// local-name lookup or synthetic `def_N` fallbacks then apply where needed.
     #[allow(clippy::implicit_hasher)]
     #[must_use]
     pub fn with_imported_spellings(
@@ -238,9 +263,9 @@ impl<'a> FaberCodegen<'a> {
     /// Opt in to the explicit kernel-head normalization: every function
     /// carrying the nucleum marker re-emits the keyword declaration head
     /// (`kernel name(..) [mode] ..`), whatever form the author wrote. The
-    /// ordinary re-emission this backend performs elsewhere keeps both
-    /// authored spellings; only an explicit normalization flips the
-    /// annotation-form kernels (operator ruling 2026-10-30).
+    /// ordinary re-emission keeps the authored distinction. `false` (the default) disables
+    /// normalization without clearing authored kernel-head witnesses. This replaces a policy
+    /// flag only; no HIR, annotations, or presentation are modified.
     #[must_use]
     pub fn with_kernel_head_normalization(mut self, normalize: bool) -> Self {
         self.kernel_head_normalization = normalize;
@@ -251,8 +276,11 @@ impl<'a> FaberCodegen<'a> {
 /// An empty presentation: no owners, no attachments, and a structural program
 /// end carrying no trivia.
 ///
-/// Used by bridge call sites that have no presentation data (loose `HIR`+types
-/// entries); rendering with it emits trivia-free canonical output.
+/// Used by callers without presentation data, including hand-built HIR. All authored-form
+/// collections are empty and the entry is treated as explicit, so an existing entry retains
+/// its keyword wrapper. The zero-valued program-end anchor and default span are placeholders
+/// local to this empty sidecar, not source identities. This cannot recover discarded comments,
+/// authored type forms, or other syntax distinctions from HIR alone.
 #[must_use]
 pub fn empty_presentation() -> HirPresentation {
     HirPresentation {
@@ -294,14 +322,31 @@ pub fn empty_presentation() -> HirPresentation {
 impl FaberCodegen<'_> {
     /// Generate canonical Faber source from analyzed HIR and its presentation.
     ///
-    /// Item trivia renders before each item (and before its annotation
-    /// sequence), entry trivia before the `incipit` keyword, and program-end
-    /// trivia before EOF.
+    /// `hir` and `presentation` must share identities with the borrowed type table and
+    /// interner. Authored-form and import facts must describe this HIR, not an earlier or
+    /// independently allocated tree. These coherence requirements are not exhaustively checked.
+    /// Pass [`empty_presentation`] only when loss of authored surface facts is acceptable.
+    ///
+    /// Declaration order is retained, excluding builtin items; consecutive tests regain their
+    /// suite wrappers. Leading trivia precedes annotations, entry trivia precedes its header,
+    /// and program-end trivia is last. An implicit entry stays unwrapped unless entry metadata
+    /// requires a header. Successful output is owned text, not a reparse/typecheck certificate.
+    ///
+    /// Mutates only generator-local indexes and error state. Pre-render rejection leaves the
+    /// previous indexes installed; later calls reinstall presentation after passing those gates.
     ///
     /// # Errors
     ///
-    /// Returns `CodegenError` if the HIR program contains error expressions that
-    /// cannot be represented in canonical Faber output.
+    /// Returns [`CodegenError`] for recovery expressions, legacy context-dependent `Cede`,
+    /// malformed authored type forms (including witness mismatches), or a type-slot ordinal
+    /// exceeding `u32::MAX`. Render-time type errors are recorded, then the first is returned
+    /// instead of the buffered source. Other missing names may use synthetic fallback spellings;
+    /// this is not a general validation pass for malformed or incompletely analyzed HIR.
+    ///
+    /// # Panics
+    ///
+    /// Arena lookups can panic for out-of-range symbols or type IDs. The caller must supply
+    /// coherent analyzed facts; in-range IDs from unrelated arenas are not detected.
     pub fn generate(
         &mut self,
         hir: &HirModule,
@@ -380,8 +425,12 @@ impl FaberCodegen<'_> {
         })
     }
 
-    /// Install every per-unit presentation fact on the generator. Called once
-    /// at the head of [`Self::generate`], before any item is emitted.
+    /// Replace per-call presentation indexes and clear the deferred error before rendering.
+    ///
+    /// Collections become sets or keyed maps for shared render-method lookup. Repeated keys
+    /// overwrite earlier entries; empty destructuring runs are ignored because they cannot
+    /// name a first statement. Coherence and uniqueness belong to the presentation producer.
+    /// The region and entry layout facts remain on the sidecar passed to assembly helpers.
     fn install_presentation(&mut self, presentation: &HirPresentation) {
         *self.type_emission_error.borrow_mut() = None;
         self.trivia = TriviaIndex::from_presentation(presentation);
@@ -575,8 +624,10 @@ impl FaberCodegen<'_> {
         }
     }
 
-    /// Keep emission running long enough to collect the first malformed-form
-    /// error, then make `generate` return it instead of emitting bad source.
+    /// Record the first deferred rendering error and return an internal `<error>` placeholder.
+    ///
+    /// Later errors do not replace the first. The placeholder keeps infallible text helpers
+    /// composable, but `generate` discards their entire buffer when the error slot is occupied.
     pub(super) fn record_type_emission_error(&self, error: CodegenError) -> String {
         let mut recorded = self.type_emission_error.borrow_mut();
         if recorded.is_none() {
@@ -613,8 +664,10 @@ impl FaberCodegen<'_> {
         })
     }
 
-    /// Emit the file's `regio NAME` declaration (D7.7) with its leading
-    /// trivia (the module doc), first in the file. Returns whether it rendered.
+    /// Emit the sidecar's optional `regio NAME` declaration and leading trivia first.
+    ///
+    /// Returns `false` without writing when no region is recorded. The next render slot's
+    /// trivia controls whether a separate blank line is needed after the declaration.
     fn write_region(
         &self,
         presentation: &HirPresentation,
@@ -753,6 +806,8 @@ fn item_suite_path(item: &HirItem) -> &[Symbol] {
     }
 }
 
+/// Number of suite names shared from the outermost suite inward, bounded by both paths.
+/// Comparing symbols requires the two paths to use the same interner.
 fn shared_prefix_len(open: &[Symbol], path: &[Symbol]) -> usize {
     open.iter().zip(path).take_while(|(a, b)| a == b).count()
 }
@@ -781,6 +836,7 @@ fn reject_unsupported_legacy_hir(hir: &HirModule) -> Result<(), CodegenError> {
     Ok(())
 }
 
+/// Find the first unsupported legacy expression in shared HIR visitor order, or `None`.
 fn find_unsupported_legacy_expr_in_program(
     hir: &HirModule,
 ) -> Option<(&'static str, &'static str, radix_lexer::Span)> {
@@ -789,12 +845,15 @@ fn find_unsupported_legacy_expr_in_program(
     finder.found
 }
 
+/// Read-only rejection scan retaining one issue, description, and original byte span.
 #[derive(Default)]
 struct UnsupportedLegacyExprFinder {
+    /// `None` until a legacy expression is found; subsequent expression visits stop recursing.
     found: Option<(&'static str, &'static str, radix_lexer::Span)>,
 }
 
 impl radix_hir::visit::HirVisitor for UnsupportedLegacyExprFinder {
+    /// Keep the first failure so output rejection is stable in traversal order.
     fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
         if self.found.is_some() {
             return;

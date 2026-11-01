@@ -1,14 +1,14 @@
-//! Source spelling recovery for canonical Faber emission.
+//! Source-name recovery from resolved HIR identities for Faber re-emission.
 //!
-//! HIR references definitions by `DefId`, while emitted Faber source must use
-//! identifiers. This module builds the small DefId-to-Symbol table that lets the
-//! pretty-printer recover source spellings from the shared interner.
+//! `collect_names` visits definitions in one module and returns a `DefId`-to-`Symbol` map.
+//! Symbols must be resolved with the same interner as the HIR. Imported spellings arrive
+//! separately on `FaberCodegen`; ambiguity helpers select local or imported variant IDs
+//! needing qualification, while `pattern` and `expr` choose the final printed path.
 //!
-//! This is not name resolution. Semantic analysis has already decided what each
-//! reference means; the backend only reverses that stable identity into a
-//! printable spelling. When a definition is absent from the collected table, the
-//! `def_N` fallback is deliberately synthetic so degraded backend output is
-//! visible instead of silently borrowing an unrelated spelling.
+//! This is not name resolution or identifier sanitization. Missing names become synthetic
+//! `def_N` spellings without a diagnostic, and builtin type identities are recognized only
+//! after checking the builtin ID range. No filesystem access or external tools are involved.
+//! Semantic analysis owns binding validity; `module` assembles these lookups before rendering.
 
 use handroll::FxHashMap;
 use radix_hir::visit::HirVisitor;
@@ -18,10 +18,9 @@ use radix_lexer::Symbol;
 impl super::FaberCodegen<'_> {
     /// Conversation-family identity of a compiler-owned frame struct.
     ///
-    /// WHY: `sermo`/`scrinium`/`meus`/`tuus` are builtin structs, not user
-    /// nominals, so their spelling projects through the target pack
-    /// (DECISIONS D6.16). A user definition never matches: only builtin
-    /// `DefId`s qualify.
+    /// Builtin frame structs project through the output locale, unlike user nominals.
+    /// Returns `None` for a non-builtin ID, an absent name, or a name not recognized by
+    /// `FrameFamily::from_latin`; a coincidentally named user struct never qualifies.
     pub(super) fn builtin_frame_family(
         &self,
         def_id: DefId,
@@ -57,8 +56,9 @@ impl super::FaberCodegen<'_> {
 
     /// Return the printable spelling for an already-resolved definition.
     ///
-    /// The fallback is for robustness at the output boundary, not a resolver.
-    /// A missing entry means the HIR did not expose a source name to this pass.
+    /// A collected symbol is copied through this generator's interner. A missing entry
+    /// returns `def_N`, where `N` is the numeric ID, without a diagnostic. That fallback
+    /// exposes incomplete name data; it is not evidence that the output will re-resolve.
     pub(super) fn name_for_def(&self, def_id: DefId, names: &FxHashMap<DefId, Symbol>) -> String {
         names.get(&def_id).map_or_else(
             || missing_def_spelling(def_id),
@@ -69,7 +69,9 @@ impl super::FaberCodegen<'_> {
     /// Spelling for a resolved reference that may be imported: imported
     /// nominals and union variants carry their qualified source spelling
     /// (`base.Vector3`, `manifestum.Cognita`) from the import contract, since
-    /// their `DefId` has no local name-table entry.
+    /// their `DefId` may have no local name-table entry. An installed imported spelling
+    /// wins even if the local map has an entry; otherwise `name_for_def` supplies the name
+    /// or synthetic fallback. No lookup is performed outside these in-memory maps.
     pub(super) fn name_for_def_imported(
         &self,
         def_id: DefId,
@@ -81,7 +83,10 @@ impl super::FaberCodegen<'_> {
             .unwrap_or_else(|| self.name_for_def(def_id, names))
     }
 
-    /// Prefer the collected binding name, falling back to the HIR placeholder.
+    /// Prefer the collected binding symbol, returning `fallback` when the definition is absent.
+    ///
+    /// Both symbols must belong to the module's interner. This chooses an identity without
+    /// resolving text or checking whether the fallback is a legal binding name.
     pub(super) fn resolved_binding_symbol(
         def_id: DefId,
         fallback: Symbol,
@@ -90,16 +95,21 @@ impl super::FaberCodegen<'_> {
         names.get(&def_id).copied().unwrap_or(fallback)
     }
 
-    /// Convert an interned symbol back into its source spelling.
+    /// Copy an interned source spelling into an owned string, without renaming or escaping.
+    ///
+    /// The symbol must belong to this generator's interner.
     pub(super) fn symbol_to_string(&self, sym: Symbol) -> String {
         self.interner.resolve(sym).to_owned()
     }
 
-    /// Collect `DefId` -> Symbol mappings for all definitions in the program.
+    /// Collect definition-to-symbol mappings exposed by HIR's visitor for one module.
     ///
     /// The collection pass keeps emission deterministic and cheap: expression,
     /// type, pattern, and declaration writers can print resolved references
-    /// without walking surrounding HIR to rediscover names.
+    /// without walking surrounding HIR to rediscover names. Folded constants' authored
+    /// initializers are also visited because they can contain locals absent from the folded
+    /// tree. Repeated IDs overwrite earlier entries; uniqueness is an upstream obligation,
+    /// not checked here. An empty module yields an empty map.
     pub(super) fn collect_names(&self, hir: &HirModule) -> FxHashMap<DefId, Symbol> {
         let mut collector = FaberNameCollector {
             names: FxHashMap::default(),
@@ -110,8 +120,8 @@ impl super::FaberCodegen<'_> {
 
     /// Union-qualified spellings (`Union.VARIANT`) for local variants whose
     /// bare name cannot re-resolve: the same variant name declared in two
-    /// local unions. (A local/imported collision cannot reach here — the
-    /// authored bare spelling would already fail check.)
+    /// local unions. Only top-level enum items contribute counts; an empty result means
+    /// no local name was repeated there. This does not check collisions with imports.
     pub(super) fn ambiguous_local_variant_spellings(
         &self,
         hir: &HirModule,
@@ -144,12 +154,16 @@ impl super::FaberCodegen<'_> {
     /// Imported variant def ids that must take the three-part pattern spelling
     /// (`ns.Union.VARIANT`): the bare variant name is declared by two imported
     /// namespaces, or collides with a local union variant. Every other
-    /// imported variant keeps the authored two-part `ns.VARIANT` form.
+    /// imported variant can use the shorter spelling chosen by its caller. Only imported
+    /// spelling strings with at least three dot-separated parts participate; the first part
+    /// is treated as the namespace and the last as the variant. The import contract must
+    /// supply that layout: this helper neither parses nor validates qualified identifiers.
     pub(super) fn imported_variants_needing_union_path(
         &self,
         hir: &HirModule,
     ) -> handroll::FxHashSet<DefId> {
-        // spelling "ns.Union.VARIANT" → (namespace, variant name) pairs.
+        // Count distinct namespaces, not definitions: two unions in the same namespace
+        // do not by themselves trigger this particular qualification rule.
         let mut namespaces_by_variant: handroll::FxHashMap<&str, handroll::FxHashSet<&str>> =
             handroll::FxHashMap::default();
         let mut defs_by_spelling: Vec<(DefId, &str)> = Vec::new();
@@ -190,21 +204,26 @@ impl super::FaberCodegen<'_> {
     }
 }
 
+/// Make missing name data visible without borrowing an unrelated source spelling.
 fn missing_def_spelling(def_id: DefId) -> String {
     format!("def_{}", def_id.0)
 }
 
+/// Visitor-local name map; shared HIR walkers own recursion and definition coverage.
 struct FaberNameCollector {
+    /// Definitions seen so far; later visits to the same ID replace the symbol.
     names: FxHashMap<DefId, Symbol>,
 }
 
 impl HirVisitor for FaberNameCollector {
+    /// Record names at declaration sites rather than guessing them from reference expressions.
     fn visit_def(&mut self, def_id: DefId, name: Symbol) {
         self.names.insert(def_id, name);
     }
 
-    // A folded static re-emits its authored initializer, whose locals (a
-    // `praefixum` body's bindings, D8.5) live only there.
+    /// Include locals in the authored initializer before walking the folded constant.
+    ///
+    /// Re-emission uses that initializer, so names confined to it still need map entries.
     fn visit_item(&mut self, item: &radix_hir::HirItem) {
         if let HirItemKind::Constant(konst) = &item.kind
             && let Some(authored) = konst
