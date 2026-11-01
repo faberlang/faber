@@ -4985,6 +4985,7 @@ impl FunctionLower<'_, '_> {
             _ => return Err(Decline::new("sermo materialization target")),
         };
         let (handle, _rep) = self.scalar(argument)?;
+        let region = self.recovery_region(conversion);
         // The fault crossing runs after the materialization; a channel no
         // crossing can serve declines the whole conversion before any code.
         let crossing = conversion.recovery.is_none();
@@ -5013,44 +5014,40 @@ impl FunctionLower<'_, '_> {
                 return self.define_result(destination, None, Rep::Unit);
             }
             Reply::Int => {
-                let fallback = match &conversion.recovery {
-                    Some(recovery) => self.scalar(recovery)?.0,
-                    None => self.builder.ins().iconst(types::I64, 0),
-                };
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_I64, &[handle, fallback])?,
                     Rep::Int,
                 )
             }
             Reply::Float => {
-                let fallback = match &conversion.recovery {
-                    Some(recovery) => self.scalar(recovery)?.0,
-                    None => self.builder.ins().f64const(0.0),
-                };
+                let default = self.builder.ins().f64const(0.0);
+                let fallback = self.sermo_fallback(conversion, default)?;
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_F64, &[handle, fallback])?,
                     Rep::Float,
                 )
             }
             Reply::Bool => {
-                let fallback = match &conversion.recovery {
-                    Some(recovery) => self.scalar(recovery)?.0,
-                    None => self.builder.ins().iconst(types::I8, 0),
-                };
+                let default = self.builder.ins().iconst(types::I8, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_I8, &[handle, fallback])?,
                     Rep::Bool,
                 )
             }
             Reply::Text => {
-                let fallback = self.sermo_fallback(conversion, types::I64)?;
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_TEXT, &[handle, fallback])?,
                     Rep::Text,
                 )
             }
             Reply::Bytes => {
-                let fallback = self.sermo_fallback(conversion, types::I64)?;
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
                 list_fallback = Some(fallback);
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_BYTES, &[handle, fallback])?,
@@ -5058,7 +5055,8 @@ impl FunctionLower<'_, '_> {
                 )
             }
             Reply::Strs => {
-                let fallback = self.sermo_fallback(conversion, types::I64)?;
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
                 list_fallback = Some(fallback);
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_STRS, &[handle, fallback])?,
@@ -5066,22 +5064,23 @@ impl FunctionLower<'_, '_> {
                 )
             }
             Reply::Valor => {
-                let fallback = self.sermo_fallback(conversion, types::I64)?;
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_VALOR, &[handle, fallback])?,
                     Rep::Opt,
                 )
             }
             Reply::Instant => {
-                let fallback = match &conversion.recovery {
-                    Some(recovery) => self.scalar(recovery)?.0,
-                    None => self.builder.ins().iconst(types::I64, 0),
-                };
-                let epoch = self
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
+                let mut epoch = self
                     .call_runtime(&abi::SERMO_MATERIALIZE_I64, &[handle, fallback])?
                     .ok_or_else(|| Decline::new("sermo materialize result"))?;
                 if crossing {
                     self.sermo_fault_crossing(handle)?;
+                } else {
+                    epoch = self.finish_sermo_region(handle, epoch, Rep::Int, region)?;
                 }
                 let convert::Num::Ins(code) =
                     convert::num_of(types, conversion.target_ty.semantic_id())
@@ -5100,8 +5099,8 @@ impl FunctionLower<'_, '_> {
             self.sermo_fault_crossing(handle)?;
         }
         let value = value.ok_or_else(|| Decline::new("sermo materialize result"))?;
+        let value = self.finish_sermo_region(handle, value, rep, region)?;
         let value = if rep == Rep::List {
-            let region = self.recovery_region(conversion);
             let recovery = match (&conversion.recovery, region, list_fallback) {
                 (Some(_), None, Some(fallback)) => Some((fallback, Rep::List)),
                 _ => None,
@@ -5119,16 +5118,44 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// The `⊥`-recovery operand of a materializing conversation, lowered to
-    /// an `i64` pointer carrier (the text, list or box handle), or the null
-    /// default when the conversion has none. A conversion without recovery
-    /// crosses its fault, so the null default is dead there — the runtime
-    /// records the fault and the crossing never uses the value.
-    fn sermo_fallback(&mut self, conversion: &MirConversion, default: ClType) -> Lowered<Value> {
-        Ok(match &conversion.recovery {
-            Some(recovery) => self.scalar(recovery)?.0,
-            None => self.builder.ins().iconst(default, 0),
-        })
+    /// Lower the `⊥` operand eagerly unless it names a detached recovery region.
+    ///
+    /// The runtime still needs a payload argument on a failed materialization;
+    /// for a detached region that value is dead because the failure flag branches
+    /// to the region before the result is stored.
+    fn sermo_fallback(&mut self, conversion: &MirConversion, default: Value) -> Lowered<Value> {
+        Ok(
+            match (&conversion.recovery, self.recovery_region(conversion)) {
+                (Some(recovery), None) => self.scalar(recovery)?.0,
+                _ => default,
+            },
+        )
+    }
+
+    /// Route a failed leaf materialization into its detached recovery region.
+    fn finish_sermo_region(
+        &mut self,
+        handle: Value,
+        value: Value,
+        rep: Rep,
+        region: Option<Block>,
+    ) -> Lowered<Value> {
+        let Some(region) = region else {
+            return Ok(value);
+        };
+        let failed = self
+            .call_runtime(&abi::SERMO_FAILED, &[handle])?
+            .ok_or_else(|| Decline::new("sermo fault state"))?;
+        self.finish_conversion(
+            value,
+            Some((
+                failed,
+                convert::Failure::Static("sermo materialization failed"),
+            )),
+            None,
+            rep,
+            Some(region),
+        )
     }
 
     /// The leaf-fault crossing for one materialized conversation.
