@@ -22,7 +22,7 @@
 //! `radix-program`. The runner, FMIR serializer, and Cranelift backend consume the resulting MIR.
 
 use handroll::{FxHashMap, FxHashSet};
-use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
+use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern, walk_program};
 use radix_hir::{
     DefId, HirArrayElement, HirBinOp, HirBlock, HirCape, HirCasuArm, HirConst, HirConversioTarget, HirExpression,
     HirExpressionKind, HirField, HirFunction, HirId, HirItem, HirItemKind, HirIteraMode, HirLiteral, HirLocal,
@@ -472,6 +472,7 @@ pub fn lower_analyzed_unit(
     ensure_tensor_bracket_index_array_types(unit.hir, &mut types);
     ensure_runtime_extent_shape_array_type(&mut types);
     ensure_applied_genus_self_types(unit.hir, &mut types);
+    ensure_discerne_variant_member_types(unit.hir, &mut types);
     if options.kernel_lowering == KernelLowering::Device {
         lane_form::ensure_lane_word_type(&mut types);
     }
@@ -1200,6 +1201,36 @@ fn ensure_enum_iteration_array_types(hir: &radix_hir::HirModule, types: &mut Typ
     drop(collector);
     for element in elements {
         types.ensure_array(element);
+    }
+}
+
+/// Pre-intern each discerne pattern's variant member type (`Type::Struct(variant_def)`).
+///
+/// The variant probe tests the scrutinee's tag with a positive runtime type check against the
+/// candidate variant's member type, comparing definition IDs only, so a NaN payload no longer
+/// fails its own recognition. Builders borrow the arena immutably, and member types are absent
+/// from the analyzed table (no source type spells them), so this pass interns the missing ones
+/// before body lowering. Imported, generic, and compiler-synthesized variants all appear as
+/// variant patterns in this HIR, and member types are keyed by variant definition, so one pass
+/// covers every probe site. Existing entries keep their identity.
+fn ensure_discerne_variant_member_types(hir: &radix_hir::HirModule, types: &mut TypeTable) {
+    struct VariantPatternCollector(FxHashSet<DefId>);
+
+    impl HirVisitor for VariantPatternCollector {
+        fn visit_pattern(&mut self, pattern: &HirPattern) {
+            if let HirPattern::Variant(def_id, _) = pattern {
+                self.0.insert(*def_id);
+            }
+            walk_pattern(self, pattern);
+        }
+    }
+
+    let mut collector = VariantPatternCollector(FxHashSet::default());
+    walk_program(&mut collector, hir);
+    for def_id in std::mem::take(&mut collector.0) {
+        if types.find_struct(def_id).is_none() {
+            types.intern(Type::Struct(def_id));
+        }
     }
 }
 

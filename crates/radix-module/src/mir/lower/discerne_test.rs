@@ -24,8 +24,15 @@ functio describe(Status status) → vacuum {
 }"#,
     );
 
-    assert!(dump.contains("construct variant def#"));
+    assert!(
+        dump.contains("type_check positive=true type#"),
+        "the probe must be a tag test: {dump}"
+    );
     assert!(dump.contains("branch %"));
+    assert!(
+        !dump.contains("construct variant def#"),
+        "the probe must not rebuild the scrutinee variant: {dump}"
+    );
     assert!(dump.contains("runtime diagnostic nota("));
 }
 
@@ -50,11 +57,59 @@ functio handle(Event event) → vacuum {
 }"#,
     );
 
-    assert!(dump.contains("construct variant def#"));
+    assert!(
+        dump.contains("type_check positive=true type#"),
+        "the probe must be a tag test: {dump}"
+    );
+    assert!(
+        !dump.contains("construct variant def#"),
+        "the probe must not rebuild the scrutinee variant: {dump}"
+    );
     assert!(dump.contains(".def#"));
     assert!(dump.contains("runtime diagnostic nota(_1)"));
     assert!(dump.contains("runtime diagnostic nota(_2)"));
     assert!(!dump.contains("non-literal discerne pattern"));
+}
+
+#[test]
+fn runs_discerne_nan_payload_without_unreachable() {
+    use crate::mir::{BufferHost, RunSourceError, run_source};
+
+    // A quiet NaN compares unequal to every value, itself included. A probe
+    // that rebuilt the candidate variant and tested whole-value equality
+    // therefore failed its own arm: every arm missed, lowering sealed the
+    // fallthrough `Unreachable`, and the runner refused the block. The tag
+    // probe must select the payload arm on variant identity alone and hand
+    // the NaN through.
+    let source = r#"
+discretio Messis {
+  Gravitas { fractus pondus },
+  Vacuum
+}
+
+functio metiris(Messis m) → fractus {
+  discerne m {
+    casu Gravitas sit pondus { redde pondus }
+    casu Vacuum { redde 0.0 }
+  }
+}
+
+incipit {
+  sit Messis quiet ← finge Gravitas { pondus = nonnumerus } ∷ Messis
+  nota metiris(quiet)
+}
+"#;
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(Target::HirTypeScript),
+    );
+    let mut host = BufferHost::default();
+    match run_source(&session, "discerne_nan.fab", source, &mut host) {
+        Ok(()) => assert_eq!(host.stdout_lines, ["NaN"], "the payload arm must run and keep the NaN"),
+        Err(RunSourceError::Stepper(errors)) => panic!("NaN payload discerne must run, got stepper errors: {errors:?}"),
+        Err(other) => panic!("NaN payload discerne must run, got: {other:?}"),
+    }
 }
 
 #[test]
