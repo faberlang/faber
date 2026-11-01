@@ -42,6 +42,8 @@ mod cargo;
 pub(crate) mod clif_build;
 #[cfg(all(feature = "mir-clif", feature = "runner"))]
 mod clif_jit;
+#[cfg(feature = "device-runtime")]
+pub mod cluster;
 mod cmd;
 /// Typed composite application/device plans and their serialized identity facts.
 pub(crate) mod composite_plan;

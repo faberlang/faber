@@ -238,6 +238,9 @@ pub enum Command {
     /// Run Faber source (single file, package, or archive)
     Run(RunArgs),
 
+    /// Execute prepared device entries as a worker in an explicitly configured job
+    Worker(WorkerArgs),
+
     /// Interactive runner REPL (accumulating cells, re-lowers each line)
     Repl(ReplArgs),
 
@@ -908,6 +911,9 @@ pub enum RunTarget {
 /// route.
 #[derive(clap::Args, Debug)]
 pub struct RunArgs {
+    /// Explicit worker placement and budgets for the logical device
+    #[arg(long, value_name = "TOPOLOGY")]
+    pub cluster: Option<PathBuf>,
     /// Device admission policy applied while compiling source.
     #[arg(long, value_enum, default_value = "explicit")]
     pub device_mode: DeviceMode,
@@ -1029,6 +1035,13 @@ pub struct RunArgs {
     /// Arguments passed to the interpreted program (after --)
     #[arg(allow_hyphen_values = true, last = true)]
     pub args: Vec<String>,
+}
+
+#[derive(clap::Args, Debug)]
+pub struct WorkerArgs {
+    /// Worker membership, device budgets and mutual TLS identity
+    #[arg(long, value_name = "FILE")]
+    pub config: PathBuf,
 }
 
 /// Arguments for the hidden FMIR image runner.
