@@ -1,5 +1,5 @@
 //! Whole-function kernel-plan resolution: the typed op scan that decides the
-//! single [`CollectionKernelPlan`] a kernel function carries.
+//! single `CollectionKernelPlan` a kernel function carries.
 //!
 //! Ownership: re-derive a kernel's plan from the function body's typed
 //! facts — the complete collection-op set, the ABI dispatch contract, the
@@ -10,7 +10,7 @@
 //! recipe constructors live in `crate::kernel_plan`.
 //!
 //! Boundary: input is a validated MIR kernel function, its ABI
-//! [`MirKernelSignature`], and the [`MirValidationContext`] arenas; output
+//! `MirKernelSignature`, and the [`MirValidationContext`] arenas; output
 //! is `Some(plan)` for a recipe-bearing body, `None` for a body whose plan
 //! the caller derives elsewhere (elementwise-only, lane-form,
 //! single-lane), or a typed [`PlanMappingError`].
@@ -18,7 +18,7 @@
 //! Invariants: one kernel carries at most one recipe, and the plan is
 //! decided by the body's complete op set — never by the first matching
 //! statement. A recipe op with no resolvable contract, plan, or shapes is
-//! an error, never a silent [`CollectionKernelPlan::Elementwise`] floor:
+//! an error, never a silent `CollectionKernelPlan::Elementwise` floor:
 //! elementwise is a decision this scan itself makes, and only for a body
 //! with no recipe op.
 //!
@@ -49,12 +49,12 @@ use crate::{
 
 /// The typed `MirCollectionOp` → `CollectionKernelPlan` mapping for one op
 /// under its resolved dispatch contract, through the shared plan pass
-/// ([`CollectionKernelPlan::from_contract`]).
+/// (`CollectionKernelPlan::from_contract`).
 ///
 /// Fail-closed: an op that has no recipe under the resolved contract is a
 /// [`PlanMappingError`], never a silent
-/// [`CollectionKernelPlan::Elementwise`] floor. Elementwise kernels are
-/// decided by the function-level scan ([`kernel_plan_for_function`]) from
+/// `CollectionKernelPlan::Elementwise` floor. Elementwise kernels are
+/// decided by the function-level scan (`kernel_plan_for_function`) from
 /// the body's complete op set; this op-level mapping admits recipe ops only
 /// — an elementwise op under a recipe contract is a dispatch/op mismatch
 /// and fails closed here too.

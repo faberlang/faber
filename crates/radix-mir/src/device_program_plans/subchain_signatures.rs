@@ -15,7 +15,7 @@
 //! Boundary: input is the subchain's synthetic MIR function, the recipe
 //! contract or op, the validation context, the consumed-output locals,
 //! and — for the source-aware forms — the original function the subchain
-//! was decomposed from. Output is a [`MirKernelSignature`] or a typed
+//! was decomposed from. Output is a `MirKernelSignature` or a typed
 //! [`PlanMappingError`].
 //!
 //! Invariant across the seam: a local must bind at the same element count
@@ -1179,7 +1179,7 @@ pub fn subchain_has_runtime_shaped_buffer(
 /// (the first at binding 0, the rest as extra inputs at the following
 /// bindings), then the outputs bind — the primary as the signature output,
 /// each additional consumed output as an extra output — all sized by
-/// [`data_flow_element_ty_and_count_or_runtime`] so a run-time-shaped tensor
+/// `data_flow_element_ty_and_count_or_runtime` so a run-time-shaped tensor
 /// binds at the [`crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT`] marker instead
 /// of failing the literal-dimension law. A run-time-shaped surface appends one
 /// count-one `u32` [`MirKernelResourceKind::RuntimeExtent`] channel after the
@@ -1187,7 +1187,7 @@ pub fn subchain_has_runtime_shaped_buffer(
 /// and the emitters' out-of-bounds guard reads it, so the generic launch
 /// geometry's rounded-up last workgroup cannot index past the last element.
 ///
-/// Why not [`MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry`]:
+/// Why not `MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry`:
 /// the whole-function ABI synthesis sizes every buffer with the literal-only
 /// `device_view_element_count`, so an elementwise subchain carrying a
 /// run-time-shaped intermediate is refused before emission. This builder is

@@ -1,7 +1,7 @@
 //! Plan resolution for decomposition subchains, plus the matmul shape
 //! readers and the scan plan the plan passes share.
 //!
-//! [`resolve_subchain_plan`] decides the single [`CollectionKernelPlan`] a
+//! [`resolve_subchain_plan`] decides the single `CollectionKernelPlan` a
 //! subchain kernel carries from the subchain's typed facts — exactly the
 //! inputs the whole-function scan (`mapping.rs`) consumes, so a subchain's
 //! plan is decided by the same law as a whole kernel's. `kernel_matmul_shapes`,
@@ -51,7 +51,7 @@ use crate::{MirCollectionOp, MirFunction, MirLayoutKind, MirType, MirValidationC
 /// is read by a later subchain, which the slice itself does not contain).
 ///
 /// A subchain whose op set carries no recipe resolves to
-/// [`CollectionKernelPlan::Elementwise`]: the decomposition pass only calls
+/// `CollectionKernelPlan::Elementwise`: the decomposition pass only calls
 /// here for slices it has already split at recipe boundaries, so the
 /// elementwise answer is the decided plan of an elementwise-only slice, not
 /// a fallback.

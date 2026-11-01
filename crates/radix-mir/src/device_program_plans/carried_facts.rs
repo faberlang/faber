@@ -14,7 +14,7 @@ use handroll::FxHashMap;
 /// from the kernel function's typed facts.
 ///
 /// `derived == None` (no recipe on the function) agrees only with the
-/// no-recipe [`CollectionKernelPlan::Elementwise`] carried plan; a carried
+/// no-recipe `CollectionKernelPlan::Elementwise` carried plan; a carried
 /// recipe must equal the derived plan exactly.
 #[must_use]
 pub fn carried_plan_agrees(
