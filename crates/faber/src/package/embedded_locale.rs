@@ -1,9 +1,13 @@
-//! Compressed reader-locale packs carried in the `faber` binary.
+//! Reader-locale packs embedded as gzip bytes, with lazy parsing and a process-local cache.
 //!
-//! Build.rs gzips `locale/<id>/pack.toml` into `OUT_DIR`. This module
-//! embeds those artifacts and decompresses **only** the selected locale
-//! before parsing with [`LocalePack::from_toml_str`]. Unused locales stay
-//! compressed.
+//! `build.rs` compresses `locale/<id>/pack.toml`; this module selects an exact locale ID,
+//! decompresses only its payload, and validates it with `LocalePack::from_toml_str`.
+//! `locale.rs` owns selection policy and conversion of load errors into product diagnostics.
+//! No runtime filesystem lookup, locale fallback, or external process is involved here.
+//!
+//! Successful loads return owned clones and populate a mutex-protected cache. Failures remain
+//! retryable; concurrent misses may parse the same pack independently. Embedded bytes are trusted
+//! build artifacts, but gzip, UTF-8, and pack errors are still returned explicitly.
 
 use flate2::read::GzDecoder;
 use radix::module::locale::{LocalePack, LocalePackLoadError};
@@ -12,10 +16,13 @@ use std::fmt;
 use std::io::Read;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-/// Locale ids with an embedded pack. Order matches the authoring tree.
+/// Exact, case-sensitive locale IDs accepted by the embedded loader, in a stable display order.
+///
+/// Keep this list and the byte selector aligned with `build.rs`'s `LOCALES` table.
 pub(crate) const EMBEDDED_LOCALE_IDS: &[&str] =
     &["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"];
 
+// Keep payloads compressed until selected; listing the available IDs does not decode them.
 const PACK_AR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale/ar.pack.toml.gz"));
 const PACK_EN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale/en.pack.toml.gz"));
 const PACK_HI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale/hi.pack.toml.gz"));
@@ -32,13 +39,17 @@ use std::cell::Cell;
 
 #[cfg(test)]
 thread_local! {
+    // Per-thread instrumentation keeps unrelated parallel tests out of a decode count.
     static DECOMPRESSIONS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Failure loading one embedded reader pack.
+/// Failure selecting or validating a reader pack carried by the binary.
+///
+/// Errors retain the failing stage and its underlying cause; the locale policy layer decides
+/// which diagnostic to show. No variant triggers a fallback to another locale.
 #[derive(Debug)]
 pub(crate) enum EmbeddedLocaleError {
-    /// `locale` is not one of [`EMBEDDED_LOCALE_IDS`].
+    /// The requested exact ID has no embedded payload; carries the unmodified request.
     UnknownLocale(String),
     /// Gzip decode of the selected pack failed.
     Decompress(std::io::Error),
@@ -76,7 +87,10 @@ impl std::error::Error for EmbeddedLocaleError {
     }
 }
 
-/// Gzip payload for one embedded locale. `None` if `locale` is unknown.
+/// Borrow the selected locale's static gzip payload without decompressing or caching it.
+///
+/// Matching is exact and case-sensitive. `None` means the ID is not embedded, including an
+/// empty string; aliases and fallback locale policy are deliberately not handled here.
 pub(crate) fn compressed_pack_bytes(locale: &str) -> Option<&'static [u8]> {
     match locale {
         "ar" => Some(PACK_AR),
@@ -91,7 +105,13 @@ pub(crate) fn compressed_pack_bytes(locale: &str) -> Option<&'static [u8]> {
     }
 }
 
-/// Decompress one gzip payload to the original pack.toml bytes.
+/// Decode one gzip stream into newly allocated bytes, without checking UTF-8 or pack syntax.
+///
+/// Intended for the trusted embedded payloads; no decompressed-size limit is imposed.
+/// Test builds count each call on the current thread, including failing calls.
+///
+/// # Errors
+/// Returns the decoder's I/O error for a malformed or unreadable gzip stream.
 pub(crate) fn decompress_gzip(gzip: &[u8]) -> Result<Vec<u8>, std::io::Error> {
     #[cfg(test)]
     DECOMPRESSIONS.with(|count| count.set(count.get() + 1));
@@ -101,12 +121,16 @@ pub(crate) fn decompress_gzip(gzip: &[u8]) -> Result<Vec<u8>, std::io::Error> {
     Ok(out)
 }
 
-/// Decompress and parse the embedded pack for `locale`, once per process.
+/// Return an owned, validated reader pack for an exact embedded locale ID.
 ///
-/// Only that locale's gzip blob is decoded. Other embedded packs stay
-/// compressed. The loader does not consult `share/`, an install prefix, or a
-/// sibling checkout. A successful parse is cached per locale; failures are
-/// not cached.
+/// A successful load is cached for the process and subsequent hits return clones. Only the
+/// requested pack is decompressed. Parsing occurs outside the cache lock, so concurrent misses
+/// can decode the same locale more than once. Poisoned locks are recovered rather than panicking.
+/// Failures are not cached, and no filesystem lookup or fallback is attempted.
+///
+/// # Errors
+/// Returns `EmbeddedLocaleError` for an unknown ID, gzip failure, invalid UTF-8, or rejected
+/// TOML/pack content. A failed load does not insert a cache entry.
 pub(crate) fn load_embedded_locale_pack(locale: &str) -> Result<LocalePack, EmbeddedLocaleError> {
     static CACHE: OnceLock<Mutex<HashMap<String, LocalePack>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Mutex::default);
@@ -117,6 +141,7 @@ pub(crate) fn load_embedded_locale_pack(locale: &str) -> Result<LocalePack, Embe
     {
         return Ok(pack.clone());
     }
+    // Parsing outside the mutex avoids blocking hits for other locales during decompression.
     let pack = parse_embedded_locale_pack(locale)?;
     cache
         .lock()
@@ -125,7 +150,8 @@ pub(crate) fn load_embedded_locale_pack(locale: &str) -> Result<LocalePack, Embe
     Ok(pack)
 }
 
-/// Decompress and parse the embedded pack for `locale`, uncached.
+/// Uncached load path, preserving selection, gzip, UTF-8, and pack-validation failures.
+/// Unknown IDs are rejected before any decompression is attempted.
 fn parse_embedded_locale_pack(locale: &str) -> Result<LocalePack, EmbeddedLocaleError> {
     let gzip = compressed_pack_bytes(locale)
         .ok_or_else(|| EmbeddedLocaleError::UnknownLocale(locale.to_owned()))?;
@@ -134,11 +160,13 @@ fn parse_embedded_locale_pack(locale: &str) -> Result<LocalePack, EmbeddedLocale
     LocalePack::from_toml_str(toml).map_err(EmbeddedLocaleError::Parse)
 }
 
+/// Reset the current test thread's decode count without clearing the process-wide pack cache.
 #[cfg(test)]
 fn reset_decompressions() {
     DECOMPRESSIONS.with(|count| count.set(0));
 }
 
+/// Read the current test thread's decode count.
 #[cfg(test)]
 fn decompressions() -> usize {
     DECOMPRESSIONS.with(Cell::get)

@@ -1,23 +1,20 @@
-//! FHIR package loading and loaded-package adaptation (product half).
+//! Product-side loading, graph adaptation, and execution of analyzed-HIR package artifacts.
 //!
-//! The FHIR package format is the portable analyzed-HIR interchange for Faber
-//! (contract: [`docs/factory/hir-artifact-fhir/fhir-package-contract.md`] in
-//! the radix repo). This module owns the faber product half of the contract:
+//! `load_package_fhir` reads an envelope and delegates decoding, integrity checks, and coherent
+//! per-module arena reconstruction to `radix::module::hir::package::load_package`. The format
+//! belongs to `radix-hir-fhir`; package writing belongs to `radix::program::fhir`. Loading does
+//! not lex, parse, resolve, or analyze the original module sources.
 //!
-//! - [`load_package_fhir`] loads a `.fhirpkg` envelope in a fresh process
-//!   with no lexer/parser/resolver/analyzer pass (FPF-5: the wire is the
-//!   `MessagePack` package envelope, schema v2; retired v1 postcard bytes are
-//!   rejected with the named legacy error);
-//! - [`loaded_package_to_analyzed`] rehydrates an [`AnalyzedProgram`] so the
-//!   existing Rust/FMIR/canonical-Faber assembly paths consume loaded units —
-//!   local imports resolve from the envelope's explicit link table, never
-//!   from the filesystem;
-//! - [`run_loaded_package_fhir`] runs a loaded package in-process.
+//! Adaptation consumes those loaded modules and their explicit local-link table to construct
+//! an `AnalyzedProgram`. `artifact_dir` anchors synthetic paths, not a source discovery walk.
+//! Unit-local IDs and their arenas stay together; linking/remapping belongs to `radix-program`.
+//! The adapter checks declared library names but neither locates nor verifies library contents.
 //!
-//! RP5: the writer half ([`radix::program::fhir::build_package_fhir`]) moved to
-//! `radix-program/src/fhir.rs` (compiler-owned). This module keeps only the
-//! Faber-side loader and execution adapter, which consume the typed artifact
-//! through the Faber analysis/MIR seams (ownership-freeze §5.3).
+//! Read/decode, frontmatter, dependency, and route-table failures return diagnostics, not partial
+//! packages. Graph reconstruction needs no source files, but duplicate-route diagnostics may
+//! try best-effort reads at synthetic module paths for context. Execution delegates to package
+//! MIR preparation and the runner with Faber's seams and the supplied host; host effects and
+//! runtime failures are possible, and external library preparation remains downstream policy.
 #![allow(dead_code)] // Binary build/run and lib tests exercise different surfaces.
 
 use radix::module::diagnostics::Diagnostic;
@@ -39,13 +36,16 @@ use std::path::{Path, PathBuf};
 // Loader
 // ---------------------------------------------------------------------------
 
-/// Load a FHIR package artifact source-independently.
+/// Read a `.fhirpkg` envelope and reconstruct its analyzed modules without source access.
 ///
-/// The format crate's `MessagePack` decoder runs the legacy postcard
-/// rejection, the package version gate, per-unit gates (unit schema + F3 +
-/// U2.3 referential integrity + source-hash consistency), and package-level
-/// module/dependency/link checks; the radix loader reconstructs each unit's
-/// arenas. Never reparses source.
+/// The compiler loader accepts the current MessagePack package format, rejects legacy postcard
+/// envelopes, validates package/unit versions, module/link tables, source hashes, and unit
+/// integrity, then rebuilds each module's matching HIR, type, symbol, and analysis state. It also
+/// reconstructs device-body metadata. This wrapper reads only `path`; it does not adapt the graph.
+///
+/// # Errors
+/// Returns a file-associated package diagnostic on read failure. Decode, integrity, and unit
+/// reconstruction failures carry issue `fhir_package_invalid` and the loader's error text.
 pub(crate) fn load_package_fhir(path: &Path) -> Result<LoadedHirPackage, Vec<Diagnostic>> {
     let bytes = fs::read(path).map_err(|error| {
         vec![fhir_diag(
@@ -66,14 +66,29 @@ pub(crate) fn load_package_fhir(path: &Path) -> Result<LoadedHirPackage, Vec<Dia
 // Loaded-package adapter
 // ---------------------------------------------------------------------------
 
-/// Rehydrate an [`AnalyzedProgram`] from a loaded FHIR package.
+/// Consume a validated loaded package and rebuild the package-analysis graph in memory.
 ///
-/// Local imports resolve from the envelope's explicit link table (binding →
-/// target module path), so the reconstructed package feeds the existing Rust,
-/// FMIR, Go, and canonical-Faber assembly paths without any filesystem or
-/// source access. Unit `namespace_exports` are rebuilt as
-/// `{ binding: target_module.export_names }` — the same values the direct
-/// analysis computed.
+/// Callers should use the compiler loader and must supply unique module paths, distinct module
+/// identities, and valid local links. This adapter does not enforce those preconditions: missing
+/// local-link targets are skipped. `artifact_dir` is joined with carried paths for node identity,
+/// entry, diagnostics, and placeholder library paths; it need not exist and is not canonicalized.
+/// Module-local semantic IDs are not merged or reallocated here.
+///
+/// Local namespace exports come from each target's carried export-name list, all marked
+/// `Publica`; original per-name visibility tiers are not reconstructed. Library imports receive
+/// private visibility and default spans. File interfaces, templates, and accumulated diagnostics
+/// start empty, and the resolver has no configured library home. The route table includes local
+/// handlers only. No library is read, installed, or proved available by this operation.
+///
+/// The marked entry is the sole root when present; otherwise all nodes become roots in map
+/// order and `entry` is `None`. Downstream qualification, linking, and emission still apply.
+/// Duplicate-route diagnostic rendering may attempt source reads at the synthetic paths;
+/// missing files do not prevent it from returning the route error.
+///
+/// # Errors
+/// Returns `fhir_frontmatter_invalid` for invalid carried entry-frontmatter TOML,
+/// `fhir_dependency_unresolved` for an import with no declared library name, or diagnostics
+/// from local route-table construction. No partial `AnalyzedProgram` is returned.
 pub(crate) fn loaded_package_to_analyzed(
     loaded: LoadedHirPackage,
     artifact_dir: &Path,
@@ -121,6 +136,8 @@ pub(crate) fn loaded_package_to_analyzed(
         .map(|module| namespace_exports_for_loaded(module, &loaded.modules, &units_by_module_path))
         .collect::<Vec<_>>();
 
+    // Establish all target identities before consuming modules so forward links need no lookup
+    // through source files. Each unit retains its own semantic arenas until package linking.
     let path_to_id = loaded
         .modules
         .iter()
@@ -202,10 +219,11 @@ pub(crate) fn loaded_package_to_analyzed(
     })
 }
 
-/// Contract invariant: every library import must be backed by a declared
-/// dependency coordinate in the envelope (the dependency record is the
-/// store's closure key). An import without a declared dependency fails
-/// before codegen with a structured error — never by reparsing source.
+/// Require every library import's package name to occur in the envelope's dependency table.
+///
+/// This is a name-membership check, not version/coordinate matching, closure verification, or
+/// library resolution. The first missing name returns `fhir_dependency_unresolved` with the
+/// importing module's synthetic path and a `package` argument, before downstream codegen.
 fn validate_declared_dependencies(
     loaded: &LoadedHirPackage,
     package_root: &Path,
@@ -233,9 +251,12 @@ fn validate_declared_dependencies(
     Ok(())
 }
 
-/// Per-unit binding → target module path map for the loaded package, keyed by
-/// unit path, consumed by `generate_package_rust`'s link-table sibling
-/// resolution.
+/// Build the explicit local-import lookup used by loaded-package assembly and MIR linking.
+///
+/// Both outer unit paths and inner target paths are joined to the same `artifact_dir` used for
+/// adaptation; neither is canonicalized or checked on disk. Every module gets an entry, even
+/// if its inner binding map is empty. The validated loader is expected to have rejected duplicate
+/// paths/bindings and missing targets; this projection itself performs no validation.
 pub(crate) fn loaded_links_by_unit_path(
     loaded: &LoadedHirPackage,
     artifact_dir: &Path,
@@ -251,9 +272,11 @@ pub(crate) fn loaded_links_by_unit_path(
     by_unit
 }
 
-/// Rebuild a module's `namespace_exports` from the explicit link table:
-/// `{ binding: target_module.export_names }` — the same values the direct
-/// package analysis computed for local imports.
+/// Rebuild local namespace-export maps from target export-name lists, not source resolution.
+///
+/// `by_path` must index the accompanying `modules` slice; an out-of-range index would panic.
+/// Missing targets are omitted, and a target with no exported names yields an empty inner map.
+/// All carried names receive `Publica` because the envelope does not carry visibility tiers.
 fn namespace_exports_for_loaded(
     module: &LoadedHirModule,
     modules: &[LoadedHirModule],
@@ -278,15 +301,25 @@ fn namespace_exports_for_loaded(
     exports
 }
 
-/// Run a loaded FHIR package in-process: reconstruct the package from the
-/// envelope, lower to FMIR, and execute with `host` — no Rust, no source.
-/// Local imports resolve from the envelope's explicit link table.
+/// Adapt and execute a loaded analyzed-HIR package through the package MIR runner route.
+///
+/// `loaded` must satisfy the adapter's validated-loader preconditions. Use the same
+/// `artifact_dir` for graph and link identities; no original local source tree is required.
+/// The compiler prepares/qualifies the package, links and lowers to validated MIR, constructs
+/// an in-memory FMIR package image, and runs it with device kernels refused. This wrapper does
+/// not write an image or invoke a generated-language toolchain. The host supplies arguments and
+/// receives program effects; preparation may resolve external libraries under downstream policy.
+///
+/// # Errors
+/// Propagates adaptation, host-argument, package preparation/link/lowering, image construction,
+/// and execution diagnostics. Effects already performed by `host` are not rolled back on error.
 pub(crate) fn run_loaded_package_fhir<H: radix::module::mir::Host + ?Sized>(
     config: &Config,
     loaded: LoadedHirPackage,
     artifact_dir: &Path,
     host: &mut H,
 ) -> Result<(), Vec<Diagnostic>> {
+    // Preserve the explicit link lookup before adaptation consumes the envelope's modules.
     let links = loaded_links_by_unit_path(&loaded, artifact_dir);
     let package = loaded_package_to_analyzed(loaded, artifact_dir)?;
     radix::program::mir::run_package_mir_from_loaded(
@@ -302,10 +335,12 @@ pub(crate) fn run_loaded_package_fhir<H: radix::module::mir::Host + ?Sized>(
 // Diagnostics
 // ---------------------------------------------------------------------------
 
+/// Attach the artifact or synthetic module path to a product package error.
 fn fhir_diag(path: &Path, message: impl Into<String>) -> Diagnostic {
     crate::package_diagnostic_error(message).with_file(path.display().to_string())
 }
 
+/// Add a machine-readable issue without replacing the loader's explanatory message.
 fn fhir_issue_diag(path: &Path, issue: &'static str, message: impl Into<String>) -> Diagnostic {
     fhir_diag(path, message).with_arg("issue", issue)
 }
