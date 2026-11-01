@@ -5,7 +5,7 @@ use crate::kernel_plan::PlanValidationError;
 use radix_hir::DefId;
 use std::fmt;
 
-/// Device-program validation failure (see `DeviceProgram::validate`).
+/// Device-program validation failure (see [`DeviceProgram::validate`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceProgramError {
     /// The program declares no kernels.

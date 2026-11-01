@@ -3,10 +3,10 @@
 //! [`build_device_program`] consumes a `ValidatedMir` view plus its matching interner, device
 //! function metadata, companion relations, and optional training facts. It selects admitted device
 //! entries, folds static shapes, derives ABI signatures and algorithmic plans, and decomposes
-//! supported multi-operation bodies when necessary. It returns a `DeviceProgram`, separate
+//! supported multi-operation bodies when necessary. It returns a [`DeviceProgram`], separate
 //! `DeviceSemantics`, and an effective step count; it does not lower source syntax or emit code.
 //!
-//! `DeviceProgram` owns kernel declarations, launch references, the execution-lifetime regime,
+//! [`DeviceProgram`] owns kernel declarations, launch references, the execution-lifetime regime,
 //! and explicit result observations. [`BufferId`] and [`LaunchId`] are program-local identities;
 //! launch kernel indices address the kernel vector, whereas kernel function IDs refer back to MIR.
 //! Element types still require the matching type/layout tables. Semantic values, write generations,
@@ -21,7 +21,7 @@
 //! records in `registry.rs`. [`launch_geometry`] derives geometry from actual call-site shapes
 //! when static dispatch facts are insufficient.
 //!
-//! Public schema records are mutable data, not a validation token. `DeviceProgram::validate`
+//! Public schema records are mutable data, not a validation token. [`DeviceProgram::validate`]
 //! checks structural consistency; [`DeviceProgram::validate_with_semantics`] additionally checks
 //! carried facts and derived submission regions. Neither proves target capability or executes a
 //! kernel. Construction returns typed failures for unsupported or contradictory facts, and returns
