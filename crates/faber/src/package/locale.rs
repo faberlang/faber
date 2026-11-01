@@ -1,3 +1,24 @@
+//! Product reader-locale selection and independent diagnostic-locale configuration.
+//!
+//! Package inputs supply discovery/manifest context; CLI options select a reader
+//! override and optionally a separate message pack. Reader selection here is
+//! trimmed CLI id, manifest id, then `en`. A manifest pack path or package-local
+//! `locale/<id>.toml` takes precedence over embedded data; a selected file that
+//! fails to load is an error, never a reason to silently use the embedded pack.
+//! File/embedded package selections must report exactly the requested pack id.
+//!
+//! Returns owned packs and driver `Config` values, not parsed source or HIR.
+//! A CLI reader override is explicit in `Config`; package/default packs are not,
+//! so per-file frontmatter remains the downstream source loader's responsibility
+//! in `radix-program` and the module driver. The returned diagnostic pack is a
+//! separate rendering input and is not updated by later per-file selection.
+//!
+//! Discovery and pack loading may read files; embedded decoding/caching belongs
+//! to `embedded_locale.rs`. Failures return boxed structured diagnostics without
+//! printing, exiting, writing package files, or launching processes. Conversion
+//! targets and stdin emit packs deliberately bypass package lookup. Callers in
+//! the build and emit commands decide when to use these different entry points.
+
 use radix::module::codegen::Target;
 use radix::module::diagnostics::Diagnostic;
 use radix::module::driver::{Config, LocalePackLoader};
@@ -10,24 +31,35 @@ use super::manifest::{FaberManifest, manifest_for_spec};
 use radix::program::discovery::PackageSpec;
 use radix::program::paths::normalize_path;
 
+/// Product reader default when no command/package locale is selected.
+///
+/// This is an embedded pack id, not a diagnostic-only language setting or an
+/// explicit override of a source file's frontmatter.
 pub const DEFAULT_CODE_LOCALE: &str = "en";
 
-/// Load a conversion target from the embedded pack set. Conversion targets
-/// are command-wide and must not vary with the first input package.
+/// Load a command-wide conversion target from the embedded reader-pack set.
+///
+/// `locale` is used exactly as supplied: this entry point neither trims it nor
+/// consults package files. Returns an owned pack (possibly cloned from the
+/// embedded loader's process cache), so conversion targets cannot vary with the
+/// first input package. Unlike package selection, it does not recheck the pack id.
 ///
 /// # Errors
 ///
-/// Returns an error when no embedded pack exists for `locale`; the diagnostic
-/// names the embedded reader-locale ids.
+/// Returns a configuration diagnostic for an unknown id, decompression, UTF-8,
+/// parse, or pack-validation failure. The diagnostic names the requested locale
+/// and available embedded ids; it has no input file attached here.
 pub fn embedded_conversion_locale_pack(locale: &str) -> Result<LocalePack, Box<Diagnostic>> {
     load_embedded_locale_pack(locale)
         .map_err(|err| Box::new(embedded_load_diagnostic(locale, &err)))
 }
 
+/// Stable embedded-id listing for diagnostics, without probing package-local packs.
 fn embedded_locales_list() -> String {
     EMBEDDED_LOCALE_IDS.join(", ")
 }
 
+/// Wrap any embedded decode/load failure with configuration status and actionable ids.
 fn embedded_load_diagnostic(locale: &str, err: &EmbeddedLocaleError) -> Diagnostic {
     let embedded_locales = embedded_locales_list();
     crate::exit_status::config_diagnostic_error(format!(
@@ -38,22 +70,28 @@ fn embedded_load_diagnostic(locale: &str, err: &EmbeddedLocaleError) -> Diagnost
     .with_arg("embedded_locales", embedded_locales)
 }
 
-/// The product's embedded reader-pack set, as a driver [`LocalePackLoader`].
+/// Expose embedded reader packs through the driver's `LocalePackLoader` seam.
 ///
-/// Frontmatter `+++ locale = "\u{2026}" +++` resolution in the module driver
-/// consults this seam when the workspace language-pack root cannot serve the
-/// id, so an installed binary reads a declared locale with no checkout beside
-/// it (`faber build -t llvm-text` on a Latin source must not fall back to the
-/// English pack on the published binary).
+/// Constructing the loader does not load a pack. Later frontmatter resolution
+/// invokes it when the configured filesystem locale root cannot serve an id,
+/// allowing installed binaries to honor declared locales without a checkout.
+/// The callback uses exact ids, does not consult package overrides, and returns
+/// decode/validation failures as strings for the driver's locale diagnostic.
 pub fn embedded_locale_pack_loader() -> LocalePackLoader {
     LocalePackLoader::new(|locale| load_embedded_locale_pack(locale).map_err(|err| err.to_string()))
 }
 
-/// Build the product-default code config for inputs without package context.
+/// Build a default driver config without discovering a package or reading a manifest.
+///
+/// Installs `target`, the embedded frontmatter loader, and the product-default
+/// `en` pack. That pack is a non-explicit session default, so downstream source
+/// frontmatter can replace it. Does not qualify target availability or return a
+/// separate diagnostic pack; callers may render through `config.locale_pack`.
 ///
 /// # Errors
 ///
-/// Returns an error if the embedded product-default `en` pack cannot be loaded.
+/// Returns the embedded-load configuration diagnostic if the default pack cannot
+/// be decoded or validated; no fallback reader language is substituted.
 pub fn default_config_with_locale(target: Target) -> Result<Config, Box<Diagnostic>> {
     let pack = embedded_conversion_locale_pack(DEFAULT_CODE_LOCALE)?;
     Ok(Config::default()
@@ -62,18 +100,27 @@ pub fn default_config_with_locale(target: Target) -> Result<Config, Box<Diagnost
         .with_locale_pack(pack))
 }
 
-/// Build a driver config (code locale) and the pack used for diagnostic rendering.
+/// Build a package-aware driver config and an independently selected rendering pack.
 ///
-/// Code locale (`cli_locale` / manifest / frontmatter) drives lexing and sits on
-/// `Config::locale_pack`. Diagnostics locale (`cli_diagnostics_locale`) drives
-/// message templates only. When diagnostics locale is omitted, the code pack is
-/// reused for rendering. When no code locale is selected explicitly, the
-/// product default is the English `en` code pack.
+/// `input` must be discoverable as a package/source input. Reader selection is
+/// CLI id, manifest id, then `en`, loaded by `load_locale_pack_for_input`.
+/// `Some(cli_locale)` marks the resulting pack explicit so it wins over source
+/// frontmatter; without it the pack remains a session default. This function
+/// does not read frontmatter itself. The target is installed without an
+/// availability check, and the embedded frontmatter loader is always installed.
+///
+/// A diagnostics override loads a message pack separately without changing the
+/// reader config. With no override, the selected reader pack is cloned for
+/// rendering, not the pack a later per-file frontmatter decision might select.
+/// The optional result follows the resolver API; current successful reader
+/// resolution always yields a pack, so this function currently returns `Some`
+/// for rendering as well. It does not itself render messages.
 ///
 /// # Errors
 ///
-/// Returns an error when package discovery, reader-locale selection, or
-/// diagnostic-locale resolution fails.
+/// Returns structured discovery/manifest or pack-selection diagnostics, including
+/// empty CLI ids, missing/invalid packs, and selected pack-id mismatch. Reader
+/// resolution precedes diagnostic selection, so its failures take priority.
 pub fn config_with_locale(
     target: Target,
     input: &Path,
@@ -96,15 +143,20 @@ pub fn config_with_locale(
     Ok((config, diagnostic_pack))
 }
 
-/// Build the code and diagnostic config for the non-package `faber build` lane.
+/// Build locale configuration for the single-file compiler route with CLI locale flags.
 ///
-/// The caller uses this when a CLI locale option is present; `config_with_locale`
-/// makes `--locale` explicit so it overrides source frontmatter, while the
-/// development locale root keeps workspace packs available during compilation.
+/// A reader override uses `config_with_locale` and is explicit over frontmatter.
+/// A diagnostics-only override instead retains the same non-explicit English
+/// reader default as a build with no locale flags; it must not import a package's
+/// manifest locale as a side effect of changing message rendering. With neither
+/// flag, this helper follows `config_with_locale` rather than that special case.
+/// Adds a development filesystem locale root when discoverable, while retaining
+/// the embedded loader for installations without that root.
 ///
 /// # Errors
 ///
-/// Returns locale resolution errors from [`config_with_locale`].
+/// Returns default-pack, package-aware locale, or diagnostic-pack resolution
+/// failures. The diagnostics-only stdin case uses embedded packs without discovery.
 pub(super) fn single_file_build_config_with_locale(
     target: Target,
     input: &Path,
@@ -130,9 +182,17 @@ pub(super) fn single_file_build_config_with_locale(
     Ok((config.with_dev_locale_root(), diagnostic_pack))
 }
 
-/// Resolve the pack used for diagnostic message rendering.
+/// Select a rendering pack without mutating the supplied reader pack or config.
 ///
-/// Chain: `--diagnostics-locale` → code pack → none (catalog English).
+/// `Some(cli_diagnostics_locale)` is trimmed and resolved as an explicit locale:
+/// stdin (`input == "-"`) uses embedded data, other inputs use package-aware file
+/// selection. Without an override, clone `code_pack`; `None` then means rendering
+/// should use catalog English, not that a pack load failed or is pending.
+///
+/// # Errors
+///
+/// Returns a usage diagnostic for an empty override, or propagates discovery,
+/// manifest, embedded/file pack loading, and pack-id mismatch diagnostics.
 pub(crate) fn resolve_diagnostics_locale_pack(
     input: &Path,
     cli_diagnostics_locale: Option<&str>,
@@ -156,20 +216,35 @@ pub(crate) fn resolve_diagnostics_locale_pack(
     Ok(code_pack.cloned())
 }
 
-/// Load the reader pack selected by CLI locale or package manifest.
+/// Discover an input's package context and load its selected reader pack.
+///
+/// Selection uses a nonempty trimmed CLI id, otherwise the trimmed manifest id,
+/// otherwise `DEFAULT_CODE_LOCALE`. Does not inspect source frontmatter. File
+/// precedence is an applicable manifest pack path, then an existing
+/// `locale/<id>.toml` under the selection root, then the embedded pack. The root
+/// is the manifest's parent for manifest-backed inputs and the discovered source
+/// root for manifestless inputs. A CLI id differing from the manifest's authored
+/// id bypasses its pack path, but may still select a package-local file.
+///
+/// A chosen file is authoritative: unreadable/invalid content fails rather than
+/// falling back to embedded data. Every loaded pack id must equal the selected
+/// id exactly. Success currently always returns `Some(pack)`; `None` is retained
+/// in the signature for consumers accepting an optional locale loader result.
+/// This function does not mark any driver config explicit; its caller does that.
 ///
 /// # Errors
 ///
-/// Returns an error when package discovery or manifest loading fails, when the
-/// `--locale` value is empty, or when the selected pack is missing or its id
-/// does not match the selected locale.
+/// Returns package discovery/manifest failures, a usage diagnostic for an empty
+/// CLI id, or configuration diagnostics for missing/invalid packs and mismatched
+/// ids. Discovery happens before CLI-id validation. A vanished validated manifest
+/// is a failure; a legitimately manifestless input is not.
 pub fn load_locale_pack_for_input(
     input: &Path,
     cli_locale: Option<&str>,
 ) -> Result<Option<LocalePack>, Box<Diagnostic>> {
     let spec = discover_package(input)?;
-    // A validated manifest that disappeared is a diagnostic (FBR-P1-001);
-    // legacy manifestless inputs legitimately have none.
+    // Preserve discovery's manifest-backed distinction: a vanished validated
+    // manifest is an error, not permission to silently change locale policy.
     let manifest = manifest_for_spec(&spec)?;
     let manifest_path = spec
         .manifest_backed
@@ -182,6 +257,10 @@ pub fn load_locale_pack_for_input(
     Ok(Some(pack))
 }
 
+/// Choose an id without loading it: trimmed CLI value, manifest value, then `en`.
+///
+/// Only an empty CLI value is rejected here; manifest validation and subsequent
+/// pack loading own other invalid or unknown ids. No case/alias normalization occurs.
 fn selected_locale<'a>(
     cli_locale: Option<&'a str>,
     manifest: Option<&'a FaberManifest>,
@@ -205,6 +284,8 @@ fn selected_locale<'a>(
     Ok(manifest_locale.unwrap_or_else(|| DEFAULT_CODE_LOCALE.to_owned()))
 }
 
+/// Load one authoritative file selection or the embedded pack, requiring exact id equality.
+/// File failures propagate unchanged; embedded failures gain the input path.
 fn load_selected_locale_pack(
     input: &Path,
     package_root: &Path,
@@ -230,8 +311,13 @@ fn load_selected_locale_pack(
     Ok(pack)
 }
 
-/// Manifest `[locale] pack` path, else package-local `locale/<locale>.toml`
-/// when that file exists. `None` means the embedded pack is the source.
+/// Choose a normalized pack path, or `None` to select embedded data.
+///
+/// Honor `[locale] pack` when there is no CLI override or the manifest's raw id
+/// exactly equals the selected id; the pack path is trimmed but that id comparison
+/// is not. Otherwise try `locale/<locale>.toml` if it exists. Manifest pack paths
+/// are selected even when absent. Normalization is lexical, not canonicalization
+/// or a containment check; file loading owns the eventual I/O/validation failure.
 fn file_locale_pack_path(
     package_root: &Path,
     locale: &str,
@@ -255,6 +341,11 @@ fn file_locale_pack_path(
     package_pack.exists().then_some(package_pack)
 }
 
+/// Parse/validate a selected file and reject a metadata id differing from `locale`.
+///
+/// Load failures identify the input, requested locale, and pack path; id mismatch
+/// also fails with configuration status. A bad override must not silently change
+/// the source's language by falling back to another pack.
 fn load_locale_pack_from_file(
     input: &Path,
     locale: &str,
@@ -287,6 +378,8 @@ fn load_locale_pack_from_file(
     Ok(pack)
 }
 
+/// Use the manifest parent when present, else the discovered source root for loose inputs.
+/// This is the pack-selection base, not necessarily `PackageSpec::package_root`.
 fn package_root_for_selection(spec: &PackageSpec, manifest_path: Option<&Path>) -> PathBuf {
     manifest_path
         .and_then(Path::parent)
@@ -296,10 +389,14 @@ fn package_root_for_selection(spec: &PackageSpec, manifest_path: Option<&Path>) 
 /// Resolve a CLI reader locale to a pack for single-file emit while retaining
 /// the structured diagnostic produced by package discovery and locale loading.
 ///
-/// File input uses the package-aware resolver (manifest pack path, else
-/// package-local pack, else the embedded pack); stdin uses the embedded pack
-/// directly, since there is no package context to consult. An omitted locale
-/// selects the product-default `en` pack.
+/// Chooses the first nonempty input other than `-` as the package context;
+/// later paths do not influence this command-wide selection. If none exists
+/// (including an empty input list), treat input as stdin and use embedded data.
+/// The CLI locale is trimmed; omission selects `en` and passes it as an explicit
+/// id to file resolution, so the manifest does not choose a different reader id.
+/// An applicable manifest pack path or package-local pack can still supply it.
+/// Success currently always contains `Some(pack)`; it never uses `None` to
+/// represent stdin, missing input, or a failed load.
 ///
 /// # Errors
 ///
@@ -336,9 +433,12 @@ pub fn locale_pack_for_emit_with_diagnostic(
         .map_err(|err| Box::new(embedded_load_diagnostic(locale, &err)))
 }
 
-/// Compatibility wrapper for library callers that only need the normalized
-/// message. The CLI uses [`locale_pack_for_emit_with_diagnostic`] so it can
-/// preserve structured package-path failures.
+/// Select the same emit reader pack while reducing failures to their message text.
+///
+/// Input precedence, stdin handling, and the always-`Some` success behavior are
+/// those of `locale_pack_for_emit_with_diagnostic`. This compatibility surface
+/// discards diagnostic code, issue, file, and arguments; CLI callers use the
+/// structured entry point instead. It does not render or localize the message.
 ///
 /// # Errors
 ///
@@ -352,6 +452,7 @@ pub fn locale_pack_for_emit(
         .map_err(|diagnostic| diagnostic.message.clone())
 }
 
+/// Distinguish a missing input from permission/other metadata failures before reclassification.
 fn path_is_missing(path: &Path) -> bool {
     matches!(
         std::fs::metadata(path),
@@ -359,8 +460,11 @@ fn path_is_missing(path: &Path) -> bool {
     )
 }
 
-/// Reader-locale ids with an embedded pack, for CLI error listing
-/// (`faber convert --to <unknown>` fails closed naming the real options).
+/// Return owned reader-locale ids in the embedded set's fixed order.
+///
+/// Does not probe or decode packs, scan package overrides, or list every locale
+/// that a filesystem pack could provide. Used for command-wide conversion/error
+/// choices whose availability must not depend on a package.
 pub fn available_locales() -> Vec<String> {
     EMBEDDED_LOCALE_IDS
         .iter()
