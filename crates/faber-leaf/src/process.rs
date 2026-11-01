@@ -1,10 +1,12 @@
 //! Blocking command execution and process-context routes for `processus:*`.
 //!
-//! Host adapters supply positional `Arg` values and receive owned `Reply` values or `LeafError`.
-//! Direct argv routes use `Command` without a shell; the two `exsequi` aliases intentionally use
-//! `sh -c`, requiring `sh` on PATH. Commands inherit the host environment and working directory.
-//! Spawned children are owned here until `exspecta` removes and waits for them. Detached children
-//! instead have a background reaper and cannot be waited for through this table.
+//! Host adapters supply positional [`Arg`] values and receive owned [`Reply`] values or
+//! [`LeafError`]. Direct argv routes use `Command` without a shell; the two `exsequi` aliases
+//! intentionally use `sh -c`, requiring `sh` on PATH. Commands inherit the host environment and
+//! working directory.
+//! Spawned children are owned here until `exspecta` removes and waits for them; dropping a language
+//! handle or resetting execution state does not reap them. Detached children instead have a
+//! best-effort background reaper and cannot be waited for through this table.
 //!
 //! Argv overrides have thread-local precedence over a process-wide worker fallback. Environment,
 //! working directory, and child state are process-wide; changing the directory affects other
@@ -13,8 +15,10 @@
 //!
 //! Argument and OS failures are returned, not rendered as compiler diagnostics. Captured output
 //! and paths use lossy UTF-8 conversion. No command deadline or output-size bound is imposed.
-//! Process exit belongs to the runner's `Host::exit` boundary, not this module; `lib.rs` owns
-//! registration and the host adapter converts replies to runtime values.
+//! Process exit belongs to the runtime host, not this module. See [`crate::serve`] for
+//! registration, `radix-mir-runner/src/routes.rs` for interpreter conversion, and
+//! `runtime/rust/src/leaf.rs` for generated-runtime reply delivery. Async route spellings do not
+//! schedule work here.
 
 #[cfg(test)]
 #[path = "process_test.rs"]
@@ -51,7 +55,10 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Install the program arguments, excluding the runtime executable and script path.
+/// Install the program arguments, which the caller must supply without executable or script paths.
+///
+/// No elements are stripped here. These values affect `processus:argumenta`, not the argv passed
+/// to child commands; those routes receive a separate list containing the executable and arguments.
 ///
 /// The calling thread receives its own copy, which takes precedence over the process-wide copy
 /// used by workers without an override. An empty vector is an explicit empty argv, not permission
@@ -127,6 +134,10 @@ pub fn is_route(route: &str) -> bool {
 /// return `Reply::Unit`. Indexed text arguments may have unused trailing values; no-argument and
 /// pid routes require exact arity.
 ///
+/// Attempts to spawn and capture are not transactional: a child may have run even if later output
+/// collection fails. A tracked pid is an OS process id, not a transferable ownership token; only
+/// children registered by `genera` can be waited for or killed through these routes.
+///
 /// # Errors
 ///
 /// Recognized routes return `Some(Err(_))` for invalid shapes, unknown child pids, non-Unicode
@@ -178,7 +189,8 @@ fn expect_str<'a>(
 /// Collect the child argv from an opener that flattened a `lista<textus>`
 /// into one positional `Str` per element, while still accepting a single
 /// `Arg::Strs` when the list arrived intact. An empty program or command is
-/// rejected here so `genera`, `dimitte` and `captura` share one guard.
+/// rejected here so `genera`, `dimitte` and `captura` share one guard. Remaining strings, including
+/// empty ones, are literal arguments: shell expansion occurs only if the chosen executable does it.
 fn expect_argv(route: &'static str, args: &[Arg]) -> Result<Vec<String>, LeafError> {
     let child_argv = match args {
         [Arg::Strs(value)] => value.clone(),
@@ -288,7 +300,8 @@ fn detach(args: &[Arg]) -> Result<Reply, LeafError> {
         .spawn()
         .map_err(|err| LeafError::from_io(ROUTE, &child_argv[0], &err))?;
     let pid = i64::from(child.id());
-    // Reap in the background so a detached child never becomes a zombie.
+    // Transfer Child ownership to a waiter because returning the pid alone would leave no owner
+    // to reap it. No session detachment or guarantee of survival after host exit is implied.
     std::thread::spawn(move || {
         // WHY: reaping is best-effort in a detached thread; a wait error has
         // no caller to report to.
@@ -328,6 +341,8 @@ fn capture(args: &[Arg]) -> Result<Reply, LeafError> {
 /// `sh -c` and return stdout; a non-zero status is an error carrying the
 /// command. Stdin is closed; output is fully buffered and decoded lossily, without a size bound.
 /// Only the first text argument is consumed, so this is not the argv form used by `spawn`.
+/// The command is shell source, not escaped data; callers must not interpolate untrusted text
+/// as though it were a literal argument. Successful execution discards the captured stderr.
 fn exec(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:exsequi";
     let command = expect_str(ROUTE, args, 0, "command")?;

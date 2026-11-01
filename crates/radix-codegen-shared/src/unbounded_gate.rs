@@ -68,6 +68,9 @@ pub fn reject_unbounded_integer(types: &TypeTable, target: Target) -> Result<(),
     if target_admits_inf(target) {
         return Ok(());
     }
+    // Admission is by arena, not by use: a target that cannot carry `inf` is
+    // refused even when no surviving expression mentions the type, so the scan
+    // visits every index rather than walking HIR.
     let names_inf = (0..types.type_count()).any(|index| {
         #[expect(
             clippy::cast_possible_truncation,

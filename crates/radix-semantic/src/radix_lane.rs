@@ -16,6 +16,8 @@
 //! semantic coordinator in `lib.rs` next lowers HIR and attaches companion signatures in
 //! `passes::companion_signature`; later semantic passes and the module driver enforce lane policy
 //! and generate bodies. This module neither selects a backend nor performs differentiation.
+//! Snapshot restoration and public insertion bypass collection's validation; consumers must
+//! retain the primal/companion relationship and restore allocator state before extending it.
 
 use crate::passes::companion_predeclare::CompanionPredeclarations;
 use crate::{Resolver, SemanticError, SemanticErrorKind};
@@ -89,6 +91,7 @@ pub struct RadixLaneMetadata {
     /// Keyed by the primal, not by the generated companion.
     backward: FxHashMap<DefId, RadixBackward>,
     /// Next low-bit companion index; explicit IDs do not advance this wrapping counter.
+    /// This is allocator state, not a count of backward rows, and snapshots omit it.
     next_companion_id: u32,
 }
 
@@ -226,7 +229,9 @@ impl RadixLaneMetadata {
 ///
 /// Only top-level statements are traversed. Classes have placement checks on their
 /// declaration, members, and method annotations; this is not a recursive body validator.
-/// No inputs are mutated. An annotation-free program returns an empty table.
+/// No inputs are mutated. An annotation-free program returns an empty table. The counter
+/// starts one past `max_companion_index`, even for an empty predeclaration batch whose maximum
+/// defaults to zero; that seed is not derived from the number of registered names.
 ///
 /// # Errors
 ///
@@ -292,8 +297,8 @@ pub fn collect(
                     if let Some(b) = backward
                         && lane == Some(RadixLane::Air)
                     {
-                        // Consume pre-allocated DefId from the pre-resolve
-                        // pass so MIR/driver identity stays stable.
+                        // Predeclaration's ID is already embedded in resolved source calls.
+                        // Allocating another here would split one companion across identities.
                         let bw = if let Some(&pre_def_id) =
                             companion_predeclarations.by_name.get(&b.companion_name)
                         {
@@ -456,8 +461,11 @@ fn reject_unsupported_radix_annotations(
 
 /// Distinguish a lane value, a recognized malformed carrier, and an unrelated annotation.
 enum LaneParse {
+    /// One valid lane value; the surrounding annotation set may still contain errors.
     Parsed(RadixLane),
+    /// A carrier claimed by lane parsing but not suitable for metadata insertion.
     Error(SemanticError),
+    /// Another annotation family or directive, left for its owning validator.
     Skip,
 }
 
@@ -509,8 +517,11 @@ fn invalid_radix_typus_annotation(
 
 /// Statement-carrier parse result before the interned lane value is checked.
 enum StmtLaneParse {
+    /// Structurally valid carrier; its lane string still requires value validation.
     Parsed(radix_syntax::RadixLaneView),
+    /// Missing or malformed tokens in a statement claimed by this parser.
     Error(SemanticError),
+    /// Another family or identifier directive; no diagnostic is owned here.
     Skip,
 }
 
@@ -668,8 +679,11 @@ pub(crate) fn collect_backward_from_annotations(
 
 /// Separate a backward request from errors and annotations assigned to other directive parsers.
 enum BackwardParse {
+    /// Valid request whose companion identity has not yet been allocated.
     Parsed(RadixBackward),
+    /// Malformed request to report, unlike classification errors consumed as skips.
     Error(SemanticError),
+    /// No statement-form backward request for this parser to collect.
     Skip,
 }
 
@@ -683,11 +697,9 @@ fn backward_from_annotation(annotation: &Annotation, interner: &Interner) -> Bac
             match radix_backward_statement(annotation.span, stmt, interner) {
                 Ok(parsed) => BackwardParse::Parsed(parsed),
                 Err(error) => {
-                    // Annotations not in the `@ radix` family produce
-                    // `unknown_annotation_family`. `@ radix` annotations with
-                    // a directive other than `backward` produce
-                    // `unknown_directive`. Both are non-error skips so other
-                    // annotation parsers can handle them.
+                    // Family/directive mismatches are classification signals, not backward
+                    // payload errors: other parsers still need to inspect those annotations.
+                    // Use named issue arguments rather than localized diagnostic prose.
                     let is_skip = error.args.iter().any(|arg| {
                         arg.name == "issue"
                             && (arg.value == "unknown_directive"

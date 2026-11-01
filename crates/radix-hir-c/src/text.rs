@@ -1,5 +1,18 @@
-//! Text built at run time (goal unit C5): `a + b` on text and `"§"(x)`
-//! templates. Both allocate in the arena the function received.
+//! Runtime text construction and display-expression emission.
+//!
+//! `expr.rs` delegates text concatenation and formatted-text HIR here. Operands,
+//! template symbols, and argument expressions must belong to the emitter's analyzed
+//! module, type table, and interner. Results are C expression operands with source
+//! call effects propagated; helper requests, literal pooling, temporary names, and
+//! requested aggregate display functions accumulate in the emitter.
+//!
+//! Concatenation and multi-piece templates use the arena parameter `faber_a`.
+//! Scalar-to-text and aggregate rendering may also allocate; `helpers.rs` records
+//! this for the whole-program arena decision in `lib.rs`. Literal escaping lives in
+//! `expr.rs`, text methods/indexing in `textops.rs`, and byte storage in
+//! `runtime/c/faber.h`. This module emits source only, with no file or process I/O.
+//! Unsupported displays, missing hole arguments, and delegated emission failures
+//! return `CodegenError`; callers discard failed output rather than execute it.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -9,21 +22,29 @@ use radix_codegen_shared::CodegenError;
 use radix_hir::HirExpression;
 use radix_lexer::Symbol;
 
-/// One piece of a template: literal text, or the argument a hole shows.
+/// A decoded literal fragment or argument reference in template order.
+///
+/// Hole indices address the original argument list, not the list of text fragments.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Piece {
+    /// Owned, unescaped literal text; empty fragments are omitted by `template_pieces`.
     Text(String),
+    /// Zero-based argument index, not yet checked against an argument count.
     Hole(usize),
 }
 
-/// Split a template on its holes. `§` shows the next argument in order, `§N`
-/// shows argument `N` (0-based); the two mix, and a bare `§` counts only bare
-/// holes, as the runner does (`"§, §, §0"(a, b)` shows `a, b, a`).
+/// Split raw template payload into literal fragments and hole references.
 ///
-/// The split runs on the raw source text and each literal piece is decoded
-/// afterwards, so a `\u` escape that decodes to `§` stays text. Decoding
-/// follows ordinary strings and the Rust target; the runner prints template
-/// escapes undecoded (goal finding, 2026-10-14).
+/// `§` selects the next bare-hole argument; `§N` selects zero-based argument `N`
+/// without advancing that counter. Thus `"§, §, §0"` selects arguments 0, 1, 0.
+/// Only ASCII digits following an actual `§` are consumed. If the digit string
+/// cannot parse as `usize` (including overflow), it uses the bare-hole counter.
+/// Indices are checked against the arguments later, by `template`.
+///
+/// Splitting precedes `unescape_faber_text`, so a source escape such as `\u{a7}`
+/// becomes literal `§`, never a hole. No empty literal pieces are added, and an
+/// empty payload returns an empty vector. Escape decoding uses the shared text
+/// utility; this routine neither validates source syntax nor emits diagnostics.
 pub(crate) fn template_pieces(raw: &str) -> Vec<Piece> {
     let mut pieces = Vec::new();
     let mut literal = String::new();
@@ -59,8 +80,11 @@ pub(crate) fn template_pieces(raw: &str) -> Vec<Piece> {
     pieces
 }
 
-/// True when `text` is a plain C name, or one in the parentheses a truth
-/// operand carries: reading it twice, or not at all, cannot show.
+/// Recognize a bare C identifier, optionally enclosed in one pair of parentheses.
+///
+/// Template emission may reuse or omit such reads without binding a temporary.
+/// This is a spelling test, not an effect analysis; it relies on the emitter's
+/// operands using plain names only for already-evaluated values.
 fn is_name(text: &str) -> bool {
     let bare = text
         .strip_prefix('(')
@@ -74,7 +98,13 @@ fn is_name(text: &str) -> bool {
 }
 
 impl Emitter<'_> {
-    /// `a + b` on text: one arena allocation holding both.
+    /// Emit an arena-backed concatenation of two operands already known to be text.
+    ///
+    /// Requests `Helper::Concat` and uses `sequence` to preserve source-call ordering
+    /// before the runtime call. This method does not check the operand classes.
+    ///
+    /// # Errors
+    /// Returns errors from sequencing operands whose C temporary type cannot be emitted.
     pub(crate) fn concat(&mut self, l: Operand, r: Operand) -> Result<Operand, CodegenError> {
         self.support.need(Helper::Concat);
         let effect = l.effect || r.effect;
@@ -85,10 +115,19 @@ impl Emitter<'_> {
         Ok(Operand::new(crate::expr::wrap(&prelude, &call), Value::Text).with_effect(effect))
     }
 
-    /// `"…§…"(args)`: every argument that is not a constant or a plain name
-    /// is evaluated once, in order, into a temporary first, because a hole may
-    /// show an argument twice or not at all and Faber evaluates each argument
-    /// exactly once. Then one `faber_join` builds the text.
+    /// Emit formatted text using a raw template symbol and ordered HIR arguments.
+    ///
+    /// Nonconstant operands other than plain names are bound before rendering, so
+    /// repeated or unused holes do not duplicate their source expressions. All
+    /// arguments are passed through `show`, including those not selected by holes.
+    /// Multi-piece output joins in the arena; a single piece reuses its text and
+    /// includes the argument prelude. An empty piece list currently emits a bare
+    /// `""` directly, without the prelude or a pooled runtime text header. The
+    /// returned effect flag is the union of the argument effects.
+    ///
+    /// # Errors
+    /// Returns a named rejection for an out-of-range hole or unsupported display,
+    /// or propagates argument, temporary-binding, and literal-emission errors.
     pub(crate) fn template(
         &mut self,
         template: Symbol,
@@ -134,7 +173,16 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Text).with_effect(effect))
     }
 
-    /// The text a hole shows for one value, as `print` shows it.
+    /// Build a C expression rendering one operand as text, without evaluating it here.
+    ///
+    /// Text is reused; truth and bare none use the module's display tokens. Numeric
+    /// values and supported aggregates request their runtime/generated renderers,
+    /// which may allocate. This does not sequence or bind the supplied expression;
+    /// callers arrange single evaluation where needed.
+    ///
+    /// # Errors
+    /// Rejects maps, function values, and void results. Propagates errors from
+    /// aggregate/optional renderers and from escaping display-token literals.
     pub(crate) fn show(&mut self, operand: &Operand) -> Result<String, CodegenError> {
         match operand.value {
             Value::Text => Ok(operand.text.clone()),

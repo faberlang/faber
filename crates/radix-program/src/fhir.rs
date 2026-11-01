@@ -1,12 +1,11 @@
 //! Assemble and write portable analyzed-HIR packages from source packages.
 //!
-//! `analyze` supplies coherent per-module HIR, arenas, and semantic side tables.
-//! This writer adds package identity, source hashes, module/export metadata,
-//! local binding links, library coordinates, and dependency records. The module
-//! layer's [`radix_module::hir::package`] adapter owns unit serialization and
-//! canonical ordering; `radix-hir-fhir` owns the wire schema, codecs, and integrity
-//! checks. Loading, reconstruction, and execution are not responsibilities of
-//! this writer.
+//! The FHIR package format is the portable analyzed-HIR interchange for Faber
+//! (contract: `docs/factory/hir-artifact-fhir/fhir-package-contract.md` in
+//! the radix repo). This module owns the compiler half of the faber FHIR
+//! surface: `build_package_fhir` analyzes a package once and writes a
+//! deterministic `.fhirpkg` envelope (per-unit `HirArtifact` records +
+//! module/link/export metadata) without retaining the source checkout.
 //!
 //! Inputs are a resolved package path, compiler configuration, and explicit
 //! product analysis callbacks. Source files and metadata must remain stable

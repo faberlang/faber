@@ -9,8 +9,11 @@
 //! The member set must be nonempty and cover the receiver's possible runtime types. All but the
 //! last member are tested; the last is the default arm, relying on that coverage instead of adding
 //! an unreachable mismatch edge. Interface dispatch uses the collected implementor set, including
-//! registered imports, not dynamic implementor discovery. Receiver/argument evaluation precedes
-//! dispatch, and non-vacuum arm results share a temporary that remains readable at the join.
+//! registered imports, not dynamic implementor discovery. Dispatch enters on an open builder
+//! frontier; type/symbol/definition IDs must match its arenas and context maps. Receiver and
+//! argument HIR are lowered before the type tests, but existing places are reused, not snapshotted
+//! against later mutation. Successful arms carry non-vacuum results through shared temporary
+//! storage rather than block-local value IDs.
 //!
 //! Field writes update the narrowed value and then write it back to the receiver place, preserving
 //! stores when narrowing copies a value. Entry points return nested options so callers distinguish
@@ -19,7 +22,7 @@
 //! with no I/O or method execution. `lower.rs` later assembles and validates the resulting CFG.
 
 #[allow(clippy::wildcard_imports)]
-// parent module provides shared imports for lowering
+// Shared builder operations and HIR/MIR vocabulary are defined by the parent lowering module.
 use super::*;
 use radix_hir::HirCallArg;
 
@@ -38,10 +41,10 @@ struct DispatchMember {
 impl FunctionBuilder<'_> {
     /// Collect an ordered union of at least two receivers recognized as nominal structs.
     ///
-    /// Peels receiver access markers and normalizes aliases at the union boundary. Member
-    /// recognition uses `method_receiver_struct_def`, including supported generic applications.
-    /// `None` means non-union, a degenerate member list, or an unrecognized member; no diagnostics
-    /// are recorded. A successful list retains union order and is never empty.
+    /// Peels receiver aliases and at most one access marker before recognizing the union. Each
+    /// member uses the same peeling through `method_receiver_struct_def`; an applied member's base
+    /// must directly name a struct. `None` means non-union, a degenerate list, or an unrecognized
+    /// member; no diagnostic is recorded. Success retains the original member IDs and union order.
     fn nominal_union_dispatch_members(&self, ty: TypeId) -> Option<Vec<DispatchMember>> {
         let payload = self.method_receiver_payload_id(ty);
         let Type::Union(members) = self.normalized_type(payload) else {
@@ -64,7 +67,9 @@ impl FunctionBuilder<'_> {
     /// Access markers, aliases at the receiver boundary, and an applied interface base are handled
     /// before lookup. `None` means non-interface input or a missing map entry. Existing entries are
     /// copied without an emptiness check; `context.rs` populates them by adding implementors, and
-    /// callers rely on that construction rule. Registered imported implementors participate too.
+    /// callers rely on that construction rule. Registered imported implementors participate too;
+    /// imported generic implementors are skipped during context collection. This lookup does not
+    /// discover new implementations or specialize interface type arguments.
     fn interface_dispatch_members(&self, ty: TypeId) -> Option<Vec<DispatchMember>> {
         let mut payload = self.normalized_type(self.method_receiver_payload_id(ty));
         if let Type::Applied(base, _) = payload {
@@ -85,11 +90,12 @@ impl FunctionBuilder<'_> {
     /// Construct a type-test chain, invoking `arm` once per member during MIR construction.
     ///
     /// Members must be nonempty, ordered consistently with caller-owned targets, and exhaustive
-    /// for `receiver_place`. The last member has no runtime test. Each callback receives a narrowed
-    /// temporary and must produce an operand assignable to `result_ty` on its open path. Runtime
-    /// execution chooses only one arm; the callback itself runs for every constructed alternative.
-    /// Non-vacuum results use one shared temporary; vacuum returns a unit constant. The join is
-    /// selected only when an arm reaches it, otherwise it is sealed unreachable.
+    /// for `receiver_place`. The last member has no runtime test, even for a one-member interface
+    /// list. Each callback receives a narrowed temporary and must produce an operand assignable to
+    /// `result_ty` on its open path. Runtime execution chooses only one arm; the callback itself runs
+    /// for every constructed alternative. Non-vacuum results use one shared temporary; vacuum
+    /// returns a unit constant. The join is selected only when an arm reaches it; otherwise it is
+    /// sealed unreachable.
     ///
     /// `None` propagates callback failure without rolling back blocks or assignments.
     ///
@@ -154,8 +160,9 @@ impl FunctionBuilder<'_> {
     /// Evaluate a receiver once and give the dispatch chain an addressable operand.
     ///
     /// Existing places/temporaries are retained; other operands are materialized at `receiver_ty`.
-    /// The caller supplies its analyzed type. `None` means child lowering failed; its MIR/errors
-    /// remain on the builder. This is for reads/calls, not assignment-target resolution.
+    /// This is addressability, not a snapshot: later argument effects may still change retained
+    /// storage. The caller supplies its analyzed type. `None` means child lowering failed; its MIR
+    /// and errors remain on the builder. This is for reads/calls, not assignment-target resolution.
     fn union_receiver_place(&mut self, receiver: &HirExpression, receiver_ty: TypeId) -> Option<MirPlace> {
         let value = self.lower_expr_value(receiver)?;
         Some(self.materialize_operand_place(value, MirType::semantic(receiver_ty), receiver.span))
@@ -165,9 +172,10 @@ impl FunctionBuilder<'_> {
     ///
     /// All method targets must exist before the receiver and arguments are evaluated. The receiver
     /// is lowered once, then call arguments once in their normal order; each arm reuses those
-    /// operands with its narrowed receiver prepended. `conversion` is an optional analyzed error
-    /// conversion passed to each definition call for propagation to a declared error channel;
-    /// `None` leaves conversion selection to the ordinary call-lowering machinery.
+    /// operands with its narrowed receiver prepended. Argument names/defaults/spreads must already
+    /// be resolved to the positional layout expected by `lower_hir_call_args`. `conversion` is an
+    /// optional analyzed error conversion passed to each definition call for propagation to a
+    /// declared error channel; `None` leaves conversion selection to ordinary call lowering.
     ///
     /// # Errors
     /// Outer `None` means this route could not select members/targets (including absent receiver
@@ -285,6 +293,8 @@ impl FunctionBuilder<'_> {
         };
         let union_ty = MirType::semantic(object_ty);
         let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        // Field stores are effects, not value-producing calls; a vacuum dispatch avoids allocating
+        // a result slot that no arm needs while retaining the shared continuation.
         let name = *name;
         let writeback = receiver_place.clone();
         Some(

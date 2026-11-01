@@ -1,16 +1,26 @@
-//! Re-exports numeric-width types and helpers for the semantic module's public API.
+//! Semantic API boundary for numeric widths and conversion-hint recognition.
 //!
-//! This file is the re-export boundary for `NumericWidth`, `WidthError`, and
-//! width-marker sugar helpers. The canonical source is `radix-types::numeric_width`.
+//! Width parsing, policy types, range checks, and interning helpers are owned by
+//! `radix_types::numeric_width` and re-exported unchanged here. The only local logic recognizes
+//! rounding-hint spellings; conversion lowering and typechecking decide where those hints apply.
+//! The local predicate is a pure string query: it neither validates operand types nor emits
+//! diagnostics, mutates arenas, reads files, or launches processes.
 
+/// Shared width types, diagnostic identities, and lowering helpers from `radix_types`.
+///
+/// Their contracts and any arena mutation or error callbacks belong to
+/// `radix_types::numeric_width`; this re-export adds no semantic validation.
 pub use radix_types::numeric_width::*;
 
-/// Rounding hints of a float or decimal to integer conversion:
-/// `x ↦ int via Floor|Ceil|HalfEven|Trunc`.
+/// Recognize the supported rounding hints for fractional-to-integer conversions.
 ///
-/// Distinct from [`is_conversio_radix_hint`]: these name which integer a
-/// fractional value becomes, and only a float or decimal source into an
-/// integer-family target takes one (the checker owns the source rule).
+/// Accepts exactly `floor`, `ceil`, `half_even`, and `trunc`, or their initial-capital forms
+/// `Floor`, `Ceil`, `HalfEven`, and `Trunc`. Other casing, surrounding whitespace, and unknown
+/// spellings return `false`; this function does not normalize input or choose a rounding mode.
+///
+/// Unlike `is_conversio_radix_hint`, these hints select which integer a fractional value becomes.
+/// Recognition alone does not admit a conversion: lowering records the hint and the checker owns
+/// the source/target type rules.
 #[must_use]
 pub fn is_float_rounding_hint(marker: &str) -> bool {
     matches!(

@@ -1,8 +1,14 @@
-//! Definition identity shared by the type system and HIR.
+//! Definition identity shared by semantic types, HIR, and linked execution representations.
 //!
-//! `DefId` is an opaque handle allocated by name resolution / lowering. Type
-//! shapes reference declarations through this id; HIR nodes use the same
-//! identity for bindings and items.
+//! Resolution and lowering allocate numeric handles; this module owns their range vocabulary
+//! and pure classification predicates, not the allocators or definition lookup tables. A
+//! handle must travel with the defining analysis namespace; package linking must remap local
+//! identities rather than assume equal numbers from different inputs name one definition.
+//!
+//! Public construction and deserialization accept any `u32`. The predicates classify bits,
+//! not existence, allocation provenance, or validity. Check [`DefId::INVALID`] before range
+//! tests. Base ordering is asserted at compile time; there are no diagnostics, I/O, or shared
+//! counters here. HIR nodes in `radix-hir` and linking in `radix-program` consume these IDs.
 
 use serde::{Deserialize, Serialize};
 
@@ -13,20 +19,23 @@ use serde::{Deserialize, Serialize};
 ///
 /// # Domain ranges
 ///
-/// Ids are handed out by independent allocators — there is no shared counter;
-/// the bands below are what keeps them disjoint. The band is the wire value
-/// ([`DefId`] derives `Serialize`/`Deserialize`), so provenance is a property
-/// of the value: test it with the [`DefId`] predicates, never raw comparisons.
+/// Independent allocators must stay within their reserved bands; there is no shared counter
+/// or central collision check here. Derived serialization preserves the raw number, including
+/// its allocation band. Use the classification methods rather than repeating numeric tests,
+/// but do not treat classification as proof that an allocator actually minted the ID.
 ///
-/// | Range | Allocator | Predicate |
-/// | --- | --- | --- |
-/// | `[1, USER_DEF_ID_BASE)` | builtins, assigned sequentially during builtin registration | [`DefId::is_builtin`] |
-/// | `[USER_DEF_ID_BASE, HIR_SYNTHETIC_DEF_ID_BASE)` | resolver (`Scope::next_def_id` starts at `USER_DEF_ID_BASE`) | [`DefId::is_user`] |
-/// | `[HIR_SYNTHETIC_DEF_ID_BASE, CLOSURE_LIFT_DEF_ID_BASE)` | HIR-lowering synthetics: lambda captures, pattern bindings (`Lowerer::next_def_id` starts at `HIR_SYNTHETIC_DEF_ID_BASE`) | [`DefId::is_hir_synthetic`] |
-/// | `[CLOSURE_LIFT_DEF_ID_BASE, PACKAGE_MIR_SYNTHETIC_DEF_BASE)` | lifted AIR closures (`air_closure_lift`) | [`DefId::is_hir_synthetic`] |
-/// | `[PACKAGE_MIR_SYNTHETIC_DEF_BASE, PROVIDER_DEF_ID_BASE)` | package-MIR linked synthetic defs | [`DefId::is_package_mir_synthetic`] |
-/// | `[PROVIDER_DEF_ID_BASE, COMPANION_DEF_ID_FLAG)` | synthesized provider externs (package-aware MIR lowering; 4,096 ids wide) | [`DefId::is_hir_synthetic`] |
-/// | `[COMPANION_DEF_ID_FLAG, u32::MAX]` | backward companion ids: low bits are the companion index | [`DefId::is_companion`] |
+/// Ordered allocation bands, using the public constants as boundaries:
+///
+/// - `[1, USER_DEF_ID_BASE)`: compiler-injected builtins (`is_builtin`).
+/// - `[USER_DEF_ID_BASE, HIR_SYNTHETIC_DEF_ID_BASE)`: authored declarations (`is_user`).
+/// - `[HIR_SYNTHETIC_DEF_ID_BASE, CLOSURE_LIFT_DEF_ID_BASE)`: lowering-created bindings.
+/// - `[CLOSURE_LIFT_DEF_ID_BASE, PACKAGE_MIR_SYNTHETIC_DEF_BASE)`: lifted closures.
+/// - `[PACKAGE_MIR_SYNTHETIC_DEF_BASE, PROVIDER_DEF_ID_BASE)`: linked synthetic definitions.
+/// - `[PROVIDER_DEF_ID_BASE, COMPANION_DEF_ID_FLAG)`: provider externs (4,096 slots).
+/// - Values with `COMPANION_DEF_ID_FLAG`: backward companion indices (`is_companion`).
+///
+/// The single public field is the raw encoded handle, not a persistent source identity.
+/// Zero is unallocated by convention; neither construction nor deserialization rejects it.
 ///
 /// The predicates are value tests over the raw `u32`, so a companion-flagged
 /// id also satisfies [`DefId::is_hir_synthetic`] and
@@ -39,7 +48,7 @@ pub struct DefId(pub u32);
 /// captures, pattern bindings). Ordered above the resolver's user range.
 pub const HIR_SYNTHETIC_DEF_ID_BASE: u32 = 1_000_000;
 
-/// First id allocated by AIR closure lifting.
+/// First id reserved for definitions created by closure lifting.
 pub const CLOSURE_LIFT_DEF_ID_BASE: u32 = 0x4000_0000;
 
 /// First id allocated by the package-MIR linker for linked synthetic defs.
@@ -60,10 +69,9 @@ impl DefId {
     /// Sentinel for "not yet allocated"; compare against this value rather
     /// than raw `u32::MAX`.
     ///
-    /// Only a companion index of `0x7FFF_FFFF`, or ~4 billion user ids,
-    /// would reach it. The range predicates do not exclude it — `u32::MAX`
-    /// sits above every base and carries [`COMPANION_DEF_ID_FLAG`] — so check
-    /// the sentinel before classifying.
+    /// A companion index of `0x7FFF_FFFF` would encode the same value. Range predicates do
+    /// not exclude it: `u32::MAX` sits above every base and carries
+    /// [`COMPANION_DEF_ID_FLAG`], so check the sentinel before classifying.
     pub const INVALID: Self = Self(u32::MAX);
 
     /// True for builtin ids in `[1, USER_DEF_ID_BASE)`. Zero is not a
@@ -81,7 +89,7 @@ impl DefId {
     }
 
     /// True for every lowering-owned synthetic id: anything at or above
-    /// [`HIR_SYNTHETIC_DEF_ID_BASE`] — HIR-lowering synthetics, lifted AIR
+    /// [`HIR_SYNTHETIC_DEF_ID_BASE`] — lowering-created bindings, lifted
     /// closures, provider externs, package-MIR synthetics, and
     /// companion-flagged ids. Builtins and authored user declarations are
     /// false.
@@ -115,8 +123,8 @@ impl DefId {
     }
 }
 
-// Band disjointness is a compile error away: each band starts at or above
-// the previous band's base, and the companion flag sits above every band.
+// These assertions order the reserved boundaries, but cannot prevent an independent
+// allocator from exhausting its band. Allocators remain responsible for collision checks.
 const _: () = assert!(crate::USER_DEF_ID_BASE < HIR_SYNTHETIC_DEF_ID_BASE);
 const _: () = assert!(HIR_SYNTHETIC_DEF_ID_BASE < CLOSURE_LIFT_DEF_ID_BASE);
 const _: () = assert!(CLOSURE_LIFT_DEF_ID_BASE < PACKAGE_MIR_SYNTHETIC_DEF_BASE);
