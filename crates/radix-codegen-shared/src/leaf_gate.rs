@@ -1,9 +1,15 @@
-//! Fail-closed gate for native effect leaves.
+//! Route collection and target admission for native effect leaves.
 //!
-//! Targets declare the leaves they support ([`Target::supported_leaves`]).
-//! A module that uses a leaf route the target does not declare fails before
-//! emit, naming the leaf, the route, and the target. Unknown routes and
-//! language builtins are not leaves and stay out of this gate.
+//! The collector reads HIR `Ad` expressions using the same analysis's interner
+//! and appends distinct route strings to a caller-owned vector. Imported routes
+//! not present in HIR must be added by the caller, as module codegen dispatch does.
+//! The rejection pass maps those strings through `Leaf::from_route` and the target
+//! support table; it neither resolves calls nor checks compiled-in availability.
+//!
+//! Unknown routes and language builtins are ignored, not certified as executable.
+//! The first unsupported recognized leaf returns a structured `CodegenError`.
+//! Collection mutates only the supplied vector; neither pass invokes leaves,
+//! reports diagnostics directly, accesses files, or launches processes.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -14,7 +20,15 @@ use radix_target::{Leaf, Target};
 
 const ISSUE: &str = "leaf_unsupported_on_target";
 
-/// Collect every `ad` / `call` route in `hir`.
+/// Append distinct HIR `Ad` routes in visitor encounter order.
+///
+/// Existing entries and their order are preserved, even if they already contain
+/// duplicates; new entries are skipped if equal to any existing string. Symbols
+/// must belong to `interner`. Imported declarations outside HIR are not collected.
+///
+/// # Panics
+///
+/// Panics if a visited route symbol is outside `interner`'s symbol range.
 pub fn collect_ad_routes(hir: &HirModule, interner: &Interner, routes: &mut Vec<String>) {
     struct Collector<'a> {
         interner: &'a Interner,
@@ -31,16 +45,22 @@ pub fn collect_ad_routes(hir: &HirModule, interner: &Interner, routes: &mut Vec<
     walk_program(&mut Collector { interner, routes }, hir);
 }
 
+/// Preserve first occurrence order so rejection selects a reproducible route.
 fn routes_push(routes: &mut Vec<String>, route: &str) {
     if !routes.iter().any(|existing| existing == route) {
         routes.push(route.to_owned());
     }
 }
 
+/// Check recognized leaf routes against the target's declared support table.
+///
+/// Empty input succeeds. Unknown routes are skipped; success is not a general
+/// route-validity or runtime-availability proof. Input order selects the failure.
+///
 /// # Errors
 ///
-/// Returns a [`CodegenError`] (`leaf_unsupported_on_target`) when `routes`
-/// names a leaf the `target` does not declare.
+/// Returns [`CodegenError`] with issue `leaf_unsupported_on_target` and leaf,
+/// route, and canonical target labels for the first unsupported recognized leaf.
 pub fn reject_unsupported_leaf(routes: &[String], target: Target) -> Result<(), CodegenError> {
     for route in routes {
         let Some(leaf) = Leaf::from_route(route) else {
