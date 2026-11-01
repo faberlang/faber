@@ -1,6 +1,17 @@
-//! Dense lane-domain suffixes preceded by call-invariant row coordinates.
+//! Transfer-slice recognition for lane kernels with call-invariant row prefixes.
 //!
-//! These are transfer facts, not bounds proofs. Device index guards remain.
+//! Consumes a function, its validation tables and signature, and the tensor parameter defining the
+//! lane domain. Reuses `lane_index.rs` to describe written resources as fixed leading coordinates
+//! followed by the dense lane-coordinate suffix. The maps feed host transfer/partition planning,
+//! not bounds-check elimination: actual suffix shapes and prefix bounds are checked at the call,
+//! and device index guards remain in force.
+//!
+//! Every writable parameter resource must have a recognized store and no hidden writes through
+//! calls or direct construction. Unknown expressions or writes refuse the entire result (`None`),
+//! allowing callers to retain conservative launch/transfer policy. No diagnostics, MIR mutation,
+//! file access, or kernel execution occurs here. Bindings belong to the supplied signature and
+//! argument selectors to the supplied function; those inputs must describe the same MIR snapshot.
+
 use super::{BaseKey, IndexPlaces, LaneIndexProof, Sym, operand_key};
 use crate::abi::MirKernelResourceAccess;
 use crate::visit::MirVisitor;
@@ -9,26 +20,47 @@ use crate::{
     MirStatementKind, MirTerminatorKind, MirValidationContext, MirValueKind,
 };
 
-/// A coordinate fixed for the duration of one kernel call.
+/// A leading tensor coordinate whose value is fixed during one kernel invocation.
+///
+/// Consumers must resolve it against the actual call and reject negative, noninteger, or
+/// out-of-extent argument values. Recognition here does not establish a coordinate's runtime
+/// bounds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaneWriteSelector {
-    /// A nonnegative literal coordinate.
+    /// Nonnegative coordinate value, independent of call arguments; still requires an extent check.
     Constant(u64),
-    /// The declaring function's argument position, excluding the lane builtin.
+    /// Zero-based position in the declaring function's parameters after excluding lane-mode inputs.
+    /// This counts tensor and other parameters too, not just scalar arguments. The consumer must
+    /// check that the actual argument supplies a usable integer coordinate.
     Argument(usize),
 }
 
-/// One dense lane-domain slice written through a resource binding.
+/// A possible dense lane-domain slice written through one signature resource binding.
+///
+/// Multiple maps may name a binding when the body addresses several fixed prefixes. Conditional
+/// stores are included without proving that every lane actually writes. This is a transfer-range
+/// description, not proof of full initialization or permission to omit device guards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaneWriteMap {
-    /// The written tensor's ABI resource binding.
+    /// Written tensor's ABI binding number in the supplied signature, not its resource-vector
+    /// index.
     pub binding: u32,
-    /// Fixed coordinates before the contiguous lane-domain suffix.
+    /// Leading coordinates in axis order; empty means the lane domain starts at axis zero.
     pub prefix: Vec<LaneWriteSelector>,
 }
 
-/// Recover every written tensor's dense lane slice. Unknown writes refuse the
-/// whole map; callers retain their conservative launch policy in that case.
+/// Recover candidate transfer slices for every writable parameter resource.
+///
+/// `source` must name the tensor parameter whose shape defines the lane domain; `signature` and
+/// `validation` must describe `function`. A recognized guarded lane parameter is required. Results
+/// follow signature resource iteration order, then store visitor order, with identical `(binding,
+/// prefix)` maps deduplicated. Resources without a source local, such as fault records, are
+/// skipped. `Some(empty)` is possible when no writable parameter resource is considered.
+///
+/// `None` means the function/domain/shape is unsupported, a writable parameter has no recognized
+/// store, a call or construction may hide writes, or any visited store cannot be classified. It
+/// refuses the whole result rather than returning an incomplete map. Callers must still verify
+/// actual suffix-shape equality and prefix bounds; no runtime bounds proof is produced here.
 #[must_use]
 pub fn lane_write_maps(
     function: &MirFunction,
@@ -70,8 +102,8 @@ pub fn lane_write_maps(
             } else {
                 proof.coordinates(index, &dims)?
             };
-            // Shape equality is checked again against the actual call. Here
-            // match the lane-coordinate expression, without assuming a bound.
+            // Shape equality is checked again against the actual call. Here match the
+            // lane-coordinate expression, without assuming a bound.
             for axis in 0..domain.len() {
                 let mut expected = Sym::Lane;
                 for later in (axis + 1..domain.len()).rev() {
@@ -103,8 +135,10 @@ pub fn lane_write_maps(
     Some(maps)
 }
 
-// Passing a written tensor through an unanalysed call or constructing directly
-// into it can hide additional writes. Do not publish an incomplete write map.
+/// Refuse opaque writes to a parameter or its recognized local-copy aliases.
+///
+/// Calls are not inspected for purity: passing the whole tensor or receiving a result into it can
+/// hide additional stores. Assignment stores remain available for explicit index analysis above.
 fn known_stores_only(function: &MirFunction, local: MirLocalId) -> bool {
     let aliases = super::ParameterAliases::new(function);
     let touches = |place: &MirPlace| match place.base {
@@ -147,6 +181,10 @@ fn known_stores_only(function: &MirFunction, local: MirLocalId) -> bool {
     true
 }
 
+/// Follow at most 64 levels of single-definition copies to a nonnegative constant or parameter.
+///
+/// Arbitrary computed parameters and multiply written values are not call-invariant selectors. The
+/// final parameter lookup counts all non-lane parameters so host argument positions agree.
 fn selector(
     proof: &LaneIndexProof<'_>,
     operand: &MirOperand,
