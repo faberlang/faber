@@ -3,7 +3,7 @@
 //! host value, so the assertions observe permission without device hardware.
 use crate::codegen::Target;
 use crate::driver::{Config, Session};
-use crate::mir::{MirLoweringOptions, lower_analyzed_unit};
+use crate::mir::{KernelEligibilityRejectionReason, MirLoweringOptions, lower_analyzed_unit};
 use crate::program::analyze_prepared_program_name;
 use radix_lexer::Span;
 use radix_mir::MirFunctionId;
@@ -62,6 +62,73 @@ fn run(body: &str) -> (Vec<i64>, Vec<String>) {
         .unwrap_or_else(|errors| panic!("source must run: {errors:?}"));
     let selected = recorder.borrow().selected.clone();
     (selected, host.stdout_lines)
+}
+
+#[test]
+fn eligible_scope_argument_closure_materializes_helper_entry_metadata() {
+    use crate::driver::DeviceMode;
+    use radix_mir::MirFunctionOrigin;
+
+    let source = r#"+++
+locale = "en"
++++
+fn helper(f32 x) → f32 { return x * x }
+fn unused(f32 x) → f32 { return x }
+main {
+    let list<f32> values ← [1.0]
+    do eligible {
+        let list<f32> mapped ← values.map(f32 x ∴ helper(x))
+    }
+}
+"#;
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirTypeScript)
+            .with_device_mode(DeviceMode::Eligible),
+    );
+    let unit = analyze_prepared_program_name(&session, "eligible-closure.fab", source)
+        .unwrap_or_else(|errors| panic!("callback source must analyze: {errors:?}"));
+    let helper_source = unit
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(function) if unit.interner.resolve(function.name) == "helper" => {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .expect("helper HIR definition");
+    let lowered = lower_analyzed_unit(
+        unit.application_view(),
+        MirLoweringOptions { infer_kernel_helpers: true, ..Default::default() },
+    )
+    .unwrap_or_else(|errors| panic!("callback helper must lower: {errors:?}"));
+    let report = lowered.kernel_eligibility_rejections.clone();
+    assert!(
+        report
+            .iter()
+            .any(|row| { row.reason == KernelEligibilityRejectionReason::NotRequested })
+    );
+    let lowered = lowered
+        .patch_program(|_| Ok::<_, ()>(()))
+        .expect("no-op program patch keeps auxiliary reports");
+    assert_eq!(lowered.kernel_eligibility_rejections, report);
+    let helper_parent = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| function.source == Some(helper_source))
+        .expect("original host helper")
+        .id;
+    assert!(
+        lowered.device_function_metadata.values().any(|row| {
+            row.origin == MirFunctionOrigin::InferredKernelEntry && row.identity.parent == helper_parent
+        }),
+        "closure-position helper must be registered as an inferred entry: {:?}",
+        lowered.device_function_metadata
+    );
 }
 
 #[test]

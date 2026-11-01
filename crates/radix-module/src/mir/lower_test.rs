@@ -1187,14 +1187,18 @@ fn pair(Forma a, Forma b) → string {
 }
 "#,
     );
-    assert_eq!(
-        dump.matches("construct variant").count(),
-        2,
-        "one tag probe per column:\n{dump}"
+    let probes: Vec<&str> = dump
+        .lines()
+        .filter(|line| line.contains("type_check positive=true type#"))
+        .collect();
+    assert_eq!(probes.len(), 2, "one tag probe per column:\n{dump}");
+    assert!(
+        !dump.contains("construct variant"),
+        "a tag probe compares definition IDs, it rebuilds no variant:\n{dump}"
     );
     assert_eq!(dump.matches("branch %").count(), 2, "one branch per column:\n{dump}");
     assert!(
-        dump.contains("_0 == %0") && dump.contains("_1 == %2"),
+        probes[0].contains("(_0)") && probes[1].contains("(_1)"),
         "columns probe a then b:\n{dump}"
     );
     assert_eq!(dump.matches("return %").count(), 2, "arm body and default both return:\n{dump}");
