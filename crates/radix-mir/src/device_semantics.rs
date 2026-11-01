@@ -12,7 +12,7 @@
 //!
 //! The radix-mir core `device_program::DeviceProgram` shape stays frozen
 //! (the emitter crates construct it field-for-field); the semantic facts ride
-//! alongside it in [`DeviceSemantics`], validated fail-closed by
+//! alongside it in `DeviceSemantics`, validated fail-closed by
 //! [`DeviceSemantics::validate`]. The serialized wire mirror of these facts
 //! lives in `radix-mir-fmir` (`WireDeviceProgram` sections), which runs the
 //! same rules at the decode boundary before host construction or launch.

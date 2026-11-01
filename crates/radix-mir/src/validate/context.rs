@@ -247,7 +247,7 @@ impl<'a> MirValidationContext<'a> {
     /// Rebuild the O(1) variant→tag index from `enum_variants`.
     ///
     /// Call after bulk inserts into `enum_variants` (lowerers populate that map
-    /// directly). [`ValidatedMir::new`] runs this automatically.
+    /// directly). `ValidatedMir::new` runs this automatically.
     pub fn rebuild_variant_positions(&mut self) {
         self.variant_positions.clear();
         for variants in self.enum_variants.values() {

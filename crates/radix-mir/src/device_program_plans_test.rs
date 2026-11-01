@@ -1628,7 +1628,7 @@ fn elementwise_op_under_recipe_contract_fails_closed() {
     // N3.2: an elementwise op under a recipe (reduction) contract is a
     // dispatch/op mismatch — the op-level mapping must never fall back to a
     // silent Elementwise. Elementwise kernels are decided by the
-    // function-level scan ([`kernel_plan_for_function`]) from the body's
+    // function-level scan (`kernel_plan_for_function`) from the body's
     // complete op set instead.
     let signature = reduction_signature(1024, 256, 4);
     let contract = CollectionOpContract::Reduction {
