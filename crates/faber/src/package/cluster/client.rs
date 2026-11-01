@@ -132,10 +132,10 @@ impl WorkerProcess {
 impl Drop for WorkerProcess {
     fn drop(&mut self) {
         if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            self.child.kill().ok();
+            self.child.wait().ok();
         }
-        let _ = std::fs::remove_file(&self.config);
+        std::fs::remove_file(&self.config).ok();
     }
 }
 
