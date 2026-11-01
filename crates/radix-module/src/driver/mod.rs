@@ -2194,9 +2194,9 @@ pub fn prepare_air_backward_bundle(
 }
 
 /// Install AIR-lane MIR replacements and backward companion functions into
-/// an already-lowered [`LoweredMirUnit`].
+/// an already-lowered `LoweredMirUnit`.
 ///
-/// Call this *after* [`lower_analyzed_unit`] (or the CLI-aware
+/// Call this *after* `lower_analyzed_unit` (or the CLI-aware
 /// variant) has produced the HIR→MIR program and validation context. The
 /// analyzed unit is read immutably here — lowering no longer borrows it
 /// mutably, so each backward-annotated primal's metadata is derived live
@@ -3806,7 +3806,7 @@ impl CodegenAnalysis for ProviderAnalysisUnit<'_> {
 /// Source graphics metadata admitted through the ordinary frontend before MIR-backed emission.
 ///
 /// Contract facts are the generic [`radix_mir::shader_contract`] records,
-/// ingested from resolved contract-role calls (see [`shader_contract`]); no
+/// ingested from resolved contract-role calls (see `shader_contract`); no
 /// Triga-shaped types or invented defaults live here.
 #[derive(Debug, Clone, Default)]
 #[cfg(feature = "mir-core")]

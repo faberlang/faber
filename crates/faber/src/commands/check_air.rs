@@ -21,8 +21,17 @@ use std::collections::{HashMap, HashSet};
 /// Verdict for one top-level function under a synthetic AIR-lane mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AirVerdict {
+    /// The gates raise no blocker for this function: an air-lane variant
+    /// of it (`@ radix lane "air"`) would be admitted. Boundary notes
+    /// (unresolved callees) may still accompany the row; they are not
+    /// blockers.
     Admissible,
+    /// At least one gate reason is attributed to this function — its own
+    /// body or a resolved callee — so an air-lane variant would be refused.
     WouldReject,
+    /// Nothing numeric or tensor-typed flows in or out of the function, so
+    /// AIR differentiation is not a goal for it and the gates were not
+    /// evaluated as blockers.
     NotATarget,
 }
 
@@ -41,27 +50,43 @@ impl AirVerdict {
 }
 
 /// One rejection reason with its rule id, source location, and attribution.
-///
-/// `line` is the 1-based human-table location; `start`/`end` are the exact
-/// byte span of the offending construct for machine rows. `via_callee`
-/// marks reasons attributed through a callee closure rather than the row's
-/// own body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AirReason {
+    /// Gate rule identifier: the diagnostic's `issue` argument, with the
+    /// decline `causa` folded in for `itera_loop` (`itera_loop:<causa>`).
+    /// Callee-closure reasons instead carry the phrase "blocked by callee"
+    /// followed by the callee's name and its rule.
     pub rule: String,
+    /// 1-based line of the offending construct, for the human table.
     pub line: usize,
+    /// Start of the half-open byte span of the offending construct, for
+    /// machine rows.
     pub start: u32,
+    /// End of the half-open byte span of the offending construct.
     pub end: u32,
+    /// Whether the reason is attributed through a callee's blocker rather
+    /// than the row function's own body.
     pub via_callee: bool,
 }
 
-/// One report row.
+/// One report row: a function, its verdict, and its reasons. Rendered as one
+/// text line by [`render_report`] and as one JSON object by the `--json`
+/// writer in the command module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AirRow {
+    /// Source-level function name.
     pub name: String,
+    /// Gate verdict under the synthetic mapping.
     pub verdict: AirVerdict,
+    /// Whether the function carries a real lane annotation; `false` means
+    /// the row describes the hypothetical mapping the report overlays.
     pub annotated: bool,
+    /// Blockers in display order: the function's own reasons and its
+    /// callee-closure reasons ranked together, with boundary notes last.
     pub reasons: Vec<AirReason>,
+    /// Non-blocking context for the row (for example the `itera ab` unroll
+    /// budget on an admissible row); `None` when the verdict needs no
+    /// qualifier.
     pub note: Option<String>,
 }
 
@@ -71,16 +96,34 @@ pub struct AirRow {
 /// with an inferred blocker.
 #[derive(Debug, Clone)]
 struct FunctionRecord {
+    /// Identity in this unit's HIR; joins the map used for callee
+    /// attribution.
     def_id: DefId,
+    /// Source name for display.
     name: String,
+    /// Whether any parameter or the return type is numeric or tensor typed;
+    /// non-numeric functions are `NotATarget` rows.
     numeric: bool,
+    /// Whether a real lane annotation was present (the synthetic overlay
+    /// does not count).
     annotated: bool,
+    /// Whether the body contains an `itera ab` loop, which the AIR lane
+    /// would unroll within `air_unroll::UNROLL_BUDGET`.
     has_itera_ab: bool,
+    /// Gate reasons whose spans fall inside this function's own body.
     own_reasons: Vec<AirReason>,
+    /// Boundary notes raised by `non_air_call` gate errors: the callee is
+    /// not AIR-mapped in this report, so no blocker can be attributed —
+    /// kept as a note rather than an invented blocker.
     unresolved_reasons: Vec<AirReason>,
+    /// Definition identities of directly called functions (path callees;
+    /// method calls are gate refusals, not attribution edges).
     calls: Vec<DefId>,
 }
 
+/// The single blocker chosen to represent a callee closure: the callee's
+/// name plus the reason that ranked first among its own and transitive
+/// blockers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RootBlocker {
     name: String,
@@ -289,6 +332,8 @@ pub fn advisory_rows(
     Some(rows)
 }
 
+/// HIR visitor collecting the definition identities of directly called
+/// functions, so blocker attribution can close over the unit's call graph.
 #[derive(Default)]
 struct CallFinder(Vec<DefId>);
 
@@ -303,6 +348,12 @@ impl HirVisitor for CallFinder {
     }
 }
 
+/// Depth-first search for the best-ranked blocker reachable from `def_id`
+/// through resolved calls. `visiting` breaks cycles (a recursive call yields
+/// no blocker). Non-numeric callees are skipped — a function that is not an
+/// AIR target cannot block its caller — and one root blocker is returned per
+/// closure so a row names one root cause per callee rather than every
+/// transitive reason.
 fn first_blocker_for(
     def_id: DefId,
     records: &HashMap<DefId, FunctionRecord>,
@@ -339,6 +390,8 @@ fn first_blocker_for(
     candidates.into_iter().next()
 }
 
+/// Remove duplicate closure reasons: several call sites of one callee each
+/// surface the same root blocker, and the row keeps the first occurrence.
 fn dedupe_reasons(reasons: &mut Vec<AirReason>) {
     let mut unique = Vec::with_capacity(reasons.len());
     for reason in reasons.drain(..) {
@@ -356,6 +409,10 @@ pub(crate) fn rank_reasons(reasons: &mut [AirReason]) {
     reasons.sort_by_key(|reason| reason_bucket(&reason.rule));
 }
 
+/// Display tier of one rule id: 0 effect refusals (no local spelling change
+/// can fix them), 1 structural boundaries, 2 syntax/transform rules a source
+/// edit can address, 3 anything unrecognized. The tiers order the report;
+/// they are not a gate input.
 fn reason_bucket(rule: &str) -> u8 {
     let base = rule.split(':').next().unwrap_or(rule);
     match base {
@@ -438,6 +495,8 @@ fn signature_is_numeric_or_tensor(function: &HirFunction, types: &TypeTable) -> 
         .any(|ty| is_numeric_or_tensor(ty, types))
 }
 
+/// Whether `ty` is a tensor or a numeric scalar or word shape, following
+/// aliases to their underlying type.
 fn is_numeric_or_tensor(ty: TypeId, types: &TypeTable) -> bool {
     if is_tensor_type(ty, types) {
         return true;
@@ -468,6 +527,9 @@ fn error_rule(err: &SemanticError) -> String {
     issue
 }
 
+/// 1-based line of `span` in `source`, counted from the newlines before the
+/// span start. A span past the end of the source clamps to line 1 instead
+/// of panicking.
 fn line_of(source: &str, span: Span) -> usize {
     1 + source
         .as_bytes()
@@ -476,6 +538,8 @@ fn line_of(source: &str, span: Span) -> usize {
         .unwrap_or(0)
 }
 
+/// Whether `inner` lies within `outer`: both are half-open byte spans,
+/// compared by their start and end offsets.
 fn span_contains(outer: Span, inner: Span) -> bool {
     outer.start <= inner.start && inner.end <= outer.end
 }
@@ -489,6 +553,8 @@ fn contains_itera_ab(body: Option<&HirBlock>) -> bool {
     finder.0
 }
 
+/// HIR visitor that flags the presence of any `itera ab` loop, which feeds
+/// the admissible row's unroll note.
 struct IteraAbFinder(bool);
 
 impl HirVisitor for IteraAbFinder {

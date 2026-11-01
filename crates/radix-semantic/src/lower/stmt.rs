@@ -1,40 +1,64 @@
 //! Statement lowering for executable HIR flow.
 //!
-//! This file turns source-level executable statements into the smaller set of
-//! HIR statement and expression forms used by semantic analysis and codegen.
-//! It is deliberately conservative: statement lowering preserves source spans,
-//! creates synthetic locals for bindings introduced by control-flow forms, and
-//! represents unsupported or misplaced syntax as error nodes instead of
-//! deciding type legality early.
+//! Ownership: this module turns one resolved source statement into the HIR
+//! statement and expression forms consumed by type checking, analysis, and
+//! backend generation. It owns statement shape, control-flow normalization,
+//! and the destructuring expansions that turn one statement into many.
+//! Expression, pattern, type, and declaration lowering deliberately live in
+//! the sibling modules (`expr`, `pattern`, `types`, `decl`); the pass
+//! coordinator and the shared [`Lowerer`] state live in `super`.
+//!
+//! Boundary: input is a `radix_syntax::Stmt` read through the shared
+//! [`Lowerer`] (resolver, type table, interner, local scope stack, current
+//! span). Output is a run of `HirStatement`s — empty only on an
+//! already-diagnosed error path — whose node ids and synthetic `DefId`s come
+//! from the lowerer's counters. Side tables are written along the way:
+//! presentation records that keep re-emission source-faithful (guard
+//! desugars, `elige` dispatch, discard bindings, destructuring runs,
+//! await-assignment and compile-time locals), the resolver's tuple-label
+//! table, and the lowerer's local-type and list-element-label maps.
+//!
+//! Invariants: entry assumes name resolution has produced item-level
+//! symbols; local names resolve through the lowerer's scope stack. Every
+//! produced node keeps the best source span known when it was built, and a
+//! binding introduced here is bound in the innermost scope for the rest of
+//! the enclosing block. Exit leaves any diagnostics in the lowerer's error
+//! list instead of aborting the pass.
+//!
+//! Failure policy: recoverable and fail-closed. Shape problems (a missing
+//! destructuring initializer, pattern arity against `discerne` subjects, a
+//! case that must be a literal or enum variant) are recorded as issue-named
+//! diagnostics and the failed form lowers to an error expression so the rest
+//! of the block still analyzes. Type compatibility, exhaustiveness, loop
+//! placement legality, and target-specific lowering remain downstream. The
+//! pass constructs data only: no file or process effects.
 //!
 //! CONTROL-FLOW MODEL
 //! ==================
 //! Most structured control flow is expression-shaped in HIR. `si`, `dum`,
 //! `itera`, `fac`, `elige`, and `discerne` therefore lower to expression
-//! statements whose inner `HirExpressionKind` carries the normalized flow. `redde`,
-//! `rumpe`, and `perge` remain statement kinds because later passes reason
-//! about them as control-transfer boundaries.
+//! statements whose inner `HirExpressionKind` carries the normalized flow.
+//! `redde`, `redde filum`, `rumpe`, `perge`, `tacet`, postfix `↑`/`↓`, and
+//! `custodi` sections keep dedicated `HirStatementKind`s because later passes
+//! reason about them as control-transfer or place-mutation boundaries.
 //!
 //! EXPANSION POLICY
 //! ================
 //! A few source statements lower to multiple HIR statements before ordinary
 //! statement lowering sees them. Destructuring declarations and `ex` introduce
-//! several locals from one source span, so `lower_stmt_expanded` owns that
-//! fan-out and the single-statement lowerer treats any missed destructuring as a
-//! recoverable lowering error.
-//!
-//! ERROR STRATEGY
-//! ==============
-//! This pass checks statement shape assumptions only: required initializers for
-//! destructuring, pattern arity against `discerne` subjects, and cases that must
-//! be literals or enum variants. Type compatibility, exhaustiveness, loop
-//! placement legality, and target-specific lowering remain downstream.
+//! several locals from one source span, so [`lower_stmt_expanded`] owns that
+//! fan-out and the single-statement lowerer treats any missed destructuring as
+//! a recoverable lowering error.
 
 use super::{HirBlock, HirExpression, HirStatement, HirStatementKind, Lowerer, pattern};
 use radix_hir::{HirCasuArm, HirExpressionKind, HirLiteral, HirPattern, HirScribeKind};
 use radix_lexer::Span;
 use radix_syntax::{Stmt, StmtKind};
 
+/// A fresh `Error`-kind expression at `span`: the standard recovery node for a
+/// statement whose shape failed a lowering check. The enclosing block keeps a
+/// well-formed statement, and later passes see an already-diagnosed form
+/// instead of a hole.
 fn error_expr(lowerer: &mut Lowerer, span: Span) -> HirExpression {
     HirExpression {
         id: lowerer.next_hir_id(),
@@ -72,6 +96,9 @@ fn lista_element_labels(
     crate::tuple_labels::from_type_expr(element, interner)
 }
 
+/// Whether any binder inside `pattern` — element, field, alias, or rest —
+/// names `name`. Used to keep the synthesized loop-element local of a pattern
+/// binder from shadowing a name the authored pattern itself binds.
 fn binding_pattern_has_name(
     pattern: &radix_syntax::BindingPattern,
     name: radix_lexer::Symbol,
@@ -98,11 +125,16 @@ fn binding_pattern_has_name(
     }
 }
 
-/// Lower one source statement into one HIR statement.
+/// Lower one source statement into exactly one HIR statement.
 ///
-/// This function assumes expansion-only forms have already gone through
-/// `lower_stmt_expanded`. If they appear here, lowering records a diagnostic and
-/// emits an error expression so the containing block can still be analyzed.
+/// Records the statement's span as the lowerer's current span first, so
+/// helpers without a narrower span diagnose at this statement. This function
+/// assumes expansion-only forms have already gone through
+/// [`lower_stmt_expanded`]; if they appear here anyway, lowering records a
+/// diagnostic and emits an error expression so the containing block can still
+/// be analyzed. The catch-all arm reports `unhandled_statement_kind` for
+/// item-shaped statements that reached executable lowering and for statement
+/// kinds this pass does not cover.
 pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
     let id = lowerer.next_hir_id();
     let span = stmt.span;
@@ -146,6 +178,8 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
         StmtKind::Iace(iace_stmt) => lowerer.lower_iace(iace_stmt),
         StmtKind::Mori(mori_stmt) => lowerer.lower_mori(mori_stmt),
         StmtKind::Tacet(_) => HirStatementKind::Tacet,
+        // `reddet f` returns the awaited future; `tacebit f` awaits it to
+        // completion and discards the value, so it stays a plain expression.
         StmtKind::Reddet(stmt) => {
             let future = lowerer.lower_expr(&stmt.future);
             HirStatementKind::Redde(Some(HirExpression {
@@ -172,6 +206,8 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
         StmtKind::Ex(ex_stmt) => lowerer.lower_ex(ex_stmt),
         StmtKind::Elige(elige_stmt) => lowerer.lower_elige(elige_stmt),
         StmtKind::Discerne(discerne_stmt) => lowerer.lower_discerne(discerne_stmt),
+        // A braced statement sequence keeps block shape in HIR: it lowers as
+        // a scoped block expression instead of splicing its statements.
         StmtKind::Block(block) => {
             let block = lowerer.lower_block(block);
             HirStatementKind::Expr(HirExpression {
@@ -181,6 +217,9 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
                 span,
             })
         }
+        // Item-shaped statements that reached executable lowering, and
+        // statement kinds this pass does not cover: refuse rather than guess
+        // a shape for them.
         _ => {
             lowerer.error("unhandled_statement_kind");
             HirStatementKind::Expr(error_expr(lowerer, span))
@@ -194,7 +233,11 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
 ///
 /// Destructuring and `ex` are declaration-like fan-out operations: they bind
 /// locals and synthesize field/index reads before ordinary statement lowering.
-/// All other statements keep a one-to-one source-to-HIR statement relationship.
+/// All other statements keep a one-to-one source-to-HIR statement relationship
+/// and are forwarded to [`lower_stmt`]. The result is empty only when a
+/// destructuring declaration lacked its initializer (already diagnosed);
+/// callers that attach leading trivia rely on receiving that empty run
+/// unchanged so they can report the ownerless comment themselves.
 pub fn lower_stmt_expanded(lowerer: &mut Lowerer, stmt: &Stmt) -> Vec<HirStatement> {
     match &stmt.kind {
         StmtKind::Var(decl)
@@ -237,6 +280,9 @@ fn member_segments(member: &radix_syntax::MemberExpr) -> Option<Vec<radix_lexer:
 }
 
 impl Lowerer<'_> {
+    /// Expand an array-pattern declaration. The initializer is required: a
+    /// missing one records `array_destructuring_initializer` and yields no
+    /// statements.
     fn lower_array_destructure_stmt(&mut self, decl: &radix_syntax::VarDecl) -> Vec<HirStatement> {
         let Some(init) = &decl.init else {
             self.error("array_destructuring_initializer");
@@ -246,6 +292,21 @@ impl Lowerer<'_> {
         self.lower_array_destructure_pattern(&decl.binding, init, decl.mutability, decl.is_await())
     }
 
+    /// Expand one flat array binding pattern over `init` into one local per
+    /// bound position plus a tail local for the rest binder.
+    ///
+    /// Each position becomes a constant-index read of the subject; a hole
+    /// consumes a position without binding. The rest binder reads the tail
+    /// after every authored position through the reader-pack spelling of the
+    /// `omissa` intrinsic, never the whole subject. Nested array or object
+    /// sub-patterns decline (`nested_*_destructuring`): only flat patterns
+    /// expand. When the pattern binds nothing at all, the initializer still
+    /// lowers once as a plain expression statement so its effects happen. The
+    /// authored shape is recorded for re-emission via `record_destructure`.
+    ///
+    /// Reused for `itera` array binders, where `init` is the synthetic
+    /// loop-element local (`is_await` false: the loop assigns the element,
+    /// nothing is awaited).
     fn lower_array_destructure_pattern(
         &mut self,
         pattern: &radix_syntax::BindingPattern,
@@ -400,6 +461,8 @@ impl Lowerer<'_> {
             }),
             span,
         };
+        // The subject is a synthesized identifier node; its parser-local id
+        // is a sentinel because no parser ever produced this node.
         let subject = radix_syntax::Expr {
             id: u32::MAX,
             kind: radix_syntax::ExprKind::Ident(radix_syntax::Ident { name, span }),
@@ -472,6 +535,9 @@ impl Lowerer<'_> {
             });
     }
 
+    /// Expand an object-pattern declaration. The initializer is required: a
+    /// missing one records `object_destructuring_initializer` and yields no
+    /// statements.
     fn lower_object_destructure_stmt(&mut self, decl: &radix_syntax::VarDecl) -> Vec<HirStatement> {
         let Some(init) = &decl.init else {
             self.error("object_destructuring_initializer");
@@ -481,6 +547,20 @@ impl Lowerer<'_> {
         self.lower_object_destructure_pattern(&decl.binding, init, decl.mutability, decl.is_await())
     }
 
+    /// Expand one object binding pattern over `init` into one local per
+    /// authored field, plus a rest local when written.
+    ///
+    /// The subject decides the read shape. When the resolver holds `iuncta`
+    /// tuple labels for the subject binding, the pattern is the named face of
+    /// a tuple: every field lowers to the constant-index read used by
+    /// positional destructuring, an unknown label declines
+    /// (`unknown_tuple_element_label`), and the rest binder rebuilds a tuple
+    /// of the unbound positions. Otherwise fields lower to record field reads
+    /// and the rest binder takes the value built by
+    /// `lower_record_rest_initializer`, falling back to the whole subject when
+    /// no record shape is known. The authored shape is recorded for
+    /// re-emission via `record_destructure`. Reused for `itera` object
+    /// binders, where `init` is the synthetic loop-element local.
     fn lower_object_destructure_pattern(
         &mut self,
         pattern: &radix_syntax::BindingPattern,
@@ -542,6 +622,10 @@ impl Lowerer<'_> {
         }
 
         if let Some(rest_ident) = rest {
+            // Tuple subject: rebuild the remainder as a fresh tuple of the
+            // unbound labeled positions (holes and bound fields excluded).
+            // Record subject: a fresh record of the unbound fields, or the
+            // whole subject when no annotated record shape is available.
             let init_expr = if let Some(labels) = tuple_labels.as_ref() {
                 let elements = labels
                     .iter()
@@ -622,6 +706,8 @@ impl Lowerer<'_> {
             .into_iter()
             .filter(|(name, _)| !excluded.contains(name))
             .collect();
+        // Symbol-id order keeps the synthesized constructor's field list
+        // deterministic across runs; the record type itself is a field map.
         remaining.sort_by_key(|(name, _)| name.0);
         let target = self.types.record(remaining.iter().copied());
         let mut entries = Vec::with_capacity(remaining.len());
@@ -637,6 +723,8 @@ impl Lowerer<'_> {
                 value: Some(value),
             });
         }
+        // The conversion node's source is the empty tuple: the projected
+        // entries carry every field value of the remainder.
         let source = HirExpression {
             id: self.next_hir_id(),
             kind: HirExpressionKind::Tuple(Vec::new(), None),
@@ -693,6 +781,15 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Expand the `ex` extraction statement (`ex p sit x, y` with an optional
+    /// `ceteri` rest) into one local per named field.
+    ///
+    /// Unlike destructuring declarations, the rest binder of an extraction
+    /// shares the whole source, not a field tail: each field binder reads one
+    /// field of the subject and the rest binder re-reads the subject itself.
+    /// The subject is still evaluated once (see `destructure_subject`), and
+    /// the run is not recorded as a destructuring pattern because extraction
+    /// is its own authored form.
     fn lower_ex_stmt(&mut self, stmt: &radix_syntax::ExStmt) -> Vec<HirStatement> {
         let mut out = Vec::new();
         let mutable = stmt.mutability == radix_syntax::AstMutability::Mutable;
@@ -787,6 +884,9 @@ impl Lowerer<'_> {
                     self.figura_extent_admissible_locals.insert(def_id);
                 }
                 let init = decl.init.as_ref().map(|expr| {
+                    // A compile-time binding (`const … =`) accepts only the
+                    // compile-time expression set, so its initializer takes
+                    // the restricted lowerer.
                     if decl.compile_time {
                         self.lower_compile_time_initializer(expr)
                     } else {
@@ -854,6 +954,9 @@ impl Lowerer<'_> {
         HirStatementKind::Expr(expr_hir)
     }
 
+    /// Lower postfix `↑` / `↓` into the HIR increment/decrement statement. The
+    /// target lowers unchanged; whether it names a mutable `numerus` place is a
+    /// typecheck law, not a lowering one.
     fn lower_inc_dec_stmt(&mut self, inc_dec: &radix_syntax::IncDecStmt) -> HirStatementKind {
         let target = self.lower_expr(&inc_dec.target);
         let op = match inc_dec.op {
@@ -884,6 +987,10 @@ impl Lowerer<'_> {
         HirStatementKind::Expr(expr)
     }
 
+    /// A fresh hidden name (`__itera_element_N`) for the synthetic loop-element
+    /// local of a pattern binder. The numeric suffix grows until the candidate
+    /// collides with no name the authored pattern binds, so the pattern's own
+    /// names stay resolvable inside the loop scope.
     fn fresh_itera_binding_name(
         &mut self,
         pattern: &radix_syntax::BindingPattern,
@@ -920,13 +1027,19 @@ impl Lowerer<'_> {
             .record_tuple_element_labels(binding, labels.clone());
     }
 
-    /// Lower `itera` with a synthetic binding local for the iteration variable.
+    /// Lower single-source `itera` (`ex` / `de` / one `ab` range) with a
+    /// synthetic binding for the iteration variable: an identifier binder
+    /// names the loop element directly, a pattern binder reads a fresh hidden
+    /// local that the pattern expansion then projects, and a wildcard binder
+    /// declines (`itera_binder_pattern_unsupported`). N-ary series are routed
+    /// to the lockstep or range-product nodes first.
     fn lower_itera(&mut self, iter_stmt: &radix_syntax::IteraStmt) -> HirStatementKind {
         // The series forms each lower to their own node so the mode-owned
         // arity law governs every count mismatch; the single-source
-        // single-binder form keeps the shared itera path untouched (need
-        // 400da00a: legal N=1 is byte-identical). `ab` is the Cartesian
-        // range product (never a zip) and `ex` stays the lockstep series.
+        // single-binder form keeps the shared itera path untouched, so a
+        // legal single-source loop lowers identically to the plain form.
+        // `ab` is the Cartesian range product (never a zip) and `ex` stays
+        // the lockstep series.
         if iter_stmt.sources.len() > 1 || iter_stmt.bindings.len() > 1 {
             if matches!(iter_stmt.mode, radix_syntax::IteraMode::Ab) {
                 return self.lower_range_product_itera(iter_stmt);
@@ -972,6 +1085,8 @@ impl Lowerer<'_> {
                 return HirStatementKind::Expr(error_expr(self, binding_span));
             }
         };
+        // Synthesized identifier node for the element binding; the parser id
+        // is a sentinel because lowering, not the parser, built this node.
         let binding_expr = radix_syntax::Expr {
             id: u32::MAX,
             kind: radix_syntax::ExprKind::Ident(radix_syntax::Ident {
@@ -1012,11 +1127,11 @@ impl Lowerer<'_> {
 
     /// Lower the N-ary lockstep `itera ex` series to its dedicated node.
     ///
-    /// Binders are names in v1: a pattern or wildcard binder
-    /// on the series declines here because the node carries name bindings
-    /// only. Source/binder count equality and the shared `apud` cardinality
-    /// are typecheck laws over the node — same family as the single-source
-    /// `apud` arity rule.
+    /// Binders are plain names in the current language: a pattern or wildcard
+    /// binder on the series declines here because the node carries name
+    /// bindings only. Source/binder count equality and the shared `apud`
+    /// cardinality are typecheck laws over the node — same family as the
+    /// single-source `apud` arity rule.
     fn lower_lockstep_itera(&mut self, iter_stmt: &radix_syntax::IteraStmt) -> HirStatementKind {
         // The series node carries no lane-binder metadata; a declared `filum`
         // clause declines whole instead of silently dropping the binder.
@@ -1339,13 +1454,22 @@ impl Lowerer<'_> {
         })
     }
 
+    /// Fallback for `ex` reaching single-statement lowering. Expansion is
+    /// owned by [`lower_stmt_expanded`], so an `ex` here means the fan-out
+    /// step was skipped; record `ex_destructuring_not_expanded` and recover
+    /// with an error expression.
     fn lower_ex(&mut self, _stmt: &radix_syntax::ExStmt) -> HirStatementKind {
         self.error("ex_destructuring_not_expanded");
         HirStatementKind::Expr(error_expr(self, self.current_span))
     }
 
-    /// Lower `custodi` guard sections into a first-class HIR statement.
+    /// Lower `custodi` guard sections into a first-class HIR statement: each
+    /// `si` clause keeps its own condition and body block in source order;
+    /// downstream control flow decides how a taken guard exits the section.
     fn lower_custodi(&mut self, stmt: &radix_syntax::CustodiStmt) -> HirStatementKind {
+        // The grammar requires at least one clause; an empty clause list is a
+        // malformed tree, recovered as an error expression with no separate
+        // diagnostic because no source shape produces it.
         if stmt.clauses.is_empty() {
             return HirStatementKind::Expr(error_expr(self, self.current_span));
         }
@@ -1363,12 +1487,18 @@ impl Lowerer<'_> {
         HirStatementKind::Custodi(radix_hir::HirCustodi { clauses })
     }
 
+    /// Lower `fac` as an expression statement; see [`Self::lower_fac_expr`]
+    /// for the block, loop, and handler shapes.
     fn lower_fac(&mut self, stmt: &radix_syntax::FacStmt) -> HirStatementKind {
         let expr = self.lower_fac_expr(stmt);
         HirStatementKind::Expr(expr)
     }
 
-    /// Lower value dispatch `elige` into a single-subject `discerne` expression.
+    /// Lower value dispatch `elige` into a single-subject `discerne`
+    /// expression: each `casu` value becomes a literal or variant pattern and
+    /// the `ceterum` default becomes a wildcard arm. `exhaustive` is false —
+    /// value dispatch has no variant set to enumerate — and the node's id is
+    /// recorded so emission re-sugars it with the `elige` vocabulary.
     fn lower_elige(&mut self, elige_stmt: &radix_syntax::EligeStmt) -> HirStatementKind {
         let scrutinee = self.lower_expr(&elige_stmt.expr);
         let mut arms = Vec::new();
@@ -1427,8 +1557,9 @@ impl Lowerer<'_> {
             radix_syntax::ExprKind::KeywordLiteral(keyword) => {
                 pattern::lower_literal(self, &keyword.literal, span)
             }
-            // D22.2: `casu -1` / `casu -∞` — a minus directly over a literal.
-            // `lower_negated_literal` rejects a non-number operand.
+            // `casu -1` / `casu -∞`: a minus directly over a number literal
+            // stays a literal pattern; `lower_negated_literal` rejects a
+            // non-number operand.
             radix_syntax::ExprKind::Unary(unary)
                 if unary.op == radix_syntax::UnOp::Neg
                     && let Some(lit) = unary.operand.kind.literal() =>
@@ -1439,11 +1570,11 @@ impl Lowerer<'_> {
                 self.lower_elige_variant_pattern(ident.name, span)
             }
             radix_syntax::ExprKind::Member(member) => {
-                // CG2-R07 mirror: a member chain with leading path segments
-                // must resolve the leading path as a real qualifier before
-                // the penultimate segment can name the parent enum/union —
-                // `casu missing.A.X { }` must never silently bind the local
-                // `A.X` through the bare-name fallback.
+                // A member chain with leading path segments must resolve the
+                // leading path as a real qualifier before the penultimate
+                // segment can name the parent enum/union — `casu missing.A.X
+                // { }` must never silently bind the local `A.X` through the
+                // bare-name fallback.
                 if let Some(segments) = member_segments(member) {
                     if segments.len() >= 3 {
                         match self.resolver.qualified_variant_path(&segments) {
@@ -1500,6 +1631,12 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Resolve one bare variant name (`casu rubrum`) to a variant pattern.
+    /// The name must resolve — as a local binding or through the resolver's
+    /// bare-variant lookup — to a symbol of variant kind; anything else,
+    /// including an ambiguous bare name, declines with
+    /// `elige_case_value_shape` and a wildcard pattern so the arm keeps a
+    /// well-formed shape for later passes.
     fn lower_elige_variant_pattern(&mut self, name: radix_lexer::Symbol, span: Span) -> HirPattern {
         let Some(def_id) =
             self.lookup_name(name)
@@ -1526,9 +1663,15 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Lower pattern dispatch `discerne` into a multi-subject match expression.
+    /// Lower pattern dispatch `discerne` into a multi-subject match
+    /// expression. Each arm opens its own scope because patterns may bind
+    /// names; the arm body becomes the arm's value expression. The authored
+    /// `omnia` marker rides the node's `exhaustive` flag for the downstream
+    /// exhaustiveness pass.
     fn lower_discerne(&mut self, discerne_stmt: &radix_syntax::DiscerneStmt) -> HirStatementKind {
         let scrutinees = match discerne_stmt.subjects.as_slice() {
+            // A subject-less `discerne` is malformed; one error scrutinee
+            // keeps the node shape so arms still lower.
             [] => {
                 self.error("discerne_subject_required");
                 vec![error_expr(self, self.current_span)]
@@ -1553,6 +1696,9 @@ impl Lowerer<'_> {
                         .iter()
                         .map(|pattern| pattern::lower_pattern(self, pattern))
                         .collect();
+                    // Report the count mismatch but keep the lowered
+                    // patterns: the node stays analyzable and the diagnostic
+                    // already names the arm.
                     if lowered.len() != scrutinees.len() {
                         self.error("discerne_pattern_count");
                     }
@@ -1573,6 +1719,9 @@ impl Lowerer<'_> {
         if let Some(default) = &discerne_stmt.default {
             let block = self.lower_ergo_body(&default.body);
             let body = self.expr_from_block(block, default.span);
+            // The default arm matches every subject: one wildcard per
+            // scrutinee, at least one so the malformed zero-subject node
+            // still carries a matching arm.
             arms.push(HirCasuArm {
                 patterns: (0..scrutinees.len().max(1))
                     .map(|_| HirPattern::Wildcard)
@@ -1596,6 +1745,10 @@ impl Lowerer<'_> {
         HirStatementKind::Expr(expr)
     }
 
+    /// Lower `si` to the conditional expression node: condition, then-block,
+    /// the then-arm's optional `cape` handler, and the lowered `secus` chain
+    /// as the else-block. Shared by statement-position `si` and nested
+    /// `sin si` arms.
     fn lower_si_expr(&mut self, if_stmt: &radix_syntax::SiStmt) -> HirExpression {
         let cond = self.lower_expr(&if_stmt.cond);
         let then_block = self.lower_ergo_body(&if_stmt.then);
@@ -1621,6 +1774,11 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Lower one `secus` arm into the block used as the enclosing
+    /// conditional's else-block. A nested `sin` re-enters `si` lowering, so
+    /// the chain nests to the right exactly as authored; a braced or
+    /// single-statement arm keeps its own shape, and its optional `cape`
+    /// wraps the whole arm in a handled block.
     fn lower_secus_clause(&mut self, clause: &radix_syntax::SecusClause) -> HirBlock {
         match clause {
             radix_syntax::SecusClause::Sin { stmt, .. } => {
@@ -1652,6 +1810,9 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Lift one block into expression position with a fresh node id at
+    /// `span`; dispatch and guard bodies are block-shaped in HIR even when
+    /// the body block is the arm's value source.
     fn expr_from_block(&mut self, block: HirBlock, span: Span) -> HirExpression {
         HirExpression {
             id: self.next_hir_id(),
@@ -1661,10 +1822,18 @@ impl Lowerer<'_> {
         }
     }
 
+    /// The inverse of `expr_from_block`: express one already-lowered
+    /// expression as a block whose tail expression is `expr`, for
+    /// control-flow nodes that require a block body (`Si` arms, handled
+    /// bodies). Also used by expression lowering for expression-position
+    /// conditionals.
     pub(super) fn block_from_expr(&mut self, expr: HirExpression) -> HirBlock {
         HirBlock::simple(Vec::new(), Some(Box::new(expr)), self.current_span)
     }
 
+    /// Lower one `cape` handler. The catch binding receives a fresh `DefId`
+    /// in the handler's own scope — it is visible only inside the handler
+    /// body — and its type is left to typecheck (`binding_ty: None`).
     fn lower_cape_clause(&mut self, catch: &radix_syntax::CapeClause) -> radix_hir::HirCape {
         self.push_scope();
         let catch_def_id = self.next_def_id();
@@ -1680,6 +1849,8 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Wrap an expression-shaped body in its `cape` handler: lift the body to
+    /// a block first, then build the handled node at the current span.
     fn handled_expr(&mut self, body: HirExpression, catch: radix_hir::HirCape) -> HirExpression {
         let span = self.current_span;
         let body = self.block_from_expr(body);
@@ -1701,6 +1872,9 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Build the handled node pairing one block body with its `cape`
+    /// handler; a recoverable error thrown by the body binds the handler's
+    /// catch binding.
     fn handled_block_expr(
         &mut self,
         body: HirBlock,
@@ -1718,6 +1892,18 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Lower one `fac` block: a breakable body with optional `omnia` /
+    /// `machina` modifier, optional post-test `dum` condition, and optional
+    /// `cape` handler.
+    ///
+    /// Without `dum`, the body stays one breakable block wrapped in a block
+    /// expression. With `dum`, the body becomes an infinite loop whose last
+    /// statement is a synthesized `si non cond { rumpe }` — the condition is
+    /// checked at the bottom of each iteration. The synthesized loop block
+    /// carries the authored body's structural end (keeping the presentation
+    /// end-count parity) and a loop-marker breakable kind: emission keeps the
+    /// authored modifier while `rumpe` keeps ordinary loop semantics. Also
+    /// used for `fac`-shaped closure bodies during expression lowering.
     pub(super) fn lower_fac_expr(&mut self, stmt: &radix_syntax::FacStmt) -> HirExpression {
         let mut block = self.lower_block(&stmt.body);
         block.breakable = Some(match stmt.modifier {
@@ -1810,13 +1996,25 @@ impl Lowerer<'_> {
     }
 }
 
-/// Coordinate bindings, the optional single binding, and the loop body scope.
+/// The loop-head facts `enter_itera_scope` hands back for the single-source
+/// `itera` node: `apud` coordinate bindings, the optional `filum` lane binder,
+/// and the body block with any pattern-expansion locals spliced in front of
+/// its statements.
 type IteraScopeResult = (
     Vec<(radix_hir::DefId, radix_lexer::Symbol)>,
     Option<(radix_hir::DefId, radix_lexer::Symbol)>,
     HirBlock,
 );
 
+/// Open the loop-head scope of a single-source `itera` and lower its body.
+///
+/// Binds the `apud` coordinates, the `filum` lane binder (declaration
+/// metadata only: the runner lowers the plain loop and never reads it), and
+/// the element binding itself. A pattern binder expands into per-position
+/// locals over the synthetic element local, spliced in front of the body
+/// statements so every iteration re-projects the element into the pattern's
+/// names; an identifier binder expands to nothing because the loop node
+/// binds it directly.
 fn enter_itera_scope(
     lowerer: &mut Lowerer,
     iter_stmt: &radix_syntax::IteraStmt,

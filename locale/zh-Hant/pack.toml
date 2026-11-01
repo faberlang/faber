@@ -4367,7 +4367,7 @@ help = "請確認 clang 可正常運作且執行階段封存檔與本編譯器�
 # plain source language — the kernel calls and buffers the reader wrote.
 [diagnostics.PKG001.issues.device_dependency_cycle]
 message = "這些核心相互依賴：`{writer}` 寫入而 `{reader}` 讀取{?buffer| 同一個 `|`}。"
-help = "{?writer_at|寫入位於 |。|}{?reader_at|讀取位於 |。|}在兩次呼叫之間為該值配置獨立的 tensor，或調整呼叫順序，使讀取早於其後的寫入。"
+help = "{?writer_at|寫入位於 |。}{?reader_at|讀取位於 |。}在兩次呼叫之間為該值配置獨立的 tensor，或調整呼叫順序，使讀取早於其後的寫入。"
 
 [diagnostics.PKG001.issues.device_buffer_uninitialized]
 message = "核心在 `{buffer}` 存入任何值之前讀取它"

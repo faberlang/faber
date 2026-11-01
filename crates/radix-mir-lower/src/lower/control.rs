@@ -270,9 +270,27 @@ struct RangeProductAxis {
     start: MirLocalId,
     bound: MirLocalId,
     step: MirLocalId,
+    /// The increment guard's loop-invariant parts, hoisted out of the walk
+    /// once with the axis's extents where the guard applies; `None` walks
+    /// the axis unguarded (the plain add).
+    guard: Option<RangeGuardParts>,
     kind: HirRangeKind,
     /// Shared counter/bound/step carrier selected from analyzed uses or bound types.
     index_ty: MirType,
+}
+
+/// The range increment guard's loop-invariant parts, computed once before
+/// the walk (see [`FunctionBuilder::lower_range_guard_parts`]): the stride's
+/// sign and the carrier brink, the carrier edge the settled stride advances
+/// toward reduced by the stride. The guard on every back edge only reads
+/// them.
+struct RangeGuardParts {
+    /// Whether the settled stride is positive (`bivalens`).
+    sign: MirOperand,
+    /// The carrier brink (`index_ty` mutable local): `max` when the stride is
+    /// positive, `min` when negative, then minus the stride — an in-carrier
+    /// value under either sign, unlike either edge reduced blind.
+    brink: MirLocalId,
 }
 
 /// Collection iteration strategy, not a runtime carrier or admission certificate.
@@ -3220,18 +3238,57 @@ impl FunctionBuilder<'_> {
         }
 
         let cond_id = self.fresh_block(range.span);
+        // The increment guard's loop-invariant parts (the stride's sign and
+        // the carrier brink) are computed once, before the walk, wherever the
+        // guard applies: the stride settling falls into a guard setup block
+        // rather than the walk's condition block, and the guard on every
+        // back edge only reads the hoisted parts.
+        let carrier_edges = self.range_carrier_edges(index_ty);
+        let guard_setup_id = carrier_edges.map(|_| self.fresh_block(range.span));
+        let stride_settling_exit = guard_setup_id.unwrap_or(cond_id);
         match range.step {
             Some(step) => {
                 self.lower_expr_to_destination(step, MirPlace::local(step_local), index_ty)?;
                 if !self.current_is_open() {
                     return None;
                 }
-                self.lower_range_stride(index, end_local, step_local, cond_id, bivalens, index_ty, range.span);
+                self.lower_range_stride(
+                    index,
+                    end_local,
+                    step_local,
+                    stride_settling_exit,
+                    bivalens,
+                    index_ty,
+                    range.span,
+                );
             }
             None => {
-                self.lower_default_range_step(index, end_local, step_local, cond_id, bivalens, index_ty, range.span);
+                self.lower_default_range_step(
+                    index,
+                    end_local,
+                    step_local,
+                    stride_settling_exit,
+                    bivalens,
+                    index_ty,
+                    range.span,
+                );
             }
         }
+        let guard = match (carrier_edges, guard_setup_id) {
+            (Some((carrier_min, carrier_max)), Some(setup_id)) => {
+                self.switch_to(setup_id);
+                Some(self.lower_range_guard_parts(
+                    step_local,
+                    carrier_min,
+                    carrier_max,
+                    cond_id,
+                    bivalens,
+                    index_ty,
+                    range.span,
+                ))
+            }
+            _ => None,
+        };
 
         let positive_check_id = self.fresh_block(range.span);
         let negative_or_zero_id = self.fresh_block(range.span);
@@ -3321,7 +3378,16 @@ impl FunctionBuilder<'_> {
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
 
         self.switch_to(increment_id);
-        self.lower_guarded_range_increment(index, step_local, cond_id, after_id, bivalens, index_ty, range.span);
+        self.lower_guarded_range_increment(
+            index,
+            step_local,
+            guard.as_ref(),
+            cond_id,
+            after_id,
+            bivalens,
+            index_ty,
+            range.span,
+        );
 
         self.switch_to(after_id);
         Some(())
@@ -3420,22 +3486,61 @@ impl FunctionBuilder<'_> {
             } else {
                 nest_entry
             };
+            // The axis's increment-guard parts are hoisted once with its
+            // extents (the stride settles here, before the nested walk),
+            // wherever the guard applies; the guard on every back edge only
+            // reads them.
+            let carrier_edges = self.range_carrier_edges(index_ty);
+            let guard_setup_id = carrier_edges.map(|_| self.fresh_block(span));
+            let stride_settling_exit = guard_setup_id.unwrap_or(exit);
             match step {
                 Some(step) => {
                     self.lower_expr_to_destination(step, MirPlace::local(step_local), index_ty)?;
                     if !self.current_is_open() {
                         return None;
                     }
-                    self.lower_range_stride(start_local, bound, step_local, exit, bivalens, index_ty, span);
+                    self.lower_range_stride(
+                        start_local,
+                        bound,
+                        step_local,
+                        stride_settling_exit,
+                        bivalens,
+                        index_ty,
+                        span,
+                    );
                 }
-                None => self.lower_default_range_step(start_local, bound, step_local, exit, bivalens, index_ty, span),
+                None => self.lower_default_range_step(
+                    start_local,
+                    bound,
+                    step_local,
+                    stride_settling_exit,
+                    bivalens,
+                    index_ty,
+                    span,
+                ),
             }
+            let guard = match (carrier_edges, guard_setup_id) {
+                (Some((carrier_min, carrier_max)), Some(setup_id)) => {
+                    self.switch_to(setup_id);
+                    Some(self.lower_range_guard_parts(
+                        step_local,
+                        carrier_min,
+                        carrier_max,
+                        exit,
+                        bivalens,
+                        index_ty,
+                        span,
+                    ))
+                }
+                _ => None,
+            };
             axes.push(RangeProductAxis {
                 index,
                 binder,
                 start: start_local,
                 bound,
                 step: step_local,
+                guard,
                 kind: *kind,
                 index_ty,
             });
@@ -3583,6 +3688,7 @@ impl FunctionBuilder<'_> {
         self.lower_guarded_range_increment(
             range_axis.index,
             range_axis.step,
+            range_axis.guard.as_ref(),
             cond_id,
             loop_after_id,
             bivalens,
@@ -5171,10 +5277,13 @@ impl FunctionBuilder<'_> {
     /// the advance by stride sign and test the carrier headroom first —
     /// `max - step` with a positive stride and `min - step` with a negative
     /// one never overflow, at the counter's own width — so the add runs only
-    /// in range. A carrier with no spellable edges (an `inf` binder, `u64`,
-    /// a target without `i64` constants) advances by the plain add: its
-    /// walk is exact (or approximate by target policy) and the admission
-    /// bound ends it.
+    /// in range. Both loop-invariant parts of that test, the stride's sign
+    /// and the carrier brink (the edge this sign advances toward, minus the
+    /// stride), were hoisted out of the walk (see [`RangeGuardParts`]): the
+    /// guard on every back edge only reads them. A carrier with no spellable
+    /// edges (an `inf` binder, `u64`, a target without `i64` constants)
+    /// advances by the plain add: its walk is exact (or approximate by
+    /// target policy) and the admission bound ends it.
     /// A candidate past the carrier
     /// edge is also past the bound (the bound lives in the same carrier), so
     /// the walk leaves through `exit` without storing an out-of-carrier
@@ -5187,13 +5296,14 @@ impl FunctionBuilder<'_> {
         &mut self,
         index: MirLocalId,
         step: MirLocalId,
+        guard: Option<&RangeGuardParts>,
         cond_id: MirBlockId,
         exit_id: MirBlockId,
         bivalens: MirType,
         index_ty: MirType,
         span: Span,
     ) {
-        let Some((carrier_min, carrier_max)) = self.range_carrier_edges(index_ty) else {
+        let Some(guard) = guard else {
             // No edge the guard can spell (an `inf` binder, `u64`, or a
             // target without `i64` constants): the advance is a plain add.
             // An exact carrier traps past its own edge exactly as the
@@ -5214,16 +5324,11 @@ impl FunctionBuilder<'_> {
         let descending_id = self.fresh_block(span);
         let advance_id = self.fresh_block(span);
 
-        let step_is_positive = self.binary_temp(
-            MirBinOp::Gt,
-            MirOperand::Place(MirPlace::local(step)),
-            MirOperand::Constant(MirConstant::Int(0)),
-            bivalens,
-            span,
-        );
+        // The stride's sign is loop-invariant and was computed once before
+        // the walk; every back edge only reads it.
         self.terminate_current(
             MirTerminatorKind::Branch {
-                condition: step_is_positive,
+                condition: guard.sign.clone(),
                 then_block: ascending_id,
                 else_block: descending_id,
             },
@@ -5231,41 +5336,31 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(ascending_id);
-        let headroom = self.assign_temp(
-            MirValueKind::Binary {
-                op: MirBinOp::Sub,
-                lhs: MirOperand::Constant(MirConstant::Int(carrier_max)),
-                rhs: MirOperand::Place(MirPlace::local(step)),
-            },
-            index_ty,
-            span,
-        );
+        // The brink (the carrier edge this sign advances toward, minus the
+        // stride) was computed once before the walk; the per-edge test only
+        // reads it.
         let fits_ascending = self.binary_temp(
-            MirBinOp::LtEq,
+            MirBinOp::Gt,
             MirOperand::Place(MirPlace::local(index)),
-            headroom,
+            MirOperand::Place(MirPlace::local(guard.brink)),
             bivalens,
             span,
         );
         self.terminate_current(
-            MirTerminatorKind::Branch { condition: fits_ascending, then_block: advance_id, else_block: exit_id },
+            MirTerminatorKind::Branch { condition: fits_ascending, then_block: exit_id, else_block: advance_id },
             span,
         );
 
         self.switch_to(descending_id);
-        let floor = self.assign_temp(
-            MirValueKind::Binary {
-                op: MirBinOp::Sub,
-                lhs: MirOperand::Constant(MirConstant::Int(carrier_min)),
-                rhs: MirOperand::Place(MirPlace::local(step)),
-            },
-            index_ty,
+        let fits_descending = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(index)),
+            MirOperand::Place(MirPlace::local(guard.brink)),
+            bivalens,
             span,
         );
-        let fits_descending =
-            self.binary_temp(MirBinOp::GtEq, MirOperand::Place(MirPlace::local(index)), floor, bivalens, span);
         self.terminate_current(
-            MirTerminatorKind::Branch { condition: fits_descending, then_block: advance_id, else_block: exit_id },
+            MirTerminatorKind::Branch { condition: fits_descending, then_block: exit_id, else_block: advance_id },
             span,
         );
 
@@ -5279,6 +5374,75 @@ impl FunctionBuilder<'_> {
         );
         self.assign(MirPlace::local(index), next, index_ty, span);
         self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
+    }
+
+    /// Compute the increment guard's loop-invariant parts once, in the
+    /// current (pre-walk) block, ending on `goto continuation`: the stride's
+    /// sign and the carrier brink. The brink is the carrier edge the
+    /// settled stride advances toward — `max` for a positive stride, `min`
+    /// for a negative one — reduced by the stride: selecting the edge by the
+    /// stride's sign first keeps `edge - stride` inside the carrier under
+    /// either sign, where reducing either edge blind would wrap (a positive
+    /// stride off `min`, a negative one off `max`). Lowered after the stride
+    /// settles and before the walk's first admission, so
+    /// [`Self::lower_guarded_range_increment`] only reads the parts on every
+    /// back edge. The caller supplies edges the guard can spell (see
+    /// [`Self::range_carrier_edges`]).
+    fn lower_range_guard_parts(
+        &mut self,
+        step: MirLocalId,
+        carrier_min: i64,
+        carrier_max: i64,
+        continuation: MirBlockId,
+        bivalens: MirType,
+        index_ty: MirType,
+        span: Span,
+    ) -> RangeGuardParts {
+        let brink = self.next_local_id();
+        self.locals
+            .push(MirLocalDecl { id: brink, name: None, ty: index_ty, mutable: true, span });
+        let sign = self.binary_temp(
+            MirBinOp::Gt,
+            MirOperand::Place(MirPlace::local(step)),
+            MirOperand::Constant(MirConstant::Int(0)),
+            bivalens,
+            span,
+        );
+        let descending_init_id = self.fresh_block(span);
+        let reduce_id = self.fresh_block(span);
+        self.assign(
+            MirPlace::local(brink),
+            MirOperand::Constant(MirConstant::Int(carrier_max)),
+            index_ty,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch {
+                condition: sign.clone(),
+                then_block: reduce_id,
+                else_block: descending_init_id,
+            },
+            span,
+        );
+        self.switch_to(descending_init_id);
+        self.assign(
+            MirPlace::local(brink),
+            MirOperand::Constant(MirConstant::Int(carrier_min)),
+            index_ty,
+            span,
+        );
+        self.terminate_current(MirTerminatorKind::Goto(reduce_id), span);
+        self.switch_to(reduce_id);
+        let reduced = self.binary_temp(
+            MirBinOp::Sub,
+            MirOperand::Place(MirPlace::local(brink)),
+            MirOperand::Place(MirPlace::local(step)),
+            index_ty,
+            span,
+        );
+        self.assign(MirPlace::local(brink), reduced, index_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(continuation), span);
+        RangeGuardParts { sign, brink }
     }
 
     /// Emit a binary computation into a temp with result type `ty` in the current block.

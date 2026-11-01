@@ -1,11 +1,18 @@
-//! Structured fail-closed error for FMIR image decode and validation.
+//! Structured failures shared by FMIR serialization, decoding, and admission.
+//!
+//! Codecs and schema checks construct these values without emitting diagnostics or
+//! performing I/O. `radix-program::mir::image` maps variants and fields to attributed
+//! diagnostics; `Display` supplies human-readable context, not a machine-readable
+//! protocol. This module does not decide admission policy or recover partial images.
 
 use std::fmt;
 
-/// Structured error for FMIR image decode and validation failures.
+/// A serialization failure or the first rule violated at an FMIR admission boundary.
 ///
-/// Every variant carries enough information for a caller (the `faber` package
-/// layer) to render its own diagnostic with the established issue codes.
+/// Callers should match variants and their named facts instead of parsing `Display`
+/// text. `Parse` also wraps serializer failures and carries library-provided text;
+/// other variants distinguish version, identity, selection, and nested-section rules.
+/// Constructing or displaying a value has no diagnostic, file, or process effects.
 #[derive(Debug)]
 pub enum FmirImageError {
     /// Compiled function provenance is absent, dangling, or inconsistent.
@@ -14,8 +21,8 @@ pub enum FmirImageError {
     /// for the image schema.
     Parse(String),
 
-    /// The image carries an artifact version the loader does not support.
-    /// Version ratchets are clean breaks; there is no compatibility decoder.
+    /// The outer image version differs from the one accepted by this loader.
+    /// No compatibility decoder is selected.
     VersionMismatch {
         /// Version encoded in the image.
         actual: u32,
@@ -31,9 +38,8 @@ pub enum FmirImageError {
         expected: &'static str,
     },
 
-    /// The toolchain version recorded in the image does not match the
-    /// expected compiler version (faber's crate version). A device payload is
-    /// admitted only from the exact producing toolchain version (N1.7).
+    /// The recorded toolchain string differs from the caller's expected string.
+    /// This exact-match gate applies to images both with and without device data.
     ToolchainMismatch {
         /// Toolchain version recorded in the image.
         found: String,
@@ -41,11 +47,10 @@ pub enum FmirImageError {
         expected: String,
     },
 
-    /// A backend artifact's stored identity digest disagrees with the
-    /// recomputed digest (contract §`IdentityDomains` rule 5; B3): the
-    /// `content_sha256` is re-verified against the canonical decoded raw
-    /// payload bytes, the `packet_sha256` against the versioned artifact
-    /// metadata + `content_sha256`. Provenance is verified, not decorative.
+    /// Stored content or packet identity differs from recomputation.
+    /// Content covers decoded payload bytes; packet identity binds canonical metadata,
+    /// the stored content digest, and any parent provenance. This is integrity checking,
+    /// not authentication of the producer.
     ArtifactDigestMismatch {
         /// Backend the mismatched artifact declares.
         backend: String,
@@ -57,9 +62,10 @@ pub enum FmirImageError {
         computed: String,
     },
 
-    /// The stage/provenance rule is violated: a `FinalizedBinary` artifact
-    /// must carry its hash-bound parent `compiler_input_packet_sha256`
-    /// (never silently replaced), a `CompilerInput` artifact must not.
+    /// Artifact stage and parent provenance disagree.
+    /// Compiler inputs must have no parent. Finalized artifacts must name a matching
+    /// compiler-input sibling by packet digest, backend spelling, and target ID;
+    /// missing, conflicting, or ambiguous sibling identities fail admission.
     CompilerInputProvenance {
         /// Backend of the offending artifact.
         backend: String,
@@ -67,16 +73,15 @@ pub enum FmirImageError {
         detail: String,
     },
 
-    /// An artifact's typed target feature is not known to the compiled-in
-    /// leaves (DDCP2-U3). Unknown features are rejected honestly, never
-    /// guessed, never silently dropped.
+    /// A known-backend artifact requires a feature absent from the compatibility table.
+    /// Unknown-backend artifacts receive duplicate checks but skip this allowlist.
     NonAdmittedTargetFeature {
         /// The unknown feature id.
         feature: String,
     },
 
-    /// A compiled-in leaf artifact declares a target id that is not its
-    /// leaf's target (exhaustive compiled-in validation).
+    /// An artifact's target ID matches none of its backend's compatibility rows.
+    /// The reported expected value names the first target in those rows.
     TargetIdMismatch {
         /// Backend of the offending artifact.
         backend: String,
@@ -86,21 +91,16 @@ pub enum FmirImageError {
         expected: String,
     },
 
-    /// An explicit backend selection names no artifact of the selected
-    /// backend (DDCP2-U3): a missing artifact fails closed with the named
-    /// rule.
+    /// An explicit known backend selection has no artifact with that backend spelling.
+    /// Artifact presence is not proof of host support or executable readiness.
     AbsentArtifactForSelection {
         /// The selected backend id.
         selection: String,
     },
 
-    /// A backend artifact's explicit payload-encoding declaration is
-    /// inconsistent with its canonical raw bytes (contract §Payload
-    /// encoding): text payloads must be canonical UTF-8 (no BOM), binary
-    /// payloads must carry the declared
-    /// `binary:<encoding-tag>:<decoded-byte-length>:<canonical-unpadded-base64>`
-    /// spelling. No binary is smuggled through UTF-8 or base64 without this
-    /// schema-level declaration.
+    /// Payload bytes and their explicit encoding declaration disagree.
+    /// Text must be UTF-8 without a leading BOM; binary declarations must carry a
+    /// nonempty tag, the exact decoded length, and canonical unpadded base64.
     ArtifactEncodingMismatch {
         /// Backend the mismatched artifact declares.
         backend: String,
@@ -108,26 +108,18 @@ pub enum FmirImageError {
         detail: String,
     },
 
-    /// A backend artifact declares a backend id that is not a compiled-in
-    /// leaf. Representable on the packet and preserved-until-selection
-    /// (DDCP3-U0 (f)): admission no longer rejects it at load; selection use
-    /// of an unknown backend fails with
-    /// [`FmirImageError::NonAdmittedSelectedBackend`]. **Retained as a
-    /// same-boundary compatibility shim** — faber's landed diagnostic
-    /// mapping (`mir/image.rs` §Unknown) still matches this variant; removal
-    /// routes through DDPP1-U5/U6 (recorded residual, not removed here).
+    /// A backend is unavailable to the consumer reporting this error.
+    ///
+    /// Retained for caller diagnostic mappings. Current device-section admission does
+    /// not emit it for unknown artifacts: those are preserved with structural/integrity
+    /// checks. Explicit unknown selections use [`FmirImageError::NonAdmittedSelectedBackend`].
     NonAdmittedArtifactBackend {
         /// The unknown backend id.
         backend: String,
     },
 
-    /// An artifact's declared `abi_version` is not in the accepted set
-    /// (DDCP3-U0 (c) / CTO9-6 c): the default admission rule is an
-    /// **exact-match clean break** against [`crate::schema::ARTIFACT_ABI_VERSION`],
-    /// which rides the coordinated boundary
-    /// (`HOST_CALL_ABI_VERSION == DEVICE_RUN_PLAN_VERSION`). A deliberate
-    /// future minor-compatibility lane is an explicit decision, never a
-    /// silent addition.
+    /// An artifact's `abi_version` differs from [`crate::schema::ARTIFACT_ABI_VERSION`].
+    /// The artifact ABI gate is separate from outer and nested section versions.
     ArtifactAbiVersionMismatch {
         /// Backend of the offending artifact.
         backend: String,
@@ -137,12 +129,9 @@ pub enum FmirImageError {
         accepted: u32,
     },
 
-    /// An artifact's reflection carrier declares a nested `v` that is not
-    /// [`crate::schema::ARTIFACT_REFLECTION_VERSION`]. The carrier's own
-    /// version is admitted independently of the artifact ABI version and the
-    /// outer image versions, before any reflected kernel is used: it is an
-    /// **exact-match clean break**, never an alias for an older or newer
-    /// reflection layout.
+    /// Carried reflection uses a version other than [`crate::schema::ARTIFACT_REFLECTION_VERSION`].
+    /// A self-consistent packet digest does not make an unsupported reflection layout
+    /// acceptable; the reflection version is checked separately.
     ArtifactReflectionVersionMismatch {
         /// Backend of the offending artifact.
         backend: String,
@@ -152,11 +141,8 @@ pub enum FmirImageError {
         expected: u32,
     },
 
-    /// A compiled-in leaf artifact declares a (backend, format, stage,
-    /// feature) combination its backend cannot carry (DDCP3-U0 (d) /
-    /// CTO9-6 d): a known backend cannot carry an incompatible known format
-    /// or an unrelated known feature. The detail names the violated
-    /// combination.
+    /// A known backend has no compatible format/stage row or requires an unrelated feature.
+    /// The detail describes the incompatible combination in the supplied table.
     IncompatibleArtifactCombination {
         /// Backend of the offending artifact.
         backend: String,
@@ -164,38 +150,31 @@ pub enum FmirImageError {
         detail: String,
     },
 
-    /// An artifact carries a required target feature more than once
-    /// (DDCP3-U0 (b) / CTO9-6 b): duplicate features are rejected at
-    /// admission with the named rule (the packet identity is the canonical
-    /// SET — duplicates cannot have a well-defined set identity).
+    /// An artifact repeats a required feature string.
+    /// Canonical sorting is not deduplication; admission refuses repeated set members.
     DuplicateRequiredFeature {
         /// The duplicated feature id.
         feature: String,
     },
 
-    /// An artifact's entrypoint symbol map repeats an entrypoint identity
-    /// (DDCP3-U0 (b) / CTO9-6 b): duplicate entrypoint identities are
-    /// rejected at admission with the named rule.
+    /// An artifact repeats a logical entrypoint identity, even if emitted symbols differ.
+    /// Entrypoint uniqueness is per artifact, not global across backends.
     DuplicateEntrypoint {
         /// The duplicated entrypoint identity.
         entry: String,
     },
 
-    /// Backend-selection resolution named an unknown backend (DDCP3-U0 (f) /
-    /// CTO9-6 f): an explicit selection of an unknown backend fails at
-    /// selection resolution with the named rule — aligned with faber's
-    /// landed fail-closed `FmirDeviceSelection::Unknown(_)` arm. Unknown
-    /// backend ARTIFACTS are preserved-until-selection (admitted at load,
-    /// validated as far as their declared fields allow).
+    /// The image explicitly selects an unknown backend.
+    /// Unknown artifacts may be preserved, but an explicit unknown selection fails during
+    /// section admission rather than being remapped or falling back automatically.
     NonAdmittedSelectedBackend {
         /// The selected backend id.
         backend: String,
     },
 
-    /// The nested device-program wire version is unsupported. The nested
-    /// version is admitted independently of the outer FMIR image version
-    /// (Stage 3R S8/F7), before any field-level interpretation of the device
-    /// section.
+    /// The device-program section's version is unsupported.
+    /// It is checked after schema deserialization but before device semantic validation,
+    /// independently of the outer image version.
     DeviceProgramVersionMismatch {
         /// Version encoded in the device section.
         actual: u32,
@@ -211,27 +190,23 @@ pub enum FmirImageError {
         expected: u32,
     },
 
-    /// The executor-plan section contradicts the carried device program or
-    /// contains incomplete typed selection facts.
+    /// Static executor selections have the wrong count/order or incomplete field shapes.
+    /// This error does not imply that all executor facts were compared to kernel semantics.
     ExecutorPlanSectionInvalid {
         /// Focused fail-closed detail.
         detail: String,
     },
 
-    /// The device program's carried semantic facts violate a fail-closed
-    /// rule (Stage 3R F1–F7): identity aliasing, generation errors, graph
-    /// cycles, illegal roots, missing dependencies, or duplicate/
-    /// contradictory relation rows. The detail carries the focused
-    /// diagnostic.
+    /// Carried device-program facts fail wire validation.
+    /// Examples include aliased identities, invalid generations, cyclic dependencies,
+    /// illegal roots, or contradictory relation rows; detail names the failing rule.
     WireProgramInvalid {
         /// The focused rule violation.
         detail: String,
     },
 
-    /// The nested distributed-section version is unsupported (MD2-W1 A7).
-    /// The distributed section carries its OWN version ratchet, admitted
-    /// fail-closed before any field-level interpretation — independently of
-    /// the nested device-program wire version and the outer image version.
+    /// The distributed section's own version is unsupported.
+    /// The gate precedes distributed semantic checks, not schema deserialization.
     DistributedSectionVersionMismatch {
         /// Version encoded in the distributed section.
         actual: u32,
@@ -239,30 +214,23 @@ pub enum FmirImageError {
         expected: u32,
     },
 
-    /// A distributed section violates a fail-closed rule (MD2-W1): a
-    /// wire-level section check (facts that do not resolve against the
-    /// single-device program, an unknown element-type spelling) or the
-    /// fail-before-launch validation gate (MD2-V1, run on the reconstructed
-    /// logical plan). The detail carries the focused diagnostic.
+    /// Distributed wire facts or the reconstructed logical plan fail validation.
+    /// Placement must resolve against the device program and the delivered plan must pass
+    /// its fail-before-launch checks. Detail identifies the failing fact.
     DistributedSectionInvalid {
         /// The focused rule violation.
         detail: String,
     },
 
-    /// The equivalence gate failed (MD2-W1, exit-gate bullet 4): admission
-    /// re-derived `(program, declared placement)` and the canonical bytes do
-    /// NOT match the actually delivered logical plan (reconstructed from the
-    /// section). The delivered plan is stale or tampered — the gate inspects
-    /// the delivered bytes, never a self-declared hash.
+    /// The delivered logical plan differs from deterministic program/placement derivation.
+    /// Admission compares canonical plan bytes, not merely a self-declared hash.
     DistributedSectionEquivalenceMismatch {
         /// The focused stale/tampered diagnostic.
         detail: String,
     },
 
-    /// The section's declared `logical_distributed_plan_hash` does not match
-    /// the hash recomputed over the delivered logical plan (MD2-W1
-    /// cross-checks MD2-H1's hash domain). A stale self-declared hash fails
-    /// closed.
+    /// The declared logical-plan hash differs from recomputation over the delivered plan.
+    /// This check is additional to structural validation and canonical-byte equivalence.
     DistributedSectionHashMismatch {
         /// The hash stored in the section.
         expected: String,
@@ -270,10 +238,8 @@ pub enum FmirImageError {
         recomputed: String,
     },
 
-    /// The nested session-section version is unsupported (GI4-2 A7). The
-    /// cadence/session section carries its OWN version ratchet, admitted
-    /// fail-closed before any field-level interpretation — independently of
-    /// the nested device-program wire version and the outer image version.
+    /// The session section's own version is unsupported.
+    /// The gate precedes session semantic checks, independently of other image versions.
     SessionSectionVersionMismatch {
         /// Version encoded in the session section.
         actual: u32,
@@ -281,20 +247,18 @@ pub enum FmirImageError {
         expected: u32,
     },
 
-    /// A cadence/session section violates a fail-closed rule (GI4-2): a
-    /// wire-level section check — a zero KV-layout dimension, a dtype outside
-    /// the closed surface, a missing or duplicate workload mode, an
-    /// unresolvable or duplicate session-input slot, a cadence that
-    /// contradicts the carried program's buffer facts, or an observation
-    /// cadence that contradicts a decode invocation mode. The detail carries
-    /// the focused diagnostic naming the violated class and the exact
-    /// failing fact.
+    /// The carried session layout or schedule violates a session rule.
+    /// Examples include zero KV dimensions, unsupported dtype, empty/repeated modes,
+    /// unresolved/repeated slots, or cadence inconsistent with buffer lifetime or decode
+    /// observation. Detail names the failing fact.
     SessionSectionInvalid {
         /// The focused rule violation.
         detail: String,
     },
 }
 
+// Keep structured facts available to diagnostic adapters; Display is only a
+// readable explanation and does not assign diagnostic codes or source locations.
 impl fmt::Display for FmirImageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

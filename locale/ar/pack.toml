@@ -4514,7 +4514,7 @@ help = "تحقق من أن clang يعمل وأن أرشيف وقت التشغي�
 # plain source language — the kernel calls and buffers the reader wrote.
 [diagnostics.PKG001.issues.device_dependency_cycle]
 message = "هذه النوى تعتمد على بعضها البعض: `{writer}` يكتب و`{reader}` يقرأ{?buffer| نفس `|`}."
-help = "{?writer_at|الكتابة عند |. |}{?reader_at|القراءة عند |. |}امنح القيمة موترًا خاصًا بها بين الاستدعاءين، أو أعد ترتيب الاستدعاءات ليحدث القراءة قبل الكتابة التي تليها."
+help = "{?writer_at|الكتابة عند |. }{?reader_at|القراءة عند |. }امنح القيمة موترًا خاصًا بها بين الاستدعاءين، أو أعد ترتيب الاستدعاءات ليحدث القراءة قبل الكتابة التي تليها."
 
 [diagnostics.PKG001.issues.device_buffer_uninitialized]
 message = "تقرأ نواة `{buffer}` قبل تخزين أي قيمة فيها"

@@ -67,7 +67,7 @@ pub enum HirArtifactError {
     /// The presentation sidecar (schema v2) is structurally invalid: a
     /// duplicate owner anchor or a duplicate attachment owner.
     ///
-    /// Distinct from [`DanglingIndex`], which reports a single anchor or
+    /// Distinct from `DanglingIndex`, which reports a single anchor or
     /// symbol that does not resolve; this variant reports an ownership
     /// uniqueness violation inside the presentation.
     InvalidPresentation {

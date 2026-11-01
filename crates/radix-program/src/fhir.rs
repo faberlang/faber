@@ -1,22 +1,25 @@
-//! FHIR package assembly (writer half).
+//! Assemble and write portable analyzed-HIR packages from source packages.
 //!
-//! The FHIR package format is the portable analyzed-HIR interchange for Faber
-//! (contract: `docs/factory/hir-artifact-fhir/fhir-package-contract.md` in
-//! the radix repo). This module owns the compiler half of the faber FHIR
-//! surface: `build_package_fhir` analyzes a package once and writes a
-//! deterministic `.fhirpkg` envelope (per-unit `HirArtifact` records +
-//! module/link/export metadata) without retaining the source checkout.
+//! `analyze` supplies coherent per-module HIR, arenas, and semantic side tables.
+//! This writer adds package identity, source hashes, module/export metadata,
+//! local binding links, library coordinates, and dependency records. The module
+//! layer's [`radix_module::hir::package`] adapter owns unit serialization and
+//! canonical ordering; `radix-hir-fhir` owns the wire schema, codecs, and integrity
+//! checks. Loading, reconstruction, and execution are not responsibilities of
+//! this writer.
 //!
-//! RP5: `build_package_fhir` moved from `crates/faber/src/package/fhir.rs`.
-//! The product halves — `load_package_fhir` (in-process load) and
-//! `run_loaded_package_fhir` (execution) — stay faber-side and consume the
-//! forwarded builder (ownership-freeze §5.3).
+//! Inputs are a resolved package path, compiler configuration, and explicit
+//! product analysis callbacks. Source files and metadata must remain stable
+//! through assembly: original bytes are reread for hashes after analysis, and
+//! snapshot consistency is not verified. Module identities remain package-relative;
+//! unit-local HIR/type/symbol IDs are serialized with their own companion tables,
+//! not merged into a package-wide ID namespace.
 //!
-//! FPF-5: the `.fhirpkg` write path emits the `MessagePack` envelope (package
-//! schema v2); the retired v1 postcard envelope is never written.
-//!
-//! The format crate (`radix-hir-fhir`) owns the wire types and codec; this
-//! module reaches them through `radix_module::hir::package`.
+//! Analysis errors stop writing. The live envelope is schema-v2 MessagePack,
+//! written to `target/faber-fhir/package.fhirpkg`, followed by the canonical-MIR
+//! nucleum sidecar through `nucleum`. Failures return diagnostics, but writes are
+//! not atomic: the directory or envelope may remain after a later failure.
+//! Existing artifacts are overwritten; no external tools or programs are run.
 #![allow(dead_code)] // Binary build/run and lib tests exercise different surfaces.
 
 use crate::analyze::{AnalysisSeams, AnalyzedProgram, AnalyzedProgramNode};
@@ -33,16 +36,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Package-root-relative artifact directory below `target`.
 const FHIR_PACKAGE_ARTIFACT_DIR: &str = "faber-fhir";
+/// Fixed envelope basename shared by repeated builds of a package.
 const FHIR_PACKAGE_FILE: &str = "package.fhirpkg";
+/// Dependency record marker when no matching lock coordinate is available.
 const FHIR_PACKAGE_UNLOCKED_LOCK_IDENTITY: &str = "unlocked";
 
-/// Built FHIR package artifact: root directory and the `.fhirpkg` file.
+/// Paths returned after both the FHIR envelope and nucleum sidecar were written.
+///
+/// Paths are rooted at the discovered package; they are absolute only when the
+/// package root is absolute. They name artifacts, not loaded or executable HIR.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageFhir {
+    /// Artifact directory, normally `<package>/target/faber-fhir`.
     pub root: PathBuf,
+    /// Written MessagePack envelope, normally `root/package.fhirpkg`.
     pub package_path: PathBuf,
-    /// Canonical MIR sidecar for importable nucleum fragments (goal OQ2).
+    /// Nucleum metadata sidecar, including canonical MIR for importable fragments.
+    /// The builder always returns `Some`, even without fragments; `None` can
+    /// represent an absent sidecar in a caller-constructed value.
     pub nucleum_path: Option<PathBuf>,
 }
 
@@ -50,22 +63,34 @@ pub struct PackageFhir {
 // Writer
 // ---------------------------------------------------------------------------
 
-/// Analyze a package and write it as a deterministic FHIR package artifact.
+/// Analyze source once, then write a MessagePack FHIR envelope and MIR sidecar.
 ///
-/// Mirrors the FMIR builders: analyze once, assemble the envelope from the
-/// existing analysis result, encode, write under `<pkg>/target/faber-fhir/`.
-/// The envelope records package identity, entry path + frontmatter, the
-/// module table (paths, segments, entry flag, export names), the explicit
-/// local link table (binding → target module path), library references
-/// (binding/package/module — no absolute paths), dependency coordinates, and
-/// ordered per-unit artifacts. FPF-5: encoding is the `MessagePack` package
-/// codec (schema v2) — the single writer, no postcard output.
+/// `input` follows package discovery rules and should already be absolute.
+/// Product locale, manifest, and resolver policy enters through `AnalysisSeams`.
+/// Assembly rereads the manifest, lockfile, and raw source bytes and constructs a
+/// resolver again for local links. Keep those inputs stable until completion;
+/// snapshot consistency with the analyzed HIR is not verified.
 ///
-/// RP5: moved from `crates/faber/src/package/fhir.rs`; faber product seams
-/// (locale packs, manifest validation, library resolver construction) enter
-/// through [`AnalysisSeams`].
+/// The envelope contains entry/frontmatter metadata, module segments and exports,
+/// explicit local binding links, library references, dependencies, and per-unit
+/// analyzed artifacts. The module adapter sorts records and normalizes live
+/// analysis stamps for deterministic encoding with fixed inputs; this writer
+/// adds source hashes over complete files, including frontmatter. Dependency
+/// checksums are absent, and missing lock records use `"unlocked"` coordinates.
+/// No legacy postcard package envelope is written.
+///
+/// Creates `<package>/target/faber-fhir`, overwrites `package.fhirpkg`, then
+/// attaches canonical MIR and writes `nucleum-fragments.bin`. Success returns
+/// both paths, including an empty-metadata sidecar when no fragments exist.
+/// Analysis warnings alone do not stop this writer; it does not apply the source
+/// compile wrappers' final warning-policy pass. It never executes the package.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns analysis/resolver/manifest/lock diagnostics, source-read failures,
+/// package or nucleum assembly errors, encoding failures, directory creation or
+/// file-write errors, and canonical-MIR lowering failures. Local writer failures
+/// carry named `fhir_*` issues. Errors do not roll back writes: the envelope may
+/// already exist when canonical-MIR attachment or sidecar writing fails.
 pub fn build_package_fhir(
     config: &Config,
     input: &Path,
@@ -94,6 +119,8 @@ pub fn build_package_fhir(
     let mut inputs = Vec::with_capacity(package.nodes.len());
     for unit in package.nodes.values() {
         let relative_path = relative_path_of(&package_root, &unit.path);
+        // Hash the original bytes, not the peeled analysis body, so frontmatter
+        // and other authored file content participate in the source identity.
         let source_bytes = fs::read(&unit.path).map_err(|error| {
             vec![fhir_issue_diag(
                 &unit.path,
@@ -161,8 +188,9 @@ pub fn build_package_fhir(
     })
 }
 
-/// Read the compiler-view manifest for a package spec, if the package is
-/// manifest-backed (the same `manifest_path_for_spec` probe the loader uses).
+/// Return no manifest only for legacy manifestless input.
+/// A manifest-backed spec must still have a discoverable, readable manifest;
+/// losing it after discovery is an error rather than permission to use defaults.
 fn manifest_for_spec(
     spec: &PackageSpec,
 ) -> Result<Option<crate::manifest::FaberManifest>, Box<Diagnostic>> {
@@ -186,8 +214,9 @@ fn manifest_for_spec(
     crate::manifest::read_manifest(&path).map(Some)
 }
 
-/// Package identity from the manifest, or a package-root-derived fallback for
-/// legacy manifestless inputs.
+/// Preserve manifest coordinates or supply legacy manifestless defaults.
+/// The fallback uses the lossy root basename (or `"package"`), version `0.1.0`,
+/// and edition `2026`; these values are compatibility labels, not inferred history.
 fn package_identity(
     package: &AnalyzedProgram,
     manifest: Option<&crate::manifest::FaberManifest>,
@@ -209,9 +238,11 @@ fn package_identity(
     }
 }
 
-/// Dependency coordinates from `faber.toml [dependencies]` plus `faber.lock`
-/// identity when a lock record exists (version + lock identity from the lock;
-/// checksums are a Stage 5 store concern).
+/// Record declared dependencies in manifest-key order without fetching packages.
+/// A matching lock record supplies version and source identity; otherwise the
+/// manifest version and `"unlocked"` marker are used. Checksums are always `None`.
+/// This does not compare manifest and locked versions or prove dependency content.
+/// No manifest yields an empty vector; malformed/unreadable locks return diagnostics.
 fn dependency_records(
     package: &AnalyzedProgram,
     manifest: Option<&crate::manifest::FaberManifest>,
@@ -246,9 +277,11 @@ fn dependency_records(
     Ok(records)
 }
 
-/// Local import links for one unit: walk its HIR import declarations, resolve
-/// local imports (the same resolution the direct path uses), and record each
-/// binding → package-root-relative target module path.
+/// Resolve this unit's HIR import paths with its interner and the package resolver.
+/// Only local resolutions with targets under `package_root` produce records;
+/// other resolution outcomes are skipped, not diagnosed again. Aliases override
+/// imported names, and the first occurrence of a binding wins. Package assembly
+/// later sorts the links; no unit-local IDs cross this boundary.
 fn local_links_for_unit(
     package: &AnalyzedProgram,
     unit: &AnalyzedProgramNode,
@@ -288,8 +321,9 @@ fn local_links_for_unit(
     links
 }
 
-/// Library import references for one unit (binding/package/module — no
-/// absolute paths).
+/// Copy already expanded library bindings into provider-qualified wire references.
+/// Preserves recorded order here; the package adapter sorts them. No library
+/// source loading, filesystem-path embedding, or import resolution occurs.
 fn library_imports_for_unit(unit: &AnalyzedProgramNode) -> Vec<LibraryImportWire> {
     unit.expanded_library_imports
         .iter()
@@ -301,6 +335,9 @@ fn library_imports_for_unit(unit: &AnalyzedProgramNode) -> Vec<LibraryImportWire
         .collect()
 }
 
+/// Prefer a package-relative spelling, falling back to the supplied path verbatim.
+/// Normal discovered paths are expected under `root`; this helper neither rejects
+/// out-of-root input nor canonicalizes symlinks, and uses lossy UTF-8 conversion.
 fn relative_path_of(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
@@ -308,6 +345,7 @@ fn relative_path_of(root: &Path, path: &Path) -> String {
         .into_owned()
 }
 
+/// Hash original source bytes as lowercase SHA-256 hexadecimal for wire identity.
 fn sha256_hex(bytes: &[u8]) -> String {
     handroll::sha256_hex(bytes)
 }
@@ -316,10 +354,12 @@ fn sha256_hex(bytes: &[u8]) -> String {
 // Diagnostics
 // ---------------------------------------------------------------------------
 
+/// Anchor a package diagnostic at the caller-facing source or artifact input path.
 fn fhir_diag(path: &Path, message: impl Into<String>) -> Diagnostic {
     crate::package_diagnostic_error(message).with_file(path.display().to_string())
 }
 
+/// Add a stable machine-readable issue instead of relying on localized message text.
 fn fhir_issue_diag(path: &Path, issue: &'static str, message: impl Into<String>) -> Diagnostic {
     fhir_diag(path, message).with_arg("issue", issue)
 }

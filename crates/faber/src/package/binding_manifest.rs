@@ -1,9 +1,14 @@
-//! The one library binding-manifest schema (`[target.<name>].bindings` file).
+//! Shared TOML schema for the file named by `[target.<name>].bindings`.
 //!
-//! Every consumer of a binding manifest (library verification, the Rust
-//! library linker, the TS emitter) reads this single type. The compiler names
-//! no library vocabulary: keys are opaque `provider:module.name` routes and
-//! values are opaque target spellings that the manifest author owns.
+//! Decoding produces ordered route maps and optional shim metadata, rejecting
+//! unknown fields at every schema level. Missing maps are empty; no shim is
+//! required. Keys and target spellings are author-owned strings, not compiler
+//! vocabulary. Parsing does not check route existence, nonempty symbols, or
+//! path containment: `binding` owns verification and `library_link` resolves
+//! the package-level Rust shim when assembling linked library crates.
+//!
+//! The text parser has no effects. The file reader performs UTF-8 filesystem
+//! I/O and converts read/schema failures into diagnostics without printing.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -12,7 +17,10 @@ use std::path::Path;
 use radix::module::diagnostics::Diagnostic;
 use serde::Deserialize;
 
-/// Parsed binding manifest.
+/// Decoded binding metadata, before semantic or filesystem validation.
+///
+/// Ordered maps make downstream rendering deterministic. Duplicate TOML keys
+/// and unknown fields are parse errors; empty symbols and arbitrary routes are not.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BindingManifest {
@@ -26,17 +34,20 @@ pub(crate) struct BindingManifest {
     pub(crate) types: BTreeMap<String, TypeBinding>,
 
     /// Declared annotation-contract route (`provider:module.Name`) to its
-    /// opaque target spelling (SPIKE: stage words and IO attributes for the
-    /// WGSL graphics path; the compiler core reads none of them).
+    /// opaque target spelling, such as WGSL stage words or I/O attributes.
+    /// Decoding does not establish that the route names an annotation contract.
     #[serde(default)]
     pub(crate) annotations: BTreeMap<String, TypeBinding>,
 
-    /// Package-level default runtime shim.
+    /// Package-level runtime shim; `None` means the table was omitted.
+    /// Parsing alone does not establish that its file exists.
     #[serde(default)]
     pub(crate) shim: Option<ShimBinding>,
 
     /// Per-stem shim overrides (`[shims.<stem>]`) for packages hosting more
-    /// than one binding module. Stems without an entry use `shim`.
+    /// than one binding module. An empty map declares no overrides.
+    /// This schema retains the entries, but `binding` and `library_link`
+    /// currently consult only the package-level `shim`.
     #[serde(default)]
     pub(crate) shims: BTreeMap<String, ShimBinding>,
 }
@@ -45,15 +56,18 @@ pub(crate) struct BindingManifest {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FunctionBinding {
+    /// Target callable spelling, passed unchanged to the target's probe renderer.
+    /// Presence is required by the schema; nonemptiness is checked by verification.
     pub(crate) symbol: String,
 
-    /// Optional opener-argument note (author-owned documentation text).
-    // WHY: schema-owned contract notes; read by contract tooling outside this crate.
+    /// Author-owned opener-argument note; `None` means no note was supplied.
+    /// Retained as metadata, not interpreted as an ABI type by verification.
     #[allow(dead_code)]
     #[serde(default)]
     pub(crate) opener: Option<String>,
 
-    /// Optional result note (author-owned documentation text).
+    /// Author-owned result note; `None` means no note was supplied.
+    /// Probe signatures come from analyzed source, not this text.
     #[allow(dead_code)]
     #[serde(default)]
     pub(crate) result: Option<String>,
@@ -63,6 +77,8 @@ pub(crate) struct FunctionBinding {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TypeBinding {
+    /// Target type or annotation spelling, preserved without syntax validation.
+    /// Verification rejects whitespace-only values; parsing accepts them.
     pub(crate) symbol: String,
 }
 
@@ -70,21 +86,33 @@ pub(crate) struct TypeBinding {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ShimBinding {
+    /// Source path interpreted relative to the package root, not the binding file.
+    /// Containment and existence must be checked by the consumer before use.
     pub(crate) path: String,
 }
 
-/// Parse manifest text with the unified schema.
+/// Decode in-memory TOML without reading files or validating referenced routes.
+///
+/// Empty text yields empty maps and no shim; required row fields such as
+/// `symbol` must be supplied whenever their row is present.
 ///
 /// # Errors
-/// Returns the TOML error when the text does not match the schema.
+///
+/// Returns the TOML decoding error for malformed text, missing required row
+/// fields, duplicate keys, unknown fields, or values of the wrong type.
 pub(crate) fn parse_binding_manifest(source: &str) -> Result<BindingManifest, toml::de::Error> {
     toml::from_str::<BindingManifest>(source)
 }
 
-/// Read and parse the manifest at `path`.
+/// Read a UTF-8 binding manifest using the same schema as the text parser.
+///
+/// The caller must resolve any untrusted package-relative path before this call;
+/// this reader accepts `path` as given. It neither prints diagnostics nor exits.
 ///
 /// # Errors
-/// Returns an I/O diagnostic or an `invalid_binding_manifest` diagnostic.
+///
+/// Returns a one-element diagnostic vector: an I/O diagnostic for read/UTF-8
+/// failure, or `invalid_binding_manifest` with the file path for a schema error.
 pub(crate) fn read_binding_manifest(path: &Path) -> Result<BindingManifest, Vec<Diagnostic>> {
     let source = fs::read_to_string(path).map_err(|err| vec![Diagnostic::io_error(path, &err)])?;
     parse_binding_manifest(&source).map_err(|err| {

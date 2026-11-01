@@ -1,7 +1,18 @@
-//! Compiler-owned `@ json` genus contract validation.
+//! Declaration validation for compiler-owned `@ json` genera and field names.
 //!
-//! This is intentionally separate from generic `@ annotatio`: JSON genera are a
-//! built-in data-model contract with stricter-than-`valor` field rules.
+//! `collect.rs` records local JSON genera before `item.rs` checks their fields;
+//! imported JSON identities come from the resolver. Inputs are lowered HIR,
+//! the matching type arena and interner, and the complete `json_structs` set.
+//! Nested genera are accepted by identity, not recursively expanded, so forward
+//! references and recursive nominal declarations do not depend on check order.
+//!
+//! Checks append `AnnotationInvalid` diagnostics without changing HIR or the
+//! JSON identity set; type resolution may compress checker substitutions.
+//! Error types and unsolved ordinary inference holes are tolerated to avoid
+//! secondary errors; this is not a final inference check.
+//! Missing interner data disables annotation recognition. No I/O occurs here.
+//! Generic annotation handling lives elsewhere; JSON literal typing is in
+//! `lookup.rs`, and conversion admission is in `convert.rs`, not this module.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -19,12 +30,22 @@ const ISSUE_JSON_FIELD_NOMEN_EMPTY: &str = "json_field_nomen_empty";
 const ISSUE_JSON_GENUS_DUPLICATE_FIELD_NAME: &str = "json_genus_duplicate_field_name";
 
 impl TypeChecker<'_> {
+    /// Whether any annotation family spells `json` in this checker's interner.
+    ///
+    /// Used during declaration collection; does not validate annotation fields.
+    /// Returns false for an empty slice or when no interner was supplied.
     pub fn annotations_contain_json(&self, annotations: &[HirAnnotation]) -> bool {
         annotations
             .iter()
             .any(|annotation| self.annotation_is_json(annotation))
     }
 
+    /// Append one invalid-annotation diagnostic per `json` annotation at a forbidden site.
+    ///
+    /// `site` is the diagnostic argument naming the declaration kind. The caller
+    /// decides which sites are forbidden; function and entry checking use this
+    /// helper. Unrecognized families, including all families without an interner,
+    /// are ignored. Annotations remain in HIR after rejection.
     pub fn reject_json_annotations_on_site(
         &mut self,
         annotations: &[HirAnnotation],
@@ -44,6 +65,17 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Validate field types and effective JSON names for one collected genus.
+    ///
+    /// `def_id` must identify `strukt`; the caller must populate `json_structs`
+    /// before checking any genus. For a JSON genus, reject static fields,
+    /// unsupported value types, and duplicate effective names. Other genera
+    /// reject valid JSON field-name annotations; malformed ones report their
+    /// own annotation errors first.
+    ///
+    /// Errors accumulate at field or annotation spans without removing the
+    /// declaration. Names fall back to authored field names when no valid rename
+    /// is returned, so an invalid rename can also expose a duplicate name.
     pub fn check_json_struct_contract(&mut self, def_id: DefId, strukt: &HirStruct) {
         let is_json = self.json_structs.contains(&def_id);
         let mut output_names = FxHashMap::default();
@@ -72,6 +104,8 @@ impl TypeChecker<'_> {
                 continue;
             }
 
+            // Validate the value independently of its name so one malformed
+            // field does not hide a separate naming conflict on that field.
             self.check_json_safe_type(field.ty, field.span);
             let output_name = match json_field {
                 Some(name) => name,
@@ -89,6 +123,14 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Check the JSON field subset after resolving aliases and substitutions.
+    ///
+    /// Scalar leaves are null, Boolean, bare/sized `numerus` or `fractus`, bare
+    /// text/ASCII, and bare/precision-sized instants. Dynamic `valor`, `json`, and
+    /// `ignotum` are not field escapes. Arrays, options, and map values recurse;
+    /// map keys must resolve to bare `textus`. Nominal leaves require membership
+    /// in `json_structs`, leaving their own fields to declaration checking.
+    /// `Error` and `Infer` leaves deliberately produce no additional diagnostic.
     fn check_json_safe_type(&mut self, ty: TypeId, span: radix_lexer::Span) {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved).clone() {
@@ -140,7 +182,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    // consumes Vec by iteration
+    /// Admit a union only when exactly one non-`nihil` constituent remains.
+    ///
+    /// This accepts the nullable-union subset without requiring a null member
+    /// to be present. The survivor must independently satisfy the JSON field
+    /// rules; arbitrary tagged alternatives have no representation admitted here.
     fn check_json_union(&mut self, members: Vec<TypeId>, span: radix_lexer::Span) {
         let nihil = self.types.primitive(Primitive::Nihil);
         let mut non_nil = Vec::new();
@@ -162,6 +208,11 @@ impl TypeChecker<'_> {
         self.check_json_safe_type(non_nil[0], span);
     }
 
+    /// Read the first field-level `json` annotation as one nonempty `nomen` string.
+    ///
+    /// `None` means absent or invalid, not necessarily undiagnosed: malformed
+    /// options append diagnostics here. Only the first matching annotation is
+    /// inspected, and the returned symbol belongs to the current interner.
     fn json_field_nomen(&mut self, field: &HirField) -> Option<Symbol> {
         let annotation = field
             .annotations
@@ -203,6 +254,10 @@ impl TypeChecker<'_> {
         Some(name)
     }
 
+    /// Extract an interned string from either lowered annotation representation.
+    ///
+    /// Literal expression strings and direct string values are accepted; no
+    /// constant evaluation is performed, and every other form returns `None`.
     fn annotation_string_value(value: &HirAnnotationValue) -> Option<Symbol> {
         match value {
             HirAnnotationValue::String(symbol) => Some(*symbol),
@@ -214,11 +269,15 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Recognize the canonical family spelling, or return false without an interner.
     fn annotation_is_json(&self, annotation: &HirAnnotation) -> bool {
         self.interner
             .is_some_and(|interner| interner.resolve(annotation.family) == "json")
     }
 
+    /// Render a symbol for option checks and messages, using `sym#N` without an interner.
+    ///
+    /// With an interner present, the symbol must belong to that interner.
     fn resolve_symbol_for_diag(&self, symbol: Symbol) -> String {
         self.interner.map_or_else(
             || format!("sym#{}", symbol.0),

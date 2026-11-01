@@ -1,17 +1,22 @@
-//! Kernel legality: the host-free subset of `@ nucleum` bodies (gpu-reset
-//! rule 12), decided at check time.
+//! Kernel legality: the host-free subset of `@ nucleum` bodies, decided at
+//! check time.
 //!
-//! Boundary: typed-HIR pass after typecheck. It answers *language legality*
-//! only — whether a kernel's meaning needs a host runtime (I/O, conversations,
-//! async, heap-backed values, calls resolvable only at run time) — and the
-//! call legality between kernels and host code. Per-target capability
-//! (portable-profile widths, per-target verdicts, recursion gating) is a
-//! separate requirement inference, and the MIR device-safe gate stays the
-//! lowerability authority for shapes device emission cannot yet express.
+//! Boundary: typed-HIR pass after typecheck (and after the literal folds and
+//! `filum_independence`, which leave the tree it walks). It answers *language
+//! legality* only — whether a kernel's meaning needs a host runtime (I/O,
+//! conversations, async, heap-backed values, calls resolvable only at run
+//! time) — and the call legality between kernels and host code. Per-target
+//! capability (portable-profile widths, per-target verdicts, recursion
+//! gating) is a separate requirement inference (`kernel_requirements`, which
+//! consumes this pass's `recursive_kernels` and `kernel_calls`), and the MIR
+//! device-safe gate stays the lowerability authority for shapes device
+//! emission cannot yet express.
 //!
 //! `@ nucleum fragment` bodies keep their own definition check
 //! ([`super::fragment_definition`]); they are callable kernels here but are not
-//! re-walked.
+//! re-walked. The body-level rules live in `kernel_legality_body` and
+//! `kernel_legality_types`; this file owns the module walk, the shared facts
+//! and sink, and the call graph.
 
 use super::kernel_legality_body::{
     check_fragment_lane_ids, check_host_block, check_host_function, check_kernel_function,
@@ -32,11 +37,12 @@ pub const ISSUE_ASYNC: &str = "nucleum_async";
 /// A kernel names a value type that needs the host (heap text, unbounded
 /// collections, dynamic values, host handles).
 pub const ISSUE_HOST_TYPE: &str = "nucleum_host_type";
-/// A kernel names a `saturating<float>` cell: the language admits it, but its
-/// device lowering is not built (N7e D6; removed when device lowering lands).
+/// A kernel names a `saturating<float>` cell: the language admits it, but
+/// its device lowering is not built. The issue retires when that lowering
+/// lands.
 pub const ISSUE_SATURATING_FLOAT_NOT_BUILT: &str = "nucleum_saturating_float_not_built";
 /// A kernel names a ranged integer cell: the language admits it on the host,
-/// but a kernel applies no range yet (need, series 4/5).
+/// but a kernel body applies no range enforcement yet.
 pub const ISSUE_RANGED_INT_NOT_BUILT: &str = "nucleum_ranged_policy_not_built";
 /// A kernel names a list with no upper size (`list<T, size 1…∞>`): a kernel
 /// unrolls every slot up to the maximum, so it needs a finite constant one.
@@ -50,15 +56,16 @@ pub const ISSUE_PRIVATE_HOST_CALL: &str = "nucleum_private_host_call";
 /// A kernel body installs a local handler.
 pub const ISSUE_RECOVERY: &str = "nucleum_recovery";
 /// A kernel declares a typed error channel `⇥ E` (any `E` other than text).
-/// A kernel may declare `⇥ text` and nothing else (gpu-reset rules 9, 12.4).
+/// A kernel may declare `⇥ text` and nothing else: text is the one failure
+/// channel a device dispatch can carry.
 pub const ISSUE_TYPED_ERROR_CHANNEL: &str = "nucleum_typed_error_channel";
 /// User source calls a thread-id builtin (`global_invocation_id()` and its
-/// siblings). They are raw lane ids, a compiler-internal lowering surface
-/// (gpu-reset rule 12.5); the parallel pattern is a `filum` loop.
+/// siblings). They are raw lane ids, a compiler-internal lowering surface;
+/// the parallel pattern is a `filum` loop.
 pub const ISSUE_RAW_LANE_ID: &str = "nucleum_raw_lane_id";
 /// A kernel parameter is named after a thread-id builtin. The name alone
 /// selects the builtin in the device ABI, so it is the raw lane id under
-/// another spelling (gpu-reset rule 12.5).
+/// another spelling.
 pub const ISSUE_RAW_LANE_ID_PARAM: &str = "nucleum_raw_lane_id_param";
 /// Warning issue: a kernel's trailing `u32` parameter is the compiler-bound
 /// lane id, whatever its name. The positional lane ABI retires in favor of
@@ -66,6 +73,10 @@ pub const ISSUE_RAW_LANE_ID_PARAM: &str = "nucleum_raw_lane_id_param";
 pub const ISSUE_POSITIONAL_LANE_PARAM: &str = "positional_lane_param";
 
 /// Outcome of the legality pass.
+///
+/// `errors` are hard refusals; `warnings` are advisory. The two call-graph
+/// sets are inputs to the requirement inference, which alone decides whether
+/// a target may run a recursive kernel or an exact custom-policy callback.
 #[derive(Debug, Clone, Default)]
 pub struct KernelLegalityReport {
     /// One structured diagnostic per violation.
@@ -85,36 +96,60 @@ pub struct KernelLegalityReport {
 /// What the pass knows about one kernel declared in this module.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct KernelFact {
+    /// `Entry` for `@ nucleum`, `Fragment` for `@ nucleum fragment`.
     pub role: NucleumRole,
+    /// Whether the definition carries `@ publica`: only public kernels are
+    /// launchable from host code.
     pub public: bool,
 }
 
 /// Module-level facts shared by the body walk and the type classifier.
 #[derive(Debug, Default)]
 pub(super) struct ModuleFacts {
+    /// Every `@ nucleum` function and method, keyed by definition.
     pub kernels: FxHashMap<DefId, KernelFact>,
+    /// Every callable that is not a kernel.
     pub host_functions: FxHashSet<DefId>,
     pub eligible_helpers: FxHashSet<DefId>,
     pub names: FxHashMap<DefId, Symbol>,
+    /// Instance methods by (struct definition, method name): the static
+    /// resolution surface for method calls in kernel bodies.
     pub method_index: FxHashMap<(DefId, Symbol), DefId>,
+    /// Struct field types, keyed by the struct's definition.
     pub struct_fields: FxHashMap<DefId, Vec<TypeId>>,
+    /// Enum field types (commune fields plus every variant's), keyed by the
+    /// enum's definition.
     pub enum_fields: FxHashMap<DefId, Vec<TypeId>>,
 }
 
 /// Read-only compiler state a walk needs.
 pub(super) struct Env<'a> {
+    /// Definitions of this module.
     pub facts: &'a ModuleFacts,
+    /// Symbol metadata for paths met in bodies.
     pub resolver: &'a Resolver,
+    /// Type table for type classification.
     pub types: &'a TypeTable,
+    /// Name resolution for symbols.
     pub interner: &'a Interner,
+    /// Resolved `limes` edge policies; the callback scan reads their
+    /// custom-method definitions.
     pub tensor_edge_policies: &'a TensorEdgePolicyTable,
 }
 
 /// Diagnostic sink that reports each violation once per span.
+///
+/// Error identity is the issue slug plus the span plus the rendered args,
+/// so the same violation found through two facts (for example a type
+/// classification and a body walk) is reported once. Warnings are never
+/// deduplicated: each warns at its own span by construction.
 #[derive(Debug, Default)]
 pub(super) struct Sink {
+    /// Hard refusals, each a `LoweringError` carrying its issue.
     pub errors: Vec<SemanticError>,
+    /// Non-fatal findings, each a warning of its `WarningKind`.
     pub warnings: Vec<SemanticError>,
+    /// Identity keys of the errors already reported.
     seen: FxHashSet<(&'static str, u32, u32, String)>,
 }
 
@@ -135,6 +170,8 @@ impl Sink {
         self.warnings.push(warning);
     }
 
+    /// Record a hard refusal of `issue` at `span`, unless an identical one
+    /// was already recorded. `args` name the definitions and types involved.
     pub fn report(&mut self, issue: &'static str, span: Span, args: &[(&'static str, &str)]) {
         let key = (
             issue,
@@ -159,6 +196,12 @@ impl Sink {
 
 /// Check every kernel definition, and every host call site of a kernel, in
 /// one module.
+///
+/// Pure inspection: nothing outside the sink is written. The walk order is:
+/// module facts, every function item (kernels and host functions alike),
+/// the custom `limes` policy callbacks reachable from kernel calls, the
+/// host entry block, the device regions, and finally the kernel call cycle
+/// scan that fills `recursive_kernels`.
 #[must_use]
 pub fn check(
     hir: &HirModule,
@@ -260,6 +303,8 @@ pub fn check_with_eligible_helpers(
         if !checked_callbacks.insert(callback) {
             continue;
         }
+        // The definition must still exist in this module: a policy whose
+        // retained DefId names no callable here is itself a refusal.
         let Some((function, span)) = callables.get(&callback).copied() else {
             sink.report("nucleum_policy_callback_missing", Span::default(), &[]);
             continue;
@@ -286,6 +331,8 @@ pub fn check_with_eligible_helpers(
     if let Some(entry) = &hir.entry {
         check_host_block(&env, &mut sink, entry);
     }
+    // `@ region device` bodies are device code whatever callable holds them,
+    // so they get their own region walk over the whole module.
     super::device_region::check_regions(&env, &mut sink, hir);
 
     let recursive_kernels = kernels_on_cycles(&edges);
@@ -297,6 +344,7 @@ pub fn check_with_eligible_helpers(
     }
 }
 
+/// Dispatch one callable to its role's checker and collect its callees.
 fn check_function(
     env: &Env<'_>,
     sink: &mut Sink,
@@ -307,6 +355,8 @@ fn check_function(
 ) {
     match function.nucleum_role() {
         Some(NucleumRole::Entry) => {
+            // An entry kernel's callees join the call graph, which the
+            // recursion scan and the requirement inference read.
             let callees = check_kernel_function(env, sink, function, span);
             edges.insert(def_id, callees);
         }
@@ -368,6 +418,7 @@ pub(super) fn collect_facts(hir: &HirModule, interner: &Interner) -> ModuleFacts
     facts
 }
 
+/// Classify one callable as kernel or host function, noting its publicity.
 fn record_callable(
     facts: &mut ModuleFacts,
     def_id: DefId,
@@ -378,6 +429,8 @@ fn record_callable(
     facts.names.insert(def_id, function.name);
     match function.nucleum_role() {
         Some(role) => {
+            // `@ publica` on any of the item's annotations makes the kernel
+            // launchable from host code.
             let public = annotations
                 .iter()
                 .any(|annotation| interner.resolve(annotation.family) == "publica");
@@ -398,6 +451,8 @@ pub(super) fn kernels_on_cycles(edges: &FxHashMap<DefId, Vec<DefId>>) -> FxHashS
         .collect()
 }
 
+/// Depth-first reachability over the call edges. The `seen` set makes each
+/// node one visit, so the walk is linear in edges however the cycles run.
 fn reaches(edges: &FxHashMap<DefId, Vec<DefId>>, from: DefId, target: DefId) -> bool {
     let mut seen = FxHashSet::default();
     let mut stack: Vec<DefId> = edges.get(&from).cloned().unwrap_or_default();
