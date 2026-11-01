@@ -404,7 +404,7 @@ impl<'a> ValidatedMir<'a> {
 /// references, while the context provides the semantic type table and signature
 /// metadata needed to prove those references are coherent.
 /// # Errors
-/// Returns an error when validation or type resolution fails. See [`Vec<MirValidationError`].
+/// Returns an error when validation or type resolution fails. See `Vec<MirValidationError`.
 pub fn validate_program(
     program: &MirProgram,
     context: &MirValidationContext<'_>,
