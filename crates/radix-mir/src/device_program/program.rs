@@ -23,7 +23,7 @@ impl DeviceProgram {
         }
     }
 
-    /// Derive the program's buffer registry: every distinct `BufferId` with
+    /// Derive the program's buffer registry: every distinct [`BufferId`] with
     /// its identity facts, version chain, and producer/consumer launch edges.
     ///
     /// The registry is a view over the program — it is not stored in the
@@ -67,7 +67,7 @@ impl DeviceProgram {
     /// Checks, in order:
     /// 1. the program declares at least one kernel and one launch;
     /// 2. per kernel: a non-empty entry name, a valid
-    ///    `CollectionKernelPlan`, unique (group, binding) slots, version
+    ///    [`CollectionKernelPlan`], unique (group, binding) slots, version
     ///    numbers ≥ 1, and role/access consistency (inputs are read-only;
     ///    outputs are written; in-out buffers may be read or written);
     /// 3. the launch sequence: every kernel reference is in range and launch
@@ -76,7 +76,7 @@ impl DeviceProgram {
     ///    agrees with the buffer's identity role, and the producing
     ///    launch exists;
     /// 5. cross-reference consistency: every reference to the same
-    ///    `BufferId` carries the same identity facts (name, role, storage,
+    ///    [`BufferId`] carries the same identity facts (name, role, storage,
     ///    lifetime), and every reference to the same `(BufferId, version)`
     ///    carries the same shape — a shape change must be a **new version**
     ///    (no in-place reinterpretation);
@@ -185,11 +185,11 @@ impl DeviceProgram {
     /// Validate the frozen program together with its carried semantic facts
     /// (Stage 3R F1–F7).
     ///
-    /// Runs the program rules (`DeviceProgram::validate`) and the semantic
+    /// Runs the program rules ([`DeviceProgram::validate`]) and the semantic
     /// rules ([`DeviceSemantics::validate`]), then the **F6 coupling** that
     /// makes results declare observation points only:
     ///
-    /// - every `ResultBuffer` must be backed by an explicit
+    /// - every [`ResultBuffer`] must be backed by an explicit
     ///   [`ObservationFact`](crate::device_semantics::ObservationFact) for the
     ///   same buffer, content version, and producing launch — a writable
     ///   intermediate exposed as a result without being declared observed is
@@ -495,7 +495,7 @@ fn validate_kernel_resources(kernels: &[KernelUnit]) -> Result<(), DeviceProgram
     Ok(())
 }
 
-/// Cross-reference consistency: every reference to the same `BufferId`
+/// Cross-reference consistency: every reference to the same [`BufferId`]
 /// carries the same identity facts and the same shape for a given version,
 /// and every result is actually produced by its named launch.
 fn validate_recorded_identities(program: &DeviceProgram) -> Result<(), DeviceProgramError> {
