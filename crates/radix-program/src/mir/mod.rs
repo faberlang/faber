@@ -333,7 +333,8 @@ pub struct PreparedPackageMir<'a> {
     pub device_inputs: BTreeMap<String, Vec<f32>>,
     /// Declared device request, if any; `None` leaves selection to the consuming route's default.
     pub device_selection: Option<DeviceSelection>,
-    /// Declared training step count; `None` leaves the default to the device payload builder.
+    /// S5-U5b declared training step count (`[device] steps`), if declared.
+    /// Absent selects the portable default `DEFAULT_TRAINING_STEPS`.
     pub device_steps: Option<u32>,
     /// Whether the product saw an explicit device surface, even if optional values are absent.
     /// The payload builder uses this as opt-in; it differs from `device_selection.is_some()`.
