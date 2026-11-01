@@ -29,7 +29,9 @@ fn int_literal(magnitude: u64, ty: TypeId, id: HirId) -> HirExpression {
 /// axis, mode `Ab`) in a fresh builder and return the builder with the walk
 /// lowered from one open entry block. `binder_ty` types the binder the way
 /// an inferred kernel coordinate is typed; `None` leaves the body empty and
-/// the walk on the default carrier.
+/// the walk on the default carrier. `i64_edges` is the lowering's
+/// [`RangeGuardI64Edges`](super::super::RangeGuardI64Edges) setting for the
+/// default carrier's guard.
 fn lower_range_walk(
     types: &TypeTable,
     start: u64,
@@ -37,11 +39,13 @@ fn lower_range_walk(
     step: Option<u64>,
     kind: HirRangeKind,
     binder_ty: Option<TypeId>,
+    i64_edges: bool,
 ) -> FunctionBuilder<'_> {
     let numerus = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
 
     let mut builder = FunctionBuilder::new(types);
+    builder.context = FunctionBuilderContext { range_guard_i64_edges: i64_edges, ..builder.context };
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
 
@@ -324,12 +328,21 @@ fn range_increment_stops_before_out_of_bound() {
         None,
         HirRangeKind::Inclusive,
         None,
+        true,
     );
     assert_guarded_walk(&edge);
 
     // A written stride overshooting the endpoint needs the same guard, for
     // inclusive and exclusive bounds alike.
-    let stride = lower_range_walk(&types, 0, 9_223_372_036_854_775_807, Some(4), HirRangeKind::Exclusive, None);
+    let stride = lower_range_walk(
+        &types,
+        0,
+        9_223_372_036_854_775_807,
+        Some(4),
+        HirRangeKind::Exclusive,
+        None,
+        true,
+    );
     assert_guarded_walk(&stride);
 }
 
@@ -341,7 +354,7 @@ fn range_increment_stops_before_out_of_bound() {
 fn range_increment_guards_at_the_counter_s_own_carrier_width() {
     let mut types = TypeTable::new();
     let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let walk = lower_range_walk(&types, 0, 3, None, HirRangeKind::Exclusive, Some(i32_ty));
+    let walk = lower_range_walk(&types, 0, 3, None, HirRangeKind::Exclusive, Some(i32_ty), true);
     let (advance, counter, stride) = advance_block(&walk);
     assert_ne!(counter, stride, "the counter and stride are distinct locals");
     let guards = guards_of(&walk, advance, counter, stride);
@@ -360,4 +373,68 @@ fn range_increment_guards_at_the_counter_s_own_carrier_width() {
             "a guard exit leaves the walk without reaching the add again"
         );
     }
+}
+
+/// Whether any block of the walk materializes an `i64::MAX`/`i64::MIN`
+/// constant (the widened carrier-edge guard's headroom operands).
+fn mentions_i64_edge(builder: &FunctionBuilder<'_>) -> bool {
+    builder.blocks.iter().any(|block| {
+        block.statements.iter().any(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Assign {
+                    value: MirValue {
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(i64::MAX | i64::MIN))),
+                        ..
+                    },
+                    ..
+                }
+            )
+        })
+    })
+}
+
+/// Assert the walk's advance add is unguarded: every predecessor of the
+/// advance block reaches it by a plain `goto` (no carrier-headroom branch).
+fn assert_unguarded_walk(builder: &FunctionBuilder<'_>) {
+    let (advance, counter, stride) = advance_block(builder);
+    assert_ne!(counter, stride, "the counter and stride are distinct locals");
+    let advance_id = MirBlockId(u32::try_from(advance).expect("block id fits u32"));
+    for (index, block) in builder.blocks.iter().enumerate() {
+        if !block_successors(block).contains(&advance_id) {
+            continue;
+        }
+        let Some(terminator) = block.terminator.as_ref() else {
+            panic!("advance predecessor {index} must be terminated");
+        };
+        assert!(
+            matches!(terminator.kind, MirTerminatorKind::Goto(_)),
+            "advance predecessor {index} must fall through by goto, not a guard branch"
+        );
+    }
+    assert!(!mentions_i64_edge(builder), "no widened edge constant is materialized");
+}
+
+/// An `inf` binder never carries the increment guard (ruling 43): its `+
+/// step` is exact past the 64-bit edges, so no carrier edge bounds the walk
+/// and the advance is the plain add.
+#[test]
+fn range_increment_on_an_inf_binder_is_a_plain_add() {
+    let mut types = TypeTable::new();
+    let inf_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::Inf);
+    let walk = lower_range_walk(&types, 0, 3, None, HirRangeKind::Exclusive, Some(inf_ty), true);
+    assert_unguarded_walk(&walk);
+}
+
+/// A lowering without `i64` edge constants (the BASIC target: its floats
+/// carry a 32-bit mantissa and refuse `i64::MAX` at emit time) leaves the
+/// default `numerus` walk unguarded — a float add cannot trap.
+#[test]
+fn range_increment_without_i64_edge_constants_walks_unguarded() {
+    let types = TypeTable::new();
+    // Small bounds, so the only possible `i64` edge constant in the walk is
+    // the omitted guard's headroom operand (the end literal itself would be
+    // one at the i64 edge).
+    let walk = lower_range_walk(&types, 0, 4, None, HirRangeKind::Exclusive, None, false);
+    assert_unguarded_walk(&walk);
 }
