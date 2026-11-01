@@ -16,7 +16,7 @@ use radix_semantic::catalog_syntax;
 
 /// Normalize a lexer error using the diagnostic code catalog.
 ///
-/// Preserves the typed [`LexErrorKind`] on the diagnostic so programmatic
+/// Preserves the typed `LexErrorKind` on the diagnostic so programmatic
 /// consumers do not reconstruct identity from catalog codes or arg strings.
 #[must_use]
 pub fn convert_from_lex_error(file: &str, source: &str, err: &LexError) -> Diagnostic {
@@ -129,7 +129,7 @@ pub fn convert_from_mixed_script_advisory(file: &str, source: &str, advisory: &M
 /// Normalize a parser error using the diagnostic code catalog.
 ///
 /// When the parser bridges a lexer failure (`ParseErrorKind::LexError`), the
-/// typed [`LexErrorKind`] is carried on [`ParseError::error_kind`] and
+/// typed `LexErrorKind` is carried on [`ParseError::error_kind`] and
 /// preserved on the output diagnostic. Direct lexer conversion
 /// ([`convert_from_lex_error`]) is the preferred path for new code.
 #[must_use]
