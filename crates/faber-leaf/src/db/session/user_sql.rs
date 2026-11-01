@@ -128,8 +128,15 @@ pub(super) fn prepare_user<'a>(
     result.map(|statement| (statement, saw_insert))
 }
 
-/// Compile any SQL following the first statement without executing it. Using
-/// SQLite itself avoids misidentifying semicolons inside literals or comments.
+/// Compile the first statement and report whether SQL follows it.
+///
+/// The tail is only scanned for trivia, never compiled: preparing a tail like
+/// `PRAGMA foreign_keys = OFF` applies the pragma on this connection as a side
+/// effect of the rejection. SQLite itself finds the tail boundary, so
+/// semicolons inside the first statement's literals cannot mislead the split;
+/// the scan then skips what cannot begin another statement — whitespace,
+/// `--` and `/* */` comments, complete string literals and quoted identifiers
+/// (with doubled-quote escapes), and empty `;` statements.
 fn has_extra_statement(connection: &Connection, sql: &str) -> rusqlite::Result<bool> {
     let sql = CString::new(sql)?;
     // SAFETY: the connection remains alive for this call and SQLite only stores
@@ -138,7 +145,7 @@ fn has_extra_statement(connection: &Connection, sql: &str) -> rusqlite::Result<b
     let mut first = ptr::null_mut();
     let mut tail: *const std::os::raw::c_char = ptr::null();
     // SAFETY: `sql` is a NUL-terminated string, all output pointers are valid,
-    // and both prepared handles are finalized below.
+    // and the prepared handle is finalized below.
     let result = unsafe {
         rusqlite::ffi::sqlite3_prepare_v2(database, sql.as_ptr(), -1, &mut first, &mut tail)
     };
@@ -150,35 +157,87 @@ fn has_extra_statement(connection: &Connection, sql: &str) -> rusqlite::Result<b
         }
         return Err(sqlite_error(connection, result));
     }
-
-    let mut second = ptr::null_mut();
-    let mut second_tail: *const std::os::raw::c_char = ptr::null();
-    // SAFETY: `tail` points into `sql`, a still-live NUL-terminated buffer;
-    // SQLite writes the second handle and tail only to valid output pointers.
-    let result = if tail.is_null() {
-        rusqlite::ffi::SQLITE_OK
-    } else {
-        unsafe {
-            rusqlite::ffi::sqlite3_prepare_v2(database, tail, -1, &mut second, &mut second_tail)
-        }
-    };
+    // SAFETY: `tail` points into `sql`, a still-live NUL-terminated buffer, or
+    // is null; the scan reads no further than that buffer's NUL.
+    let has_extra =
+        !tail.is_null() && tail_starts_statement(unsafe { CStr::from_ptr(tail) }.to_bytes());
     // SAFETY: SQLite created `first` above, and it is finalized exactly once.
     unsafe {
         rusqlite::ffi::sqlite3_finalize(first);
     }
-    if result != rusqlite::ffi::SQLITE_OK {
-        // SAFETY: `second` is either null or the handle created above.
-        unsafe {
-            rusqlite::ffi::sqlite3_finalize(second);
-        }
-        return Err(sqlite_error(connection, result));
-    }
-    let has_extra = !second.is_null();
-    // SAFETY: `second` is either null or the handle created above.
-    unsafe {
-        rusqlite::ffi::sqlite3_finalize(second);
-    }
     Ok(has_extra)
+}
+
+/// Whether the bytes after a first complete statement begin another one.
+///
+/// Byte-oriented by design: SQL text is scanned exactly as SQLite tokenizes
+/// it, and every position the scan advances to is a token boundary, never the
+/// middle of a multi-byte character. Unterminated comments or quoted regions
+/// count as trailing content and refuse the SQL.
+fn tail_starts_statement(tail: &[u8]) -> bool {
+    let mut i = 0;
+    while i < tail.len() {
+        match tail[i] {
+            b' ' | b'\t' | b'\r' | b'\n' | b';' => i += 1,
+            b'-' if tail.get(i + 1) == Some(&b'-') => {
+                i += 2;
+                while i < tail.len() && tail[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if tail.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                let mut closed = false;
+                while i < tail.len() {
+                    if tail[i] == b'*' && tail.get(i + 1) == Some(&b'/') {
+                        i += 2;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if !closed {
+                    return true;
+                }
+            }
+            quote @ (b'\'' | b'"' | b'`') => {
+                i += 1;
+                let mut closed = false;
+                while i < tail.len() {
+                    if tail[i] == quote {
+                        if tail.get(i + 1) == Some(&quote) {
+                            i += 2; // doubled-quote escape
+                            continue;
+                        }
+                        i += 1;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if !closed {
+                    return true;
+                }
+            }
+            b'[' => {
+                i += 1;
+                let mut closed = false;
+                while i < tail.len() {
+                    if tail[i] == b']' {
+                        i += 1;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if !closed {
+                    return true;
+                }
+            }
+            _ => return true,
+        }
+    }
+    false
 }
 
 fn sqlite_error(connection: &Connection, code: std::os::raw::c_int) -> rusqlite::Error {
@@ -217,7 +276,10 @@ mod user_sql_test {
 
         let error = prepare(&connection, "SELECT 1; PRAGMA foreign_keys = OFF")
             .expect_err("multi-statement SQL must be refused");
-        assert_eq!(error, rusqlite::Error::MultipleStatement);
+        assert!(
+            matches!(error, rusqlite::Error::MultipleStatement),
+            "expected MultipleStatement, got {error:?}"
+        );
 
         let foreign_keys: bool = connection
             .pragma_query_value(None, "foreign_keys", |row| row.get(0))
