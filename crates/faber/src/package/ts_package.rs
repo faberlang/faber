@@ -1,8 +1,15 @@
-//! TypeScript package emission seam.
+//! Fold an analyzed package's TypeScript modules into one compiler output stream.
 //!
-//! Every unit of the package (entry plus siblings) is emitted through the
-//! shared HIR→TypeScript codegen and post-processed, then the units are folded
-//! into one stream by the pure `merge_package_modules`.
+//! The emission seam in `package::faber_emission_seams` supplies an `AnalyzedProgram` whose
+//! nodes each retain coherent HIR and analysis tables. This adapter emits all local nodes,
+//! augments namespace imports, wraps exports, then hands entry text, dependency-ordered sibling
+//! text, and internal import specifiers to `merge_package_modules`. The merger owns collision
+//! rejection and assembly; `ts_project` instead plans separate files for Node builds.
+//!
+//! Existing package diagnostics are preserved. Missing entry, dispatch failure, wrong output
+//! family, and merge collisions append diagnostics and return no output, never a partial stream.
+//! This module performs in-memory emission only: no source formatting tools, filesystem writes,
+//! TypeScript checking, or program execution occur here.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -14,6 +21,7 @@ use radix::program::analyze::{AnalyzedProgram, AnalyzedProgramNode, ModuleId};
 use super::product::{augment_namespace_imports, top_level_ts_decl_names, wrap_module_exports};
 use super::ts_project::{TS_TARGET, visit};
 
+/// Preserve accumulated diagnostics while ensuring a failed assembly has no usable output.
 fn failure(diagnostics: Vec<radix::module::diagnostics::Diagnostic>) -> CompileResult {
     CompileResult {
         output: None,
@@ -21,6 +29,16 @@ fn failure(diagnostics: Vec<radix::module::diagnostics::Diagnostic>) -> CompileR
     }
 }
 
+/// Emit and merge all local nodes, returning TypeScript text or diagnostics with no output.
+///
+/// The caller supplies a successfully analyzed package, including coherent per-node arenas
+/// and namespace-export facts; this adapter does not recheck existing diagnostic severities.
+/// `input` is used only to anchor package-wide errors. The entry must exist in the package and
+/// produce code. All nodes, including ones not reachable from the entry, participate.
+///
+/// Failures are carried in `CompileResult`: existing diagnostics remain in order, the first
+/// generation/assembly failure is appended, and `output` is `None`. A successful merge retains
+/// existing diagnostics and does not prove host TypeScript acceptance.
 pub(crate) fn generate_package_ts_result(package: &AnalyzedProgram, input: &Path) -> CompileResult {
     let mut diagnostics = package.diagnostics.clone();
 
@@ -135,7 +153,9 @@ fn internal_import_specifiers(package: &AnalyzedProgram) -> BTreeSet<String> {
 /// Post-order DFS over the local import graph: dependencies are pushed before
 /// the unit that imports them. Starts at the package entry, then sweeps any
 /// never-visited node in map order as a stable fallback. The entry unit is
-/// omitted because it is the fold head.
+/// omitted because it is the fold head. Cycles terminate through the visited set but are not
+/// rejected here, so dependency-first order is guaranteed only for acyclic edges. Missing
+/// graph nodes or generated entries are skipped rather than diagnosed by this helper.
 fn ordered_module_units(
     package: &AnalyzedProgram,
     generated: &[(&AnalyzedProgramNode, String)],
