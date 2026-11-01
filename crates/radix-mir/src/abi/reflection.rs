@@ -103,7 +103,7 @@ impl MirKernelReflection {
     /// Recompute the reflection's workgroup grid and workgroup count against
     /// the effective workgroup with collection-op-aware dispatch semantics.
     ///
-    /// [`from_signature`] reflects the signature default: `workgroup_count` is
+    /// `from_signature` reflects the signature default: `workgroup_count` is
     /// the naive `ceil(dispatch_size / workgroup)`. Fused-grid collection-op
     /// kernels override `@workgroup_size` via the effective workgroup (the
     /// caller's emitter policy — a target's tiled matmul tile or its
@@ -290,10 +290,10 @@ impl MirKernelReflection {
     ///
     /// | Field | Default | Builder |
     /// |---|---|---|
-    /// | `primitive_topology` | `TriangleList` | [`with_topology`] |
-    /// | `depth_stencil` | `None` | [`with_depth_stencil`] + [`with_stencil`] |
+    /// | `primitive_topology` | `TriangleList` | `with_topology` |
+    /// | `depth_stencil` | `None` | `with_depth_stencil` + `with_stencil` |
     ///
-    /// [`color_target_formats`] is set from the caller-supplied `color_targets`
+    /// `color_target_formats` is set from the caller-supplied `color_targets`
     /// slice directly — pass multiple targets for MRT; there is no single-target
     /// default.
     ///
