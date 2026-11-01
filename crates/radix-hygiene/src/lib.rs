@@ -1,80 +1,131 @@
-//! Production-source hygiene budgets for Faber workspace crates.
+//! Text-based production-source hygiene checks for Rust workspace crates.
 //!
-//! One collection pass over a crate's non-test sources feeds the banned-pattern
-//! budgets (`.unwrap()`, `panic!(`, and similar), the toolchain-spawn scan
-//! ([`scan_command_new`]), and the `FABER_*` / `RADIX_*` environment-read scan
-//! ([`scan_tool_env_reads`]).
+//! This crate owns source collection, comment/literal scrubbing, pattern counts, and structural
+//! assertions, not Faber parsing, HIR/MIR analysis, or product policy. Integration tests choose roots,
+//! exclusions, and ceilings: [`collect_production_files`] supplies reusable [`SourceFile`] snapshots
+//! to [`count_budgets`], [`scan_command_new`], and [`scan_tool_env_reads`]. Callers enforce the results
+//! with [`assert_budgets`] or their own assertions; the companion-module assertion is a separate call.
 //!
-//! Budgets are ratchets: a crate mints them from a measured baseline and only
-//! lowers them. Structural checks that are not budgets — the companion
-//! `#[cfg(test)]` + `#[path]` module convention
-//! ([`assert_companion_tests_use_cfg_path_module_convention`]) — are called by
-//! the crates that adopt them.
+//! A snapshot must keep its original and scrubbed text character-aligned, with matching line breaks.
+//! Scans are lexical approximations: they do not resolve Rust names, expand macros, or evaluate build
+//! configuration. Counts describe only the supplied files, not a proof that all production code was
+//! visited. Budget ratcheting is a caller policy; this crate compares ceilings but stores no history.
+//!
+//! Collection reads directories and UTF-8 files, silently skipping unreadable entries; companion
+//! checks query whether sibling files exist. Missing roots can therefore yield a passing empty scan.
+//! Callers requiring coverage must check it themselves. Other scans operate in memory, and explicit
+//! assertion functions panic on violations. No files are written, processes launched, environment
+//! variables read, or compiler diagnostics emitted here.
+//!
+//! The integration tests in `tests/hygiene.rs` and `tests/env_var_scan.rs` exercise scanner behavior;
+//! consumers such as `crates/radix-hir-c/tests/hygiene.rs` choose their own production budgets.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Monotonic ceilings for banned production patterns.
+/// Caller-selected inclusive ceilings for the categories measured by [`count_budgets`].
+///
+/// Zero forbids any measured match; a positive value permits existing occurrences up to that value.
+/// Callers maintain the ratchet by lowering ceilings as occurrences disappear. [`assert_budgets`]
+/// checks one observation only and does not enforce monotonicity across runs.
 #[derive(Debug, Clone, Copy)]
 pub struct Budgets {
+    /// Maximum number of exact `.unwrap()` substrings in scrubbed source.
     pub unwrap: usize,
+    /// Maximum number of exact `.expect(` substrings, after any requested `self.expect(` discount.
     pub expect: usize,
+    /// Maximum number of exact `panic!(` substrings in scrubbed source.
     pub panic: usize,
+    /// Maximum number of exact `unreachable!(` substrings in scrubbed source.
     pub unreachable: usize,
+    /// Maximum number of exact `todo!(` substrings in scrubbed source.
     pub todo: usize,
+    /// Maximum number of exact `unimplemented!(` substrings in scrubbed source.
     pub unimplemented: usize,
+    /// Maximum number of source lines containing the exact substring `let _ =`.
     pub let_underscore: usize,
+    /// Maximum number of inline modules recognized by [`count_inline_test_modules`].
     pub inline_test_modules: usize,
+    /// Maximum number of supplied files containing at least one exact `#[test]` substring.
     pub test_attr_in_production: usize,
 }
 
-/// Observed production-only counts from one scan pass.
+/// Aggregate observations over the source snapshots supplied to [`count_budgets`].
+///
+/// Fields use the same units as [`Budgets`]; they are not all occurrence counts. `Default` sets every
+/// field to zero, as does counting an empty slice. These values carry no evidence of scan coverage or
+/// of whether the inputs actually excluded test-only files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts {
+    /// Exact `.unwrap()` matches in scrubbed source.
     pub unwrap: usize,
+    /// Exact `.expect(` matches, less the optional `self.expect(` discount, saturating per file.
     pub expect: usize,
+    /// Exact `panic!(` matches in scrubbed source.
     pub panic: usize,
+    /// Exact `unreachable!(` matches in scrubbed source.
     pub unreachable: usize,
+    /// Exact `todo!(` matches in scrubbed source.
     pub todo: usize,
+    /// Exact `unimplemented!(` matches in scrubbed source.
     pub unimplemented: usize,
+    /// Lines containing `let _ =`, counted once per matching line.
     pub let_underscore: usize,
+    /// Inline modules with a recognized positive `test` configuration attribute.
     pub inline_test_modules: usize,
+    /// Files containing `#[test]`, counted once per matching file, not once per attribute.
     pub test_attr_in_production: usize,
 }
 
-/// Scanner configuration for one crate integration test.
+/// Caller-owned collection settings and policy choices for an integration test.
+///
+/// [`collect_production_files`] uses only the roots and exclusions. Counting and companion assertions
+/// are separate operations; constructing this value does not run or enable them.
 #[derive(Debug, Clone)]
 pub struct ScanConfig {
-    /// Roots scanned recursively for production sources.
+    /// Directory roots walked recursively, relative to the process working directory if not absolute.
+    /// Empty roots yield no files; overlapping roots can collect the same file more than once.
     pub source_roots: Vec<PathBuf>,
-    /// Path suffixes dropped after collection, for a `cfg(test)` harness that
-    /// lives under a scanned root.
+    /// File paths to omit by component-wise `Path::ends_with` matching, not arbitrary string suffixes.
+    /// Useful for test-only harnesses within a source root; an empty vector adds no exclusions.
     pub exclude_path_suffixes: Vec<String>,
-    /// Discount `self.expect(` occurrences from the `.expect(` count.
+    /// Suggested discount for parser methods named `expect`, rather than `Result`/`Option` assertions.
+    /// Callers must pass this value to [`count_budgets`]; collection does not consume it.
     pub subtract_self_expect: bool,
+    /// Caller policy marker with no effect inside this crate. The companion check must be invoked
+    /// explicitly with [`assert_companion_tests_use_cfg_path_module_convention`], regardless of value.
     pub check_companion_convention: bool,
 }
 
-/// One collected production source file.
+/// An owned source snapshot shared by the budget, process-construction, and environment-read scans.
+///
+/// Prefer [`collect_production_files`] for filesystem inputs. For synthetic inputs, set `scrubbed` to
+/// [`scrub_rust_source`] applied to the same `content`. Scanners assume, but do not validate, that the
+/// two texts have matching character positions and lines; mismatched text can misreport or omit hits.
 #[derive(Clone)]
 pub struct SourceFile {
+    /// Source location used for reporting, path exclusions, and sibling-test lookup.
+    /// Collection preserves the walked path without canonicalizing it.
     pub path: PathBuf,
-    /// The file exactly as read.
+    /// Original UTF-8 source, including comments and literals needed to recover environment names.
     pub content: String,
-    /// [`scrub_rust_source`] applied to `content`: one output character per
-    /// input character, line breaks preserved, comment and literal bodies
-    /// blanked.
+    /// [`scrub_rust_source`] applied to `content`: one output character per input character, with
+    /// newlines preserved and recognized comments/literals blanked. Byte offsets need not match.
     pub scrubbed: String,
 }
 
-/// Collect every production `.rs` file under `config.source_roots`.
+/// Read and scrub `.rs` files selected by the configured directory roots and path conventions.
 ///
-/// Test code never reaches the budget count: `tests` directories and
-/// `test_support` paths are skipped during the walk, and `*_test.rs` /
-/// `.test.rs` files and `config.exclude_path_suffixes` after it.
+/// The recursive walk omits child directories named `tests`. It excludes files named `*_test.rs`,
+/// `*.test.rs`, or `test_support.rs`, files with a `test_support` path component, and paths matching
+/// [`ScanConfig::exclude_path_suffixes`]. It does not inspect module reachability or `cfg` attributes:
+/// test-only code with an ordinary production path remains eligible.
 ///
-/// A root that cannot be read contributes no files rather than failing, so a
-/// caller that must not pass vacuously asserts the result is not empty.
+/// Results follow root order and filesystem iteration order, with no sorting or deduplication.
+/// Directory symlinks are followed, with no cycle detection; callers should supply acyclic trees.
+/// An empty root list, missing roots, unreadable directories/entries, and files that cannot be read
+/// as UTF-8 contribute no results or diagnostics. Check coverage explicitly if an empty or partial
+/// scan must fail; the returned vector alone does not distinguish these cases.
 #[must_use]
 pub fn collect_production_files(config: &ScanConfig) -> Vec<SourceFile> {
     let mut files = Vec::new();
@@ -84,6 +135,10 @@ pub fn collect_production_files(config: &ScanConfig) -> Vec<SourceFile> {
     files
 }
 
+/// Append readable snapshots from one directory tree, tolerating individual I/O failures.
+///
+/// Path-based filtering keeps companion fixtures out without needing Rust module resolution; it
+/// deliberately leaves inline test code in production paths visible to the structural counters.
 fn collect_rs_files(dir: &Path, config: &ScanConfig, out: &mut Vec<SourceFile>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -127,9 +182,17 @@ fn collect_rs_files(dir: &Path, config: &ScanConfig, out: &mut Vec<SourceFile>) 
     }
 }
 
-/// Count banned patterns across `files`.
+/// Aggregate hygiene observations over each file's scrubbed text without reading the filesystem.
 ///
-/// `subtract_self_expect` is [`ScanConfig::subtract_self_expect`].
+/// The method/macro categories use exact, non-overlapping substring matches, not parsed Rust tokens;
+/// whitespace variants can be missed and longer identifiers can contain a match. `let _ =` is counted
+/// per line, `#[test]` per file, and inline test modules by [`count_inline_test_modules`]. Conditional
+/// compilation does not remove code from these counts.
+///
+/// Set `subtract_self_expect` to discount exact `self.expect(` substrings within each file, with a
+/// saturating subtraction. This supports parser methods with that spelling; it is not type-based
+/// recognition of `Option` or `Result`. An empty slice returns all zeros; repeated snapshots count
+/// repeatedly. See [`SourceFile`] for the scrubbed-text invariant.
 #[must_use]
 pub fn count_budgets(files: &[SourceFile], subtract_self_expect: bool) -> Counts {
     let mut counts = Counts::default();
@@ -149,12 +212,15 @@ pub fn count_budgets(files: &[SourceFile], subtract_self_expect: bool) -> Counts
     counts
 }
 
-/// Assert each observed count is within its ceiling.
+/// Assert that every observation is at or below its corresponding inclusive ceiling.
+///
+/// Checks categories in [`Budgets`] field order. Zero counts pass zero ceilings, including those
+/// produced by an empty scan; coverage and historical ratcheting remain the caller's responsibility.
+/// This function does not collect sources or emit compiler diagnostics.
 ///
 /// # Panics
 ///
-/// Panics on the first budget that `counts` exceeds, naming the pattern, the
-/// observed count, and the ceiling.
+/// Panics on the first exceeded ceiling, naming the pattern, observed count, and permitted maximum.
 pub fn assert_budgets(counts: Counts, budgets: Budgets) {
     assert_budget(".unwrap()", counts.unwrap, budgets.unwrap);
     assert_budget(".expect(", counts.expect, budgets.expect);
@@ -179,21 +245,28 @@ pub fn assert_budgets(counts: Counts, budgets: Budgets) {
     );
 }
 
-/// One toolchain spawn (`Command::new(…)`) found in a production file.
+/// One textual `Command::new` candidate, not proof that a process is spawned or is a toolchain.
+///
+/// [`scan_command_new`] does not resolve the receiver type or inspect later execution calls.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandSpawn {
+    /// Source path copied from the scanned [`SourceFile`], without canonicalization.
     pub path: PathBuf,
-    /// 1-based line number of the spawn token in the source file.
+    /// One-based line containing the candidate in the supplied snapshot, not a byte offset.
     pub line: usize,
 }
 
-/// Scan production files for `Command::new(…)` spawns.
+/// Find exact `Command::new` substrings in scrubbed source, excluding ASCII identifier prefixes.
 ///
-/// Detection runs on the scrubbed source (comments, strings, and char
-/// literals are blanked), so a spawn spelled out in prose does not count —
-/// same convention as the hygiene budgets. A match only counts when the
-/// `Command` token starts at an identifier boundary, so `MyCommand::new`
-/// is not a false positive while `std::process::Command::new` is caught.
+/// Recognized comments and literals do not contribute matches. `MyCommand::new` is excluded while
+/// `std::process::Command::new` is included. Only the preceding character is checked: neither an
+/// opening parenthesis nor an identifier boundary after `new` is required. Renamed imports and
+/// whitespace-separated spellings are not recognized; receiver types and build configuration are
+/// not resolved.
+///
+/// Returns one record per match in input-file and source order, retaining multiple matches on the
+/// same line. Empty input or no matches returns an empty vector. Operates on the snapshots only;
+/// see [`SourceFile`] for their alignment contract.
 #[must_use]
 pub fn scan_command_new(files: &[SourceFile]) -> Vec<CommandSpawn> {
     let mut spawns = Vec::new();
@@ -219,28 +292,29 @@ pub fn scan_command_new(files: &[SourceFile]) -> Vec<CommandSpawn> {
     spawns
 }
 
-/// One `std::env::var` / `std::env::var_os` read of a `FABER_*` or `RADIX_*`
-/// variable found in a production file.
+/// A candidate environment read whose argument resolves textually to a `FABER_` or `RADIX_` name.
 ///
-/// Operator ruling 2026-10-14: a `FABER_*` / `RADIX_*` environment variable
-/// may only be read by the internal test harness. Compiler and product
-/// behavior is CLI flags or `faber.toml`.
+/// These names are reserved for the test harness so compiler/product configuration remains explicit
+/// in command-line flags or `faber.toml`. [`scan_tool_env_reads`] reports candidates, not resolved
+/// Rust calls or actual environment accesses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvRead {
+    /// Source path copied from the scanned [`SourceFile`], without canonicalization.
     pub path: PathBuf,
-    /// 1-based line of the `env::var(…)` / `env::var_os(…)` call.
+    /// One-based line where the `env::var(` or `env::var_os(` candidate begins.
     pub line: usize,
-    /// The `FABER_*` / `RADIX_*` variable name the read resolves to.
+    /// Text inside the matched ordinary quoted literal, beginning with `FABER_` or `RADIX_`.
+    /// Escape sequences remain spelled as in the source; this is not a decoded runtime value.
     pub name: String,
 }
 
-/// True when `path` is internal test-harness code, which operator ruling
-/// 2026-10-14 exempts from the `FABER_*` / `RADIX_*` environment-read ban.
+/// Classify paths exempt from the tool-specific environment-read scan by naming convention.
 ///
-/// Exempt: any path with a `tests` or `test_support` component, a `*_test.rs`
-/// or `test_support.rs` file, a `golden.rs` file, and the `crates/corpus-matrix`
-/// corpus e2e harness. Production sources such as
-/// `crates/faber/src/package/mod.rs` are not exempt.
+/// Returns true for a `tests` or `test_support` component, a final `*_test.rs`, `test_support.rs`, or
+/// `golden.rs` component, or the dedicated corpus harness subtree. An empty path returns false.
+/// These are lexical path checks using lossy component strings, without filesystem access,
+/// canonicalization, or verification that a module is test-only. `*.test.rs` alone is not exempt here,
+/// although [`collect_production_files`] excludes that filename form.
 #[must_use]
 pub fn is_env_harness_path(path: &Path) -> bool {
     let components: Vec<String> = path
@@ -265,23 +339,27 @@ pub fn is_env_harness_path(path: &Path) -> bool {
         .any(|pair| pair[0] == "crates" && pair[1] == "corpus-matrix")
 }
 
+// Keep call discovery on scrubbed text: literal arguments are recovered only after a code hit.
 const ENV_READ_NEEDLES: [&str; 2] = ["env::var(", "env::var_os("];
 
-/// Scan production files for `std::env::var` / `std::env::var_os` reads of
-/// `FABER_*` or `RADIX_*` variables.
+/// Find tool-specific environment-read candidates outside [`is_env_harness_path`] exemptions.
 ///
-/// Operator ruling 2026-10-14: those reads are banned outside the internal
-/// test harness (`is_env_harness_path`); product behavior is CLI flags or
-/// `faber.toml`.
+/// Call discovery requires exact `env::var(` or `env::var_os(` text in scrubbed source with no ASCII
+/// identifier character immediately before `env`. Thus qualified `std::env` is recognized but
+/// `myenv` and `proto_env` are not. Aliases, whitespace variants, and actual Rust name resolution are
+/// outside this scan; a matching local `env` module can also produce candidates.
 ///
-/// Detection runs on the scrubbed source, so a comment or a string literal
-/// that merely spells the call is not a hit, and a hit must start at an
-/// identifier boundary — `myenv::var(…)` and `proto_env::var(…)` are not
-/// hits. The name is resolved from the real content: a quoted literal counts
-/// only when it starts with `FABER_` or `RADIX_`, so platform variables such
-/// as `PATH`, `HOME` or `XDG_CACHE_HOME` do not, and a bare identifier is
-/// chased back to the `FABER_*` / `RADIX_*` literal bound to it (the
-/// `let name = "FABER_LIBRARY_HOME"; std::env::var_os(name)` shape).
+/// Name recovery examines original text from the call through at most two following lines. A leading
+/// ordinary quoted literal is reported only if its undecoded body starts with `FABER_` or `RADIX_`;
+/// platform names such as `PATH` are ignored. Otherwise a leading bare ASCII identifier is searched
+/// throughout the original file for the first matching `identifier = "FABER_…"` or `"RADIX_…"`
+/// spelling. That search ignores scope, declaration order, comments, shadowing, and reassignment; it
+/// is a heuristic, not binding resolution. Raw literals and computed arguments are not evaluated.
+///
+/// Returns records in input-file and source order without deduplication. Empty input, exempt paths,
+/// and unresolved names produce no records, not errors; an empty result does not prove absence of
+/// all environment reads. No environment or filesystem access occurs. Supply coherent [`SourceFile`]
+/// snapshots so character positions in scrubbed calls address the corresponding original text.
 #[must_use]
 pub fn scan_tool_env_reads(files: &[SourceFile]) -> Vec<EnvRead> {
     let mut reads = Vec::new();
@@ -289,6 +367,8 @@ pub fn scan_tool_env_reads(files: &[SourceFile]) -> Vec<EnvRead> {
         if is_env_harness_path(&file.path) {
             continue;
         }
+        // Discover calls in scrubbed code, then recover literal payloads from the aligned original.
+        // Searching only the original would count prose; searching only scrubbed text would lose names.
         let content_lines: Vec<&str> = file.content.lines().collect();
         for (index, line) in file.scrubbed.lines().enumerate() {
             for (char_offset, needle) in env_read_calls(line) {
@@ -307,8 +387,10 @@ pub fn scan_tool_env_reads(files: &[SourceFile]) -> Vec<EnvRead> {
     reads
 }
 
-/// `env::var(` / `env::var_os(` occurrences on one scrubbed line, as a char
-/// offset plus the matched needle, in source order.
+/// Return boundary-checked call needles in source order, using zero-based character offsets.
+///
+/// Scrubbing can replace a multibyte character with a single-byte space, so byte offsets into this
+/// line cannot safely index the original source when recovering an argument.
 fn env_read_calls(line: &str) -> Vec<(usize, &'static str)> {
     let mut calls = Vec::new();
     for needle in ENV_READ_NEEDLES {
@@ -326,9 +408,10 @@ fn env_read_calls(line: &str) -> Vec<(usize, &'static str)> {
     calls
 }
 
-/// Resolve the variable name of one call from the real (unscrubbed) content:
-/// the call line plus at most the two following lines, so a multi-line call
-/// resolves too.
+/// Recover one name from an aligned original-text window, or return `None` if unrecognized.
+///
+/// A directly quoted non-tool name terminates the search; only a nonliteral leading argument tries
+/// the whole-file identifier heuristic. `index` and `char_offset` are zero-based snapshot positions.
 fn resolve_env_name(
     file: &SourceFile,
     content_lines: &[&str],
@@ -345,8 +428,10 @@ fn resolve_env_name(
     chase_bound_literal(&file.content, identifier)
 }
 
-/// The content of the call line from `char_offset` onward plus at most the two
-/// following lines, joined by newlines.
+/// Build a bounded argument window from character positions, adding a newline after each line.
+///
+/// Three lines cover short multiline calls without copying the remainder of a file for every hit.
+/// An out-of-range line index yields an empty window rather than a resolution error.
 fn content_window(content_lines: &[&str], index: usize, char_offset: usize) -> String {
     let mut window = String::new();
     for (offset, line) in content_lines.iter().enumerate().skip(index).take(3) {
@@ -360,8 +445,10 @@ fn content_window(content_lines: &[&str], index: usize, char_offset: usize) -> S
     window
 }
 
-/// The literal body of a leading `"…"` argument, if the argument is a quoted
-/// literal.
+/// Extract a leading ordinary quoted body without decoding escapes or checking trailing tokens.
+///
+/// Escaped characters are retained with their backslash so an escaped quote cannot close the body.
+/// Returns `None` for other literal forms, a missing closing quote, or an unfinished escape.
 fn quoted_literal(text: &str) -> Option<String> {
     let mut chars = text.strip_prefix('"')?.chars();
     let mut literal = String::new();
@@ -378,7 +465,10 @@ fn quoted_literal(text: &str) -> Option<String> {
     None
 }
 
-/// The leading bare identifier of an argument, if any.
+/// Borrow a leading ASCII identifier, without requiring the remainder to end the argument.
+///
+/// Returns `None` for an empty argument or a nonidentifier first character; this is not expression
+/// parsing and can also return the prefix of a path or computed expression.
 fn leading_identifier(rest: &str) -> Option<&str> {
     if !is_ident_start(rest.chars().next()?) {
         return None;
@@ -393,8 +483,12 @@ fn leading_identifier(rest: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
-/// Chase `identifier` through the whole file content to the quoted
-/// `FABER_*` / `RADIX_*` literal it is bound to (the indirect-name shape).
+/// Return the first tool-name literal following a bounded `identifier =` spelling on one line.
+///
+/// The identifier must be nonempty. Search uses original text so quoted bodies remain available,
+/// but does not distinguish code from comments/literals or resolve scopes. Non-tool assignments are
+/// skipped rather than proving that a later call cannot use a tool name. `None` means no recognized
+/// spelling anywhere in the file, not a proven absence of a binding.
 fn chase_bound_literal(content: &str, identifier: &str) -> Option<String> {
     for line in content.lines() {
         let mut offset = 0;
@@ -427,21 +521,31 @@ fn chase_bound_literal(content: &str, identifier: &str) -> Option<String> {
     None
 }
 
+/// Select the reserved tool-name prefixes, case-sensitively, without validating the remaining name.
 fn is_tool_env_name(name: &str) -> bool {
     name.starts_with("FABER_") || name.starts_with("RADIX_")
 }
 
-/// Assert each production file that has a companion `*_test.rs` embeds the
-/// repo `#[cfg(test)]` + `#[path = …]` module wiring.
+/// Assert the repository's external companion-test wiring for each supplied source with a sibling.
 ///
-/// A lane-gated companion may stack a feature gate between `#[cfg(test)]`
-/// and the `#[path]` line (`#[cfg(feature = "mir-core")]`, the U8
-/// feature-granularity convention), which the check accepts.
+/// For `foo.rs`, the sibling is `foo_test.rs` (also `mod_test.rs` for `mod.rs`). A path without a file
+/// stem or a sibling for which `Path::exists` is false is skipped, including inaccessible siblings.
+/// The check reads no sibling contents; source text comes from the supplied snapshots.
+///
+/// Wiring requires exact `#[path = "foo_test.rs"]` followed by `mod tests;` on the next line, with
+/// adjacent preceding attribute lines whose topmost attribute is `#[cfg(test)]`. Other attributes in
+/// that stack may only repeat `#[cfg(test)]` or start with `#[cfg(feature = `. This supports optional
+/// feature gating while keeping the companion out of normal builds. Blank lines, alternate spacing,
+/// and other equivalent Rust spellings are not accepted. Matching uses original text, not parsed
+/// attributes, and inspects only the first matching path/module spelling.
+///
+/// Empty input is a no-op. [`ScanConfig::check_companion_convention`] does not enable or disable this
+/// function: callers invoke it explicitly when they adopt the convention.
 ///
 /// # Panics
 ///
-/// Panics when a companion test file exists but the production source is
-/// missing the expected module attributes.
+/// Panics at the first existing sibling whose source does not match, reporting both paths and an
+/// example of the required wiring. No compiler diagnostic or source rewrite is produced.
 pub fn assert_companion_tests_use_cfg_path_module_convention(files: &[SourceFile]) {
     for file in files {
         let Some(companion) = companion_test_path(&file.path) else {
@@ -463,9 +567,11 @@ pub fn assert_companion_tests_use_cfg_path_module_convention(files: &[SourceFile
     }
 }
 
-/// True when the production source wires `mod tests;` via the `#[cfg(test)]` +
-/// `#[path = …]` pair, with zero or more stacked `#[cfg(feature = …)]` gates
-/// allowed between the two (the feature-granularity convention).
+/// Check the first exact companion path/module pair and its contiguous preceding attribute stack.
+///
+/// Requiring the outer test gate prevents a feature gate alone from admitting tests to production.
+/// Attributes above the path are trimmed, but the path/module needle itself is whitespace-sensitive;
+/// no Rust parsing verifies whether a raw-text match is actually a module declaration.
 fn is_companion_wired(content: &str, companion_name: &str) -> bool {
     let needle = format!("#[path = \"{companion_name}\"]\nmod tests;");
     let Some(pos) = content.find(&needle) else {
@@ -483,6 +589,7 @@ fn is_companion_wired(content: &str, companion_name: &str) -> bool {
             .all(|attr| *attr == "#[cfg(test)]" || attr.starts_with("#[cfg(feature = "))
 }
 
+/// Exclude helper files and helper subtrees by exact names, not by Rust configuration attributes.
 fn is_test_support_path(path: &Path) -> bool {
     if path
         .file_name()
@@ -494,11 +601,14 @@ fn is_test_support_path(path: &Path) -> bool {
         .any(|component| component.as_os_str() == "test_support")
 }
 
+/// Derive a sibling name by appending `_test.rs` to the file stem, without checking existence.
+/// A stemless path returns `None`; non-UTF-8 stems use the same lossy spelling as reports.
 fn companion_test_path(path: &Path) -> Option<PathBuf> {
     let stem = path.file_stem()?.to_string_lossy();
     Some(path.with_file_name(format!("{stem}_test.rs")))
 }
 
+/// Compare an inclusive ceiling and panic with a uniform pattern/count/maximum report on excess.
 fn assert_budget(name: &str, observed: usize, budget: usize) {
     assert!(
         observed <= budget,
@@ -506,10 +616,13 @@ fn assert_budget(name: &str, observed: usize, budget: usize) {
     );
 }
 
+/// Count non-overlapping exact spellings; all scanner callers supply a nonempty needle.
 fn count_substring(haystack: &str, needle: &str) -> usize {
     haystack.match_indices(needle).count()
 }
 
+/// Discount parser-style `self.expect` spellings without trying to identify their receiver type.
+/// Saturation prevents a discount from producing an invalid negative observation.
 fn count_expect(haystack: &str, subtract_self_expect: bool) -> usize {
     let mut count = count_substring(haystack, ".expect(");
     if subtract_self_expect {
@@ -518,6 +631,7 @@ fn count_expect(haystack: &str, subtract_self_expect: bool) -> usize {
     count
 }
 
+/// Preserve the budget's line-based unit: multiple discards on one line consume one allowance.
 fn count_let_underscore(haystack: &str) -> usize {
     haystack
         .lines()
@@ -525,17 +639,25 @@ fn count_let_underscore(haystack: &str) -> usize {
         .count()
 }
 
-/// Count each cfg(test)-gated inline `mod NAME { … }` body, including
-/// `#[cfg(all(test, …))]` and stacked attributes. Companion `mod NAME;`
-/// wiring is not counted.
+/// Count inline module openings preceded by attributes containing a positive `test` cfg token.
 ///
-/// `scrubbed` must come from [`scrub_rust_source`], so an attribute or a `mod`
-/// spelled in a comment or a string literal is not counted.
+/// Supply the output of [`scrub_rust_source`] so recognized comments and literals cannot impersonate
+/// attributes or modules. Empty input and no recognized modules return zero. Counts are per module,
+/// not per file; nested openings remain visible. Semicolon-form companion modules are not counted.
+///
+/// Recognition accepts ASCII module names, optional `pub`/`pub(…)` visibility, and stacked outer
+/// attributes separated by whitespace. A `cfg` attribute is considered test-related if it contains
+/// the token `test` after removing every `not(…)` group. This recognizes `cfg(test)` as well as
+/// `cfg(all(test, …))` and `cfg(any(test, …))`, but does not evaluate predicates or features.
+/// Unrecognized or unterminated forms are skipped without diagnostics rather than treated as
+/// invalid Rust.
 #[must_use]
 pub fn count_inline_test_modules(scrubbed: &str) -> usize {
     let chars: Vec<char> = scrubbed.chars().collect();
     let mut count = 0;
     let mut i = 0;
+    // Only an uninterrupted attribute stack belongs to the next module. A different code token
+    // must clear it so an unrelated item's test gate cannot be inherited by a later module.
     let mut pending_attrs: Vec<String> = Vec::new();
 
     while i < chars.len() {
@@ -566,6 +688,8 @@ pub fn count_inline_test_modules(scrubbed: &str) -> usize {
     count
 }
 
+/// Capture one balanced outer attribute, returning its text and exclusive character end index.
+/// Missing openers or unmatched brackets return `None`; input must already have literals scrubbed.
 fn parse_attribute(chars: &[char], start: usize) -> Option<(String, usize)> {
     if start + 1 >= chars.len() || chars[start] != '#' || chars[start + 1] != '[' {
         return None;
@@ -574,7 +698,10 @@ fn parse_attribute(chars: &[char], start: usize) -> Option<(String, usize)> {
     Some((chars[start..end].iter().collect(), end))
 }
 
-/// Returns `(end_index, is_inline_body)` for `pub(…)? mod NAME {` / `;`.
+/// Recognize `pub(…)? mod NAME {` or `;`, returning the exclusive character end and inline flag.
+///
+/// The end is just after the opening brace or semicolon, not after the body: the caller continues
+/// through inline bodies to find nested modules. An unrecognized header returns `None`.
 fn parse_mod_item(chars: &[char], start: usize) -> Option<(usize, bool)> {
     let mut i = start;
     if ident_at(chars, i, "pub") {
@@ -605,6 +732,8 @@ fn parse_mod_item(chars: &[char], start: usize) -> Option<(usize, bool)> {
     }
 }
 
+/// Approximate positive test gating by token presence after removing whitespace and `not` groups.
+/// This deliberately does not perform Boolean cfg evaluation or simplify nested negations.
 fn cfg_enables_test(attr: &str) -> bool {
     let compact: String = attr.chars().filter(|ch| !ch.is_whitespace()).collect();
     let Some(inner) = compact
@@ -616,6 +745,8 @@ fn cfg_enables_test(attr: &str) -> bool {
     ident_tokens(&strip_not_groups(inner)).any(|token| token == "test")
 }
 
+/// Remove each balanced `not(…)` group so its `test` token cannot alone mark a production module.
+/// Unbalanced groups are retained as text; nested negations are removed with their entire group.
 fn strip_not_groups(pred: &str) -> String {
     let chars: Vec<char> = pred.chars().collect();
     let mut out = String::new();
@@ -637,11 +768,13 @@ fn strip_not_groups(pred: &str) -> String {
     out
 }
 
+/// Split into nonempty ASCII identifier-character runs for token-presence checks, not Rust lexing.
 fn ident_tokens(src: &str) -> impl Iterator<Item = &str> {
     src.split(|ch: char| !is_ident_continue(ch))
         .filter(|token| !token.is_empty())
 }
 
+/// Match a spelling at a character index only if neither adjacent character continues an ASCII name.
 fn ident_at(chars: &[char], i: usize, ident: &str) -> bool {
     let ident: Vec<char> = ident.chars().collect();
     if i + ident.len() > chars.len() || chars[i..i + ident.len()] != ident {
@@ -652,6 +785,7 @@ fn ident_at(chars: &[char], i: usize, ident: &str) -> bool {
         && (end == chars.len() || !is_ident_continue(chars[end]))
 }
 
+/// Advance a character index over whitespace, returning the next token position or the slice end.
 fn skip_ws(chars: &[char], mut i: usize) -> usize {
     while i < chars.len() && chars[i].is_whitespace() {
         i += 1;
@@ -659,6 +793,10 @@ fn skip_ws(chars: &[char], mut i: usize) -> usize {
     i
 }
 
+/// Find the exclusive character end of a nested delimiter group in already-scrubbed text.
+///
+/// Returns `None` for a wrong opening position or an unmatched opener. Only the requested delimiter
+/// pair affects depth; literals must be removed first so their delimiters cannot affect balancing.
 fn skip_balanced(chars: &[char], open_at: usize, open: char, close: char) -> Option<usize> {
     if chars.get(open_at) != Some(&open) {
         return None;
@@ -677,14 +815,20 @@ fn skip_balanced(chars: &[char], open_at: usize, open: char, close: char) -> Opt
     None
 }
 
+/// ASCII-only approximation shared by module names and indirect environment-name arguments.
 fn is_ident_start(ch: char) -> bool {
     ch.is_ascii_alphabetic() || ch == '_'
 }
 
+/// ASCII-only continuation/boundary rule; not the full Unicode Rust identifier grammar.
 fn is_ident_continue(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_'
 }
 
+/// Look past an already-consumed apostrophe for a one-character or one-escape quoted form.
+///
+/// This bounded lookahead protects alphabetic literals such as `'T'` from the lifetime heuristic.
+/// Longer escape forms fall back to the main scanner; lookahead never consumes the real iterator.
 fn looks_like_char_literal(chars: &std::iter::Peekable<std::str::Chars<'_>>) -> bool {
     let mut lookahead = chars.clone();
     let Some(first) = lookahead.next() else {
@@ -698,9 +842,11 @@ fn looks_like_char_literal(chars: &std::iter::Peekable<std::str::Chars<'_>>) -> 
     }
 }
 
-/// Detects the opening of a raw string (`r"`, `r#"`, `br##"`, ...) whose
-/// first character `first` (`r` or `b`) was just consumed. Returns the number
-/// of further characters through the opening quote and the `#` count.
+/// Look ahead after a consumed `r` or `b` for a raw or byte-raw string opener.
+///
+/// Return `(remaining_opener_characters, hash_count)`, including the opening quote but excluding
+/// `first`, without consuming the real iterator. `None` leaves the prefix to ordinary code handling.
+/// The caller checks the preceding identifier boundary so a trailing `r` in a name is not an opener.
 fn raw_string_open(
     first: char,
     chars: &std::iter::Peekable<std::str::Chars<'_>>,
@@ -726,19 +872,30 @@ fn raw_string_open(
     }
 }
 
+/// After a consumed quote, require the opener's number of hashes without consuming them yet.
+/// Zero hashes accepts the quote itself; surplus hashes remain for ordinary code handling.
 fn closes_raw_string(chars: &std::iter::Peekable<std::str::Chars<'_>>, hashes: usize) -> bool {
     let mut lookahead = chars.clone();
     (0..hashes).all(|_| lookahead.next() == Some('#'))
 }
 
-/// Strip comments and string/char literal bodies so budget scans see code only.
+/// Blank recognized Rust comments and quoted regions while preserving source character positions.
 ///
-/// Output stays character-for-character aligned with the input (blanked
-/// characters, preserved newlines), so a line or character offset found in the
-/// scrubbed text addresses the same character in the original.
+/// Returns one Unicode scalar value per input scalar value, replacing removed characters with ASCII
+/// spaces and preserving every newline (`\n`). Byte length and byte offsets need not be preserved
+/// when non-ASCII text is blanked. Empty source yields an empty string; source is not mutated.
+///
+/// Recognition covers line comments, nested block comments, ordinary strings with escapes, raw and
+/// byte-raw strings with matching hash counts, character literals, and ASCII lifetime spellings.
+/// Quoted delimiters are blanked as well as bodies; ordinary byte-literal prefixes can remain. Rust
+/// syntax is not validated, and the scanner is not a full Rust lexer. Unterminated comments or quoted
+/// regions stay blank through end of input without an error; unrecognized forms may remain visible.
+/// Use the result for textual hygiene scans, not parsing or byte-span diagnostics.
 #[must_use]
 #[allow(clippy::too_many_lines)] // single six-state machine; arms keep their transitions local
 pub fn scrub_rust_source(source: &str) -> String {
+    // Keep delimiter handling local to its region: quotes inside comments and comment markers
+    // inside strings must not change the interpretation of later production code.
     #[derive(Clone, Copy)]
     enum State {
         Code,
@@ -753,6 +910,7 @@ pub fn scrub_rust_source(source: &str) -> String {
     let mut chars = source.chars().peekable();
     let mut state = State::Code;
     let mut block_depth = 0usize;
+    // Raw openers need a left boundary so ordinary names ending in `r` or `b` stay code.
     let mut prev_ident = false;
 
     while let Some(ch) = chars.next() {
@@ -800,7 +958,8 @@ pub fn scrub_rust_source(source: &str) -> String {
                         state = State::Char;
                     } else if let Some(&next) = chars.peek() {
                         if next.is_ascii_alphabetic() || next == '_' {
-                            // Lifetime: skip the identifier but keep emitting spaces
+                            // Blank lifetime names too, keeping alignment without mistaking their
+                            // apostrophe for an unterminated character literal.
                             while let Some(&c) = chars.peek() {
                                 if is_ident_continue(c) {
                                     chars.next();
@@ -825,6 +984,8 @@ pub fn scrub_rust_source(source: &str) -> String {
                 }
             }
             State::BlockComment => {
+                // Rust block comments nest; stopping at the first close would expose comment prose
+                // as code and potentially hide the actual code that follows it.
                 if ch == '/' && chars.peek() == Some(&'*') {
                     out.push(' ');
                     out.push(' ');
@@ -860,6 +1021,7 @@ pub fn scrub_rust_source(source: &str) -> String {
                 }
             }
             State::RawString(hashes) => {
+                // Inner quotes and backslashes are payload until a quote has enough closing hashes.
                 if ch == '"' && closes_raw_string(&chars, hashes) {
                     out.push(' ');
                     for _ in 0..hashes {
