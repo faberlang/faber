@@ -1,4 +1,10 @@
-//! Structured error type for FHIR artifact decode and validation failures.
+//! Structured failures shared by unit decoding, integrity checks, and arena reconstruction.
+//!
+//! Codec errors, incompatible headers, dangling identities, and invalid snapshots remain
+//! distinct so callers can classify failures without parsing prose. `Display` supplies
+//! an English explanation; product diagnostic conversion lives in the module driver.
+//! Only a postcard error is retained as an `Error::source`. This module emits no
+//! diagnostics, performs no I/O, and does not recover or return partial artifacts.
 
 use std::error::Error;
 use std::fmt;
@@ -7,21 +13,25 @@ use std::fmt;
 // HirArtifactError
 // ---------------------------------------------------------------------------
 
-/// Structured error for HIR artifact loading failures (F7: fail-closed).
+/// Failure to decode or reconstruct a usable analyzed-HIR snapshot.
 ///
-/// Every variant carries enough information for a caller to render a
-/// user-facing message without inspecting the raw artifact bytes.
+/// Match variants and their named fields for classification, rather than the English
+/// `Display` text. Details describe the rejected snapshot without requiring the caller
+/// to inspect its bytes. [`crate::decode()`] returns these errors for wire/integrity
+/// failures; the module driver can return them later while rebuilding live arenas.
+/// Only [`Self::Malformed`] exposes an underlying error through `std::error::Error::source`.
 #[derive(Debug)]
 pub enum HirArtifactError {
-    /// The binary payload is not valid `postcard`-encoded data.
+    /// Postcard rejected a wire value for a reason other than unexpected end of input.
+    /// The wrapped codec error is preserved as the error source.
     Malformed(postcard::Error),
 
-    /// The payload ends before the deserializer could consume a complete
-    /// [`crate::artifact::HirArtifact`].
+    /// Input ended while reading a header field or the complete unit payload.
+    /// This is the unit decoder's classification of postcard's unexpected-end error.
     TruncatedArtifact,
 
-    /// The artifact was produced by a schema version the current loader
-    /// does not support (F3: ratchet — refuse forward and backward).
+    /// Artifact version differs from the one accepted by this build.
+    /// Both older and newer versions are refused; there is no compatibility decoder.
     UnsupportedSchemaVersion {
         /// Version encoded in the artifact.
         found: u32,
@@ -29,10 +39,9 @@ pub enum HirArtifactError {
         expected: u32,
     },
 
-    /// The artifact's wire shape (types, field order, enum variants) differs
-    /// from the shape this loader reads, although the schema version matched:
-    /// a serialized type changed without a `SCHEMA_VERSION` bump. Positional
-    /// `postcard` cannot decode such a payload, so it fails closed.
+    /// Version matched, but the declared serialized shape differs from this build.
+    /// This catches layout/name changes even if a version increment was missed;
+    /// it is not an artifact-content checksum failure.
     UnsupportedWireShape {
         /// Shape hash encoded in the artifact.
         found: u64,
@@ -40,23 +49,24 @@ pub enum HirArtifactError {
         expected: u64,
     },
 
-    /// A serialized index references a slot that does not exist in the
-    /// target arena (constructed during arena reconstruction in U2.3).
+    /// An arena index or definition/node/anchor identity does not resolve.
+    /// For sparse identity registries, membership rather than numeric range is the
+    /// relevant check; `arena_size` is contextual, not a promise of dense numbering.
     DanglingIndex {
         /// Human-readable arena name (e.g. "interner", "types").
         kind: &'static str,
-        /// Index value from the serialized payload.
+        /// Snapshot-provided numeric index or identity value.
         index: u32,
-        /// Current size of the target arena.
+        /// Entry count in the relevant arena or identity registry.
         arena_size: usize,
     },
 
-    /// A snapshot payload is structurally invalid (e.g. missing required
-    /// entries, out-of-bounds references in arena contents).
+    /// A decoded snapshot violates a structural constraint, or a unit has trailing bytes.
+    /// Examples include duplicate keyed rows and invalid internal arena references.
     ///
-    /// This is distinct from [`Self::Malformed`], which covers postcard-level
-    /// deserialization failures, and from [`Self::DanglingIndex`], which covers
-    /// a single out-of-bounds index read from an otherwise-valid arena.
+    /// Distinct from [`Self::Malformed`], which is a codec failure, and from
+    /// [`Self::DanglingIndex`], which identifies one unresolved numeric reference.
+    /// Live-arena reconstruction can return this even after unit decoding succeeded.
     MalformedSnapshot {
         /// Human-readable arena name (e.g. "types", "interner").
         kind: &'static str,
@@ -64,20 +74,22 @@ pub enum HirArtifactError {
         detail: String,
     },
 
-    /// The presentation sidecar (schema v2) is structurally invalid: a
-    /// duplicate owner anchor or a duplicate attachment owner.
-    ///
-    /// Distinct from [`DanglingIndex`], which reports a single anchor or
-    /// symbol that does not resolve; this variant reports an ownership
-    /// uniqueness violation inside the presentation.
+    /// Presentation ownership, structure, or authored-form witnesses violate an invariant.
+    /// Examples include duplicate owners/attachments, invalid structural ends, or an
+    /// authored form inconsistent with its semantic type. A single unresolved identity
+    /// can instead be reported as [`Self::DanglingIndex`].
     InvalidPresentation {
-        /// Stable machine-readable issue code.
+        /// Machine-readable issue key identifying the violated presentation rule.
         issue: &'static str,
-        /// Anchor id involved in the violation.
+        /// Issue-specific identity: a source-anchor ID for ownership/structural-end
+        /// failures, or a HIR/definition ID for semantic witness failures. Interpret
+        /// this together with `issue`, not as one universal ID namespace.
         anchor: u32,
     },
 }
 
+// Keep presentation here separate from product diagnostic policy: callers can use
+// the structured fields for localized diagnostics without matching these messages.
 impl fmt::Display for HirArtifactError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -113,6 +125,8 @@ impl fmt::Display for HirArtifactError {
     }
 }
 
+// Only wire decoding retains a lower-level error object. Structural failures are
+// already described by this enum and have no additional cause to expose.
 impl Error for HirArtifactError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
