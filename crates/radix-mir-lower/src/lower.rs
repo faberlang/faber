@@ -2562,6 +2562,9 @@ struct TrapContext {
     /// Captured errors enter a tagged `trapped<R, T>` result, except at raw-error boundaries,
     /// which store the payload unwrapped.
     carrier: TrapCarrier,
+    /// Lexical resource depth retained by this capture. Error edges release scopes opened inside
+    /// the trap before joining, without mutating the builder's normal-path scope stack.
+    resource_depth: usize,
 }
 
 /// The carrier shape of one active capture boundary.
@@ -2672,6 +2675,9 @@ pub struct FunctionBuilderContext<'a> {
     /// Enum declaration → ordered variant defs (local + imported file-interface enums). The
     /// no-initializer `varia` zero-init picks the first variant.
     enum_variants: Arc<FxHashMap<DefId, Vec<DefId>>>,
+    /// Generic parameter names by struct definition, used to instantiate fields during resource
+    /// ownership classification.
+    struct_type_params: Arc<FxHashMap<DefId, Vec<Symbol>>>,
     /// (enum declaration, variant name) → variant def for compiler-synthesized arms that resolve
     /// a variant by name (the `capta` boundary's `returned`/`thrown` wraps).
     enum_variant_by_name: Arc<FxHashMap<(DefId, Symbol), DefId>>,
@@ -2775,6 +2781,7 @@ impl<'a> FunctionBuilderContext<'a> {
             struct_field_types: Arc::new(FxHashMap::default()),
             variant_parents: Arc::new(FxHashMap::default()),
             enum_variants: Arc::new(FxHashMap::default()),
+            struct_type_params: Arc::new(FxHashMap::default()),
             enum_variant_by_name: Arc::new(FxHashMap::default()),
             enum_type_params: Arc::new(FxHashMap::default()),
             variant_fields: Arc::new(FxHashMap::default()),
@@ -2870,6 +2877,10 @@ pub struct FunctionBuilder<'a> {
     /// exits release it, error/return edges leave it for the handler records or run-time frame
     /// teardown.
     resource_scopes: Vec<ResourceScope>,
+    /// Per-body memo for owned-resource classification; reused across locals and temporaries.
+    resource_type_cache: FxHashMap<TypeId, bool>,
+    /// Reusable DFS stack set paired with the resource-type memo.
+    resource_type_visiting: FxHashSet<TypeId>,
     /// Handled blocks open now that carry device markers; empty unless the unit declares a `⇥`
     /// kernel.
     device_blocks: Vec<DeviceBlockContext>,
@@ -2968,6 +2979,8 @@ impl<'a> FunctionBuilder<'a> {
             filum_capture: None,
             handlers: Vec::new(),
             resource_scopes: Vec::new(),
+            resource_type_cache: FxHashMap::default(),
+            resource_type_visiting: FxHashSet::default(),
             device_blocks: Vec::new(),
             traps: Vec::new(),
             capture_depth: 0,
@@ -5396,13 +5409,16 @@ impl<'a> FunctionBuilder<'a> {
     /// Record owned-resource locals in the innermost lexical scope and active handler, avoiding
     /// duplicate release records.
     fn record_resource_local(&mut self, def_id: DefId) {
-        let Some(binding) = self.bindings.get(&def_id) else {
+        let Some((ty, local)) = self
+            .bindings
+            .get(&def_id)
+            .map(|binding| (binding.ty, binding.local))
+        else {
             return;
         };
-        if !self.mir_type_bears_resource(binding.ty) {
+        if !self.mir_type_bears_resource(ty) {
             return;
         }
-        let local = binding.local;
         if let Some(scope) = self.resource_scopes.last_mut()
             && !scope.locals.contains(&local)
         {
@@ -5432,15 +5448,6 @@ impl<'a> FunctionBuilder<'a> {
         }
     }
 
-    /// Release the innermost scope: temps then locals, each in reverse declaration order, matching
-    /// frame teardown.
-    fn release_resource_scope(&mut self, span: Span) {
-        let Some(scope) = self.resource_scopes.pop() else {
-            return;
-        };
-        self.emit_scope_release(&scope, span);
-    }
-
     /// Release exited scopes deeper than `depth`, innermost first, for nonlocal control edges.
     fn release_inner_resource_scopes(&mut self, depth: usize, span: Span) {
         while self.resource_scopes.len() > depth {
@@ -5448,6 +5455,19 @@ impl<'a> FunctionBuilder<'a> {
                 break;
             };
             self.emit_scope_release(&scope, span);
+        }
+    }
+
+    /// Emit releases for scopes exited by an alternate edge while preserving the builder's normal
+    /// path stack. Trap error blocks are separate CFG paths, so they must not pop lexical state.
+    fn emit_inner_resource_scope_releases(&mut self, depth: usize, span: Span) {
+        let scopes = self
+            .resource_scopes
+            .get(depth..)
+            .unwrap_or_default()
+            .to_vec();
+        for scope in scopes.iter().rev() {
+            self.emit_scope_release(scope, span);
         }
     }
 
@@ -5513,66 +5533,92 @@ impl<'a> FunctionBuilder<'a> {
         self.drop_inner_resource_scopes(resource_depth);
     }
 
-    /// Whether a MIR storage type owns a native resource (a channel lease) that lexical-scope
-    /// cleanup must release.
-    fn mir_type_bears_resource(&self, ty: MirType) -> bool {
-        self.type_id_bears_resource(ty.semantic_id(), 0, &mut FxHashSet::default())
+    /// Whether a MIR storage type owns a native resource that lexical-scope cleanup must release.
+    /// Results are memoized for the full body, so repeated locals/temps and shared type subgraphs
+    /// are classified in time linear in the reachable type graph.
+    fn mir_type_bears_resource(&mut self, ty: MirType) -> bool {
+        let mut visiting = std::mem::take(&mut self.resource_type_visiting);
+        let bears = self.type_id_bears_resource(ty.semantic_id(), &mut visiting);
+        visiting.clear();
+        self.resource_type_visiting = visiting;
+        bears
     }
 
-    /// Classify nested owned fields/containers and applied type arguments for cleanup. References,
-    /// unknown parameters, and nesting beyond 24 do not count. A path-local visited set cuts
-    /// recursive nominals; without it, branching recursive types can explode before reaching the
-    /// depth limit.
-    fn type_id_bears_resource(&self, ty: TypeId, depth: usize, visiting: &mut FxHashSet<TypeId>) -> bool {
-        if depth > 24 {
-            return false;
+    /// Recursively classify owned fields/containers and applied nominal fields. A cycle or
+    /// unresolved generic field fails open: an unnecessary release is a runtime no-op, while
+    /// returning false could leak a resource hidden behind incomplete metadata.
+    fn type_id_bears_resource(&mut self, ty: TypeId, visiting: &mut FxHashSet<TypeId>) -> bool {
+        if let Some(bears) = self.resource_type_cache.get(&ty) {
+            return *bears;
         }
+        // Recursive nominal cycles are conservatively resource-bearing. This also makes the answer
+        // independent of which member of a recursive component was queried first.
         if !visiting.insert(ty) {
-            return false;
+            return true;
         }
-        let bears = match self.normalized_type(ty) {
+
+        let kind = self.types.get(ty).clone();
+        let bears = match kind {
+            Type::Alias(_, target) => self.type_id_bears_resource(target, visiting),
             Type::Struct(def) => {
-                if Some(*def) == self.context.sermo_def
-                    || Some(*def) == self.context.meus_def
-                    || Some(*def) == self.context.tuus_def
-                {
-                    return true;
+                if self.is_native_resource_def(def) {
+                    true
+                } else if let Some(fields) = self.context.struct_field_types.get(&def) {
+                    let fields = fields.values().copied().collect();
+                    self.resource_fields_bear_resource(fields, None, &[], visiting)
+                } else {
+                    true
                 }
-                self.context
-                    .struct_field_types
-                    .get(def)
-                    .is_some_and(|fields| {
-                        fields
-                            .values()
-                            .any(|field| self.type_id_bears_resource(field.semantic_id(), depth + 1, visiting))
-                    })
             }
-            Type::Enum(def) => self.context.enum_variants.get(def).is_some_and(|variants| {
-                variants.iter().any(|variant| {
-                    self.context
-                        .variant_field_tys
-                        .get(variant)
-                        .is_some_and(|fields| {
-                            fields
-                                .values()
-                                .any(|field| self.type_id_bears_resource(field.semantic_id(), depth + 1, visiting))
-                        })
-                })
-            }),
+            Type::Enum(def) => match self.context.enum_variants.get(&def).cloned() {
+                Some(variants) => match self.enum_storage_field_types(&variants) {
+                    Some(fields) => self.resource_fields_bear_resource(fields, None, &[], visiting),
+                    None => true,
+                },
+                None => true,
+            },
             Type::Applied(base, args) => {
-                if let Type::Struct(def) = self.normalized_type(*base)
-                    && (Some(*def) == self.context.sermo_def
-                        || Some(*def) == self.context.meus_def
-                        || Some(*def) == self.context.tuus_def)
-                {
-                    return true;
-                }
-                // Without declaration parameters, inspect applied type arguments conservatively.
-                // Releasing an unused resource argument is a runtime no-op.
-                args.iter().any(|arg| match arg {
-                    radix_types::AppliedArg::Type(arg) => self.type_id_bears_resource(*arg, depth + 1, visiting),
-                    radix_types::AppliedArg::Size(_) => false,
-                })
+                let nominal = match self.normalized_type(base).clone() {
+                    Type::Struct(def) if self.is_native_resource_def(def) => true,
+                    Type::Struct(def) => {
+                        let fields = self
+                            .context
+                            .struct_field_types
+                            .get(&def)
+                            .map(|fields| fields.values().copied().collect());
+                        match fields {
+                            Some(fields) => self.resource_fields_bear_resource(
+                                fields,
+                                self.context.struct_type_params.get(&def).cloned(),
+                                &args,
+                                visiting,
+                            ),
+                            None => true,
+                        }
+                    }
+                    Type::Enum(def) => {
+                        let variants = self.context.enum_variants.get(&def).cloned();
+                        match variants {
+                            Some(variants) => match self.enum_storage_field_types(&variants) {
+                                Some(fields) => self.resource_fields_bear_resource(
+                                    fields,
+                                    self.context.enum_type_params.get(&def).cloned(),
+                                    &args,
+                                    visiting,
+                                ),
+                                None => true,
+                            },
+                            None => true,
+                        }
+                    }
+                    Type::Interface(_) => true,
+                    _ => false,
+                };
+                nominal
+                    || args.iter().any(|arg| match arg {
+                        radix_types::AppliedArg::Type(arg) => self.type_id_bears_resource(*arg, visiting),
+                        radix_types::AppliedArg::Size(_) => false,
+                    })
             }
             Type::Array(element)
             | Type::BoundedArray { element, .. }
@@ -5588,25 +5634,84 @@ impl<'a> FunctionBuilder<'a> {
             | Type::Tensor(element, _)
             | Type::Vector(element, _)
             | Type::Matrix(element, _)
-            | Type::Sparsa(element, _) => self.type_id_bears_resource(*element, depth + 1, visiting),
+            | Type::Sparsa(element, _) => self.type_id_bears_resource(element, visiting),
             Type::Map(key, value) | Type::Ledger(key, value) => {
-                self.type_id_bears_resource(*key, depth + 1, visiting)
-                    || self.type_id_bears_resource(*value, depth + 1, visiting)
+                self.type_id_bears_resource(key, visiting) || self.type_id_bears_resource(value, visiting)
             }
             Type::PromissumFailable(value, alternate) | Type::AsyncCursor(value, alternate) => {
-                self.type_id_bears_resource(*value, depth + 1, visiting)
-                    || self.type_id_bears_resource(*alternate, depth + 1, visiting)
+                self.type_id_bears_resource(value, visiting) || self.type_id_bears_resource(alternate, visiting)
             }
             Type::Tuple(members) | Type::Union(members) | Type::Intersection(members) => members
-                .iter()
-                .any(|member| self.type_id_bears_resource(*member, depth + 1, visiting)),
+                .into_iter()
+                .any(|member| self.type_id_bears_resource(member, visiting)),
             Type::Record(fields) => fields
-                .values()
-                .any(|field| self.type_id_bears_resource(*field, depth + 1, visiting)),
+                .into_values()
+                .any(|field| self.type_id_bears_resource(field, visiting)),
+            // Generic parameters, opaque interfaces, and unresolved recovery types may carry a
+            // resource at runtime; prefer a harmless extra release to a hidden resource leak.
+            Type::Param(_)
+            | Type::Interface(_)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Error => true,
             _ => false,
         };
+
         visiting.remove(&ty);
+        self.resource_type_cache.insert(ty, bears);
         bears
+    }
+
+    /// Collect all enum payload types, failing open if a declared field lacks its type metadata.
+    fn enum_storage_field_types(&self, variants: &[DefId]) -> Option<Vec<MirType>> {
+        let mut fields = Vec::new();
+        for variant in variants {
+            let names = self.context.variant_fields.get(variant)?;
+            for name in names {
+                fields.push(*self.context.variant_field_tys.get(variant)?.get(name)?);
+            }
+        }
+        Some(fields)
+    }
+
+    /// Classify field storage after applying a nominal's type arguments. Missing bindings or
+    /// failed substitution are conservative rather than silently classifying a generic field false.
+    fn resource_fields_bear_resource(
+        &mut self,
+        fields: Vec<MirType>,
+        params: Option<Vec<Symbol>>,
+        args: &[radix_types::AppliedArg],
+        visiting: &mut FxHashSet<TypeId>,
+    ) -> bool {
+        let bindings = match params {
+            Some(params) if params.len() == args.len() => {
+                let mut bindings = MirGenericBindings::default();
+                for (param, arg) in params.into_iter().zip(args) {
+                    if let radix_types::AppliedArg::Type(arg) = arg {
+                        bindings.insert(param, MirType::semantic(*arg));
+                    }
+                }
+                Some(bindings)
+            }
+            None if args.is_empty() => Some(MirGenericBindings::default()),
+            _ => None,
+        };
+
+        fields.into_iter().any(|field| {
+            let Some(bindings) = bindings.as_ref() else {
+                return true;
+            };
+            let Ok(instantiated) = instantiate_existing_generic_type(self.types, field, bindings, Span::default())
+            else {
+                return true;
+            };
+            self.type_id_bears_resource(instantiated.semantic_id(), visiting)
+        })
+    }
+
+    fn is_native_resource_def(&self, def: DefId) -> bool {
+        Some(def) == self.context.sermo_def || Some(def) == self.context.meus_def || Some(def) == self.context.tuus_def
     }
 
     /// Allocate an empty block with a dense function-local ID, without selecting it.

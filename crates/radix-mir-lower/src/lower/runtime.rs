@@ -1843,6 +1843,7 @@ impl FunctionBuilder<'_> {
         let error_temp = self.push_temp(err_ty, span);
         let fail_block = self.fresh_block(span);
         let join = self.fresh_block(span);
+        let resource_depth = self.resource_scope_depth();
         self.capture_depth += 1;
         self.traps.push(TrapContext {
             destination: MirPlace::temp(error_temp),
@@ -1850,9 +1851,13 @@ impl FunctionBuilder<'_> {
             error_paths: false,
             depth: self.capture_depth,
             carrier: TrapCarrier::RawError,
+            resource_depth,
         });
         let call = self.lower_failable_call(callee, args, ty, err_ty, None, span);
-        let error_paths = self.traps.pop().is_some_and(|trap| trap.error_paths);
+        let error_paths = self.traps.pop().is_some_and(|trap| {
+            self.drop_inner_resource_scopes(trap.resource_depth);
+            trap.error_paths
+        });
         let call_reaches = call.is_some() && self.terminate_open_current(MirTerminatorKind::Goto(join), span);
         if error_paths {
             self.switch_to(fail_block);
