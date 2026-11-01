@@ -25,6 +25,11 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+// The nested-build env contract is shared with the lib-side unit tests that
+// pin it (`src/build_env.rs`, tested through the lib target).
+#[path = "src/build_env.rs"]
+mod build_env;
+
 const LOCALES: &[&str] = &["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"];
 
 fn main() {
@@ -46,86 +51,16 @@ fn main() {
     embed_clif_runtime_archive(&manifest_dir.join("../.."), &out_dir);
 }
 
-/// The `--remap-path-prefix=OLD=NEW` pairs of the outer build's rustflags,
-/// or an empty vector when the outer build sets none.
-///
-/// Cargo does not hand `RUSTFLAGS` itself to build scripts; it exposes the
-/// effective flags as `CARGO_ENCODED_RUSTFLAGS` (flags separated by `\u{1f}`).
-/// Both the `--remap-path-prefix=X` and `--remap-path-prefix X` spellings are
-/// recognized; every other flag stays with the outer build.
-fn outer_remap_pairs() -> Vec<(String, String)> {
-    let outer: Vec<String> = if let Some(encoded) = env::var_os("CARGO_ENCODED_RUSTFLAGS") {
-        encoded
-            .to_string_lossy()
-            .split('\u{1f}')
-            .filter(|flag| !flag.is_empty())
-            .map(str::to_string)
-            .collect()
-    } else if let Some(rustflags) = env::var_os("RUSTFLAGS") {
-        rustflags
-            .to_string_lossy()
-            .split_whitespace()
-            .map(str::to_string)
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let mut remaps = Vec::new();
-    let mut flags = outer.iter().peekable();
-    while let Some(flag) = flags.next() {
-        if let Some(value) = flag
-            .strip_prefix("--remap-path-prefix=")
-            .and_then(|value| value.split_once('='))
-        {
-            remaps.push((value.0.to_string(), value.1.to_string()));
-        } else if flag == "--remap-path-prefix" {
-            if let Some(value) = flags.peek().and_then(|next| next.split_once('=')) {
-                remaps.push((value.0.to_string(), value.1.to_string()));
-            }
-        }
+fn ambient_env() -> build_env::AmbientEnv {
+    fn lossy(key: &str) -> Option<String> {
+        env::var_os(key).map(|value| value.to_string_lossy().into_owned())
     }
-    remaps
-}
-
-/// Environment for a nested runtime-archive build (the `runtime/llvm` and
-/// `runtime/clif` static archives embedded by the `prebuilt-*-runtime`
-/// features).
-///
-/// The outer build's rustc flags belong to the outer build, so this clears
-/// `RUSTFLAGS` entirely — with one exception: the outer `--remap-path-prefix`
-/// flags must reach the nested build too, because the built archive is
-/// embedded byte-for-byte into the shipped binary and an unremapped checkout
-/// or registry path inside it (a panic location, or a C crate's DWARF) would
-/// leak into the release binary (`scripta/scan-release-leakage`). The remaps
-/// are forwarded twice: as `RUSTFLAGS` for the nested rustc invocations, and
-/// as `-fdebug-prefix-map`/`-ffile-prefix-map` C flags for the C and assembly
-/// objects the runtime's C crates (for example `ring`'s pregenerated
-/// assembly) compile through their build scripts. A workflow build that sets
-/// no `RUSTFLAGS` gets exactly the old behavior.
-fn nested_runtime_env() -> Vec<(String, String)> {
-    let remaps = outer_remap_pairs();
-    if remaps.is_empty() {
-        return Vec::new();
+    build_env::AmbientEnv {
+        encoded_rustflags: lossy("CARGO_ENCODED_RUSTFLAGS"),
+        rustflags: lossy("RUSTFLAGS"),
+        cflags: lossy("CFLAGS"),
+        target_cflags: lossy("TARGET_CFLAGS"),
     }
-    let rustflags = remaps
-        .iter()
-        .map(|(old, new)| format!("--remap-path-prefix={old}={new}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut cflags = String::new();
-    for (old, new) in &remaps {
-        if !cflags.is_empty() {
-            cflags.push(' ');
-        }
-        cflags.push_str(&format!("-fdebug-prefix-map={old}={new}"));
-        cflags.push(' ');
-        cflags.push_str(&format!("-ffile-prefix-map={old}={new}"));
-    }
-    vec![
-        ("RUSTFLAGS".to_string(), rustflags),
-        ("CFLAGS".to_string(), cflags.clone()),
-        ("TARGET_CFLAGS".to_string(), cflags),
-    ]
 }
 
 /// Write `llvm_runtime_prebuilt.rs`: `PREBUILT_LLVM_RUNTIME`, the target triple
@@ -161,9 +96,11 @@ fn embed_llvm_runtime_archive(repo_root: &Path, out_dir: &Path) {
         // shipped binary, so an unremapped checkout or registry path in a
         // runtime crate's panic location leaks into the release binary
         // (scan-release-leakage). `nested_runtime_env` forwards exactly the
-        // `--remap-path-prefix` flags and clears everything else.
-        .envs(nested_runtime_env())
+        // `--remap-path-prefix` flags and the ambient RUSTFLAGS are removed
+        // so nothing else crosses the boundary.
+        .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .envs(build_env::nested_runtime_env(&ambient_env()))
         .status()
         .unwrap_or_else(|err| panic!("run cargo for the llvm-host runtime archive: {err}"));
     assert!(
@@ -219,9 +156,11 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
         .arg(&target_dir)
         .args(["--target", &target])
         // Same env policy as the llvm-host archive above: only the remaps
-        // cross the nested-build boundary.
-        .envs(nested_runtime_env())
+        // cross the nested-build boundary, and the ambient RUSTFLAGS are
+        // removed so nothing else crosses it.
+        .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .envs(build_env::nested_runtime_env(&ambient_env()))
         .status()
         .unwrap_or_else(|err| panic!("run cargo for the clif runtime archive: {err}"));
     assert!(

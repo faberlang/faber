@@ -548,6 +548,7 @@ impl FunctionBuilder<'_> {
         let join = self.fresh_block(span);
         let success_ty = self.trapped_success_slot(mir_ty, span)?;
         let success_temp = self.push_temp(MirType::semantic(success_ty), span);
+        let resource_depth = self.resource_scope_depth();
 
         self.capture_depth += 1;
         self.traps.push(TrapContext {
@@ -556,6 +557,7 @@ impl FunctionBuilder<'_> {
             error_paths: false,
             depth: self.capture_depth,
             carrier,
+            resource_depth,
         });
         self.lower_block_to_destination(body, MirPlace::temp(success_temp), MirType::semantic(success_ty), span)?;
         let Some(trap) = self.traps.pop() else {
@@ -567,6 +569,7 @@ impl FunctionBuilder<'_> {
         };
 
         let body_reaches = self.current_is_open();
+        self.drop_inner_resource_scopes(trap.resource_depth);
         if body_reaches {
             let value = MirOperand::Temp(success_temp);
             let returned_fields = self.variant_payload(returned_variant, vec![value], span);
@@ -659,6 +662,7 @@ impl FunctionBuilder<'_> {
         payload_ty: MirType,
         span: Span,
     ) {
+        self.emit_inner_resource_scope_releases(trap.resource_depth, span);
         match &trap.carrier {
             TrapCarrier::Tagged { ty, thrown_variant, returned_variant: _ } => {
                 let thrown_fields = self.variant_payload(*thrown_variant, vec![payload], span);
@@ -702,6 +706,7 @@ impl FunctionBuilder<'_> {
         let error_temp = self.push_temp(MirType::semantic(err_ty), span);
         let fail_block = self.fresh_block(span);
         let join = self.fresh_block(span);
+        let resource_depth = self.resource_scope_depth();
 
         self.capture_depth += 1;
         self.traps.push(TrapContext {
@@ -710,9 +715,13 @@ impl FunctionBuilder<'_> {
             error_paths: false,
             depth: self.capture_depth,
             carrier: TrapCarrier::RawError,
+            resource_depth,
         });
         self.lower_block_to_destination(body, destination.clone(), ty, span);
-        let error_paths = self.traps.pop().is_some_and(|trap| trap.error_paths);
+        let error_paths = self.traps.pop().is_some_and(|trap| {
+            self.drop_inner_resource_scopes(trap.resource_depth);
+            trap.error_paths
+        });
         let body_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join), span);
 
         let mut default_reaches = false;
@@ -5692,23 +5701,19 @@ impl FunctionBuilder<'_> {
         // Keep the predecessor active while lowering the body. Break exits this block;
         // continue passes through to an enclosing loop, if any.
         let perge_target = self.breakables.last().and_then(|outer| outer.perge_target);
-        let context = BreakableContext {
-            perge_target,
-            rumpe_target: exit_id,
-            rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
-        };
+        let resource_depth = self.resource_scopes.len();
+        let context = BreakableContext { perge_target, rumpe_target: exit_id, rumpe_used: false, resource_depth };
         self.breakables.push(context);
         let eligibility = self.open_eligibility_scope(block, span);
         self.begin_resource_scope();
         self.visit_block_statements(block);
         if self.current_is_open() {
-            self.release_resource_scope(span);
+            self.release_inner_resource_scopes(resource_depth, span);
         } else if !self.handlers.is_empty() || !self.traps.is_empty() {
-            // The catch must release this scope before reading the error.
-        } else if !self.resource_scopes.is_empty() {
-            // Frame teardown owns the resources; only balance lexical builder state here.
-            self.resource_scopes.pop();
+            // Capture/handler edges own cleanup of the scopes preserved on this path.
+        } else {
+            // Return/frame teardown owns releases; discard only this block's lexical records.
+            self.drop_inner_resource_scopes(resource_depth);
         }
         self.close_eligibility_scope(eligibility, span);
         // WHY: read back the context so `rumpe_used` reflects any `rumpe` that

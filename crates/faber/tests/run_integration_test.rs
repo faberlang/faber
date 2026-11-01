@@ -2948,6 +2948,35 @@ fn run_accepts_a_fitting_constant_argument_for_a_narrow_parameter() {
 }
 
 #[test]
+fn run_loop_exits_with_resource_scopes_preserves_outer_conversation() {
+    let file = write_single_file(
+        "loop-resource-cleanup",
+        r#"+++
+locale = "la"
++++
+incipit {
+    sit sermo keeper ← ad 'runtime:echo' ("outer")
+    itera ab 0 ‥ 2 sit i {
+        sit sermo iteration ← ad 'runtime:echo' ("inner")
+        si i ≡ 0 {
+            perge
+        }
+        rumpe
+    }
+    nota keeper ↦ textus
+}
+"#,
+    );
+
+    let (stdout, stderr, status) =
+        run_faber_status(&["run", file.to_str().expect("utf8 source path")]);
+    assert!(
+        status.success(),
+        "resource loop exits must run successfully:\n{stderr}"
+    );
+    assert_eq!(stdout, "outer\n");
+}
+#[test]
 fn run_panic_prints_abort_reason_to_stderr_and_exits_seventy() {
     // `faber run` surfaces a runner abort the way the runner's own
     // `StdioHost::abort` does: `abort: <message>` on stderr, exit 70 (the
@@ -3166,6 +3195,71 @@ fn run_cpu_device_stdout_contains_only_program_output() {
             .lines()
             .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
         "the device-selection receipt is reported on stderr:\n{stderr}"
+    );
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn run_cpu_device_reports_a_kernel_form_refusal_without_reference_fallback() {
+    let package = write_basic_package(
+        "run-cpu-device-tail-range-refusal",
+        r#"@ kernel
+@ public
+fn tail_range(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let v {
+        for range 0 ‥ 2 let k {
+            dst[[i]] ← v * ((k + 1) ↦ f32)
+        }
+    }
+    dst[[0]] ← 9.0
+}
+
+main {
+    let tensor<f32, [4]> src ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    do device {
+        tail_range(src, mut dst)
+    }
+    catch err {
+        print err
+    }
+    print dst
+}
+"#,
+    );
+    let path = package.to_str().expect("utf8 package path");
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "cpu", path]);
+
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "the device-form refusal is final:\n{stderr}"
+    );
+    assert!(
+        stdout.is_empty(),
+        "the reference route must not run:\n{stdout}\n{stderr}"
+    );
+    assert!(
+        !stderr.is_empty(),
+        "the CPU route reports a device-form refusal instead of returning to reference execution"
+    );
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn run_cpu_device_keeps_kernel_free_source_on_the_interpreted_route() {
+    let file = write_single_file(
+        "run-cpu-device-kernel-free",
+        "main {\n    print \"kernel-free\"\n}\n",
+    );
+    let path = file.to_str().expect("utf8 source path");
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "cpu", path]);
+
+    assert!(status.success(), "kernel-free source must run:\n{stderr}");
+    assert_eq!(stdout, "kernel-free\n");
+    assert!(
+        !stderr.contains("device: selected backend"),
+        "a kernel-free source stays on the interpreted route:\n{stderr}"
     );
 }
 

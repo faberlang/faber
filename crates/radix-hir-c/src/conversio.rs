@@ -293,10 +293,11 @@ impl Emitter<'_> {
         if let Some(construct) = bits_conversion_width_mismatch(source_class, class) {
             return Err(unsupported(construct));
         }
-        let effect = value.effect;
-        // Total conversion arms return directly; only the checked arm owning a status or
-        // capacity test can select a recovery branch.
+        let source_effect = value.effect;
+        // Conversions that cannot fail ignore a recovery (typecheck allows
+        // one only where the conversion can fail).
         let operand = self.bits_scalar_conversion(value, class, source_class, params, recovery)?;
+        let effect = source_effect || operand.effect;
         // `textus ↦ string<N>`: the capacity check is a runtime store.
         let operand = match self.text_capacity(target) {
             Some(capacity) if operand.value == Value::Text => {
@@ -463,6 +464,7 @@ impl Emitter<'_> {
         self.support.need(Helper::Decimal);
         let n = self.temps;
         self.temps += 1;
+        let mut effect = value.effect;
         let (carrier, ok) = (format!("faber_v{n}"), format!("faber_s{n}"));
         let stored = format!("faber_dec_of({carrier})");
         let mut operand = match recovery {
@@ -471,6 +473,7 @@ impl Emitter<'_> {
                 if fallback.value != Value::Decimal {
                     return Err(unsupported("recovery value of a different class"));
                 }
+                effect |= fallback.effect;
                 let text = format!(
                     "(__extension__ ({{ int64_t {carrier} = 0; bool {ok} = \
                      faber_dec_try_store({}, &{carrier}); {ok} ? {stored} : {}; }}))",
@@ -488,7 +491,7 @@ impl Emitter<'_> {
                 Operand::new(text, Value::Decimal)
             }
         };
-        operand.effect = value.effect;
+        operand.effect = effect;
         operand.stored = Some(Ty::Decimal);
         Ok(operand)
     }

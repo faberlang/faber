@@ -82,6 +82,8 @@ struct FrozenMaps<'a> {
     variant_parents: Arc<FxHashMap<DefId, DefId>>,
     /// Enum definition → variant definitions in declaration/interface order.
     enum_variants: Arc<FxHashMap<DefId, Vec<DefId>>>,
+    /// Struct definition → generic parameter symbols in declaration/interface order.
+    struct_type_params: Arc<FxHashMap<DefId, Vec<Symbol>>>,
     /// (Enum definition, variant symbol) → variant definition for named lookup.
     enum_variant_by_name: Arc<FxHashMap<(DefId, Symbol), DefId>>,
     /// Local enum definition → generic parameter symbols in declaration order.
@@ -279,6 +281,7 @@ impl<'a> LoweringContextMaps<'a> {
                 function_generator: Arc::new(FxHashMap::default()),
                 variant_parents: Arc::new(FxHashMap::default()),
                 enum_variants: Arc::new(FxHashMap::default()),
+                struct_type_params: Arc::new(FxHashMap::default()),
                 enum_variant_by_name: Arc::new(FxHashMap::default()),
                 enum_type_params: Arc::new(FxHashMap::default()),
                 variant_fields: Arc::new(FxHashMap::default()),
@@ -371,6 +374,7 @@ impl<'a> LoweringContextMaps<'a> {
             function_generator: Arc::new(core::mem::take(&mut maps.function_generator)),
             variant_parents: Arc::new(core::mem::take(&mut maps.variant_parents)),
             enum_variants: Arc::new(core::mem::take(&mut maps.enum_variants)),
+            struct_type_params: Arc::new(maps.validation.struct_type_params.clone()),
             enum_variant_by_name: Arc::new(core::mem::take(&mut maps.enum_variant_by_name)),
             enum_type_params: Arc::new(core::mem::take(&mut maps.enum_type_params)),
             variant_fields: Arc::new(core::mem::take(&mut maps.variant_fields)),
@@ -459,6 +463,7 @@ impl<'a> LoweringContextMaps<'a> {
             imported_struct_defaults: Arc::clone(&self.frozen.imported_struct_defaults),
             variant_parents: Arc::clone(&self.frozen.variant_parents),
             enum_variants: Arc::clone(&self.frozen.enum_variants),
+            struct_type_params: Arc::clone(&self.frozen.struct_type_params),
             enum_variant_by_name: Arc::clone(&self.frozen.enum_variant_by_name),
             enum_type_params: Arc::clone(&self.frozen.enum_type_params),
             variant_fields: Arc::clone(&self.frozen.variant_fields),

@@ -511,6 +511,16 @@ fn discover_dev_locale_root() -> Option<PathBuf> {
 /// analyzed provider state. Parse failures are also cached; unresolved/unreadable targets do not
 /// necessarily create entries. There is no file modification-time invalidation.
 pub(crate) type ImportTargetMemo = crate::program::compile::ImportTargetCache;
+/// Analyzed-provider-unit memo: `provider_unit_for_target` results keyed by
+/// canonical target path. The package-analysis carriage and the program-layer
+/// import-contract walk each minted their own provider analyses of the same
+/// files (and each split by path spelling), paying a full recursive analysis
+/// per import edge; one run-scoped cell serves both layers once per file.
+pub(crate) type ProviderUnitMemo = std::collections::BTreeMap<PathBuf, crate::driver::CarriedProviderUnit>;
+/// Namespace-scan parse memo: one parse per (reader pack, file) per run,
+/// shared by import-target discovery and the transitive interface walk.
+pub(crate) type NamespaceParseMemo =
+    std::collections::BTreeMap<(Option<String>, PathBuf), Option<Rc<crate::program::compile::NamespaceParseCell>>>;
 
 /// Driver-run-scoped memo for package-root walks.
 ///
@@ -533,7 +543,12 @@ pub(crate) type PackageRootMemo = FxHashMap<PathBuf, Option<PathBuf>>;
 pub struct SessionMemos {
     /// Parsed targets, interfaces, carried provider analyses, and cached parse failures.
     pub(crate) import_targets: Rc<RefCell<ImportTargetMemo>>,
-    /// Package-root walk results, including negative lookups at visited directories.
+    /// Provider-unit analysis-once memo (see [`ProviderUnitMemo`]).
+    pub(crate) provider_units: Rc<RefCell<ProviderUnitMemo>>,
+    /// Namespace-scan parse-once memo (see [`NamespaceParseMemo`]).
+    pub(crate) namespace_parses: Rc<RefCell<NamespaceParseMemo>>,
+    /// Package-root walk memo (absorbs the retired `PACKAGE_ROOT_CACHE`
+    /// thread-local of `import_resolve.rs`).
     pub(crate) package_roots: Rc<RefCell<PackageRootMemo>>,
 }
 

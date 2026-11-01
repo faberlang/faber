@@ -548,6 +548,194 @@ fn range_increment_on_an_inf_binder_is_a_plain_add() {
     assert_unguarded_walk(&walk);
 }
 
+/// Resource classification substitutes generic nominal fields, caches shared type graphs, and
+/// treats an unresolved resource path conservatively.
+#[test]
+fn generic_nominal_fields_instantiate_for_resource_classification_and_cache_results() {
+    let mut types = TypeTable::new();
+    let resource_def = DefId(901);
+    let wrapper_def = DefId(902);
+    let parameter = Symbol(903);
+    let resource_ty = types.intern(Type::Struct(resource_def));
+    let wrapper_base = types.intern(Type::Struct(wrapper_def));
+    let parameter_ty = types.intern(Type::Param(parameter));
+    let wrapper_ty = types.intern(Type::Applied(wrapper_base, vec![radix_types::AppliedArg::Type(resource_ty)]));
+
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context.sermo_def = Some(resource_def);
+    builder.context.struct_type_params = Arc::new(FxHashMap::from_iter([(wrapper_def, vec![parameter])]));
+    builder.context.struct_field_types = Arc::new(FxHashMap::from_iter([(
+        wrapper_def,
+        FxHashMap::from_iter([(Symbol(904), MirType::semantic(parameter_ty))]),
+    )]));
+
+    assert!(builder.mir_type_bears_resource(MirType::semantic(wrapper_ty)));
+    let memoized_types = builder.resource_type_cache.len();
+    assert!(
+        memoized_types >= 2,
+        "the nominal application and instantiated resource are memoized"
+    );
+    assert!(builder.mir_type_bears_resource(MirType::semantic(wrapper_ty)));
+    assert_eq!(
+        builder.resource_type_cache.len(),
+        memoized_types,
+        "repeated queries reuse the cache"
+    );
+}
+
+#[test]
+fn classifier_caches_shared_type_dags_and_fails_open_for_deep_resources() {
+    let mut types = TypeTable::new();
+    let resource_def = DefId(905);
+    let resource_ty = types.intern(Type::Struct(resource_def));
+    let mut deep_resource = resource_ty;
+    for _ in 0..32 {
+        deep_resource = types.intern(Type::Option(deep_resource));
+    }
+    let mut shared_tree = types.primitive(Primitive::Numerus);
+    for _ in 0..32 {
+        shared_tree = types.intern(Type::Tuple(vec![shared_tree, shared_tree]));
+    }
+
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context.sermo_def = Some(resource_def);
+    assert!(builder.mir_type_bears_resource(MirType::semantic(deep_resource)));
+    let cache_after_resource = builder.resource_type_cache.len();
+    assert!(!builder.mir_type_bears_resource(MirType::semantic(shared_tree)));
+    let cache_after_dag = builder.resource_type_cache.len();
+    assert_eq!(
+        cache_after_dag - cache_after_resource,
+        33,
+        "each unique DAG node is classified once"
+    );
+    assert!(!builder.mir_type_bears_resource(MirType::semantic(shared_tree)));
+    assert_eq!(
+        builder.resource_type_cache.len(),
+        cache_after_dag,
+        "a repeated root is a memo hit"
+    );
+}
+
+#[test]
+fn loop_exit_scope_rebalancing_keeps_enclosing_resource_and_releases_inner_once() {
+    for (case, exit_kind) in [HirStatementKind::Rumpe, HirStatementKind::Perge]
+        .into_iter()
+        .enumerate()
+    {
+        let mut types = TypeTable::new();
+        let resource_def = DefId(911);
+        let local_def = DefId(912);
+        let resource_ty = types.intern(Type::Struct(resource_def));
+        let mut builder = FunctionBuilder::new(&types);
+        builder.context.sermo_def = Some(resource_def);
+        let entry = builder.fresh_block(Span::default());
+        let target = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+
+        builder.begin_resource_scope();
+        let enclosing_temp = builder.push_temp(MirType::semantic(resource_ty), Span::default());
+        builder.breakables.push(BreakableContext {
+            perge_target: Some(target),
+            rumpe_target: target,
+            rumpe_used: false,
+            resource_depth: builder.resource_scopes.len(),
+        });
+        let local = HirLocal {
+            def_id: local_def,
+            name: Symbol(913),
+            ty: Some(resource_ty),
+            init: None,
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size_decl: false,
+            size_static: false,
+        };
+        let declaration = HirStatement { id: HirId(914), kind: HirStatementKind::Local(local), span: Span::default() };
+        let exit = HirStatement { id: HirId(915), kind: exit_kind, span: Span::default() };
+        let body = HirBlock::simple(vec![declaration, exit], None, Span::default());
+
+        HirVisitor::visit_block(&mut builder, &body);
+
+        assert_eq!(
+            builder.resource_scopes.len(),
+            1,
+            "case {case}: loop exits must retain the outer scope"
+        );
+        assert_eq!(builder.resource_scopes[0].temps, vec![enclosing_temp]);
+        let local_slot = builder.bindings[&local_def].local;
+        let releases = builder.blocks[entry.0 as usize]
+            .statements
+            .iter()
+            .filter(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::RuntimeCall {
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                            args,
+                            ..
+                        },
+                        ..
+                    } if args == &[MirOperand::Place(MirPlace::local(local_slot))]
+                )
+            })
+            .count();
+        assert_eq!(releases, 1, "case {case}: each loop exit releases its inner resource once");
+    }
+}
+
+#[test]
+fn trap_error_edge_releases_body_resources_without_popping_normal_path_state() {
+    let mut types = TypeTable::new();
+    let resource_def = DefId(931);
+    let resource_ty = types.intern(Type::Struct(resource_def));
+    let text_ty = types.primitive(Primitive::Textus);
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context.sermo_def = Some(resource_def);
+    let error_block = builder.fresh_block(Span::default());
+    builder.switch_to(error_block);
+    builder.begin_resource_scope();
+    let resource_temp = builder.push_temp(MirType::semantic(resource_ty), Span::default());
+    let destination = builder.push_temp(MirType::semantic(text_ty), Span::default());
+    let payload = builder.push_temp(MirType::semantic(text_ty), Span::default());
+    let trap = TrapContext {
+        destination: MirPlace::temp(destination),
+        join_block: builder.fresh_block(Span::default()),
+        error_paths: true,
+        depth: 1,
+        carrier: TrapCarrier::RawError,
+        resource_depth: 0,
+    };
+
+    builder.store_trapped_error(&trap, MirOperand::Temp(payload), MirType::semantic(text_ty), Span::default());
+
+    let releases = builder.blocks[error_block.0 as usize]
+        .statements
+        .iter()
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall {
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                        args,
+                        ..
+                    },
+                    ..
+                } if args == &[MirOperand::Temp(resource_temp)]
+            )
+        })
+        .count();
+    assert_eq!(releases, 1, "the trap edge releases the resource exactly once");
+    assert_eq!(
+        builder.resource_scopes.len(),
+        1,
+        "edge cleanup must preserve normal-path scope state"
+    );
+}
+
 /// A lowering without `i64` edge constants (the BASIC target: its floats
 /// carry a 32-bit mantissa and refuse `i64::MAX` at emit time) leaves the
 /// default `numerus` walk unguarded — a float add cannot trap.

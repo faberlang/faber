@@ -40,6 +40,7 @@ impl HirVisitor for FunctionBuilder<'_> {
             return;
         }
 
+        let resource_depth = self.resource_scopes.len();
         self.begin_resource_scope();
 
         for stmt in &block.statements {
@@ -57,14 +58,13 @@ impl HirVisitor for FunctionBuilder<'_> {
             self.visit_expr(expr);
         }
         if self.current_is_open() {
-            self.release_resource_scope(block.span);
+            self.release_inner_resource_scopes(resource_depth, block.span);
         } else if !self.handlers.is_empty() || !self.traps.is_empty() {
-            // Preserve the body scope until its handler edge is lowered. The
-            // catch block releases these resources before it reads the error.
-        } else if !self.resource_scopes.is_empty() {
-            // A return/error path drops the complete frame; keep the stack
-            // balanced for the surrounding lexical builder.
-            self.resource_scopes.pop();
+            // Preserve this block's scopes for edge-specific handler/trap cleanup.
+        } else {
+            // A return or nonlocal loop edge has already selected cleanup; discard only scopes
+            // introduced by this block, never an enclosing lexical scope.
+            self.drop_inner_resource_scopes(resource_depth);
         }
     }
 

@@ -598,6 +598,7 @@ impl FunctionBuilder<'_> {
             structs: Arc::clone(&context.structs),
             imported_struct_defaults: Arc::clone(&context.imported_struct_defaults),
             struct_field_types: Arc::clone(&context.struct_field_types),
+            struct_type_params: Arc::clone(&context.struct_type_params),
             variant_parents: Arc::clone(&context.variant_parents),
             enum_variants: Arc::clone(&context.enum_variants),
             enum_variant_by_name: Arc::clone(&context.enum_variant_by_name),

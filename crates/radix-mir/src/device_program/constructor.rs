@@ -2011,25 +2011,69 @@ fn extract_order_cycle(
 /// Depth-first walk over the ordering graph: `path` holds the current
 /// branch (grey nodes), `visited` the finished ones (black). Returns the
 /// cycle closed by the first back edge, in edge order, each launch once.
-fn cycle_from(
+///
+/// The walk is iterative (a device package's launch chain can run deeper
+/// than a thread stack allows) and keeps the path position of every grey
+/// node in a map, so the back-edge test is constant time instead of a scan
+/// of the whole path per visit (quadratic over a long chain).
+pub(super) fn cycle_from(
     launch: LaunchId,
     dependents: &BTreeMap<LaunchId, BTreeSet<LaunchId>>,
     visited: &mut BTreeSet<LaunchId>,
     path: &mut Vec<LaunchId>,
 ) -> Option<Vec<LaunchId>> {
-    if let Some(position) = path.iter().position(|&seen| seen == launch) {
+    // Position in `path` of each node on the current branch, so the
+    // back-edge test is constant time. Rebuilt from the caller's path so
+    // the map never disagrees with it.
+    let mut on_path: BTreeMap<LaunchId, usize> = path
+        .iter()
+        .enumerate()
+        .map(|(index, &node)| (node, index))
+        .collect();
+    // Frame stack: the grey node and the successors not yet walked.
+    let mut stack: Vec<(LaunchId, std::vec::IntoIter<LaunchId>)> = Vec::new();
+    if on_path.contains_key(&launch) {
+        let position = on_path[&launch];
         return Some(path[position..].to_vec());
     }
     if !visited.insert(launch) {
         return None;
     }
-    path.push(launch);
-    for &next in dependents.get(&launch).into_iter().flatten() {
-        if let Some(cycle) = cycle_from(next, dependents, visited, path) {
-            return Some(cycle);
+    let enter = |node: LaunchId,
+                 on_path: &mut BTreeMap<LaunchId, usize>,
+                 path: &mut Vec<LaunchId>,
+                 stack: &mut Vec<(LaunchId, std::vec::IntoIter<LaunchId>)>| {
+        on_path.insert(node, path.len());
+        path.push(node);
+        let successors = dependents
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>();
+        stack.push((node, successors.into_iter()));
+    };
+    enter(launch, &mut on_path, path, &mut stack);
+    while let Some(frame) = stack.last_mut() {
+        let Some(next) = frame.1.next() else {
+            let Some((finished, _)) = stack.pop() else {
+                path.clear();
+                on_path.clear();
+                return None;
+            };
+            on_path.remove(&finished);
+            path.pop();
+            continue;
+        };
+        if let Some(&position) = on_path.get(&next) {
+            return Some(path[position..].to_vec());
         }
+        if visited.contains(&next) {
+            continue;
+        }
+        visited.insert(next);
+        enter(next, &mut on_path, path, &mut stack);
     }
-    path.pop();
     None
 }
 
