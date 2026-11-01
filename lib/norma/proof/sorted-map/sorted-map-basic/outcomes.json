@@ -23,12 +23,6 @@
       "phase": "build",
       "diagnostic_contains": "faber_external_product_norma_module_sorted_map_func_has",
       "reason": "The linked program references `faber_external_product_norma_module_sorted_map_func_has`, which neither the emitted modules nor the runtime archive define, so the clang link fails."
-    },
-    "python": {
-      "outcome": "known-fail",
-      "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `sorted-map/sorted-map-basic` proof is never lowered. Re-measure this row when the python package assembly lands."
     }
   }
 }

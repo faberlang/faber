@@ -51,19 +51,24 @@ pub struct PackageCompileResult {
     /// Normally non-entry units; empty on other routes and on `compile_failure`.
     #[cfg(feature = "hir-go")]
     pub go_modules: Vec<(String, String)>,
-    /// Python non-entry files `(relative path, source)` from package assembly.
-    /// The entry is in the primary Python output; empty on other routes and
-    /// on `compile_failure`. The single-output wrapper does not fold these in.
-    #[cfg(feature = "hir-python")]
+    /// Python package files `(relative path, file body)` for units that reached
+    /// codegen. This output is explicit, never hidden thread-local state.
     pub python_modules: Vec<(String, String)>,
 }
 
-/// Product callback for assembling an already analyzed Go package.
-///
-/// Receives the shared graph and original input path for diagnostic context;
-/// it must return the entry output plus any sibling files in the result envelope.
-/// Called only after feature and artifact-plan gates. Report refusals as
-/// diagnostics with no output, not by panicking. Callback I/O is caller-defined.
+/// Target-neutral envelope for a multi-module package emission: the entry's
+/// compile result plus the sibling files `(relative path, file body)`. The
+/// dispatch wraps it into [`PackageCompileResult`]; the single-stream emit
+/// path refuses sibling collections by name instead of folding them (see
+/// `fold_python_modules_into_output`).
+pub struct PackageModuleEmission {
+    pub compile_result: CompileResult,
+    pub modules: Vec<(String, String)>,
+}
+
+/// Go package-emission seam: faber's `generate_package_go_result` (uses the
+/// product `go_build` module). `None`-free under `hir-go`; the seam is the
+/// explicit toolchain-bound input.
 #[cfg(feature = "hir-go")]
 pub type GoPackageEmit = fn(&AnalyzedProgram, &Path) -> PackageCompileResult;
 
@@ -75,7 +80,14 @@ pub type GoPackageEmit = fn(&AnalyzedProgram, &Path) -> PackageCompileResult;
 #[cfg(feature = "hir-ts")]
 pub type TsPackageEmit = fn(&AnalyzedProgram, &Path) -> CompileResult;
 
-/// Explicit product-owned inputs for package analysis and source assembly.
+/// Python package-emission seam: faber's Python package assembly
+/// (`python_build`). Python is a multi-module target like Go; the seam returns
+/// the target-neutral [`PackageModuleEmission`] envelope and the dispatch
+/// folds it into [`PackageCompileResult`].
+#[cfg(feature = "hir-python")]
+pub type PythonPackageEmit = fn(&AnalyzedProgram, &Path) -> PackageModuleEmission;
+
+/// Faber-supplied package-emission seams (RP4).
 ///
 /// All enabled callback fields are required, even if the selected target will
 /// not call them. Analysis callbacks supply locale, manifest, and library policy;
@@ -91,6 +103,8 @@ pub struct EmissionSeams {
     /// Product TypeScript assembler, called only for the TypeScript route.
     #[cfg(feature = "hir-ts")]
     pub emit_ts: TsPackageEmit,
+    #[cfg(feature = "hir-python")]
+    pub emit_python: PythonPackageEmit,
 }
 
 /// Construct a result with no primary output and empty sibling collections.
@@ -107,7 +121,6 @@ pub fn compile_failure(diagnostics: Vec<Diagnostic>) -> PackageCompileResult {
         },
         #[cfg(feature = "hir-go")]
         go_modules: Vec::new(),
-        #[cfg(feature = "hir-python")]
         python_modules: Vec::new(),
     }
 }
@@ -155,6 +168,7 @@ fn unsupported_plan_failure(plan: ArtifactPlan, input: &Path) -> PackageCompileR
 pub fn compile_package(config: &Config, input: &Path, seams: &EmissionSeams) -> CompileResult {
     let mut result = compile_package_result(config, input, seams);
     fold_go_modules_into_output(&mut result);
+    fold_python_modules_into_output(&mut result, input);
     std::mem::replace(
         &mut result.compile_result,
         compile_failure(Vec::new()).compile_result,
@@ -189,6 +203,39 @@ fn fold_go_modules_into_output(result: &mut PackageCompileResult) {
         output => result.compile_result.output = output,
     }
 }
+
+/// Refuse the Python multi-module collection on the single-stream path.
+///
+/// Python has no fold: every unit is its own module namespace, so the entry
+/// references its siblings through module bindings (`planum.area`) and a
+/// merged source would drop those bindings. Silently emitting only the entry
+/// (unrunnable, siblings unreferenced) is the failure this refuses by name;
+/// `faber build --target python` writes the module set instead. A package
+/// whose assembly produced no sibling modules (single unit) keeps the entry
+/// stream.
+#[cfg(feature = "hir-python")]
+fn fold_python_modules_into_output(result: &mut PackageCompileResult, input: &Path) {
+    if result.python_modules.is_empty() {
+        return;
+    }
+    result.compile_result.output = None;
+    result.compile_result.diagnostics.push(
+        crate::package_diagnostic_error(format!(
+            "the Python target cannot emit a package to a single stream: {} sibling \
+             module(s) would be dropped; `faber build --target python` writes the \
+             module set instead",
+            result.python_modules.len()
+        ))
+        .with_file(input.display().to_string())
+        .with_arg("issue", "package_python_single_stream_unsupported")
+        .with_arg("target", "python")
+        .with_arg("siblings", result.python_modules.len().to_string()),
+    );
+}
+
+/// Without `hir-python` there is no Python collection to refuse.
+#[cfg(not(feature = "hir-python"))]
+fn fold_python_modules_into_output(_result: &mut PackageCompileResult, _input: &Path) {}
 
 /// Without `hir-go` there is no Go output to fold.
 #[cfg(not(feature = "hir-go"))]
@@ -352,7 +399,7 @@ fn compile_package_internal(
     }
 
     if config.target == Target::HirPython {
-        return compile_package_python(&package, input);
+        return compile_package_python(&package, input, seams);
     }
 
     if config.target != Target::HirRust {
@@ -449,15 +496,16 @@ fn compile_package_ts(
             compile_result: (seams.emit_ts)(package, input),
             #[cfg(feature = "hir-go")]
             go_modules: Vec::new(),
-            #[cfg(feature = "hir-python")]
             python_modules: Vec::new(),
         }
     }
 }
 
-/// Gate Python assembly before delegating its explicit entry/sibling file split.
-/// The compiler-owned assembler, not a product callback, determines module names.
-fn compile_package_python(package: &AnalyzedProgram, input: &Path) -> PackageCompileResult {
+fn compile_package_python(
+    package: &AnalyzedProgram,
+    input: &Path,
+    seams: &EmissionSeams,
+) -> PackageCompileResult {
     #[cfg(not(feature = "hir-python"))]
     return compile_failure(vec![
         crate::package_diagnostic_error(
@@ -474,7 +522,13 @@ fn compile_package_python(package: &AnalyzedProgram, input: &Path) -> PackageCom
         if !plan.supported {
             return unsupported_plan_failure(plan, input);
         }
-        crate::python::compile_package_python(package, input)
+        let emission = (seams.emit_python)(package, input);
+        PackageCompileResult {
+            compile_result: emission.compile_result,
+            #[cfg(feature = "hir-go")]
+            go_modules: Vec::new(),
+            python_modules: emission.modules,
+        }
     }
 }
 
@@ -608,7 +662,6 @@ fn compile_package_wasm(package: AnalyzedProgram, input: &Path) -> PackageCompil
             },
             #[cfg(feature = "hir-go")]
             go_modules: Vec::new(),
-            #[cfg(feature = "hir-python")]
             python_modules: Vec::new(),
         }
     }
