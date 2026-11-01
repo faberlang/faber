@@ -1,9 +1,9 @@
 //! Resolved trivia lookups for presentation-aware canonical Faber emission.
 //!
-//! The presentation sidecar ([`HirPresentation`]) carries typed owners and
+//! The presentation sidecar (`HirPresentation`) carries typed owners and
 //! ordered attachments; this index flattens them into anchor-keyed and
 //! semantic-ref-keyed lookups so render slots can place trivia in one hop.
-//! The index owns its data (no borrows into the sidecar) so [`super::FaberCodegen`]
+//! The index owns its data (no borrows into the sidecar) so `super::FaberCodegen`
 //! can carry it across `&self` render methods without lifetime parameters.
 
 use handroll::FxHashMap;

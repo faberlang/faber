@@ -1,6 +1,6 @@
 //! Canonical braced `@`-annotation re-emission for Faber surface form.
 //!
-//! Owns the re-emission of normalized [`HirAnnotation`] records back
+//! Owns the re-emission of normalized `HirAnnotation` records back
 //! to Faber source syntax. Handles field-based and raw-token annotation
 //! bodies; keyword surface dispatch goes through [`KeywordSurface`].
 //! Emission only — annotation analysis belongs in semantic phases.
