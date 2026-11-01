@@ -17,7 +17,7 @@
 //! The plan is a sibling pass output to [`crate::abi::CollectionOpContract`]
 //! (L5): the contract stops at dispatch/workgroup/output-count; the plan adds
 //! the algorithm structure — shared-memory layout, barrier schedule, OOB
-//! padding policy. `CollectionKernelPlan::from_contract` consumes the
+//! padding policy. [`CollectionKernelPlan::from_contract`] consumes the
 //! resolved contract, the statement-scan collection op, and the matmul
 //! operand shapes from the MIR statement scan.
 //!

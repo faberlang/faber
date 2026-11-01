@@ -77,7 +77,7 @@ impl std::error::Error for MirTypeError {}
 
 /// Shared `MirType` lookup for place-base resolution, re-exported here for
 /// the public `radix_mir::ty` surface (the trait itself lives in
-/// `crate::local_ty`, where the shared params-then-locals lookup also lives).
+/// [`crate::local_ty`], where the shared params-then-locals lookup also lives).
 pub use crate::local_ty::MirTypeLookup;
 
 /// Unwrap one layer of `Option<T>` / nullable `T ∪ nihil` / alias chain to the

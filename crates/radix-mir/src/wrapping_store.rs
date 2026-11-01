@@ -363,7 +363,7 @@ fn un_op_reduces(op: MirUnOp) -> bool {
 /// whose defining statement stores into a temp (a `MirOperand::Value` read
 /// observes that temp's result).
 ///
-/// WHY: the shared read walkers in `crate::read_analysis` answer presence
+/// WHY: the shared read walkers in [`crate::read_analysis`] answer presence
 /// (`bool`), not multiplicity, and do not follow value-id aliases or count
 /// writes; the region analysis needs all three to prove a chain edge is the
 /// single observation of a once-defined temporary.
