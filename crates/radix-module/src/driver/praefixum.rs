@@ -120,7 +120,7 @@ mod evaluation {
         finish(unit, name, body, errors)
     }
 
-    /// The deferred counterpart of [`evaluate`]: the package layer evaluates
+    /// The deferred counterpart of `evaluate`: the package layer evaluates
     /// the sites of a module that analysis left unevaluated because they
     /// reach an import.
     ///

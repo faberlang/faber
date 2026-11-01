@@ -62,9 +62,15 @@ fn issue(message: impl Into<String>, issue: &str) -> Box<Diagnostic> {
 
 /// The first C compiler on PATH, or the named refusal.
 fn find_compiler() -> Result<PathBuf, Box<Diagnostic>> {
-    let path = std::env::var_os("PATH");
+    find_compiler_on_path(std::env::var_os("PATH").as_deref())
+}
+
+/// [`find_compiler`] over a caller-supplied `PATH`-shaped value, so the
+/// unavailable-compiler refusal is testable without mutating the process
+/// environment.
+fn find_compiler_on_path(path: Option<&std::ffi::OsStr>) -> Result<PathBuf, Box<Diagnostic>> {
     for compiler in COMPILERS {
-        if let Some(found) = crate::package::build_recipe::find_tool(compiler, path.as_deref()) {
+        if let Some(found) = crate::package::build_recipe::find_tool(compiler, path) {
             return Ok(found);
         }
     }
@@ -105,12 +111,15 @@ fn runtime_include_dir() -> Result<PathBuf, Box<Diagnostic>> {
 }
 
 /// Run the C compiler for one step, failing with its stderr on rejection.
+/// On success the captured stderr is returned — compile warnings — for the
+/// caller to forward: the build's own contract is that warnings reach the
+/// user, and capturing them silently would hide them.
 fn run_compiler(
     compiler: &Path,
     args: &[&std::ffi::OsStr],
     step: &str,
     step_issue: &str,
-) -> Result<(), Box<Diagnostic>> {
+) -> Result<String, Box<Diagnostic>> {
     let output = Command::new(compiler)
         .args(args)
         .output()
@@ -144,13 +153,16 @@ fn run_compiler(
             ),
         ));
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&output.stderr)
+        .trim_end()
+        .to_string())
 }
 
 /// Build the package at `input` to a native binary: emit the per-module C
 /// translation units under `target/faber/c`, compile each, and link the
 /// binary. A missing compiler or runtime fails by name before any file is
-/// written; compile warnings go to stderr.
+/// written; the package analysis's surviving warnings are printed and the C
+/// compiler's own warnings go to stderr.
 pub(crate) fn build_c_program(
     config: &radix::module::driver::Config,
     input: &Path,
@@ -176,6 +188,9 @@ pub(crate) fn build_c_program(
             return Err(CBuildFailure::Compilation(diagnostics));
         }
     };
+    // The analysis passed under the caller's warn policy; its warnings ride
+    // the successful build (the Python adapter's shape) instead of vanishing.
+    crate::postprocess::print_diagnostics(&build.diagnostics, diagnostic_mode, locale_pack);
 
     let optimize = if release { "-O2" } else { "-O0" };
     let obj_dir = c_root.join("obj");
@@ -202,7 +217,9 @@ pub(crate) fn build_c_program(
             std::ffi::OsStr::new("-o"),
             object.as_os_str(),
         ];
-        run_compiler(&compiler, &args, "compiling", "c_compile_failed").map_err(tool)?;
+        let warnings =
+            run_compiler(&compiler, &args, "compiling", "c_compile_failed").map_err(tool)?;
+        forward_compiler_warnings(&warnings);
         objects.push(object);
     }
 
@@ -218,8 +235,18 @@ pub(crate) fn build_c_program(
     args.push(std::ffi::OsStr::new("-lm"));
     args.push(std::ffi::OsStr::new("-o"));
     args.push(binary.as_os_str());
-    run_compiler(&compiler, &args, "linking", "c_link_failed").map_err(tool)?;
+    let warnings = run_compiler(&compiler, &args, "linking", "c_link_failed").map_err(tool)?;
+    forward_compiler_warnings(&warnings);
     Ok(CProgram { binary })
+}
+
+/// A successful compile or link step's captured stderr, forwarded verbatim:
+/// the C compiler's warnings reach the user exactly as the build's own
+/// diagnostics do.
+fn forward_compiler_warnings(stderr: &str) {
+    if !stderr.is_empty() {
+        eprintln!("{stderr}");
+    }
 }
 
 #[cfg(test)]

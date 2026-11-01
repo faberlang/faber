@@ -21,6 +21,11 @@ use radix_hir::HirExpression;
 use radix_lexer::Symbol;
 use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeId};
 
+/// The runner's failure text for an out-of-range decimal store
+/// (`radix-mir-runner` `convert_to_decimal`, `DecimalTextError::OutOfRange`):
+/// the trap reason outside a failure frame and the channel payload inside one.
+const DECIMAL_STORE_OUT_OF_RANGE: &str = "textus to numerus conversion out of range";
+
 /// Which failure texts a fallible conversion uses (`FABER_CONV_*`).
 #[derive(Clone, Copy)]
 enum Kind {
@@ -381,6 +386,75 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
+    /// The `↦ d64` store: round half-even to scale 8 and hold the `i64`
+    /// carrier range. A `⊥` arm takes the recovery; inside a failure frame
+    /// the out-of-range value leaves through the nearest channel, or the
+    /// function's own `faber_e`, exactly a failable call's failure; with no
+    /// channel it traps with the runner's text. Never a silent out-of-range
+    /// carrier.
+    fn decimal_store(
+        &mut self,
+        value: Operand,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        self.support.need(Helper::Decimal);
+        let n = self.temps;
+        self.temps += 1;
+        let (carrier, ok) = (format!("faber_v{n}"), format!("faber_s{n}"));
+        let stored = format!("faber_dec_of({carrier})");
+        let mut operand = match recovery {
+            Some(recovery) => {
+                let fallback = self.expr(recovery)?;
+                if fallback.value != Value::Decimal {
+                    return Err(unsupported("recovery value of a different class"));
+                }
+                let text = format!(
+                    "(__extension__ ({{ int64_t {carrier} = 0; bool {ok} = \
+                     faber_dec_try_store({}, &{carrier}); {ok} ? {stored} : {}; }}))",
+                    value.text, fallback.text
+                );
+                Operand::new(text, Value::Decimal)
+            }
+            None => {
+                let failure = self.decimal_store_failure()?;
+                let text = format!(
+                    "(__extension__ ({{ int64_t {carrier} = 0; if \
+                     (!faber_dec_try_store({}, &{carrier})) {{ {failure} }} {stored}; }}))",
+                    value.text
+                );
+                Operand::new(text, Value::Decimal)
+            }
+        };
+        operand.effect = value.effect;
+        operand.stored = Some(Ty::Decimal);
+        Ok(operand)
+    }
+
+    /// The out-of-range store's failure: forward to the innermost `cape`
+    /// channel, to the function's own channel, or trap loudly.
+    fn decimal_store_failure(&mut self) -> Result<String, CodegenError> {
+        if let Some(channel) = self.channels.last().cloned() {
+            self.channel_handlers.insert(channel.clone());
+            let payload = self.text_literal(DECIMAL_STORE_OUT_OF_RANGE)?;
+            return Ok(format!(
+                "{channel} = (faber_chan){{true, (const void *)({payload})}}; \
+                 goto {channel}_handler;"
+            ));
+        }
+        let caller_has_channel = self
+            .current
+            .and_then(|current| self.functions.get(&current))
+            .is_some_and(|current| current.err.is_some());
+        if caller_has_channel {
+            let payload = self.text_literal(DECIMAL_STORE_OUT_OF_RANGE)?;
+            return Ok(format!(
+                "*faber_e = (faber_chan){{true, (const void *)({payload})}}; goto faber_fail;"
+            ));
+        }
+        self.support.need(Helper::Trap);
+        Ok(format!("faber_trap({DECIMAL_STORE_OUT_OF_RANGE:?});"))
+    }
+
     /// Emit decimal and word conversions.
     fn decimal_word_conversion(
         &mut self,
@@ -406,13 +480,19 @@ impl Emitter<'_> {
                     Value::Text,
                 )
             }
+            // An integer lands at scale 0; the store then scales and
+            // range-checks it exactly as an integer initializer's store does.
             (Value::Int | Value::Exact, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
-                Operand::new(
+                let pair = Operand::new(
                     format!("faber_dec_int((faber_i128){})", value.text),
                     Value::Decimal,
-                )
+                );
+                self.decimal_store(pair, recovery)?
             }
+            // `↦ d64` from a decimal computation (D11.7): the exact value is
+            // stored here, at the one rounding and range point.
+            (Value::Decimal, Ty::Decimal) => self.decimal_store(value, recovery)?,
             (Value::Float, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
                 Operand::new(
@@ -456,7 +536,6 @@ impl Emitter<'_> {
             | (Value::Float, Ty::Float)
             | (Value::Float32, Ty::Float32)
             | (Value::Truth, Ty::Bool)
-            | (Value::Decimal, Ty::Decimal)
             | (Value::Int, Ty::Int) => value,
             // `copia ↦ lista` materializes a new list; `lista ↦ copia`
             // deduplicates into a new set. Both read their source (`↦`).
