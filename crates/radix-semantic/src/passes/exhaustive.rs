@@ -6,10 +6,12 @@
 //! The pattern-matrix algorithm lives in `coverage.rs`, not here. No guards are represented in
 //! `HirCasuArm`, so every arm contributes coverage without a separate guard condition.
 //!
-//! Inputs are read-only HIR and its matching type arena, enum-definition-to-variant lists, and
-//! optional resolver/interner/reader-locale data for witnesses. The collectors below combine local
-//! enum declarations with the resolver's exposed imported and builtin variants. No side table or
-//! HIR annotation is written; all findings leave through the returned diagnostic list.
+//! The pass depends on two earlier semantic products. Lowering provides HIR
+//! pattern structure with variant `DefId`s, while the `TypeTable` identifies
+//! the scrutinee's enum definition even through aliases, references, and
+//! applied generic types. Enum variant lists come from local HIR items plus
+//! the resolver's imported and builtin enums. Coverage itself is the
+//! pattern-matrix computation in `super::coverage`.
 //!
 //! The coordinator in `crate::analyze_with_cli` enables this check through `PassConfig` after
 //! definite assignment, then runs `return_path`. Missing cases, duplicate patterns, invalid `omnia`
@@ -50,19 +52,14 @@ pub struct CoverageNames<'a> {
 
 /// Check match admission, coverage, and single-subject pattern reachability throughout `hir`.
 ///
-/// The caller chooses whether this target-neutral check is enabled. Supply the HIR's own type
-/// arena and enum variant map, normally from `collect_all_enum_variants`. Map keys are enum
-/// definitions and values are variant definitions in witness-selection order. An absent key means
-/// unknown enum coverage, not an enum with no variants; a present empty list is a closed empty set.
-/// Known enum lists must be complete for the analyzed module: this pass trusts their membership
-/// rather than validating it against declarations. `elige_ids` contains expression IDs authored
-/// as value switches in this HIR's presentation sidecar; an empty set applies ordinary `discerne`
-/// coverage policy everywhere.
-///
-/// `names == None` uses canonical boolean/null spellings and numeric definition/type labels for
-/// witnesses. It also disables duplicate keys for interned literal spellings, such as strings.
-/// Inputs are not mutated. `Ok(())` means no findings were emitted, not that skipped upstream
-/// errors or unsupported coverage were proved absent.
+/// Findings are hard semantic diagnostics (missing coverage, duplicate variant
+/// arms, arms made unreachable by a previous catchall) plus warnings (null
+/// absorbed by a catchall, coverage not computable). The semantic driver
+/// appends them to the shared result stream and decides success by
+/// `SemanticError::is_error`. `enum_variants` is the closed variant list of
+/// every enum in scope; `elige_ids` marks the matches authored as `elige`
+/// (see `check_coverage`); `names`, when present, spells witnesses for
+/// readers.
 ///
 /// # Errors
 ///

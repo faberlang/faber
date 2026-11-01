@@ -1,20 +1,60 @@
-//! Index literal resolution and formatting for MIR.
+//! Read-only index-shape queries and diagnostic rendering within MIR.
 //!
-//! Resolves literal index values from the type table and formats index
-//! expressions for diagnostic display. `format_figura` is dead code in this
-//! crate but kept for caller convenience in sibling leaf targets.
+//! The literal-dimension query delegates to `radix_types`; arithmetic evaluation and shape
+//! validation live there, not in the renderer. Callers supply table-local `IndexId`s and, for
+//! rendering, the matching symbol interner. Index graphs must be valid and acyclic. Queries return
+//! owned dimensions or display text without changing arenas, emitting diagnostics, or doing I/O;
+//! invalid arena IDs can panic, while an unavailable concrete dimension returns `None`.
+//!
+//! [`crate::lista_tensor_conversio`], [`crate::static_shape_fold`], and
+//! [`crate::cost_analysis`] use the dimension query. The formatter has no callers in this crate
+//! and is display-only, not a source serializer or an equality test for symbolic shapes.
+
 use radix_lexer::Interner;
 use radix_types::{IndexExpr, IndexId, TypeTable};
 
+/// Resolve a scalar index or a flat tuple of indices into compile-time `i64` dimensions.
+///
+/// Delegates to `radix_types::i64s_from_literal_index`, including evaluation of concrete affine
+/// offsets and exact division. A scalar term yields one axis; an empty tuple yields `Some([])`
+/// (rank zero). Zero dimensions are allowed; this does not check positive allocation extents.
+///
+/// Returns `None` if any axis is symbolic, inferred, unspecified, a nested tuple, outside `i64`,
+/// or has invalid concrete arithmetic (negative/overflowing values, zero or non-exact division).
+/// This collapses failure reasons and is not a diagnostic-producing shape validator.
+///
+/// # Panics
+///
+/// Panics if `index_id` or a referenced child is out of range in `types`. The caller must supply
+/// an acyclic index graph belonging to that table; indices from another arena are not portable.
 pub fn i64s_from_literal_index(index_id: IndexId, types: &TypeTable) -> Option<Vec<i64>> {
     radix_types::i64s_from_literal_index(index_id, types)
 }
 
+/// Render an index expression for inspection without resolving symbolic dimensions.
+///
+/// `types` must own the complete acyclic graph rooted at `index_id`, and `interner` must own every
+/// parameter symbol in it. Literals are decimal, tuples use brackets (`[]` for rank zero), and
+/// affine/divide terms use precedence-aware parentheses; zero affine offsets are omitted. Runtime
+/// extents use `<runtime:...>` with their debug identity; inference holes and unspecified shapes
+/// both display as `_`, so this text is neither an identity key nor a source round-trip format.
+///
+/// Arithmetic validity is not checked: for example, a zero divisor is displayed, not evaluated.
+/// The returned string is owned; the type table and interner are only read.
+///
+/// # Panics
+///
+/// Panics on out-of-range index IDs or parameter symbols. Validity and acyclicity are caller
+/// obligations; there is no error channel or cycle guard in the recursive renderer.
 #[allow(dead_code)]
 pub fn format_figura(index_id: IndexId, types: &TypeTable, interner: &Interner) -> String {
     format_figura_at_precedence(index_id, types, interner, 0).0
 }
 
+/// Render one node in its enclosing arithmetic context and return its intrinsic precedence.
+/// Atoms/tuples have precedence 3, division 2, affine offsets 1; the root/tuple elements use 0.
+/// The returned precedence remains the node's own even when parentheses were added around it.
+/// Keeping the context structural avoids guessing grouping from already-rendered strings.
 fn format_figura_at_precedence(
     index_id: IndexId,
     types: &TypeTable,
@@ -28,6 +68,7 @@ fn format_figura_at_precedence(
         IndexExpr::Affine { base, offset } => {
             let (base, _) = format_figura_at_precedence(*base, types, interner, 1);
             let text = match (*offset).cmp(&0) {
+                // `unsigned_abs` also handles the minimum signed offset without negation overflow.
                 std::cmp::Ordering::Less => format!("{base} - {}", offset.unsigned_abs()),
                 std::cmp::Ordering::Greater => format!("{base} + {offset}"),
                 std::cmp::Ordering::Equal => base,
@@ -51,6 +92,9 @@ fn format_figura_at_precedence(
     }
 }
 
+/// Preserve grouping only when a child binds less tightly than its enclosing operator.
+/// Equal precedence stays unparenthesized because the supported affine/divide chains are rendered
+/// with their recursively nested base or numerator on the left, matching left-associative display.
 fn parenthesize_figura(text: String, precedence: u8, parent_precedence: u8) -> (String, u8) {
     if precedence < parent_precedence {
         (format!("({text})"), precedence)

@@ -1,4 +1,18 @@
-//! Block, statement, terminator, and CFG structural checks.
+//! Declaration, statement, terminator, and control-flow checks for MIR programs.
+//!
+//! The shared `Validator` supplies an immutable program and validation context;
+//! these methods append diagnostics without rewriting either. Declaration maps
+//! are collected before executable uses, and all blocks are checked even when
+//! unreachable. Each block starts with an empty value-ID map: only assignments
+//! already visited in that block can supply `MirOperand::Value` operands.
+//!
+//! `value`, `type_checks`, `aggregate`, and `intrinsic` supply expression, place,
+//! type, and operation-specific checks. This file owns their ordering, including
+//! the adjacency requirement for tensor shape checks. CFG validation requires
+//! `bb0`, checks disconnected successor targets with a conversion-recovery
+//! exception, and requires an exit path from every entry-reachable block. It does
+//! not prove that execution terminates on every path. Errors remain in memory for
+//! the public entry points in `validator`; there are no file or process effects.
 
 use super::{
     DuplicateFunctionFinder, FunctionScope, FunctionShape, GenericTypeBindings, Validator,
@@ -13,12 +27,15 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_types::{IndexExpr, Primitive, Type};
 
 impl Validator<'_, '_> {
+    /// Report duplicate function IDs, then check every function in storage order.
+    /// An empty program is valid; duplicate IDs remain errors even though the
+    /// lookup map necessarily retains only one function for each ID.
     pub(crate) fn validate_program(&mut self) {
         for (id, span) in DuplicateFunctionFinder::find(self.program) {
             self.error(span, format!("duplicate MIR function id f{}", id.0));
         }
-        // Build the function index once; every FunctionScope borrows it (PRP-053).
-        // Prior path cloned the full map per function (O(N²) hash-map copies).
+        // Share one call-resolution map across function scopes; cloning it per
+        // function would turn collection into quadratic hash-map copying.
         let functions_by_id = self
             .program
             .functions
@@ -31,6 +48,10 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Check declared types and identifier collisions before walking bodies.
+    /// Parameter/local overlap is allowed when semantic types agree; duplicate
+    /// parameters, local declarations, temporaries, and blocks are diagnosed.
+    /// Collection errors do not suppress body or CFG checks.
     pub(crate) fn validate_function(
         &mut self,
         function: &MirFunction,
@@ -83,6 +104,9 @@ impl Validator<'_, '_> {
         self.validate_cfg(function, &scope);
     }
 
+    /// Check one block in statement order, then its terminator.
+    /// Clearing the value map deliberately forbids value-ID uses across blocks;
+    /// `previous` carries only the immediately preceding statement, if any.
     pub(crate) fn validate_block(&mut self, scope: &mut FunctionScope<'_, '_>, block: &MirBlock) {
         scope.values.clear();
         let mut previous = None;
@@ -93,6 +117,11 @@ impl Validator<'_, '_> {
         self.validate_terminator(scope, &block.terminator, previous);
     }
 
+    /// Validate a statement against declarations and earlier block-local values.
+    /// `previous` is `None` at block entry. Shape-check evidence is accepted only
+    /// from that adjacent statement, not from an arbitrary earlier check. An
+    /// assignment publishes its value ID after checking the value, even on error,
+    /// so later checks can continue; this map is not a proof of a valid producer.
     pub(crate) fn validate_stmt(
         &mut self,
         scope: &mut FunctionScope<'_, '_>,
@@ -104,6 +133,9 @@ impl Validator<'_, '_> {
                 let place_ty = self.validate_place(scope, place, stmt.span);
                 self.validate_value(scope, value);
                 if let Some(place_ty) = place_ty {
+                    // A recorded runtime relation may justify a tensor store
+                    // whose extents cannot be equated statically. Keep the
+                    // evidence local to the store and tied to this value ID.
                     let recorded_store_relation = previous.is_some_and(|statement| {
                         let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
                             return false;
@@ -180,6 +212,10 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Check all successor IDs before the terminator-specific operand contract.
+    /// No-value returns are allowed for unit-like results, generators, and async
+    /// functions. `ReturnThread` is rejected because its lowering is pending.
+    /// `previous` makes a final shape check available to `TryCall` argument checks.
     pub(crate) fn validate_terminator(
         &mut self,
         scope: &mut FunctionScope<'_, '_>,
@@ -260,6 +296,11 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Check normal and alternate destinations using one set of generic bindings.
+    /// Unknown definition signatures are deferred, but other unresolved callees
+    /// are errors. A zero-argument array-valued cursor settle is a runtime calling
+    /// convention without a signature; its error place is checked only as a place.
+    /// Non-`TryCall` input is ignored; the terminator dispatcher owns this call.
     fn validate_try_call(
         &mut self,
         scope: &mut FunctionScope<'_, '_>,
@@ -306,15 +347,10 @@ impl Validator<'_, '_> {
             );
         }
         let error_place_ty = self.validate_place(scope, error_place, terminator.span);
-        // The failable contract is enforced whenever the callee
-        // signature is resolvable HERE. Package-MIR synthetic callees
-        // (`MirCallee::Definition { source }` allocated by the faber
-        // linker after analysis) resolve only in the merged
-        // whole-program validation, where the linked library function
-        // carries the synthetic source; deferring their check to that
-        // stage matches the plain-`Call` treatment of cross-unit
-        // definitions. A never-resolvable def is caught downstream the
-        // same way a plain `Call` to one is: by the runner/emitter.
+        // Linked definition identities can be unresolved until whole-program
+        // validation sees their function bodies. As with ordinary calls, this
+        // check permits a Definition with no signature; successful validation
+        // here does not prove that downstream call resolution will succeed.
         if sig.is_none() && !cursor_settle && !matches!(callee, MirCallee::Definition { .. }) {
             self.error(
                 terminator.span,
@@ -357,9 +393,11 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Runtime-dependent tensor extents are checked by the recorded
-    /// `FunctionReturn` shape obligation. MIR validation still rejects rank,
-    /// element, and fully literal mismatches here.
+    /// Permit a tensor relation with assignable elements and equal rank when
+    /// every unequal dimension pair contains at least one nonliteral term.
+    /// `Unspecified` contributes zero dimensions. Distinct literal extents fail.
+    /// This predicate does not inspect runtime obligations or distinguish affine
+    /// witnesses; callers must not treat it as evidence that a check was recorded.
     pub(crate) fn return_shape_relation_assignable(
         &self,
         from: crate::MirType,
@@ -386,30 +424,29 @@ impl Validator<'_, '_> {
                 .iter()
                 .zip(to_dimensions.iter())
                 .all(|(from, to)| {
-                    // Equal terms bind; a literal may pin a runtime-derived
-                    // term (the recorded relation enforces it at runtime);
-                    // but two affine terms over the SAME base with DIFFERENT
-                    // offsets are a derived-witness mismatch and fail here
-                    // (the matching-derived-witness rule).
+                    // Runtime-dependent extents are left to runtime relations;
+                    // only an unequal pair of literal dimensions is refused here.
                     types.index_equals(*from, *to)
                         || (!matches!(types.get_index(*from), IndexExpr::Literal(_))
                             || !matches!(types.get_index(*to), IndexExpr::Literal(_)))
                 })
     }
 
-    /// Validate CFG invariants: entry block existence, reachability, and
-    /// termination. Called after per-block validation so successor targets
-    /// have already been checked for existence.
+    /// Check entry existence, disconnected successor targets, and exit reachability.
+    /// Per-block validation has already diagnosed missing successor IDs. Isolated
+    /// unreferenced blocks and recognized detached conversion-recovery regions
+    /// are allowed. Reverse reachability proves that some path reaches `Return`,
+    /// `ReturnError`, or `Unreachable`, not that every possible path does so.
     pub(crate) fn validate_cfg(&mut self, function: &MirFunction, scope: &FunctionScope<'_, '_>) {
         let entry = MirBlockId(0);
 
-        // 1. Entry block must exist.
+        // Entry is defined by ID, not by the first element in the block vector.
         if !scope.blocks.contains(&entry) {
             self.error(function.span, "function has no entry block bb0");
             return;
         }
 
-        // 2. Reachability — DFS from the entry block.
+        // Use explicit edges: block storage order has no fallthrough meaning.
         let block_map: FxHashMap<MirBlockId, &MirBlock> =
             function.blocks.iter().map(|b| (b.id, b)).collect();
 
@@ -490,16 +527,10 @@ impl Validator<'_, '_> {
             }
         }
 
-        // 3. Termination — every reachable block must have at least one path
-        //    to Return / ReturnError / Unreachable.
-        //
-        //    Reverse-BFS from seed terminators: mark all blocks that can
-        //    reach a seed by following predecessor edges backward. This
-        //    accepts loops (the exit reaches Return) while rejecting pure
-        //    Goto cycles (no path to any seed).
-
-        // Identify seeds (blocks whose terminator is Return/ReturnError/
-        // Unreachable) and reverse-BFS: follow predecessor edges backward.
+        // Reverse reachability from exit seeds rejects closed cycles, while
+        // allowing loops with an exit. A stack is sufficient because only set
+        // membership matters, not distance. Despite the diagnostic's wording,
+        // this is an existential path check, not an every-path termination proof.
         let reaches_terminator = blocks_reaching_terminator(function, &predecessors);
 
         for block in &function.blocks {
@@ -517,6 +548,10 @@ impl Validator<'_, '_> {
     }
 }
 
+/// Find detached blocks allowed by the conversion-recovery convention.
+/// Seed a tail that assigns a recovery temp (or reads it as an operand) and has
+/// an edge into reachable flow; then include its unreachable predecessors.
+/// This recognizes storage/CFG shape, not the dynamic selection of a fallback.
 fn conversion_recovery_region(
     function: &MirFunction,
     recovery_temps: &FxHashSet<crate::MirTempId>,
@@ -563,6 +598,10 @@ fn conversion_recovery_region(
     recovery_region
 }
 
+/// Return all blocks with some path to a normal exit, alternate exit, or trap.
+/// The predecessor map must describe this function's explicit successor edges.
+/// Cycles are visited once; a cycle with an exit is accepted even if it can loop
+/// forever. An empty seed set produces an empty result.
 fn blocks_reaching_terminator(
     function: &MirFunction,
     predecessors: &FxHashMap<MirBlockId, Vec<MirBlockId>>,
@@ -592,6 +631,10 @@ fn blocks_reaching_terminator(
     reaches_terminator
 }
 
+/// Borrow an adjacent tensor check whose argument prefix matches this call.
+/// Extra check operands are allowed after the call arguments. `None` means the
+/// previous statement is absent, is not a tensor check, or names other operands;
+/// relation contents are interpreted by the call-checking helpers in `value`.
 fn preceding_tensor_shape_check<'a>(
     previous: Option<&'a MirStatement>,
     arguments: &[crate::MirOperand],
