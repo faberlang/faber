@@ -1,18 +1,33 @@
-//! `radix-mir-clif` — the public Cranelift backend (goal
-//! `docs/factory/radix-mir-clif/goal.md`).
+//! Cranelift backend for execution-shaped MIR: relocatable host objects and in-process JIT images.
 //!
-//! Unit C0 skeleton capability: emit one native object file exporting a
-//! constant function ([`emit_constant_object`], kept as the C0 proof). Unit C3
-//! adds [`emit_object`]: validated MIR to a linkable executable object. The
-//! Cranelift pins and per-crate feature lists live in `Cargo.toml` per D3 and
-//! the 2026-10-14 design review.
+//! The normal entry points, [`emit_object`] and [`emit_jit`], borrow `ValidatedMir` plus the
+//! matching symbol interner. Validation establishes MIR well-formedness, not target support:
+//! [`capability`] first classifies the selected entry's reachable subset, and the private
+//! lowering rejects any remaining unsupported shape rather than emitting a placeholder.
+//! The validation context supplies types, aggregate/closure metadata and display tokens;
+//! neither emission route repeats semantic analysis or mutates that context.
+//!
+//! [`abi`] describes imports supplied by `runtime/clif`. Object emission returns bytes with
+//! entry shims for a later system link; JIT emission allocates and finalizes executable memory
+//! using explicitly supplied runtime addresses, but does not call the program. Errors are
+//! returned as [`ClifError`] for the driver to turn into diagnostics. This crate does not
+//! write object files, invoke a linker, print diagnostics or launch a process. Linking,
+//! runtime setup and execution belong to the product layer.
+//!
+//! [`emit_program`] exposes the lower-level fixture boundary without validation or capability
+//! checks; callers must supply coherent arenas and metadata. [`emit_constant_object`] is an
+//! independent object-emission probe, not a Faber program entry or an alternative MIR pipeline.
 
+/// Runtime import signatures, tagged payload conventions and entry symbol names.
 pub mod abi;
+/// Structural target-support checks, separate from MIR validation and code emission.
 pub mod capability;
 mod emit;
 mod lower;
 
+/// Emission entry points and their owned object/error carriers, implemented in `emit`.
 pub use emit::{ClifError, ClifObject, emit_jit, emit_object, emit_program};
+/// Lowering-owned JIT image and aggregate metadata used at the emission boundary.
 pub use lower::{JitProgram, StructMeta};
 
 #[cfg(test)]
@@ -31,22 +46,26 @@ use cranelift_module::default_libcall_names;
 use cranelift_object::ObjectBuilder;
 use cranelift_object::ObjectModule;
 
-/// Render a Cranelift error into the skeleton's `String` error channel.
+/// Preserve a dependency's display message for the constant-object probe's string error channel.
 fn render<E: std::fmt::Display>(error: E) -> String {
     error.to_string()
 }
 
-/// Emit a native object file defining `symbol` as `() -> i64` returning
-/// `value`, exported for a final link to resolve.
+/// Emit a host-native relocatable object exporting `symbol` as `() -> i64`, returning `value`.
 ///
-/// Flags follow the goal's probe: `opt_level=speed`, `is_pic`. Unit C1's
-/// runtime `main` links such an object and calls `faber_clif_incipit`.
+/// Uses the host's default calling convention, speed optimization and position-independent
+/// code. `symbol` is passed verbatim to Cranelift; choose a name the host object format can
+/// represent. The returned bytes are owned by the caller: this function does not write them
+/// to disk or invoke a linker, and the object has no runtime imports or C `main` shim.
+///
+/// This probe's signature differs from a full program's arena-taking entry. In particular,
+/// naming it `faber_clif_incipit` does not make it callable through the Faber runtime entry ABI.
 ///
 /// # Errors
 ///
-/// Returns a rendered message when host-ISA construction, module assembly or
-/// object emission fails; unit C3 replaces this error shape with the
-/// capability-gap report.
+/// Returns a rendered dependency error if flag configuration, host-ISA construction, symbol
+/// declaration, function definition or object serialization fails. This standalone path uses
+/// strings rather than the MIR pipeline's structured capability errors.
 pub fn emit_constant_object(symbol: &str, value: i64) -> Result<Vec<u8>, String> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(render)?;

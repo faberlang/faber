@@ -1,18 +1,24 @@
-//! The closing contract and conversation `close()` (DECISIONS D8.3).
+//! Closing-role registration, conversation method typing, and closable-cycle warnings.
 //!
-//! Norma declares `implendum Closable { functio close() → bivalens ⇥ textus }`
-//! under `@ radix contract "closing"`. The compiler adds:
+//! `ordering.rs` dispatches marked local interfaces and imported role metadata here.
+//! Local dispatch follows signature collection in `collect.rs` and checks the HIR
+//! method shape; imported registration trusts the resolver's role metadata. The
+//! selected definition is stored in `TypeTable::closing_contract`; duplicate
+//! definitions diagnose without replacing the first claim.
 //!
-//! - **Recognition**: the contract is found by its mark and its shape is
-//!   checked once, like the ordering contract.
-//! - **Built-in conformance**: `sermo` (bare or `sermo<O, R>`) satisfies
-//!   `T implet Closable` without user code; it is the first implementer.
-//! - **`s.close()`**: closes a conversation early. It returns whether this
-//!   call closed the handle (`falsum` when it was already closed) and reports
-//!   the conversation's error terminal on `⇥ textus`.
-//! - **Cycle warning**: a reference cycle never reaches its last reference,
-//!   so a closable value held inside one never auto-closes.
-//!   `closable_in_cycle` names the field that can hold it.
+//! `call.rs` uses the conversation checks to type `close()` and `resource_id(kind)`;
+//! `contract_bound.rs`, through `ordering.rs`, uses built-in closing conformance.
+//! These checks require definition and type handles from the checker's resolver and
+//! type table, with the matching interner for local method-name recognition. They
+//! annotate argument expressions, intern signature types, and append diagnostics;
+//! they neither close a resource nor authenticate a native identifier at compile time.
+//!
+//! After item bodies are checked, `warn_closable_cycles` reads local aggregate HIR
+//! and the collected struct/conformance tables. It warns about possible retention
+//! cycles, not observed runtime reachability. Its traversal is limited to the type
+//! forms below and stops beyond depth 64, so silence is not a proof of automatic
+//! closing. Runtime cleanup and resource operations live outside this module.
+//! No routine here reads files or starts processes.
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::{DefId, HirCallArg, HirInterface, HirItemKind, HirModule};
@@ -36,7 +42,13 @@ const ISSUE_CLOSING_CONTRACT_DUPLICATE: &str = "radix_contract_duplicate";
 pub(crate) const ISSUE_CLOSABLE_IN_CYCLE: &str = "closable_in_cycle";
 
 impl TypeChecker<'_> {
-    /// Record a local implendum carrying `@ radix contract "closing"`.
+    /// Register an interface already identified as carrying the local closing role.
+    ///
+    /// `def_id` must identify `interface` in the current analysis. A missing
+    /// interner or a shape mismatch emits `radix_contract_closing_shape` and
+    /// leaves the existing role unchanged. A valid shape claims the role unless
+    /// another definition already owns it, in which case a duplicate is diagnosed.
+    /// Annotation parsing and placement checks belong to the caller.
     pub(super) fn register_local_closing_contract(
         &mut self,
         def_id: DefId,
@@ -51,7 +63,12 @@ impl TypeChecker<'_> {
         self.claim_closing_contract(def_id, span);
     }
 
-    /// Record an imported implendum whose file interface names the role.
+    /// Claim the closing role if the resolver marks this imported definition as closing.
+    ///
+    /// Missing, unknown, and other roles do nothing. Imported method shapes are
+    /// not rechecked here; the resolver's file-interface metadata is trusted.
+    /// A conflicting claim reports a duplicate at the default span because no
+    /// local declaration span is supplied.
     pub(super) fn register_imported_closing_contract(&mut self, def_id: DefId) {
         if self
             .resolver
@@ -63,6 +80,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Keep a single closing-role identity, allowing repeated claims by that definition.
+    ///
+    /// A conflict appends a diagnostic rather than overwriting the first identity,
+    /// so built-in conformance does not change as more declarations are collected.
     fn claim_closing_contract(&mut self, def_id: DefId, span: Span) {
         match self.types.closing_contract {
             Some(existing) if existing != def_id => {
@@ -73,7 +94,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// `Name { close() → bivalens ⇥ textus }`, nothing else.
+    /// Recognize one zero-argument `close` method with primitive bool/text exits.
+    ///
+    /// The interface must be nongeneric and spell the method through the matching
+    /// interner. Return types are inspected directly, without alias expansion or
+    /// inference resolution. This predicate does not inspect method posture.
     fn closing_contract_shape_ok(&self, interface: &HirInterface) -> bool {
         let [method] = interface.methods.as_slice() else {
             return false;
@@ -94,7 +119,11 @@ impl TypeChecker<'_> {
             && fails_textus
     }
 
-    /// `sermo` satisfies the closing contract without an `implet` clause.
+    /// Whether a bare or typed `sermo` satisfies the registered closing contract.
+    ///
+    /// Both the contract definition identity and its empty argument list must
+    /// match; a similarly named interface is insufficient. Returns false if no
+    /// closing role or no conversation shape is known, without emitting errors.
     pub(super) fn builtin_satisfies_closing(
         &self,
         witness: TypeId,
@@ -105,8 +134,16 @@ impl TypeChecker<'_> {
             && self.sermo_shape(witness).is_some()
     }
 
-    /// Authenticate a retained native resource lease by kind, without
-    /// exposing constructors for its native identifier.
+    /// Type a conversation's request for a retained native resource identifier.
+    ///
+    /// Returns `None` without checking arguments when the receiver or method name
+    /// does not match. A recognized call accepts no explicit type arguments and
+    /// requires a target supporting resource identity; rejection checks argument
+    /// expressions for further diagnostics and returns `Some(error_type)`.
+    /// Otherwise checks one owned `textus` argument and a `numerus` result with
+    /// alternate exit `textus`. Argument or error-sink diagnostics do not replace
+    /// that result type. Authenticating the kind and retained lease is outside
+    /// this routine; accepting the call does not prove the resource exists.
     pub(super) fn check_sermo_resource_id(
         &mut self,
         receiver_ty: TypeId,
@@ -148,8 +185,14 @@ impl TypeChecker<'_> {
         Some(ret)
     }
 
-    /// `s.close()` on a conversation: `bivalens`, failing with `textus`.
-    /// `None` when the receiver is not a `sermo` or the method is not `close`.
+    /// Type `close()` on a bare or typed conversation as `bivalens` failing with `textus`.
+    ///
+    /// Returns `None` without checking arguments for other receivers or method
+    /// names. Explicit type arguments or any value arguments are checked for
+    /// additional errors, diagnosed, and return `Some(error_type)`. A valid call
+    /// checks the current alternate-exit context via `reject_failable_call` but
+    /// retains `Some(bivalens)` even if that check emits an error. This routine
+    /// only checks the call contract; it performs no cleanup.
     pub(super) fn check_sermo_close(
         &mut self,
         receiver_ty: TypeId,
@@ -184,9 +227,21 @@ impl TypeChecker<'_> {
         Some(ret)
     }
 
-    /// Warn on every field that can hold a closable value while its owner
-    /// sits on a reference cycle (D8.3 limit: cycles never auto-close).
+    /// Warn about closable retention in possible cycles among local aggregates.
+    ///
+    /// Requires collected struct fields and declared contracts from the same HIR.
+    /// Struct constant fields are excluded; enum common and variant fields are
+    /// all considered. Only local struct/enum definitions are graph vertices,
+    /// though closable payload lookup may inspect collected imported structs.
+    /// Every selected field of a cyclic owner warns if the owner declares closing
+    /// or the field can hold a closable value under the bounded traversal below.
+    ///
+    /// Appends `ClosableInCycle` warnings at field spans without modifying HIR.
+    /// Diagnostic `type` and `field` names are empty without an interner. An empty
+    /// result does not establish that runtime values will be closed.
     pub(super) fn warn_closable_cycles(&mut self, hir: &HirModule) {
+        // Keep field order for diagnostics, but collapse reachability by owner:
+        // one enum vertex represents every possible variant's outgoing fields.
         let mut fields: Vec<(DefId, Span, radix_lexer::Symbol, TypeId)> = Vec::new();
         let mut nodes = FxHashSet::default();
         for item in &hir.items {
@@ -221,6 +276,7 @@ impl TypeChecker<'_> {
             }
             edges.entry(*owner).or_default().extend(targets);
         }
+        // An SCC of size one is cyclic only if it also has an explicit self-edge.
         let component = radix_types::type_graph::strongly_connected_components(&nodes, &edges);
         let mut sizes: FxHashMap<usize, usize> = FxHashMap::default();
         for index in component.values() {
@@ -269,7 +325,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// A genus that declares `implet Closable`.
+    /// Whether `def` explicitly declares the interface selected for the closing role.
+    ///
+    /// Returns false without a registered role or a declaration-table entry.
+    /// This tests nominal membership, not method-signature validity: collection
+    /// keeps declared contracts even when conformance diagnostics were emitted.
+    /// It does not implement the separate built-in `sermo` exception.
     pub(super) fn def_is_closable(&self, def: DefId) -> bool {
         let Some(contract) = self.types.closing_contract else {
             return false;
@@ -279,12 +340,15 @@ impl TypeChecker<'_> {
             .is_some_and(|declared| declared.iter().any(|c| c.contract == contract))
     }
 
-    /// Whether a value of `ty` can be, or contain, a closable value.
+    /// Whether the supported type forms expose a closable payload for a warning.
     ///
-    /// A genus off every cycle is looked through: its own fields never warn,
-    /// so the field that holds it must. A genus on a cycle is not, because its
-    /// fields warn for themselves and the field that merely points at it would
-    /// repeat them.
+    /// Conversations, the closing interface itself, and structs declaring closing
+    /// qualify directly. Other noncyclic structs are inspected through their
+    /// instance fields. Cyclic structs are not expanded because their own fields
+    /// are checked separately, avoiding duplicate warnings at incoming references.
+    /// `seen` is shared across a field's search to avoid revisiting definitions.
+    /// Beyond depth 64 the search returns false, so this is not an exhaustive
+    /// proof of absence. Enum payloads are not expanded here.
     fn type_holds_closable(
         &self,
         ty: TypeId,
@@ -317,7 +381,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether an instance field of `def` can hold a closable value.
+    /// Search collected nonconstant fields, sharing the caller's depth and visited set.
+    ///
+    /// A missing struct row returns false. Nested field types use the same cycle
+    /// predicate as the owner graph; no nominal fields are synthesized here.
     fn struct_fields_hold_closable(
         &self,
         def: DefId,
@@ -334,7 +401,12 @@ impl TypeChecker<'_> {
     }
 }
 
-/// Nominal types a field of `ty` can reference, through any container.
+/// Append nominal struct/enum references visible through supported type wrappers.
+///
+/// Nominal definitions are leaves: their fields produce separate graph edges in
+/// the caller. Existing output is retained, duplicates are allowed, and branches
+/// deeper than 64 are omitted. Handles must belong to `types`; this helper does
+/// not resolve inference variables or restrict references to local definitions.
 fn referenced_nominals(
     types: &radix_types::TypeTable,
     ty: TypeId,
@@ -356,7 +428,13 @@ fn referenced_nominals(
     }
 }
 
-/// Type arguments a composite type stores values of.
+/// Append child type handles used by the cycle and closable-payload searches.
+///
+/// Follows the listed collection, reference, alias, async, and aggregate forms;
+/// map keys and values and both async exit types are included. Applied types
+/// contribute the base and type arguments, not size arguments. Nominal fields,
+/// function signatures, and unlisted type forms are not traversed. The caller
+/// owns recursion, depth limits, and visited-definition tracking.
 fn child_types(ty: &Type, out: &mut Vec<TypeId>) {
     match ty {
         Type::Array(inner)

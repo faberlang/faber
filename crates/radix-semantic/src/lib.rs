@@ -1,109 +1,168 @@
-//! Semantic analysis for Faber: collection, resolution, HIR lowering,
-//! typechecking, and post-typecheck analyses.
+//! Semantic analysis from parsed Faber syntax to analyzed HIR and companion facts.
 //!
-//! `radix-semantic` owns the boundary between parsed syntax and the typed HIR
-//! consumed by backend-independent analysis and code generation, plus its
-//! coupled satellites: the `@ cli` source model, reader-locale packs,
-//! portable file interfaces, builtins/kernel registries, and the HIR
-//! lowering entry. It runs the semantic pass order, owns the shared resolver
-//! and type table, and decides when a partially analyzed program is too
-//! compromised to lower further.
+//! This crate owns declaration collection, resolution, AST-to-HIR lowering,
+//! typechecking, and post-typecheck analyses. It also exposes the locale, import
+//! interface, annotation, and diagnostic models those phases share. Parsing lives
+//! in `radix-parser`; HIR node definitions live in `radix-hir`. Module/package
+//! assembly, target dispatch, MIR lowering, and code emission live downstream.
 //!
-//! PASS ORDER
-//! ==========
-//! The canonical pass registry and execution order live in [`passes`]. In
-//! outline: collect → resolve → HIR lowering → typecheck → air-unroll →
-//! air-purity → borrow → definite-assignment → exhaustiveness → return-path →
-//! lint.
+//! [`analyze_with_cli`] is the execution coordinator; [`passes`] indexes the
+//! individual analyses. Input is a parsed `Program`, its mutable `Interner`, and
+//! caller-supplied [`PassConfig`] context, including portable import interfaces.
+//! Analysis creates one resolver and type/index arena, lowers HIR with its
+//! presentation sidecar, then types it before folds, legality checks, eligible
+//! AIR rewrites, access/region facts, mode/flow checks, and configured lints.
+//! Source-preserving Faber output probes AIR transforms on clones instead.
 //!
-//! ERROR HANDLING
-//! ==============
-//! Collection, resolution, and HIR lowering errors stop the pipeline before
-//! later passes would have to interpret invalid inputs. Typecheck and later
-//! analyses collect diagnostics into one [`SemanticResult`]. Warnings flow
-//! through the same diagnostics vector, but [`SemanticResult::success`] treats
-//! [`SemanticErrorKind::Warning`] as non-fatal.
+//! Definition-coherence errors stop before lowering. Missing names at use sites
+//! may reach lowering to collect more diagnostics, but any error at the next
+//! gate discards HIR. Typecheck and later diagnostics accumulate; some later
+//! passes skip unreliable input, yet HIR and facts can still be returned on
+//! failure. Use [`SemanticResult::success`], not HIR presence, as the success gate.
+//! Warnings alone are non-fatal; an unsupported region shape fails closed with
+//! a diagnostic rather than silently substituting approximate region facts.
 //!
-//! INVARIANTS
-//! ==========
-//! - HIR lowering sits after AST resolve and before HIR typecheck.
-//! - The resolver is the definition identity source for names created before
-//!   lowering.
-//! - The type table is shared across passes so `TypeId` values remain valid for
-//!   the whole semantic result.
-//! - Target-specific policy is expressed through [`PassConfig`]; this module
-//!   only runs the passes that configuration enables.
+//! All returned IDs are local to this run's arenas and resolver. Keep them with
+//! the supplied interner and carried side tables; HIR alone is not a complete
+//! analyzed application. `radix-module` consumes this result, builds the
+//! [`AnalyzedApplication`] snapshot, and applies further admission/target policy.
+//! The coordinator mutates the interner and analysis-owned state and returns
+//! diagnostics as data; it does not read embed files, launch tools, emit output,
+//! or run the resulting program. File/locale loading APIs exposed by submodules
+//! have their own effects; the driver supplies their resolved data here.
 
+/// Derived storage-origin and transfer-site facts for analyzed HIR.
 pub mod access_facts;
+/// Coherent analyzed snapshots and the target-qualification boundary.
 pub mod analyzed_application;
+/// Annotation schema collection and application validation before HIR lowering.
 pub mod annotation_contract;
+/// Read-only broadcast cotangent reduction-axis queries.
 pub mod broadcast_reduction;
+/// Capability queries derived from one snapshot's semantic authorities.
 pub mod capability;
+/// Companion identity allocation conventions owned by `radix-types::companion_abi`.
 pub use radix_types::companion_abi;
+/// Checks that resolved references belong to a consumer's definition table.
 pub mod def_id_closure;
+/// Semantic diagnostic kinds, structured arguments, and warning severity policy.
 pub mod error;
+/// Compiler contract-marker recognition and field-free EVM profile refusals.
 pub mod evm_contract;
+/// Lowering and rendering of tensor shape terms in the shared index arena.
 pub mod figura;
+/// Canonical Faber source spelling for semantic types.
 pub mod format_type;
+/// Function effect, capture, and call-graph facts for analyzed snapshots.
 pub mod function_facts;
+/// Index identities from `radix-types` and alias-argument substitution support.
 pub mod index;
+/// Shape constraints, inference substitutions, and finalization.
 pub mod index_infer;
+/// Strict and broadcast-aware unification of index expressions.
 pub mod index_unify;
+/// Path-join lattice used by definite-assignment analysis.
 pub mod init_state;
+/// Driver-supplied embed contents/rejections and literal payload encoding.
 pub mod insere;
+/// Precision types and assignability rules re-exported from `radix-types`.
 pub mod instans_precision;
+/// List-to-tensor admission, shape classification, and literal inspection.
 pub mod lista_tensor_conversio;
+/// Two-dimensional matrix shape lowering and validation.
 pub mod matrix_shape;
+/// Numeric width policy from `radix-types` and conversion-hint recognition.
 pub mod numeric_width;
+/// Pass registry; the execution coordinator is [`analyze_with_cli`].
 pub mod passes;
+/// Portable declaration/import identities distinct from local `DefId`s.
 pub mod qualified_identity;
+/// Recognition of compiler-owned library contract-role annotations.
 pub mod radix_contract;
+/// Function lane annotations and backward-companion identity metadata.
 pub mod radix_lane;
+/// Resolved definition/import use sites consumed by package and output planning.
 pub mod resolved_use;
+/// Lexical scope lookup, definition registration, and imported interface remapping.
 pub mod scope;
+/// Runtime shape equalities retained at recoverable call/return boundaries.
 pub mod shape_obligations;
+/// Compatibility re-exports of the analyzed-application qualification API.
 pub mod target_qualification;
+/// Named/positional template-hole analysis independent of syntax and HIR.
 pub mod template_holes;
+/// Type and rank policy for tensor/matrix coordinate brackets.
 pub mod tensor_bracket;
+/// Tensor edge-policy fact carriers re-exported from `radix-hir`.
 pub mod tensor_edge_policy;
+/// Canonical tensor element specifications and conversion-pair enumeration.
 pub mod tensor_element_lattice;
+/// Complete tensor type-argument and construction/reshape policy.
 pub mod tensor_type_directed;
+/// Position-keyed tuple labels kept outside semantic tuple type identity.
 pub mod tuple_labels;
+/// Semantic-facing re-exports of `radix-types` and access-marker policy helpers.
 pub mod types;
+/// Single-dimensional vector width lowering and validation.
 pub mod vector_width;
 
+/// Compiler-injected types, builtin definitions, and conversion rows.
 pub mod builtins;
+/// Target-independent CLI annotation model and command-mount validation.
 pub mod cli;
+/// Typed-HIR lowerability classification without target tool execution.
 pub mod coverage;
+/// Portable file export snapshots remapped into each importer's arenas.
 pub mod file_interface;
 mod file_interface_default;
+/// Residual `faber:` import recognition and fail-closed module resolution.
 pub mod kernel;
+/// Direct cursor-call/local provenance shared with escape checking.
 pub mod live_tuus_cursor;
+/// Reader pack schemas, validation, loading, and registry surface projection.
 pub mod locale;
+/// AST-to-HIR lowering and its coupled presentation sidecar.
 pub mod lower;
+/// In-memory semantic fixtures and diagnostic assertions, available only in tests.
 #[cfg(test)]
 #[path = "test_support.rs"]
 pub mod test_support;
+/// Hash-map implementation re-exported from `handroll` for semantic table APIs.
 pub use handroll::FxHashMap;
+/// Hash-set implementation re-exported from `handroll` for semantic set APIs.
 pub use handroll::FxHashSet;
+/// Lowering result carrier; its HIR/presentation contract is owned by [`lower`].
 pub use lower::LoweredProgram;
+/// Target-tagged annotation parser owned by `lower::annotation`.
 pub use lower::annotation::try_parse_nondum_annotation;
+/// Tensor element admissibility predicate owned by [`numeric_width`].
 pub use numeric_width::is_tensor_element_type;
+/// Tensor element conversion policy owned by [`numeric_width`].
 pub use numeric_width::tensor_element_conversio_allowed;
+/// HIR definition identities and annotation carriers owned by `radix-hir`.
 pub use radix_hir::{DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue};
 
+/// Diagnostic argument lookup and quoting; schema types come from `radix-diagnostics`.
 pub mod catalog;
+/// Semantic error/warning catalog schemas and structured help rendering.
 pub mod catalog_semantic;
+/// Lexer/parser catalog schemas and structured message/help rendering.
 pub mod catalog_syntax;
+/// Argument lookup/quoting helpers owned by [`catalog`].
 pub use catalog::{arg_value, quote_arg};
+/// Semantic diagnostic schema lookup owned by [`catalog_semantic`].
 pub use catalog_semantic::semantic_spec;
+/// Syntax diagnostic lookup/rendering functions owned by [`catalog_syntax`].
 pub use catalog_syntax::{lex_spec, parse_message, parse_spec};
 
 use radix_diagnostics::DiagnosticSpec;
 
-/// Every diagnostic spec across the syntax and semantic catalogs plus the
-/// foundation locale specs. Reader-locale packs validate their
-/// templates against this list.
+/// Assemble the diagnostic schema used to validate reader-locale templates.
+///
+/// Returns a fresh vector in foundation, lexer, parser, semantic-error, then
+/// warning order. Each entry describes a code and its named arguments, not a
+/// diagnostic emitted for a source program. Entries follow the catalog lists;
+/// this function neither sorts nor deduplicates them and performs no I/O.
 pub fn all_diagnostic_specs() -> Vec<DiagnosticSpec> {
     let mut specs = vec![
         radix_diagnostics::locale_suggestion_spec(),
@@ -138,15 +197,18 @@ pub fn all_diagnostic_specs() -> Vec<DiagnosticSpec> {
 
 use crate::file_interface::{FileExportKind, FileInterface};
 use crate::locale::{LocalePack, TypeBindingKind};
+/// Access-fact carriers and providers owned by [`access_facts`].
 pub use access_facts::{
     AccessFact, AccessFactTable, DeadSourceFact, DeadSourceReason, analyze_access_facts,
     analyze_access_facts_with_types,
 };
+/// Analyzed snapshot/view and qualification API owned by [`analyzed_application`].
 pub use analyzed_application::{
     AnalysisStamp, AnalyzedApplication, AnalyzedApplicationDriverFields, AnalyzedApplicationError,
     AnalyzedApplicationParts, AnalyzedModuleApplicationView, PackageImportIdentities,
     QualificationStatus, TargetQualification, qualify_for_target,
 };
+/// Contract schema/application carriers and operations owned by [`annotation_contract`].
 pub use annotation_contract::{
     AnnotationAttachmentTarget, AnnotationContract, AnnotationContractField,
     AnnotationContractMetadata, AnnotationContractRegistry, ContractFieldType,
@@ -154,7 +216,9 @@ pub use annotation_contract::{
     analyze as analyze_annotation_contracts, collect_local_contracts, register_imported_contract,
     validate_applications as validate_annotation_contract_applications,
 };
+/// Reduction-axis query exposed by [`broadcast_reduction`] from `radix-types`.
 pub use broadcast_reduction::compute_cotangent_reduction_axes;
+/// Capability vocabulary and derived-query facade exposed by [`capability`].
 pub use capability::{
     CAPABILITY_VOCABULARY_VERSION, CapabilityAnswer, CapabilityFamily, CapabilityKind,
     CapabilityQueries, CapabilityQuery, CapabilityReason, CapturePosture, CaptureRequirement,
@@ -169,58 +233,77 @@ pub use capability::{
     ReturnedBorrowProvenance, SolvedIndexedIdentity, TypeCapabilityAnswer, TypeCapabilityKind,
     TypeCapabilityProof, TypeCapabilityQueries, TypeCapabilitySummary, TypeProof, TypeSummary,
 };
+/// Definition-table closure queries and diagnostics owned by [`def_id_closure`].
 pub use def_id_closure::{
     DEF_ID_CLOSURE_CODE, DEF_ID_CLOSURE_ISSUE, check_def_id_closure, def_id_closure_gaps,
     emit_def_table_name, missing_emit_def_diagnostic, resolved_reference_defs,
 };
+/// Diagnostic taxonomy owned by [`error`]; warnings share the error carrier.
 pub use error::{SemanticError, SemanticErrorKind, WarningKind};
+/// Shape syntax diagnostics, lowering, and rendering owned by [`figura`].
 pub use figura::{
     FIGURA_NOT_INDEX_PARAM_MSG, FIGURA_TYPE_PARAM_IN_INDEX_MSG, FIGURA_UNKNOWN_INDEX_MSG,
     SPARSA_INCOMPLETE_MSG, SPARSA_MISSING_FIGURA_MSG, TENSOR_INCOMPLETE_MSG,
     TENSOR_MISSING_FIGURA_MSG, format_figura, i64s_from_literal_index, lower_figura_expr,
 };
+/// Canonical semantic type renderer owned by [`format_type`].
 pub use format_type::format_faber_type;
+/// Function effect/capture/call fact API owned by [`function_facts`].
 pub use function_facts::{
     CaptureFact, CaptureMode, FunctionFact, FunctionFactTable, analyze_function_facts,
 };
+/// Type-table-local index identities exposed by [`index`] from `radix-types`.
 pub use index::{IndexExpr, IndexId, IndexVar, RuntimeExtentId};
+/// Index constraints, solver state, and rejection labels owned by [`index_infer`].
 pub use index_infer::{
     INCOMPATIBLE_INDEX_MSG, IndexConstraint, IndexInferError, IndexInferState,
     MISSING_TENSOR_SHAPE_MSG, SCALAR_TO_TENSOR_CONVERSIO_MSG, TENSOR_ELEMENT_CONVERSIO_MSG,
     TENSOR_SHAPE_CONVERSIO_MSG, TENSOR_TO_SCALAR_CONVERSIO_MSG,
 };
+/// Strict/broadcast index unifier and its errors, owned by [`index_unify`].
 pub use index_unify::{IndexUnifier, IndexUnifyError};
+/// Definite-assignment lattice owned by [`init_state`].
 pub use init_state::InitState;
+/// Precision identity exposed by [`instans_precision`] from `radix-types`.
 pub use instans_precision::InstansPrecision;
+/// Matrix shape diagnostics and queries owned by [`matrix_shape`].
 pub use matrix_shape::{
     MATRIX_INCOMPLETE_MSG, MATRIX_MISSING_FIGURA_MSG, MATRIX_SHAPE_TWO_DIM_MSG,
     literal_matrix_shape, lower_matrix_shape_expr,
 };
+/// Numeric width and tensor element policy exposed by [`numeric_width`].
 pub use numeric_width::{
     DECIMAL_INDEX_SCALAR_MSG, DECIMAL_TENSOR_MEDIA_MSG, NumericWidth, TENSOR_ELEMENT_NUMERIC_MSG,
     TENSOR_INDEX_VECTOR_MSG,
 };
 use passes::companion_predeclare::CompanionPredeclarations;
+/// Portable identity builders/carriers owned by [`qualified_identity`].
 pub use qualified_identity::{
     QualifiedDeclKind, QualifiedIdentity, QualifiedIdentityTable, build_qualified_identities,
 };
 use radix_hir::{HirModule, HirPresentation};
+/// Lane and backward-companion metadata owned by [`radix_lane`].
 pub use radix_lane::{RadixBackward, RadixLane, RadixLaneMetadata};
 use radix_lexer::Interner;
 use radix_syntax::Program;
 use radix_target::Target;
+/// Resolved use-site fact carriers/providers owned by [`resolved_use`].
 pub use resolved_use::{
     ResolvedUse, ResolvedUseIndex, ResolvedUseKey, ResolvedUseKind, analyze_resolved_uses,
 };
+/// Resolver, lexical scope, and conversion-registration API owned by [`scope`].
 pub use scope::{
     BareVariantLookup, CommuneField, ConversionPair, ConversionRow, ConversionRowConflict,
     QualifiedVariantPathLookup, Resolver, Scope, ScopeId, ScopeKind, Symbol, SymbolKind,
 };
+/// Runtime shape-boundary obligations owned by [`shape_obligations`].
 pub use shape_obligations::{
     RuntimeSizeBinding, ShapeObligationTable, ShapeRelation, ShapeRelationBoundary,
 };
 use std::collections::BTreeMap;
+/// Edge-policy carriers exposed by [`tensor_edge_policy`] from `radix-hir`.
 pub use tensor_edge_policy::{ResolvedTensorEdgePolicy, TensorEdgePolicyTable, TensorShiftContext};
+/// Semantic type/arena/access vocabulary exposed by [`types`] from `radix-types`.
 pub use types::{
     ATOMIC_ELEMENT_MSG, AccessMarker, BuiltinTensorEdgePolicy, CollectionKind, CollectionTypeSpec,
     FuncSig, GenericBindingSource, GenericParamDescriptor, GenericParamSort, GenericWitness,
@@ -238,59 +321,82 @@ pub use types::{
     is_intervallum_bound_type, lookup_collection_type_spec, lookup_primitive_type_spec,
     lookup_tensor_family_type_spec, primitive_type_specs, tensor_family_type_specs,
 };
+/// Vector width diagnostics and queries owned by [`vector_width`].
 pub use vector_width::{
     VECTOR_INCOMPLETE_MSG, VECTOR_MISSING_WIDTH_MSG, VECTOR_WIDTH_SINGLE_DIM_ISSUE,
     VECTOR_WIDTH_SINGLE_DIM_MSG, VectorWidthError, is_vector_width_shape, literal_vector_width,
     lower_vector_width_expr,
 };
 
-/// Final semantic product for a parsed program.
+/// Semantic state and diagnostics from one parsed program's analysis.
 ///
-/// `hir` is absent when an earlier hard diagnostic made downstream phases
-/// unreliable. `types` is still returned so diagnostic consumers can inspect
-/// whatever type state earlier passes established, and `diagnostics` contains
-/// both fatal diagnostics and non-fatal warnings.
+/// Early collection/resolution/lowering failure returns no HIR or access facts
+/// but preserves available type, resolver, and annotation state for diagnostics.
+/// Once the post-lowering gate passes, later errors do not remove the HIR;
+/// [`Self::success`] is therefore the required success predicate, not `hir.is_some()`.
+///
+/// Carry this state with the interner passed to analysis. IDs and side tables
+/// belong to the same run and must not be combined with another module's arenas.
+/// This is not itself an `AnalyzedApplication` or proof of target lowerability.
 pub struct SemanticResult {
+    /// Lowered and subsequently analyzed tree, or `None` when an early gate
+    /// discarded it. `Some` can still contain incomplete types after errors.
     pub hir: Option<HirModule>,
 
-    /// The one typed-HIR access-fact table constructed after AIR passes.  A
-    /// failed pre-HIR result carries `None`; every successful result carries
-    /// the table consumed by the region handoff.
+    /// Typed-HIR access facts constructed once, after eligible AIR passes.
+    /// `None` means analysis stopped at an early gate; `Some` is carried even
+    /// when later diagnostics make the result unusable.
     pub access_facts: Option<AccessFactTable>,
 
-    /// Region facts from the same run's single region-engine handoff. A
-    /// failed pre-HIR result carries `None`; every successful result carries
-    /// the facts the borrow passes already consumed (`None` only when the
-    /// engine rejected an unsupported control-flow shape). The analyzed
-    /// application consumes these carried facts instead of re-running the
-    /// engine.
+    /// Region-engine result built from this HIR and the carried access table,
+    /// then passed to mode/borrow checks without recomputation. `None` means an
+    /// early gate stopped analysis or region construction failed. Engine gaps
+    /// produce a diagnostic unless resolution already owns the rejection;
+    /// absence must not be read as an empty set of borrow relationships.
     pub region_facts: Option<crate::passes::borrow_region::RegionFacts>,
 
-    /// Presentation sidecar produced by the same lowering pass that produced
-    /// `hir`. Travels with the HIR value into the driver's `AnalyzedModule`; the
-    /// semantic passes themselves stay trivia-blind.
+    /// Presentation sidecar from the same HIR lowering, updated by applicable
+    /// rewrites and carried to the driver. Empty sentinel presentation when
+    /// HIR is absent; semantic analyses otherwise stay trivia-blind.
     pub presentation: HirPresentation,
+    /// Type/index arena for every type and shape ID in this result, including
+    /// partial entries on failure. Owning the arena does not prove typing succeeded.
     pub types: TypeTable,
+    /// Definition and scope metadata used to interpret this run's `DefId`s.
     pub resolver: Resolver,
+    /// Function lane choices and backward-companion identities collected from
+    /// annotations and updated by applicable specialization/unroll passes.
     pub radix_lanes: RadixLaneMetadata,
+    /// Local/imported contract schemas and validated applications keyed by span.
+    /// May be partial after contract diagnostics; not a separate success marker.
     pub annotation_contracts: AnnotationContractMetadata,
+    /// Registered GPU builtin definition IDs paired with MIR builtin identities.
+    /// These are resolver registration facts, not a list of calls observed in HIR.
     pub gpu_builtins: Vec<(radix_hir::DefId, radix_types::MirKernelBuiltin)>,
     /// Runtime shape relations retained after static typechecking for
-    /// recoverable call, function-entry, and return boundary checks.
+    /// recoverable call, function-entry, and return boundary checks. An empty
+    /// table means no relations were retained, or analysis stopped before checking.
     pub shape_obligations: ShapeObligationTable,
-    /// Resolved policy callbacks reached through `limes` intrinsic calls.
+    /// Resolved policy callbacks reached through `limes` intrinsic calls; empty
+    /// when no policies were recorded, including before typechecking on failure.
     pub tensor_edge_policies: TensorEdgePolicyTable,
-    /// Per-kernel, per-device inferred width and range requirements. Reports
-    /// travel with typed HIR into the compiled module boundary.
+    /// Per-kernel/device inferred width, range, and admission requirements.
+    /// Default-empty if earlier errors skipped kernel legality/requirements;
+    /// carrying a report does not establish support for a selected device.
     pub kernel_requirements: passes::kernel_requirements::KernelRequirementsReport,
+    /// Accumulated errors and warnings in pipeline append order, not source order.
+    /// Empty means no findings, but success still requires HIR and access facts.
     pub diagnostics: Vec<SemanticError>,
 }
 
 impl SemanticResult {
-    /// Return whether this result is usable by later compiler stages.
+    /// Whether HIR and access facts are present and no diagnostic is an error.
     ///
-    /// Warnings are intentionally non-fatal here; callers that want stricter
-    /// policy must inspect `diagnostics` themselves.
+    /// Warnings are non-fatal here; callers imposing warnings-as-errors must do
+    /// so separately. This predicate does not inspect region-fact presence,
+    /// validate cross-table coherence, or perform driver/target qualification.
+    /// Production analysis supplies those invariants through its construction
+    /// and diagnostics; manually assembled results do not acquire them here.
     pub fn success(&self) -> bool {
         self.hir.is_some()
             && self.access_facts.is_some()
@@ -305,57 +411,68 @@ impl SemanticResult {
     }
 }
 
-/// Target and caller policy for optional semantic analyses.
+/// Caller-supplied semantic policy and already resolved source/import context.
 ///
-/// Collection, name resolution, lowering, and typechecking are always part of
-/// semantic analysis. These flags cover later HIR analyses whose value depends
-/// on the target or caller: Rust enables borrow analysis, while other current
-/// targets keep exhaustiveness and lint checks without enforcing Rust ownership
-/// rules.
+/// Collection, resolution, lowering, and typechecking always run until a hard
+/// early gate stops analysis. These fields select later analyses and transforms
+/// and supply portable import/locale/embed data; this coordinator does not
+/// discover files. String binding keys must match the program's import bindings.
+/// Target identity influences analysis but is not target availability or backend
+/// qualification. [`Self::base`] supplies an import-free starting configuration.
 pub struct PassConfig {
+    /// Target identity used by target-tagged checks and rewrite policy; it does
+    /// not prove a backend feature is compiled in or an output route exists.
     pub target: Target,
+    /// Select the legacy combined mode/borrow path instead of mode-only checks.
+    /// Both consume the same region facts; mode checks are never disabled.
     pub borrow_analysis: bool,
+    /// Run pattern exhaustiveness checks. Return-path analysis still runs when false.
     pub exhaustiveness: bool,
+    /// Run visibility/style lints and advisory complexity budgets. Does not
+    /// disable type, flow, cursor-escape, kernel, or route-legality checks.
     pub lint: bool,
-    /// Namespace member names exported through imported file bindings.
+    /// Imported binding -> member name -> declared visibility for exported names.
+    /// Empty means no caller-supplied export name table.
     pub namespace_exports:
         BTreeMap<String, BTreeMap<String, crate::passes::visibility_annotation::VisibilityTier>>,
-    /// Per-binding same-package flag supplied by the program/discovery caller.
-    /// Missing bindings are treated as cross-package (fail closed).
+    /// Imported binding -> whether it belongs to the same package. Missing
+    /// entries are treated as cross-package, failing closed for visibility.
     pub namespace_seams: BTreeMap<String, bool>,
-    /// All target top-level names (including module-private) keyed by binding.
+    /// Imported binding -> every top-level declared name -> visibility, including
+    /// module-private names. Supports distinguishing inaccessible from absent names.
     pub namespace_declarations:
         BTreeMap<String, BTreeMap<String, crate::passes::visibility_annotation::VisibilityTier>>,
-    /// Portable typed export interfaces keyed by import binding name.
+    /// Portable typed export interfaces keyed by the consumer's import binding.
+    /// Imported types/definitions are remapped into this run's arenas; an empty
+    /// map supplies no file interfaces and does not request filesystem discovery.
     pub file_interfaces: BTreeMap<String, FileInterface>,
-    /// Optional reader-locale pack for source type surface bindings.
+    /// Reader pack already selected by the caller, used for type spellings,
+    /// intrinsic families, imported surface projection, and diagnostic names.
+    /// `None` supplies no additional pack bindings; this is not locale discovery.
     pub locale_pack: Option<LocalePack>,
-    /// Import path templates (`§name` → path mapping) from `[paths.templates]`.
+    /// Import template name -> path mapping used by path validation.
+    /// `None` supplies no configured templates; analysis does not resolve files.
     pub import_path_templates: Option<BTreeMap<String, String>>,
-    /// Per-function cyclomatic-complexity warning budget; `None` uses the
-    /// baked default ([`passes::complexity::DEFAULT_COMPLEXITY_BUDGET`]).
+    /// Advisory cyclomatic-complexity budget per non-kernel function; `None`
+    /// selects `passes::complexity::DEFAULT_COMPLEXITY_BUDGET`. Used only with lint.
     pub complexity_budget: Option<u32>,
-    /// Advisory per-function complexity budget for `@ nucleum` kernel
-    /// entries; `None` uses the baked kernel default
-    /// ([`passes::complexity::DEFAULT_KERNEL_COMPLEXITY_BUDGET`]). Warns
-    /// only — it never gates kernel admission.
+    /// Separate advisory budget for kernel entries; `None` selects
+    /// `passes::complexity::DEFAULT_KERNEL_COMPLEXITY_BUDGET`. Used only with lint,
+    /// warns without gating kernel admission.
     pub kernel_complexity_budget: Option<u32>,
-    /// Build-time embed files the driver resolved for `insere` initializers
-    /// (DECISIONS D8.10). Empty outside a driver file context.
+    /// Driver-resolved embed contents or path rejections, keyed by authored
+    /// `insere` path. Empty outside file context; analysis never reads the files.
     pub insere_files: crate::insere::InsereFiles,
-    /// The analyzed source text, so a diagnostic or runtime trap can quote
-    /// the expression a span covers (ruling 19(i)). `None` outside a driver
-    /// file context.
+    /// Source text whose byte offsets match HIR spans, retained where diagnostics
+    /// or trap metadata need expression text. `None` when no text was supplied.
     pub source_text: Option<std::sync::Arc<str>>,
-    /// Fold literal-only float expressions to one literal (F9 ruling 31).
-    /// Turned off by callers that must keep the author's expression text
-    /// (the Faber re-emit behind `faber format` and `faber convert`); the
-    /// Faber and FHIR targets never fold either, see
-    /// [`PassConfig::folds_literal_floats`].
+    /// Permit literal-only float folding unless the target preserves source.
+    /// Callers retaining authored expressions opt out; Faber/FHIR never fold
+    /// regardless of this flag. See [`Self::folds_literal_floats`].
     pub fold_literal_floats: bool,
-    /// The kernel safe switch (`--safe`, `safe = true`): every kernel runs at
-    /// the default tier whatever its annotation says. See
-    /// [`passes::kernel_tier`].
+    /// Normalize kernel tier annotations to the default tier before typechecking.
+    /// Implements the caller's safe-mode policy; false preserves authored tiers
+    /// for the later legality and device-requirement analyses.
     pub deny_kernel_tiers: bool,
 }
 
@@ -368,11 +485,14 @@ impl PassConfig {
         self.fold_literal_floats && !matches!(self.target, Target::HirFaber | Target::HirFhir)
     }
 
-    /// Target-neutral base analysis configuration.
+    /// Construct the shared-analysis baseline with no import or source context.
     ///
-    /// Runs shared semantic passes without Rust-only borrow/lifetime checks.
-    /// Target selection and qualification happen after
-    /// [`AnalyzedApplication`] construction.
+    /// Uses Faber as the target tag, enables exhaustiveness and lints with
+    /// default complexity budgets, selects mode-only checks, and preserves
+    /// kernel tiers. Float folding is permitted by its flag but remains off
+    /// for this source-preserving target. Optional context is absent and maps
+    /// are empty; callers install their selected target and context explicitly.
+    /// This constructor does not perform target qualification.
     #[must_use]
     pub fn base() -> Self {
         Self {
@@ -395,12 +515,13 @@ impl PassConfig {
         }
     }
 
-    /// Historical target-shaped configuration.
+    /// Construct the baseline tagged with `target` for legacy single-shot callers.
     ///
-    /// Prefer [`PassConfig::base`] plus explicit target qualification for new
-    /// application-lane work. Rust still enables borrow analysis here so legacy
-    /// single-shot callers keep their prior behavior until fully migrated.
-    /// Borrow analysis is Rust-only; every other target keeps base analysis.
+    /// Only the target and borrow-path flag differ from [`Self::base`]: Rust
+    /// selects the combined mode/borrow path, other targets keep mode-only
+    /// checks. New driver callers use `base`, install target/context, and apply
+    /// qualification after snapshot construction. Neither constructor verifies
+    /// backend availability or proves that code generation will accept the HIR.
     #[must_use]
     pub fn for_target(target: Target) -> Self {
         let mut base = Self::base();
@@ -410,16 +531,18 @@ impl PassConfig {
     }
 }
 
-/// Run Rust borrow/lifetime analysis as an explicit target qualification step.
+/// Preserve the Rust borrow-qualification API without semantic lifetime simulation.
 ///
-/// Base analysis already ran target-neutral mode checks via
-/// [`passes::borrow::analyze_modes`]. This filters to Rust-only conflict issues
-/// so mode diagnostics are not duplicated.
+/// Currently delegates to the retired `analyze_rust_lifetime` hook, which ignores
+/// all three inputs and returns `Ok(())`. It does not inspect HIR, mutate state,
+/// or invoke a Rust compiler. Declared access/mode checks run during base semantic
+/// analysis; precise Rust borrow checking belongs to the generated program's
+/// compiler. Success here is therefore not a lifetime-safety proof.
 ///
 /// # Errors
 ///
-/// Returns Rust borrow/lifetime diagnostics as a list of [`SemanticError`]s
-/// when the program violates Rust's ownership rules.
+/// Currently never returns `Err`; the result shape is retained for callers at
+/// the target-qualification boundary.
 pub fn qualify_rust_borrow(
     hir: &HirModule,
     resolver: &Resolver,
@@ -428,21 +551,17 @@ pub fn qualify_rust_borrow(
     passes::borrow::analyze_rust_lifetime(hir, resolver, types)
 }
 
-/// Whether a diagnostic is a use-site-only name-resolution miss that may let
-/// the pre-lowering gate proceed.
+/// Classify the three missing-use-name kinds allowed past the pre-lowering gate.
 ///
-/// The pre-lowering gate ("stop before converting syntax") exists because HIR
-/// lowering assumes definition identities are coherent. Errors that break
-/// that contract — collect-phase/definition failures (duplicates, broken
-/// imports, alias cycles, unknown definitions) and any pre-lowering shape,
-/// context, or lowering-kind errors — must keep the gate firing. Missing-symbol
-/// misses on *uses* (an `UndefinedVariable` / `UndefinedFunction` /
-/// `UndefinedMember` on an expression or pattern) do not corrupt the
-/// definition table: the lowerer records and continues past them, so the gate
-/// lets lowering run and the lowerer's diagnostics fold in before the
-/// post-lowering complete-set gate stops the pipeline. Classification is
-/// deliberately CONSERVATIVE — anything not in this family keeps the gate
-/// firing; the post-lowering complete-set gate is the backstop.
+/// Matches only `VariableUndefined`, `FunctionUndefined`, and `MemberUndefined`.
+/// These use-site misses allow lowering to add diagnostics without invalidating
+/// the definition table; the post-lowering gate still rejects the full error set.
+/// Every other kind, including warnings, returns false. The caller separately
+/// tests severity before treating false as a reason to stop.
+///
+/// Classification uses only the kind, not span, phase, or diagnostic arguments.
+/// Producers must reserve these kinds for missing uses, not definition-coherence
+/// failures. Collection/import/alias/shape errors must keep the early gate closed.
 #[must_use]
 pub fn is_use_site_only_error(diag: &SemanticError) -> bool {
     matches!(
@@ -453,16 +572,42 @@ pub fn is_use_site_only_error(diag: &SemanticError) -> bool {
     )
 }
 
-/// Run semantic analysis on a parsed program without CLI mount context.
+/// Analyze a parsed program with no mounted CLI context.
+///
+/// Equivalent to [`analyze_with_cli`] with `cli_program == None`, including its
+/// interner-coherence precondition, mutation, and diagnostic-return policy. This
+/// does not disable ordinary CLI source lowering; it supplies no external mounts.
+///
+/// # Panics
+///
+/// May panic if syntax contains symbols outside the supplied interner.
 pub fn analyze(program: &Program, config: &PassConfig, interner: &mut Interner) -> SemanticResult {
     analyze_with_cli(program, config, interner, None)
 }
 
-/// Run the semantic pipeline, optionally validating mounted CLI declarations.
+/// Run semantic analysis and optionally supply mounted CLI declaration context.
 ///
-/// CLI metadata participates during HIR lowering because command mounts depend
-/// on resolved declarations but become HIR-level entrypoint metadata for later
-/// code generation.
+/// `program` must come from parsing with the supplied `interner`: all symbols in
+/// syntax and optional CLI metadata must resolve there. `config` supplies the
+/// selected reader context and portable import data; analysis creates fresh type
+/// and resolver arenas, remapping imports rather than reusing producer-local IDs.
+/// It may intern builtin, localized, or synthesized names even when analysis fails.
+///
+/// CLI metadata participates in HIR lowering because mounts refer to resolved
+/// declarations and become entrypoint metadata. `None` means no external mount
+/// context, not a prohibition on CLI declarations in `program`.
+///
+/// Failures are accumulated in [`SemanticResult::diagnostics`], not returned as
+/// `Result::Err`. Definition-coherence or post-lowering errors return an early
+/// result without HIR; later errors may retain partial HIR and facts. Always call
+/// [`SemanticResult::success`] before building an analyzed snapshot or handing
+/// state downstream. Warnings do not fail that predicate. Source reading, embed
+/// resolution, output writing, and target tool execution remain caller-owned.
+///
+/// # Panics
+///
+/// May panic if syntax or CLI metadata contains symbols outside `interner`.
+/// This is a caller-coherence violation, not malformed-source error recovery.
 pub fn analyze_with_cli(
     program: &Program,
     config: &PassConfig,
@@ -475,9 +620,8 @@ pub fn analyze_with_cli(
     let mut resolver = Resolver::new();
     let mut radix_lanes = RadixLaneMetadata::default();
 
-    // Analysis setup: builtin genera plus the compiler-shipped conversion
-    // rows (CTR-04) seed before user declaration collection so enrollment can
-    // never shadow them.
+    // Seed builtin genera and conversion rows before collecting user declarations
+    // so enrollment checks see the compiler-owned rows and cannot shadow them.
     crate::builtins::register(&mut resolver, &mut types, interner);
     crate::builtins::register_frame_types_if_needed(
         program,
@@ -587,7 +731,8 @@ pub fn analyze_with_cli(
         Err(e) => diagnostics.extend(e),
     }
 
-    // Local `@ annotatio` contracts, then imported schemas, then applications.
+    // Contract applications need both local declarations and remapped imported
+    // schemas before lowering consumes their normalized payloads.
     let annotation_contracts = collect_annotation_contract_metadata(
         program,
         &resolver,
@@ -682,8 +827,8 @@ pub fn analyze_with_cli(
         &mut tensor_edge_policies,
     ) {
         Ok(()) => {
-            // Build-time embeds fold to their file's literal once typecheck
-            // has typed each from its slot (st1 R5); nothing later sees one.
+            // Embeds need the expected slot type to select text versus bytes;
+            // fold only after successful typing, using driver-supplied contents.
             diagnostics.extend(passes::insere_fold::fold(
                 &mut hir,
                 &config.insere_files,
@@ -703,15 +848,16 @@ pub fn analyze_with_cli(
     if !diagnostics.iter().any(SemanticError::is_error) {
         diagnostics.extend(passes::filum_independence::check(&hir, &types, interner));
     }
-    // Module constants: top-level `fixum`/`varia` stores are an error (D5.7),
-    // then compile-time evaluation. Folding rewrites constant initializers before any
-    // later pass or backend reads them; it needs the finished types.
+    // Module constant evaluation needs finished types and must replace
+    // initializers before later passes or backends consume them. Ordinary
+    // top-level stores are rejected instead of becoming implicit runtime state.
     diagnostics.extend(passes::statica::reject_top_level_bindings(&hir, interner));
     if !diagnostics.iter().any(SemanticError::is_error) {
         diagnostics.extend(passes::statica::fold_with_imports(
             &mut hir, &types, interner, &resolver,
         ));
-        // Local `fixum T x = e` constants (D5.10) reuse the constants' evaluator.
+        // Local constants share the evaluator so they obey the same static
+        // expression policy as module constants.
         if !diagnostics.iter().any(SemanticError::is_error) {
             diagnostics.extend(passes::local_constants::check(
                 &hir,
@@ -721,12 +867,12 @@ pub fn analyze_with_cli(
                 &resolver,
             ));
         }
-        // `praefixum` bodies: transitive purity and static cycles (D8.6);
-        // the driver evaluates them on the MIR runner afterwards.
+        // Check transitive purity and static cycles before the driver can
+        // evaluate `praefixum` bodies through the MIR runner.
         diagnostics.extend(passes::praefixum::check(&hir, &types, interner));
     }
-    // Kernel legality (gpu-reset rule 12) reads the typed HIR before any AIR
-    // rewrite reshapes it, and only when typecheck left types it can trust.
+    // Kernel legality needs trustworthy typed bodies in their original shape,
+    // before AIR transforms can erase the constructs it must classify.
     if !diagnostics.iter().any(SemanticError::is_error) {
         let legality = passes::kernel_legality::check(
             &hir,
@@ -779,10 +925,9 @@ pub fn analyze_with_cli(
     // nodes would be unreliable, and a decline would describe a purity problem
     // the program does not have.
     //
-    // The Faber target re-emits authored source and never lowers this HIR to
-    // MIR or codegen, so it runs both passes on clones for their diagnostics
-    // only: the unit keeps the authored loop (the rewrite synthesizes untyped
-    // literals the source never had), while the declines stay observable.
+    // Faber re-emits the authored loop instead of the execution-oriented rewrite,
+    // so probe clones for diagnostics. Keep the retained tree, presentation, and
+    // lane identities together rather than carrying witnesses for discarded nodes.
     if !diagnostics.iter().any(SemanticError::is_error) {
         if config.target == Target::HirFaber {
             let mut hir_probe = hir.clone();
@@ -806,12 +951,10 @@ pub fn analyze_with_cli(
         }
     }
 
-    // BRI-2: construct the sole typed-HIR fact table only after both AIR
-    // passes, hand the same borrowed table to region inference, then carry it
-    // forward for the analyzed-application snapshot. An engine gap fails
-    // closed: the shape gets the named SEM008 `region_facts_not_built`
-    // diagnostic and region facts stay absent — the block-scope approximation
-    // is never used silently where region facts decide soundness.
+    // Build access facts from the retained tree after eligible AIR rewrites,
+    // then lend that exact table to region inference and carry both forward.
+    // Unsupported region shapes get a named error, not a silent block-scope
+    // approximation; resolution-owned invalid transfers need no duplicate error.
     let access_facts = analyze_access_facts_with_types(&hir, &types);
     let region_facts =
         match passes::borrow_region::analyze_with_interner(&hir, &types, &access_facts, interner) {
@@ -827,9 +970,8 @@ pub fn analyze_with_cli(
     diagnostics
         .extend(passes::fragment_definition::check(&hir, &resolver, &types, interner).errors);
 
-    // G2: target-neutral de/in/ex mode analysis always runs on base analysis.
-    // When borrow_analysis is already on (legacy for_target(Rust)), full
-    // `borrow::analyze` covers modes + Rust lifetime — skip the dual pass.
+    // Declared mode checks apply on every target. The legacy combined path
+    // already includes them, so choosing it must not run mode checks twice.
     if config.borrow_analysis {
         if let Err(e) = passes::borrow::analyze_with_regions(
             &hir,
@@ -882,8 +1024,8 @@ pub fn analyze_with_cli(
         diagnostics.extend(e);
     }
 
-    // `@ ad` handler legality and in-file route uniqueness (A3). AST-only,
-    // so it runs whatever earlier passes reported.
+    // Handler legality and in-file route uniqueness depend only on the AST,
+    // so prior HIR diagnostics do not make these additional findings unreliable.
     if let Err(e) = passes::ad_routes::check(program, interner) {
         diagnostics.extend(e);
     }
@@ -892,7 +1034,8 @@ pub fn analyze_with_cli(
         if let Err(e) = passes::visibility_annotation::check(program, interner) {
             diagnostics.extend(e);
         }
-        // D5.6: a leading `_` on a declared identifier is a style warning.
+        // Identifier spelling is an AST property: normalized HIR names are not
+        // a reliable witness for a leading underscore authored by the user.
         diagnostics.extend(passes::leading_underscore::check(program, interner));
 
         // lint findings include non-fatal warnings (Warning-kind entries);
@@ -961,6 +1104,12 @@ fn run_air_passes(
     diagnostics
 }
 
+/// Construct a failure result that deliberately withholds HIR and access facts.
+///
+/// Preserves the supplied partial arenas, annotation/lane metadata, diagnostics,
+/// and region option, while resetting HIR-dependent tables and presentation.
+/// Callers must supply the diagnostics explaining failure; this helper adds none.
+/// Even an empty diagnostic list cannot make this result pass `success()`.
 pub(crate) fn early_semantic_result(
     types: TypeTable,
     resolver: Resolver,
@@ -988,10 +1137,10 @@ pub(crate) fn early_semantic_result(
     }
 }
 
-/// A presentation for a result that never reached lowering.
+/// Empty presentation for a result with no retained HIR, even if lowering ran.
 ///
-/// No HIR exists here, so there is no real program-end boundary; the sidecar
-/// is deliberately empty.
+/// The zero anchor and default span are sentinels, not source boundaries; all
+/// witness/attachment collections are empty and no region is recorded.
 pub(crate) fn empty_presentation() -> HirPresentation {
     HirPresentation {
         owners: Vec::new(),
@@ -1027,6 +1176,9 @@ pub(crate) fn empty_presentation() -> HirPresentation {
     }
 }
 
+/// Collect local schemas, add imported contracts, then validate applications.
+/// Failure in either fallible step appends diagnostics and substitutes an empty
+/// registry/application map so the coordinator can still reach its shared gate.
 fn collect_annotation_contract_metadata(
     program: &Program,
     resolver: &Resolver,
@@ -1057,13 +1209,18 @@ fn collect_annotation_contract_metadata(
     }
 }
 
+/// Reconstruct imported annotation schemas against importer-local definitions.
+/// Missing struct identities/metadata or unknown targets are skipped; unknown
+/// field types are filtered out. This helper emits no diagnostics, so it must
+/// not be mistaken for full validation of an arbitrary interface snapshot.
 fn install_imported_annotation_contracts(
     file_interfaces: &BTreeMap<String, FileInterface>,
     resolver: &Resolver,
     interner: &mut Interner,
     registry: &mut AnnotationContractRegistry,
 ) {
-    // BO-D-4: build name → DefId once (imported structs are stable for this pass).
+    // Imported struct identities stay fixed during installation. Index names
+    // once rather than rescanning every imported struct for every export.
     let mut imported_struct_by_name = handroll::FxHashMap::default();
     for (def_id, _fields, _methods, _type_params) in resolver.imported_file_structs() {
         if let Some(sym) = resolver.get_symbol(def_id) {
@@ -1112,6 +1269,9 @@ fn install_imported_annotation_contracts(
     }
 }
 
+/// Find the consumer-side definition for an exported contract name.
+/// Prefer an ordinary resolver lookup, then fall back to the imported-struct
+/// name index. `None` means neither lookup found a binding; no file is loaded.
 fn imported_struct_def_id(
     resolver: &Resolver,
     interner: &mut Interner,
@@ -1125,6 +1285,8 @@ fn imported_struct_def_id(
     imported_struct_by_name.get(member_name).copied()
 }
 
+/// Intern catalog generic names before typechecking's immutable name lookups.
+/// Both receiver and namespace intrinsic catalogs share this prerequisite.
 fn intern_catalog_generic_names(interner: &mut Interner) {
     for entry in radix_intrinsics::INTRINSICS {
         for param in entry.generic {
@@ -1138,17 +1300,19 @@ fn intern_catalog_generic_names(interner: &mut Interner) {
     }
 }
 
+/// Install absent locale type aliases and canonical intrinsic method symbols.
+/// Primitive aliases carry a concrete type ID; parameterized families receive
+/// name-only aliases interpreted by lowering. Existing bindings win. Special
+/// frame/error/policy types stay out of the value namespace to avoid collisions.
 fn register_locale_pack_type_spellings(
     pack: &LocalePack,
     resolver: &mut Resolver,
     types: &mut TypeTable,
     interner: &mut Interner,
 ) {
-    // Intrinsic-locale (L3): pre-intern canonical intrinsic names so the
-    // typecheck seam can rewrite a localized surface method spelling to its
-    // canonical symbol on the HIR (lint and MIR lowering then match canonical
-    // registry names unchanged). No-op for packs without an `[intrinsics]`
-    // section (la: identity-by-absence).
+    // Pre-intern canonical method names so typechecking can replace localized
+    // surface symbols while lint and MIR lowering keep matching catalog names.
+    // A pack with no intrinsic mappings requires no canonical-name additions.
     for canonical in pack.intrinsics.keys() {
         interner.intern(canonical);
     }
@@ -1174,12 +1338,10 @@ fn register_locale_pack_type_spellings(
             }
             let ty = match binding.kind {
                 TypeBindingKind::Primitive(prim) => Some(types.primitive(prim)),
-                // Collections and the tensor family are parameterized shapes
-                // (no bare `TypeId`); their spellings register as name-only
-                // aliases and lower through dedicated type syntax.
-                // Census relational names are reader-surface rows only in S2;
-                // no bare `TypeId` until the S3/S4 type surface lands. Frame and
-                // tensor-edge-policy rows were skipped above.
+                // Parameterized families have no bare TypeId here: register
+                // name-only aliases and let dedicated type syntax supply their
+                // arguments. Special frame/error/edge-policy rows were skipped
+                // above and do not reach this match.
                 TypeBindingKind::Collection(_)
                 | TypeBindingKind::TensorFamily(_)
                 | TypeBindingKind::ModularWord

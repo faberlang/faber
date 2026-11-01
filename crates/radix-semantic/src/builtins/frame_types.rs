@@ -1,15 +1,37 @@
 //! Compiler-owned frame stream types (`scrinium`, `status`, `sermo`, `meus`,
 //! `tuus`).
 //!
-//! Registers frame types in the resolver and injects corresponding HIR items
-//! when the program uses frame operations (`ad`, `meus`, `tuus`). Does not
-//! own lowering or codegen of frame operations; those live in the respective
-//! MIR and codegen crates.
+//! The frame stream surface — streaming an `ad` endpoint, exchanging frames
+//! through a conversation — is compiler-owned, so its types are builtins
+//! rather than library declarations. This module registers the five types
+//! in the resolver (only when the program needs them; the gateway is
+//! [`program_needs_frame_types`]) and injects the matching HIR items at
+//! lowering, again gated on the same scan. It also owns the type-constructor
+//! helpers (`scrinium<T>`, `sermo<O, R>`, the directional views) that
+//! resolution, typechecking, and lowering share, so every phase spells a
+//! frame type the same way.
+//!
+//! What deliberately lives elsewhere: the semantic rules for streaming and
+//! conversation typing (the typecheck passes), lowering and codegen of frame
+//! operations (the MIR and codegen crates), and the reader spellings of the
+//! type names (the locale packs; the constants here are the canonical
+//! names).
+//!
+//! Failure policy: registration and injection emit no diagnostics and touch
+//! nothing but the shared resolver, type table, and interner. Every
+//! registration is guarded by a type-namespace lookup, so the functions are
+//! idempotent and never shadow an existing binding. Registration must keep
+//! its side effects in release builds too — see the note on
+//! `define_builtin_symbol`.
 
 use crate::{Primitive, Resolver, SymbolKind, Type, TypeId, TypeTable};
 use radix_hir::{DefId, HirEnum, HirField, HirId, HirItem, HirItemKind, HirStruct, HirVariant};
 use radix_lexer::{Interner, Span};
 
+/// Canonical names of the five frame types.
+///
+/// Reader locale packs may surface other spellings (`channel` for `sermo`
+/// under `en`); these constants are the resolver and HIR identities.
 const SCRINIUM_NAME: &str = "scrinium";
 const STATUS_NAME: &str = "status";
 const SERMO_NAME: &str = "sermo";
@@ -17,9 +39,20 @@ const MEUS_NAME: &str = "meus";
 const TUUS_NAME: &str = "tuus";
 
 /// WHY: alias keeps the field-table signature readable; the function-pointer
-/// type is structural and reused across every builtin frame field.
+/// type is structural and reused across every builtin frame field. Taking
+/// `&Resolver` (not just `&mut TypeTable`) lets a field pick a
+/// registration-dependent type, which `status` needs.
 type FieldTypeFn = fn(&mut TypeTable, &Resolver) -> TypeId;
 
+/// The `scrinium` envelope fields, in declaration order.
+///
+/// Order and length are load-bearing beyond this table: the typecheck
+/// collector reads the registered field symbols back and zips them against
+/// its own parallel name/type arrays, so a row added, removed, or reordered
+/// here must be mirrored there or the struct silently typechecks with the
+/// wrong field types. `data` is typed `T` at injection; the closure here
+/// supplies the resolution-time view. Nullable envelope fields are unions
+/// with `nihil` rather than optional types at this level.
 const SCRINIUM_FIELDS: &[(&str, FieldTypeFn)] = &[
     ("id", |types, _| types.primitive(Primitive::Textus)),
     ("parent_id", |types, _| {
@@ -48,9 +81,9 @@ const SCRINIUM_FIELDS: &[(&str, FieldTypeFn)] = &[
 fn define_builtin_symbol(resolver: &mut Resolver, symbol: crate::Symbol) {
     // The registration is a side effect: it must happen in every profile. A
     // `debug_assert!` around the call itself compiles the whole expression out
-    // of release builds, which dropped every builtin frame symbol (`sermo`,
-    // `scrinium`, `status`, `meus`, `tuus`) and made release reject programs a
-    // debug build accepts.
+    // of release builds, which once dropped every builtin frame symbol
+    // (`sermo`, `scrinium`, `status`, `meus`, `tuus`) and made release reject
+    // programs a debug build accepts.
     let defined = resolver.define(symbol);
     debug_assert!(
         defined.is_ok(),
@@ -58,14 +91,32 @@ fn define_builtin_symbol(resolver: &mut Resolver, symbol: crate::Symbol) {
     );
 }
 
+/// The `status` lifecycle variants, in declaration order.
+///
+/// One row per state a frame stream can report; the injected HIR enum keeps
+/// this order, and the typecheck collector registers the same rows so
+/// patterns resolve against them.
 const STATUS_VARIANTS: &[&str] = &["request", "item", "byte", "bulk", "done", "error", "cancel"];
 
+/// Whether one `scrinium` field may be omitted when a frame is constructed.
+///
+/// Only `status` and `data` are required; the remaining envelope attributes
+/// are optional. The typecheck collector consults this row when it builds
+/// the builtin struct-field table (optional fields also receive the
+/// `Option<T>` carrier there, because the LLVM lane lays nullable fields out
+/// that way).
 #[must_use]
 pub fn scrinium_field_sponte(name: &str) -> bool {
     !matches!(name, "status" | "data")
 }
 
-/// Register compiler-owned frame types in the resolver.
+/// Register the compiler-owned frame types in the resolver.
+///
+/// Registers `scrinium`, `status`, `sermo`, `meus`, and `tuus` in this fixed
+/// order, each guarded by a type-namespace lookup (idempotent, never
+/// shadowing). The resolver records each definition id in its own slot,
+/// which is what the `*_def_id` accessors and the type constructors below
+/// key on; without registration those answer `None`/bare types.
 pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
     register_scrinium(resolver, types, interner);
     register_status(resolver, types, interner);
@@ -74,6 +125,11 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
     register_tuus(resolver, types, interner);
 }
 
+/// Define `scrinium<T>` as a struct symbol and record its field list.
+///
+/// The recorded field symbols are what the typecheck collector zips against
+/// its own field arrays when it builds the struct-field table for the
+/// builtin; see the invariant note on [`SCRINIUM_FIELDS`].
 fn register_scrinium(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
     let name = interner.intern(SCRINIUM_NAME);
     if resolver.lookup_type(name).is_some() {
@@ -96,6 +152,7 @@ fn register_scrinium(resolver: &mut Resolver, types: &mut TypeTable, interner: &
     resolver.register_builtin_scrinium(def_id, field_symbols);
 }
 
+/// Define the `status` enum and its seven lifecycle variants.
 fn register_status(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
     let name = interner.intern(STATUS_NAME);
     if resolver.lookup_type(name).is_some() {
@@ -133,6 +190,11 @@ fn register_status(resolver: &mut Resolver, types: &mut TypeTable, interner: &mu
     resolver.register_builtin_status(def_id);
 }
 
+/// Shared shape of the two directional views (`meus`, `tuus`): a struct
+/// symbol plus a resolver slot filled through `register_id`.
+///
+/// The views carry no fields of their own; their payload type exists only
+/// at the type level (see [`directional_view_payload_type_id`]).
 fn register_directional_view(
     resolver: &mut Resolver,
     types: &mut TypeTable,
@@ -160,18 +222,23 @@ fn register_directional_view(
     register_id(resolver, def_id);
 }
 
+/// Register the outbound half-stream view `meus<T>` (frames written toward
+/// the conversation peer, `da`/`fini`).
 fn register_meus(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
     register_directional_view(resolver, types, interner, MEUS_NAME, |resolver, def_id| {
         resolver.register_builtin_meus(def_id);
     });
 }
 
+/// Register the inbound half-stream view `tuus<T>` (frames read from the
+/// conversation peer, `accipe`/`cursor`).
 fn register_tuus(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
     register_directional_view(resolver, types, interner, TUUS_NAME, |resolver, def_id| {
         resolver.register_builtin_tuus(def_id);
     });
 }
 
+/// Define `sermo`, the conversation carrier, as a struct symbol.
 fn register_sermo(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
     let name = interner.intern(SERMO_NAME);
     if resolver.lookup_type(name).is_some() {
@@ -190,35 +257,45 @@ fn register_sermo(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut
     resolver.register_builtin_sermo(def_id);
 }
 
+/// The builtin `scrinium` definition id, when the frame types were
+/// registered.
 #[must_use]
 pub fn scrinium_def_id(resolver: &Resolver) -> Option<DefId> {
     resolver.builtin_scrinium_def_id()
 }
 
+/// The builtin `status` definition id, when the frame types were registered.
 #[must_use]
 pub fn status_def_id(resolver: &Resolver) -> Option<DefId> {
     resolver.builtin_status_def_id()
 }
 
+/// The builtin `sermo` definition id, when the frame types were registered.
 #[must_use]
 pub fn sermo_def_id(resolver: &Resolver) -> Option<DefId> {
     resolver.builtin_sermo_def_id()
 }
 
+/// The builtin `meus` definition id, when the frame types were registered.
 #[must_use]
 pub fn meus_def_id(resolver: &Resolver) -> Option<DefId> {
     resolver.builtin_meus_def_id()
 }
 
+/// The builtin `tuus` definition id, when the frame types were registered.
 #[must_use]
 pub fn tuus_def_id(resolver: &Resolver) -> Option<DefId> {
     resolver.builtin_tuus_def_id()
 }
 
+/// The bare `scrinium` struct type, before a payload is applied.
 pub fn scrinium_type_id(types: &mut TypeTable, def_id: DefId) -> TypeId {
     types.intern(Type::Struct(def_id))
 }
 
+/// `scrinium<T>`: the frame envelope applied to one payload type. The
+/// payload parameter is the injected struct's `T`, so `data` has type `T`
+/// inside the applied frame.
 pub fn scrinium_payload_type_id(
     types: &mut TypeTable,
     def_id: DefId,
@@ -231,16 +308,26 @@ pub fn scrinium_payload_type_id(
     ))
 }
 
+/// The `status` enum type; `None` exactly when [`status_def_id`] is `None`
+/// (frame types not registered).
 pub fn status_type_id(types: &mut TypeTable, resolver: &Resolver) -> Option<TypeId> {
     status_def_id(resolver).map(|def_id| types.intern(Type::Enum(def_id)))
 }
 
+/// The bare `sermo` carrier type (see [`sermo_typed_type_id`] for the
+/// conversation-typed form).
 pub fn sermo_type_id(types: &mut TypeTable, def_id: DefId) -> TypeId {
     types.intern(Type::Struct(def_id))
 }
 
-/// `sermo<O, R>` (DECISIONS D6.11). `sermo<valor, valor>` is the bare
-/// carrier (D6.12), so the loose form has exactly one `TypeId`.
+/// `sermo<O, R>`: the conversation type keyed by what the caller sends (`O`,
+/// the opener and any later `meus` frames) and what each item frame returns
+/// (`R`).
+///
+/// The loose spelling `sermo` means `sermo<valor, valor>`, and that one
+/// application is interned as the bare carrier itself, so the loose form has
+/// exactly one `TypeId`: callers can compare against [`sermo_type_id`]
+/// without knowing which spelling the source used.
 pub fn sermo_typed_type_id(
     types: &mut TypeTable,
     def_id: DefId,
@@ -262,15 +349,23 @@ pub fn sermo_typed_type_id(
 }
 
 /// Static view of a conversation type: bare `sermo` or `sermo<O, R>`.
+///
+/// The caller must pass a type already resolved past inference; the
+/// typecheck `sermo_route` helpers (the primary consumers) resolve inferred
+/// types before classifying.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SermoShape {
-    /// Bare `sermo`, meaning `sermo<valor, valor>`.
+    /// Bare `sermo`, which means `sermo<valor, valor>`.
     Bare,
     /// `sermo<O, R>` from a Faber route or a written annotation.
     Typed { opener: TypeId, reply: TypeId },
 }
 
 /// Classify `ty` (already resolved past inference) as a conversation type.
+///
+/// Returns `None` when `ty` is not a conversation type at all — including an
+/// applied form whose base is not the builtin `sermo`, or one whose
+/// arguments are not exactly two type arguments.
 #[must_use]
 pub fn sermo_shape(types: &TypeTable, sermo_def: DefId, ty: TypeId) -> Option<SermoShape> {
     match types.get(ty) {
@@ -294,15 +389,19 @@ pub fn sermo_shape(types: &TypeTable, sermo_def: DefId, ty: TypeId) -> Option<Se
     }
 }
 
-/// Marker argument on a `meus<T>` view whose peer is a Faber handler: the
-/// handler cannot read later frames (two-way handlers are deferred, D6.11),
-/// so `da` on it is a compile error. Typecheck-only; finalize erases it.
+/// Marker argument on a `meus<T>` view whose peer is a Faber handler.
+///
+/// A Faber-side handler cannot read later frames (two-way handlers are a
+/// deferred feature), so `da` on such a view is a compile error. The marker
+/// is the second applied argument that distinguishes the closed view. It is
+/// typecheck-only: finalization erases it, and no backend ever sees it.
 #[must_use]
 pub fn closed_meus_marker(types: &mut TypeTable) -> TypeId {
     types.primitive(Primitive::Numquam)
 }
 
-/// `meus<T>` whose outbound side is closed toward a Faber handler.
+/// `meus<T>` whose outbound side is closed toward a Faber handler; see
+/// [`closed_meus_marker`] for what the closure means.
 pub fn closed_meus_type_id(types: &mut TypeTable, meus_def: DefId, payload_ty: TypeId) -> TypeId {
     let base = types.intern(Type::Struct(meus_def));
     let marker = closed_meus_marker(types);
@@ -315,10 +414,13 @@ pub fn closed_meus_type_id(types: &mut TypeTable, meus_def: DefId, payload_ty: T
     ))
 }
 
-/// Compile-time-only erasure of conversation typing (D6.11: the wire is
-/// unchanged). `sermo<O, R>` becomes the bare `sermo` carrier and a closed
-/// `meus<T>` becomes `meus<T>`, so every backend keeps matching the shapes it
-/// already knows. `None` when `ty` needs no erasure.
+/// Compile-time-only erasure of conversation typing.
+///
+/// `sermo<O, R>` becomes the bare `sermo` carrier and a closed two-argument
+/// `meus` application becomes plain `meus<T>`: the wire format is unchanged
+/// by conversation typing, so every backend keeps matching the shapes it
+/// already knows. Returns `None` when `ty` needs no erasure (not an applied
+/// conversation type).
 #[must_use]
 pub fn erase_conversation_type(
     types: &mut TypeTable,
@@ -340,6 +442,8 @@ pub fn erase_conversation_type(
     None
 }
 
+/// `meus<T>` / `tuus<T>`: a directional half-stream view applied to one
+/// payload type.
 pub fn directional_view_payload_type_id(
     types: &mut TypeTable,
     view_def: DefId,
@@ -352,17 +456,24 @@ pub fn directional_view_payload_type_id(
     ))
 }
 
-/// Return whether the parsed program needs compiler-owned frame types registered.
+/// Return whether the parsed program needs the frame types registered.
 ///
-/// Answers fail-closed: if the walker refuses to descend past its depth limit
-/// the scan is incomplete, so the builtins are registered rather than reporting
-/// "not used" for a subtree that was never read. The refused depth is recorded
-/// on the visitor for callers that can report it.
+/// The scan looks for a stream expression (`ad`), a `meus`/`tuus` member
+/// view, a type position naming any frame type — canonical, historical
+/// English, or reader-locale spelling — and, before any of that, an import
+/// of `norma:db`, whose values own private compiler frame leases even when
+/// the consumer never spells a frame type itself.
+///
+/// Answers fail-closed: if the walker refuses to descend past its depth
+/// limit the scan is incomplete, so the builtins are registered rather than
+/// reporting "not used" for a subtree that was never read. The refused depth
+/// is recorded on the visitor for callers that can report it.
 #[must_use]
 ///
 /// `locale_pack` supplies reader spellings of the sermo view methods
-/// (`s.recv<T>()` under en is `s.tuus<T>()`, DECISIONS D6.16); member names
-/// are not canonicalized before semantic analysis.
+/// (`s.recv<T>()` under en is `s.tuus<T>()`) and of the type names; member
+/// names are not canonicalized before semantic analysis, so both spellings
+/// must be recognized here.
 pub fn program_needs_frame_types(
     program: &radix_syntax::Program,
     interner: &Interner,
@@ -383,6 +494,8 @@ pub fn program_needs_frame_types(
         return true;
     }
 
+    /// First-match scanner: `found` latches at the first frame use so the
+    /// walk can stop early instead of visiting the whole program.
     struct FrameUsageVisitor<'a> {
         interner: &'a Interner,
         locale_pack: Option<&'a crate::locale::LocalePack>,
@@ -484,7 +597,13 @@ pub fn program_needs_frame_types(
     visitor.found || visitor.depth_exceeded.is_some()
 }
 
-/// Append builtin frame type items to lowered HIR when the program uses them.
+/// Append the builtin frame type items to lowered HIR when the program
+/// uses them.
+///
+/// The same needs-scan gates injection and registration. Injection order is
+/// fixed — `status`, `scrinium`, `sermo`, `meus`, `tuus` — and each item is
+/// skipped when the list already carries its definition id, so a repeated
+/// injection cannot duplicate an item.
 pub fn inject_hir_items(
     items: &mut Vec<HirItem>,
     resolver: &mut Resolver,
@@ -500,6 +619,9 @@ pub fn inject_hir_items(
     inject_directional_view(items, resolver, types, interner, TUUS_NAME, tuus_def_id);
 }
 
+/// Append the `scrinium<T>` struct: the envelope fields with `data: T`, and
+/// `status` typed through the registered builtin (fallback `ignotum` only
+/// if `status` was somehow never registered).
 fn inject_scrinium(
     items: &mut Vec<HirItem>,
     resolver: &mut Resolver,
@@ -556,6 +678,8 @@ fn inject_scrinium(
     });
 }
 
+/// Append the `status` enum, rebuilding its variants from the registered
+/// rows so declaration order is preserved exactly as registered.
 fn inject_status(
     items: &mut Vec<HirItem>,
     resolver: &mut Resolver,
@@ -594,6 +718,8 @@ fn inject_status(
     });
 }
 
+/// Append the payload-generic struct for one directional view (`meus<T>` or
+/// `tuus<T>`). No fields: the payload exists only at the type level.
 fn inject_directional_view(
     items: &mut Vec<HirItem>,
     resolver: &mut Resolver,
@@ -631,6 +757,10 @@ fn inject_directional_view(
     });
 }
 
+/// Append the bare `sermo` carrier struct: no fields and no type
+/// parameters. Conversation typing is compile-time-only — finalization
+/// erases the applied forms, so the backends only ever meet this bare
+/// carrier.
 fn inject_sermo(
     items: &mut Vec<HirItem>,
     resolver: &mut Resolver,

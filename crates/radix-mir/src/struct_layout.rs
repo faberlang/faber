@@ -1,21 +1,23 @@
-//! Genus kernel-parameter layout law (gpu-reset C4-6a, ruling (d)).
+//! Byte layout of plain `genus` records shared by device admission, the kernel ABI,
+//! record projections, and the runner's record-row codec. General semantic-to-layout
+//! classification lives in `layout`; it cannot resolve fields without validation metadata.
 //!
-//! TARGET: device kernels that receive a `genus` by value. The struct is laid
-//! out as a C-style struct: fields in DECLARATION order (taken from
-//! `MirValidationContext::struct_field_order`, never the unordered
-//! `struct_fields` map and never interner `Symbol` order), each at the next
-//! offset rounded up to its alignment. Scalars `i8`/`u8` are 1/1,
-//! `i16`/`u16`/`f16`/`bf16` are 2/2, `f32`/`i32`/`u32` are 4/4, `int`
-//! (`numerus`, i64) and `u64` are 8/8, `vector<_, size 2>` is 8/8, `vector<_, size 4>` is
-//! 16/16. The struct alignment is the maximum field alignment and the struct
-//! size is rounded up to it.
+//! `resolve_struct_layout` reads a direct struct type and the matching type/layout tables,
+//! declaration-order list, field-type map, generic parameters, and optional/opaque flags in
+//! `MirValidationContext`. Field symbols belong to the accompanying interner. The order list,
+//! not map iteration or symbol order, determines offsets; callers must supply coherent facts.
 //!
-//! `vector<_, size 3>` is a packed 12-byte, 4-aligned field; that arm is not
-//! admitted yet and fails closed by name (`Vec3PackedNotYet`). The register
-//! alignment that `layout.rs` reports for width 3 (16) is never read here.
+//! Admitted scalars and literal-capacity scalar arrays use their byte alignment. Vectors with
+//! four-byte elements admit widths two and four, aligned to their size. Width three is refused:
+//! its packed field layout would differ from the register alignment reported by `layout`.
+//! Each field starts at its next aligned offset; the final size is padded to the maximum
+//! field alignment and limited to `MAX_STRUCT_LAYOUT_BYTES`.
 //!
-//! The device gate and the kernel ABI read it (C4-6b); no emitter or dispatcher
-//! does yet.
+//! Resolution returns a named refusal rather than guessing a representation. It allocates an
+//! owned layout but does not mutate the context, emit diagnostics, or perform I/O. Type/index
+//! IDs must be valid in the supplied arenas and field aliases must terminate. Cumulative padded
+//! field arithmetic must fit `u32`; the size ceiling is checked only after packing. The resulting
+//! layout accompanies ABI resource reflection; resolving it alone does not admit a device program.
 
 use crate::{
     MirDeviceVectorLayout, MirDeviceViewElement, MirLayoutKind, MirScalarLayout, MirType,
@@ -25,29 +27,44 @@ use radix_lexer::Symbol;
 use radix_types::{IndexExpr, IndexId, Primitive, Type, TypeId};
 use serde::{Deserialize, Serialize};
 
-/// Largest admitted struct, in bytes.
+/// Maximum padded byte size accepted by `resolve_struct_layout`; equality is allowed.
 pub const MAX_STRUCT_LAYOUT_BYTES: u32 = 4096;
 
-/// One field of a resolved struct layout.
+/// One declaration-ordered field in a resolved record's byte layout.
+///
+/// Values returned by `resolve_struct_layout` have aligned, non-overlapping field ranges.
+/// Public construction and deserialization do not themselves enforce those properties.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirStructField {
+    /// Field identity in the validation context's interner, not a sort key.
     pub name: Symbol,
+    /// Byte offset from the start of the record, including preceding padding.
     pub offset: u32,
+    /// Field byte size, excluding padding before or after this field.
     pub size: u32,
+    /// Required byte alignment; nonzero for layouts returned by the resolver.
     pub align: u32,
+    /// Scalar or vector carrier; for a bounded scalar array this names the cell, not its count.
     pub element: MirDeviceViewElement,
 }
 
-/// A resolved genus parameter layout: fields in declaration order.
+/// Owned layout of a plain record, usable for parameters and record-valued buffer cells.
+///
+/// Resolver-produced layouts retain declaration order and round the total size to `align`.
+/// They contain at least one field, although zero-capacity array fields can have zero size.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirStructLayout {
+    /// Instance fields in the order supplied by `struct_field_order`, never symbol order.
     pub fields: Vec<MirStructField>,
+    /// Padded record size in bytes; at most `MAX_STRUCT_LAYOUT_BYTES` on successful resolution.
     pub size: u32,
+    /// Maximum field alignment in bytes, also the alignment of the whole record.
     pub align: u32,
 }
 
-/// Why a type has no struct layout. One variant per refusal row of ruling (d),
-/// plus the structural refusals that keep the resolver total.
+/// Named reason why the shared record-layout resolver cannot supply a byte layout.
+///
+/// These reasons describe this resolver's admitted subset, not language-level type errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StructLayoutRefusal {
     /// The type is not a `genus` (`Type::Struct`).
@@ -58,19 +75,29 @@ pub enum StructLayoutRefusal {
     OpaqueGenus,
     /// A genus with no instance fields.
     EmptyGenus,
+    /// A scalar boolean has no admitted record-field encoding here.
     Bool,
+    /// A double-precision field is outside the admitted record scalar set.
     F64,
+    /// An inline nested struct would require recursive record layout.
     NestedGenus,
     /// A generic genus, a generic type parameter, or `Type::Applied`.
     Generic,
+    /// A positional tuple field has no record-field layout here.
     Tuple,
+    /// A structural record field has no record-field layout here.
     Record,
+    /// An unbounded or ranged array field is not a fixed scalar row.
     List,
+    /// A map or ledger requires runtime-owned storage.
     Map,
+    /// A set requires runtime-owned storage.
     Set,
+    /// A dense or sparse tensor field is not an inline scalar/vector field.
     Tensor,
     /// A `sponte` (optional) or nullable (`T ∪ none`) field.
     Nullable,
+    /// Text, ASCII, or character fields are not admitted record data.
     Text,
     /// `vector<_, size 3>`: packed 12 bytes / align 4, not admitted yet.
     Vec3PackedNotYet,
@@ -151,11 +178,24 @@ struct FieldSpec {
     element: MirDeviceViewElement,
 }
 
-/// Resolve the byte layout of the `genus` type `ty`.
+/// Resolve a direct `Type::Struct` using the context's declaration-ordered field facts.
+///
+/// The top-level type is not alias-unwrapped; field types and bounded-array element types
+/// are. Field `MirType` layout hints are ignored in favor of semantic type classification.
+/// The result owns its rows and borrows nothing from `ctx`; the context is unchanged.
+/// Callers must keep cumulative padded field arithmetic within `u32`; this is not checked
+/// incrementally by the packer, even though the final size has a much smaller ceiling.
 ///
 /// # Errors
-/// Returns the named refusal for the first field (in declaration order) or the
-/// struct as a whole that the law does not admit.
+/// Returns a whole-record refusal for a non-struct, opaque/generic/empty record, or missing
+/// field facts. Otherwise returns the first field refusal in declaration order. Optional or
+/// nullable field flags take precedence over field classification. Packing can return
+/// `TooLarge`; an oversized individual bounded array instead returns `UnsupportedField`.
+///
+/// # Panics
+/// Panics if a referenced type or index ID is outside the context's arenas. Padding/offset
+/// overflow can also panic when arithmetic overflow checks are enabled. Callers must supply
+/// consistent declaration metadata and terminating alias chains.
 pub fn resolve_struct_layout(
     ty: MirType,
     ctx: &MirValidationContext<'_>,
@@ -206,6 +246,8 @@ pub fn resolve_struct_layout(
     pack_fields(&specs)
 }
 
+/// Classify aliases before layout lookup so unsupported aggregate families retain named
+/// refusals rather than collapsing into a generic layout-table error.
 fn field_spec(
     ctx: &MirValidationContext<'_>,
     name: Symbol,
@@ -254,6 +296,9 @@ fn field_spec(
     }
 }
 
+/// Inline a literal-capacity row of admitted scalar cells. The element tag remains scalar;
+/// the field's total byte size carries the capacity. Nonliteral, overflowing, or oversized
+/// rows are refused before packing; a literal zero capacity is not rejected here.
 fn bounded_array_spec(
     ctx: &MirValidationContext<'_>,
     name: Symbol,
@@ -289,6 +334,8 @@ fn bounded_array_spec(
     })
 }
 
+/// Record storage widths are explicit here: a register/value layout does not by itself
+/// establish a field encoding, particularly for booleans and wide numeric types.
 fn scalar_size_align(scalar: MirScalarLayout) -> Result<(u32, u32), StructLayoutRefusal> {
     match scalar {
         MirScalarLayout::F32 | MirScalarLayout::I32 | MirScalarLayout::U32 => Ok((4, 4)),
@@ -329,7 +376,9 @@ fn vector_spec(
     })
 }
 
-/// The shared C-style packer. Fields are placed in the given order.
+/// Pack already-admitted field specs in declaration order, including final tail padding.
+/// Specs must have nonzero alignments and arithmetic must fit `u32`; the aggregate size
+/// ceiling is checked after packing, not after each field.
 fn pack_fields(specs: &[FieldSpec]) -> Result<MirStructLayout, StructLayoutRefusal> {
     let mut fields = Vec::with_capacity(specs.len());
     let mut offset = 0u32;

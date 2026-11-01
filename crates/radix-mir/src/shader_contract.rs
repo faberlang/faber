@@ -27,6 +27,9 @@ use radix_hir::DefId;
 use radix_lexer::Span;
 use serde::{Deserialize, Serialize};
 
+// Stable message heads for the unsupported-code errors. Each decoder pairs
+// its head with a per-table issue code and carries the offending numeric code
+// as the detail, so a diagnostic identifies the table as well as the value.
 const ERR_SHADER_VERTEX_FORMAT_CODE: &str = "unsupported shader vertex format code";
 const ERR_SHADER_COLOR_TARGET_CODE: &str = "unsupported shader color target format code";
 const ERR_SHADER_TOPOLOGY_CODE: &str = "unsupported shader primitive topology code";
@@ -63,6 +66,8 @@ pub enum ShaderStageIoRole {
     Other,
 }
 
+/// Decode a stage-I/O role from its numeric code.
+///
 /// # Errors
 /// Returns an error when the numeric code is not a canonical stage-I/O role.
 ///
@@ -206,6 +211,8 @@ pub struct ShaderPipelineState {
     pub provenance: ContractProvenance,
 }
 
+/// Decode a canonical vertex input format from its numeric code.
+///
 /// # Errors
 /// Returns an error when the numeric code is not a canonical vertex format.
 pub fn vertex_format_from_code(code: u32) -> Result<MirVertexInputFormat, MirAbiError> {
@@ -221,6 +228,8 @@ pub fn vertex_format_from_code(code: u32) -> Result<MirVertexInputFormat, MirAbi
     }
 }
 
+/// Decode a canonical color-target format from its numeric code.
+///
 /// # Errors
 /// Returns an error when the numeric code is not a canonical color target.
 pub fn color_target_format_from_code(code: u32) -> Result<MirColorTargetFormat, MirAbiError> {
@@ -235,6 +244,8 @@ pub fn color_target_format_from_code(code: u32) -> Result<MirColorTargetFormat, 
     }
 }
 
+/// Decode a canonical primitive topology from its numeric code.
+///
 /// # Errors
 /// Returns an error when the numeric code is not a canonical topology.
 pub fn primitive_topology_from_code(code: u32) -> Result<MirPrimitiveTopology, MirAbiError> {
@@ -250,11 +261,14 @@ pub fn primitive_topology_from_code(code: u32) -> Result<MirPrimitiveTopology, M
     }
 }
 
+/// Decode a canonical depth-compare function from its numeric code.
+///
 /// # Errors
 /// Returns an error when the numeric code is not a canonical depth compare.
 ///
-/// Fail-closed by design (council lock): unknown depth codes error instead of
-/// degrading to `Never`.
+/// Fail-closed by design: an unknown depth-compare code must error rather
+/// than degrade to a default function such as `Never`, which would silently
+/// change which fragments pass the depth test.
 pub fn depth_compare_function_from_code(code: u32) -> Result<MirDepthCompareFunction, MirAbiError> {
     match code {
         1 => Ok(MirDepthCompareFunction::Less),
@@ -272,6 +286,8 @@ pub fn depth_compare_function_from_code(code: u32) -> Result<MirDepthCompareFunc
     }
 }
 
+/// Decode a canonical vertex input step mode from its numeric code.
+///
 /// # Errors
 /// Returns an error when the numeric code is not a canonical input step mode.
 pub fn input_step_mode_from_code(code: u32) -> Result<MirInputStepMode, MirAbiError> {
@@ -286,6 +302,8 @@ pub fn input_step_mode_from_code(code: u32) -> Result<MirInputStepMode, MirAbiEr
     }
 }
 
+/// Decode a canonical varying interpolation mode from its numeric code.
+///
 /// # Errors
 /// Returns an error when the numeric code is not a canonical interpolation.
 pub fn varying_interpolation_from_code(code: u32) -> Result<MirVaryingInterpolation, MirAbiError> {
@@ -301,6 +319,8 @@ pub fn varying_interpolation_from_code(code: u32) -> Result<MirVaryingInterpolat
     }
 }
 
+/// Decode a canonical kernel resource kind from its numeric code.
+///
 /// # Errors
 /// Returns an error when the numeric code is not a canonical resource kind.
 pub fn resource_kind_from_code(code: u32) -> Result<MirKernelResourceKind, MirAbiError> {
@@ -315,6 +335,8 @@ pub fn resource_kind_from_code(code: u32) -> Result<MirKernelResourceKind, MirAb
     }
 }
 
+/// Decode a canonical kernel resource role from its numeric code.
+///
 /// # Errors
 /// Returns an error when the numeric code is not a canonical resource role.
 pub fn resource_role_from_code(code: u32) -> Result<MirKernelResourceRole, MirAbiError> {
@@ -329,6 +351,8 @@ pub fn resource_role_from_code(code: u32) -> Result<MirKernelResourceRole, MirAb
     }
 }
 
+/// Decode a canonical kernel resource access mode from its numeric code.
+///
 /// # Errors
 /// Returns an error when the numeric code is not a canonical resource access.
 pub fn resource_access_from_code(code: u32) -> Result<MirKernelResourceAccess, MirAbiError> {

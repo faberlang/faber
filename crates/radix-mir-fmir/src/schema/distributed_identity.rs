@@ -1,45 +1,33 @@
-//! Distributed-plan hash domains (MD2-H1).
+//! Logical distributed-plan identity, separate from program and artifact identity.
 //!
-//! Implements the **three-hash-domain rule** (md0-naming-contract.md §2) at
-//! the radix-mir-fmir boundary:
+//! Hashes the field-ordered encoding from `radix_mir::distributed::encode_logical_plan` and
+//! returns the shared `sha256:<64 lowercase hex digits>` spelling. The plan supplies its own
+//! version and ordered lists; this module neither sorts nor validates them. Admission in
+//! `schema/admit.rs` validates the delivered plan, compares it with a fresh derivation, and
+//! checks this digest independently.
 //!
-//! 1. **A10 semantic hash** — [`device_identity_hash`](crate::schema::device_identity_hash)
-//!    is **unchanged**: SHA-256 over source hashes +
-//!    [`canonical_program_bytes`](crate::schema::canonical_program_bytes)
-//!    (over the single-device `WireDeviceProgram` only). The distributed
-//!    section/plan **never** enters those bytes — a structural fact proven
-//!    at the hash-function boundary here (A10-exclusion test) and at the
-//!    section boundary in MD2-W1. Physical ids, ordinals, topology, and
-//!    priority never enter A10.
-//! 2. **`logical_distributed_plan_hash`** — a **new, additional identity,
-//!    never a replacement**: `sha256:` over the radix-mir canonical
-//!    logical-plan bytes (`radix_mir::distributed::encode_logical_plan` —
-//!    MD2-D1's stable field-ordered substrate). The spelling mirrors
-//!    [`device_identity_hash`](crate::schema::device_identity_hash) (FC17).
-//! 3. **`bound_distributed_plan_hash`** — a **spelling contract frozen
-//!    here**, computed in MD2-B1 (`hosts/crates/host-coordinator/src/bound_plan.rs`) over
-//!    the `BoundDistributedPlan` canonical bytes (the logical hash + binding
-//!    facts). Physical ids enter THIS bound-plan domain — never A10.
-//!
-//! Every domain shares the frozen [`SHA256_IDENTITY_PREFIX`] spelling:
-//! `sha256:<64-hex>`.
+//! `schema/hash.rs` owns device-program and artifact-packet hashes. Neither distributed-plan
+//! bytes nor machine-specific device bindings are added to the device-program hash here.
+//! For an FMIR section, hash the wire-reconstructed plan: its synthetic element-type IDs
+//! need not equal the producer's arena-local IDs. No files, devices, or processes are used.
 
 use radix_mir::distributed::{DistributedExecutionPlan, encode_logical_plan};
 
-/// The frozen `sha256:` spelling prefix shared by every same-package
-/// identity domain (A10, logical plan, bound plan).
+/// Prefix for SHA-256 identities, followed by 64 lowercase hexadecimal digits.
+///
+/// This spelling identifies the digest algorithm, not the input domain. Callers must still
+/// distinguish a program identity from a logical-plan or artifact-packet identity.
 pub const SHA256_IDENTITY_PREFIX: &str = "sha256:";
 
-/// The portable logical-plan identity (naming contract §2; MD2-H1).
+/// Hash a logical plan's canonical encoding without validating or normalizing the plan.
 ///
-/// `sha256:` over the radix-mir canonical logical-plan bytes
-/// ([`encode_logical_plan`]) — the spelling mirrors
-/// [`device_identity_hash`](crate::schema::device_identity_hash). The digest
-/// covers the logical-plan canonical bytes **only**: it is deterministic
-/// (identical plans → identical bytes → identical hash), distinguishes
-/// different plans, and the logical plan never enters
-/// `canonical_program_bytes` (A10 stays a function of the single-device
-/// program bytes alone).
+/// The digest covers exactly the bytes returned by [`encode_logical_plan`], including the
+/// encoding revision, plan version, and list order. Equal encodings produce equal hashes;
+/// this is an integrity digest, not a proof of plan validity or collision impossibility.
+///
+/// When filling an FMIR distributed section, use the wire-reconstructed plan rather than
+/// one containing producer-local type IDs. This function has no type table with which to
+/// translate those IDs. It allocates the encoding and the returned identity string only.
 #[must_use]
 pub fn logical_distributed_plan_hash(plan: &DistributedExecutionPlan) -> String {
     format!(
