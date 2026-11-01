@@ -11,7 +11,7 @@
 //! the scrutinee's enum definition even through aliases, references, and
 //! applied generic types. Enum variant lists come from local HIR items plus
 //! the resolver's imported and builtin enums. Coverage itself is the
-//! pattern-matrix computation in [`super::coverage`].
+//! pattern-matrix computation in `super::coverage`.
 //!
 //! ERROR STRATEGY
 //! ==============
@@ -58,7 +58,7 @@ pub struct CoverageNames<'a> {
 /// appends them to the shared result stream and decides success by
 /// `SemanticError::is_error`. `enum_variants` is the closed variant list of
 /// every enum in scope; `elige_ids` marks the matches authored as `elige`
-/// (see [`check_coverage`]); `names`, when present, spells witnesses for
+/// (see `check_coverage`); `names`, when present, spells witnesses for
 /// readers.
 ///
 /// # Errors
