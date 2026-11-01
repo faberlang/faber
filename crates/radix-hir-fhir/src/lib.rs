@@ -60,8 +60,6 @@ pub use artifact::*;
 pub use decode::{decode, encode};
 /// Structured unit decode, integrity, and reconstruction failures.
 pub use error::HirArtifactError;
-/// Live named-field MessagePack package codec, implemented in `msgpack.rs`.
-pub use msgpack::{MsgpackError, decode_package_msgpack, encode_package_msgpack};
 /// Package metadata and legacy postcard codec, defined in [`package`].
 pub use package::{
     DecodedFhirPackage, DecodedFhirPackageModule, FhirPackage, FhirPackageError, FhirPackageModule,
@@ -70,3 +68,5 @@ pub use package::{
 };
 /// Derived serialized-shape fingerprint implemented in `shape.rs`.
 pub use shape::wire_shape_hash;
+/// Live named-field MessagePack package codec, implemented in `msgpack.rs`.
+pub use msgpack::{MsgpackError, decode_package_msgpack, encode_package_msgpack};
