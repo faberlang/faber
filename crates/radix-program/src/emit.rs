@@ -43,8 +43,17 @@ pub struct PackageCompileResult {
     pub go_modules: Vec<(String, String)>,
     /// Python package files `(relative path, file body)` for units that reached
     /// codegen. This output is explicit, never hidden thread-local state.
-    #[cfg(feature = "hir-python")]
     pub python_modules: Vec<(String, String)>,
+}
+
+/// Target-neutral envelope for a multi-module package emission: the entry's
+/// compile result plus the sibling files `(relative path, file body)`. The
+/// dispatch wraps it into [`PackageCompileResult`]; the single-stream emit
+/// path refuses sibling collections by name instead of folding them (see
+/// `fold_python_modules_into_output`).
+pub struct PackageModuleEmission {
+    pub compile_result: CompileResult,
+    pub modules: Vec<(String, String)>,
 }
 
 /// Go package-emission seam: faber's `generate_package_go_result` (uses the
@@ -59,6 +68,13 @@ pub type GoPackageEmit = fn(&AnalyzedProgram, &Path) -> PackageCompileResult;
 #[cfg(feature = "hir-ts")]
 pub type TsPackageEmit = fn(&AnalyzedProgram, &Path) -> CompileResult;
 
+/// Python package-emission seam: faber's Python package assembly
+/// (`python_build`). Python is a multi-module target like Go; the seam returns
+/// the target-neutral [`PackageModuleEmission`] envelope and the dispatch
+/// folds it into [`PackageCompileResult`].
+#[cfg(feature = "hir-python")]
+pub type PythonPackageEmit = fn(&AnalyzedProgram, &Path) -> PackageModuleEmission;
+
 /// Faber-supplied package-emission seams (RP4).
 ///
 /// Go and TypeScript emission remain product/toolchain inputs; analysis
@@ -71,6 +87,8 @@ pub struct EmissionSeams {
     pub emit_go: GoPackageEmit,
     #[cfg(feature = "hir-ts")]
     pub emit_ts: TsPackageEmit,
+    #[cfg(feature = "hir-python")]
+    pub emit_python: PythonPackageEmit,
 }
 
 /// Failed compile: no output, and no Go modules.
@@ -83,7 +101,6 @@ pub fn compile_failure(diagnostics: Vec<Diagnostic>) -> PackageCompileResult {
         },
         #[cfg(feature = "hir-go")]
         go_modules: Vec::new(),
-        #[cfg(feature = "hir-python")]
         python_modules: Vec::new(),
     }
 }
@@ -340,7 +357,7 @@ fn compile_package_internal(
     }
 
     if config.target == Target::HirPython {
-        return compile_package_python(&package, input);
+        return compile_package_python(&package, input, seams);
     }
 
     if config.target != Target::HirRust {
@@ -433,13 +450,16 @@ fn compile_package_ts(
             compile_result: (seams.emit_ts)(package, input),
             #[cfg(feature = "hir-go")]
             go_modules: Vec::new(),
-            #[cfg(feature = "hir-python")]
             python_modules: Vec::new(),
         }
     }
 }
 
-fn compile_package_python(package: &AnalyzedProgram, input: &Path) -> PackageCompileResult {
+fn compile_package_python(
+    package: &AnalyzedProgram,
+    input: &Path,
+    seams: &EmissionSeams,
+) -> PackageCompileResult {
     #[cfg(not(feature = "hir-python"))]
     return compile_failure(vec![
         crate::package_diagnostic_error(
@@ -456,7 +476,13 @@ fn compile_package_python(package: &AnalyzedProgram, input: &Path) -> PackageCom
         if !plan.supported {
             return unsupported_plan_failure(plan, input);
         }
-        crate::python::compile_package_python(package, input)
+        let emission = (seams.emit_python)(package, input);
+        PackageCompileResult {
+            compile_result: emission.compile_result,
+            #[cfg(feature = "hir-go")]
+            go_modules: Vec::new(),
+            python_modules: emission.modules,
+        }
     }
 }
 
@@ -563,7 +589,6 @@ fn compile_package_wasm(package: AnalyzedProgram, input: &Path) -> PackageCompil
             },
             #[cfg(feature = "hir-go")]
             go_modules: Vec::new(),
-            #[cfg(feature = "hir-python")]
             python_modules: Vec::new(),
         }
     }

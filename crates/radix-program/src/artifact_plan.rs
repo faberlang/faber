@@ -764,7 +764,10 @@ fn plan_python_artifacts(
         let file = if unit.is_entry {
             PathBuf::from("main.py")
         } else {
-            PathBuf::from(crate::python::python_module_file(unit))
+            PathBuf::from(radix_module::codegen::python::package_module_file(
+                &unit.module_segments,
+                &unit.path,
+            ))
         };
         push_unique_node(
             nodes,

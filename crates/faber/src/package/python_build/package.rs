@@ -1,10 +1,13 @@
-//! Compiler-owned Python package assembly.
+//! Python package assembly: the compiler-side half of the Python build.
 //!
-//! Mirrors the Wasm lane's posture: the compiler assembles the package itself,
-//! with no product toolchain seam. Every unit is emitted through the shared
-//! HIR→Python codegen as a standalone module — per-module `.py` emission with
-//! imports derived from analyzed identity — and the collection travels in
-//! [`PackageCompileResult::python_modules`] (the Go `go_modules` analog).
+//! Mirrors the Go and TypeScript posture: the product side owns the assembly
+//! and supplies it to the shared dispatch through
+//! [`radix::program::emit::EmissionSeams::emit_python`], so the public crate
+//! reaches this code only through the target-neutral seam. Every unit is
+//! emitted through the shared HIR→Python codegen as a standalone module —
+//! per-module `.py` emission with imports derived from analyzed identity —
+//! and the collection travels in [`PackageModuleEmission::modules`] (the Go
+//! `go_modules` analog).
 //!
 //! Filenames and imports share one law: both derive from the analyzed module
 //! identity of the unit. A sibling at `src/sub/thing.fab` is written as
@@ -12,32 +15,35 @@
 //! dotted (`import sub.thing as thing`) through the package-import override
 //! installed on the codegen — never the textual import path, which cannot
 //! express `../` escapes, frontmatter groups, or identifier sanitization. The
-//! product writer (`faber build -t python`) consumes the collection and the
-//! entry directly; there is no single-stream fold. Because identifier
-//! sanitization can map two identities to one file (`main_.fab` and the
-//! entry both spell `main`), assembly refuses colliding module names by
-//! name instead of letting the writer overwrite one with the other.
+//! writer (`super`) consumes the collection and the entry directly; there is
+//! no single-stream fold. Because identifier sanitization can map two
+//! identities to one file (`main_.fab` and the entry both spell `main`),
+//! assembly refuses colliding module names by name instead of letting the
+//! writer overwrite one with the other.
 
 use std::path::Path;
 
-use radix_hir_python::PythonCodegen;
+use radix::module::codegen::Codegen as _;
+use radix::module::codegen::python::{
+    FailableFacts, PythonCodegen, SHARED_ERROR_FILE, SHARED_ERROR_MODULE, SHARED_ERROR_SOURCE,
+    package_module_file, python_module_spelling, sanitize_python_identifier,
+};
+use radix::module::diagnostics::{Diagnostic, DiagnosticPhase};
+use radix::module::driver::AnalyzedModule;
+use radix::program::PYTHON_ENTRY_FILE;
+use radix::program::analyze::{AnalyzedProgram, AnalyzedProgramNode};
+use radix::program::artifact_plan::ModuleId;
+use radix::program::emit::PackageModuleEmission;
 
-use radix_module::codegen::Codegen as _;
-use radix_module::diagnostics::{Diagnostic, DiagnosticPhase};
-use radix_module::driver::AnalyzedModule;
-
-use crate::PYTHON_ENTRY_FILE;
-use crate::analyze::{AnalyzedProgram, AnalyzedProgramNode};
-use crate::artifact_plan::ModuleId;
-use crate::emit::{PackageCompileResult, compile_failure};
+use super::PYTHON_TARGET;
 use crate::package_diagnostic_error;
 
 /// Assemble a Python package: every unit as a standalone `.py` module with
 /// its analyzed imports, plus the entry module the writer runs.
-pub(crate) fn compile_package_python(
+pub(crate) fn generate_package_python_emission(
     package: &AnalyzedProgram,
     input: &Path,
-) -> PackageCompileResult {
+) -> PackageModuleEmission {
     let mut diagnostics = package.diagnostics.clone();
 
     let Some(entry_id) = package.entry.clone() else {
@@ -47,18 +53,18 @@ pub(crate) fn compile_package_python(
                 .with_arg("issue", "package_python_entry_missing")
                 .with_arg("target", "python"),
         );
-        return compile_failure(diagnostics);
+        return failure(diagnostics);
     };
 
     let collisions = python_module_file_collisions(package, &entry_id);
     if !collisions.is_empty() {
         diagnostics.extend(collisions);
-        return compile_failure(diagnostics);
+        return failure(diagnostics);
     }
     let unwritable = reject_source_root_modules(package, &entry_id);
     if !unwritable.is_empty() {
         diagnostics.extend(unwritable);
-        return compile_failure(diagnostics);
+        return failure(diagnostics);
     }
 
     // A package with siblings shares one `FaberError` identity: every unit
@@ -68,8 +74,8 @@ pub(crate) fn compile_package_python(
     // module to share with, and the single-stream emit path folds only the
     // entry).
     let shared_error = (package.nodes.len() > 1)
-        .then(|| radix_hir_python::SHARED_ERROR_FILE.to_owned())
-        .map(|file| (radix_hir_python::SHARED_ERROR_MODULE.to_owned(), file));
+        .then(|| SHARED_ERROR_FILE.to_owned())
+        .map(|file| (SHARED_ERROR_MODULE.to_owned(), file));
     let mut entry_code = None;
     let mut sibling_files: Vec<(String, String)> = Vec::new();
     let mut needs_shared_error = false;
@@ -82,7 +88,7 @@ pub(crate) fn compile_package_python(
                 diag = diag.with_arg(arg.name, arg.value);
             }
             diagnostics.push(diag);
-            return compile_failure(diagnostics);
+            return failure(diagnostics);
         }
         let (code, used_shared_error) = match generate_python_unit(
             unit,
@@ -98,7 +104,7 @@ pub(crate) fn compile_package_python(
                     diag = diag.with_arg(arg.name, arg.value);
                 }
                 diagnostics.push(diag);
-                return compile_failure(diagnostics);
+                return failure(diagnostics);
             }
         };
         needs_shared_error |= used_shared_error;
@@ -108,7 +114,7 @@ pub(crate) fn compile_package_python(
             // The unit's analyzed identity is the file name: segments nested
             // as directories, each sanitized as a Python identifier so the
             // stem matches the dotted spelling its importers use.
-            let file = python_module_file(unit);
+            let file = package_module_file(&unit.module_segments, &unit.path);
             sibling_files.push((file, code));
         }
     }
@@ -119,25 +125,33 @@ pub(crate) fn compile_package_python(
                 .with_arg("issue", "package_python_codegen_failed")
                 .with_arg("target", "python"),
         );
-        return compile_failure(diagnostics);
+        return failure(diagnostics);
     };
     if let Some((_, file)) = shared_error
         && needs_shared_error
     {
-        sibling_files.insert(0, (file, radix_hir_python::SHARED_ERROR_SOURCE.to_owned()));
+        sibling_files.insert(0, (file, SHARED_ERROR_SOURCE.to_owned()));
     }
 
-    PackageCompileResult {
-        compile_result: radix_module::CompileResult {
-            output: Some(radix_module::Output::Python(radix_module::PythonOutput {
+    PackageModuleEmission {
+        compile_result: radix::module::CompileResult {
+            output: Some(radix::module::Output::Python(radix::module::PythonOutput {
                 code: entry_code,
             })),
             diagnostics,
         },
-        #[cfg(feature = "hir-go")]
-        go_modules: Vec::new(),
-        #[cfg(feature = "hir-python")]
-        python_modules: sibling_files,
+        modules: sibling_files,
+    }
+}
+
+/// Failed assembly: no output and no module files.
+fn failure(diagnostics: Vec<Diagnostic>) -> PackageModuleEmission {
+    PackageModuleEmission {
+        compile_result: radix::module::CompileResult {
+            output: None,
+            diagnostics,
+        },
+        modules: Vec::new(),
     }
 }
 
@@ -164,7 +178,7 @@ fn python_module_file_collisions(
         // file like any sibling, so a unit spelled `_faber_error.fab` is
         // refused instead of trading places with the runtime module.
         owners.insert(
-            radix_hir_python::SHARED_ERROR_FILE.to_owned(),
+            SHARED_ERROR_FILE.to_owned(),
             "the shared FaberError module".to_owned(),
         );
     }
@@ -172,7 +186,7 @@ fn python_module_file_collisions(
         if id == entry_id {
             continue;
         }
-        let file = python_module_file(unit);
+        let file = package_module_file(&unit.module_segments, &unit.path);
         let name = python_module_display_name(&file);
         if let Some(prior) = owners.get(&file) {
             collisions.push(
@@ -236,42 +250,6 @@ fn python_module_display_name(file: &str) -> String {
         .map_or_else(String::new, |stem| stem.replace('/', "."))
 }
 
-/// The emitted file name of a unit's identity: the dotted module spelling
-/// nested as directories (`["sub", "thing"]` → `sub/thing.py`). A unit whose
-/// source is a directory module — `mod.fab`/`main.fab`, the stem-popping
-/// names — becomes its directory's `__init__.py` (`sub/mod.fab` →
-/// `sub/__init__.py`), the file `import sub` resolves; spelling it `sub.py`
-/// would shadow the `sub` package directory its flat siblings need.
-pub(crate) fn python_module_file(unit: &AnalyzedProgramNode) -> String {
-    let segments = &unit.module_segments;
-    if is_directory_module_source(unit) {
-        return format!(
-            "{}/__init__.py",
-            radix_hir_python::python_module_spelling(segments).replace('.', "/")
-        );
-    }
-    if segments.is_empty() {
-        "__init__.py".to_owned()
-    } else {
-        format!(
-            "{}.py",
-            radix_hir_python::python_module_spelling(segments).replace('.', "/")
-        )
-    }
-}
-
-/// Whether the unit's source file is one of the stem-popping directory-module
-/// names (`mod.fab`, `main.fab`) — the same pair [`crate::modules`]
-/// recognizes when it derives the analyzed identity. Such a unit is its
-/// directory's module, so it writes the directory's `__init__.py`.
-fn is_directory_module_source(unit: &AnalyzedProgramNode) -> bool {
-    !unit.module_segments.is_empty()
-        && matches!(
-            unit.path.file_name().and_then(|name| name.to_str()),
-            Some("mod.fab" | "main.fab")
-        )
-}
-
 /// Apply the shared preflight the single-file driver applies before backend
 /// dispatch (`generate_from_analyzed_with_options`) to one package unit: the
 /// target-unsupported type gates and the native-leaf gate, which walks this
@@ -281,13 +259,12 @@ fn is_directory_module_source(unit: &AnalyzedProgramNode) -> bool {
 fn preflight_python_unit(
     unit: &AnalyzedProgramNode,
 ) -> Result<(), radix_codegen_shared::CodegenError> {
-    let target = radix_module::codegen::Target::HirPython;
     let analysis: &AnalyzedModule = &unit.analysis;
-    radix_codegen_shared::reject_bits_type(&analysis.types, target)?;
-    radix_codegen_shared::reject_ledger_type(&analysis.types, target)?;
-    radix_codegen_shared::reject_ranged_int_type(&analysis.types, target)?;
-    radix_codegen_shared::reject_ranged_list_type(&analysis.types, target)?;
-    crate::leaf_gate::reject_unsupported_leaves(unit, target)
+    radix_codegen_shared::reject_bits_type(&analysis.types, PYTHON_TARGET)?;
+    radix_codegen_shared::reject_ledger_type(&analysis.types, PYTHON_TARGET)?;
+    radix_codegen_shared::reject_ranged_int_type(&analysis.types, PYTHON_TARGET)?;
+    radix_codegen_shared::reject_ranged_list_type(&analysis.types, PYTHON_TARGET)?;
+    radix::module::codegen::reject_unsupported_leaves(analysis, PYTHON_TARGET)
 }
 
 /// Emit one analyzed unit as a standalone Python module. The second return
@@ -296,7 +273,6 @@ fn generate_python_unit(
     unit: &AnalyzedProgramNode,
     shared_error_module: Option<&str>,
 ) -> Result<(String, bool), radix_codegen_shared::CodegenError> {
-    let target = radix_module::codegen::Target::HirPython;
     let analysis: &AnalyzedModule = &unit.analysis;
     let hir = analysis
         .hir
@@ -316,8 +292,8 @@ fn generate_python_unit(
         // would emit through `generate_python_cli`, so assembly emits the
         // same CLI support (argument classes, parser, entry binding) here.
         Some(program) => {
-            radix_codegen_shared::reject_unlowered_value_types(&analysis.types, target)?;
-            let ir = radix_module::codegen::cli_ir::to_cli_ir(program);
+            radix_codegen_shared::reject_unlowered_value_types(&analysis.types, PYTHON_TARGET)?;
+            let ir = radix::module::codegen::cli_ir::to_cli_ir(program);
             r#gen.generate_cli(hir, &analysis.types, &analysis.interner, &ir)?
         }
         None => r#gen.generate(hir, &analysis.types, &analysis.interner)?,
@@ -329,9 +305,9 @@ fn generate_python_unit(
 /// The shared failable-fact surface, built from the unit's analyzed function
 /// facts (the same conversion the dispatch boundary performs for every
 /// analyzed emit).
-fn failable_facts(analysis: &AnalyzedModule) -> radix_hir_python::FailableFacts {
+fn failable_facts(analysis: &AnalyzedModule) -> FailableFacts {
     let facts = &analysis.function_facts;
-    radix_hir_python::FailableFacts {
+    FailableFacts {
         failable: facts.failable_defs(),
         err_tys: facts
             .iter()
@@ -359,7 +335,7 @@ fn sibling_import_modules(analysis: &AnalyzedModule) -> std::collections::BTreeM
         return modules;
     };
     for item in &analysis.hir.items {
-        let radix_module::hir::HirItemKind::Import(import) = &item.kind else {
+        let radix::module::hir::HirItemKind::Import(import) = &item.kind else {
             continue;
         };
         if import.target.is_some() {
@@ -391,10 +367,7 @@ fn sibling_import_modules(analysis: &AnalyzedModule) -> std::collections::BTreeM
             if segments.is_empty() {
                 continue;
             }
-            modules.insert(
-                path.clone(),
-                radix_hir_python::python_module_spelling(segments),
-            );
+            modules.insert(path.clone(), python_module_spelling(segments));
         }
     }
     modules
@@ -419,13 +392,13 @@ fn register_python_imports(r#gen: &mut PythonCodegen<'_>, analysis: &AnalyzedMod
     // member named `enumerate` emits `enumerate_`), so a registration under
     // the raw source spelling would point every reference at a name no
     // module defines.
-    let spelling = |symbol| radix_hir_python::sanitize_python_identifier(interner.resolve(symbol));
+    let spelling = |symbol| sanitize_python_identifier(interner.resolve(symbol));
     // Defs a spelled import already registered with a qualified spelling; the
     // bindingless walk below must not clobber them with the bare member name.
-    let mut registered: std::collections::HashSet<radix_module::hir::DefId> =
+    let mut registered: std::collections::HashSet<radix::module::hir::DefId> =
         std::collections::HashSet::new();
     for item in &analysis.hir.items {
-        let radix_module::hir::HirItemKind::Import(import) = &item.kind else {
+        let radix::module::hir::HirItemKind::Import(import) = &item.kind else {
             continue;
         };
         if import.target.is_some() {

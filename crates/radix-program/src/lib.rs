@@ -82,8 +82,6 @@ pub mod modules;
 pub mod nucleum;
 pub mod paths;
 pub mod praefixum_imports;
-#[cfg(feature = "hir-python")]
-pub mod python;
 pub mod qualify;
 pub mod route_table;
 #[cfg(feature = "hir-rust")]

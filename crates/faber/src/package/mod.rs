@@ -631,9 +631,10 @@ pub fn faber_analysis_seams() -> radix::program::analyze::AnalysisSeams {
     }
 }
 
-/// Faber-supplied package-emission seams. Go source assembly remains a product
-/// helper because it owns the generated multi-file package shape; the shared
-/// dispatch and Rust assembly live in `radix-program`.
+/// Faber-supplied package-emission seams. Go, TypeScript and Python source
+/// assembly remain product helpers because they own the generated multi-file
+/// package shape; the shared dispatch and Rust assembly live in
+/// `radix-program`.
 pub fn faber_emission_seams() -> radix::program::emit::EmissionSeams {
     radix::program::emit::EmissionSeams {
         analysis: faber_analysis_seams(),
@@ -641,6 +642,8 @@ pub fn faber_emission_seams() -> radix::program::emit::EmissionSeams {
         emit_go: go_build::generate_package_go_result,
         #[cfg(feature = "hir-ts")]
         emit_ts: ts_package::generate_package_ts_result,
+        #[cfg(feature = "hir-python")]
+        emit_python: python_build::package::generate_package_python_emission,
     }
 }
 

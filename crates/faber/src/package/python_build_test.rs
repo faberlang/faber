@@ -1162,3 +1162,72 @@ main args args {
         "the CLI operand must reach the imported sibling"
     );
 }
+
+#[test]
+fn python_package_applies_the_single_file_preflight() {
+    // The leaf gate is part of the shared preflight: a unit the single-file
+    // python compile refuses (`leaf_unsupported_on_target`, the python target
+    // declares no leaves) must be refused by package assembly with the same
+    // named issue, not reach backend emission and fail on some downstream
+    // lowering shape.
+    let dir = test_temp_dir("python-preflight-leaf");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "python-preflight-leaf"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(
+        dir.join("src/fs.fab"),
+        r#"
+module fslib
+
+@ public
+fn peek(string path) → string {
+    return call 'solum:lege' (path) ↦ string
+}
+"#,
+    )
+    .expect("write sibling");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./fs"
+
+main {
+    print fslib.peek("x.txt")
+}
+"#,
+    )
+    .expect("write entry");
+
+    // The gate itself is proven on the single-file path; assembly must agree.
+    let result = radix::program::emit::compile_package(
+        &Config::default().with_target(Target::HirPython),
+        &dir,
+        &super::super::faber_emission_seams(),
+    );
+    assert!(
+        result.output.is_none(),
+        "a leaf the python target refuses must produce no output"
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.issue() == Some("leaf_unsupported_on_target")),
+        "expected the named leaf-gate refusal, got {:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|diag| (diag.code, diag.issue()))
+            .collect::<Vec<_>>()
+    );
+}

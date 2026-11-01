@@ -32,6 +32,45 @@ fn test_seams() -> EmissionSeams {
         emit_go: never_exercised_go_emission,
         #[cfg(feature = "hir-ts")]
         emit_ts: never_exercised_ts_emission,
+        #[cfg(feature = "hir-python")]
+        emit_python: never_exercised_python_emission,
+    }
+}
+
+/// Never-exercised Python emission: these tests only run the Rust path, and
+/// the python dispatch probe only proves the seam is reached.
+#[cfg(feature = "hir-python")]
+fn never_exercised_python_emission(
+    _package: &AnalyzedProgram,
+    _input: &Path,
+) -> PackageModuleEmission {
+    PackageModuleEmission {
+        compile_result: radix_module::CompileResult {
+            output: Some(radix_module::Output::Python(radix_module::PythonOutput {
+                code: String::new(),
+            })),
+            diagnostics: Vec::new(),
+        },
+        modules: Vec::new(),
+    }
+}
+
+/// Python emission with one sibling module: proves the single-stream emit
+/// path refuses a sibling collection by name without linking a real Python
+/// assembly (the real assembly is faber-side and proven there).
+#[cfg(feature = "hir-python")]
+fn python_emission_with_one_sibling(
+    _package: &AnalyzedProgram,
+    _input: &Path,
+) -> PackageModuleEmission {
+    PackageModuleEmission {
+        compile_result: radix_module::CompileResult {
+            output: Some(radix_module::Output::Python(radix_module::PythonOutput {
+                code: String::new(),
+            })),
+            diagnostics: Vec::new(),
+        },
+        modules: vec![("planum.py".to_owned(), String::new())],
     }
 }
 
@@ -97,7 +136,6 @@ fn dispatch_probe_seams() -> EmissionSeams {
                 diagnostics: Vec::new(),
             },
             go_modules: Vec::new(),
-            #[cfg(feature = "hir-python")]
             python_modules: Vec::new(),
         }
     }
@@ -112,12 +150,27 @@ fn dispatch_probe_seams() -> EmissionSeams {
         }
     }
 
+    #[cfg(feature = "hir-python")]
+    fn stub_python_emission(_package: &AnalyzedProgram, _input: &Path) -> PackageModuleEmission {
+        PackageModuleEmission {
+            compile_result: radix_module::CompileResult {
+                output: Some(Output::Python(radix_module::PythonOutput {
+                    code: String::new(),
+                })),
+                diagnostics: Vec::new(),
+            },
+            modules: Vec::new(),
+        }
+    }
+
     EmissionSeams {
         analysis: test_analysis_seams(),
         #[cfg(feature = "hir-go")]
         emit_go: stub_go_emission,
         #[cfg(feature = "hir-ts")]
         emit_ts: stub_ts_emission,
+        #[cfg(feature = "hir-python")]
+        emit_python: stub_python_emission,
     }
 }
 
@@ -148,7 +201,6 @@ fn go_package_test_emission(package: &AnalyzedProgram, _input: &Path) -> Package
             diagnostics: package.diagnostics.clone(),
         },
         go_modules,
-        #[cfg(feature = "hir-python")]
         python_modules: Vec::new(),
     }
 }
@@ -290,9 +342,9 @@ entry = "main.fab"
 
     #[cfg(feature = "hir-python")]
     {
-        // The python target assembles compiler-side: a single-unit package
-        // compiles to Python output, and no target reports the old
-        // assembly-pending issue anymore.
+        // The python target dispatches to the product assembly seam: a
+        // single-unit package reaches Python output, and no target reports
+        // the old assembly-pending issue anymore.
         let compiled = compile_package_result(
             &Config::default().with_target(Target::HirPython),
             &dir,
@@ -593,6 +645,8 @@ class Circle implements Figurable {
         emit_go: go_package_test_emission,
         #[cfg(feature = "hir-ts")]
         emit_ts: never_exercised_ts_emission,
+        #[cfg(feature = "hir-python")]
+        emit_python: never_exercised_python_emission,
     };
     let result = compile_package(
         &Config::default().with_target(Target::HirGo),
@@ -636,82 +690,13 @@ class Circle implements Figurable {
 
 #[cfg(feature = "hir-python")]
 #[test]
-fn compile_package_python_applies_the_single_file_preflight() {
-    // The leaf gate is part of the shared preflight: a unit the single-file
-    // python compile refuses (`leaf_unsupported_on_target`, the python target
-    // declares no leaves) must be refused by package assembly with the same
-    // named issue, not reach backend emission and fail on some downstream
-    // lowering shape.
-    let dir = temp_dir("python-preflight-leaf");
-    fs::create_dir_all(dir.join("src")).expect("create src");
-    fs::write(
-        dir.join("faber.toml"),
-        r#"
-[package]
-name = "python-preflight-leaf"
-
-[paths]
-source = "src"
-entry = "main.fab"
-"#,
-    )
-    .expect("write manifest");
-    fs::write(
-        dir.join("src/fs.fab"),
-        r#"
-module fslib
-
-@ public
-fn peek(string path) → string {
-    return call 'solum:lege' (path) ↦ string
-}
-"#,
-    )
-    .expect("write sibling");
-    fs::write(
-        dir.join("src/main.fab"),
-        r#"
-import from "./fs"
-
-main {
-    print fslib.peek("x.txt")
-}
-"#,
-    )
-    .expect("write entry");
-
-    // The gate itself is proven on the single-file path; assembly must agree.
-    let result = compile_package(
-        &Config::default().with_target(Target::HirPython),
-        &dir,
-        &test_seams(),
-    );
-    assert!(
-        result.output.is_none(),
-        "a leaf the python target refuses must produce no output"
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("leaf_unsupported_on_target")),
-        "expected the named leaf-gate refusal, got {:?}",
-        result
-            .diagnostics
-            .iter()
-            .map(|diag| (diag.code, diag.issue()))
-            .collect::<Vec<_>>()
-    );
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[cfg(feature = "hir-python")]
-#[test]
 fn compile_package_python_single_stream_refuses_sibling_modules() {
     // The single-stream emit path has no Python fold (every unit is its own
     // module namespace), so a collection with siblings is refused by name
     // instead of silently emitting only the entry. The envelope path keeps
-    // the module set for the product writer.
+    // the module set for the product writer. The collection comes from a
+    // stub seam: the refusal is dispatch-side, and the real assembly is
+    // faber-side (proven there).
     let dir = temp_dir("python-single-stream");
     fs::create_dir_all(dir.join("src")).expect("create src");
     fs::write(
@@ -750,10 +735,12 @@ main {
     )
     .expect("write entry");
 
+    let mut envelope_seams = test_seams();
+    envelope_seams.emit_python = python_emission_with_one_sibling;
     let envelope = compile_package_result(
         &Config::default().with_target(Target::HirPython),
         &dir,
-        &test_seams(),
+        &envelope_seams,
     );
     assert!(
         envelope.compile_result.success(),
@@ -767,10 +754,12 @@ main {
     );
     assert_eq!(envelope.python_modules.len(), 1);
 
+    let mut single_stream_seams = test_seams();
+    single_stream_seams.emit_python = python_emission_with_one_sibling;
     let single_stream = compile_package(
         &Config::default().with_target(Target::HirPython),
         &dir,
-        &test_seams(),
+        &single_stream_seams,
     );
     assert!(single_stream.output.is_none());
     assert!(

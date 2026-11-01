@@ -13,9 +13,6 @@ license = "MIT OR Apache-2.0"
 # Target-only lanes use radix-module directly and must not inherit the package
 # runner or FMIR leaves through this dependency.
 radix-module = { path = "../radix-module", default-features = false }
-# Python package assembly (python.rs) drives the HIR→Python leaf's codegen
-# directly and folds its units through the leaf's pure package merge; pulled
-# only under `hir-python`, the same posture as the Rust leaf under `hir-rust`.
 # S-B2: the single module-naming policy (sanitize_rust_module_ident) lives in
 # the shared codegen leaf so the package module tree and the Rust backend's
 # use-line segments derive from one definition.
