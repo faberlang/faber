@@ -616,10 +616,18 @@ impl Emitter<'_> {
     /// rejected. The en and la spellings both appear, because a braced
     /// record keeps its authored family name.
     pub(crate) fn ignorable_annotation(&self, annotation: &radix_hir::HirAnnotation) -> bool {
-        matches!(
-            self.names.resolve_symbol(annotation.family),
-            "private" | "internal" | "privata" | "interna" | "public" | "publica"
-        )
+        match self.names.resolve_symbol(annotation.family) {
+            // Access control has no runtime effect: the runner enforces
+            // nothing at run time, so a `private` item and an unmarked one
+            // emit the same text.
+            "private" | "internal" | "privata" | "interna" => true,
+            // The export surface marks what an importer may name. Only
+            // package emission carries that surface (as the assembly's
+            // export facts), so only package emission ignores the marker;
+            // standalone emission keeps the integration-branch refusal.
+            "public" | "publica" => self.package_mode,
+            _ => false,
+        }
     }
 
     /// A method call on a genus value: the method's function with the

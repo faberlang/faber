@@ -1,9 +1,33 @@
-//! Generic callable monomorphization before MIR validation.
+//! Specialization of generic callables within one lowered MIR module.
 //!
-//! HIR lowering initially preserves source definition callees because ordinary
-//! validation can type-check calls against semantic signatures. Systems targets
-//! need a stronger fact: executable calls to generic definitions must become
-//! concrete MIR functions before target classification or emission.
+//! The parent `lower` module builds MIR from analyzed HIR, then calls
+//! `MirLowerer::monomorphize` before shape finalization, layout construction, and
+//! validation. This module owns call-witness inference, instance reuse, call
+//! rewrites, contract dispatch, and deferred tensor edge-policy selection. The
+//! shared type/shape substitution algorithms live in `radix_mir::generic`;
+//! cross-module instantiation lives in the sibling `package_instantiate` module.
+//!
+//! Input functions, HIR declarations, resolver/interner identities, retained
+//! struct-field types, shape obligations, and tensor edge-policy providers must
+//! come from the same analysis/lowering context. Function IDs are program-local;
+//! locals/temporaries belong to their function, and value uses are block-local.
+//! The discovery pass borrows the type arena read-only, clones templates under
+//! fresh function IDs, and records keys with separate declaration-ordered type
+//! and shape arguments. New instances enter a worklist so nested generic calls
+//! are discovered without rescanning the entire program. Param-bearing callers
+//! are not seeds; templates still reached by definition calls are retained.
+//!
+//! The returned side tables preserve original templates, parameter order, and
+//! deferred `limes` selectors for later package specialization. Discovery alone
+//! is not a validation proof: `finalize_monomorphized_shapes` subsequently writes
+//! deferred substitutions into the lowering-owned type arena, rejects surviving
+//! shape-size constants, and expands deferred vector operations. The parent
+//! builds layouts and the `ValidatedMir` boundary after these steps succeed.
+//!
+//! Failures accumulate as `MirError` values, not emitted diagnostics. Errors
+//! stop further worklist processing, but earlier mutations are not rolled back;
+//! the parent discards error-bearing output. These passes mutate only in-memory
+//! lowering data and do not read files, launch tools, or execute the program.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
@@ -20,21 +44,31 @@ use radix_mir::{
 };
 use radix_semantic::IndexId;
 
+/// Bound worklist growth from distinct generic keys, including recursive calls
+/// that request ever-changing arguments. Synthetic helper clones are not counted.
 const MAX_MONOMORPHIZATIONS: usize = 64;
 
+/// Deferred callee patch; vector positions remain valid while discovery only
+/// appends functions. Template removal must wait until all patches are applied.
 #[derive(Debug, Clone)]
 struct Rewrite {
+    /// Caller ID, resolved through the function index rather than as a vector index.
     function: MirFunctionId,
+    /// Position in the caller's block vector, not a `MirBlockId`.
     block_index: usize,
     location: CallLocation,
+    /// Reused or newly minted concrete callee.
     target: MirFunctionId,
     /// True when `ensure_instance` created a fresh instance for this call.
     fresh_instance: bool,
 }
 
+/// Positional address of a call within a block; this does not identify a CFG edge.
 #[derive(Debug, Clone)]
 enum CallLocation {
+    /// Zero-based statement position, also used for a cursor-stream intrinsic.
     Statement(usize),
+    /// The block's failable `TryCall` terminator.
     Terminator,
 }
 
@@ -45,15 +79,21 @@ struct CallSite {
     function: MirFunctionId,
     block_index: usize,
     location: CallLocation,
+    /// Normal-result witness, absent for discarded results and cursor carriers.
     destination: Option<MirPlace>,
     callee: MirCallee,
     args: Vec<MirOperand>,
+    /// Alternate-result witness for `TryCall`; absent for statement calls.
     error_place: Option<MirPlace>,
     span: Span,
     scope: FunctionTypeScope,
+    /// Immediately preceding check with a matching argument prefix, if any.
     shape_check: Option<MirShapeCheck>,
 }
 
+/// Declaration types plus assignment-result types available to witness inference.
+/// `collect_call_sites` accumulates `values` across blocks in traversal order;
+/// this table is not itself a validator or a control-flow dominance analysis.
 #[derive(Clone)]
 struct FunctionTypeScope {
     locals: FxHashMap<MirLocalId, MirType>,
@@ -61,6 +101,9 @@ struct FunctionTypeScope {
     values: FxHashMap<MirValueId, MirType>,
 }
 
+/// Borrowed inference inputs for one call. `None` on a destination means that
+/// exit supplies no type witness; `caller_source == None` denotes a synthetic
+/// caller. Shape evidence is optional and only authorizes the checked conflicts.
 struct CallWitness<'a> {
     caller_source: Option<DefId>,
     args: &'a [MirOperand],
@@ -71,6 +114,10 @@ struct CallWitness<'a> {
     shape_check: Option<&'a MirShapeCheck>,
 }
 
+/// Recover call-boundary shape evidence only from the adjacent statement.
+/// The check may carry extra operands, but its prefix must equal the call's
+/// operands so its argument ordinals describe this call rather than another one.
+/// Missing adjacency, a different intrinsic, or a mismatched prefix yields `None`.
 fn shape_check_before_call(
     function: &MirFunction,
     block_index: usize,
@@ -94,6 +141,10 @@ fn shape_check_before_call(
     Some(check.clone())
 }
 
+/// Append repeated tensor size parameters bound to unequal runtime origins.
+/// Peel references/aliases and compare matching tensor shapes; this deliberately
+/// does not classify arbitrary type mismatches as shape conflicts. The recorded
+/// axis is in the current argument and will need call-boundary equality evidence.
 fn collect_runtime_shape_conflicts(
     types: &TypeTable,
     expected: TypeId,
@@ -101,12 +152,15 @@ fn collect_runtime_shape_conflicts(
     bindings: &MirShapeBindings,
     conflicts: &mut Vec<(Symbol, u32)>,
 ) {
+    // Access posture and aliases do not change the tensor axes being compared.
     fn payload(types: &TypeTable, mut ty: TypeId) -> TypeId {
         while let Type::Ref(_, inner) | Type::Alias(_, inner) = types.get(ty) {
             ty = *inner;
         }
         ty
     }
+    // Only a repeated formal parameter can be retried with a different origin;
+    // literal mismatches and mismatched tuple ranks remain ordinary failures.
     fn visit(
         types: &TypeTable,
         expected: IndexId,
@@ -141,6 +195,8 @@ fn collect_runtime_shape_conflicts(
     visit(types, *expected, *actual, 0, bindings, conflicts);
 }
 
+/// Whether an index names a function's formal carrier axis, rather than a
+/// particular caller's scalar binding or expression result.
 fn formal_runtime_witness(types: &TypeTable, witness: IndexId) -> bool {
     matches!(
         types.get_index(witness),
@@ -150,6 +206,13 @@ fn formal_runtime_witness(types: &TypeTable, witness: IndexId) -> bool {
     )
 }
 
+/// Require the preceding check to prove every conflicting runtime axis equal
+/// to the size parameter's formal carrier. An absent check or empty conflict
+/// list is not evidence. Size-binding ordinals use the full generic parameter
+/// list, whereas tensor-axis ordinals address call arguments.
+///
+/// Although formal-witness classification includes field axes, the equality
+/// proof here currently accepts only direct `FunctionParameterAxis` witnesses.
 fn shape_check_authorizes_runtime_conflicts(
     types: &TypeTable,
     check: Option<&MirShapeCheck>,
@@ -199,14 +262,36 @@ fn shape_check_authorizes_runtime_conflicts(
         })
 }
 
+/// Side tables accompanying the functions mutated by `MirLowerer::monomorphize`.
+/// These retain the input arena identities and are meaningful only with that
+/// lowering context. The caller must inspect the lowerer's errors before use.
 pub(super) struct MonomorphizeOutput {
+    /// Instances in creation order; empty when no generic key was instantiated.
+    /// Each key maps a source definition and its arguments to a minted function ID.
     pub monomorphizations: Vec<MirMonomorphization>,
+    /// Original, unsubstituted template clones for package instantiation, including
+    /// unused templates. Hash-map extraction does not promise declaration order.
     pub templates: Vec<MirFunction>,
+    /// Nonempty parameter lists keyed by source definition. Entries have no stable
+    /// outer order; each inner list preserves declaration order and optional formal
+    /// runtime witnesses. This includes declarations without a local MIR template.
     pub generic_params: Vec<(DefId, Vec<super::MirGenericParam>)>,
+    /// Deferred tensor edge-policy selectors described relative to original
+    /// templates. Empty when there are no such selectors; errors can omit entries.
     pub tensor_limes_templates: Vec<super::MirTensorLimesTemplate>,
 }
 
 impl MirLowerer<'_> {
+    /// Discover local generic instances and patch their callers in place.
+    ///
+    /// Requires completed item lowering with retained struct-field metadata and
+    /// coherent analyzed side tables. Consumes that retained field table, appends
+    /// instances/helpers, copies instance device-role metadata, and prunes
+    /// unreferenced templates. Returned templates remain unsubstituted.
+    ///
+    /// Failures append to `self.errors`; the returned carrier may be partial and
+    /// must not be used as successful lowering output when errors are present.
+    /// Shape interning and MIR validation are subsequent parent-owned steps.
     pub(super) fn monomorphize(&mut self) -> MonomorphizeOutput {
         let mut state = MonomorphizationState::new(self);
         state.run();
@@ -237,36 +322,47 @@ impl MirLowerer<'_> {
     }
 }
 
+/// Per-run template registry, instance cache, and function lookup state.
+/// Only append to the function vector while indexed work is pending; pruning at
+/// the end invalidates vector positions and is the last use of the index.
 struct MonomorphizationState<'lowerer, 'unit> {
     lowerer: &'lowerer mut MirLowerer<'unit>,
+    /// Immutable originals keyed by source definition, not by instance ID.
     templates: FxHashMap<DefId, MirFunction>,
+    /// Full declaration order, including both type and size parameters.
     generic_param_order: FxHashMap<DefId, Vec<OrderedParam>>,
+    /// Field witnesses retained from the earlier context-building pass.
     struct_fields: Arc<FxHashMap<DefId, FxHashMap<Symbol, MirType>>>,
     monomorphizations: Vec<MirMonomorphization>,
+    /// Reuses a function for an identical source/type/shape key within this run.
     instance_index: FxHashMap<MirMonomorphizationKey, MirFunctionId>,
     /// Function-id resolution over `lowerer.functions`; every append records
     /// its position so fresh instances resolve like the seed set.
     function_index: MirFunctionIndex,
+    /// Next ID above the initial program's maximum; shared by instances/helpers.
     next_id: MirFunctionId,
-    /// Contract bound dispatch (D1.1): contract method → its name, and
-    /// `(genus, method) → method` for rewriting a bound call once its
-    /// receiver witness is concrete.
+    /// Contract method definition to its name, including the ordering contract's
+    /// special call identity when available.
     contract_methods: FxHashMap<DefId, Symbol>,
+    /// `(genus definition, method name)` to the concrete method definition.
     genus_methods: FxHashMap<(DefId, Symbol), DefId>,
 }
 
-/// A-133: outcome of an explicit size witness lookup. `Found` carries the
-/// resolved index; `MissingReported` means the lookup already pushed the more
-/// specific diagnostic, so the caller must not repeat it; `MissingUnreported`
-/// leaves the kind-mismatch diagnostic to the caller, so one failed argument
-/// reports exactly once.
+/// Witness lookup outcome that keeps a failed explicit size argument from
+/// receiving both a specific error and a redundant kind-mismatch error.
 enum ExplicitShapeWitness {
+    /// Resolved index in the lowering type arena.
     Found(IndexId),
+    /// A specific diagnostic was already appended; stop without reporting again.
     MissingReported,
+    /// No diagnostic was appended; the caller supplies the kind-mismatch error.
     MissingUnreported,
 }
 
 impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
+    /// Snapshot local templates and enrich parameter order with analyzed formal
+    /// size witnesses. Missing retained fields or exhausted initial function-ID
+    /// space records an error so `run` will not allocate from fallback state.
     fn new(lowerer: &'lowerer mut MirLowerer<'unit>) -> Self {
         let mut generic_param_order = generic_param_order(lowerer.unit.hir);
         for (source, params) in &mut generic_param_order {
@@ -320,8 +416,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         };
         let function_index = MirFunctionIndex::for_functions(&lowerer.functions);
         let (mut contract_methods, genus_methods) = contract_dispatch_tables(lowerer.unit.hir);
-        // D1.4: ordering-bound calls name the contract itself (it may be
-        // imported); a genus witness resolves to its own `compare`.
+        // Ordering-bound calls name the contract itself, possibly an imported
+        // one, rather than a locally declared interface method. Add that identity
+        // so a genus witness can still resolve to its own `compare`.
         if let (Some(contract), Some(compare)) = (
             lowerer.types.ordering_contract,
             lowerer
@@ -344,6 +441,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         }
     }
 
+    /// Export deferred selectors using type-only argument ordinals and original
+    /// destination IDs. Package specialization needs these even after executable
+    /// templates have been pruned. Malformed owners/policies/ranks append errors
+    /// and omit the affected selector rather than guessing a provider.
     fn tensor_limes_templates(&mut self) -> Vec<super::MirTensorLimesTemplate> {
         let pending = self.lowerer.deferred_tensor_limes.clone();
         let mut templates = Vec::with_capacity(pending.len());
@@ -409,6 +510,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         templates
     }
 
+    /// Process each seed or fresh instance once, then prune unused templates.
+    /// Errors stop the next worklist iteration; work already performed is kept
+    /// for the parent to discard, not rolled back into a reusable lowerer.
     fn run(&mut self) {
         // Only newly created instances can contain generic call sites that the
         // seed pass has not patched yet, so scanning one function at a time is
@@ -449,13 +553,11 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// Non-template functions whose bodies already call a generic definition.
     /// These seed the worklist; every later entry is a freshly created instance.
     ///
-    /// A param-bearing function is skipped: a genus method carries its genus's
-    /// type parameters (genus methods have no per-genus instance to be written
-    /// against), so every witness its body can offer for a nested generic call
-    /// is its own unresolved parameter. Instantiating from it would mint a
-    /// param-bearing instance — exactly the survivor the final net rejects —
-    /// so the call stays a `Definition` callee and resolves to the retained
-    /// template by `DefId`, matching how the method itself is executed.
+    /// Only callers with no parameters in their declaration types are seeds.
+    /// A param-bearing caller can still offer unresolved witnesses for a nested
+    /// generic call, so specializing from it could mint an unresolved instance.
+    /// Its calls stay definition-addressed; template pruning retains the targets
+    /// transitively needed by those calls.
     fn seed_worklist(&self) -> Vec<MirFunctionId> {
         self.lowerer
             .functions
@@ -523,14 +625,13 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                         }
                     }
                     MirStatementKind::RuntimeCall { call, .. } => {
-                        // A generic generator call is not a `MirCallee`; its
-                        // template sits in the intrinsic. Instantiating it
-                        // here leaves the intrinsic's `DefId` in place: the
-                        // concrete instance keeps the template source, so the
-                        // runner's `DefId` index resolves it to the instance.
-                        // The destination is the cursor carrier, not the
-                        // template's element return type, so it is not a type
-                        // witness; the arguments bind the instance.
+                        // A generic generator is named inside the intrinsic,
+                        // not in a MirCallee field. Discovery creates an instance
+                        // but leaves this DefId unchanged; the runner's source
+                        // index selects the last function with that source, not
+                        // an instance key carried by this particular call.
+                        // The destination is a cursor carrier, not an element
+                        // result, so only the arguments provide type witnesses.
                         if let MirIntrinsic::CursorStream(stream) = &call.intrinsic
                             && self.generic_param_order.contains_key(&stream.callee)
                         {
@@ -574,6 +675,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         sites
     }
 
+    /// Recognize definition calls with generic declaration metadata, even when
+    /// the corresponding local MIR template is absent and will need a diagnostic.
     fn is_generic_callee(&self, callee: &MirCallee) -> bool {
         matches!(
             callee,
@@ -581,6 +684,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         )
     }
 
+    /// Recognize a generic generator named inside a cursor-stream intrinsic;
+    /// this route has no `MirCallee` field for the seed predicate to inspect.
     fn is_generic_cursor_stream(&self, intrinsic: &MirIntrinsic) -> bool {
         matches!(
             intrinsic,
@@ -588,6 +693,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         )
     }
 
+    /// Infer an instance key from an owned call snapshot and request its callee.
+    /// `None` means a non-generic site or failed inference/creation; inspect the
+    /// error list to distinguish them. Missing local templates receive a specific
+    /// air-template error when lane metadata identifies that case.
     fn rewrite_for_call(&mut self, site: CallSite) -> Option<Rewrite> {
         let CallSite {
             function,
@@ -658,6 +767,11 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         shape_bindings_for_key(params, &monomorphization.key.shape_args)
     }
 
+    /// Combine explicit arguments, argument types, and both result destinations
+    /// into one source/type/shape key. Argument binding is transactional: failed
+    /// trials must not poison later witnesses. Unequal runtime origins are only
+    /// retried when adjacent shape-check evidence proves their equality.
+    /// Returns `None` with an error on incompatible or unresolved witnesses.
     fn key_for_call(
         &mut self,
         template: &MirFunction,
@@ -702,6 +816,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 &conflicts,
                 u32::try_from(index).unwrap_or(u32::MAX),
             ) {
+                // The check proves equality without making the two origins the
+                // same arena node. Retry type binding without the conflicting
+                // origins, then preserve the first origin as the key witness.
                 let conflicting_params = conflicts
                     .iter()
                     .map(|(parameter, _)| *parameter)
@@ -752,6 +869,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         Some(MirMonomorphizationKey { source, type_args, shape_args })
     }
 
+    /// Start inference with explicit arguments only; omitted kinds remain for
+    /// operand/result inference. Missing template source/order returns `None`
+    /// without adding an error, since local template construction supplies both.
     fn prepare_call_bindings(
         &mut self,
         template: &MirFunction,
@@ -774,6 +894,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         Some((source, params, bindings, shape_bindings))
     }
 
+    /// Use the normal destination as a witness when present. A discarded result
+    /// contributes nothing. Already-bound runtime sizes win over the result's
+    /// distinct runtime origin; all other mismatches append an error and fail.
     fn bind_call_destination(
         &mut self,
         return_ty: MirType,
@@ -839,6 +962,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         Some(())
     }
 
+    /// Bind the alternate-result place for a failable call. Unlike the normal
+    /// destination, this uses ordinary witness matching without a runtime-origin
+    /// retry; a mismatch appends an error and returns `None`.
     fn bind_call_error_place(
         &mut self,
         error_ty: MirType,
@@ -858,6 +984,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         Some(())
     }
 
+    /// Serialize bindings into separate type-only and size-only argument lists,
+    /// preserving declaration order within each kind. Runtime-bearing sizes use
+    /// stable formal witnesses; other sizes resolve through the parent instance.
+    /// Missing bindings or unstable/unresolved sizes append an error and fail.
     fn build_call_type_args(
         &mut self,
         params: &[OrderedParam],
@@ -916,6 +1046,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         Some((type_args, shape_args))
     }
 
+    /// Partition explicit arguments by their encoded size marker, then bind each
+    /// kind in declaration order. Either kind may be omitted for inference, but
+    /// a supplied nonempty kind must cover every parameter of that kind. Kind,
+    /// arity, and conflicting-type failures append one error and return `None`.
     fn bind_explicit_type_args(
         &mut self,
         caller_source: Option<DefId>,
@@ -939,11 +1073,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             .iter()
             .filter(|param| param.kind == ParamKind::Magnitudo)
             .collect::<Vec<_>>();
-        // The explicit list binds by marker: a `size` argument (a NATURAL or
-        // shape spelling, or a caller-owned symbolic size `Param` that
-        // resolves through the calling instance's shape bindings, GSF-1)
-        // binds the next magnitudo param, every other argument the next
-        // Typus param, and the two cursors advance independently.
+        // Type and size arguments have independent declaration-order positions.
+        // A forwarded symbolic size still carries its marker, so it must not
+        // accidentally consume a type parameter's slot.
         let (type_args, size_args): (Vec<MirType>, Vec<MirType>) = explicit_type_args
             .iter()
             .copied()
@@ -1012,6 +1144,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         self.explicit_size_of(concrete).is_some()
     }
 
+    /// Decode the marker stored as a parameter-type symbol; ordinary types and
+    /// unrecognized spellings return `None` without changing the arena.
     fn explicit_size_of(&self, concrete: MirType) -> Option<radix_types::ExplicitSize<'_>> {
         let Type::Param(sym) = self.types().get(concrete.semantic_id()) else {
             return None;
@@ -1019,10 +1153,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         radix_types::parse_explicit_size(self.lowerer.interner.resolve(*sym))
     }
 
-    /// `DefId` of the local or parameter spelled `sym` that a run-time
-    /// `size n` argument names, searched in the whole program and then in the
-    /// calling function's parameters.
+    /// Find a value binding spelled `sym` for an explicit runtime size name.
+    /// The whole-HIR visitor keeps the last matching parameter/local; only if
+    /// none is found does it search the named top-level caller's parameters.
+    /// This is a spelling-based lookup, not lexical scope reconstruction;
+    /// `None` permits lookup of a symbolic size parameter instead.
     fn value_binding_named(&self, caller_source: Option<DefId>, sym: Symbol) -> Option<DefId> {
+        // Visiting local initializers also finds bindings in nested expressions;
+        // the scan does not stop at the first same-spelled declaration.
         struct LocalFinder {
             name: Symbol,
             found: Option<DefId>,
@@ -1062,13 +1200,11 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         })
     }
 
-    /// Index witness of an explicit `size` argument: a NATURAL maps to its
-    /// literal index, a bracketed shape to its tuple of literals, a name to
-    /// the run-time extent of an in-scope value, or to a caller-owned
-    /// symbolic `size` param kept as the rigid param node (GSF-1 forwarding),
-    /// whose key derivation resolves it through the calling instance's shape
-    /// bindings. Anything else fails closed so wrong-kind rejection is
-    /// preserved.
+    /// Resolve an explicit size to an existing literal/tuple index, a recorded
+    /// scalar-binding runtime witness, or a symbolic size parameter. Forwarded
+    /// parameters remain rigid nodes until key derivation applies parent shapes.
+    /// No arena entries are created here. The outcome records whether this
+    /// lookup already diagnosed failure or leaves kind rejection to its caller.
     fn explicit_shape_witness(
         &mut self,
         caller_source: Option<DefId>,
@@ -1119,6 +1255,15 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         }
     }
 
+    /// Reuse an exact key or append a substituted clone and its metadata.
+    /// The boolean result reports freshness so only a new instance is queued.
+    /// Type-only substitution precedes helper and edge-policy specialization;
+    /// shape interning waits until the mutable finalization pass.
+    ///
+    /// The per-run key limit and specialization failures append errors and yield
+    /// `None`. Missing source/order/type arguments also yield `None`; callers
+    /// construct keys from the same template metadata to avoid those cases.
+    /// Failed creation can consume IDs or leave appended helpers behind.
     fn ensure_instance(
         &mut self,
         template: &MirFunction,
@@ -1260,6 +1405,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         true
     }
 
+    /// Select exactly one analyzed provider matching policy identity, element
+    /// identity, and tensor rank. Custom callbacks must already have lowered
+    /// function IDs; absent optional transforms remain `None`. Missing/ambiguous
+    /// providers, callbacks, or unresolved dispatch append an error and fail.
     fn resolve_deferred_limes_dispatch(
         &mut self,
         function: &MirFunction,
@@ -1342,13 +1491,15 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         Some(dispatch)
     }
 
-    /// Specialize call sites whose callee is a synthetic, param-bearing
-    /// helper (`source == None`). `substitute_function` leaves
-    /// `MirCallee::Function(_)` untouched (`substitute_callee` only rewrites
-    /// `Definition` callees), so a generic instance would otherwise call a
-    /// helper whose `Convert` still names `T`. Each offending helper is
-    /// cloned once per instance, substituted, recursively specialized, and
-    /// registered under a fresh id; the original param-bearing helper stays.
+    /// Specialize direct calls to synthetic helpers whose declaration types
+    /// still contain parameters (`source == None`). Definition substitution
+    /// cannot patch these ID-based callees. Repeated calls in this function
+    /// share a clone, while recursive descent starts a separate reuse map for
+    /// each helper body; originals remain in the function vector.
+    ///
+    /// This walk assumes the param-bearing helper call graph is acyclic: clones
+    /// are registered only after their callees have been specialized. Acyclicity
+    /// is not verified here. A `false` result propagates a recorded error.
     fn specialize_synthetic_callees(
         &mut self,
         function: &mut MirFunction,
@@ -1373,6 +1524,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         true
     }
 
+    /// Patch one eligible helper call, leaving definitions, concrete helpers,
+    /// source-owned functions, and missing IDs unchanged. The local reuse map
+    /// avoids duplicate clones among sibling calls; nested helper walks own
+    /// their own maps. A failed clone is not published, but consumed IDs remain.
     fn specialize_synthetic_callee(
         &mut self,
         callee: &mut MirCallee,
@@ -1414,6 +1569,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         true
     }
 
+    /// Apply read-only type substitution to declarations and statement metadata,
+    /// including definition callees on ordinary and failable calls. This is a
+    /// partial mutation on failure, and missing interned types can remain
+    /// deferred even on success; finalization must complete them before use.
     fn substitute_function(&mut self, function: &mut MirFunction, bindings: &MirGenericBindings, span: Span) -> bool {
         for param in &mut function.params {
             if !self.substitute_ty_in_place(&mut param.ty, bindings, span) {
@@ -1454,6 +1613,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         true
     }
 
+    /// Substitute the type-bearing statement payloads supported here. Built-in
+    /// ordering witnesses become the compiler's three-way compare intrinsic;
+    /// genus witnesses continue through definition-based contract dispatch.
     fn substitute_statement(
         &mut self,
         statement: &mut MirStatement,
@@ -1465,11 +1627,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             MirStatementKind::Call { callee, destination, args }
                 if self.is_builtin_ordering_call(callee, bindings, span) =>
             {
-                // D1.4: a built-in or tuple witness of the ordering bound
-                // compares through the compiler-supplied three-way compare.
-                // Take the fields the arm already destructured instead of
-                // matching the variant a second time — the shape is proven
-                // by this pattern, not by a runtime check.
+                // Built-in and tuple ordering has no genus method to call.
+                // Preserve the destination and operand order while replacing
+                // the contract call with the compiler-supplied implementation.
                 let destination = destination.take();
                 let args = std::mem::take(args);
                 let return_ty = MirType::semantic(self.types().primitive(Primitive::Numerus));
@@ -1489,17 +1649,18 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         }
     }
 
+    /// Substitute explicit type witnesses and resolve concrete contract methods.
+    /// ID-based and indirect callees are untouched. A missing contract method
+    /// can append an error while this returns `true`; the error list, not this
+    /// boolean alone, determines whether the pass succeeded.
     fn substitute_callee(&mut self, callee: &mut MirCallee, bindings: &MirGenericBindings, span: Span) -> bool {
         let MirCallee::Definition { source, type_args } = callee else {
             return true;
         };
         for type_arg in type_args.iter_mut() {
-            // GSF-1: a marked size argument (`size D`, `size n`) stays a
-            // symbolic `Param` in callee type args — it is not a typus
-            // binding and is resolved through the calling instance's shape
-            // bindings at key derivation. Substituting it here would reject
-            // the caller-owned magnitudo symbol as an unresolved type
-            // parameter.
+            // A marked size argument is not a type binding. Keep its symbolic
+            // spelling until key derivation can use the caller's shape bindings;
+            // type substitution would reject it as an unbound type parameter.
             if self.explicit_arg_is_size(*type_arg) {
                 continue;
             }
@@ -1514,8 +1675,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         true
     }
 
-    /// Whether `callee` is an ordering-bound call (D1.4) whose substituted
-    /// witness is a built-in or tuple rather than a genus.
+    /// Whether the ordering contract's first witness substitutes to a concrete
+    /// built-in/tuple ordering kind rather than a genus method. Missing or still
+    /// generic witnesses return `false`; substitution may also append an error.
     fn is_builtin_ordering_call(&mut self, callee: &MirCallee, bindings: &MirGenericBindings, span: Span) -> bool {
         let MirCallee::Definition { source, type_args } = callee else {
             return false;
@@ -1535,10 +1697,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             && radix_types::ordering::builtin_ordering_kind(self.types(), witness).is_some()
     }
 
-    /// Resolve a contract-method callee (a D1.1 bound call) whose receiver
-    /// witness is now concrete to the witness genus's own method. Typecheck
-    /// admitted the witness only when its `implet` clause names the contract,
-    /// so a missing method is a conformance hole reported here, not guessed.
+    /// Resolve a contract method through the first concrete receiver witness.
+    /// This consumes analyzed conformance rather than checking `implet` clauses
+    /// again. `None` means unrelated/missing/generic metadata without an error,
+    /// or a concrete witness with no matching genus method, which is diagnosed.
     fn bound_call_target(&mut self, source: DefId, type_args: &[MirType], span: Span) -> Option<DefId> {
         let method = *self.contract_methods.get(&source)?;
         let witness = type_args.first()?.semantic_id();
@@ -1557,6 +1719,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         target
     }
 
+    /// Substitute the value's result type only; operands and operation payloads
+    /// are not recursively rewritten by this helper.
     fn substitute_value(&mut self, value: &mut MirValue, bindings: &MirGenericBindings, span: Span) -> bool {
         match self.substitute_ty(value.ty, bindings, span) {
             Some(ty) => {
@@ -1567,6 +1731,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         }
     }
 
+    /// Substitute a runtime result type and, for conversions, the independent
+    /// source/target types that backends cannot recover from the result alone.
     fn substitute_runtime_call(
         &mut self,
         call: &mut MirRuntimeCall,
@@ -1590,6 +1756,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         true
     }
 
+    /// Substitute an aggregate's nominal/result type, preserving its operands
+    /// and field ordering. Operand storage types are handled by declarations.
     fn substitute_aggregate(
         &mut self,
         aggregate: &mut MirAggregate,
@@ -1603,6 +1771,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         true
     }
 
+    /// Reuse an already-interned substitution without mutating the type arena.
+    /// `Some(ty)` can still contain parameters when concrete metadata is absent;
+    /// finalization retries with a mutable arena. Other generic errors append a
+    /// validation error and return `None`.
     fn substitute_ty(&mut self, ty: MirType, bindings: &MirGenericBindings, span: Span) -> Option<MirType> {
         if !type_contains_param(self.types(), ty.semantic_id()) {
             return Some(ty);
@@ -1634,6 +1806,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         }
     }
 
+    /// Patch positional call records after inference releases function borrows.
+    /// Missing locations or changed statement kinds are silently ignored. This
+    /// also leaves cursor-stream intrinsics unchanged: their generator remains
+    /// definition-addressed even though discovery has created its instance.
     fn apply_rewrites(&mut self, rewrites: Vec<Rewrite>) {
         for rewrite in rewrites {
             let Some(function) = self
@@ -1662,6 +1838,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         }
     }
 
+    /// Retain only templates transitively named by kept definition calls.
+    /// All non-template functions survive. This compacts the function vector,
+    /// so the positional function index must not be used afterward.
     fn remove_templates(&mut self) {
         let template_ids = self
             .templates
@@ -1715,6 +1894,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         retained_sources
     }
 
+    /// Recover a call operand's witness type from the captured scope or constant
+    /// representation. Unknown storage/value/function IDs append an error and
+    /// return `None`; place projections can also be unsupported here.
     fn operand_ty(&mut self, operand: &MirOperand, scope: &FunctionTypeScope, span: Span) -> Option<MirType> {
         match operand {
             MirOperand::Place(place) => self.place_ty(place, scope, span),
@@ -1734,6 +1916,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         }
     }
 
+    /// Follow projections from a declared local/temp type. `None` always follows
+    /// a missing-base or projection diagnostic; this lookup does not infer a
+    /// replacement type from a call's expected signature.
     fn place_ty(&mut self, place: &MirPlace, scope: &FunctionTypeScope, span: Span) -> Option<MirType> {
         let mut ty = match place.base {
             MirPlaceBase::Local(id) => scope.locals.get(&id).copied().or_else(|| {
@@ -1755,6 +1940,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         Some(ty)
     }
 
+    /// Compute the supported projection's result type for witness inference.
+    /// Shared cells keep the base type; index operations use the common MIR type
+    /// helper. Variant/capture/vector/matrix projections fail with explicit
+    /// diagnostics rather than approximating an element or field type.
     fn projection_ty(&mut self, base_ty: MirType, projection: &MirProjection, span: Span) -> Option<MirType> {
         match projection {
             MirProjection::Field(field) => self.field_projection_ty(base_ty, *field, span),
@@ -1799,6 +1988,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         }
     }
 
+    /// Read retained struct-field metadata, following aliases only. Unknown
+    /// fields and non-struct bases are diagnosed; applied types and references
+    /// are not implicitly normalized by this lookup.
     fn field_projection_ty(&mut self, base_ty: MirType, field: Symbol, span: Span) -> Option<MirType> {
         match self.types().get(base_ty.semantic_id()) {
             Type::Struct(def_id) => self
@@ -1823,6 +2015,11 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         }
     }
 
+    /// Recover the witness convention used for untyped constants. Unsigned and
+    /// unbounded integers prefer existing analyzed widths, falling back to
+    /// `numerus`; shape-size constants use `fractus`. Function constants currently
+    /// contribute the target's return type, not a reconstructed function type.
+    /// An unknown function ID appends an error and returns `None`.
     fn constant_ty(&mut self, constant: &MirConstant, span: Span) -> Option<MirType> {
         let primitive = match constant {
             MirConstant::Int(_) => Primitive::Numerus,
@@ -1870,16 +2067,22 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         Some(MirType::semantic(self.lowerer.types.primitive(primitive)))
     }
 
+    /// Test original-template identity, not source identity: clones retain the
+    /// same source definition but must still be eligible for worklist scanning.
     fn is_template_function(&self, function: &MirFunction) -> bool {
         self.templates
             .values()
             .any(|template| template.id == function.id)
     }
 
+    /// Borrow the lowering arena read-only throughout discovery; new semantic
+    /// types are reserved for the later mutable finalization pass.
     fn types(&self) -> &TypeTable {
         self.lowerer.types
     }
 
+    /// Render an inference diagnostic using the matching resolver and interner;
+    /// definitions without symbols receive a numeric `def` fallback name.
     fn format_ty(&self, ty: MirType) -> String {
         radix_semantic::format_faber_type(ty.semantic_id(), self.types(), self.lowerer.interner, &|def_id| {
             self.lowerer.unit.resolver.get_symbol(def_id).map_or_else(
@@ -1891,6 +2094,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
 }
 
 impl FunctionTypeScope {
+    /// Snapshot declared storage types with no assignment results yet. Parameters
+    /// are represented by their local slots, so the local table supplies them.
     fn from_function(function: &MirFunction) -> Self {
         Self {
             locals: function
@@ -1908,17 +2113,23 @@ impl FunctionTypeScope {
     }
 }
 
+/// Select the independent argument namespace for a generic declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ParamKind {
+    /// Semantic type argument, stored in a key's `type_args`.
     Typus,
+    /// Size/shape index argument, stored in a key's `shape_args`.
     Magnitudo,
 }
 
 /// One generic parameter in source declaration order, with its kind.
 #[derive(Debug, Clone, Copy)]
 struct OrderedParam {
+    /// Parameter name in the analyzed interner; bindings are keyed by this symbol.
     name: Symbol,
     kind: ParamKind,
+    /// Analyzed formal carrier for a runtime size; `None` before enrichment or
+    /// when no carrier was recorded. Literal size bindings do not require one.
     runtime_witness: Option<IndexId>,
 }
 
@@ -1939,9 +2150,9 @@ fn typus_param_ordinal(params: &[OrderedParam], name: Symbol) -> Option<usize> {
     None
 }
 
-/// Bind each `magnitudo` parameter to the key's shape argument in the same
-/// declaration order. A key with fewer arguments leaves the trailing parameters unbound;
-/// the finalize survivor net fails closed on those.
+/// Zip size-only arguments with size parameters in declaration order. Excess
+/// arguments are ignored and missing trailing arguments remain unbound; this
+/// helper does not validate key arity. Finalization diagnoses unresolved uses.
 fn shape_bindings_for_key(params: &[OrderedParam], shape_args: &[IndexId]) -> MirShapeBindings {
     params
         .iter()
@@ -1951,10 +2162,9 @@ fn shape_bindings_for_key(params: &[OrderedParam], shape_args: &[IndexId]) -> Mi
         .collect()
 }
 
-/// Bind each `typus` parameter to the key's type argument in the same
-/// declaration order, mirroring [`ensure_instance`]. A key with fewer
-/// arguments leaves the trailing parameters unbound; the finalize pass
-/// survivor net fails closed on those.
+/// Zip type-only arguments with type parameters in declaration order, matching
+/// `MonomorphizationState::ensure_instance`. Excess arguments are ignored and
+/// missing trailing arguments remain unbound for finalization to diagnose.
 fn type_bindings_for_key(params: &[OrderedParam], type_args: &[MirType]) -> MirGenericBindings {
     params
         .iter()
@@ -1964,7 +2174,9 @@ fn type_bindings_for_key(params: &[OrderedParam], type_args: &[MirType]) -> MirG
         .collect()
 }
 
-/// Contract-method names and genus method targets for bound-call dispatch.
+/// Index locally declared interface method names and genus method definitions.
+/// Imported ordering-contract identity is added separately during initialization;
+/// this table builder does not perform conformance checking.
 fn contract_dispatch_tables(
     hir: &radix_hir::HirModule,
 ) -> (FxHashMap<DefId, Symbol>, FxHashMap<(DefId, Symbol), DefId>) {
@@ -1988,7 +2200,8 @@ fn contract_dispatch_tables(
     (contract_methods, genus_methods)
 }
 
-/// The genus a concrete witness type names, through access markers.
+/// Extract a genus definition through reference markers and applied-type bases.
+/// Aliases and non-struct witnesses return `None`; no type table is mutated.
 fn struct_def_of(types: &TypeTable, ty: TypeId) -> Option<DefId> {
     match types.get(ty) {
         Type::Struct(def) => Some(*def),
@@ -1998,6 +2211,9 @@ fn struct_def_of(types: &TypeTable, ty: TypeId) -> Option<DefId> {
     }
 }
 
+/// Collect nonempty generic lists for functions and genus methods. Methods use
+/// non-shadowed genus parameters first, then their own parameters. Other item
+/// kinds do not create entries; formal runtime witnesses are enriched later.
 fn generic_param_order(hir: &radix_hir::HirModule) -> FxHashMap<DefId, Vec<OrderedParam>> {
     let mut order = FxHashMap::default();
     for item in &hir.items {
@@ -2039,12 +2255,20 @@ fn generic_param_order(hir: &radix_hir::HirModule) -> FxHashMap<DefId, Vec<Order
     order
 }
 
-/// Resolve one nested call's inferred shape through its concrete parent
-/// instance. Runtime origins remain symbolic here; the caller canonicalizes
-/// them against the callee's stable formal witness, never the runtime value.
-/// Tuple and arithmetic terms are accepted only when their children resolve;
-/// a shape that remains a parameter, inference hole, or unspecified is
-/// genuinely unbound and fails closed under D6.
+/// Resolve a nested call's shape through its parent instance without interning.
+///
+/// All IDs and binding symbols must belong to `types` and its companion interner.
+/// Literals/runtime origins pass through; parameters follow parent bindings.
+/// Changed tuples/arithmetic terms must already exist in the index arena, and
+/// folded arithmetic must have an existing literal node. Unchanged expressions
+/// are preserved rather than evaluated again.
+///
+/// `None` means an unbound/self-bound parameter, inference hole, unspecified
+/// term, failed arithmetic, or absent interned result. No diagnostic is emitted.
+/// Binding chains must not contain indirect cycles: only a direct self-binding
+/// is guarded, and indirect cycle freedom is not verified here. Runtime values
+/// are never read; key construction chooses the callee's stable formal witness
+/// for runtime-bearing sizes.
 pub(super) fn resolve_parent_shape_binding(
     types: &TypeTable,
     shape: IndexId,
@@ -2129,10 +2353,12 @@ fn find_literal_index(types: &TypeTable, value: u64) -> Option<IndexId> {
     })
 }
 
-/// Interned `IndexExpr::Tuple` node whose dimensions are exactly these
-/// literal extents (an explicit `size [2, 3]` witness), if present. The
-/// typechecker interns the witness when it binds the call, so a well-formed
-/// call always finds it here.
+/// Find the first interned tuple whose dimensions exactly match literal extents.
+///
+/// This read-only lookup supports explicit shape witnesses. Every child must be
+/// a literal node, not merely an expression evaluating to that literal. Empty
+/// `dims` matches an empty tuple; `None` means no exact tuple exists and callers
+/// must diagnose a missing witness rather than invent an index.
 pub(super) fn find_literal_shape_index(types: &TypeTable, dims: &[u64]) -> Option<IndexId> {
     (0..types.index_count()).find_map(|index| {
         #[expect(clippy::cast_possible_truncation, reason = "IndexId is a u32 arena index by design")]
@@ -2149,9 +2375,9 @@ pub(super) fn find_literal_shape_index(types: &TypeTable, dims: &[u64]) -> Optio
     })
 }
 
-/// Interned `IndexExpr::Param` node for a caller-owned symbolic size param.
-/// The forwarding call site's witness types reference this node, so the
-/// insert-only shape binder sees one consistent identity (GSF-1).
+/// Find an existing parameter node for a forwarded symbolic size. Reusing the
+/// caller's index identity keeps insert-only shape bindings consistent; absent
+/// symbols return `None` without interning a second representation.
 fn find_param_index(types: &TypeTable, sym: radix_lexer::Symbol) -> Option<IndexId> {
     (0..types.index_count()).find_map(|index| {
         #[expect(clippy::cast_possible_truncation, reason = "IndexId is a u32 arena index by design")]
@@ -2160,6 +2386,8 @@ fn find_param_index(types: &TypeTable, sym: radix_lexer::Symbol) -> Option<Index
     })
 }
 
+/// Preserve HIR parameter order/kind without carrying syntax into instance keys.
+/// Runtime witnesses start absent and are filled from analyzed shape obligations.
 fn generic_param_names(params: &[radix_hir::HirTypeParam]) -> Vec<OrderedParam> {
     params
         .iter()
@@ -2175,23 +2403,34 @@ fn generic_param_names(params: &[radix_hir::HirTypeParam]) -> Vec<OrderedParam> 
         .collect()
 }
 
-/// Concretize shape params in monomorphized instances (4A, final pass).
+/// Complete deferred type/shape substitutions before layouts and MIR validation.
 ///
-/// Shape substitution interns the concrete shapes/types each instance carries
-/// into `types` — the lowering-owned extension arena cloned from the analyzed
-/// unit's table at the lowering entry point, so the analyzed unit's arena is
-/// never written. Each instance's shape params are bound from its key's
-/// `shape_args` (D1) and substituted to literal dims; any function still
-/// carrying a param afterwards is rejected (D6 net). Its typus params are bound
-/// from the key's `type_args` the same way, so a body type the substitution
-/// pass deferred because its concrete instantiation was not yet interned is
-/// completed here.
+/// `hir`, `functions`, and instance keys must share definition, type, index, and
+/// symbol identities. `types` is the lowering-owned extension arena, not the
+/// analyzed module's arena. Keys carry type-only and size-only arguments in
+/// declaration order. Records lacking a matching HIR parameter list or function
+/// ID are silently skipped, so callers must provide complete side tables.
 ///
-/// Phase-4 producer fact: every `MirConstant::ShapeSize` operand/constant in
-/// an instance is also rewritten to the concrete `Float` it denotes from that
-/// instance's shape bindings, and a final survivor net rejects any shape-size
-/// scalar that substitution could not concretize (missing/unresolved/
-/// infer/unspecified/out-of-range binding) before any backend runs.
+/// Matching instances have declaration types and supported statement metadata
+/// re-instantiated into `types`, including substitutions the read-only pass
+/// deferred. Shape-size folding produces integer constants for bare size
+/// parameters and float constants for extent/tuple-size queries; equal static
+/// shape checks are then folded. Runtime-bearing types need not become literal
+/// shapes. All supplied functions are then scanned for surviving shape-size
+/// constants and passed through deferred vector-operation expansion, including
+/// when `monomorphizations` is empty.
+///
+/// An empty result means these checks succeeded, not that MIR is validated or
+/// that every body payload was checked for generic parameters. In particular,
+/// the parameter-survivor predicate inspects declarations only. Layout rebuilding
+/// and `ValidatedMir` construction remain the caller's responsibility.
+///
+/// # Errors
+///
+/// Returns accumulated `MirError` values for failed substitutions, parameters
+/// remaining in a finalized instance's declarations, surviving shape-size
+/// constants, or failed deferred vector expansion. Mutation is not rolled back
+/// on error; callers must discard error-bearing output before backend use.
 pub fn finalize_monomorphized_shapes(
     hir: &radix_hir::HirModule,
     types: &mut TypeTable,
@@ -2226,18 +2465,18 @@ pub fn finalize_monomorphized_shapes(
         }
     }
 
-    // Post-monomorphization survivor net (P4): templates are already removed
-    // above, so every function here is executable. A surviving shape-size
-    // scalar means its instance's binding was missing, unresolved,
-    // infer/unspecified, or out-of-range — all fail closed through this one
-    // stable MIR validation diagnostic, before any backend can guess at it.
+    // Scan the whole supplied function set, not just recorded instances: a
+    // retained template or helper must not leak an unresolved shape-size scalar
+    // to a backend. The substitution helpers intentionally leave unresolvable
+    // terms intact so this check can give them one stable diagnostic.
     for function in functions.iter_mut() {
         if function_contains_shape_size(function) {
             errors.push(MirError::validation(function.span, UNRESOLVED_SHAPE_SIZE_SURVIVOR));
         }
     }
-    // Every function is now executable with literal widths: expand the
-    // deferred vector ops into lanes (instances and non-generic functions).
+    // Lane expansion needs finalized widths, so it follows substitution. It
+    // also visits non-generic functions and can append further errors even if
+    // an earlier instance failed; errors prevent the parent from using the MIR.
     for function in functions.iter_mut() {
         super::expand_deferred_vector_ops(types, function, &mut errors);
     }
@@ -2248,6 +2487,9 @@ pub fn finalize_monomorphized_shapes(
 /// monomorphization (missing/unresolved/infer/unspecified/out-of-range).
 const UNRESOLVED_SHAPE_SIZE_SURVIVOR: &str = "unresolved shape-size constant survives monomorphization";
 
+/// Finalize supported types in one instance, then repair/fold shape constants
+/// and static checks. Returns `false` after the first type failure in this
+/// function, preserving earlier mutations and appending the diagnostic.
 fn finalize_function_shapes(
     types: &mut TypeTable,
     function: &mut MirFunction,
@@ -2296,18 +2538,20 @@ fn finalize_function_shapes(
             }
         }
     }
-    // Phase-4 producer fact: rewrite every shape-size operand/constant in the
-    // body from this instance's shape bindings to the concrete `Float` it
-    // denotes. Package-imported TensorFromFlat producers also repair their
-    // source-local shape index against the finalized result type before the
-    // general walk. Terms that cannot fold stay untouched and are rejected by
-    // the post-finalize survivor net (one stable diagnostic).
+    // TensorFromFlat producers may carry source-local shape indices: repair
+    // them from the finalized result type before the general constant walk.
+    // Ignore the helpers' success flags deliberately; unresolvable terms stay
+    // intact for the caller's single shape-size survivor diagnostic. Static
+    // checks are folded last so they can see the rewritten scalar constants.
     let _ = substitute_tensor_from_flat_shape_size_constants(types, function, shape_bindings);
     let _ = substitute_shape_size_constants(types, function, shape_bindings);
     fold_static_shape_checks(types, function);
     true
 }
 
+/// Finalize result, aggregate, and conversion endpoint types stored directly
+/// in statements. Ordinary call payloads are left alone here; call discovery
+/// and earlier substitution own their callee rewrites.
 fn finalize_statement_shapes(
     types: &mut TypeTable,
     statement: &mut MirStatement,
@@ -2369,6 +2613,9 @@ fn finalize_statement_shapes(
     true
 }
 
+/// Intern one type/shape substitution using the batch index, translating a
+/// generic error into the lowering error surface. `None` follows a diagnostic;
+/// `Some` refers to the same, possibly extended, lowering arena.
 fn finalize_type_shapes(
     types: &mut TypeTable,
     ty: MirType,
@@ -2387,16 +2634,18 @@ fn finalize_type_shapes(
     }
 }
 
-/// Drop the shape relations that a finalized instance proves statically.
+/// Remove tensor shape-check relations whose two sides evaluate equally.
 ///
-/// A template's entry and return checks relate formal carrier axes because
-/// its sizes are symbolic. Once an instance binds those sizes to literals, an
-/// axis read from an operand whose type has a literal extent is a compile-time
-/// fact, already proven at the typed call site that created the instance (Q3:
-/// fixed sizes are checked at the typed call site, never at function entry).
-/// Equal static relations are removed; a check left with no relation and no
-/// size binding is removed. Relations that read a runtime extent, and static
-/// relations that disagree, stay for the runtime check.
+/// `types` must match the function's identities and should already contain its
+/// finalized substitutions. The evaluator uses literal extents of unprojected
+/// local/temp places, supported scalar constants, and checked arithmetic; it
+/// does not execute code or propagate values through assignments.
+///
+/// Only destination-free `TensorShapeCheck` runtime calls are changed. Unknown
+/// or disagreeing relations remain for runtime checking, and size bindings are
+/// always preserved because they can establish witnesses even without relations.
+/// A check with neither relations nor size bindings is removed. No errors are
+/// emitted and no type entries are created; this is not a validation pass.
 pub fn fold_static_shape_checks(types: &TypeTable, function: &mut MirFunction) {
     let scope = FunctionTypeScope::from_function(function);
     for block in &mut function.blocks {
@@ -2418,7 +2667,10 @@ pub fn fold_static_shape_checks(types: &TypeTable, function: &mut MirFunction) {
     }
 }
 
-/// The value of a shape expression when the check's operand types fix it.
+/// Evaluate a shape-check expression from constants and declared operand types.
+/// `None` conservatively preserves the runtime relation: this includes missing
+/// operands/axes, projected or field-axis reads, unsupported constants, overflow,
+/// negative results, and non-exact or zero-divisor division.
 fn static_shape_value(
     types: &TypeTable,
     scope: &FunctionTypeScope,
@@ -2433,8 +2685,8 @@ fn static_shape_value(
         MirShapeExpr::ScalarArgument { argument } => match args.get(usize::try_from(*argument).ok()?)? {
             MirOperand::Constant(MirConstant::Int(value)) => u64::try_from(*value).ok(),
             MirOperand::Constant(MirConstant::UInt(value)) => Some(*value),
-            // A substituted shape-size constant is an integral extent carried
-            // as a float scalar.
+            // An extent/tuple-size fold is an integral value carried as a float;
+            // bare size-parameter folds use the integer arms above.
             MirOperand::Constant(MirConstant::Float(value))
                 if value.is_finite() && *value >= 0.0 && value.fract() == 0.0 && *value <= u64::MAX as f64 =>
             {
@@ -2467,7 +2719,9 @@ fn static_shape_value(
     }
 }
 
-/// The literal extent of one axis of a tensor-like type, when it has one.
+/// Read a literal tensor/vector/matrix/sparse axis through references/aliases.
+/// A scalar shape node describes axis zero; tuple shapes index their dimensions.
+/// Missing axes, nonliteral extents, and other type kinds return `None`.
 fn static_axis_extent(types: &TypeTable, mut ty: TypeId, axis: u32) -> Option<u64> {
     while let Type::Ref(_, inner) | Type::Alias(_, inner) = types.get(ty) {
         ty = *inner;
@@ -2507,7 +2761,12 @@ fn definition_callee_sources(function: &MirFunction) -> Vec<DefId> {
     sources
 }
 
-/// Whether any param-bearing type survives in a function (D6 net).
+/// Whether a function's declaration types still contain type or size parameters.
+///
+/// Checks parameters, locals, temporaries, and normal/alternate return types using
+/// `type_contains_param` and the matching arena. It does not inspect statement,
+/// terminator, callee, or intrinsic payloads, so `false` is not a whole-body proof
+/// that all generic metadata has been substituted.
 pub(super) fn function_contains_param(types: &TypeTable, function: &MirFunction) -> bool {
     function
         .params
@@ -2527,10 +2786,10 @@ pub(super) fn function_contains_param(types: &TypeTable, function: &MirFunction)
             .is_some_and(|error_ty| type_contains_param(types, error_ty.semantic_id()))
 }
 
-/// Whether `statement` is the private `limes` placeholder call whose result
-/// lands in `destination`. The placeholder's staging tag is
-/// `MirBuiltinEdgePolicy::Clamp`; specialization replaces it before
-/// validation.
+/// Recognize the staging representation of a deferred `limes` selector.
+/// The pending-selector side table supplies the destination; an unprojected
+/// write to that temp with the built-in clamp policy marks the placeholder.
+/// Clamp alone is not enough to distinguish a real policy from deferred work.
 fn is_deferred_limes_placeholder(statement: &MirStatement, destination: MirTempId) -> bool {
     matches!(
         &statement.kind,
@@ -2544,7 +2803,8 @@ fn is_deferred_limes_placeholder(statement: &MirStatement, destination: MirTempI
     )
 }
 
-/// Return type recorded on a pending `limes` placeholder call.
+/// Return the first matching placeholder's recorded result type. `None` means
+/// the destination/tag no longer identifies a placeholder in this function.
 fn deferred_limes_placeholder_return_ty(function: &MirFunction, destination: MirTempId) -> Option<MirType> {
     function
         .blocks
@@ -2561,6 +2821,8 @@ fn deferred_limes_placeholder_return_ty(function: &MirFunction, destination: Mir
         })
 }
 
+/// Extract a policy type parameter through aliases only. Concrete policies,
+/// access wrappers, and alias cycles return `None` rather than a guessed name.
 fn tensor_edge_policy_param_symbol(types: &TypeTable, mut ty: TypeId) -> Option<Symbol> {
     let mut seen = FxHashSet::default();
     while let Type::Alias(_, inner) = types.get(ty) {
@@ -2575,6 +2837,9 @@ fn tensor_edge_policy_param_symbol(types: &TypeTable, mut ty: TypeId) -> Option<
     }
 }
 
+/// Read a tensor element and statically known rank through aliases. Tuple length
+/// gives rank even with symbolic dimensions; other specified shape expressions
+/// denote rank one. Non-tensors, unknown shapes, and alias cycles return `None`.
 fn tensor_element_and_rank(types: &TypeTable, mut ty: TypeId) -> Option<(TypeId, usize)> {
     let mut seen = FxHashSet::default();
     while let Type::Alias(_, inner) = types.get(ty) {
@@ -2598,7 +2863,12 @@ fn tensor_element_and_rank(types: &TypeTable, mut ty: TypeId) -> Option<(TypeId,
     Some((*element, rank))
 }
 
+/// Compare alias-resolution results for provider matching, without structural
+/// equivalence or reference peeling. The resolver represents an alias cycle as
+/// `None`; the comparison is of those optional results as currently implemented.
 fn same_type_identity(types: &TypeTable, left: TypeId, right: TypeId) -> bool {
+    // Provider identities normally terminate at non-alias nodes; guard cycles
+    // so malformed metadata does not make this lookup loop forever.
     fn resolved(types: &TypeTable, mut ty: TypeId) -> Option<TypeId> {
         let mut seen = FxHashSet::default();
         while let Type::Alias(_, inner) = types.get(ty) {
