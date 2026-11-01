@@ -2204,7 +2204,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// Count one interpreter step (one MIR basic-block visit). Returns `false`
     /// when the step budget is exhausted or the wall-clock deadline passes; an
     /// error is recorded. The deadline is checked every
-    /// [`DEADLINE_CHECK_INTERVAL`] steps so the common step pays no clock cost.
+    /// `DEADLINE_CHECK_INTERVAL` steps so the common step pays no clock cost.
     fn consume_step(&mut self, span: Span) -> bool {
         if self.deadline.is_some()
             && self
