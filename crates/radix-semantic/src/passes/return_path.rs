@@ -1,55 +1,33 @@
-//! Return-path exhaustiveness for value-returning functions (DEFER-011).
+//! Structural return-path checking for value-returning HIR bodies.
 //!
-//! A function that declares a normal result type (`→ T` where `T` is not
-//! `vacuum`) must return on every control-flow path. `redde` is the only
-//! statement that satisfies the normal return channel; a path that reaches the
-//! end of the body without returning leaves the result uninitialized, which is
-//! a soundness gap rather than a style issue. The primary backend (Rust)
-//! rejects such functions at link time, so Faber's `check` must reject them
-//! earlier with a Faber-side diagnostic instead.
+//! Owns the fallthrough diagnostic for named functions, struct methods, and
+//! explicitly typed statement-bodied closures. Return operand typing belongs to
+//! `typecheck`; match coverage belongs to `exhaustive`. This is a recursive HIR
+//! classification, not the control-flow graph used by MIR.
 //!
-//! This pass owns exactly that contract. It runs after typecheck, when
-//! expression/statement types and function result types are settled, and after
-//! [`exhaustive`], reusing that pass's coverage helper to decide whether a
-//! `discerne` can fall out the bottom for an uncovered value.
+//! `analyze` borrows HIR, its matching type arena, and closed enum-variant lists
+//! keyed by definitions from the same analysis. The semantic coordinator runs it
+//! after typecheck and the optional exhaustiveness diagnostic pass; coverage is
+//! still consulted here when those diagnostics are disabled. No HIR or side
+//! tables are changed. Missing-return errors accumulate in the returned list;
+//! there is no file access, execution, or process termination. The coordinator
+//! then continues with cursor-escape analysis and other post-typecheck checks.
 //!
-//! TERMINATION MODEL
-//! =================
-//! Each construct is reduced to one of two outcomes:
+//! A terminating construct returns or diverges, so its end is not reached.
+//! `Redde`, `Throw`, and `Panic` terminate; a plain tail value does not substitute
+//! for a return. Conditionals inspect both branches; matches consult total
+//! coverage and an arm-prefix termination scan. `Loop` and literal-true `Dum`
+//! terminate when the break search finds no escape; other loops are not proved
+//! divergent.
+//! The recognized do-while lowering ignores its synthesized exit only for a
+//! literal-true condition. A throw closes its current path without supplying a
+//! normal result value.
 //!
-//! - `Terminates`: control cannot reach the end of the construct. Either a
-//!   `redde` returns, or the construct diverges (`iace`, `mori`/panic, or an
-//!   infinite `loop` with no reachable `rumpe`).
-//! - `FallsThrough`: control may reach the end and continue, so the enclosing
-//!   path has not provably returned.
-//!
-//! A `→ T` function body is valid iff it `Terminates`. Loops (`dum`, `itera`)
-//! always `FallsThrough` because their bodies may execute zero times; a bare
-//! `loop` `Terminates` only when no `rumpe` can escape it. The do-while
-//! spelling `fac { … } dum verum` lowers to the same `loop` shape and is
-//! accepted by the same rule: its synthesized `si ¬verum { rumpe }` tail is
-//! unreachable, so only a user-written `rumpe` counts as an escape.
-//! `rumpe`/`perge` transfer control to an enclosing breakable scope, so at
-//! function level they do not satisfy the return contract and are treated as
-//! `FallsThrough`.
-//!
-//! The error channel (`iace`, `⇥ E`) does not satisfy the normal `→ T`
-//! channel: a function that only throws on every path still owes a value on
-//! the path where it does not throw. `iace` counts as `Terminates` only
-//! because it diverges the current path, never because it satisfies the
-//! result type.
-//!
-//! LIMITATIONS
-//! ===========
-//! - `Handled` (`fac { … } cape err { … }`) requires both body and catch to
-//!   `Terminate`. This is sound but slightly strict: a body that always
-//!   returns via `redde` makes a dead catch, yet the catch is still required
-//!   to terminate. Rare in practice; revisited when effect-error CFG lands.
-//! - Statement-bodied closures with an explicit `→ T` are checked; expression-
-//!   bodied closures still infer their result from the tail expression.
-//! - `loop { … }` divergence is decided by a syntactic `rumpe` search of the
-//!   body subtree, which conservatively treats a `rumpe` in a nested
-//!   breakable scope as escaping the outer loop.
+//! These rules intentionally have limited precision: `Handled` checks even a
+//! dead catch, and the break search counts breaks in nested loops and closures.
+//! Generators, absent function bodies or return annotations, and primitive
+//! `vacuum`/`nihil` returns are skipped. Closures without an explicit result type
+//! or with expression bodies remain the typechecker's responsibility.
 
 use crate::passes::exhaustive::discerne_definitely_covered;
 use crate::{SemanticError, SemanticErrorKind, TypeTable};
@@ -60,15 +38,24 @@ use radix_hir::{
     visit::{HirVisitor, walk_expr, walk_program},
 };
 
-/// Validate that every value-returning function body returns on all paths.
+/// Reject bodies whose normal result can fall through under the structural rules.
 ///
-/// `enum_variants` is the closed variant list of every enum in scope (see
-/// [`crate::passes::exhaustive::collect_all_enum_variants`]).
+/// Supply post-typecheck `hir` and its `types`, plus the enum-definition to
+/// variant-definition map produced by `exhaustive::collect_all_enum_variants`.
+/// A missing map entry can prevent proving match coverage. All identities must
+/// belong to the same semantic analysis; this function does not infer types or
+/// validate returned operands.
+///
+/// Checks top-level functions and struct methods, then visits the whole module
+/// (including entry code) for closures. `Ok(())` means no checked body failed
+/// these rules, not that every function was checked or the module is valid.
+/// Inputs are borrowed without mutation.
 ///
 /// # Errors
 ///
-/// Returns missing-return and control-flow errors as a list of
-/// [`SemanticError`]s.
+/// Returns one `ReturnAbsent` error with issue `control_flow_fallthrough` per
+/// failing body, at its declaration or closure span. Errors are accumulated
+/// rather than stopping at the first body.
 pub fn analyze(
     hir: &HirModule,
     types: &TypeTable,
@@ -88,6 +75,7 @@ pub fn analyze(
     }
 }
 
+/// Per-module context for named bodies; closures share its diagnostic buffer.
 struct ReturnPathChecker<'a> {
     types: &'a TypeTable,
     enum_variants: &'a FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
@@ -95,6 +83,8 @@ struct ReturnPathChecker<'a> {
 }
 
 impl ReturnPathChecker<'_> {
+    /// Separate declaration checking from expression traversal so nested closures
+    /// are found even inside bodies that have no normal-return obligation.
     fn check_program(&mut self, hir: &HirModule) {
         for item in &hir.items {
             self.check_item(item);
@@ -109,6 +99,7 @@ impl ReturnPathChecker<'_> {
         );
     }
 
+    /// Check declarations with ordinary function bodies, including struct methods.
     fn check_item(&mut self, item: &HirItem) {
         match &item.kind {
             HirItemKind::Function(func) => self.check_function(func, item.span),
@@ -123,6 +114,7 @@ impl ReturnPathChecker<'_> {
         }
     }
 
+    /// Skip declarations without a value-return obligation or implementation.
     fn check_function(&mut self, func: &HirFunction, span: radix_lexer::Span) {
         // Generators (`@ cursor`) are excluded: their declared `→ T` is the
         // yielded type produced by `cede`, not a normal return, so they owe
@@ -142,6 +134,7 @@ impl ReturnPathChecker<'_> {
     }
 }
 
+/// Find explicitly typed statement-bodied closures without pruning nested ones.
 struct ClosureReturnPathVisitor<'a> {
     types: &'a TypeTable,
     enum_variants: &'a FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
@@ -166,6 +159,7 @@ impl HirVisitor for ClosureReturnPathVisitor<'_> {
     }
 }
 
+/// Use the same diagnostic facts for declarations and closures.
 fn push_missing_return(errors: &mut Vec<SemanticError>, span: radix_lexer::Span) {
     errors.push(
         SemanticError::structured(SemanticErrorKind::ReturnAbsent, span)
@@ -173,6 +167,8 @@ fn push_missing_return(errors: &mut Vec<SemanticError>, span: radix_lexer::Span)
     );
 }
 
+/// Recognize the lowered block, handled-block, and loop closure body forms.
+/// Other forms are expression bodies and are not checked by this pass.
 fn is_statement_bodied_closure(body: &HirExpression) -> bool {
     matches!(
         body.kind,
@@ -182,7 +178,10 @@ fn is_statement_bodied_closure(body: &HirExpression) -> bool {
     )
 }
 
-/// Decide whether a block definitely terminates (returns or diverges).
+/// Classify a block by its statements, then its optional tail.
+///
+/// The first statement classified as terminating suffices. This does not track
+/// reachability or distinguish loop jumps from ordinary fallthrough.
 fn block_terminates(
     block: &HirBlock,
     types: &TypeTable,
@@ -205,6 +204,8 @@ fn block_terminates(
         .is_some_and(|expr| expr_terminates(expr, types, enum_variants))
 }
 
+/// Only a return or an expression with a recognized terminating form suffices.
+/// Return operand validity is left to typecheck, including a missing operand.
 fn stmt_terminates(
     stmt: &HirStatement,
     types: &TypeTable,
@@ -216,14 +217,14 @@ fn stmt_terminates(
         // Control-flow expressions embedded as statements may terminate; other
         // expression statements (calls, assignments, projections) fall through.
         HirStatementKind::Expr(expr) => expr_terminates(expr, types, enum_variants),
-        // Local bindings, capability calls, frame emits, loop jumps, and the
-        // explicit no-op all fall through to the following statement. `rumpe`
-        // and `perge` transfer to an enclosing breakable scope, not the
-        // function, so they do not discharge the return contract here.
+        // A loop jump does not supply a function result. Other statement forms,
+        // including local initializers, are not analyzed for divergence here.
         _ => false,
     }
 }
 
+/// Recognize returns embedded in structured expressions and explicit divergence.
+/// Unlisted forms return false even if evaluating a child could diverge.
 fn expr_terminates(
     expr: &HirExpression,
     types: &TypeTable,
@@ -232,8 +233,8 @@ fn expr_terminates(
     match &expr.kind {
         // Recoverable throw and unrecoverable panic diverge the current path.
         HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
-        // A conditional terminates only when both branches are present and both
-        // terminate; the absence of an `else` leaves a falling-through path.
+        // Without an else, the false path can reach the following statement.
+        // This rule inspects the two blocks, not an attached `then_catch`.
         HirExpressionKind::Si {
             then_block,
             else_block,
@@ -242,23 +243,18 @@ fn expr_terminates(
             block_terminates(then_block, types, enum_variants)
                 && block_terminates(els, types, enum_variants)
         }),
-        // A dispatch terminates iff coverage is total and every reachable arm
-        // body terminates. Arms after a catchall are unreachable.
+        // Coverage alone does not establish termination. The separate arm scan
+        // must also succeed; its catchall cutoff is described at the helper.
         HirExpressionKind::Discerne {
             scrutinees, arms, ..
         } => {
             discerne_definitely_covered(scrutinees, arms, types, enum_variants)
                 && reachable_arms_all_terminate(arms, types, enum_variants)
         }
-        // A bare infinite loop diverges only when no `rumpe` can escape it.
-        // `dum`/`itera` always fall through because their bodies may run zero
-        // times, so they are excluded here — except `dum verum`, whose constant
-        // true condition makes the loop provably infinite when no `rumpe`
-        // escapes it. The do-while spelling `fac { … } dum cond` lowers to a
-        // `Loop` block, and mirrors the `Dum` arm through that desugaring: for
-        // a literal-true test the synthesized `si ¬cond { rumpe }` tail is
-        // unreachable, so it must not count as an escape. A non-literal-true
-        // condition falls through exactly like `Dum`.
+        // A lowered do-while has a synthetic conditional break. Excluding that
+        // tail is justified only by a literal-true test; all user statements
+        // still participate in the conservative break search. No general
+        // constant evaluation or loop-body termination proof is attempted.
         HirExpressionKind::Loop(body) => match body.fac_dum_parts() {
             Some((stmts, _test, cond)) => {
                 is_literal_true(cond)
@@ -284,9 +280,11 @@ fn expr_terminates(
     }
 }
 
-/// Whether every arm up to and including the first catchall terminates.
+/// Require terminating arm bodies through the first arm with a catchall pattern.
 ///
-/// Arms after a catchall are unreachable and ignored.
+/// An empty list passes this scan; the separate coverage check decides whether
+/// it covers the scrutinees. The cutoff uses any catchall component, not a proof
+/// that a whole multi-scrutinee pattern row shadows every following arm.
 fn reachable_arms_all_terminate(
     arms: &[radix_hir::HirCasuArm],
     types: &TypeTable,
@@ -296,7 +294,9 @@ fn reachable_arms_all_terminate(
         if !expr_terminates(&arm.body, types, enum_variants) {
             return false;
         }
-        // A catchall shadows the arms after it; stop once reached.
+        // A single-subject catchall shadows later arms. This cutoff also applies
+        // to any catchall component of a multi-subject row, without testing the
+        // remaining components for totality.
         if arm.patterns.iter().any(is_catchall_pattern) {
             break;
         }
@@ -304,6 +304,7 @@ fn reachable_arms_all_terminate(
     true
 }
 
+/// Recognize total patterns through aliases and alternatives, without types.
 fn is_catchall_pattern(pattern: &radix_hir::HirPattern) -> bool {
     use radix_hir::HirPattern;
     match pattern {
@@ -317,17 +318,18 @@ fn is_catchall_pattern(pattern: &radix_hir::HirPattern) -> bool {
     }
 }
 
-/// Syntactic search for a `rumpe` anywhere in a block's subtree.
+/// Search the block's statements and tail for syntactically contained breaks.
 ///
-/// Conservative: a `rumpe` bound to a nested breakable scope (an inner `dum`
-/// or `itera`) is still counted as escaping the outer `loop`, so the loop is
-/// treated as fall-through. This is sound — it only refuses to prove
-/// divergence — at the cost of precision for nested breakable blocks.
+/// This is not a jump-target or reachability analysis: a break found in a nested
+/// loop, closure, or unreachable branch also prevents proving outer divergence.
+/// Expression coverage is limited to the forms in `contains_rumpe_expr`.
 fn contains_rumpe_block(block: &HirBlock) -> bool {
     block.statements.iter().any(contains_rumpe_stmt)
         || block.expr.as_ref().is_some_and(|e| contains_rumpe_expr(e))
 }
 
+/// Inspect statement forms that carry evaluated expressions or nested blocks.
+/// Return operands are not traversed by this search.
 fn contains_rumpe_stmt(stmt: &HirStatement) -> bool {
     match &stmt.kind {
         HirStatementKind::Rumpe => true,
@@ -345,12 +347,11 @@ fn contains_rumpe_stmt(stmt: &HirStatement) -> bool {
     }
 }
 
+/// Search selected block-bearing expression forms, not all expression children.
 fn contains_rumpe_expr(expr: &HirExpression) -> bool {
     use radix_hir::HirExpressionKind;
-    // `rumpe` only appears as a statement, so an expression subtree contains one
-    // only via nested blocks (`si`/`discerne`/`loop`/`handled`/`block` arms and
-    // bodies). This walks those structural children without descending into
-    // unrelated subexpressions that cannot legally host a statement.
+    // Follow the structural bodies used by lowered control flow. Conditions,
+    // scrutinees, call arguments, and other unlisted children are not searched.
     match &expr.kind {
         HirExpressionKind::Si {
             then_block,
@@ -374,19 +375,16 @@ fn contains_rumpe_expr(expr: &HirExpression) -> bool {
             contains_rumpe_block(body) || contains_rumpe_block(&catch.body)
         }
         HirExpressionKind::Block(inner) => contains_rumpe_block(inner),
-        // F-078: closures can host statements (including `rumpe`) in their body.
+        // Closure bodies can contain statements, though their jumps belong to
+        // a different execution scope; this syntactic search counts them too.
         HirExpressionKind::Clausura(_, _, _, body) => contains_rumpe_expr(body),
         _ => false,
     }
 }
 
-/// Whether a declared return type is effect-only and owes no value.
-///
-/// `vacuum` is the explicit unit type. `nihil` (the null value) is also
-/// treated as a unit return by the primary backend: a `→ nihil` function
-/// lowers to `fn … -> ()` and is the Faber idiom for a side-effect function
-/// whose result is implicitly null, so it owes no `redde`. Any other type
-/// means the function declares a value return and every path must `redde`.
+/// Exempt primitive `vacuum` and `nihil` return types from the value obligation.
+/// This predicate reads the supplied arena entry directly; it does not peel
+/// aliases or solve inference variables.
 fn is_unit_return(ty: crate::TypeId, types: &TypeTable) -> bool {
     matches!(
         types.get(ty),
