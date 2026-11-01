@@ -13,8 +13,8 @@
 //! per-axis proof, not revalidated here. Literal coordinates and the must-dataflow in
 //! `lane_index_counter.rs` provide additional bounds without requiring a lane parameter.
 //!
-//! For rank-two and higher tensors, the analysis recognizes the lowered row-major expression `((c0
-//! * e1 + c1) * e2 + c2) ...`. A flat check alone would let an overflowing inner coordinate read
+//! For rank-two and higher tensors, the analysis recognizes the lowered row-major expression
+//! `((c0 * e1 + c1) * e2 + c2) ...`. A flat check alone would let an overflowing inner coordinate read
 //! the next row, so each unproven inner axis gets its own unsigned comparison. Once inner axes are
 //! bounded, the flat comparison also bounds axis zero. If recombination is not recovered, the
 //! fallback is a flat check, not reconstructed source-level coordinates. Fixed-array fields and
