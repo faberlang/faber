@@ -39,6 +39,7 @@ pub(crate) struct Genus {
 /// One type-level constant of a genus.
 #[derive(Clone)]
 pub(crate) struct ClassConst {
+    pub(crate) def_id: DefId,
     pub(crate) c_name: String,
     pub(crate) ty: Ty,
     pub(crate) value: HirExpression,
@@ -234,6 +235,7 @@ impl Emitter<'_> {
                 consts.push((
                     field_name,
                     ClassConst {
+                        def_id: field.def_id,
                         c_name,
                         ty,
                         value: init.clone(),
@@ -528,48 +530,47 @@ impl Emitter<'_> {
             .map(|(_, konst)| (konst.c_name.clone(), konst.ty))
     }
 
-    /// Every constant of one genus, as the file-scope declarations and the
-    /// assignments `main` runs first for the values that allocate (an arena
-    /// object such as a byte buffer, or any built expression), mirroring a
-    /// module constant's two paths. They carry `__attribute__((unused))`:
-    /// a constant no code reads is still a legal declaration, and an unused
-    /// `static` is a warning under the target's `-Werror`.
-    pub(crate) fn class_constants(
+    /// One type-level constant of a genus, as its file-scope declaration and
+    /// optional `main` initializer.
+    pub(crate) fn class_constant(
         &mut self,
-        def_id: DefId,
+        genus_id: DefId,
+        constant_id: DefId,
     ) -> Result<(String, String), CodegenError> {
-        let consts = self
+        let konst = self
             .genera
-            .get(&def_id)
-            .map(|genus| genus.consts.clone())
-            .unwrap_or_default();
-        let mut out = String::new();
-        let mut initializers = String::new();
-        for (_, konst) in consts {
-            let value = self.expr(&konst.value)?;
-            if value.value != Value::from(konst.ty) {
-                return Err(unsupported("class constant without a folded value"));
-            }
-            self.need_class(konst.ty);
-            if crate::items::file_scope_initializer(&value, &konst.value) {
-                writeln!(
-                    out,
-                    "static {} __attribute__((unused)) = {};",
+            .get(&genus_id)
+            .and_then(|genus| {
+                genus
+                    .consts
+                    .iter()
+                    .find(|(_, konst)| konst.def_id == constant_id)
+            })
+            .map(|(_, konst)| konst.clone())
+            .ok_or_else(|| unsupported("class constant outside the program"))?;
+        let value = self.expr(&konst.value)?;
+        if value.value != Value::from(konst.ty) {
+            return Err(unsupported("class constant without a folded value"));
+        }
+        self.need_class(konst.ty);
+        if crate::items::file_scope_initializer(&value, &konst.value) {
+            Ok((
+                format!(
+                    "static {} __attribute__((unused)) = {};\n",
                     self.declare(konst.ty, &konst.c_name, false)?,
                     value.text
-                )
-                .ok();
-            } else {
-                writeln!(
-                    out,
-                    "static {} __attribute__((unused));",
+                ),
+                String::new(),
+            ))
+        } else {
+            Ok((
+                format!(
+                    "static {} __attribute__((unused));\n",
                     self.declare(konst.ty, &konst.c_name, true)?
-                )
-                .ok();
-                writeln!(initializers, "    {} = {};", konst.c_name, value.text).ok();
-            }
+                ),
+                format!("    {} = {};\n", konst.c_name, value.text),
+            ))
         }
-        Ok((out, initializers))
     }
 
     /// The field `name` of an already evaluated genus value.
