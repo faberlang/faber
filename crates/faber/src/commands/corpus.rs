@@ -150,6 +150,8 @@ struct TargetExpectation {
     outcome: Outcome,
     phase: Option<String>,
     failure_kind: Option<String>,
+    /// Exact process exit code that sustains a known `exit-mismatch` run pin.
+    observed_exit: Option<i32>,
     args: Option<Vec<String>>,
     diagnostic_contains: Option<String>,
     reason: Option<String>,
@@ -634,6 +636,7 @@ fn single_case(input: &Path, explicit: Option<&Path>) -> Result<Case, SuiteError
             outcome: Outcome::Pass,
             phase: None,
             failure_kind: None,
+            observed_exit: None,
             args: None,
             diagnostic_contains: None,
             reason: None,
@@ -1009,6 +1012,20 @@ fn parse_case(
     } else {
         None
     };
+    if expectation.observed_exit.is_some()
+        && (!matches!(expectation.outcome, Outcome::KnownFail)
+            || expectation.phase.as_deref() != Some("run")
+            || expectation.failure_kind.as_deref() != Some("exit-mismatch")
+            || expect.as_ref().is_none_or(|item| {
+                item.exit_nonzero
+                    || Some(item.exit) == expectation.observed_exit
+                    || item.stderr_contains.as_ref().is_none_or(String::is_empty)
+            }))
+    {
+        return Err(format!(
+            "{id}: observed_exit requires a known-fail exit-mismatch run pin with a different expected exit and stderr diagnostic"
+        ));
+    }
     match expectation.outcome {
         Outcome::KnownFail
             if !(matches!(expectation.phase.as_deref(), Some("emit" | "build" | "run"))
@@ -1474,11 +1491,26 @@ fn judge_known_fail(
     }
 }
 
-/// Judge a known-fail pin whose oracle is the program's own run (`stdout-mismatch`,
-/// `nonzero-exit`, `exit-mismatch`) rather than a diagnostic fragment. `None` means the pin is a
-/// diagnostic pin and the caller judges it. Shared by every executor that runs the
-/// built program, so one definition decides what each run-phase kind means.
+/// Judge a known-fail pin after running its program. The run-oracle failure kinds are
+/// judged here; `None` leaves diagnostic-fragment classification to the caller. Sanitizer
+/// reports and explicit observed-exit assertions are checked before the failure kind.
+/// Shared by every executor that runs the built program.
 fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, Option<String>)> {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if sanitizer_report(&stderr) {
+        return Some(("fail", Some("sanitizer report on stderr".to_owned())));
+    }
+    if let Some(expected_exit) = case.target.observed_exit {
+        if output.status.code() != Some(expected_exit) {
+            return Some((
+                "fail",
+                Some(format!(
+                    "known observed exit changed: expected {expected_exit}, got {}",
+                    output.status
+                )),
+            ));
+        }
+    }
     match case.target.failure_kind.as_deref() {
         Some("stdout-mismatch") => {
             let expected = match case.expected() {
@@ -1566,6 +1598,19 @@ fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, O
         }
         _ => None,
     }
+}
+
+fn sanitizer_report(stderr: &str) -> bool {
+    [
+        "runtime error:",
+        "AddressSanitizer:",
+        "ERROR: LeakSanitizer",
+        "WARNING: ThreadSanitizer",
+        "WARNING: MemorySanitizer",
+        "UndefinedBehaviorSanitizer:",
+    ]
+    .iter()
+    .any(|marker| stderr.contains(marker))
 }
 
 fn exit_matches(expected: &Expected, status: &std::process::ExitStatus) -> bool {
