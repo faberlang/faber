@@ -36,7 +36,7 @@
 //!
 //! The words of a Faber-raised failure are defined once, in [`text`]. The
 //! runner, the clif lowering and the clif runtime all take their message from
-//! there, so the same trap reads the same on every lane.
+//! there, so the same trap reads the same on every route.
 //!
 //! KEEP IN SYNC: `runtime/clif/src/lib.rs` takes its class from this table
 //! through `exit_trap`; the runner takes it from `RunnerError::exit_status`.
@@ -52,23 +52,26 @@ pub const TRAP_LINE_PREFIX: &str = "error: ";
 /// Prefix of the one stderr line of an explicit program abort.
 pub const ABORT_LINE_PREFIX: &str = "abort: ";
 
-/// The stderr line (without the newline) a Faber-raised failure prints.
+/// The stderr line (without the newline) a Faber-raised failure prints:
+/// [`TRAP_LINE_PREFIX`] followed by `text`.
 #[must_use]
 pub fn trap_line(text: &str) -> String {
     format!("{TRAP_LINE_PREFIX}{text}")
 }
 
-/// The text of each Faber-raised failure that more than one lane raises.
+/// The text of each Faber-raised failure that more than one execution route
+/// raises.
 ///
-/// A lane never spells one of these inline: the runner, the clif lowering and
+/// A route never spells one of these inline: the runner, the clif lowering and
 /// the clif runtime all call into this module, so the trap line is
-/// byte-identical across lanes.
+/// byte-identical across routes. The strings are the whole visible surface —
+/// no route may reword, re-case, or append to one.
 pub mod text {
     /// An exact intermediate or a checked operation left its range.
     pub const NUMERUS_OVERFLOW: &str = "numerus overflow";
 
     /// An index or window bound into a collection that is negative. It is its
-    /// own failure, not the collection's out-of-bounds one, on every lane.
+    /// own failure, not the collection's out-of-bounds one, on every route.
     pub const NEGATIVE_INDEX: &str = "expected non-negative numerus index";
 
     /// A scalar index read of a text that is past the last character.
@@ -104,10 +107,13 @@ pub mod text {
     /// A byte list whose length does not fill the tensor it is converted to.
     pub const BYTES_TENSOR_LENGTH_MISMATCH: &str = "list<b8> tensor length mismatch";
 
-    /// The window as slice bounds when it lies fully inside `len` items: the
-    /// start is not negative, not past the end, and the end is not past `len`.
-    /// A window outside is the failure [`list_window_outside`] or
-    /// [`text_window_outside`] words.
+    /// Normalize the half-open window `start‥end` against `len` items: the
+    /// `(usize, usize)` slice bounds when the window lies fully inside
+    /// (`0 ≤ start ≤ end ≤ len`, with `end == len` allowed), `None`
+    /// otherwise. The bounds arrive as signed values because an inclusive end
+    /// has already been advanced by one and may overflow the unsigned domain;
+    /// a `None` return is the caller's cue to raise the outside-window words
+    /// ([`list_window_outside`] or [`text_window_outside`]).
     #[must_use]
     pub fn window_inside(start: i128, end: i128, len: usize) -> Option<(usize, usize)> {
         if 0 <= start && start <= end && end <= i128::try_from(len).ok()? {
@@ -119,14 +125,17 @@ pub mod text {
 
     /// A list window `xs[lo‥hi]` that does not lie fully inside the list.
     /// The bounds are the half-open window as signed values (an inclusive end
-    /// already advanced by one); `len` is the list length.
+    /// already advanced by one); `len` is the list length. The message keeps
+    /// the `‥` window spelling of the source operation.
     #[must_use]
     pub fn list_window_outside(start: i128, end: i128, len: usize) -> String {
         format!("list range {start}‥{end} outside 0‥{len}")
     }
 
     /// A text window `s[lo‥hi]` that does not lie fully inside the text, in
-    /// characters; same bounds convention as [`list_window_outside`].
+    /// characters; same bounds convention as [`list_window_outside`]. Counting
+    /// characters, not bytes, matches how text indexing reads the same
+    /// operation's in-bounds path.
     #[must_use]
     pub fn text_window_outside(start: i128, end: i128, len: usize) -> String {
         format!("text range {start}‥{end} outside 0‥{len}")
@@ -134,6 +143,10 @@ pub mod text {
 }
 
 /// What failed, at the grain that decides the exit class.
+///
+/// The kind exists only to pick a row of [`TRAP_TABLE`]; it is not a
+/// diagnostic identity and never reaches the user as a word. Classification
+/// is by cause, never by message text (see [`io_fault_kind`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TrapKind {
     /// A program's command-line operand failed validation.
@@ -149,7 +162,9 @@ pub enum TrapKind {
     /// The program broke its own contract: an index out of bounds, a missing
     /// key, a `nonnull` on none, a store that does not fit, a full bounded
     /// collection, a lockstep length mismatch, a bad range step, an unhandled
-    /// failable call. Also the class of a failure that fits no other row.
+    /// failable call. Also the class of a failure that fits no other row:
+    /// the fallback keeps an unclassified failure from inheriting a more
+    /// specific class by accident.
     ProgramLogic,
     /// The operating system refused to run or spawn something.
     OsSpawn,
@@ -177,6 +192,10 @@ pub struct TrapRow {
 }
 
 /// Every Faber-raised failure kind and its sysexits class, defined once.
+///
+/// One row per [`TrapKind`] variant, in declaration order; the unit test pins
+/// exhaustiveness, so adding a variant without a row fails the build rather
+/// than silently falling back.
 // One row per kind; without this rustfmt expands each entry to five lines.
 #[rustfmt::skip]
 pub const TRAP_TABLE: &[TrapRow] = &[
@@ -194,7 +213,9 @@ pub const TRAP_TABLE: &[TrapRow] = &[
 ];
 
 /// The exit class of the failure kind, taken from [`TRAP_TABLE`] (the unit
-/// test pins that the table lists every kind, so the fallback is unreachable).
+/// test pins that the table lists every kind, so the `EX_SOFTWARE` fallback
+/// is unreachable in practice; it exists so a missing row still exits as a
+/// program-logic failure rather than panicking).
 #[must_use]
 pub fn exit_class(kind: TrapKind) -> u8 {
     TRAP_TABLE
@@ -203,7 +224,8 @@ pub fn exit_class(kind: TrapKind) -> u8 {
         .map_or(70, |row| row.class)
 }
 
-/// The exit class of a failure kind as a process exit status.
+/// The exit class of a failure kind as a process exit status: the same value
+/// widened to `i32`, ready for `std::process::exit`.
 #[must_use]
 pub fn exit_status(kind: TrapKind) -> i32 {
     i32::from(exit_class(kind))
@@ -211,6 +233,12 @@ pub fn exit_status(kind: TrapKind) -> i32 {
 
 /// The failure kind of an `IoFault` variant, `None` for a name that is not
 /// one. The classification is by the variant, never by the message text.
+///
+/// Two groupings are worth reading off the table: the environmental
+/// refusals (not found, permission, unavailable, timeout) keep their own
+/// classes, while everything the program itself asked for wrongly —
+/// `InvalidArgument`, `Unset` — lands in [`TrapKind::ProgramLogic`] with the
+/// program's own contract breaks.
 #[must_use]
 pub fn io_fault_kind(variant: &str) -> Option<TrapKind> {
     Some(match variant {
@@ -226,7 +254,9 @@ pub fn io_fault_kind(variant: &str) -> Option<TrapKind> {
 }
 
 /// The failure kind of a registered fault code (`ERRnnn`), `None` for a code
-/// that is not an `IoFault` variant.
+/// that is not registered or not an `IoFault` variant. Codes of other
+/// families have no row here yet; their aborts fall back to
+/// [`TrapKind::ProgramLogic`] through [`abort_exit_class`].
 #[must_use]
 pub fn fault_code_kind(code: &str) -> Option<TrapKind> {
     FAULT_CODES
@@ -240,6 +270,8 @@ pub fn fault_code_kind(code: &str) -> Option<TrapKind> {
 /// An abort whose reason opens with a registered fault code (`ERR001 ...`, the
 /// shape of an unhandled compiler-managed fault) takes that fault's class; any
 /// other reason is the program's own abort and takes [`TrapKind::ProgramLogic`].
+/// Only the first whitespace-delimited word is examined, so a reason that
+/// merely mentions a code later in its text does not match.
 #[must_use]
 pub fn abort_exit_class(reason: &str) -> u8 {
     let kind = reason
@@ -249,7 +281,8 @@ pub fn abort_exit_class(reason: &str) -> u8 {
     exit_class(kind)
 }
 
-/// [`abort_exit_class`] as a process exit status.
+/// [`abort_exit_class`] as a process exit status, ready for
+/// `std::process::exit`.
 #[must_use]
 pub fn abort_exit_status(reason: &str) -> i32 {
     i32::from(abort_exit_class(reason))

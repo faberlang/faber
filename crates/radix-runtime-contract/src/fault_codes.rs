@@ -3,7 +3,8 @@
 //! A fault code is a stable, locale-independent identity for a compiler-managed
 //! fault variant. Programs match on the variant (or on the union), never on the
 //! number, and the code is the same in every locale while the variant word is
-//! translated.
+//! translated. The number exists for surfaces that cannot carry a name: exit
+//! classes, wire records, and cross-process reporting.
 //!
 //! KEEP IN SYNC: `runtime/c/faber.h` repeats [`FAULT_CODES`] as a static table
 //! (verified by `c_runtime_carries_every_registered_fault_code`).
@@ -23,11 +24,10 @@ pub struct FaultCode {
 ///
 /// Allocation rule: codes are handed out in creation order from one flat space
 /// of `ERRnnn` numbers; the number carries no meaning and is never derived from
-/// errno or any platform/target number. A lane takes the next free number. A
-/// number is fixed once it reaches `main`: never edit it and never reuse it,
-/// even if the variant is removed. Removed variants move their code to
-/// [`RETIRED_CODES`]. If two lanes collide on one number, the second merger
-/// renumbers its own entry.
+/// errno or any platform/target number. A number is fixed once it is published:
+/// never edit it and never reuse it, even if the variant is removed — a stored
+/// or printed code must keep naming the fault it named when it was issued.
+/// Removed variants move their code to [`RETIRED_CODES`].
 // One row per code; without this rustfmt expands each entry to five lines.
 #[rustfmt::skip]
 pub const FAULT_CODES: &[FaultCode] = &[
@@ -48,10 +48,16 @@ pub const FAULT_CODES: &[FaultCode] = &[
     FaultCode { code: "ERR015", family: "IoFault", variant: "Cancelled" },
 ];
 
-/// Codes whose variant was removed. A retired code is never handed out again.
+/// Codes whose variant was removed. A retired code is never handed out again,
+/// so an old number can never start naming a different fault.
 pub const RETIRED_CODES: &[&str] = &[];
 
 /// The code registered for an exact `(family, variant)` pair, `None` otherwise.
+///
+/// The lookup is by exact pair: a variant name alone, or a family spelled
+/// differently, finds nothing. Callers keep an unregistered name as plain
+/// display text rather than failing (see the runner's
+/// `fault_code_for_display_name`).
 #[must_use]
 pub fn fault_code(family: &str, variant: &str) -> Option<&'static str> {
     FAULT_CODES

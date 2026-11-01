@@ -1,15 +1,24 @@
-//! Radix-owned `instans` runtime — absolute point-in-time with precision
+//! Radix-owned `instans` runtime — absolute point-in-time with a precision
 //! contract.
 //!
-//! Mirrors `faber::instans`. Radix is the authority; the runtime copy is
-//! expected to become a generated/committed artifact in a later phase. All
-//! precision variants store i64 nanoseconds since Unix epoch; the precision
+//! Mirrors `faber::instans`. This crate is the authority; the runtime copy
+//! is expected to become a generated or committed artifact. Every precision
+//! variant stores `i64` nanoseconds since the Unix epoch; the precision
 //! parameter declares how many trailing digits are meaningful
-//! (significant-figures semantics), not a different storage width.
+//! (significant-figure semantics), not a different storage width. Values are
+//! truncated to their declared precision once, at construction, and every
+//! later operation works on already-truncated nanos — so an instant never
+//! carries sub-precision bits that a later compare would have to ignore.
 //!
 //! Unlike the runtime original, this copy carries no `Valor` coupling: the
 //! runner extracts instans values from concrete `Value` via
-//! [`Instans::from_rfc3339`] and [`Instans::from_epoch_integer`].
+//! [`Instans::from_rfc3339`] and [`Instans::from_epoch_integer`]. Other
+//! targets port these rules rather than linking this crate: see
+//! `radix-hir-python/src/instans.rs` and `radix-mir-sexp/src/instans.rs`.
+//!
+//! Everything here is pure: parsing returns `None` for malformed or
+//! out-of-range input, arithmetic is checked or saturating, and nothing
+//! reads the clock, a file, or a locale.
 
 const NANOS_PER_SECOND: i64 = 1_000_000_000;
 const NANOS_PER_MILLI: i64 = 1_000_000;
@@ -21,8 +30,9 @@ const NANOS_PER_DAY: i64 = SECONDS_PER_HOUR * 24 * NANOS_PER_SECOND;
 /// Declared precision (`praecisio`) for an [`Instans`] value.
 ///
 /// Variant order is coarse→fine and matches the C ABI `INSTANS_PRECISION_*`
-/// values (0..=3). The derived [`Ord`] and every coarser-operand compare depend
-/// on that order.
+/// values (0..=3). The derived [`Ord`] and every coarser-operand compare
+/// depend on that order: the coarser of two precisions is the `min`, so
+/// reordering the variants would silently change comparison results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum InstansPraecisio {
     /// Bare `instans` — second granularity (Unix time default).
@@ -36,7 +46,9 @@ pub enum InstansPraecisio {
 }
 
 impl InstansPraecisio {
-    /// Nanosecond modulus for this precision (finer bits are zeroed).
+    /// Nanosecond modulus for this precision: the width of one bucket. The
+    /// finer bits of a value are its remainder against this width, and they
+    /// are zeroed by [`Self::truncate_nanos`], never rounded.
     #[must_use]
     pub fn modulus_nanos(self) -> i64 {
         match self {
@@ -71,16 +83,27 @@ impl InstansPraecisio {
 /// Absolute instant stored as nanoseconds since Unix epoch.
 ///
 /// [`PartialEq`] and [`Ord`] compare the stored `(nanos, praecisio)` pair, so
-/// `==` and `cmp` agree. The coarser-precision compare that ignores the finer
+/// `==` and `cmp` agree: two instants are equal only when both the truncated
+/// nanos and the declared precision match, and ordering breaks ties on the
+/// precision (the derived order compares `nanos` first, then the enum's
+/// coarse→fine order). The coarser-precision compare that ignores the finer
 /// operand's sub-precision digits is [`Instans::cmp_at_coarser`] (with its
 /// [`Instans::partial_cmp_at_coarser`] alias).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Instans {
+    // Already truncated to `praecisio` by every constructor; readers never
+    // see sub-precision bits.
     nanos: i64,
+    // Declared precision; the second comparison key and the coarser-operand
+    // rule of `cmp_at_coarser`.
     praecisio: InstansPraecisio,
 }
 
 impl Instans {
+    /// Build an instant from raw epoch nanoseconds, truncating sub-precision
+    /// bits (toward the earlier bucket for pre-epoch values; see
+    /// [`InstansPraecisio::truncate_nanos`]). Every other constructor goes
+    /// through here, which is what makes the truncate-once contract hold.
     #[must_use]
     pub fn from_nanos(nanos: i64, praecisio: InstansPraecisio) -> Self {
         Self {
@@ -89,16 +112,23 @@ impl Instans {
         }
     }
 
+    /// Build from epoch seconds. The multiplication saturates on overflow —
+    /// an out-of-range epoch lands on the `i64` nanosecond extremes instead
+    /// of failing — and the result is then truncated to `praecisio`.
     #[must_use]
     pub fn from_epoch_seconds(seconds: i64, praecisio: InstansPraecisio) -> Self {
         Self::from_nanos(seconds.saturating_mul(NANOS_PER_SECOND), praecisio)
     }
 
+    /// Build from epoch milliseconds; saturating multiplication, then
+    /// truncation, as [`Self::from_epoch_seconds`].
     #[must_use]
     pub fn from_epoch_millis(millis: i64, praecisio: InstansPraecisio) -> Self {
         Self::from_nanos(millis.saturating_mul(NANOS_PER_MILLI), praecisio)
     }
 
+    /// Build from epoch microseconds; saturating multiplication, then
+    /// truncation, as [`Self::from_epoch_seconds`].
     #[must_use]
     pub fn from_epoch_micros(micros: i64, praecisio: InstansPraecisio) -> Self {
         Self::from_nanos(micros.saturating_mul(NANOS_PER_MICRO), praecisio)
@@ -108,6 +138,8 @@ impl Instans {
     ///
     /// Returns `None` when the text is not one of the forms `parse_rfc3339`
     /// accepts; the offset spellings it takes are wider than strict RFC3339.
+    /// The parsed value is truncated to `praecisio` like every constructor,
+    /// so digits finer than the precision are dropped, not kept hidden.
     #[must_use]
     pub fn from_rfc3339(text: &str, praecisio: InstansPraecisio) -> Option<Self> {
         let nanos = parse_rfc3339(text)?;
@@ -115,7 +147,9 @@ impl Instans {
     }
 
     /// Build an instant from an epoch integer interpreted in the requested
-    /// precision's native units (seconds/ms/us/ns).
+    /// precision's native units (seconds/ms/us/ns). Note the integer's unit
+    /// follows the precision, not a fixed scale: `from_epoch_integer(5, ms)`
+    /// is five milliseconds after the epoch.
     #[must_use]
     pub fn from_epoch_integer(epoch: i64, praecisio: InstansPraecisio) -> Self {
         match praecisio {
@@ -126,29 +160,41 @@ impl Instans {
         }
     }
 
+    /// The stored nanoseconds since the Unix epoch, already truncated to the
+    /// declared precision.
     #[must_use]
     pub fn nanos(&self) -> i64 {
         self.nanos
     }
 
+    /// The declared precision of this instant.
     #[must_use]
     pub fn praecisio(&self) -> InstansPraecisio {
         self.praecisio
     }
 
     /// Re-tag at a new precision, applying truncation when narrowing.
+    ///
+    /// Widening never invents digits: the finer bits stay zero because they
+    /// were zeroed at construction. Narrowing then widening loses the
+    /// dropped digits permanently — precision removed is not restored.
     #[must_use]
     pub fn ad_praecisionem(self, praecisio: InstansPraecisio) -> Self {
         Self::from_nanos(self.nanos, praecisio)
     }
 
-    /// Compare two instants at the coarser of their declared precisions.
+    /// [`Self::cmp_at_coarser`] in the `PartialOrd` shape, for callers that
+    /// mix both compare styles.
     #[must_use]
     pub fn partial_cmp_at_coarser(self, other: Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp_at_coarser(other))
     }
 
-    /// Three-way compare at the coarser operand precision; the only coarser compare.
+    /// Three-way compare at the coarser operand precision; the only coarser
+    /// compare. Both sides are truncated to that precision first, so digits
+    /// finer than the coarser operand's declared precision never affect the
+    /// result — two instants in the same bucket compare equal here even when
+    /// their stored nanos differ.
     #[must_use]
     pub fn cmp_at_coarser(self, other: Self) -> std::cmp::Ordering {
         let praecisio = self.praecisio.min(other.praecisio);
@@ -157,7 +203,9 @@ impl Instans {
         lhs.cmp(&rhs)
     }
 
-    /// Emit RFC3339 UTC (`Z`) at the value's declared precision.
+    /// Emit RFC3339 UTC (`Z`) at the value's declared precision, with
+    /// exactly the precision's fraction-digit count: a millisecond value
+    /// prints three digits, never nine.
     #[must_use]
     pub fn to_rfc3339(self) -> String {
         format_rfc3339_utc(self.nanos, self.praecisio)
@@ -176,6 +224,9 @@ fn parse_rfc3339(input: &str) -> Option<i64> {
     validate_civil_date(year, month, day)?;
     validate_time_of_day(hour, minute, second)?;
 
+    // The fields above describe a wall clock in the offset's zone; subtract
+    // the offset to store UTC, which is the one canonical form every instant
+    // keeps.
     let local_nanos = civil_datetime_nanos(year, month, day, hour, minute, second, fraction_nanos)?;
     let offset_nanos = i64::from(offset_minutes)
         .checked_mul(SECONDS_PER_MINUTE)?
@@ -183,6 +234,8 @@ fn parse_rfc3339(input: &str) -> Option<i64> {
     local_nanos.checked_sub(offset_nanos)
 }
 
+/// Civil date-time plus fraction to epoch nanos, with every step checked —
+/// absurd inputs fail as `None` instead of wrapping into a plausible instant.
 fn civil_datetime_nanos(
     year: i32,
     month: u32,
@@ -207,6 +260,9 @@ fn civil_datetime_nanos(
 fn format_rfc3339_utc(nanos: i64, praecisio: InstansPraecisio) -> String {
     use std::fmt::Write as _;
 
+    // Euclidean division and remainder split pre-epoch values correctly:
+    // day_index rounds toward minus infinity and nanos_of_day stays in
+    // 0..NANOS_PER_DAY, so the time-of-day fields are never negative.
     let truncated = praecisio.truncate_nanos(nanos);
     let day_index = truncated.div_euclid(NANOS_PER_DAY);
     let nanos_of_day = truncated.rem_euclid(NANOS_PER_DAY);
@@ -220,14 +276,20 @@ fn format_rfc3339_utc(nanos: i64, praecisio: InstansPraecisio) -> String {
     let mut out = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}");
     let digits = praecisio.fraction_digits();
     if digits > 0 {
+        // Scaling down before printing keeps the digit count exact: the
+        // fraction is the leading `digits` digits of the nanosecond count,
+        // zero-padded, so `.5s` prints as `.500`, never `.5`.
         let fraction = nanos_remainder / 10u32.pow(9 - digits as u32);
         out.push('.');
+        // Infallible: writing into a String cannot fail; `.ok()` only
+        // discards the unused Result.
         write!(out, "{fraction:0digits$}").ok();
     }
     out.push('Z');
     out
 }
 
+/// Parse `YYYY-MM-DD` (exactly; no compact or two-digit-year form).
 fn parse_date(date: &str) -> Option<(i32, u32, u32)> {
     if date.len() != 10 {
         return None;
@@ -240,6 +302,8 @@ fn parse_date(date: &str) -> Option<(i32, u32, u32)> {
     Some((year, month, day))
 }
 
+/// Parse `HH:MM:SS[.fraction]<offset>`; a fraction needs at least one digit,
+/// and further digits past nine are dropped by the padding below.
 fn parse_time_and_offset(rest: &str) -> Option<(u32, u32, u32, i64, i32)> {
     if rest.len() < 8 {
         return None;
@@ -260,6 +324,9 @@ fn parse_time_and_offset(rest: &str) -> Option<(u32, u32, u32, i64, i32)> {
             return None;
         }
         let digits = &rest[start..cursor];
+        // Right-pad to nine digits so the digits keep their place value:
+        // `.5` is 500ms (5e8 ns), not 5ns. Truncating to nine drops
+        // finer-than-nanosecond digits, matching nanosecond storage.
         let padded = format!("{digits:0<9}");
         padded.get(0..9)?.parse().ok()?
     } else {
@@ -270,6 +337,11 @@ fn parse_time_and_offset(rest: &str) -> Option<(u32, u32, u32, i64, i32)> {
 }
 
 /// Offset east of UTC in whole minutes (`+04:00` → `240`).
+///
+/// `Z`, `z`, `+00:00` and `-00:00` all mean zero: the RFC3339 distinction
+/// between a known and an unknown-zero offset is not kept. An empty zone
+/// (a missing offset) is rejected, so a naive local time is never silently
+/// stored as UTC.
 fn parse_offset(zone: &str) -> Option<i32> {
     if zone.is_empty() {
         return None;
@@ -300,6 +372,8 @@ fn parse_numeric_offset(zone: &str) -> Option<i32> {
     Some(sign * minutes as i32)
 }
 
+/// Whole minutes of an offset from its hour/minute fields, rejecting the
+/// out-of-range pieces (`+25:00`, `+00:99`) rather than clamping them.
 fn offset_hhmm_minutes(hour: u32, minute: u32) -> Option<u32> {
     if hour > 23 || minute > 59 {
         return None;
@@ -314,6 +388,9 @@ fn expect_char(input: &str, index: usize, expected: u8) -> Option<()> {
     }
 }
 
+/// Reject month 0 or 13+, and days past the month's length (leap February
+/// included): a plausible-looking date like `2023-02-30` fails instead of
+/// rolling into March.
 fn validate_civil_date(year: i32, month: u32, day: u32) -> Option<()> {
     if !(1..=12).contains(&month) {
         return None;
@@ -325,6 +402,8 @@ fn validate_civil_date(year: i32, month: u32, day: u32) -> Option<()> {
     Some(())
 }
 
+/// Reject leap-second spellings (`23:59:60`) along with ordinary range
+/// errors: seconds run 0..=59, always.
 fn validate_time_of_day(hour: u32, minute: u32, second: u32) -> Option<()> {
     if hour > 23 || minute > 59 || second > 59 {
         return None;
@@ -341,11 +420,17 @@ fn days_in_month(year: i32, month: u32) -> u32 {
     days
 }
 
+/// Proleptic Gregorian leap rule, applied to any year in `i32` range (there
+/// is no year-zero gap: the calendar extends backward indefinitely).
 fn is_leap_year(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
 /// Days from 1970-01-01 to the given civil date (Howard Hinnant).
+///
+/// Era arithmetic over 400-year blocks: the shift by `month <= 2` moves the
+/// leap day to the end of the civil year, so a single divide-by-5 day-of-year
+/// formula covers every month without a lookup loop.
 #[allow(clippy::cast_possible_wrap)]
 fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     let mut y = year;
@@ -360,6 +445,10 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
 }
 
 /// Civil date from days since 1970-01-01 (Howard Hinnant).
+///
+/// The exact inverse of [`days_from_civil`]: the same era arithmetic, run
+/// backwards, so a date formatted after parsing round-trips to the same day
+/// for any `i64` day index that fits the year arithmetic.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
