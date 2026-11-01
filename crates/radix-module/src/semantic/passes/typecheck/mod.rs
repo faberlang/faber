@@ -1,8 +1,14 @@
-//! Typecheck pipeline tests — driver/codegen proofs that cannot live in the leaf.
+//! Driver-backed typecheck integration-test registry.
 //!
-//! Production typecheck is crate-private in `radix-semantic`. This module
-//! hosts remaining integration proofs that need the module compiler.
+//! Production typechecking is private to `radix-semantic`; this module only
+//! assembles tests that need module analysis or target emission. The suites
+//! exercise numeric/storage policies, bounded containers, locale-sensitive
+//! intrinsics, and inferred types through the real driver rather than a second
+//! typechecker. `test_support` distinguishes analysis-only acceptance from full
+//! compile acceptance and matches structured diagnostic issues. Test failures
+//! are assertions; registering these modules has no production side effects.
 
+/// Shared compile/analysis fixtures and structured diagnostic assertions.
 #[cfg(test)]
 #[path = "test_support.rs"]
 pub mod test_support;

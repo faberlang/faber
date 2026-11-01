@@ -1,3 +1,20 @@
+//! Fail-closed admission of decoded FMIR envelopes and device sections.
+//!
+//! The codecs call the exact outer version/tag/toolchain gates, then the default-table
+//! device gate. The public table-driven entry point accepts an already deserialized
+//! section and caller-owned compatibility rows; it does not check the outer image.
+//! Wire semantic validators, compatibility policy, and canonical hash construction
+//! live in the neighbouring `validate`, `requirements`, `distributed`, and `hash`
+//! modules. This module sequences them and cross-checks artifact parent identities.
+//!
+//! Inputs are borrowed and unchanged. Success means these wire/integrity rules hold,
+//! not that CPU MIR is validated or a device/host is available. Optional sections are
+//! checked only when present; the separate runtime-binding carrier is not substituted
+//! for the static executor carrier here. The first failing rule returns an
+//! `FmirImageError`, with no partial output, diagnostics, files, or process launch.
+//! Hash consistency does not authenticate an image's producer. Loading and execution
+//! policy continue in `radix-program::mir::image` and the product device routes.
+
 use super::device::{
     EXECUTOR_PLAN_SECTION_VERSION, FmirDeviceSection, FmirExecutorPlanSection, FmirSessionSection,
     WIRE_SESSION_SECTION_VERSION,
@@ -18,8 +35,8 @@ use super::{
 };
 use crate::schema::{ARTIFACT_ABI_VERSION, ARTIFACT_REFLECTION_VERSION};
 
-/// Fail-closed artifact-version gate. Versions ratchet as clean breaks;
-/// there is no compatibility decoder.
+/// Require the current outer artifact version; return `VersionMismatch` otherwise.
+/// No older-layout compatibility path is selected.
 pub(crate) fn check_version(actual: u32) -> Result<(), crate::error::FmirImageError> {
     if actual == PACKAGE_MIR_ARTIFACT_VERSION {
         Ok(())
@@ -31,8 +48,8 @@ pub(crate) fn check_version(actual: u32) -> Result<(), crate::error::FmirImageEr
     }
 }
 
-/// Fail-closed target-tag gate: the image must declare the format it was
-/// decoded as.
+/// Require the image tag to equal the format chosen by the decoder.
+/// Comparison is exact; failure owns the found tag and returns `TargetMismatch`.
 pub(crate) fn check_target(
     found: &str,
     expected: &'static str,
@@ -47,9 +64,8 @@ pub(crate) fn check_target(
     }
 }
 
-/// Fail-closed toolchain gate: the image must have been produced by the
-/// expected compiler version (supplied by the caller, not baked into this
-/// crate).
+/// Require the recorded producer version to equal the caller's expected string.
+/// This compares strings, not semantic-version ranges; mismatch returns `ToolchainMismatch`.
 pub(crate) fn check_toolchain(
     found: &str,
     expected: &str,
@@ -64,20 +80,17 @@ pub(crate) fn check_toolchain(
     }
 }
 
-/// Fail-closed artifact digest admission (DDCP2-U3 / contract §`IdentityDomains`
-/// rule 5; B3): each artifact's stored `content_sha256` is re-verified
-/// against the canonical decoded raw payload bytes, and its stored
-/// `packet_sha256` against the versioned artifact metadata + `content_sha256`
-/// — provenance is verified, not decorative; a tampered or miscomputed
-/// digest fails admission. The stage/provenance rule is enforced too: a
-/// `FinalizedBinary` artifact MUST carry its hash-bound parent
-/// `compiler_input_packet_sha256` (never silently replaced), a
-/// `CompilerInput` artifact MUST NOT. The parent digest is also verified
-/// against the section, not just spelled: it must be the `packet_sha256`
-/// of the `CompilerInput` sibling the artifact names (same backend and
-/// target — the finalize step may change the format by design, `msl` →
-/// `metallib`), and a wrong-parent digest or a missing sibling fails
-/// admission.
+/// Recompute every content/packet digest, then verify finalized-artifact parents.
+///
+/// The first pass compares payload and canonical packet digests and enforces parent
+/// presence by stage. The second resolves each finalized packet to compiler-input
+/// siblings with the same backend spelling and target ID. Formats may differ after
+/// materialization. Repeated siblings with the same packet identity are allowed;
+/// distinct sibling identities are ambiguous even if one equals the declared parent.
+///
+/// Call after encoding, version, target, and entrypoint checks. Returns the first
+/// `ArtifactDigestMismatch` or `CompilerInputProvenance`; it never rewrites a digest
+/// or modifies the section. Empty artifact lists pass this check.
 pub(crate) fn check_artifact_digests(
     device: &FmirDeviceSection,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -123,12 +136,10 @@ pub(crate) fn check_artifact_digests(
             }
         }
     }
-    // Hash-bound parent verification (P3-1): the spelled parent digest must
-    // be the packet identity of the `CompilerInput` sibling the finalized
-    // binary names — same backend and target (the finalize step may change
-    // the format by design: `msl` → `metallib`). A wrong-parent digest, a
-    // missing sibling, or an ambiguous sibling set fails closed; the
-    // `sha256:` prefix test above stays only as the cheap pre-check.
+    // Resolve parents only after every sibling's own digest has passed, so a
+    // matching string cannot legitimize tampered compiler input. Materialization
+    // may change format, but backend and target must stay in the same lineage.
+    // The prefix test above is only a cheap pre-check, not provenance proof.
     for artifact in &device.artifacts.artifact {
         if artifact.stage != MaterializationStage::FinalizedBinary {
             continue;
@@ -175,13 +186,10 @@ pub(crate) fn check_artifact_digests(
     Ok(())
 }
 
-/// Fail-closed artifact ABI-version admission (DDCP3-U0 (c) / CTO9-6 c):
-/// every artifact's declared `abi_version` must be in the accepted set —
-/// the default is an **exact-match clean break** against
-/// [`ARTIFACT_ABI_VERSION`], which rides the coordinated boundary
-/// (`HOST_CALL_ABI_VERSION == DEVICE_RUN_PLAN_VERSION`). A deliberately
-/// admitted minor-compatibility lane is an explicit decision, never a
-/// silent addition.
+/// Require every artifact ABI to equal `ARTIFACT_ABI_VERSION`.
+///
+/// Returns `ArtifactAbiVersionMismatch` on the first disagreement. There is no
+/// range-based compatibility, and an empty artifact list imposes no obligation.
 pub(crate) fn check_artifact_abi_versions(
     device: &FmirDeviceSection,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -197,12 +205,11 @@ pub(crate) fn check_artifact_abi_versions(
     Ok(())
 }
 
-/// Fail-closed artifact reflection-version admission: a carried reflection's
-/// own nested `v` must equal [`ARTIFACT_REFLECTION_VERSION`] (exact-match
-/// clean break). The carrier version is checked independently of the artifact
-/// ABI version and the outer image versions, because `packet_sha256` folds the
-/// supplied `v` without validating it — a re-hashed packet with a foreign `v`
-/// is otherwise self-consistent.
+/// Check a carried reflection version independently of its packet digest.
+///
+/// `None` contributes no reflection obligation. A present carrier must have exactly
+/// `ARTIFACT_REFLECTION_VERSION`; otherwise return `ArtifactReflectionVersionMismatch`.
+/// Hashing incorporates a supplied version but cannot establish that it is supported.
 pub(crate) fn check_artifact_reflection_versions(
     device: &FmirDeviceSection,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -222,19 +229,13 @@ pub(crate) fn check_artifact_reflection_versions(
     Ok(())
 }
 
-/// Fail-closed typed target admission (DDCP2-U3; DDCP3-U0 (b)/(d)/(e)/(f)):
-/// every required feature of every artifact must be a known feature
-/// (table-driven) with **no duplicates** ([`FmirImageError::DuplicateRequiredFeature`]
-/// — CTO9-6 b), and the compiled-in leaves (Metal/CUDA) keep exhaustive
-/// target validation against their leaf target id + the backend/format/stage/
-/// feature combination rules (the assembled compatibility table — CTO9-6
-/// d/e). Unknown features, incompatible target ids, and incompatible
-/// combinations fail closed with the named rule — never guessed, never
-/// silently dropped. Unknown-backend artifacts are validated as far as their
-/// declared fields allow (CTO9-6 f preserve-until-selection): duplicates are
-/// structurally invalid regardless of backend, but the feature ALLOWLIST and
-/// the leaf-specific combination rules are leaf knowledge and do not apply —
-/// the artifact is admitted at load and rejected at selection use instead.
+/// Apply structural feature checks and table-driven known-backend rules.
+///
+/// Known backend variants require unique, table-known features, an admitted backend
+/// target ID, and a permitted format/stage/feature combination. Unknown variants only
+/// receive the duplicate-feature check: leaf-specific policy cannot be inferred for
+/// an unfamiliar backend. Later selection still refuses an explicit unknown request.
+/// Returns the first target/feature/combination error; empty lists pass.
 pub(crate) fn check_artifact_targets(
     device: &FmirDeviceSection,
     table: &ArtifactCompatibilityTable,
@@ -257,10 +258,11 @@ pub(crate) fn check_artifact_targets(
     Ok(())
 }
 
-/// Fail-closed entrypoint-identity admission (DDCP3-U0 (b) / CTO9-6 b): the
-/// entrypoint symbol map is canonical-ordered at hash time, so a repeated
-/// entrypoint identity has no well-defined set identity — duplicates are
-/// rejected at admission with the named rule.
+/// Require logical entrypoint names to be unique within each artifact.
+///
+/// Canonical hashing sorts this map but does not remove duplicates. Reject a repeated
+/// `entry` with `DuplicateEntrypoint` even when its symbol differs. This does not
+/// check symbol existence, nonempty names, or coverage of the device program.
 pub(crate) fn check_artifact_entrypoints(
     device: &FmirDeviceSection,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -279,15 +281,12 @@ pub(crate) fn check_artifact_entrypoints(
     Ok(())
 }
 
-/// Fail-closed backend-selection admission (DDCP2-U3; DDCP3-U0 (f) /
-/// CTO9-6 f): an explicit selection (Metal/Cuda/Amd) must have an artifact
-/// for the selected backend — a missing artifact fails closed with the
-/// named rule. `Auto` is admitted (selection resolves at run time); an
-/// **explicit selection of an unknown backend fails at selection
-/// resolution** with [`FmirImageError::NonAdmittedSelectedBackend`] —
-/// aligned with faber's landed fail-closed `Unknown(_)` arm. Unknown
-/// backend ARTIFACTS are preserved-until-selection (admitted at load,
-/// rejected at selection use); never silently remapped.
+/// Require a known explicit selection to have an artifact of that backend spelling.
+///
+/// `Auto` needs no artifact here and leaves resolution to the execution route. An
+/// explicit unknown selection returns `NonAdmittedSelectedBackend`; a known one with
+/// no match returns `AbsentArtifactForSelection`. This only checks presence, not
+/// host availability, stage preference, or which of several artifacts will be used.
 pub(crate) fn check_selection_artifacts(
     device: &FmirDeviceSection,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -315,13 +314,11 @@ pub(crate) fn check_selection_artifacts(
     Ok(())
 }
 
-/// Fail-closed payload-encoding admission (contract §Payload encoding):
-/// every artifact's explicit encoding declaration must be consistent with
-/// its canonical raw bytes — text payloads canonical UTF-8 (valid UTF-8, no
-/// BOM, no alternative-encoding disguise); binary payloads the declared
-/// `binary:<encoding-tag>:<decoded-byte-length>:<canonical-unpadded-base64>`
-/// spelling. No binary is smuggled through UTF-8 or base64 without this
-/// schema-level declaration.
+/// Check each payload's explicit encoding against its decoded byte vector.
+///
+/// Delegates to `FmirDeviceArtifact::validate_encoding` and wraps the first failure
+/// as `ArtifactEncodingMismatch` with backend spelling and detail. No decoding,
+/// normalization, or digest repair is attempted; an empty artifact list passes.
 pub(crate) fn check_artifact_encodings(
     device: &FmirDeviceSection,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -336,31 +333,11 @@ pub(crate) fn check_artifact_encodings(
     Ok(())
 }
 
-/// Combined device-section admission with a caller-supplied compatibility
-/// table (DDCP3-U0 (e) / CTO9-6 e): the table the caller assembles from the
-/// compiled-in leaves' rows (`radix-mir-metal::compat::metal_compatibility_rows`
-/// / `radix-mir-llvm::compat::cuda_compatibility_rows`) replaces the FMIR
-/// default table for the target/combination validation. Run after the
-/// version / target / toolchain gates (a device payload is admitted only from
-/// the exact producing toolchain version — N1.7).
+/// Admit a static selection carrier against the device program's kernel count.
 ///
-/// Order (Stage 3R F7/S8; DDCP3-U0 revision): the **nested** device-program
-/// wire version is admitted independently of the outer image version and
-/// before any field interpretation; then the carried F1–F7 semantic facts are
-/// validated fail-closed; then the payload encodings, the artifact ABI
-/// versions (c), the typed targets + combinations (b/d/e), the entrypoint
-/// identity uniqueness (b), the digest re-verification over the **canonical
-/// packet identity** (b — a stored packet hashed over a non-canonical order
-/// fails here), and the backend selection (f).
-///
-/// # Errors
-///
-/// Returns [`FmirImageError::DeviceProgramVersionMismatch`] when the
-/// nested device-program wire version is unsupported, and the named
-/// [`FmirImageError`] variant for the first fail-closed rule the section
-/// violates (payload encodings, artifact ABI versions, typed targets +
-/// combinations, entrypoint uniqueness, digest re-verification, backend
-/// selection, and the optional distributed/session sections).
+/// Check its independent version before entry checks, then require exactly one
+/// selection per kernel. Errors are `ExecutorPlanSectionVersionMismatch` or
+/// `ExecutorPlanSectionInvalid`. This does not admit the separate v2 runtime payload.
 fn admit_executor_plan_section(
     section: &FmirExecutorPlanSection,
     kernel_count: usize,
@@ -386,6 +363,13 @@ fn admit_executor_plan_section(
     Ok(())
 }
 
+/// Check ordered static selection indices and minimum field consistency.
+///
+/// Reject empty operation/pass/provenance facts, malformed positive bind geometry,
+/// unsupported uniform types, incomplete backend requirements, zero offset strides,
+/// and workspace byte counts not divisible by a nonzero alignment. Empty optional
+/// vectors are allowed. These are shape checks: no library lookup, host capability
+/// probe, or complete semantic comparison with each kernel is performed.
 fn admit_executor_plan_entries(
     section: &FmirExecutorPlanSection,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -475,19 +459,36 @@ fn admit_executor_plan_entries(
     Ok(())
 }
 
-/// Admits the device section against the artifact compatibility table.
+/// Admit an already decoded device section with caller-supplied compatibility policy.
+///
+/// The caller must separately check the outer image version, target, and toolchain.
+/// `table` supplies the permitted known-backend target/format/stage/feature facts;
+/// passing rows does not establish that a backend is compiled into the consumer.
+/// Both arguments are borrowed and remain unchanged.
+///
+/// Checks run in this order: nested device version, device-program semantics, optional
+/// static executor selections, payload encodings, artifact ABI and reflection versions,
+/// targets/combinations, entrypoint uniqueness, digest and parent identity, selection
+/// presence, then optional distributed and session facts. Version gates precede
+/// semantic interpretation here, but schema deserialization has already happened.
+///
+/// Unknown-backend artifacts retain general integrity checks but skip leaf-specific
+/// rules. Explicit unknown selections fail. Success is wire admission, not a proof of
+/// CPU MIR validity, declared host-input correctness, backend availability, or launch
+/// success; no I/O, diagnostics, or materialization occurs.
 ///
 /// # Errors
-/// Returns `FmirImageError` when the nested device-program version mismatches,
-/// the program fails wire validation, the executor-plan section is invalid, or
-/// an artifact's ABI version or nested reflection version is not the accepted
-/// one.
+///
+/// Returns the first [`crate::error::FmirImageError`] from the checks above. Nested
+/// version skew, invalid program/executor facts, payload or identity inconsistency,
+/// unsupported artifact metadata, selection failure, and optional-section violations
+/// remain distinct error categories. No partial admission result is returned.
 pub fn admit_device_section_with_compat(
     device: &FmirDeviceSection,
     table: &ArtifactCompatibilityTable,
 ) -> Result<(), crate::error::FmirImageError> {
-    // S8: the nested device-program version fails closed independently of the
-    // outer FMIR version, with a focused diagnostic.
+    // An accepted outer image can still contain a foreign nested device layout.
+    // Refuse that version before applying this revision's semantic rules.
     if device.device_program.v != WIRE_DEVICE_PROGRAM_VERSION {
         return Err(crate::error::FmirImageError::DeviceProgramVersionMismatch {
             actual: device.device_program.v,
@@ -505,56 +506,41 @@ pub fn admit_device_section_with_compat(
     check_artifact_entrypoints(device)?;
     check_artifact_digests(device)?;
     check_selection_artifacts(device)?;
-    // MD2-W1: the optional distributed execution section is admitted
-    // fail-closed at load — its own version ratchet, wire-level section
-    // validation, MD2-V1's gate on the reconstructed plan, the equivalence
-    // gate, and the H1 hash cross-check. Absent for single-device packages.
+    // Optional siblings have their own versions: absence needs no compatibility
+    // interpretation, while presence must pass its complete admission path.
     if let Some(distributed) = &device.distributed {
         admit_distributed_section(distributed, &device.device_program.program)?;
     }
-    // GI4-2: the optional cadence/session section is admitted fail-closed at
-    // load — its own version ratchet (the MD2-W1 sibling-field precedent; no
-    // `WIRE_DEVICE_PROGRAM_VERSION` bump) + the wire-level session-facts
-    // validation. Absent for packages without an inference-session surface
-    // (single-device packages do not require the section — MD-A15).
     if let Some(session) = &device.session {
         admit_session_section(session, &device.device_program.program)?;
     }
     Ok(())
 }
 
-/// Combined device-section admission with the FMIR **default** compatibility
-/// table (the current Metal/CUDA facts as data). The mid-flight faber
-/// consumer's decode path (`decode_text_image` / `decode_binary_image`)
-/// admits through here; a caller that assembles the table from the compiled-
-/// in leaves uses [`admit_device_section_with_compat`]. The FMIR default
-/// table's removal + faber caller-supplied assembly is a recorded
-/// same-boundary contract item for DDPP1-U5/U6 + DDCP4 (NOT removed here).
+/// Use the default Metal/CUDA/AMD compatibility rows for device admission.
+///
+/// Both codecs call this wrapper after their outer gates. It delegates all checks
+/// and errors to `admit_device_section_with_compat`; it does not probe installed
+/// hardware or infer which backends the consumer has enabled.
 pub(crate) fn admit_device_section(
     device: &FmirDeviceSection,
 ) -> Result<(), crate::error::FmirImageError> {
     admit_device_section_with_compat(device, &default_compatibility_table())
 }
 
-/// Fail-closed admission of the optional cadence/session section (GI4-2),
-/// run when the section is present, in order:
+/// Check the session version, then its delivered layout and cadence facts.
 ///
-/// 1. **version ratchet** (A7) — [`WIRE_SESSION_SECTION_VERSION`] is checked
-///    before any field interpretation (the `admit_device_section` pattern,
-///    FC4), independently of the nested device-program wire version and the
-///    outer image version;
-/// 2. **wire-level session-facts validation** — the carried session facts
-///    are admitted fail-closed against the carried single-device program
-///    ([`validate_wire_session_section`] — the equivalence-gate discipline:
-///    admission inspects the actually-delivered session facts, never a
-///    self-declared hash).
+/// The section must refer to the matching device program. Validation checks layout
+/// dimensions/dtype, mode and slot uniqueness, slot resolution, buffer lifetime versus
+/// input cadence, and decode observation cadence. It checks the `FmirSessionSection`
+/// layout carrier as declared, not the separate `FmirSessionSectionV2` semantic record.
+/// Returns `SessionSectionVersionMismatch` or the focused `SessionSectionInvalid`.
 pub(crate) fn admit_session_section(
     section: &FmirSessionSection,
     wire_program: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
-    // A7: the section's own version ratchet fails closed BEFORE any field
-    // interpretation — independently of the nested device-program wire
-    // version and the outer image version.
+    // The sibling schema evolves independently; an accepted device-program
+    // version is not permission to interpret an unfamiliar section version.
     if section.v != WIRE_SESSION_SECTION_VERSION {
         return Err(
             crate::error::FmirImageError::SessionSectionVersionMismatch {
@@ -567,31 +553,19 @@ pub(crate) fn admit_session_section(
     Ok(())
 }
 
-/// Fail-closed admission of the optional distributed execution section
-/// (MD2-W1). Runs when the section is present, in order:
+/// Admit delivered distributed facts against their matching device program.
 ///
-/// 1. **version ratchet** (A7) — `WIRE_DISTRIBUTED_SECTION_VERSION` is
-///    checked before any field interpretation (the `admit_device_section`
-///    pattern, FC4);
-/// 2. **wire-level section validation** — the declared placement facts
-///    resolve against the carried single-device program; the declared hash
-///    is the canonical spelling;
-/// 3. **MD2-V1's gate** — the reconstructed delivered plan passes the
-///    fail-before-launch checks (stale versions, topology, owners, replicas,
-///    completeness, cycles, admissible collectives);
-/// 4. **equivalence gate** — re-derive `(program, declared placement)` and
-///    compare canonical bytes with the actually delivered plan (stale /
-///    tampered fails with a focused diagnostic);
-/// 5. **H1 hash cross-check** — the section's declared
-///    `logical_distributed_plan_hash` equals the hash recomputed over the
-///    delivered plan.
+/// After its independent version gate, validate wire placement and hash spelling,
+/// reconstruct and validate the logical plan, compare it with deterministic derivation,
+/// and finally recompute its logical-plan hash. A self-declared hash alone cannot
+/// establish equivalence. Returns the first version, reconstruction/validation,
+/// equivalence, or hash error; neither argument is modified and nothing is launched.
 pub(crate) fn admit_distributed_section(
     section: &FmirDistributedExecutionSection,
     wire_program: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
-    // A7: the section's own version ratchet fails closed BEFORE any field
-    // interpretation — independently of the nested device-program wire
-    // version and the outer image version.
+    // The sibling schema evolves independently; an accepted device-program
+    // version is not permission to interpret an unfamiliar section version.
     if section.v != WIRE_DISTRIBUTED_SECTION_VERSION {
         return Err(
             crate::error::FmirImageError::DistributedSectionVersionMismatch {
@@ -608,9 +582,8 @@ pub(crate) fn admit_distributed_section(
         }
     })?;
     equivalence_gate(section, wire_program)?;
-    // MD2-H1 cross-check: the declared hash must equal the hash recomputed
-    // over the delivered plan (reconstructed from the wire — the section
-    // mirrors D1's classes, calls V1's gate, and cross-checks H1's hash).
+    // Equivalence verifies the delivered plan, but the stored identity must
+    // also name that plan; otherwise consumers could cache it under a stale key.
     let recomputed = logical_distributed_plan_hash(&delivered);
     if recomputed != section.logical_distributed_plan_hash {
         return Err(
@@ -623,14 +596,12 @@ pub(crate) fn admit_distributed_section(
     Ok(())
 }
 
-/// The equivalence gate (MD2-W1, exit-gate bullet 4): re-derive
-/// `(program, declared placement)` from the carried single-device program and
-/// the declared placement facts and compare **canonical bytes** with the
-/// **actually delivered plan** (reconstructed from the section). A mutated
-/// delivered plan (partition owner, graph edge, transfer byte contract) or a
-/// mutated declared placement fails with a focused stale/tampered diagnostic.
-/// The gate inspects the delivered bytes — it never trusts the section's
-/// self-declared `logical_distributed_plan_hash`.
+/// Compare canonical delivered-plan bytes with program/placement derivation.
+///
+/// Reconstruct both plans from the supplied section and matching device program; do
+/// not trust `logical_distributed_plan_hash` as evidence of equivalence. A difference
+/// returns `DistributedSectionEquivalenceMismatch`; reconstruction/derivation errors
+/// propagate first. This check does not perform the separate stored-hash comparison.
 pub(crate) fn equivalence_gate(
     section: &FmirDistributedExecutionSection,
     wire_program: &WireDeviceProgram,

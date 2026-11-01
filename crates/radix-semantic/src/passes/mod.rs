@@ -1,8 +1,8 @@
 //! Semantic pass registry and execution-order map.
 //!
 //! This module is the index for the compiler phases that run after parsing and
-//! before backend code generation. The first two passes, [`collect`] and
-//! [`resolve`], operate directly on the parsed AST: they establish the symbol
+//! before backend code generation. The first two passes, `collect` and
+//! `resolve`, operate directly on the parsed AST: they establish the symbol
 //! universe, lexical scope tree, and type-alias entries needed before HIR
 //! lowering can attach stable semantic identities. The later passes consume HIR
 //! and progressively add type information, target-sensitive analysis, and
@@ -10,31 +10,31 @@
 //!
 //! PASS ORDER
 //! ==========
-//! 1. [`collect`] registers top-level AST declarations and imported module
+//! 1. `collect` registers top-level AST declarations and imported module
 //!    bindings in the global resolver scope.
-//! 2. [`resolve`] walks AST bodies, checks lexical name/type availability, and
+//! 2. `resolve` walks AST bodies, checks lexical name/type availability, and
 //!    lowers type aliases into the shared type table.
 //! 3. HIR lowering happens outside this module, after collect/resolve errors
 //!    have been reported.
-//! 4. [`typecheck`] assigns and verifies expression/statement types on HIR.
-//!    [`filum_independence`] then admits independent iteration on every target.
-//! 5. [`air_unroll`] rewrites eligible AIR-lane concrete-`N` `itera ab` range
+//! 4. `typecheck` assigns and verifies expression/statement types on HIR.
+//!    `filum_independence` then admits independent iteration on every target.
+//! 5. `air_unroll` rewrites eligible AIR-lane concrete-`N` `itera ab` range
 //!    loops into straight-line bindings before purity admission.
-//! 6. [`air_purity`] is the fail-closed AIR-lane subset gate.
-//! 7. [`borrow_region`] builds the HIR CFG and computes conservative
+//! 6. `air_purity` is the fail-closed AIR-lane subset gate.
+//! 7. `borrow_region` builds the HIR CFG and computes conservative
 //!    flow-sensitive region facts from the shared access-fact table.
-//! 8. [`borrow`] runs target-gated ownership checks where required, currently
+//! 8. `borrow` runs target-gated ownership checks where required, currently
 //!    for Rust output.
-//! 9. [`definite_assignment`] rejects reads of uninitialized non-`sponte`
+//! 9. `definite_assignment` rejects reads of uninitialized non-`sponte`
 //!    bindings with conservative branch precision.
-//! 10. [`exhaustive`] reports pattern coverage issues.
-//! 11. [`return_path`] rejects value-returning functions whose bodies can fall
+//! 10. `exhaustive` reports pattern coverage issues.
+//! 11. `return_path` rejects value-returning functions whose bodies can fall
 //!     through without returning.
-//! 12. [`fragment_definition`] checks `@ nucleum fragment` bodies against the
+//! 12. `fragment_definition` checks `@ nucleum fragment` bodies against the
 //!     device-safe effect subset and records a per-definition effect summary.
-//! 13. [`kernel_legality`] decides `@ nucleum` body legality (gpu-reset
+//! 13. `kernel_legality` decides `@ nucleum` body legality (gpu-reset
 //!     rule 12) and call legality between kernels and host code.
-//! 14. [`lint`] reports quality diagnostics that may be warnings rather than
+//! 14. `lint` reports quality diagnostics that may be warnings rather than
 //!     hard semantic errors.
 //!
 //! ERROR POLICY

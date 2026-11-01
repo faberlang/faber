@@ -1,4 +1,4 @@
-//! Target-capability validation vocabulary for MIR-backed emitters.
+//! Reserved module for MIR target-capability APIs; currently contains no items.
 //!
 //! TARGET: shared lowerability seam for all MIR text/binary targets
 //! (llvm-text, wasm-text, metal-text, and future GPU targets).

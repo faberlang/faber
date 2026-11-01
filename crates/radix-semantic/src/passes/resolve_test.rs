@@ -151,6 +151,7 @@ fn func_with_param_type(interner: &mut Interner, ty: TypeExpr) -> Program {
         }),
         annotations: Vec::new(),
         leading_trivia: Vec::new(),
+        kernel_head: false,
     };
     program(vec![stmt(StmtKind::Func(func))])
 }

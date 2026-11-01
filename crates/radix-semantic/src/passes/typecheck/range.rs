@@ -1,4 +1,4 @@
-//! Cartesian `itera ab` range-product admission laws (NR-2).
+//! Cartesian `itera ab` range-product admission laws.
 //!
 //! One walk over N >= 2 declared numeric domains with N name binders — a
 //! product, never a zip. The laws, all fail-closed and distinct from the
@@ -17,8 +17,12 @@
 //!   is the outermost walk (leftmost-outermost; enforced by the node shape,
 //!   not re-derived here).
 //!
-//! `IteraLockstep` and its list laws are untouched: this checker never
-//! consults lengths, and a range product never reaches `lockstep.rs`.
+//! Input is the lowered `IteraRange` node handed over by the expression
+//! checker in `expr.rs`; output is the statement's `vacuum` type plus any
+//! collected diagnostics. The single-range bound machinery this file reuses
+//! is owned by `intervallum.rs`. `IteraLockstep` and its list laws are
+//! untouched: this checker never consults lengths, and a range product never
+//! reaches `lockstep.rs`.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -75,6 +79,8 @@ pub(super) fn check_range_product_expr(
                         ISSUE_ITERA_RANGE_EXTENT_BINDER_SHADOWING,
                         range.span,
                     );
+                    // One report per range: the first colliding reference
+                    // proves the law broken, later ones add nothing.
                     break;
                 }
             }
@@ -96,6 +102,8 @@ pub(super) fn check_range_product_expr(
                 ISSUE_ITERA_RANGE_MIXED_SOURCE,
                 range.span,
             );
+            // Recovery placeholder: the binder still gets a numeric type so
+            // the body reports its own errors instead of cascading this one.
             element_tys.push(checker.numerus_type());
         }
     }
@@ -104,6 +112,9 @@ pub(super) fn check_range_product_expr(
     for ((def_id, _), element) in bindings.iter().zip(element_tys.iter()) {
         checker.insert_binding(*def_id, *element);
     }
+    // Seeding hands each binder to the integer-interval flow facts, so the
+    // body can narrow against the walked range; the release below forgets
+    // those facts when the binder leaves scope.
     for ((def_id, name), range) in bindings.iter().zip(ranges.iter()) {
         checker.seed_range_loop_binder(*def_id, *name, range);
     }
@@ -116,6 +127,8 @@ pub(super) fn check_range_product_expr(
 /// Collects every definition referenced inside one extent expression.
 #[derive(Default)]
 struct ExtentReferenceCollector {
+    /// Every `Path` definition found, in visit order; duplicates are
+    /// harmless (the shadowing check only tests set membership).
     defs: Vec<DefId>,
 }
 
