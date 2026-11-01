@@ -1,11 +1,16 @@
-//! Radix admission and typed-gap boundary for HEP-3 physical projection.
+//! Projection from an admitted FMIR device section to the physical
+//! execution packet — and its typed gap.
 //!
-//! A Host execution packet may be produced only from admitted physical
+//! A host execution packet may be produced only from admitted physical
 //! allocation, view, and runtime-window facts. The current FMIR device
-//! section does not carry that plan, so this entrypoint verifies every prior
-//! source fact it can verify and then fails closed with a typed gap. It never
-//! derives allocation bytes, alignment, or physical identity from semantic
-//! `WireDeviceProgram` fields.
+//! section does not carry that plan, so the entry point here verifies every
+//! source fact it can verify — device-section admission, artifact
+//! declaration, selection agreement, final entry resolution — and then
+//! fails closed with a typed [`HostExecutionProjectionError`] naming the
+//! missing physical fact. It never derives allocation bytes, alignment, or
+//! physical identity from semantic `WireDeviceProgram` fields: guessing a
+//! physical plan from semantic facts would turn a producer-side defect into
+//! a silent misbinding at launch time, on either side of the boundary.
 
 use std::{error::Error, fmt};
 
@@ -14,8 +19,10 @@ use super::{
     admit_device_section,
 };
 
-/// A typed Radix-side failure to reduce an admitted device program to the
-/// complete physical facts required by the Host v1 packet.
+/// A typed failure to reduce an admitted device program to the complete
+/// physical facts required by the v1 execution packet. Each variant names
+/// one missing or contradictory source fact; none of them carries a
+/// partially built packet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostExecutionProjectionError {
     /// The source device section failed its existing complete FMIR admission.
@@ -88,15 +95,17 @@ impl Error for HostExecutionProjectionError {}
 /// into the immutable physical execution packet.
 ///
 /// The current `FmirDeviceSection` has no admitted physical allocation/view
-/// plan. Consequently, a structurally honest source always stops at the
-/// typed gap after verifying source admission, target selection, and final
-/// artifact entries. That is deliberate: it prevents both a Radix semantic
-/// reconstruction and a Hosts-side fallback.
+/// plan, so after verifying source admission, target selection, and final
+/// artifact entries this function always stops at the typed gap
+/// ([`HostExecutionProjectionError::MissingPhysicalFact`]). That is
+/// deliberate: it prevents both a semantic reconstruction on this side and a
+/// fallback reconstruction on the consumer side. When the device section
+/// grows a physical plan, the checks before the gap stay and the gap closes.
 ///
 /// # Errors
 /// Returns [`HostExecutionProjectionError`] when FMIR admission fails, the
-/// artifact or final entry is unavailable, or the source lacks the required
-/// physical allocation/view facts. No error permits a Hosts-side
+/// artifact or its final entry is unavailable, or the source lacks the
+/// required physical allocation/view facts. No error permits a consumer-side
 /// reconstruction.
 pub fn project_host_execution_v1(
     device: &FmirDeviceSection,
@@ -134,6 +143,8 @@ pub fn project_host_execution_v1(
     })
 }
 
+// The selection's diagnostic spelling doubles as the comparable backend
+// id; `Auto` resolves at run time and constrains nothing here.
 fn explicit_selection(selection: &FmirDeviceSelection) -> Option<String> {
     match selection {
         FmirDeviceSelection::Auto => None,
@@ -146,10 +157,14 @@ fn explicit_selection(selection: &FmirDeviceSelection) -> Option<String> {
 
 /// Resolve the final artifact symbol for one device-program kernel row.
 ///
-/// The typed function id is the identity (G-06): the reflection path matches
-/// `FmirReflectedKernel::function` against it. The logical entry text is
-/// carried only for the artifact's entrypoint symbol table, whose rows are
-/// resolved by the emitted logical entry name.
+/// The explicit entrypoint symbol map takes precedence when the artifact
+/// carries one; its rows are keyed by the emitted logical entry name.
+/// Otherwise the typed reflection resolves the symbol, and identity there
+/// is the typed function id, not a name: the final entry is matched by
+/// `FmirReflectedKernel::function` against the kernel's function id, so a
+/// renamed entry cannot silently rebind. A missing row, an empty resolved
+/// symbol, or more than one row for the same identity is an error — the
+/// host must never choose between candidate symbols.
 pub(super) fn resolve_final_entry(
     artifact: &FmirDeviceArtifact,
     function_id: u32,
