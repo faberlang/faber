@@ -88,8 +88,7 @@ fn colliding_module_identities_are_refused_with_both_files_named() {
         parse_file("/pkg/src/_twin.fab", &["twin"]),
         parse_file("/pkg/src/twin_.fab", &["twin"]),
     ];
-    let entry = PathBuf::from("/pkg/src/main.fab");
-    let collisions = detect_module_name_collisions(&files, &entry);
+    let collisions = detect_module_name_collisions(&files);
     assert_eq!(collisions.len(), 1, "one collision, not one per file");
     let diag = &collisions[0];
     assert_eq!(diag.code.as_deref(), Some("PKG001"));
@@ -117,19 +116,30 @@ fn colliding_module_identities_are_refused_with_both_files_named() {
     );
     assert!(diag.file == "/pkg/src/twin_.fab");
 
+    // The entry claims its identity like any other file: the graph keys nodes
+    // by segments, so a root mod.fab would replace the entry's node and the
+    // entry's code would silently drop from every artifact.
     let root_modules = vec![
         parse_file("/pkg/src/main.fab", &[]),
         parse_file("/pkg/src/mod.fab", &[]),
     ];
+    let entry_collisions = detect_module_name_collisions(&root_modules);
+    assert_eq!(entry_collisions.len(), 1);
     assert!(
-        detect_module_name_collisions(&root_modules, &entry).is_empty(),
-        "the package entry and root mod.fab are emitted in separate roles"
+        entry_collisions[0]
+            .args
+            .contains(&radix_module::diagnostics::DiagnosticArg::new(
+                "module", "__init__"
+            )),
+        "the empty identity is refused under its __init__ spelling: {:?}",
+        entry_collisions[0].args
     );
+    assert!(entry_collisions[0].file == "/pkg/src/mod.fab");
 
     // Distinct identities collide with nothing.
     let distinct = vec![
         parse_file("/pkg/src/_twin.fab", &["twin"]),
         parse_file("/pkg/src/twin_.fab", &["other"]),
     ];
-    assert!(detect_module_name_collisions(&distinct, &entry).is_empty());
+    assert!(detect_module_name_collisions(&distinct).is_empty());
 }
