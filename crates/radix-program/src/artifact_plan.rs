@@ -252,6 +252,7 @@ pub fn plan_package(package: &AnalyzedProgram, target: Target) -> ArtifactPlan {
             (true, None, generated_entry_id(&nodes))
         }
         Target::HirPython => {
+            #[cfg(feature = "hir-python")]
             plan_python_artifacts(package, &package_id, &mut nodes, &mut edges, &mut seen_ids);
             (true, None, generated_entry_id(&nodes))
         }
@@ -917,6 +918,7 @@ fn plan_c_artifacts(
 
 /// Describe nested Python units and deduplicated parent `__init__.py` artifacts.
 /// These paths use source segments directly; the emitter owns identifier sanitization.
+#[cfg(feature = "hir-python")]
 fn plan_python_artifacts(
     package: &AnalyzedProgram,
     package_id: &PackageId,

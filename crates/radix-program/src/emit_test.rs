@@ -143,9 +143,11 @@ fn dispatch_probe_seams() -> EmissionSeams {
     #[cfg(feature = "hir-ts")]
     fn stub_ts_emission(_package: &AnalyzedProgram, _input: &Path) -> radix_module::CompileResult {
         radix_module::CompileResult {
-            output: Some(Output::TypeScript(radix_module::TypeScriptOutput {
-                code: String::new(),
-            })),
+            output: Some(radix_module::Output::TypeScript(
+                radix_module::TypeScriptOutput {
+                    code: String::new(),
+                },
+            )),
             diagnostics: Vec::new(),
         }
     }
@@ -154,7 +156,7 @@ fn dispatch_probe_seams() -> EmissionSeams {
     fn stub_python_emission(_package: &AnalyzedProgram, _input: &Path) -> PackageModuleEmission {
         PackageModuleEmission {
             compile_result: radix_module::CompileResult {
-                output: Some(Output::Python(radix_module::PythonOutput {
+                output: Some(radix_module::Output::Python(radix_module::PythonOutput {
                     code: String::new(),
                 })),
                 diagnostics: Vec::new(),
