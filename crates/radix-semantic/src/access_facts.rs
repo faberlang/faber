@@ -1,12 +1,35 @@
 //! Target-neutral derived access facts for binding initializers and dead sources.
 //!
-//! This provider records only facts that can be established without changing
-//! semantic policy. Aggregate literals and constructors allocate fresh
-//! aggregate storage; aliases, calls, and every other shape remain
-//! conservatively unknown. The dead-source side of the table is deliberately
-//! event based: a source can be dead on one control-flow path and live on
-//! another, so callers must query the recorded transfer or scope-end site
-//! rather than treating a definition as globally dead.
+//! Ownership: two fact families are derived here and nothing else. Storage
+//! origin — which binding initializers construct fresh aggregate storage at
+//! their own evaluation site, with every other shape conservatively unknown.
+//! Dead sources — where a transferable source binding provably dies, either by
+//! an own-transfer into an `own` destination or by reaching its lexical scope
+//! end without a use. The passes that turn these facts into decisions —
+//! region inference, borrow analysis, capability queries, code generation —
+//! live elsewhere and never re-derive them.
+//!
+//! Boundary: input is one [`HirModule`] plus, for the dead-source half, the
+//! shared [`TypeTable`] that typecheck already populated. Output is an
+//! [`AccessFactTable`]. HIR and types are read only; nothing is mutated and
+//! no diagnostic is emitted.
+//!
+//! Invariants: storage-origin queries default to [`AccessFact::Unknown`] for
+//! identities without a row, so consumers stay conservative without re-walking
+//! HIR. Dead-source facts are events, not global death flags: a source can be
+//! dead on one control-flow path and live on another, so callers must query
+//! the recorded transfer or scope-end site rather than treating a definition
+//! as dead everywhere. The typeless entry point derives storage-origin rows
+//! only, because deciding death needs the access markers and call signatures
+//! that only a type table carries.
+//!
+//! Failure policy: pure construction — no diagnostics, no I/O, no deliberate
+//! panics on valid input.
+//!
+//! Navigation: `passes::borrow_region` turns transfer events into CFG kill
+//! points, `capability` answers per-source liveness queries from them, and the
+//! driver carries the finished table into the analyzed application
+//! (`analyzed_application`).
 
 use crate::{AccessMarker, Type, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
@@ -20,16 +43,23 @@ use radix_lexer::Span;
 /// Conservative storage-origin classification for one expression or binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AccessFact {
-    /// The expression constructs aggregate storage at its evaluation site.
+    /// The expression constructs aggregate storage at its evaluation site: an
+    /// all-expression array, a struct, tuple, or populated `verte` literal.
+    /// A consumer may treat binding such an initializer as taking storage
+    /// that no other place aliases.
     Fresh,
-    /// The provider cannot prove a fresh aggregate storage origin.
+    /// No fresh-storage proof: paths, calls, conversions, arrays with spread
+    /// or range elements, and every other shape. A missing row answers the
+    /// same way, so `Unknown` means "no fact", never "provably not fresh".
     Unknown,
 }
 
 /// Why a source binding is known to be dead at a recorded site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeadSourceReason {
-    /// An exclusive source was transferred into an `own` destination.
+    /// An exclusive source was transferred into an `own` destination: a local
+    /// own-bind, an argument flowing into an `own` parameter, or an
+    /// assignment to an `own` place.
     OwnTransfer,
     /// An exclusive source's lexical scope ended without an observed use.
     ScopeEnd,
@@ -44,10 +74,19 @@ pub enum DeadSourceReason {
 /// diagnostics without making this provider emit any diagnostics today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeadSourceFact {
+    /// The dead source binding.
     pub source: DefId,
+    /// Span of the source binding's declaration site (its initializer when
+    /// one exists, else the declaration statement).
     pub source_span: Span,
+    /// HIR identity of the own-transfer expression when one exists; scope-end
+    /// facts use `None` because a structural block end is a presentation
+    /// anchor rather than an expression node.
     pub site: Option<HirId>,
+    /// Span of the death site: the transfer expression, or the block end for
+    /// scope-end facts. Comparable against use-site spans to order events.
     pub site_span: Span,
+    /// Which kind of death this event records.
     pub reason: DeadSourceReason,
 }
 
@@ -84,13 +123,19 @@ impl AccessFactTable {
             .unwrap_or(AccessFact::Unknown)
     }
 
-    /// Return dead-source events in deterministic source order.
+    /// Return dead-source events in deterministic order: grouped by source
+    /// `DefId`, then by death-site span, site id, and reason. Repeated runs
+    /// over the same HIR produce an identical list.
     #[must_use]
     pub fn dead_sources(&self) -> &[DeadSourceFact] {
         &self.dead_sources
     }
 
-    /// Return dead-source events for one source identity.
+    /// Return dead-source events for one source identity, in table order.
+    ///
+    /// Empty means no provable death event was recorded for this source —
+    /// which, given the conservative recording rules, must be read as "not
+    /// proven dead", never as "proven live".
     pub fn dead_sources_of(&self, source: DefId) -> impl Iterator<Item = &DeadSourceFact> {
         self.dead_sources
             .iter()
@@ -116,6 +161,9 @@ impl AccessFactTable {
     }
 
     fn record(&mut self, local: &HirLocal) {
+        // One initializer, two keys: either the expression id or the local's
+        // definition id answers the same fact, so consumers that hold only one
+        // of the two identities never need a second walk.
         let Some(init) = &local.init else {
             return;
         };
@@ -125,6 +173,11 @@ impl AccessFactTable {
     }
 
     fn record_dead_source(&mut self, fact: DeadSourceFact) {
+        // Idempotent insert: an identical event (same source, site, span, and
+        // reason) is dropped rather than duplicated, and the whole list is
+        // re-sorted so every insertion restores the deterministic order the
+        // accessor documents. The sort key mirrors the fact's identity fields
+        // plus a reason tiebreak so two facts at the same site stay stable.
         if !self.dead_sources.contains(&fact) {
             self.dead_sources.push(fact);
             self.dead_sources.sort_by_key(|candidate| {
@@ -145,10 +198,11 @@ impl AccessFactTable {
 
 /// Derive target-neutral access facts from a HIR module without a type table.
 ///
-/// This compatibility entry point preserves the original MU-8a shape-only
-/// query. The analyzed-application carrier uses
-/// [`analyze_access_facts_with_types`] so dead-source facts can consume the
-/// already-landed type ownership facts read-only.
+/// Shape-only entry point: it produces storage-origin rows and no dead-source
+/// events, because deciding a transfer or a scope-end death needs the access
+/// markers and call signatures that only a populated [`TypeTable`] carries.
+/// Callers holding typed HIR should use [`analyze_access_facts_with_types`]
+/// so the region and capability consumers get the full table.
 #[must_use]
 pub fn analyze_access_facts(hir: &HirModule) -> AccessFactTable {
     analyze_access_facts_impl(hir, None)
@@ -158,14 +212,18 @@ pub fn analyze_access_facts(hir: &HirModule) -> AccessFactTable {
 ///
 /// No semantic diagnostic is emitted here. The dead-source analysis is
 /// conservative at joins: transfer and scope-end facts are suppressed inside
-/// unknown branches and loops, and a source is only recorded when its existing
-/// exclusive-value fact is live on the analyzed path.
+/// unknown branches and loops, and a source is only recorded while its
+/// tracked liveness state is live on the analyzed path. Read-only on both
+/// inputs; the returned table is the only output.
 #[must_use]
 pub fn analyze_access_facts_with_types(hir: &HirModule, types: &TypeTable) -> AccessFactTable {
     analyze_access_facts_impl(hir, Some(types))
 }
 
 fn analyze_access_facts_impl(hir: &HirModule, types: Option<&TypeTable>) -> AccessFactTable {
+    // Phase one is typeless: the collector only classifies initializer shapes.
+    // Phase two needs the type table (access markers, call signatures) and is
+    // skipped entirely by the typeless entry point.
     let mut facts = AccessFactTable::default();
     let mut collector = AccessFactCollector { facts: &mut facts };
     collector.visit_program(hir);
@@ -191,6 +249,11 @@ impl HirVisitor for AccessFactCollector<'_> {
 }
 
 fn classify_initializer(expr: &HirExpression) -> AccessFact {
+    // Only shapes that allocate all of their storage at this site are fresh:
+    // an array qualifies only when every element is a plain expression (a
+    // spread or range element can alias other storage), and a `verte` literal
+    // only when it carries entries. Paths, calls, and conversions may alias a
+    // pre-existing place, so they stay unknown.
     match &expr.kind {
         HirExpressionKind::Array(elements)
             if elements
@@ -208,20 +271,36 @@ fn classify_initializer(expr: &HirExpression) -> AccessFact {
     }
 }
 
+/// Flow state of one tracked binding inside the dead-source walk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Liveness {
+    /// Declared and not yet transferred or scope-ended.
     Live,
+    /// Killed by a recorded or suppressed event; no further death fact may be
+    /// recorded for it unless an assignment hands it a new value.
     Dead,
+    /// Dead on some but not all paths of an unknown branch. Never treated as
+    /// dead when recording facts — the join exists to withhold proof, not to
+    /// widen it.
     MaybeDead,
 }
 
+/// Declaration facts remembered about one binding.
 #[derive(Debug, Clone, Copy)]
 struct BindingSite {
+    /// Span reported as `source_span` on recorded facts.
     span: Span,
+    /// The binding's type is an exclusive value (`own`/`copy` marker): any
+    /// transfer into an own destination kills it.
     exclusive: bool,
+    /// The initializer built fresh aggregate storage: transferable even
+    /// without an exclusive marker, though only provisionally (see the
+    /// pending-candidate mechanism).
     fresh: bool,
 }
 
+/// A death candidate whose proof is not yet complete: the source is fresh but
+/// not marked exclusive, so the fact only holds if no later use appears.
 #[derive(Debug, Clone, Copy)]
 struct PendingDeadSource {
     fact: DeadSourceFact,
@@ -229,14 +308,29 @@ struct PendingDeadSource {
 }
 
 struct DeadSourceAnalyzer<'a> {
+    /// Shared type table, read-only: access markers and call signatures.
     types: &'a TypeTable,
+    /// Destination for completed facts.
     facts: &'a mut AccessFactTable,
+    /// Current liveness per binding; the join lattice is above.
     states: FxHashMap<DefId, Liveness>,
+    /// Declaration facts per binding, for span/exclusive/fresh queries.
     bindings: FxHashMap<DefId, BindingSite>,
+    /// Every binding referenced by a path anywhere in the current function or
+    /// entry block. Uses from both arms of a branch are unioned in, because a
+    /// use on either path still invalidates a pending candidate.
     used: FxHashSet<DefId>,
+    /// Fresh-but-unmarked candidates awaiting end-of-walk validation.
     pending_dead_sources: Vec<PendingDeadSource>,
+    /// Stack of lexically nested block scopes; a scope-end fact fires for the
+    /// innermost pop.
     scopes: Vec<Vec<DefId>>,
+    /// Parameter signatures of HIR-declared functions, consulted when a call
+    /// expression carries no interred function type, so own-destination
+    /// argument detection also works on HIR whose expression types are absent.
     function_params: FxHashMap<DefId, Vec<radix_types::ParamType>>,
+    /// Depth of conditional/iterative contexts. Facts are recorded only at
+    /// depth zero; deeper contexts still update liveness for the join.
     branch_depth: usize,
 }
 
@@ -256,6 +350,9 @@ impl<'a> DeadSourceAnalyzer<'a> {
     }
 
     fn analyze_module(&mut self, hir: &HirModule) {
+        // Two passes: index every signature first so a call to a function
+        // declared later in the item list still sees its parameter modes, then
+        // analyze each body independently.
         for item in &hir.items {
             match &item.kind {
                 HirItemKind::Function(function) => {
@@ -290,6 +387,8 @@ impl<'a> DeadSourceAnalyzer<'a> {
     }
 
     fn analyze_function(&mut self, function: &HirFunction) {
+        // Each item is analyzed in isolation: no liveness crosses function
+        // boundaries, so the flow state starts fresh here.
         self.reset_flow();
         let mut params = Vec::with_capacity(function.params.len());
         for param in &function.params {
@@ -344,6 +443,11 @@ impl<'a> DeadSourceAnalyzer<'a> {
         }
     }
 
+    /// Whether `expr` is a path to a currently-live binding that a transfer
+    /// may kill: either its binding or type marks it exclusive, or its
+    /// initializer built fresh storage. Returns the source plus whether the
+    /// exclusivity proof (not just freshness) held — that distinction decides
+    /// whether a death fact is recorded immediately or held as pending.
     fn source_is_live_transferable(&self, expr: &HirExpression) -> Option<(DefId, bool)> {
         let source = Self::source_path(expr)?;
         let binding = self.bindings.get(&source);
@@ -383,16 +487,20 @@ impl<'a> DeadSourceAnalyzer<'a> {
         if exclusive {
             self.facts.record_dead_source(fact);
         } else {
-            // MU-3 permits an unmarked source only when its later use proves
-            // absent. Hold that candidate until the whole function/entry has
-            // been walked so an invalidating later path cannot receive a
-            // falsely optimistic fact.
+            // A fresh-but-unmarked source earns a death fact only when nothing
+            // references it afterwards: hold the candidate until the whole
+            // function or entry block has been walked, so a later path use can
+            // still invalidate it instead of leaving a falsely optimistic
+            // fact behind.
             self.pending_dead_sources
                 .push(PendingDeadSource { fact, valid: true });
         }
     }
 
     fn finalize_pending_dead_sources(&mut self) {
+        // Runs once per function or entry block after the whole body walk;
+        // candidates invalidated by any later use were flagged in
+        // `mark_path_used` and are dropped here.
         for pending in std::mem::take(&mut self.pending_dead_sources) {
             if pending.valid {
                 self.facts.record_dead_source(pending.fact);
@@ -401,12 +509,17 @@ impl<'a> DeadSourceAnalyzer<'a> {
     }
 
     fn record_scope_end(&mut self, block: &HirBlock, scope: &[DefId]) {
+        // A scope-end death is only provable outside conditional contexts:
+        // inside a branch the binding may still be used on the other path, so
+        // the fact is suppressed (the join will report MaybeDead instead).
         let Some(end) = &block.end else {
             return;
         };
         if self.branch_depth != 0 {
             return;
         }
+        // Only bindings that could transfer (exclusive or fresh), were never
+        // referenced, and are still live on this path die at the block end.
         for &source in scope {
             let Some(binding) = self.bindings.get(&source).copied() else {
                 continue;
@@ -429,6 +542,8 @@ impl<'a> DeadSourceAnalyzer<'a> {
     }
 
     fn mark_path_used(&mut self, def_id: DefId) {
+        // Any reference to the source — even one in the other arm of a branch
+        // — retires every pending (freshness-only) candidate for it.
         self.used.insert(def_id);
         for pending in &mut self.pending_dead_sources {
             if pending.fact.source == def_id {
@@ -437,6 +552,10 @@ impl<'a> DeadSourceAnalyzer<'a> {
         }
     }
 
+    /// Parameter signature of a callee: the interred function type when the
+    /// expression carries one (peeling one alias level), otherwise the HIR
+    /// declaration recorded during the signature pass above. `None` leaves
+    /// the argument to the ordinary use walk.
     fn call_params(&self, callee: &HirExpression) -> Option<Vec<radix_types::ParamType>> {
         if let Some(ty) = callee.ty {
             return match self.types.get(ty) {
@@ -454,14 +573,21 @@ impl<'a> DeadSourceAnalyzer<'a> {
         }
     }
 
+    /// Whether a destination type is a `copy` acquisition. Duplicating a
+    /// source does not kill it, so copy destinations are not transfers.
     fn destination_is_copy(&self, ty: Option<radix_types::TypeId>) -> bool {
         ty.and_then(|id| self.types.peel_access_marker(id).0) == Some(AccessMarker::Copy)
     }
 
+    /// Whether a destination type is a declared `own` destination.
     fn destination_is_own(&self, ty: Option<radix_types::TypeId>) -> bool {
         ty.is_some_and(|id| self.types.is_own_view(id))
     }
 
+    /// Merge two branch outcomes against the pre-branch baseline. Bindings
+    /// missing from an arm fall back to their baseline state. Dead on both
+    /// arms stays dead, live on both stays live, and any disagreement becomes
+    /// `MaybeDead`, which no fact recording treats as dead.
     fn join_states(
         baseline: &FxHashMap<DefId, Liveness>,
         left: &FxHashMap<DefId, Liveness>,
@@ -481,6 +607,12 @@ impl<'a> DeadSourceAnalyzer<'a> {
         joined
     }
 
+    /// Run both arms of an unknown conditional (or a loop body against an
+    /// empty else) over copies of the pre-branch state, then join them.
+    /// Bindings revert to the baseline — an arm may declare locals that must
+    /// not leak — while `used` unions both arms' uses, since a reference on
+    /// either path still invalidates pending candidates. Fact recording stays
+    /// suppressed via `branch_depth` for the duration.
     fn with_unknown_branch(
         &mut self,
         then_body: impl FnOnce(&mut Self),
@@ -507,6 +639,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
         self.used.extend(else_used);
     }
 
+    /// The value of a literal boolean condition, when the front end folded it.
     fn known_bool(expr: &HirExpression) -> Option<bool> {
         match expr.kind {
             HirExpressionKind::Literal(radix_hir::HirLiteral::Bool(value)) => Some(value),
@@ -522,6 +655,8 @@ impl<'a> DeadSourceAnalyzer<'a> {
         else_block: Option<&HirBlock>,
     ) {
         self.visit_expr(cond);
+        // A literal condition collapses the branch: only the arm that can
+        // execute is walked, matching the single path the program takes.
         match Self::known_bool(cond) {
             Some(true) => self.visit_block(then_block),
             Some(false) => {
@@ -546,6 +681,12 @@ impl<'a> DeadSourceAnalyzer<'a> {
     }
 }
 
+/// Translate one HIR function's parameter list into the semantic signature
+/// shape used for own-destination argument detection, so callers without an
+/// interred callee type see the same parameter modes typecheck would build.
+/// `axis` parameters are owned values in signature presentation only, so they
+/// map to the owned mode; `de`/`in`/`ex` map onto the reference,
+/// mutable-reference, and move modes.
 fn function_params(function: &HirFunction) -> Vec<radix_types::ParamType> {
     function
         .params
@@ -568,6 +709,8 @@ fn function_params(function: &HirFunction) -> Vec<radix_types::ParamType> {
 
 impl HirVisitor for DeadSourceAnalyzer<'_> {
     fn visit_block(&mut self, block: &HirBlock) {
+        // Each block owns one lexical scope; popping it is the scope-end
+        // event, anchored at the block's closing expression or terminator.
         self.scopes.push(Vec::new());
         for statement in &block.statements {
             self.visit_stmt(statement);
@@ -590,6 +733,10 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
                     local.init.is_some() && self.facts.binding(local.def_id) == AccessFact::Fresh,
                 );
                 if let Some(init) = &local.init {
+                    // An `own` (non-`copy`) destination bound to a live
+                    // transferable path is a transfer that kills the source;
+                    // every other initializer is an ordinary expression walk.
+                    // `copy` duplicates the source, so it never kills.
                     if self.destination_is_own(local.ty) && !self.destination_is_copy(local.ty) {
                         if self.source_is_live_transferable(init).is_some() {
                             self.record_transfer(init, init);
@@ -607,6 +754,8 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
                 }
             }
             HirStatementKind::Custodi(custodi) => {
+                // Guard clauses run conditionally, so their bodies get the
+                // unknown-branch treatment: state updates apply, facts do not.
                 for clause in &custodi.clauses {
                     self.visit_expr(&clause.cond);
                     self.branch_depth += 1;
@@ -624,6 +773,9 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
             HirExpressionKind::Call(callee, _, args, _) => {
                 self.visit_expr(callee);
                 let params = self.call_params(callee);
+                // The callee's signature decides per argument: one flowing
+                // into an `own` (non-`copy`) parameter is a transfer that
+                // kills its source, while its siblings are ordinary uses.
                 for (index, arg) in args.iter().enumerate() {
                     let own_dest = params
                         .as_ref()
@@ -648,6 +800,11 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
                             .is_some_and(|binding| binding.exclusive)
                     });
                 if own_target && !self.destination_is_copy(target.ty) {
+                    // Assigning to an own place transfers the source when the
+                    // value is a transferable path, and revives the target
+                    // binding: it now holds a new value whose own lifetime
+                    // starts here, so a later scope end can still record its
+                    // death even if an earlier transfer had killed it.
                     if self.source_is_live_transferable(value).is_some() {
                         self.record_transfer(value, value);
                     } else {
@@ -671,6 +828,9 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
                 scrutinees, arms, ..
             } => self.visit_discerne(scrutinees, arms),
             HirExpressionKind::Block(block) | HirExpressionKind::Loop(block) => {
+                // A loop body may run zero times and re-run indefinitely, so
+                // it joins like an unknown branch. A plain block executes
+                // exactly once and keeps recording facts.
                 if matches!(expr.kind, HirExpressionKind::Loop(_)) {
                     self.with_unknown_branch(|this| this.visit_block(block), |_| {});
                 } else {
@@ -678,22 +838,32 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
                 }
             }
             HirExpressionKind::Dum(cond, block) => {
+                // `dum` has the same shape as a loop: condition first, body
+                // possibly never taken.
                 self.visit_expr(cond);
                 self.with_unknown_branch(|this| this.visit_block(block), |_| {});
             }
             HirExpressionKind::Itera {
                 iter, body: block, ..
             } => {
+                // The iterated collection is a definite use; the body may not
+                // run, so it joins as an unknown branch.
                 self.visit_expr(iter);
                 self.with_unknown_branch(|this| this.visit_block(block), |_| {});
             }
             HirExpressionKind::Handled { body, catch } => {
+                // Either the protected body or the handler runs to completion;
+                // treat them as the two arms of an unknown branch.
                 self.with_unknown_branch(
                     |this| this.visit_block(body),
                     |this| this.visit_block(&catch.body),
                 );
             }
             HirExpressionKind::Clausura(_, _, _, body) => {
+                // A closure body may run zero or many times and in another
+                // context: its state effects (transfers, scope ends inside
+                // the body) are discarded, because a capture is not a
+                // transfer here — but the paths it references remain uses.
                 let baseline_states = self.states.clone();
                 let baseline_bindings = self.bindings.clone();
                 let baseline_used = self.used.clone();
@@ -714,6 +884,11 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
 }
 
 impl DeadSourceAnalyzer<'_> {
+    /// Match analysis: every arm is walked from a copy of the pre-match
+    /// state (bindings declared in one arm must not leak into another), each
+    /// as a suppressed branch, and the per-binding outcomes join like a
+    /// conditional — dead on all arms stays dead, otherwise live or
+    /// maybe-dead. A match with no arms keeps the baseline state.
     fn visit_discerne(&mut self, scrutinees: &[HirExpression], arms: &[HirCasuArm]) {
         for scrutinee in scrutinees {
             self.visit_expr(scrutinee);

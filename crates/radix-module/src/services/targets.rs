@@ -152,7 +152,7 @@ pub fn target_leaves_label(target: crate::codegen::Target) -> String {
 
 /// Return the canonical CLI spelling owned by [`crate::codegen::Target`].
 ///
-/// This includes hidden targets without a `DISCOVERABLE_TARGET_ROWS` entry.
+/// Includes hidden and unavailable variants, whether or not they occur in [`discoverable_targets`].
 #[must_use]
 pub fn target_name(target: crate::codegen::Target) -> &'static str {
     target.as_str()

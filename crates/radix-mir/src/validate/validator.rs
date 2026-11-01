@@ -472,14 +472,7 @@ impl<'a> ValidatedMir<'a> {
 /// use [`ValidatedMir::new`] to carry successful validation into a consumer.
 ///
 /// # Errors
-/// Returns a nonempty vector of [`MirValidationError`] values for the failed
-/// structural, type, or supported-operation checks encountered. Independent
-/// failures accumulate, but a check may stop locally when a prerequisite is
-/// unavailable; success is limited to the checks implemented by this module.
-///
-/// # Panics
-/// Can panic when a traversed type/index ID or resolved symbol is out of bounds.
-/// Arena membership is assumed, not checked by this pass.
+/// Returns an error when validation or type resolution fails. See `Vec<MirValidationError`.
 pub fn validate_program(
     program: &MirProgram,
     context: &MirValidationContext<'_>,

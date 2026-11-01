@@ -1,7 +1,16 @@
-//! Lowering and pretty-printing for surface `Figura` index syntax.
+//! Bridge parsed `Figura` shape syntax to the semantic index arena and diagnostic text.
 //!
-//! Parser and HIR lowering share this module so `tensor<T, Figura>` spellings
-//! intern into the same [`IndexExpr`] arena that unification and inference use.
+//! Resolution and HIR type lowering use these helpers to construct `IndexExpr` terms in a
+//! caller-owned `TypeTable`. Syntax names must belong to the resolver's symbol namespace; returned
+//! `IndexId`s remain local to that table. Inference and unification live in `index_infer` and
+//! `index_unify`; runtime extent capture is handled by HIR lowering, not by this syntax helper.
+//!
+//! Lowering preserves tuple order, creates a fresh variable for each inference hole, and checks
+//! concrete arithmetic at expression boundaries. Failures return static message strings for
+//! callers to turn into source diagnostics; prior arena allocations are not rolled back.
+//! Formatting and literal extraction only read the supplied arena. Formatting can show internal
+//! sentinels and runtime identities, so it is not a lossless source serializer. No helper here
+//! reads files, reports diagnostics directly, or executes tools.
 
 use super::index::{IndexExpr, IndexId};
 use super::{Resolver, SymbolKind, TypeTable};
@@ -12,27 +21,41 @@ use radix_types::{
     evaluate_index_dimension,
 };
 
+/// Diagnostic text for a tensor type missing its element type and shape arguments.
 pub const TENSOR_INCOMPLETE_MSG: &str =
     "tensor requires element type and Figura; use tensor<T, Figura>";
+/// Diagnostic text for a tensor type with an element type but no explicit shape.
 pub const TENSOR_MISSING_FIGURA_MSG: &str =
     "tensor requires a Figura shape; use tensor<T, []> for rank-0";
+/// Diagnostic text for a sparse type missing its element type and shape arguments.
 pub const SPARSA_INCOMPLETE_MSG: &str =
     "sparsa requires element type and Figura; use sparsa<T, Figura>";
+/// Diagnostic text for a sparse type with an element type but no explicit shape.
 pub const SPARSA_MISSING_FIGURA_MSG: &str =
     "sparsa requires a Figura shape; use sparsa<T, []> for rank-0";
 
+/// Diagnostic text when a shape name has no resolvable symbol entry.
 pub const FIGURA_UNKNOWN_INDEX_MSG: &str = "unknown index variable in Figura";
+/// Diagnostic text when a type parameter is used where an index parameter is required.
 pub const FIGURA_TYPE_PARAM_IN_INDEX_MSG: &str = "type parameter cannot appear in index position";
+/// Diagnostic text for a resolved non-index name, also used for a negative lifted extent.
 pub const FIGURA_NOT_INDEX_PARAM_MSG: &str = "name does not refer to an index parameter";
+/// Diagnostic text for a lifted bracketed shape outside a call type-argument context.
 pub const FIGURA_LIFT_SHAPE_MSG: &str =
     "a bracketed shape after `size` is only admitted in a call's type-argument list";
+/// Diagnostic text for an exact-division term with a zero divisor.
 pub const FIGURA_ARITHMETIC_DIVIDE_BY_ZERO_MSG: &str = "Figura divisor must be greater than zero";
+/// Diagnostic text for a concrete arithmetic result below the natural-number range.
 pub const FIGURA_ARITHMETIC_NEGATIVE_MSG: &str = "Figura expression produces a negative extent";
+/// Diagnostic text for a concrete division with a nonzero remainder.
 pub const FIGURA_ARITHMETIC_NON_INTEGRAL_MSG: &str = "Figura division must divide evenly";
+/// Diagnostic text for an overflowing affine offset or a result outside the `u64` extent range.
 pub const FIGURA_ARITHMETIC_OVERFLOW_MSG: &str =
     "Figura expression exceeds the natural-number range";
+/// Diagnostic text when dimension arithmetic receives a tuple or unspecified-shape sentinel.
 pub const FIGURA_ARITHMETIC_NOT_SCALAR_MSG: &str = "Figura arithmetic requires a scalar dimension";
 
+/// Map shared arithmetic failures onto the static strings consumed by semantic type lowering.
 pub(crate) fn figura_arithmetic_error_message(error: IndexArithmeticError) -> &'static str {
     match error {
         IndexArithmeticError::DivideByZero => FIGURA_ARITHMETIC_DIVIDE_BY_ZERO_MSG,
@@ -43,6 +66,9 @@ pub(crate) fn figura_arithmetic_error_message(error: IndexArithmeticError) -> &'
     }
 }
 
+/// Recover the named diagnostic reason from one of this module's arithmetic message strings.
+///
+/// Matching is exact; `None` leaves other type-lowering failures on their ordinary diagnostic path.
 pub(crate) fn figura_arithmetic_reason(message: &str) -> Option<&'static str> {
     match message {
         FIGURA_ARITHMETIC_DIVIDE_BY_ZERO_MSG => Some("division by zero"),
@@ -54,12 +80,22 @@ pub(crate) fn figura_arithmetic_reason(message: &str) -> Option<&'static str> {
     }
 }
 
-/// Lower surface `Figura` syntax into the shared index arena.
+/// Lower parsed shape syntax into the caller's index arena without solving symbolic dimensions.
+///
+/// Names are looked up in the resolver's current scope and must denote index parameters. The
+/// resolver and syntax must share symbols. Literals remain `u64` naturals, tuples preserve source
+/// dimension order (including an empty rank-0 tuple), and each `_` allocates a fresh inference
+/// variable. Successful `IndexId`s are valid only with the supplied `types` table.
+///
+/// Concrete affine and exact-division terms are folded; symbolic terms retain their obligations
+/// for inference and later checks. This function may append terms and inference variables even
+/// when a later child fails. It does not bind runtime scalar expressions as index parameters.
 ///
 /// # Errors
-///
-/// Returns an error message when `figura` references an undefined index
-/// parameter or uses an unsupported expression form.
+/// Returns static diagnostic text for an unknown name, a type parameter or other non-index
+/// binding, a negative or bracketed lifted extent, or invalid arithmetic. Arithmetic errors
+/// include a zero divisor, negative/overflowing concrete extent, non-integral division, and
+/// a non-scalar operand. No source diagnostic is emitted here.
 pub fn lower_figura_expr(
     figura: &FiguraExpr,
     resolver: &Resolver,
@@ -107,6 +143,10 @@ pub fn lower_figura_expr(
     }
 }
 
+/// Combine a complete additive chain before checking its final natural-number range.
+///
+/// Checking intermediate subtraction would incorrectly reject canceling offsets such as
+/// `0 - 1 + 1`. Recursive base lowering still validates division before outer cancellation.
 fn lower_figura_affine_expr(
     figura: &FiguraExpr,
     resolver: &Resolver,
@@ -124,6 +164,11 @@ fn lower_figura_affine_expr(
     }
 }
 
+/// Peel adjacent additions/subtractions into a signed offset and return the borrowed base.
+///
+/// Accumulates into the caller's existing offset rather than resetting it. Stops at any other
+/// form, including division and lifts; these keep their own lowering boundaries. The offset may
+/// already have changed when checked `i128` arithmetic returns `Overflow`.
 pub(crate) fn flatten_figura_affine<'a>(
     figura: &'a FiguraExpr,
     offset: &mut i128,
@@ -145,6 +190,9 @@ pub(crate) fn flatten_figura_affine<'a>(
     }
 }
 
+/// Find a scoped symbol without classifying its kind; the caller distinguishes type/index names.
+///
+/// A missing scope binding or missing symbol-table entry shares the unknown-index diagnostic.
 fn resolve_index_param(
     name: radix_lexer::Symbol,
     resolver: &Resolver,
@@ -153,20 +201,40 @@ fn resolve_index_param(
     resolver.get_symbol(def_id).ok_or(FIGURA_UNKNOWN_INDEX_MSG)
 }
 
-/// Extract compile-time literal dimensions when every term is a natural literal.
+/// Extract concrete dimensions as signed host values, evaluating affine and division terms too.
 ///
-/// Re-exported from `radix-types` — see [`radix_types::i64s_from_literal_index`].
+/// Delegates to [`radix_types::i64s_from_literal_index`]. A scalar becomes a one-element vector;
+/// a tuple preserves axis order, and a rank-0 empty tuple becomes `Some(Vec::new())`. `None`
+/// means at least one term is symbolic, unspecified, non-scalar, invalid arithmetic, or larger
+/// than `i64::MAX`. No partial dimension vector is returned.
+///
+/// # Panics
+/// Panics if `index_id` or a traversed child is out of bounds in `types`. The index graph must
+/// be acyclic, as expected for terms produced by the lowering helpers.
 #[must_use]
 pub fn i64s_from_literal_index(index_id: IndexId, types: &TypeTable) -> Option<Vec<i64>> {
     radix_types::i64s_from_literal_index(index_id, types)
 }
 
-/// Pretty-print an interned index expression as Faber `Figura` syntax.
+/// Format an index term with shape brackets and precedence-preserving arithmetic parentheses.
+///
+/// `index_id` and all child terms must belong to `types`; parameter symbols must belong to
+/// `interner`. An empty tuple prints as `[]`. Inference holes and the unspecified sentinel both
+/// print as `_`, losing their distinct identities. Runtime terms print debug placeholders of
+/// the form `<runtime:...>`, not reparsable source. No inference substitution is performed.
+///
+/// # Panics
+/// Panics if a traversed index or parameter symbol is out of bounds in its arena. The term graph
+/// must be acyclic; this formatter has no cycle detection.
 #[must_use]
 pub fn format_figura(index_id: IndexId, types: &TypeTable, interner: &Interner) -> String {
     format_figura_at_precedence(index_id, types, interner, 0).0
 }
 
+/// Return text and binding strength so only weaker child expressions acquire parentheses.
+///
+/// Affine terms bind below division, which binds below atoms. Keeping precedence separate from
+/// the text avoids parsing rendered dimensions and preserves the grouping of an affine numerator.
 fn format_figura_at_precedence(
     index_id: IndexId,
     types: &TypeTable,

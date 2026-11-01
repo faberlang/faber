@@ -45,6 +45,7 @@ pub fn output_reflection_json(output: &crate::Output) -> Result<Option<String>, 
     }
     #[cfg(any(feature = "mir-metal", feature = "mir-wgsl"))]
     {
+        // The output variant identifies the emitter; reflected provenance alone cannot select it.
         let (target, reflection) = match output {
             #[cfg(feature = "mir-metal")]
             crate::Output::MetalText(out) => match out.reflection.as_ref() {
@@ -163,6 +164,7 @@ struct KernelLaunchOffsetModeFlagsJson {
 struct KernelLaunchBindGroupJson {
     bind_group_index: usize,
     group: u32,
+    // Indexes into the original reflection resource list, unlike group-local layout indexes.
     resource_indexes: Vec<usize>,
     resource_index_count: usize,
     resource_kinds: Vec<&'static str>,
@@ -187,6 +189,7 @@ struct KernelLaunchBindGroupJson {
     offset_mode_entry_count: usize,
     #[serde(flatten)]
     offset_mode_flags: KernelLaunchOffsetModeFlagsJson,
+    // Distinct modes present (zero, one, or two), not the number of bindings.
     offset_mode_count: usize,
     has_only_non_dynamic_offsets: bool,
     has_only_dynamic_offsets: bool,
@@ -204,10 +207,12 @@ struct KernelLaunchBindGroupJson {
     dynamic_offset_binding_index_count: usize,
     dynamic_offset_layout_entry_indexes: Vec<usize>,
     dynamic_offset_layout_entry_index_count: usize,
+    // ABI binding numbers despite the name; layout_entry_indexes are compact positions.
     binding_indexes: Vec<u32>,
     binding_index_count: usize,
     layout_entry_indexes: Vec<usize>,
     layout_entry_index_count: usize,
+    // Missing locals/names are filtered independently by the plan producer, not padded with nulls.
     source_locals: Vec<u32>,
     source_local_count: usize,
     source_names: Vec<String>,
@@ -230,6 +235,7 @@ struct KernelLaunchBindGroupLayoutEntryJson {
     buffer_binding_type: &'static str,
     min_binding_size: u64,
     has_dynamic_offset: bool,
+    // Null when no source parameter local was recorded; absence of a name is encoded separately.
     source_local: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_name: Option<String>,
@@ -253,12 +259,14 @@ struct KernelLaunchBindingJson {
     element_type: TypeRefJson,
     element_layout: &'static str,
     element_byte_width: u16,
+    // Preserves the MIR runtime-shaped count sentinel; this is not always a literal buffer length.
     element_count: u64,
     buffer_byte_len: u64,
     buffer_byte_offset: u64,
     binding_byte_len: u64,
     min_binding_size: u64,
     has_dynamic_offset: bool,
+    // Null when no source parameter local was recorded; absence of a name is encoded separately.
     source_local: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_name: Option<String>,
@@ -325,6 +333,7 @@ struct WebGpuBindGroupLayoutEntryDescriptorJson {
     min_binding_size: u64,
     resource_index: usize,
     layout_entry_index: usize,
+    // Null when no source parameter local was recorded; absence of a name is encoded separately.
     source_local: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_name: Option<String>,
@@ -355,6 +364,7 @@ struct WebGpuBindGroupEntryDescriptorJson {
     element_type: TypeRefJson,
     element_layout: &'static str,
     element_byte_width: u16,
+    // Preserves the MIR runtime-shaped count sentinel; this is not always a literal buffer length.
     element_count: u64,
     resource_index: usize,
     binding_index: usize,
@@ -364,6 +374,7 @@ struct WebGpuBindGroupEntryDescriptorJson {
     binding_byte_len: u64,
     min_binding_size: u64,
     has_dynamic_offset: bool,
+    // Null when no source parameter local was recorded; absence of a name is encoded separately.
     source_local: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_name: Option<String>,
@@ -431,8 +442,10 @@ struct KernelResourceReflectionJson {
     element_type: TypeRefJson,
     element_layout: &'static str,
     element_byte_width: u16,
+    // Preserves the MIR runtime-shaped count sentinel; this is not always a literal buffer length.
     element_count: u64,
     buffer_byte_len: u64,
+    // Null when no source parameter local was recorded; absence of a name is encoded separately.
     source_local: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_name: Option<String>,
@@ -456,6 +469,7 @@ struct VertexInputReflectionJson {
 #[derive(Serialize)]
 struct TypeRefJson {
     semantic: u32,
+    // Null means no carried physical layout; semantic identity remains present.
     layout: Option<u32>,
 }
 

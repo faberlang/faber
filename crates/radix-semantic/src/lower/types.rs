@@ -79,16 +79,13 @@ fn generic_type_exprs(params: &[GenericArgExpr]) -> Option<Vec<TypeExpr>> {
 impl Lowerer<'_> {
     /// Lower an ordinary type occurrence into this lowerer's semantic type table.
     ///
-    /// Resolver, interner, and lexical scopes must describe `ty` in the current source context.
-    /// Returns a table-local ID, possibly containing unsolved holes; compatibility is not checked.
-    /// Diagnostics use the current source node or the last nested node visited. Invalid forms
-    /// generally yield `Type::Error` or a carrier with recovery children and append lowering
-    /// diagnostics; the returned ID alone is not a success token.
-    ///
-    /// Top-level holes are allowed here. Scalar access markers are rejected; parameter slots
-    /// instead use `lower_parameter_type` to admit scalar `ref`/`mut` ABI markers. Nested type
-    /// positions reject access markers independently. Arena/counter and active presentation-frame
-    /// state may change; no files or processes are used.
+    /// This is the only HIR-lowering entry point that may turn type syntax into
+    /// reusable `TypeId`s. It preserves source span context for diagnostics,
+    /// normalizes nullable unions, and applies AST modifiers in parser order
+    /// without resolving type compatibility. Bind declarations and other
+    /// ordinary type positions keep the scalar-marker rejection; parameter
+    /// positions use `Self::lower_parameter_type` so scalar `ref`/`mut`
+    /// markers can describe the parameter ABI.
     pub fn lower_type(&mut self, ty: &TypeExpr) -> TypeId {
         self.lower_type_with_context(ty, false, false)
     }
@@ -117,8 +114,12 @@ impl Lowerer<'_> {
     ///
     /// # Panics
     ///
-    /// Debug builds panic if another authored-type recording session is already active. Callers
-    /// must not nest sessions in any build.
+    /// Performs exactly one recursive lowering with the same positional
+    /// context as the presentation-free entries (parameter slots allow scalar
+    /// `ref`/`mut`; signature slots reject holes), returns the same `TypeId`
+    /// the caller stores today, and pushes the completed `HirTypeForm` onto
+    /// the presentation sidecar keyed by `site`. Internal and synthesized
+    /// types keep using the presentation-free lowering entries.
     pub fn lower_authored_type(
         &mut self,
         site: radix_hir::HirTypeSite,

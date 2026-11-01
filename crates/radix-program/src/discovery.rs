@@ -554,16 +554,11 @@ fn resolve_path_templates(
 
 /// Resolve `[paths].source` to a source root inside the package.
 ///
-/// Discovery permits only `"src"` and `"."`, but this helper itself accepts any
-/// valid contained relative member. Callers needing the restricted manifest
-/// policy must validate it separately. A value whose trimmed form is `"."`
-/// returns `package_root` unchanged, without filesystem checks: the member-path
-/// resolver would otherwise reject the empty normalized path.
-///
-/// Other values use `member_path` to reject absolute paths, lexical escapes,
-/// and existing symlink ancestors outside the canonical package root. The final
-/// target need not exist. `manifest_path` anchors diagnostics, not resolution.
-///
+/// The supported set is `"src"` (default) and `"."` (the package root). `"."`
+/// is the package root itself, so it short-circuits the member-path machinery
+/// (a bare `CurDir` normalizes to an empty path, which `resolve_package_member`
+/// correctly rejects as naming nothing). All other values are rejected earlier
+/// by `validate_compiler_manifest`.
 /// # Errors
 /// Returns member-path diagnostics for empty/escaping paths, failed root or
 /// ancestor canonicalization, or symlink escape. Does not create the source root.

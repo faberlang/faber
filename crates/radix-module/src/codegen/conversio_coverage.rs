@@ -1,10 +1,10 @@
 //! Read-only predictions for conversion coverage at type-family granularity.
 //!
-//! The inputs are a source family, destination family, and coverage target; the
-//! output is one tier for that cell. Unlike grammar coverage, this domain is a
-//! Cartesian product of families, not source fixtures. It requires no HIR, symbol
-//! arena, type table, installed backend, or external tool. `from_type_id` is only
-//! an adapter for attributing a semantic type to a row or column.
+//! The conversio (`↦`) analog of `super::coverage`. Where the `HIR` coverage
+//! matrix asks "can target X lower grammar production Y over the corpus", this
+//! matrix asks "can target X lower the `↦` operator for the family pair
+//! (src, tgt)". The universe is the **type-family** cartesian product, not the
+//! exempla corpus.
 //!
 //! The rejection predicate runs first for every target. HIR-oriented branches then
 //! distinguish explicit modeled arms from fallback paths; MIR-oriented branches
@@ -17,14 +17,39 @@
 //! value correctness cannot be established from a family cell. In particular,
 //! the Wasm rule deliberately models only a small text/scalar subset.
 //!
-//! Actual conversion legality lives in the public semantic checker at
-//! `crates/radix-semantic/src/passes/typecheck/convert.rs`; `codegen/mod.rs` and the
-//! selected emitter own admission and output. This module does not run them,
-//! emit diagnostics, mutate arenas, or perform I/O. Its companion tests pin the
-//! prediction rules and domain spellings, not successful host compilation.
+//! | Glyph | Tier | Meaning |
+//! |---|---|---|
+//! | ✓ | `Dedicated` | the target has a dedicated lowering arm for this pair |
+//! | ◐ | `Fallback` | accepted by semantics, but the target only has the unspecialized fallback (not guaranteed to compile) |
+//! | ✕ | `Rejected` | the typechecker rejects this pair before any backend runs |
+//! | — | `NotEmitted` | the target cannot lower this pair at all |
+//!
+//! Tier precedence for one (src, tgt, target) cell:
+//!
+//! ```text
+//! Rejected  >  NotEmitted  >  Dedicated  >  Fallback
+//! ```
+//!
+//! `Rejected` is target-independent: it mirrors the semantic `↦` policy in
+//! `semantic/passes/typecheck/convert.rs`. `NotEmitted` / `Dedicated` /
+//! `Fallback` are per-target and mirror each backend's dispatch.
+//!
+//! ## Family-level granularity
+//!
+//! v1 treats each aggregate family (`tensor`, `vector`, `matrix`, `sparsa`,
+//! `intervallum`) as one cell. Conditional rejections that depend on concrete
+//! type instances — element mismatch, shape mismatch, literal-required sources,
+//! sized-numeric widths (e.g. ``fractus<f32>``) — are NOT family-level verdicts.
+//! A cell reports the unconditional verdict; the conditional cases are
+//! footnoted in `CONVERSIO_MATRIX.md`.
+//!
+//! ## Honesty scope
+//!
+//! This reports lowering structure, not runtime value correctness — the same
+//! scope as `super::coverage`. A `Dedicated` cell means a backend arm exists;
+//! it does not guarantee the generated code produces correct values.
 
-/// Predicted conversion-lowering tier, not a measured capability or correctness proof.
-/// The semantic-rejection tier always takes precedence over target-specific tiers.
+/// Four-tier conversio coverage verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConversioCoverage {
     /// ✓ the model identifies an explicit lowering path for this family pair.
