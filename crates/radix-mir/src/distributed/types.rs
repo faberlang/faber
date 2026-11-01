@@ -214,7 +214,7 @@ pub struct ResultRef {
 /// - kernels by the program's own kernel reference (index into
 ///   `DeviceProgram::kernels` — the same index space `LaunchUnit` uses);
 /// - launches by [`LaunchId`];
-/// - buffers by `BufferId`;
+/// - buffers by [`BufferId`];
 /// - results by the [`ResultRef`] triple.
 ///
 /// Derived deterministically; never hand-authored.
