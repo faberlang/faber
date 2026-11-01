@@ -1,11 +1,11 @@
 //! `faber cost` — static runtime-cost report over lowered MIR.
 //!
-//! Compiles a package to [`ValidatedMir`] through the same discovery/config
+//! Compiles a package to `ValidatedMir` through the same discovery/config
 //! front half as `faber check`, then classifies conversion and uncosted-extern
 //! sites. No emit. Cost units are relative classes, not time.
 //!
 //! **Span rendering (U2 decider):** v1 has no multi-file def→path map. Site
-//! identity is function id + optional [`DefId`] + statement span. File context
+//! identity is function id + optional `DefId` + statement span. File context
 //! is attached from the package entry source when the span falls inside that
 //! buffer — not a new package-relative span type. Site `source_line` values
 //! are length-capped and interned per unique line so a hostile long line

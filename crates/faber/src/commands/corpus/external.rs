@@ -1303,7 +1303,7 @@ fn prepare_files(recipe: &SuiteTarget, paths: &Paths<'_>, bytes: &[u8]) -> Resul
 
 /// Write a staged case file unless it already holds `bytes`. A file that
 /// cannot be written is an infrastructure failure of the corpus run, not a
-/// case outcome: it exits [`exit_status::CANT_CREATE`].
+/// case outcome: it exits `exit_status::CANT_CREATE`.
 fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<(), String> {
     match fs::read(path) {
         Ok(old) if old == bytes => Ok(()),
