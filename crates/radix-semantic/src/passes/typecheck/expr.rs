@@ -1,27 +1,43 @@
 //! Expression synthesis and expected-type propagation for HIR type checking.
 //!
-//! This file is the central dispatcher for expression typing after name
+//! This file is the central dispatcher of the typecheck phase. Name
 //! resolution and HIR lowering have already chosen expression forms and
-//! `DefId`s. Most expressions synthesize a type from their children, while a
-//! smaller set accepts an expected type from declarations, arguments, closures,
-//! or control-flow joins. That expected context is advisory until the final
-//! `unify` at the bottom of `check_expr_with_expected`; helpers may use it
-//! earlier for constructs such as `vacua`, array literals, blocks, branches,
-//! and closures where syntax alone cannot recover the intended shape.
+//! `DefId`s; here each expression is typed, the shape-sensitive forms that
+//! depend on an expected type are rewritten, and the node's final type is
+//! recorded. The per-kind rules deliberately live in the sibling modules:
+//! operators in `ops`, calls and intrinsics in `call` and `intrinsics`, field
+//! and index access in `access`, conversions and ascriptions in `convert`,
+//! control flow in `control`, iteration element types in `itera_element`,
+//! lockstep and range products in `lockstep` and `range`, reductions in
+//! `reduction` and `scan`, sorting in `sort_expr`, and the store table that
+//! lands a checked value in a slot in `store`. Statements are checked in
+//! `stmt`, declarations in `item`.
 //!
-//! ERROR STRATEGY
-//! ==============
-//! The checker keeps walking after local failures. Invalid lowered expressions
-//! and missing contextual type information return the shared error type so later
-//! phases can still attach diagnostics to neighboring code instead of losing the
-//! rest of the file. `ignotum` remains an explicit escape type handled by the
-//! specialized helpers; it is not used here as a silent replacement for missing
-//! collection or nullability information.
+//! Boundary: in comes a mutable HIR expression, an optional expected `TypeId`
+//! from a declaration, argument, closure, or control-flow join, and — stashed
+//! on the checker by the store entry point — a pending store site. Out go the
+//! node's type (written to `expr.ty`), possibly a rewritten `expr.kind`, node
+//! ids appended to the presentation side tables for the rewritten forms,
+//! flow-range and tensor-edge facts, and diagnostics. The shared type table
+//! may gain synthesized entries; no files are read and no tools launched.
 //!
-//! BOUNDARY
-//! ========
-//! This pass records resolved expression types on HIR nodes. It does not choose
-//! target-specific lowering policy, library translation, or codegen fallbacks.
+//! Most expressions synthesize a type from their children. The expected type
+//! is advisory context until the final `unify` or store coercion at the
+//! bottom of `check_expr_with_expected`; the shape-sensitive forms (`vacua`,
+//! array and bracket literals, blocks, branches, closures, inferred
+//! constructors) may consult it earlier, because syntax alone cannot recover
+//! the intended shape. `expr.ty` is recorded once, after inference variables
+//! are resolved, and can differ from the returned type when a store widens a
+//! literal into an optional slot's member.
+//!
+//! Failure policy: the checker keeps walking after local failures. Invalid
+//! lowered expressions and missing contextual type information return the
+//! shared error type so later phases can still attach diagnostics to
+//! neighboring code instead of losing the rest of the file. `ignotum` remains
+//! an explicit escape type handled by the specialized helpers; it is not used
+//! here as a silent replacement for missing collection or nullability
+//! information. This pass does not choose target-specific lowering policy,
+//! library translation, or codegen fallbacks.
 
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
@@ -29,38 +45,63 @@ use super::store::StoreSite;
 use super::*;
 use radix_hir::HirStoreKind;
 
+/// Throwing where no enclosing error channel (a declared `⇥` or a trap)
+/// exists.
 const ISSUE_IACE_REQUIRES_ALTERNATE_EXIT: &str = "iace_requires_alternate_exit";
+/// A thrown value does not unify with the enclosing error channel's type.
 const ISSUE_IACE_VALUE_TYPE_MISMATCH: &str = "iace_value_type_mismatch";
+/// An `adfirma` condition is not a boolean.
 const ISSUE_ASSERT_CONDITION_TYPE_MISMATCH: &str = "assert_condition_type_mismatch";
+/// The opener expression of an `ad` stream route does not unify with the
+/// `valor` the route accepts (used by the route checker in `sermo_route`).
 pub(super) const ISSUE_STREAM_AD_OPENER_TYPE_MISMATCH: &str = "stream_ad_opener_type_mismatch";
+/// A synthesized expression type does not unify with its expected slot; the
+/// issue of last resort in `unify_expected`.
 const ISSUE_EXPRESSION_TYPE_MISMATCH: &str = "expression_type_mismatch";
+/// An integer quotient stored into a float slot; the diagnostic's help points
+/// at `÷`, which divides integers into a float.
 const ISSUE_INTEGER_QUOTIENT_TO_FLOAT: &str = "integer_quotient_to_float_requires_true_division";
+/// An `itera ab` source is not a range.
 const ISSUE_ITERA_AB_SOURCE_REQUIRES_RANGE: &str = "itera_ab_source_requires_range";
+/// Iterating a cursor requires `ex` iteration (used by the iterable dispatch
+/// in `itera_element`).
 pub(super) const ISSUE_CURSOR_ITERATION_REQUIRES_EX: &str = "cursor_iteration_requires_ex";
+/// `apud` coordinates require `ex` iteration.
 const ISSUE_ITERA_APUD_REQUIRES_EX: &str = "itera_apud_requires_ex";
+/// Coordinate count versus iterable rank; shared with the `reducta via`
+/// admission in `reduction`.
 pub(super) const ISSUE_ITERA_APUD_ARITY_MISMATCH: &str = "itera_apud_arity_mismatch";
+/// `apud` coordinates over an iterable that carries no shape.
 pub(super) const ISSUE_ITERA_APUD_REQUIRES_SHAPED_ITERABLE: &str =
     "itera_apud_requires_shaped_iterable";
-/// D3.1: `itera ex … apud` over a source with no index surface (copia,
+/// `itera ex … apud` over a source with no index surface (copia,
 /// cursors and generators, text, sparsa).
 const ISSUE_ITERA_APUD_REQUIRES_INDEXED_ITERABLE: &str = "itera_apud_requires_indexed_iterable";
-/// Lockstep `itera ex` N-ary series laws. All are the same
-/// fail-closed SEM family as the `apud` arity rule above.
+/// Lockstep `itera ex` N-ary series laws. All are the same fail-closed SEM
+/// family as the `apud` arity rule above; the checks live in `lockstep`.
 pub(super) const ISSUE_ITERA_LOCKSTEP_SOURCE_BINDER_ARITY_MISMATCH: &str =
     "itera_lockstep_source_binder_arity_mismatch";
+/// One `apud` name per source, and one source per binder.
 pub(super) const ISSUE_ITERA_LOCKSTEP_AT_COORDINATE_CARDINALITY: &str =
     "itera_lockstep_at_coordinate_cardinality";
+/// Every lockstep source must be a `lista`.
 pub(super) const ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LISTA: &str =
     "itera_lockstep_source_requires_lista";
+/// All lockstep sources must have the same length.
 pub(super) const ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH: &str = "itera_lockstep_length_mismatch";
+/// Awaiting (`reddet`, `tacebit`) a value that is not a promissum.
 const ISSUE_CEDE_REQUIRES_PROMISSUM: &str = "cede_requires_promissum";
+/// `cede` outside a generator function.
 const ISSUE_CEDE_REQUIRES_GENERATOR: &str = "cede_requires_generator";
+/// `reddet` outside an async function.
 const ISSUE_REDDET_REQUIRES_ASYNC_FUNCTION: &str = "reddet_requires_async_function";
+/// `tacebit` outside an async context.
 const ISSUE_TACEBIT_REQUIRES_ASYNC_CONTEXT: &str = "tacebit_requires_async_context";
+/// A lowered node the checker cannot interpret; reported once per node.
 const ISSUE_INVALID_LOWERED_EXPRESSION: &str = "invalid_lowered_expression";
-/// Phase 2A fail-closed fact: the dedicated gradient node exists in HIR, but the
-/// operand-eligibility and selector rules land with tensor-glyphs 2B. No `∇`
-/// expression may pass typecheck untyped or silently.
+/// The dedicated gradient node exists in HIR, but the operand-eligibility and
+/// selector rules are not defined yet, so no `∇` expression may pass
+/// typecheck untyped or silently.
 const ISSUE_GRADIENT_EXPRESSION_UNSUPPORTED: &str = "gradient_expression_unsupported";
 
 /// Rank (shape length) of a tensor shape when statically known.
@@ -80,21 +121,27 @@ pub(super) fn tensor_shape_rank(types: &TypeTable, shape: crate::IndexId) -> Opt
     }
 }
 
-/// Shared `apud` arity law (AC-5; reused by `reducta via` admission, SFR-3):
-/// the coordinate count must equal the iterable's rank — tensor shape length
-/// or matrix 2 — never a partial bind. A rank >= 2 iterable without an `apud`
-/// clause is arity 0 != rank. Non-shaped iterables reject coordinates
-/// fail-closed; coordinate-free iteration over a non-shaped iterable is left
-/// to the owning construct's own iterable surface.
+/// Shared `apud` arity law (also reused by the `reducta via` admission in
+/// `reduction`): the coordinate count must equal the iterable's rank —
+/// tensor shape length or matrix 2 — never a partial bind. A rank >= 2
+/// iterable without an `apud` clause is arity 0 != rank. Non-shaped
+/// iterables reject coordinates fail-closed; coordinate-free iteration over
+/// a non-shaped iterable is left to the owning construct's own iterable
+/// surface.
 pub(super) enum ApudArity {
     /// Coordinate-free rank-1 shaped iterable, or exact coordinate/rank match.
     Admitted,
     /// Non-shaped iterable carrying `apud` coordinates (fail closed).
     RequiresShaped,
-    /// Coordinate count does not equal the iterable's rank.
+    /// Coordinate count does not equal the iterable's rank: `expected` is
+    /// the rank, `actual` the number of `apud` names bound.
     Mismatch { expected: u64, actual: usize },
 }
 
+/// Decide the `apud` arity law for one iterable. `dispatch_ty` is the
+/// iterable's type (past any access marker); only tensors and matrices carry
+/// a rank here, and a matrix is always rank 2. `has_coordinates` says whether
+/// an `apud` clause is present and `coordinate_count` how many names it binds.
 pub(super) fn apud_arity(
     types: &TypeTable,
     dispatch_ty: TypeId,
@@ -118,21 +165,22 @@ pub(super) fn apud_arity(
     }
 }
 
-/// `itera ex … apud` admission (D3.1): the coordinate types when the names
-/// match the iterable's index surface.
+/// `itera ex … apud` admission: the coordinate types when the names match the
+/// iterable's index surface.
 enum IteraApud {
     /// One type per `apud` name (empty when there are none).
     Admitted(Vec<TypeId>),
     /// The iterable has no index surface for `apud` names.
     RequiresIndexed,
-    /// Name count does not equal the iterable's rank.
+    /// Name count does not equal the iterable's index-surface width:
+    /// `expected` is that width, `actual` the number of `apud` names bound.
     Mismatch { expected: u64, actual: usize },
 }
 
 /// Index types of an indexed iterable: `lista` is rank 1 over `numerus`;
 /// `tabula` is rank 1 over its key, or rank N over the parts of an
-/// `iuncta` key (D3.2/D3.3). Tensors and matrices keep the shared
-/// [`apud_arity`] law with `numerus` coordinates.
+/// `iuncta` key. Tensors and matrices keep the shared [`apud_arity`] law
+/// with `numerus` coordinates.
 fn itera_apud_coordinates(
     types: &TypeTable,
     dispatch_ty: TypeId,
@@ -177,11 +225,11 @@ fn itera_apud_coordinates(
 }
 
 impl TypeChecker<'_> {
-    /// Ruling 25 (air2): inside an AIR function the variable of an `itera ab`
-    /// loop whose bounds are both constants lies between them, so it takes the
-    /// smallest integer type holding the hull of the two bounds (ruling 12).
-    /// The hull is sound for exclusive or inclusive ranges, either direction
-    /// and any step, because a loop never leaves the interval it walks.
+    /// Inside an AIR function, the variable of an `itera ab` loop whose
+    /// bounds are both constants lies between them, so it takes the smallest
+    /// integer type holding the hull of the two bounds. The hull is sound for
+    /// exclusive or inclusive ranges, either direction and any step, because
+    /// a loop never leaves the interval it walks.
     fn constant_range_loop_type(&mut self, iter: &HirExpression, bound: TypeId) -> TypeId {
         let HirExpressionKind::Intervallum { start, end, .. } = &iter.kind else {
             return bound;
@@ -201,10 +249,10 @@ impl TypeChecker<'_> {
         )))
     }
 
-    /// Ruling 25 (air2): inside an AIR function an `apud` coordinate over a
-    /// tensor with constant dimensions is exactly `0 .. dim - 1`, so it takes
-    /// the smallest integer type holding that range (ruling 12) instead of
-    /// `numerus`. This is what lets bounded index arithmetic be proven.
+    /// Inside an AIR function, an `apud` coordinate over a tensor with
+    /// constant dimensions is exactly `0 .. dim - 1`, so it takes the smallest
+    /// integer type holding that range instead of `numerus`. This is what
+    /// lets bounded index arithmetic be proven.
     fn narrow_apud_coordinates(&mut self, dispatch_ty: TypeId, coordinate_types: &mut [TypeId]) {
         let Type::Tensor(_, shape) = self.types.get(dispatch_ty) else {
             return;
@@ -234,9 +282,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// d11-6 ruling 20: an integer constant that typechecked into a float slot
-    /// becomes a float constant, so lowering and codegen never see an integer
-    /// literal carrying a `fractus` type.
+    /// An integer constant that typechecked into a float slot becomes a float
+    /// constant, so lowering and codegen never see an integer literal
+    /// carrying a `fractus` type.
     fn retype_integer_constant_as_float(&self, lit: &mut HirLiteral, ty: TypeId) {
         if !matches!(
             self.types.get(ty),
@@ -250,7 +298,7 @@ impl TypeChecker<'_> {
             HirLiteral::Int(value) => {
                 *lit = HirLiteral::Float(radix_types::Magnus::from_u64(*value).to_f64());
             }
-            // A big literal in a float slot (ruling 34) rounds to nearest;
+            // A big literal in a float slot rounds to nearest;
             // `literal_type` already proved it inside the float's range.
             HirLiteral::BigInt(digits) => {
                 if let Some(value) = radix_types::big_literal::parse_big_literal(digits) {
@@ -264,8 +312,8 @@ impl TypeChecker<'_> {
     /// Whether `expr` is an inferred-constructor hole: `_ { … }` (a `Verte`
     /// whose target is the unresolved hole, with fields or constant entries)
     /// or a bare bracket literal `[ … ]`. The bare literal is sugar for the
-    /// hole form (operator ruling 2026-10-10), so it solves from a typed cell
-    /// and raises the multi-member-union error exactly as `_ [ … ]` does.
+    /// hole form, so it solves from a typed cell and raises the
+    /// multi-member-union error exactly as `_ [ … ]` does.
     fn is_inferred_constructor_hole(&self, expr: &HirExpression) -> bool {
         if matches!(expr.kind, HirExpressionKind::Array(_)) {
             return true;
@@ -289,15 +337,15 @@ impl TypeChecker<'_> {
                 ))
     }
 
-    /// Operator ruling 2026-10-14: the anonymous object IS `record`. A bare
-    /// `{ field = value }` literal leaves its type slot unsolved, and the
-    /// lowering marks that hole with [`TypeTable::mark_default_record_hole`];
-    /// this builds the `record` the literal's own fields shape and writes it
-    /// back into `*target`. Returns `None` — with nothing checked — unless the
-    /// target is that marked hole and every entry is a named key with an
-    /// explicit value, so `_ { … }` (no default) and `{}` fall through to the
-    /// caller's fail-closed no-expected-type error. A field whose value stays
-    /// an unresolved hole, or a repeated key, reports the same named error.
+    /// The anonymous object is `record`. A bare `{ field = value }` literal
+    /// leaves its type slot unsolved, and the lowering marks that hole with
+    /// [`TypeTable::mark_default_record_hole`]; this builds the `record`
+    /// shaped by the literal's own fields and writes it back into `*target`.
+    /// Returns `None` — with nothing checked — unless the target is that
+    /// marked hole and every entry is a named key with an explicit value, so
+    /// `_ { … }` (no default) and `{}` fall through to the caller's
+    /// fail-closed no-expected-type error. A field whose value stays an
+    /// unresolved hole, or a repeated key, reports the same named error.
     fn check_default_record_literal(
         &mut self,
         target: &mut TypeId,
@@ -350,10 +398,10 @@ impl TypeChecker<'_> {
     }
 
     /// The type an inferred constructor builds when the slot is a union.
-    /// `T ∪ none` builds `T` (operator ruling 2026-10-09): the hole behaves as
-    /// if the slot were `T` alone. Several non-none members are ambiguous and
-    /// raise a named error; a union of only `none` has no type to build, so it
-    /// is the no-expected-type error. A slot that is not a union is unchanged.
+    /// `T ∪ none` builds `T`: the hole behaves as if the slot were `T` alone.
+    /// Several non-none members are ambiguous and raise a named error; a
+    /// union of only `none` has no type to build, so it is the
+    /// no-expected-type error. A slot that is not a union is unchanged.
     fn inferred_constructor_expected(
         &mut self,
         expr: &HirExpression,
@@ -404,6 +452,9 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Add `ty`'s distinct non-none leaves to `out`, comparing by type
+    /// equality so a member spelled twice or nested through `Option`
+    /// contributes once.
     fn collect_leaf(&self, ty: TypeId, nihil: TypeId, out: &mut Vec<TypeId>) {
         let mut nested = Vec::new();
         if self.collect_non_none_members(ty, &mut nested) {
@@ -419,13 +470,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// An empty bare `{}` or `[]` with no typed cell is the double hole
-    /// (operator ruling 2026-10-10): an empty literal has no contents, so it
-    /// has no default to fall back on. A typed cell keeps the literal's
-    /// ordinary construction (json/map entries, list element type, class
-    /// defaults). Returns `Some(error_type)` when the object is settled here;
-    /// an empty array stays a list so the finalize pass reports its element
-    /// hole as before.
+    /// An empty bare `{}` or `[]` with no typed cell is the double hole: an
+    /// empty literal has no contents, so it has no default to fall back on.
+    /// A typed cell keeps the literal's ordinary construction (json/map
+    /// entries, list element type, class defaults). Returns
+    /// `Some(error_type)` when the object is settled here; an empty array
+    /// stays a list so the finalize pass reports its element hole as before.
     fn reject_empty_literal_without_cell(
         &mut self,
         expr: &HirExpression,
@@ -722,15 +772,24 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// Synthesizes an expression type, optionally using an expected type as
+    /// Synthesize one expression's type, optionally using an expected type as
     /// context for shape-sensitive expressions.
     ///
-    /// The expected type is not a target annotation and does not bypass local
-    /// checking. It gives ambiguous forms enough information to type themselves,
-    /// then the synthesized result is unified with that expectation before the
-    /// node's final `expr.ty` is recorded. Recovery paths return `error_type`
-    /// after emitting diagnostics so callers can continue checking sibling
-    /// expressions with a stable sentinel.
+    /// This is the single entry point every expression goes through, directly
+    /// or via `check_expr`. The expected type is not a target annotation and
+    /// does not bypass local checking. It gives ambiguous forms enough
+    /// information to type themselves, then the synthesized result is unified
+    /// with that expectation — or coerced through the store table when the
+    /// caller stashed a store site — before the node's final `expr.ty` is
+    /// recorded. The node may be rewritten in place: axis reductions, the
+    /// dense `empty` zero, numeric twins, and the inferred-constructor forms
+    /// all replace `expr.kind` here.
+    ///
+    /// Returns the store-facing type, which can differ from the recorded
+    /// `expr.ty` when a store widens a literal into an optional slot's
+    /// member. Recovery paths return `error_type` after emitting diagnostics
+    /// so callers can continue checking sibling expressions with a stable
+    /// sentinel.
     pub fn check_expr_with_expected(
         &mut self,
         expr: &mut HirExpression,
@@ -748,28 +807,34 @@ impl TypeChecker<'_> {
         }
         let saved_pending_conversion = self.pending_conversion.take();
         let store = self.pending_store.take();
-        // Need: `t.sum(axis n)` / `t.mean(axis n)` expand to the
-        // grouped reduction before the call is checked.
+        // A store site applies to exactly this node — the store entry point
+        // stashes it just before calling in — so consume it here; the
+        // word-ring marking below reads it. The pending conversion is saved
+        // and restored around this expression so a nested callee's
+        // conversion route does not leak past it.
+
+        // `t.sum(axis n)` / `t.mean(axis n)` expand to the grouped reduction
+        // before the call is checked.
         if let super::reduction::AxisReduction::Refused = self.desugar_axis_reduction(expr) {
             self.pending_conversion = saved_pending_conversion;
             return self.error_type;
         }
-        // Need: `t.expande([...], axis n)` marks the new dimension of
-        // a broadcast-back; invalid target rank and axis are named errors.
+        // `t.expande([...], axis n)` marks the new dimension of a
+        // broadcast-back; invalid target rank and axis are named errors.
         if let super::expanded_axis::ExpandedAxis::Refused = self.desugar_expanded_axis(expr) {
             self.pending_conversion = saved_pending_conversion;
             return self.error_type;
         }
-        // SOFTAXIS: `t.softmax(axis n)` may name the last axis
-        // explicitly; the marker is cleared before the call is checked.
+        // `t.softmax(axis n)` may name the last axis explicitly; the marker is
+        // cleared before the call is checked.
         if let super::reduction::SoftmaxAxis::Refused = self.desugar_softmax_axis(expr) {
             self.pending_conversion = saved_pending_conversion;
             return self.error_type;
         }
-        // ss1: a numeric method twin means its operator; rewrite it first.
+        // A numeric method twin means its operator; rewrite it first.
         let in_place_twin = self.desugar_numeric_twin(expr);
-        // Ruling 2026-10-08: `empty` at a dense tensor, vector, or matrix slot
-        // is the typed zero of that slot; rewrite it before it is checked.
+        // `empty` at a dense tensor, vector, or matrix slot is the typed zero
+        // of that slot; rewrite it before it is checked.
         let empty_refused = matches!(expr.kind, HirExpressionKind::Vacua)
             && expr.ty.is_none()
             && matches!(
@@ -777,6 +842,9 @@ impl TypeChecker<'_> {
                 super::empty_dense::EmptyDense::Refused
             );
         if let (Some(_), Some(slot)) = (&store, expected) {
+            // A store into a `wrapping<W>` slot may keep word arithmetic
+            // across the whole operand tree; mark the tree before it is
+            // checked and possibly rewritten.
             self.mark_word_ring(expr, slot);
         }
         let expected = match self.inferred_constructor_expected(expr, expected) {
@@ -823,18 +891,23 @@ impl TypeChecker<'_> {
             HirExpressionKind::Binary(op, lhs, rhs) => self.check_binary(*op, lhs, rhs, expected),
             HirExpressionKind::Unary(op, operand) => self.check_unary(*op, operand, expected),
             HirExpressionKind::Call(callee, type_args, args, conversion) => {
+                // Nested calls each own their argument contracts; the id is
+                // the diagnostic anchor while the arguments are checked.
                 let previous_shape_call = self.current_shape_call.replace(expr.id);
                 let ty = self.check_call(callee, type_args, args, expected);
                 self.current_shape_call = previous_shape_call;
+                // A conversion-function route resolved while checking the
+                // callee or arguments is attached to the node here.
                 *conversion = self.pending_conversion.take();
-                // A call may write any mutable source it can reach (need
-                // 5d3a8afd, closed rule): arguments were evaluated first.
+                // A call may write any mutable source it can reach;
+                // arguments were evaluated first.
                 self.kill_mutable_source_ranges();
                 ty
             }
             HirExpressionKind::Gradient { .. } => {
-                // Fail closed until tensor-glyphs 2B lands the operand
-                // eligibility rule, selector resolution, and result carrier.
+                // Fail closed: the operand eligibility rule, selector
+                // resolution, and result carrier are not defined yet, so no
+                // gradient expression passes untyped.
                 self.error_issue(
                     SemanticErrorKind::TypeMismatch,
                     ISSUE_GRADIENT_EXPRESSION_UNSUPPORTED,
@@ -861,9 +934,9 @@ impl TypeChecker<'_> {
                 self.current_shape_call = previous_shape_call;
                 *conversion = self.pending_conversion.take();
                 self.record_inferred_sermo_view_type_arg(receiver, *name, type_args, ty);
-                // Mutating intrinsic, closure call or ordinary method: all
-                // kill (need, closed rule). The exemption is a
-                // registry intrinsic that only reads (`longitudo`, `apud`,
+                // Mutating intrinsic, closure call or ordinary method: any of
+                // them may write a reachable mutable source. The exemption is
+                // a registry intrinsic that only reads (`longitudo`, `apud`,
                 // `sectio`, ...): it cannot write any list.
                 if !self.is_read_only_intrinsic_call(receiver, *name, args.len()) {
                     self.kill_mutable_source_ranges();
@@ -873,6 +946,8 @@ impl TypeChecker<'_> {
             HirExpressionKind::Field(object, name) => self.check_field(object, *name),
             HirExpressionKind::Index(object, index) => {
                 let ty = self.check_index(object, index);
+                // An index read whose components are all proven records its
+                // proof, keyed by node id, for the shape-obligation discharge.
                 self.record_index_proof(expr.id, object, index);
                 ty
             }
@@ -1016,8 +1091,8 @@ impl TypeChecker<'_> {
                             &[],
                         );
                     } else {
-                        // Ruling 7b25889f R5: a deep duplicate must never
-                        // silently share a member with identity.
+                        // A deep duplicate must never silently share a member
+                        // with identity.
                         let (_, payload) = self.types.peel_access_marker(resolved);
                         self.refuse_copy_of_nonduplicable(payload, inner_span);
                     }
@@ -1044,9 +1119,9 @@ impl TypeChecker<'_> {
                 entries,
             } => {
                 // `_ /pattern/`: the inferred regex hole takes its type from
-                // the expected slot and is a named error without one (BUG-01,
-                // need). The explicit `regex /pattern/` form stays a
-                // self-typed literal and never reaches this hole shape.
+                // the expected slot and is a named error without one. The
+                // explicit `regex /pattern/` form stays a self-typed literal
+                // and never reaches this hole shape.
                 if entries.is_none()
                     && self.is_infer(self.resolve_inferred_type(*target))
                     && matches!(
@@ -1227,7 +1302,8 @@ impl TypeChecker<'_> {
                     );
                     return self.error_type;
                 }
-                // The declared element type is a slot: `cede e` is a store (row 10).
+                // The declared element type is a slot: yielding `cede e` is a
+                // store into it.
                 match self.current_return {
                     Some(element) => {
                         let site = StoreSite::new(HirStoreKind::Yield);
@@ -1294,7 +1370,7 @@ impl TypeChecker<'_> {
             }
         };
 
-        // ss1a: an imperative twin mutates in place and yields no value, even
+        // An imperative twin mutates in place and yields no value, even
         // though its desugared assignment is typed as the target.
         let ty = if in_place_twin && ty != self.error_type {
             self.vacuum_type()
@@ -1304,8 +1380,8 @@ impl TypeChecker<'_> {
         self.last_synthesized_type = Some(ty);
         let synthesized = ty;
         let ty = match (expected, store) {
-            // Ruling 16: an integer quotient cannot land in a float slot; the
-            // help points at `÷`, which divides integers into an `f64`.
+            // An integer quotient cannot land in a float slot; the help
+            // points at `÷`, which divides integers into an `f64`.
             (Some(expected), _)
                 if matches!(expr.kind, HirExpressionKind::Binary(HirBinOp::Div, ..))
                     && self.is_integer_into_float(ty, expected) =>
@@ -1317,8 +1393,8 @@ impl TypeChecker<'_> {
                 );
                 self.error_type
             }
-            // Need: an optional value stored into a declared cell
-            // that cannot hold `none` is a named error, not a silent unwrap.
+            // An optional value stored into a declared cell that cannot hold
+            // `none` is a named error, not a silent unwrap.
             (Some(expected), Some(site))
                 if matches!(
                     site.kind,
@@ -1342,8 +1418,8 @@ impl TypeChecker<'_> {
             (None, _) => ty,
         };
         self.pending_conversion = saved_pending_conversion;
-        // inf-wn: a bounded integer that landed in an `inf` slot keeps its own
-        // type under an explicit widening node instead of being repainted.
+        // A bounded integer that landed in an `inf` slot keeps its own type
+        // under an explicit widening node instead of being repainted.
         if let Some(slot) = expected
             && ty != self.error_type
             && let Some(widened) = self.widen_into_inf(expr, synthesized, slot)
@@ -1360,6 +1436,9 @@ impl TypeChecker<'_> {
                 .unwrap_or(resolved),
             _ => resolved,
         };
+        // A binding that received an unresolved tensor edge-policy view keeps
+        // that context; a path expression reading it is marked in turn, so
+        // access and intrinsic checks see the shift through names.
         if let HirExpressionKind::Path(binding) = &expr.kind {
             if self.tensor_edge_policies.shifted_bindings.contains(binding) {
                 self.tensor_edge_policies
@@ -1377,6 +1456,8 @@ impl TypeChecker<'_> {
                     .insert(expr.id, context);
             }
         }
+        // Record once, after inference resolution; the returned `ty` can be
+        // the slot type while `expr.ty` is the member a store widens into.
         expr.ty = Some(resolved);
         self.record_tensor_edge_policy_runtime_type_use(resolved);
         ty
@@ -1385,8 +1466,8 @@ impl TypeChecker<'_> {
     /// Typecheck a thrown value against the enclosing error channel. The
     /// throw expression itself is `vacuum`; no channel is a named error.
     fn check_throw(&mut self, value: &mut HirExpression, span: radix_lexer::Span) -> TypeId {
-        // A declared `⇥ T` channel is a slot: the thrown value is a
-        // store into `T` (row 11). Local and trap sinks accumulate.
+        // A declared `⇥ T` channel is a slot: the thrown value is a store
+        // into `T`. Local and trap sinks accumulate.
         let value_ty = match self.current_error {
             Some(ErrorSink::Function(slot)) => {
                 self.check_store_by_type(value, slot, StoreSite::new(HirStoreKind::Throw))
@@ -1395,8 +1476,8 @@ impl TypeChecker<'_> {
         };
         if let Some(err_ty) = self.current_error.map(|sink| match sink {
             ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
-            // UT: the throw payload accumulates into the trap hole —
-            // same funnel, no channel-specific typing.
+            // The throw payload accumulates into the trap hole — the same
+            // funnel, no channel-specific typing.
             ErrorSink::Trap(var) => self.trap_sink_type(var),
         }) {
             self.unify_assign_issue(value_ty, err_ty, value.span, ISSUE_IACE_VALUE_TYPE_MISMATCH);
@@ -1422,9 +1503,9 @@ impl TypeChecker<'_> {
         block: &mut HirBlock,
     ) -> TypeId {
         // An `ordo` name in `itera ex` source position names the enum's own
-        // member series, which the ordinary expression checker
-        // rejects as a type-kind name. Use the enum type as the source type;
-        // every other expression still checks normally.
+        // member series, which the ordinary expression checker rejects as a
+        // type-kind name. Use the enum type as the source type; every other
+        // expression still checks normally.
         let enum_source_ty = if matches!(mode, radix_hir::HirIteraMode::Ab) {
             None
         } else {
@@ -1460,7 +1541,7 @@ impl TypeChecker<'_> {
             );
         }
 
-        // Arity rule (D3.1): the `apud` names are exactly what goes in
+        // Arity rule: the `apud` names are exactly what goes in
         // the index brackets to get the element back, so their count
         // equals the iterable's rank — tensor shape length, matrix 2,
         // lista 1, tabula 1 or its tuple-key arity — never a partial
@@ -1534,8 +1615,7 @@ impl TypeChecker<'_> {
         }
         self.insert_binding(binding, elem_ty);
         // Interval facts for the binders, seeded before the loop-entry policy
-        // runs so a body that may write a mutable source drops them (need
-        // 5d3a8afd, slice 3).
+        // runs so a body that may write a mutable source drops them.
         match mode {
             radix_hir::HirIteraMode::Ab => {
                 self.seed_range_loop_binder(binding, binding_name, iter);
@@ -1569,7 +1649,12 @@ impl TypeChecker<'_> {
         (symbol.kind == crate::SymbolKind::Enum).then(|| self.types.intern(Type::Enum(*def_id)))
     }
 
-    /// Unify a synthesized expression type with the expected type.
+    /// Unify a synthesized expression type with the expected type, keeping
+    /// access-marker facts intact: when either side carries a marker, the
+    /// carrier assign checks payload compatibility and the synthesized type
+    /// is returned unchanged (a `ref` path keeps its marker fact); otherwise
+    /// the ordinary assignment unification applies and reports
+    /// `expression_type_mismatch` on failure.
     pub(super) fn unify_expected(
         &mut self,
         ty: TypeId,
@@ -1600,7 +1685,7 @@ impl TypeChecker<'_> {
     /// `None` when the slot is not optional/union or has zero or several such
     /// members (several supply none, like the single-numeric-member rule of a
     /// store). A literal that lands in `T ∪ none` is the `T` member; the
-    /// surrounding store widens it into the slot (opt-lit).
+    /// surrounding store widens it into the slot.
     fn single_slot_member(&self, slot: TypeId, admits: fn(&Type) -> bool) -> Option<TypeId> {
         let members: Vec<TypeId> = match self.types.get(slot) {
             Type::Option(inner) => vec![*inner],
@@ -1619,7 +1704,10 @@ impl TypeChecker<'_> {
         found.next().is_none().then_some(only)
     }
 
-    /// The collection member an empty literal (`vacua`) lands in.
+    /// The single collection member an optional or union slot exposes for an
+    /// empty literal (`vacua`): `list<T> ∪ none` hands over `list<T>`.
+    /// `check_vacua` and the dense-`empty` rewrite both use it to find the
+    /// collection shape hidden behind the option.
     pub(super) fn vacua_collection_member(&self, slot: TypeId) -> Option<TypeId> {
         self.single_slot_member(slot, |ty| {
             matches!(
@@ -1662,7 +1750,7 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
         // An optional / union slot (`list<T> ∪ none`) hands the literal its
-        // single collection member, as for a list literal (opt-lit).
+        // single collection member, as for a list literal.
         let resolved = self.vacua_collection_member(resolved).unwrap_or(resolved);
 
         // A length range never admits the empty list: its low end is at
