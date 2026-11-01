@@ -1,8 +1,19 @@
 //! In-process Faber scripting via the runner (`faber run`, `-c`, REPL).
 //!
-//! Absorbs the former `scena` crate: analyze, lower, and interpret Faber source
-//! through `radix::module::mir`. Custom hosts implement [`Host`] for diagnostics,
-//! stdin, argv, and capability expansion.
+//! This module analyzes, lowers, and interprets Faber source through
+//! `radix::module::mir` in-process: `run_source` and friends
+//! are what `faber run <file.fab>`, `faber run -c <line>`, and `faber repl`
+//! execute. Custom hosts implement [`Host`] for diagnostics, stdin, argv,
+//! and capability expansion.
+//!
+//! Two routes exist. A plain unit runs on the single-source runner; a source
+//! that declares a non-kernel import (whose provider bodies only the package
+//! route links) or an `@ cli` entry runs through the package route, against a
+//! fresh scratch package when the source lives only in memory. Every host is
+//! wrapped in the exit trap of `crate::script::trap`, so an interpreted
+//! `process.exit_process` becomes a returned [`ExitCode`] instead of ending
+//! the `faber` process. Frontend, MIR, and runner failures return
+//! [`RunSourceError`]; the printing and exiting helpers say so in their docs.
 
 #[cfg(feature = "runner")]
 mod trap;
@@ -38,8 +49,9 @@ pub const EMBED_SOURCE_NAME: &str = "<source>";
 ///
 /// Normal completion yields [`ExitCode::SUCCESS`]. Explicit
 /// `process.exit_process(code)` (or the `exi` builtin) yields `code` masked
-/// to eight bits, matching common
-/// Unix status encoding. Abort paths yield [`ExitCode::FAILURE`].
+/// to eight bits, matching common Unix status encoding. An abort yields the
+/// exit class the runtime contract gives the abort's reason (70,
+/// `EX_SOFTWARE`, for the program's own abort).
 ///
 /// Frontend, MIR, and runner failures return [`RunSourceError`] without running
 /// `exit` on the embedder process.
@@ -49,7 +61,11 @@ pub fn run_source(source: &str, host: &mut dyn Host) -> Result<ExitCode, RunSour
     run_named(EMBED_SOURCE_NAME, source, host)
 }
 
-/// Like [`run_source`], but uses `name` as the unit identity in diagnostics.
+/// Like [`run_source`], but uses `name` as the unit identity in diagnostics
+/// and as the entry path when the source routes through the package runner.
+/// The session is a default TypeScript-target one with the development
+/// locale root attached; callers that own the config use
+/// [`run_with_session`].
 #[cfg(feature = "runner")]
 pub fn run_named(
     name: &str,
@@ -64,6 +80,13 @@ pub fn run_named(
 }
 
 /// Interpret source with a caller-owned [`Session`] (target and policy reuse).
+///
+/// The route is chosen from the source itself: a unit declaring a non-kernel
+/// import or an `@ cli` entry runs through the package route (see
+/// `run_as_package_source`); everything else runs on the single-source
+/// runner. The host is wrapped in the exit trap, so an interpreted exit or
+/// abort unwinds into a returned [`ExitCode`]. A panic for any other reason
+/// is resumed, not swallowed: the trap owns control flow, not bug hiding.
 #[cfg(feature = "runner")]
 pub fn run_with_session(
     session: &Session,
@@ -118,6 +141,11 @@ impl Drop for ScratchPackageDir {
 /// An on-disk `name` is used as the entry directly; an in-memory name such as
 /// [`EMBED_SOURCE_NAME`] gets a fresh scratch directory holding `main.fab`,
 /// removed when the run ends.
+///
+/// # Errors
+///
+/// [`RunSourceError::Frontend`] when the scratch directory cannot be created
+/// or written, or whatever the package runner reports for the source.
 #[cfg(feature = "runner")]
 fn run_as_package_source(
     session: &Session,
@@ -167,6 +195,8 @@ fn run_as_package_source(
 
 /// Whether `source` declares an import outside the kernel namespace: such a
 /// unit needs provider library bodies, which only the package route links.
+/// A source that cannot be read or parsed declares none, so the run itself
+/// reports the real failure instead of a wrong-route guess.
 #[cfg_attr(not(test), allow(dead_code))]
 #[cfg(feature = "runner")]
 pub(crate) fn source_declares_non_kernel_import(name: &str, source: &str) -> bool {
@@ -196,11 +226,11 @@ pub(crate) fn source_declares_non_kernel_import(name: &str, source: &str) -> boo
 }
 
 /// Whether `source` declares an `@ cli` entry annotation: such a unit is a CLI
-/// program whose operands and options only the package route plans.
-///
-/// Ruling (Fable CTO batch 2026-10-15): single-file mode must bind `@ cli`
-/// operands through the same CLI analysis package mode uses, rather than run
-/// them with unbound operands and silently print placeholder values.
+/// program whose operands and options only the package route plans. A
+/// single-file `@ cli` program therefore binds its operands through the same
+/// CLI analysis the package route uses; running it on the plain single-source
+/// route would leave operands unbound and print placeholder values for
+/// arguments the user actually passed.
 ///
 /// The predicate deliberately gates only on the `@ cli` root: semantic CLI
 /// analysis (`radix_semantic::cli::find_cli_stmt`) requires that annotation to
@@ -242,7 +272,10 @@ pub(crate) fn source_declares_cli_entry(name: &str, source: &str) -> bool {
     })
 }
 
-/// Print [`RunSourceError`] diagnostics to stderr.
+/// Print [`RunSourceError`] diagnostics to stderr. Front-end diagnostics use
+/// the same renderer as `faber check`, with LOCALE002 notes normalized to one
+/// per file ahead of the errors they explain; MIR and stepper errors print
+/// their own messages.
 #[cfg(feature = "runner")]
 pub fn print_run_source_error(error: &RunSourceError) {
     match error {
@@ -268,7 +301,9 @@ pub fn print_run_source_error(error: &RunSourceError) {
     }
 }
 
-/// Analyze, lower, and interpret Faber source on the runner.
+/// Analyze, lower, and interpret Faber source on the runner, discarding the
+/// program's exit code. Embedders that need the code call [`run_named`]
+/// directly.
 #[cfg(feature = "runner")]
 pub fn interpret_source<H: Host>(
     name: &str,
@@ -298,7 +333,10 @@ pub fn status_for_run_source_error(error: &RunSourceError) -> i32 {
     }
 }
 
-/// Run source via the runner, printing errors and exiting the process on failure.
+/// Run source via the runner, printing errors and exiting the process on
+/// failure. A successful run whose program exited non-zero exits the `faber`
+/// process with that program's own status, so a `-c` one-liner or REPL entry
+/// behaves like the process it stands in for.
 #[cfg(feature = "runner")]
 pub fn interpret_source_or_exit(name: &str, source: &str, host: &mut StdioHost) {
     match run_named(name, source, host) {

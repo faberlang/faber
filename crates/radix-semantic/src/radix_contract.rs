@@ -1,51 +1,62 @@
-//! `@ radix contract "<role>"`: norma contracts the compiler recognizes.
+//! Recognition of compiler-owned contract roles on Norma interfaces.
 //!
-//! Norma declares its contracts in ordinary Faber (`implendum Orderable<T>`).
-//! A contract the compiler must understand — because built-in types conform to
-//! it and operators derive from it (DECISIONS D1.4) — carries one statement
-//! annotation naming its role:
+//! Ordinary interface names are not compiler identity. An `implendum` can carry
+//! `@ radix contract "ordering"`, `"closing"`, or `"sinking"` so its role survives
+//! renaming and import through a file interface. This module parses that marker
+//! from AST tokens and lowered HIR annotations using their matching interner.
 //!
-//! ```text
-//! @ radix contract "ordering"
-//! implendum Orderable<T> { functio compare(T other) → numerus }
-//! ```
+//! `radix_lane` calls declaration validation for syntax and placement; it appends
+//! structured annotation diagnostics without rewriting the AST. HIR lookup is
+//! deliberately non-diagnostic: malformed markers are ignored there, so lookup
+//! is not a substitute for AST validation. Signature shape, duplicate role claims,
+//! conformance, and operator behavior belong to typecheck's `ordering`, `closing`,
+//! and `sinking` modules, not to this parser. No files or processes are touched.
 //!
-//! The mark reuses the `@ radix <directive> STRING` shape of `lane` and
-//! `backward`. It is valid only on an `implendum`, and the compiler finds the
-//! contract by the mark, never by its name. `@ radix` stays reserved for
-//! compiler-owned metadata: applications must not write it.
+//! The marker is compiler-owned metadata, not an application annotation API.
+//! This module does not authenticate a marker's source as Norma.
 
 use crate::{SemanticError, SemanticErrorKind};
 use radix_hir::HirAnnotation;
 use radix_lexer::{Interner, Span, TokenKind};
 use radix_syntax::{Annotation, AnnotationKind, AnnotationStmt};
 
-/// The directive word after `@ radix`.
+/// Directive token identifying a contract marker after the `radix` family name.
+///
+/// Recognition requires an identifier token with this exact canonical spelling.
 pub const CONTRACT_DIRECTIVE: &str = "contract";
 
+/// Canonical comparison method name, owned by `radix_types::ordering::ORDERING_METHOD`.
 pub use radix_types::ordering::ORDERING_METHOD;
 
-/// The closing contract's one method (D8.3).
+/// Canonical method name required by closing-contract signature validation.
 pub const CLOSING_METHOD: &str = "close";
 
-/// The sinking contract's item method and flush.
+/// Canonical item-write method name required by sinking-contract validation.
 pub const SINKING_METHOD: &str = "sink";
+/// Canonical flush method name required alongside the sinking item-write method.
 pub const SINKING_FLUSH_METHOD: &str = "flush";
 
-/// Compiler roles a norma contract can carry.
+/// Compiler-recognized role named by a contract marker.
+///
+/// A parsed role identifies intended behavior, not proof that the interface has
+/// the required methods or that it is the unique claimant of that role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RadixContractRole {
-    /// Three-way `compare(T other) → int`; drives `≺ ≻ ≤ ≥` (D1.4).
+    /// Three-way `compare(T other) → numerus`, used by ordered comparisons.
     Ordering,
-    /// `close() → bool ⇥ string`; `sermo` conforms, and a closable type
-    /// that can sit in a reference cycle is warned about (D8.3).
+    /// `close() → bivalens ⇥ textus`, used for explicit resource closing.
+    /// Signature and built-in `sermo` conformance checks live in typecheck.
     Closing,
-    /// `sink(T item) → void ⇥ E` plus `flush() → void ⇥ E`;
-    /// `s ⇜ x` is the operator form of `sink`.
+    /// `sink(T item) → vacuum ⇥ E` and `flush() → vacuum ⇥ E`.
+    /// Typecheck validates the interface shape for sink dispatch.
     Sinking,
 }
 
 impl RadixContractRole {
+    /// Recognize an exact canonical role string.
+    ///
+    /// Returns `None` for unknown, differently cased, or whitespace-padded names;
+    /// this function does not localize names or construct diagnostics.
     #[must_use]
     pub fn parse(role: &str) -> Option<Self> {
         match role {
@@ -56,6 +67,7 @@ impl RadixContractRole {
         }
     }
 
+    /// Return the canonical marker payload, accepted unchanged by `parse`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -68,8 +80,19 @@ impl RadixContractRole {
 
 /// Parse one AST annotation as `@ radix contract "<role>"`.
 ///
-/// Returns `None` when the annotation is not a contract directive, and an
-/// error when it is one with a missing or unknown role.
+/// `interner` must own the annotation's symbols. Only statement annotations
+/// whose family is `radix` and whose first argument is the identifier `contract`
+/// are recognized; all other forms return `None` without diagnostics.
+///
+/// `Some(Ok(role))` recognizes exactly two arguments: the directive and a known
+/// string payload. It does not check placement, source ownership, or signature.
+///
+/// # Errors
+///
+/// `Some(Err(error))` reports `AnnotationInvalid`: `radix_contract_role_missing`
+/// for the wrong argument count or a non-string payload, and
+/// `radix_contract_unknown_role` for an unrecognized string. Count errors use
+/// the annotation span; payload errors use the payload token span.
 #[must_use]
 pub fn role_from_ast(
     annotation: &Annotation,
@@ -81,6 +104,8 @@ pub fn role_from_ast(
     role_from_stmt(stmt, annotation.span, interner)
 }
 
+/// Keep the three outcomes distinct: unrelated directives are not errors here,
+/// while a recognized `contract` directive owns its malformed payload diagnostic.
 fn role_from_stmt(
     stmt: &AnnotationStmt,
     span: Span,
@@ -111,7 +136,13 @@ fn role_from_stmt(
     }))
 }
 
-/// The role on a lowered item's annotations, if it carries a valid one.
+/// Find the first well-formed contract role in lowered annotations.
+///
+/// The annotations' family and raw argument tokens must use `interner`. Returns
+/// `None` for an empty slice or when no annotation has the exact recognized
+/// two-token payload. Malformed and unknown markers are silently skipped, even
+/// if a later annotation is valid. No placement, uniqueness, or signature checks
+/// are performed; callers requiring validation must retain the AST diagnostics.
 #[must_use]
 pub fn role_from_hir(
     annotations: &[HirAnnotation],
@@ -136,7 +167,10 @@ pub fn role_from_hir(
 
 /// Validate every `@ radix contract` on one declaration statement.
 ///
-/// `on_implendum` says whether the declaration can carry a role at all.
+/// `on_implendum` must reflect the declaration kind: only interfaces may carry
+/// a role. Append parse errors or `radix_contract_placement` to `errors`, leaving
+/// previous diagnostics intact. Each marker is independent; repeated roles and
+/// interface signatures are checked elsewhere. Unrelated annotations are ignored.
 pub(crate) fn validate_declaration(
     annotations: &[Annotation],
     on_implendum: bool,
@@ -153,6 +187,8 @@ pub(crate) fn validate_declaration(
     }
 }
 
+/// Construct a structured annotation error with the caller's issue and span.
+/// The shared annotation argument keeps AST and typecheck failures in one family.
 pub(crate) fn contract_error(span: Span, issue: &'static str) -> SemanticError {
     SemanticError::structured(SemanticErrorKind::AnnotationInvalid, span)
         .with_arg("issue", issue)

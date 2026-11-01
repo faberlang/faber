@@ -1,68 +1,30 @@
-//! Identity-resolved shader-contract ingestion (U2 of the WGSL shader-contract
-//! boundary).
+//! Ingest identity-resolved shader contract assertions into graphics source facts.
 //!
-//! This module replaces the literal, path-insensitive Triga matchers
-//! (`geometry.geometry_vertex_layout_matches` member-spelling checks plus
-//! recursive syntax scanning) with a compiler-defined generic contract surface
-//! recognized by **resolved identity** — never by alias, member spelling, or
-//! package name.
+//! The driver supplies analyzed HIR, its type arena/interner, a diagnostic file label, and a
+//! mutable diagnostic list. Top-level functions annotated `shader_contract` register a role by
+//! `DefId`. Only a direct `Path` call that is the whole condition of an `Adfirma` expression
+//! can contribute a fact. Aliases/member spellings alone do not establish contract identity;
+//! namespace/member calls and indirect callees are ignored by this collector.
 //!
-//! ## Surface (decision D1)
+//! This is a structural HIR walk, not execution or reachability analysis. It visits assertions
+//! in all walked bodies, including code that may not execute; declarations come from assertion
+//! conditions, not failure-message text. Role-specific ingestion requires exact arity and integer
+//! or string literals at fact positions. The first two vertex-layout arguments are not facts
+//! and are ignored. Registration checks role strings, not function signatures.
 //!
-//! A library (or shader program) declares a contract-role function with the
-//! compiler-owned annotation:
+//! MIR code-table conversions reject unknown enum codes. Numeric fields narrowed to `u32` use
+//! `u32::MAX` on overflow; this layer does not separately reject that sentinel for locations,
+//! binding indices, or counts. Duplicate keys reject the later fact, including identical
+//! redeclarations, while independent facts remain in traversal order. Resource declarations
+//! and bound-resource declarations share a `(group, binding)` uniqueness namespace.
 //!
-//! ```fab
-//! @ shader_contract "vertex_layout"
-//! functio vertex_layout_matches(
-//!     geo: numerus, index: numerus, source_name: textus,
-//!     location: numerus, format_code: numerus, offset_bytes: numerus,
-//!     stride_bytes: numerus, step_mode_code: numerus,
-//! ) → bivalens { redde verum }
-//! ```
-//!
-//! The annotation is the generic surface and the role string is the contract
-//! identity. The driver registers each annotated function into a
-//! `DefId → role` table (the `gpu_builtins` precedent) and recognizes contract
-//! calls only when the call's callee resolves to one of those `DefId`s. The
-//! recognized role functions and their call argument shapes:
-//!
-//! | Role | Call argument shape |
-//! | --- | --- |
-//! | `vertex_layout` | `(geo, index, source_name, location, format_code, offset_bytes, stride_bytes, step_mode_code, stage_io_role_code)` |
-//! | `varying` | `(source_name, location, format_code, interpolation_code, stage_io_role_code)` |
-//! | `fragment_output` | `(location, format_code, stage_io_role_code)` |
-//! | `pipeline` | `(color_target_format_code, depth_compare_code, depth_write_enabled_code, primitive_topology_code, vertex_count)` |
-//! | `resource_binding` | `(group, binding, kind_code, role_code, access_code, element_count, layout_code, source_name, stage_io_role_code)` |
-//! | `bound_resource_binding` | `(group, binding, source_name)` |
-//!
-//! Numeric codes are the canonical code tables in
-//! `radix_mir::shader_contract`; unknown codes fail closed with
-//! [`radix_mir::MirAbiError`]. `pipeline` uses `depth_compare_code == 0` for
-//! "no depth attachment" (matching the legacy optional-depth shape). The
-//! `stage_io_role_code` (`radix_mir::shader_contract::stage_io_role_from_code`)
-//! is the explicit stage-I/O role declaration on each call: roles come from
-//! the declared contract, never from source-name spelling or location.
-//!
-//! ## Fail-closed ingestion
-//!
-//! - Unresolvable role identities (`@ shader_contract "<unknown>"`) are
-//!   structured diagnostics (`shader_contract_role_unknown`).
-//! - Rejected/unsupported numeric codes are structured diagnostics
-//!   (`shader_contract_code_unsupported`).
-//! - Fact arguments must be compile-time constants; non-constant arguments are
-//!   structured diagnostics (`shader_contract_arg_non_constant`).
-//! - Malformed contract calls (wrong argument count) are structured
-//!   diagnostics (`shader_contract_arg_count`).
-//! - Duplicate/conflicting facts are rejected, not merged
-//!   (`shader_contract_fact_conflict`).
-//! - No facts are invented: the hard-coded fragment-output, pipeline, and
-//!   resource defaults are gone from radix. Facts trace to resolved contract
-//!   calls only; the Goal-01 defaults move to Triga's adapter (decision D2).
-//!
-//! The explicit empty-body default path (an `@ vertex`/`@ fragment` entry with
-//! an empty body) remains a source-selected generic mechanism; it declares no
-//! facts on its own.
+//! Errors append structured analysis diagnostics and collection continues; returned facts can
+//! therefore be partial and are not an admission token. The caller must honor diagnostics
+//! before output generation. Empty vectors mean no accepted declarations, not inferred defaults.
+//! Facts retain callee identity and call span as provenance. The driver's
+//! `collect_graphics_source_facts` carries them into the analyzed module for later MIR graphics
+//! and reflection consumers; MIR owns the shared code enums and fact structures. This module
+//! performs no I/O or shader execution.
 
 use handroll::{FxHashMap, FxHashSet};
 
@@ -83,24 +45,36 @@ use radix_mir::{
 /// Compiler-owned annotation family for the generic contract surface.
 pub(crate) const SHADER_CONTRACT_ANNOTATION: &str = "shader_contract";
 
+/// Diagnostic code for malformed or unrecognized role annotations.
 const CODE_ROLE_UNKNOWN: &str = "SHADERCONTRACT001";
+/// Diagnostic code for a rejected numeric enum or scalar-layout code.
 const CODE_CODE_UNSUPPORTED: &str = "SHADERCONTRACT002";
+/// Diagnostic code for a fact argument not already represented as the required literal.
 const CODE_ARG_NON_CONSTANT: &str = "SHADERCONTRACT003";
+/// Diagnostic code shared by conflicting role declarations and duplicate fact keys.
 const CODE_FACT_CONFLICT: &str = "SHADERCONTRACT004";
+/// Diagnostic code for a recognized contract call with the wrong positional arity.
 const CODE_ARG_COUNT: &str = "SHADERCONTRACT005";
 
 /// A recognized role on the compiler-defined generic contract surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ShaderContractRole {
+    /// Vertex input location, format, byte offset/stride, step mode, semantic, and IO role.
     VertexLayout,
+    /// Inter-stage varying location, format, interpolation, semantic, and IO role.
     Varying,
+    /// Fragment output location, format, and IO role, without a semantic name.
     FragmentOutput,
+    /// One pipeline's color format, optional depth state, topology, and vertex count.
     Pipeline,
+    /// Fully described resource slot, including scalar layout and source name.
     ResourceBinding,
+    /// Resource slot and source name whose remaining metadata is supplied downstream.
     BoundResourceBinding,
 }
 
 impl ShaderContractRole {
+    /// Parse the exact compiler-owned role string; unknown strings have no role.
     fn from_spelling(spelling: &str) -> Option<Self> {
         match spelling {
             "vertex_layout" => Some(Self::VertexLayout),
@@ -113,6 +87,7 @@ impl ShaderContractRole {
         }
     }
 
+    /// Canonical annotation/diagnostic spelling, independent of reader locale.
     #[must_use]
     pub(crate) fn spelling(self) -> &'static str {
         match self {
@@ -126,14 +101,24 @@ impl ShaderContractRole {
     }
 }
 
-/// Contract facts ingested from resolved contract-role calls.
+/// Accepted contract facts in HIR traversal order, grouped by role.
+///
+/// Empty vectors carry no implicit defaults. Nonempty facts can coexist with errors in the
+/// caller's diagnostic list; consumers must not treat this carrier as proof of successful
+/// analysis. Every fact's provenance identifies the registered callee and assertion call span.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ShaderContractFacts {
+    /// Vertex inputs, unique by location across this module's accepted declarations.
     pub vertex_attributes: Vec<ShaderVertexAttribute>,
+    /// Inter-stage varyings, independently unique by location.
     pub varyings: Vec<ShaderVarying>,
+    /// Fragment outputs, independently unique by location and carrying `semantic: None`.
     pub fragment_outputs: Vec<ShaderFragmentOutput>,
+    /// Zero or one pipeline declaration; a later declaration produces a diagnostic.
     pub pipeline_states: Vec<ShaderPipelineState>,
+    /// Explicit resource metadata, with element types from the supplied type arena.
     pub resource_bindings: Vec<ShaderResourceBinding>,
+    /// Named resource slots awaiting downstream metadata; keys cannot overlap explicit slots.
     pub bound_resource_bindings: Vec<ShaderBoundResourceBinding>,
 }
 
@@ -141,8 +126,13 @@ pub(crate) struct ShaderContractFacts {
 ///
 /// The contract surface is registered from `@ shader_contract "<role>"`
 /// annotations on functions declared in the unit; contract calls are
-/// recognized by the resolved callee `DefId`, never by spelling. All
-/// ingestion failures are structured diagnostics.
+/// recognized by the resolved callee `DefId`, never by spelling. HIR IDs, symbols, and types
+/// must belong to the same analysis. Existing diagnostics remain, with new analysis errors
+/// appended under `file`; malformed recognized facts are skipped, not defaulted. Ordinary
+/// assertions and non-direct calls produce no facts. Neither HIR nor the arenas are mutated.
+///
+/// The returned facts may be partial after errors. The caller owns the fail-closed decision
+/// before emission; collection deliberately continues to expose independent source errors.
 pub(crate) fn collect_shader_contract_facts(
     hir: &HirModule,
     types: &TypeTable,
@@ -169,6 +159,10 @@ pub(crate) fn collect_shader_contract_facts(
 
 /// Register every `@ shader_contract "<role>"` function in the unit into the
 /// recognized surface, keyed by its resolved definition identity.
+///
+/// Only top-level function items participate. Repeating the same role is harmless; a different
+/// role diagnoses a conflict while retaining the first. Annotation recognition does not check
+/// the annotated function's parameter list, return type, or implementation.
 fn register_contract_surface(
     hir: &HirModule,
     interner: &Interner,
@@ -233,6 +227,8 @@ fn contract_role_from_annotation(
     ShaderContractRole::from_spelling(spelling)
 }
 
+/// Preserve the first string argument as diagnostic detail, or use `<missing>` otherwise.
+/// This diagnostic also covers bad annotation arity, not just unknown string spellings.
 fn role_unknown_diagnostic(annotation: &crate::hir::HirAnnotation, interner: &Interner, file: &str) -> Diagnostic {
     let role = annotation
         .raw_args
@@ -271,15 +267,22 @@ impl HirVisitor for AdfirmaVisitor<'_, '_> {
 /// Fact identity keys already declared, for duplicate/conflict rejection.
 #[derive(Debug, Clone, Default)]
 struct FactKeys {
+    /// Vertex input locations; offsets and semantics do not distinguish duplicate keys.
     vertex_locations: FxHashSet<u32>,
+    /// Varying locations, independent of the vertex-input key space.
     varying_locations: FxHashSet<u32>,
+    /// Fragment-output locations, independent of both input and varying key spaces.
     fragment_output_locations: FxHashSet<u32>,
     /// `(group, binding)` slots claimed by `resource_binding` and
     /// `bound_resource_binding` calls alike: one slot, one declaration.
     resource_bindings: FxHashSet<(u32, u32)>,
+    /// Set only after a pipeline's codes validate, permitting at most one accepted pipeline.
     pipeline_declared: bool,
 }
 
+/// Borrowed semantic context plus per-walk facts and uniqueness state.
+/// Role methods validate a complete fact before claiming its key or appending it, so a bad
+/// declaration does not reserve a key against a later valid declaration.
 struct ContractCollector<'a> {
     types: &'a TypeTable,
     interner: &'a Interner,
@@ -310,6 +313,8 @@ impl ContractCollector<'_> {
         self.ingest_contract_call(role, *def_id, args, cond.span);
     }
 
+    /// Dispatch only after assertion shape and registered identity have been established.
+    /// Each role owns its exact arity check before indexing positional arguments.
     fn ingest_contract_call(&mut self, role: ShaderContractRole, callee: DefId, args: &[HirCallArg], span: Span) {
         match role {
             ShaderContractRole::VertexLayout => self.ingest_vertex_layout(callee, args, span),
@@ -321,10 +326,13 @@ impl ContractCollector<'_> {
         }
     }
 
+    /// Record the declaration identity and call site rather than inventing backend provenance.
     fn provenance(&self, callee: DefId, span: Span) -> ContractProvenance {
         ContractProvenance { source: Some(callee), span }
     }
 
+    /// Read an already-folded unsigned integer literal, diagnosing any other HIR shape.
+    /// `index` must be in bounds after the role's arity check; no arithmetic folding occurs here.
     fn int_arg(&mut self, args: &[HirCallArg], index: usize, role: ShaderContractRole, span: Span) -> Option<u64> {
         if let HirExpressionKind::Literal(HirLiteral::Int(value)) = &args[index].expr.kind {
             Some(*value)
@@ -334,6 +342,8 @@ impl ContractCollector<'_> {
         }
     }
 
+    /// Copy the interner's literal string payload without evaluating or unescaping expressions.
+    /// `index` must be in bounds after the role's arity check; `None` includes a diagnostic.
     fn string_arg(
         &mut self,
         args: &[HirCallArg],
@@ -366,6 +376,7 @@ impl ContractCollector<'_> {
         }
     }
 
+    /// Report the zero-based fact argument position, using the whole call as the primary span.
     fn push_non_constant_diagnostic(&mut self, role: ShaderContractRole, index: usize, span: Span) {
         self.diagnostics.push(
             Diagnostic::error(format!(
@@ -385,6 +396,7 @@ impl ContractCollector<'_> {
         );
     }
 
+    /// Preserve code-table rejection detail under a stable issue and diagnostic code.
     fn push_unsupported_code_diagnostic(&mut self, detail: impl Into<String>, span: Span) {
         let detail = detail.into();
         self.diagnostics.push(
@@ -400,6 +412,7 @@ impl ContractCollector<'_> {
         );
     }
 
+    /// Distinguish malformed call shape from non-constant arguments before any indexing occurs.
     fn push_arg_count_diagnostic(&mut self, role: ShaderContractRole, expected: usize, span: Span) {
         self.diagnostics.push(
             Diagnostic::error(format!(
@@ -418,6 +431,7 @@ impl ContractCollector<'_> {
         );
     }
 
+    /// Diagnose the later declaration without replacing the previously accepted fact.
     fn push_conflict_diagnostic(&mut self, role: ShaderContractRole, key: impl Into<String>, span: Span) {
         let key: String = key.into();
         self.diagnostics.push(
@@ -437,6 +451,9 @@ impl ContractCollector<'_> {
         );
     }
 
+    /// Ingest `(geo, index, source_name, location, format, offset_bytes, stride_bytes, step, io)`.
+    /// `geo` and `index` are outside the reflection fact and are not read or literal-checked.
+    /// Format, step, and IO use MIR code tables; offsets and strides retain their `u64` units.
     fn ingest_vertex_layout(&mut self, callee: DefId, args: &[HirCallArg], span: Span) {
         let role = ShaderContractRole::VertexLayout;
         if args.len() != 9 {
@@ -464,6 +481,8 @@ impl ContractCollector<'_> {
         let Some(stage_io_role_code) = self.int_arg(args, 8, role, span) else {
             return;
         };
+        // Enum converters reject the overflow sentinel. Plain numeric fields instead retain
+        // it; this ingestion layer does not separately validate target index limits.
         let location = u32::try_from(location).unwrap_or(u32::MAX);
         let format_code = u32::try_from(format_code).unwrap_or(u32::MAX);
         let step_mode_code = u32::try_from(step_mode_code).unwrap_or(u32::MAX);
@@ -493,6 +512,8 @@ impl ContractCollector<'_> {
         });
     }
 
+    /// Ingest `(source_name, location, format, interpolation, io)` with explicit stage-IO role.
+    /// Source names do not infer roles; all enum-like fields pass through shared MIR code tables.
     fn ingest_varying(&mut self, callee: DefId, args: &[HirCallArg], span: Span) {
         let role = ShaderContractRole::Varying;
         if args.len() != 5 {
@@ -541,6 +562,8 @@ impl ContractCollector<'_> {
         });
     }
 
+    /// Ingest `(location, format, io)` without synthesizing a semantic name.
+    /// Location uniqueness is local to fragment outputs, not shared with inputs or varyings.
     fn ingest_fragment_output(&mut self, callee: DefId, args: &[HirCallArg], span: Span) {
         let role = ShaderContractRole::FragmentOutput;
         if args.len() != 3 {
@@ -578,6 +601,9 @@ impl ContractCollector<'_> {
         });
     }
 
+    /// Ingest `(color_format, depth_compare, depth_write, topology, vertex_count)`.
+    /// Depth comparison zero means no depth attachment; otherwise any nonzero depth-write
+    /// integer enables writes. Stencil faces are disabled and masks are filled with all bits.
     fn ingest_pipeline(&mut self, callee: DefId, args: &[HirCallArg], span: Span) {
         let role = ShaderContractRole::Pipeline;
         if args.len() != 5 {
@@ -638,6 +664,8 @@ impl ContractCollector<'_> {
         });
     }
 
+    /// Ingest `(group, binding, source_name)` without guessing resource kind or layout.
+    /// Shares slot uniqueness with fully specified resources even when names differ.
     fn ingest_bound_resource_binding(&mut self, callee: DefId, args: &[HirCallArg], span: Span) {
         let role = ShaderContractRole::BoundResourceBinding;
         if args.len() != 3 {
@@ -669,6 +697,9 @@ impl ContractCollector<'_> {
             });
     }
 
+    /// Ingest `(group, binding, kind, role, access, element_count, layout, source_name, io)`.
+    /// Layout determines physical byte width and semantic primitive family independently;
+    /// element count remains `u64`, and no buffer extent or binding-limit validation occurs here.
     fn ingest_resource_binding(&mut self, callee: DefId, args: &[HirCallArg], span: Span) {
         let role = ShaderContractRole::ResourceBinding;
         if args.len() != 9 {
@@ -747,7 +778,8 @@ impl ContractCollector<'_> {
     }
 }
 
-/// Convert a canonical scalar layout to its semantic primitive family.
+/// Convert physical element layout to its semantic primitive family.
+/// Width/signedness remain in the layout fact; both integer layouts use `Numerus` here.
 fn primitive_for_layout(layout: MirScalarLayout) -> Primitive {
     match layout {
         MirScalarLayout::F32 | MirScalarLayout::F64 => Primitive::Fractus,
@@ -755,7 +787,8 @@ fn primitive_for_layout(layout: MirScalarLayout) -> Primitive {
     }
 }
 
-/// Canonical scalar-layout code table for resource elements (fail-closed).
+/// Decode resource element layout and byte width: 1 = f32, 2 = f64, 3 = i32, 4 = u32.
+/// `None` means unsupported code; the caller adds a structured rejection diagnostic.
 fn scalar_layout_from_code(code: u64) -> Option<(MirScalarLayout, u16)> {
     match code {
         1 => Some((MirScalarLayout::F32, 4)),
