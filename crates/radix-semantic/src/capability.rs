@@ -289,7 +289,7 @@ enum TypeLaw {
 
 /// Read-only derived capability queries over one coherent analysis snapshot.
 ///
-/// Every authority is borrowed, not copied: [`TypeTable`] strict identity and
+/// Every authority is borrowed, not copied: `TypeTable` strict identity and
 /// `IndexExpr`, HIR nominal declarations, [`AccessFactTable`] events,
 /// [`FunctionFactTable`] rows, optional [`RegionFacts`], and a caller-supplied
 /// visibility-tier view. The only owned state is memoized derived answers and
@@ -356,7 +356,7 @@ impl<'a> DerivedCapabilityQueries<'a> {
         }
     }
 
-    /// Build the query layer from one coherent [`AnalyzedApplication`].
+    /// Build the query layer from one coherent `AnalyzedApplication`.
     ///
     /// Region facts and visibility tiers are absent by default; the
     /// corresponding builders attach them without re-running analysis.
