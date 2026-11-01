@@ -746,7 +746,7 @@ impl MirScalarLayout {
     /// Storage size in bits. `Magnus` reports 0, not its (nonexistent) size,
     /// so a device consumer can never mistake it for a sized element: every
     /// device and native gate rejects `Magnus` before reading this, and
-    /// [`MirLayoutKind::size_bits`] is `None` for it.
+    /// `MirLayoutKind::size_bits` is `None` for it.
     #[must_use]
     pub fn size_bits(self) -> u16 {
         match self {
