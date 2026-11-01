@@ -1194,33 +1194,37 @@ pub const SERMO_MATERIALIZE_F64: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, F64],
     ret: Some(F64),
 };
-/// Materialize a conversation as a `textus`: (handle) -> a text handle; an
-/// empty text when the leaf faults (the fault is recorded on the slot).
+/// Materialize a conversation as a `textus`: (handle, fallback) -> a text
+/// handle; `fallback` (null is the empty text) when the leaf faults or the
+/// handle is unknown, the fault recorded on the slot.
 pub const SERMO_MATERIALIZE_TEXT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_materialize_text",
-    params: &[I64],
+    params: &[I64, Ptr],
     ret: Some(Ptr),
 };
-/// Materialize a conversation as a `lista<b8>`: (handle) -> a list handle
-/// whose elements are `b8` patterns; an empty list when the leaf faults.
+/// Materialize a conversation as a `lista<b8>`: (handle, fallback) -> a list
+/// handle whose elements are `b8` patterns; `fallback` (null is the empty
+/// list) when the leaf faults or the handle is unknown.
 pub const SERMO_MATERIALIZE_BYTES: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_materialize_bytes",
-    params: &[I64],
+    params: &[I64, Ptr],
     ret: Some(Ptr),
 };
-/// Materialize a conversation as a `lista<textus>`: (handle) -> a list
-/// handle of text elements; an empty list when the leaf faults.
+/// Materialize a conversation as a `lista<textus>`: (handle, fallback) -> a
+/// list handle of text elements; `fallback` (null is the empty list) when
+/// the leaf faults or the handle is unknown.
 pub const SERMO_MATERIALIZE_STRS: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_materialize_strs",
-    params: &[I64],
+    params: &[I64, Ptr],
     ret: Some(Ptr),
 };
-/// Materialize a conversation as open data: (handle) -> the reply's tagged
-/// box (a map reply is the runtime map under the map tag), or the null
-/// (nihil) box when the leaf faults.
+/// Materialize a conversation as open data: (handle, fallback) -> the reply's
+/// tagged box (a map reply is the runtime map under the map tag), the null
+/// (nihil) box for a nil reply, or `fallback` when the leaf faults or the
+/// handle is unknown.
 pub const SERMO_MATERIALIZE_VALOR: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_materialize_valor",
-    params: &[I64],
+    params: &[I64, Ptr],
     ret: Some(Ptr),
 };
 /// The recorded fault as the two-entry `kind`/`path` open-data record:

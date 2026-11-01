@@ -1,6 +1,10 @@
 //! Validate import path specifiers for forbidden forms before resolution.
 //!
-//! Runs unconditionally (all modes). Rejects:
+//! Runs unconditionally on the parsed AST (all modes), ahead of `resolve`,
+//! so a malformed specifier never reaches name resolution or the file
+//! system. Each specifier is checked in a fixed order and reports at most
+//! one error (the first that applies); unknown-but-well-formed specifiers
+//! are resolution's problem, not this pass's. Rejects:
 //! - `..` segments (parent traversal)
 //! - Absolute paths (`/` or Windows drive letter)
 //! - Unknown schemes (not `provider:module`, `./rel`, or `§name/rest`)
@@ -31,8 +35,10 @@ pub fn validate_import_paths(
     interner: &Interner,
     templates: Option<&BTreeMap<String, String>>,
 ) -> Result<(), Vec<SemanticError>> {
-    // Default set of known template names used even when `templates` is `None`.
-    // Currently only `§src` is a default (mapped from `[paths].source`).
+    // Default set of known template names, accepted even when the manifest's
+    // template map does not spell them: `§src` is always backed by a
+    // package's `[paths].source`. These apply only in template mode, since
+    // no-template modes reject every `§` form above.
     let default_template_names: [&str; 1] = ["src"];
     let mut errors = Vec::new();
 
@@ -41,11 +47,16 @@ pub fn validate_import_paths(
             continue;
         };
         if decl.target.is_some() {
+            // A target-native import (`import python "math" m`) names the
+            // target's own module space; these path rules do not apply.
             continue;
         }
         let path = interner.resolve(decl.path);
 
-        // Check 1: `..` segment anywhere in the path.
+        // Each check reports the first matching issue and moves to the next
+        // specifier: one error per import, never a cascade.
+
+        // `..` segments could escape the package root.
         if contains_parent_traversal(path) {
             errors.push(
                 SemanticError::structured(SemanticErrorKind::ImportAbsent, decl.span)
@@ -55,7 +66,8 @@ pub fn validate_import_paths(
             continue;
         }
 
-        // Check 2: Absolute path (Unix `/` or Windows drive letter).
+        // An absolute path (Unix `/` or Windows drive letter) names a
+        // machine location, not a package-relative module.
         if is_absolute_path(path) {
             errors.push(
                 SemanticError::structured(SemanticErrorKind::ImportAbsent, decl.span)
@@ -65,12 +77,14 @@ pub fn validate_import_paths(
             continue;
         }
 
-        // Check 3: Determine the path form.
+        // The specifier must take one of the known forms.
         if path.starts_with('§') {
             // Template form: validate `§name/rest`.
             if templates.is_none() {
-                // In no-template modes (script/bare), reject all `§` forms
-                // including default templates like §src.
+                // In no-template modes (script/bare files) there is no
+                // package manifest to expand a template against, so every
+                // `§` form is rejected — including default names like `§src`,
+                // which exist only as manifest entries.
                 errors.push(
                     SemanticError::structured(SemanticErrorKind::ImportAbsent, decl.span)
                         .with_arg("issue", "import_unknown_template")
@@ -91,9 +105,9 @@ pub fn validate_import_paths(
         } else if is_valid_provider_import(path) {
             // Provider form: `provider:module` — allowed.
         } else if path.starts_with("./") {
-            // Relative form: `./rel` — allowed (no `..` already checked above).
+            // Relative form: `./rel` — allowed (`..` was already rejected).
         } else {
-            // Not a known form: reject as unknown scheme.
+            // Not a known form: reject as an unknown scheme.
             errors.push(
                 SemanticError::structured(SemanticErrorKind::ImportAbsent, decl.span)
                     .with_arg("issue", "import_unknown_scheme")
@@ -109,7 +123,12 @@ pub fn validate_import_paths(
     }
 }
 
-/// Validate a `§name/rest` template specifier.
+/// Validate one `§name/rest` template specifier against the known template
+/// names, appending at most one error.
+///
+/// Order matters for the reported issue: a bare glyph, then a positional
+/// hole, then a duplicate `§`, then the name's existence — the earlier a
+/// specifier is structurally broken, the less useful name knowledge is.
 fn validate_template_specifier(
     path: &str,
     templates: &BTreeMap<String, String>,
@@ -117,7 +136,8 @@ fn validate_template_specifier(
     span: radix_lexer::Span,
     errors: &mut Vec<SemanticError>,
 ) {
-    // `§` is multi-byte; use the constant to skip past it.
+    // `§` is multi-byte; the constant keeps the byte offset correct where a
+    // character count would slice mid-codepoint.
     let after_glyph = &path[GLYPH_BYTE_LEN..];
 
     // Bare `§/…` — no template name after the glyph.
@@ -129,7 +149,8 @@ fn validate_template_specifier(
         return;
     }
 
-    // Check for `§N` / `§0` positional holes.
+    // `§N` / `§0` positional holes: a number where a name goes would look
+    // like a positional template argument, which the form does not have.
     if after_glyph.starts_with(|c: char| c.is_ascii_digit()) {
         errors.push(
             SemanticError::structured(SemanticErrorKind::ImportAbsent, span)
@@ -138,7 +159,9 @@ fn validate_template_specifier(
         return;
     }
 
-    // Count `§` holes — only one allowed.
+    // Count `§` holes — only one is allowed; a second glyph anywhere in
+    // the specifier (including the rest) is a template composition the
+    // import form does not express.
     let hole_count = path.matches('§').count();
     if hole_count > 1 {
         errors.push(
@@ -149,7 +172,8 @@ fn validate_template_specifier(
         return;
     }
 
-    // Check that the template name is known.
+    // The name must be a manifest template or one of the built-in names
+    // above; anything else names a template nobody declared.
     let name = strip_template_name(path);
     if name.is_empty() {
         errors.push(

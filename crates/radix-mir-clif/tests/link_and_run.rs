@@ -698,3 +698,125 @@ fn sermo_clock_leaf_materializes_and_prints() {
         String::from_utf8_lossy(&run.stderr)
     );
 }
+
+/// A leaf fault under a `⊥` recovery answers the recovery value, for every
+/// materialization target: `tempus:dormiet` with a negative sleeper faults,
+/// and the `bivalens` conversion's recovery crosses as the answer.
+#[test]
+fn sermo_fault_answers_the_bool_recovery() {
+    let (_, mut table) = fixture(vec![], vec![]);
+    let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
+    let bivalens = MirType::semantic(table.primitive(Primitive::Bivalens));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    let route = interner.intern("tempus:dormiet");
+    let tail = vec![
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::SermoOpen,
+                args: vec![MirOperand::Constant(MirConstant::String(route))],
+                return_ty: handle,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::SermoSetOpener,
+                args: vec![
+                    MirOperand::Temp(MirTempId(1)),
+                    MirOperand::Constant(MirConstant::Int(-1)),
+                ],
+                return_ty: vacuum,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: handle,
+                    target_ty: bivalens,
+                    params: vec![],
+                    recovery: Some(MirOperand::Constant(MirConstant::Bool(true))),
+                    struct_defaults: vec![],
+                }),
+                args: vec![MirOperand::Temp(MirTempId(1))],
+                return_ty: bivalens,
+            },
+        }),
+        nota(MirOperand::Temp(MirTempId(2)), vacuum),
+    ];
+    let extra_temps = vec![temp(1, handle), temp(2, bivalens)];
+    let (program, _) = fixture(tail, extra_temps);
+    let run = build_and_run("sermo-bool-recovery", &program, &table, &mut interner);
+    assert!(run.status.success(), "exit {:?}", run.status.code());
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\ntrue\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// The same fault under a `textus` conversion answers the recovery text:
+/// before the recovery operand crossed, the runtime answered an empty text.
+#[test]
+fn sermo_fault_answers_the_text_recovery() {
+    let (_, mut table) = fixture(vec![], vec![]);
+    let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
+    let textus = MirType::semantic(table.primitive(Primitive::Textus));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    let route = interner.intern("tempus:dormiet");
+    let recovery = interner.intern("substitutus");
+    let tail = vec![
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::SermoOpen,
+                args: vec![MirOperand::Constant(MirConstant::String(route))],
+                return_ty: handle,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::SermoSetOpener,
+                args: vec![
+                    MirOperand::Temp(MirTempId(1)),
+                    MirOperand::Constant(MirConstant::Int(-1)),
+                ],
+                return_ty: vacuum,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: handle,
+                    target_ty: textus,
+                    params: vec![],
+                    recovery: Some(MirOperand::Constant(MirConstant::String(recovery))),
+                    struct_defaults: vec![],
+                }),
+                args: vec![MirOperand::Temp(MirTempId(1))],
+                return_ty: textus,
+            },
+        }),
+        nota(MirOperand::Temp(MirTempId(2)), vacuum),
+    ];
+    let extra_temps = vec![temp(1, handle), temp(2, textus)];
+    let (program, _) = fixture(tail, extra_temps);
+    let run = build_and_run("sermo-text-recovery", &program, &table, &mut interner);
+    assert!(run.status.success(), "exit {:?}", run.status.code());
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\nsubstitutus\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}

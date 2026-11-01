@@ -1006,6 +1006,7 @@ pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) ->
     use radix_mir::{MirConstant, MirOperand, MirStatementKind};
 
     let mut routes: Vec<String> = Vec::new();
+    let mut seen: FxHashSet<String> = FxHashSet::default();
     for function in &validated.program().functions {
         for block in &function.blocks {
             for statement in &block.statements {
@@ -1021,7 +1022,7 @@ pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) ->
                 };
                 let route =
                     radix_lexer::textus_literal::decode_textus_literal(interner.resolve(*symbol));
-                if !routes.contains(&route) {
+                if seen.insert(route.clone()) {
                     routes.push(route);
                 }
             }

@@ -1,15 +1,16 @@
 //! Package Python builds: write the compiler's planned module set and the
 //! entry, then print the entry path.
 //!
-//! The compiler owns the assembly ([`radix::program::emit::
-//! compile_package_result`]): every sibling unit is emitted as its own
-//! importable module file with the imports the per-unit emitter spells
-//! (`import planum as geometry`), and the entry travels as the compile
-//! output. The build writes the set under `target/faber/python` — an
-//! explicit `--out-dir` relocates it — with the entry as `main.py`, so
-//! running `python3 main.py` resolves the sibling imports from the same
-//! directory (or a nested package directory, which Python 3 treats as a
-//! namespace package).
+//! The assembly (`package`) emits every sibling unit as its own importable
+//! module file with the imports the per-unit emitter spells
+//! (`import planum as geometry`) and travels to the dispatch through the
+//! [`radix::program::emit::EmissionSeams::emit_python`] seam; this module
+//! writes the set under `target/faber/python` — an explicit `--out-dir`
+//! relocates it — with the entry as `main.py`, so running `python3 main.py`
+//! resolves the sibling imports from the same directory (or a nested package
+//! directory, which Python 3 treats as a namespace package).
+
+pub(crate) mod package;
 
 use std::collections::BTreeSet;
 use std::fs;
