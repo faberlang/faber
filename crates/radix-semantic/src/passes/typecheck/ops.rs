@@ -937,6 +937,19 @@ impl TypeChecker<'_> {
                 .remove(binding);
         }
         self.unify_carrier_assign(value_ty, target_ty, value.span, ASSIGNMENT_TYPE_MISMATCH);
+        if let HirExpressionKind::Path(binding) = &target.kind
+            && self.lookup_binding(*binding).is_some()
+        {
+            let namespace_alias = matches!(
+                &value.kind,
+                HirExpressionKind::Path(source) if self.is_namespace_binding(*source)
+            );
+            if namespace_alias {
+                self.namespace_aliases.insert(*binding);
+            } else {
+                self.namespace_aliases.remove(binding);
+            }
+        }
         if self.types.is_own_view(target_ty) {
             self.check_own_bind_rhs(value);
         }
