@@ -3,7 +3,7 @@
 //! A call to a compute-stage (`@ kernel`) function is a pure call with
 //! synchronous semantics. Under `Dispatch` the runner does not refuse the
 //! call and does not execute the body: it evaluates the arguments and hands
-//! the call to a [`KernelDispatcher`], then continues with the dispatcher's
+//! the call to a `KernelDispatcher`, then continues with the dispatcher's
 //! result. This module is the seam only; it holds no device code.
 
 use crate::{RunnerError, Value};

@@ -1,21 +1,21 @@
 //! Structural lowerability classifier for the MIR runner (scena).
 //!
 //! TARGET: pre-execution capability check mirroring the runtime `unsupported`
-//! sites in [`super::runtime`] and [`super`] statement dispatch, so the fast
-//! coverage matrix and callers receive a classified [`CapabilityGap`] verdict
+//! sites in `super::runtime` and `super` statement dispatch, so the fast
+//! coverage matrix and callers receive a classified `CapabilityGap` verdict
 //! without executing the program.
 //!
 //! WHY: before this module, the runner discovered unsupported MIR shapes ad
 //! hoc at runtime through `FaberScript unsupported: ...` strings. LLVM and Wasm
 //! emit targets already classify lowerability structurally through
-//! [`CapabilityGap`]. This module gives the runner the same vocabulary,
+//! `CapabilityGap`. This module gives the runner the same vocabulary,
 //! closing SA-001.
 //!
 //! BOUNDARY: structural lowerability only — *can the runner dispatch this MIR
 //! shape?* It walks the statement shapes the runtime explicitly rejects
-//! (unhandled [`MirIntrinsic`] families, the `Vector` aggregate construct,
+//! (unhandled `MirIntrinsic` families, the `Vector` aggregate construct,
 //! `VectorLane` / `ClosureCapture` projection writes) plus the entry-function
-//! existence check from [`super::run_entry`]. It does NOT duplicate semantic
+//! existence check from `super::run_entry`. It does NOT duplicate semantic
 //! typechecking (owned by [`MirValidationContext`]) and does NOT prove
 //! behavioral success: a `Capable` verdict means no structural gap was found;
 //! run-tier execution may still reject behaviorally (e.g. a provider sym the

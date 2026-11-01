@@ -1,11 +1,11 @@
 //! Captured tensor elements and scalar returns from kernel calls, and the comparator that finds
 //! the first divergence between two runs of one program.
 //!
-//! A run captures one [`KernelTraceRecord`] per source-level kernel call: a
+//! A run captures one `KernelTraceRecord` per source-level kernel call: a
 //! call, from non-kernel code, to a compute-stage function. The reference run
 //! (`RunnerKernelPolicy::Execute`) and a device run
 //! (`RunnerKernelPolicy::Dispatch`) capture the same calls in the same order,
-//! so [`compare_traces`] walks the two traces call by call and reports the
+//! so `compare_traces` walks the two traces call by call and reports the
 //! first kernel (by name and call number) and element whose values differ
 //! beyond the identical / conforming rules of `numeric-model.md`
 //! (*Conformance of a device result against the reference*).

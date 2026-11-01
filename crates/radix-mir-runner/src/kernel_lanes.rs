@@ -3,18 +3,18 @@
 //! The device lowering turns a kernel body into a scalar-per-lane function:
 //! tensor parameters are indexed through one linear index (`_1[%2] = _0[%5]`)
 //! and the lane index arrives as a builtin-input parameter
-//! ([`MirKernelBuiltinInput`]). These entries run that function on the
+//! (`MirKernelBuiltinInput`). These entries run that function on the
 //! ordinary runner, once per lane: the builtin-input locals are seeded from the
 //! lane, every other parameter from `args` in declaration order. Tensor
 //! arguments are the runner's own shared tensors, so a `mut` tensor parameter
 //! is written in place and no write-back step exists.
 //!
-//! [`run_device_form_lanes`] runs a whole sequence of lanes on one runner, so
+//! `run_device_form_lanes` runs a whole sequence of lanes on one runner, so
 //! the runner's whole-program indexes are built once per call, not once per
-//! lane. [`run_device_form_lane`] is the one-lane case.
-//! [`run_device_form_lanes_prepared`] takes those indexes ready-made as a
+//! lane. `run_device_form_lane` is the one-lane case.
+//! `run_device_form_lanes_prepared` takes those indexes ready-made as a
 //! [`RunnerPrepared`], for callers that run one program many times.
-//! [`run_device_form_call_prepared`] is the whole-call form of a kernel with
+//! `run_device_form_call_prepared` is the whole-call form of a kernel with
 //! no lane builtin: one run that returns the kernel's returned value.
 //!
 //! Only the global-invocation builtins are fed. A workgroup, local-id or
