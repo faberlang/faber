@@ -4304,6 +4304,13 @@ impl Resolver {
                 let const_members: FxHashSet<LexSymbol> = iface.const_members.into_iter().collect();
                 let canonical_exports: FxHashMap<LexSymbol, LexSymbol> =
                     iface.canonical_exports.into_iter().collect();
+                let identity = iface.identity.map(|identity| {
+                    crate::file_interface::InterfaceLibraryIdentity {
+                        provider: identity.provider,
+                        package: identity.package,
+                        module_path: identity.module_path,
+                    }
+                });
                 let exports: FxHashMap<LexSymbol, ImportedFileExport> = iface
                     .exports
                     .into_iter()
@@ -4389,7 +4396,7 @@ impl Resolver {
                         tensor_edge_policy_requirements: FxHashMap::default(),
                         canonical_exports,
                         strict_members: false,
-                        identity: None,
+                        identity,
                         const_members,
                         const_values: const_values
                             .into_iter()
@@ -4565,6 +4572,13 @@ impl Resolver {
                     .map(|(&canonical, &projected)| (canonical, projected))
                     .collect();
                 canonical_exports.sort_by_key(|(canonical, _)| canonical.0);
+                let identity = imported.identity.as_ref().map(|identity| {
+                    radix_hir_fhir::InterfaceLibraryIdentityWire {
+                        provider: identity.provider.clone(),
+                        package: identity.package.clone(),
+                        module_path: identity.module_path.clone(),
+                    }
+                });
                 (
                     ns,
                     FileInterfaceSnapshot {
@@ -4573,6 +4587,7 @@ impl Resolver {
                         const_values,
                         const_members,
                         canonical_exports,
+                        identity,
                     },
                 )
             })
