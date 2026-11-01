@@ -181,7 +181,7 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// generations 1 and greater. A produced read also needs its carried
 /// producer-to-consumer dependency; a matching writer elsewhere is not enough.
 /// Admitted independently of the outer image version:
-/// [`admit_device_section`] rejects a mismatched nested version before any
+/// `admit_device_section` rejects a mismatched nested version before any
 /// field-level interpretation, with a focused diagnostic
 /// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
 pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 15;
