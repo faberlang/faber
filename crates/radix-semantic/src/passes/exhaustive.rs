@@ -1,10 +1,10 @@
-//! Exhaustiveness analysis for typed `discerne` expressions.
+//! Match admission and diagnostic rendering for typed HIR `discerne` expressions.
 //!
-//! This pass runs after typechecking has annotated HIR expressions and after
-//! the optional Rust borrow pass in the default Rust pipeline. It is target
-//! configurable through `PassConfig`, but its contract is target-neutral:
-//! every match — any number of scrutinees — covers every value of the
-//! scrutinee product or provides a catchall arm (D4.8).
+//! Lowering supplies nonempty scrutinee lists, resolved pattern identities, and presentation IDs
+//! distinguishing authored `elige` switches. Typechecking owns pattern compatibility and arity;
+//! this pass checks `omnia`, single-subject duplicate/reachability rules, and missing coverage.
+//! The pattern-matrix algorithm lives in `coverage.rs`, not here. No guards are represented in
+//! `HirCasuArm`, so every arm contributes coverage without a separate guard condition.
 //!
 //! The pass depends on two earlier semantic products. Lowering provides HIR
 //! pattern structure with variant `DefId`s, while the `TypeTable` identifies
@@ -13,23 +13,16 @@
 //! the resolver's imported and builtin enums. Coverage itself is the
 //! pattern-matrix computation in `super::coverage`.
 //!
-//! ERROR STRATEGY
-//! ==============
-//! - Missing coverage is emitted as `NonExhaustiveMatch` with a `missing`
-//!   argument naming one uncovered value or combination.
-//! - Duplicate variant arms and arms after a catchall are emitted as semantic
-//!   diagnostics using their dedicated pattern kinds (single scrutinee).
-//! - A match whose pattern kinds coverage cannot be computed for gets the
-//!   `CoverageUnchecked` warning — never silence.
-//! - Untyped scrutinees and pattern-arity mismatches are owned by earlier
-//!   passes and skipped here.
+//! The coordinator in `crate::analyze_with_cli` enables this check through `PassConfig` after
+//! definite assignment, then runs `return_path`. Missing cases, duplicate patterns, invalid `omnia`
+//! forms, and arms after a catchall are errors. Unsupported coverage shapes and catchalls absorbing
+//! null produce warnings. Coverage may skip upstream-owned failures; success is not a certificate
+//! that every recovered match was analyzed. `elige` permits an implicit miss on open value spaces,
+//! but still checks closed spaces. Warnings do not themselves fail semantic analysis.
 //!
-//! INVARIANTS
-//! ==========
-//! - Arms carry no guards (D4.1): every arm's patterns contribute coverage.
-//! - `bivalens` is the closed set `{verum, falsum}`.
-//! - Variant coverage is collected by enum definition `DefId`, not by textual
-//!   variant name, so later codegen can rely on resolved identity.
+//! `discerne_definitely_covered` exposes the same coverage question to return-path analysis and
+//! HIR-to-MIR control-flow lowering without emitting diagnostics. These queries do no file I/O,
+//! launch no processes, and do not execute the source program.
 
 use super::coverage::{Coverage, Ctor, Space, Witness, coverage, space_for};
 use crate::locale::{LocalePack, TypeBindingKind};
@@ -43,14 +36,21 @@ use radix_hir::{
 };
 use radix_lexer::Interner;
 
-/// Name sources for rendering a coverage witness in the reader's locale.
+/// Borrowed name sources for coverage witnesses and spelling-based literal duplicate keys.
+///
+/// The resolver and interner must belong to the same analysis as the HIR and type arena passed to
+/// `check`. They affect spelling, not which constructors cover a value.
 pub struct CoverageNames<'a> {
+    /// Resolves symbols in witness names and interned-literal duplicate keys.
     pub interner: &'a Interner,
+    /// Looks up definition names; missing names render as `Def` followed by the numeric ID.
     pub resolver: &'a Resolver,
+    /// Reader-language spellings for boolean keywords and the null type, not diagnostic locale.
+    /// `None` uses canonical Latin spellings while retaining resolver-based definition names.
     pub locale_pack: Option<&'a LocalePack>,
 }
 
-/// Check target-enabled `discerne` coverage and pattern reachability.
+/// Check match admission, coverage, and single-subject pattern reachability throughout `hir`.
 ///
 /// Findings are hard semantic diagnostics (missing coverage, duplicate variant
 /// arms, arms made unreachable by a previous catchall) plus warnings (null
@@ -63,8 +63,16 @@ pub struct CoverageNames<'a> {
 ///
 /// # Errors
 ///
-/// Returns non-exhaustive match and unreachable pattern errors as a list of
-/// [`SemanticError`]s.
+/// Returns all findings in traversal order, including warnings even when there are no hard errors.
+/// Errors include missing cases, duplicate patterns, arms after a catchall, invalid `omnia` usage,
+/// and open value subjects in a multi-subject `discerne`. Warnings report uncomputable coverage or
+/// null absorbed by a catchall. Callers must inspect severity rather than treating every `Err` as
+/// fatal; the semantic coordinator appends the list to its diagnostic stream.
+///
+/// # Panics
+///
+/// May panic if a referenced type ID is outside `types`. An `omnia` match must have at least one
+/// scrutinee, as lowering ensures; an empty list currently panics while constructing its error.
 pub fn check(
     hir: &HirModule,
     types: &TypeTable,
@@ -88,8 +96,13 @@ pub fn check(
     }
 }
 
-/// Variant lists of every enum in scope: local HIR items plus the resolver's
-/// imported and builtin enums.
+/// Collect local enum variants and supplement them with the resolver's non-local lists.
+///
+/// `hir` and `resolver` must share definition identities. Local entries win if both sources name
+/// the same enum. Imported variants with unresolved payloads are filtered by the resolver; this
+/// function does not reconstruct them. Vector order is preserved and can select the first missing
+/// witness; hash-map iteration order has no coverage meaning. An empty map means neither source
+/// supplied an enum, while an empty value remains a known enum list with no exposed variants.
 #[must_use]
 pub fn collect_all_enum_variants(
     hir: &HirModule,
@@ -102,7 +115,11 @@ pub fn collect_all_enum_variants(
     map
 }
 
-/// Variant lists of the enums this unit's HIR declares.
+/// Collect variant definitions from top-level enum items in this HIR module.
+///
+/// Keys are enum `DefId`s, not names or type IDs; each value retains declaration order. Imported
+/// enums are not added here. An empty map means there were no local enum items; an empty value is
+/// retained for an enum with no variants. The HIR is not modified or typechecked.
 #[must_use]
 pub fn collect_enum_variants(hir: &HirModule) -> FxHashMap<DefId, Vec<DefId>> {
     let mut map = FxHashMap::default();
@@ -115,11 +132,11 @@ pub fn collect_enum_variants(hir: &HirModule) -> FxHashMap<DefId, Vec<DefId>> {
     map
 }
 
-/// Visitor state for a single exhaustiveness run.
+/// Read-only analysis inputs and the ordered diagnostic accumulator for one traversal.
 ///
-/// `enum_variants` is captured before expression traversal so each match check
-/// can stay local: resolve the scrutinee's enum definition through the type
-/// table, then compare arm patterns with the known variant set.
+/// Keeping variant lists outside the visitor avoids rediscovering declarations for each match.
+/// The visitor still walks arm bodies and scrutinees after checking the enclosing match, so a
+/// failed outer check does not hide diagnostics in nested expressions.
 struct ExhaustiveChecker<'a> {
     types: &'a TypeTable,
     enum_variants: &'a FxHashMap<DefId, Vec<DefId>>,
@@ -162,10 +179,12 @@ impl HirVisitor for ExhaustiveChecker<'_> {
     }
 }
 
-/// Every subject of a multi-subject `discerne` must be a closed set (enum,
-/// union, `bivalens`): the match is a product of closed sets, and a value
-/// subject (number, text, collection) belongs to `elige` (operator ruling
-/// 2026-10-02). A single-subject match keeps its pattern-level checks.
+/// Reject known open value subjects in a multi-subject `discerne`, even with a catchall.
+///
+/// Value dispatch belongs to `elige`, whose presentation IDs bypass this check. This is a
+/// negative classification, not proof that every remaining type is closed: unknown, generic,
+/// product, and interface subjects remain the coverage engine's responsibility. Diagnostic
+/// positions are one-based; missing types remain upstream-owned.
 fn check_multi_subject_closed_sets(
     scrutinees: &[HirExpression],
     types: &TypeTable,
@@ -228,6 +247,11 @@ fn is_value_subject(ty: TypeId, types: &TypeTable) -> bool {
     }
 }
 
+/// Apply `omnia` admission and the arm-order checks that only track one scrutinee.
+///
+/// Variant IDs, semantic type equality, and kind-prefixed literal spellings use separate duplicate
+/// sets. Catchalls only make later arms unreachable; alternatives within the same arm are examined
+/// together. These checks do not attempt general pattern usefulness or payload overlap.
 fn check_match(
     scrutinees: &[HirExpression],
     arms: &[HirCasuArm],
@@ -309,12 +333,10 @@ fn check_match(
         }
     }
 
-    // WHY: Faber's canonical nullable form is `T ∪ nihil` (AGENTS.md rule 5).
-    // A catchall silently swallows the null case with no signal,
-    // so flag it and steer authors toward an explicit `casu nihil` arm. This
-    // is a warning, not an error: existing catchalls keep compiling. Once an
-    // explicit null arm exists, a trailing catchall legitimately covers only
-    // the remaining non-null values, so the warning is suppressed.
+    // A catchall on a nullable subject can hide accidental null handling. Warn rather than
+    // reject it, unless a literal-null or null-type head in a reachable arm makes null handling
+    // explicit. This includes alternatives in the catchall's own arm, but a later unreachable
+    // null arm cannot suppress the warning.
     if has_catchall
         && !explicit_null_arm
         && scrutinee_has_null_constituent(scrutinee_ty, types)
@@ -331,14 +353,12 @@ fn check_match(
     }
 }
 
-// `omnia` enforcement: the keyword is only valid over a single enum
-// scrutinee where every variant can be named explicitly. For any other
-// shape (multi-scrutinee, non-enum, untyped) the contract is ill-defined —
-// there is no finite variant set to enumerate (e.g. matching every
-// character of a `textus` is meaningless). These are hard errors, not
-// warnings, because `omnia` is an explicit author promise.
-//
-// Returns `true` when the match was rejected and the caller must stop.
+/// Enforce the explicit-enumeration promise before ordinary duplicate checks.
+///
+/// Returns `true` when the subject shape is unsuitable and `check_match` must stop, including an
+/// untyped subject whose diagnostic belongs upstream. Catchall errors accumulate but return
+/// `false`, allowing the caller to report duplicates as well. Coverage is checked separately even
+/// after this helper rejects a shape. The caller must provide a nonempty scrutinee list.
 fn check_omnia_contract(
     scrutinees: &[HirExpression],
     arms: &[HirCasuArm],
@@ -387,6 +407,12 @@ fn check_omnia_contract(
     false
 }
 
+/// Extract the closed union space used by coverage, peeling aliases, references, and applications.
+///
+/// `Option(inner)` contributes the inner union's members (or `inner` itself) followed by the
+/// arena's primitive null type. Order and duplicates are retained. `None` means the peeled type
+/// has no union/option shape; `Some([])` is a represented empty union, not unknown coverage.
+/// IDs must be valid in `types`, and wrapper chains must terminate.
 pub(crate) fn union_members_from_type(ty: TypeId, types: &TypeTable) -> Option<Vec<TypeId>> {
     match types.get(ty) {
         Type::Union(members) => Some(members.clone()),
@@ -403,6 +429,8 @@ pub(crate) fn union_members_from_type(ty: TypeId, types: &TypeTable) -> Option<V
     }
 }
 
+/// Extract a pure type-test head through aliases; a variant candidate is handled as a variant.
+/// `None` includes disjunctions: callers expand top-level alternatives before asking for a head.
 fn pattern_type_id(pattern: &HirPattern) -> Option<TypeId> {
     match pattern {
         HirPattern::TypeTest {
@@ -415,10 +443,21 @@ fn pattern_type_id(pattern: &HirPattern) -> Option<TypeId> {
     }
 }
 
+/// Recognize only the primitive null type; callers supply normalized member IDs where needed.
 fn type_is_nil(ty: TypeId, types: &TypeTable) -> bool {
     matches!(types.get(ty), Type::Primitive(Primitive::Nihil))
 }
 
+/// Find an enum definition through applied types, aliases, and references in `types`.
+///
+/// Returns `None` for all other shapes, including an option or union containing an enum. Generic
+/// arguments do not change the enum definition identity. This does not look up variant lists or
+/// validate that the definition is visible. Type IDs must belong to this arena and wrapper chains
+/// must terminate.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`.
 pub fn enum_def_from_type(ty: TypeId, types: &TypeTable) -> Option<DefId> {
     match types.get(ty) {
         Type::Enum(def_id) => Some(*def_id),
@@ -429,16 +468,20 @@ pub fn enum_def_from_type(ty: TypeId, types: &TypeTable) -> Option<DefId> {
     }
 }
 
-/// Whether every possible scrutinee value is matched by some reachable arm.
+/// Whether the coverage engine proves that no scrutinee value can miss every arm.
 ///
-/// This is the coverage input consumed by the return-path pass: a `discerne`
-/// can only "definitely return" when control cannot fall out the bottom for
-/// an uncovered value. It is the same pattern-matrix computation the
-/// exhaustiveness pass reports from, so an exhaustive `bivalens` or
-/// multi-scrutinee match definitely returns exactly when it is exhaustive.
-/// Uncomputable or upstream-owned shapes answer "not covered", which is sound
-/// for the consumer: the enclosing function is treated as not definitely
-/// returning.
+/// Supply resolved, arity-correct patterns, the matching type arena, and enum variant lists as for
+/// `check`. Only computed total coverage returns `true`, including an all-catchall row. Missing,
+/// uncomputable, and upstream-skipped coverage return `false`. No diagnostics or rewrites occur.
+/// This query does not check duplicates, `omnia`, or the admission rules for multi-subject matches.
+///
+/// The return-path pass combines this fact with termination of each reachable arm; coverage alone
+/// does not mean the match returns. HIR-to-MIR lowering also uses it to determine fallthrough.
+/// Unlike diagnostic admission of an open-space `elige`, an implicit miss is not total coverage.
+///
+/// # Panics
+///
+/// May panic if a referenced type ID is outside `types`; recursive type wrappers must terminate.
 pub fn discerne_definitely_covered(
     scrutinees: &[HirExpression],
     arms: &[HirCasuArm],
@@ -454,7 +497,7 @@ pub fn discerne_definitely_covered(
 /// Report missing or uncomputable coverage for one match.
 ///
 /// `elige` is a value switch: without `ceterum`, a value outside its cases
-/// runs no arm (targets emit an empty default arm). Over an open space —
+/// runs no arm. Over an open space —
 /// numbers, text — that implicit default is the construct's meaning, not a
 /// gap, so an `elige` whose only witness is "any other value" is accepted.
 /// Closed spaces (enum variants, `verum`/`falsum`, union members) are checked
@@ -515,8 +558,8 @@ fn render_witness(
     }
 }
 
-/// Reader-locale surface spelling for the null *type* (D23.2: en `none`,
-/// la `nihil`), falling back to the Latin spelling when no pack is active.
+/// Spell the null type using the reader pack (`none` in English, `nihil` in Latin).
+/// Without a pack, use the canonical Latin type spelling rather than a diagnostic translation.
 fn nil_type_surface(names: Option<&CoverageNames<'_>>) -> String {
     names.and_then(|names| names.locale_pack).map_or_else(
         || "nihil".to_owned(),
@@ -527,6 +570,8 @@ fn nil_type_surface(names: Option<&CoverageNames<'_>>) -> String {
     )
 }
 
+/// Render one witness component; `None` is the open-space remainder, spelled `_`.
+/// Definition/type number fallbacks keep diagnostics available without optional name sources.
 fn render_ctor(ctor: Option<Ctor>, types: &TypeTable, names: Option<&CoverageNames<'_>>) -> String {
     let keyword = |latin: &'static str| -> String {
         names
@@ -555,7 +600,11 @@ fn render_ctor(ctor: Option<Ctor>, types: &TypeTable, names: Option<&CoverageNam
     }
 }
 
-/// Extract the enum variant a pattern targets, descending through aliases.
+/// Extract the variant definition carried by a variant head or a type-test candidate.
+///
+/// Alias wrappers are transparent. Payload subpatterns are not inspected, and this helper does
+/// not check that the candidate belongs to a scrutinee's enum. `None` means no single variant head
+/// is represented here, including `Or` alternatives, which callers must expand themselves.
 #[must_use]
 pub fn pattern_variant_id(pattern: &HirPattern) -> Option<DefId> {
     match pattern {
@@ -569,8 +618,9 @@ pub fn pattern_variant_id(pattern: &HirPattern) -> Option<DefId> {
     }
 }
 
-/// Whether a pattern is a catchall (`_`, a bare binding, or an alias wrapping
-/// either).
+/// Whether a pattern can accept every value: a wildcard, bare binding, transparent alias, or
+/// disjunction containing such a pattern. A type-test head is not treated as a catchall here even
+/// if typechecking can show that its type equals the subject's type.
 fn is_catchall_pattern(pattern: &HirPattern) -> bool {
     match pattern {
         HirPattern::Wildcard | HirPattern::Binding(_, _) => true,
@@ -614,9 +664,10 @@ fn scrutinee_has_null_constituent(ty: TypeId, types: &TypeTable) -> bool {
 /// Identity key and source spelling of a value-literal pattern, so a repeated
 /// `case` value is rejected at check instead of reaching MIR switch lowering.
 ///
-/// Only the numeric and text literals a value dispatch can switch on are
-/// keyed; boolean, null, and other literal kinds are covered by the coverage
-/// matrix.
+/// Numeric and text-like kinds have distinct prefixes, so equal spellings of different kinds do
+/// not collide. This is spelling comparison, not numeric constant equivalence. Interned literals
+/// require `names`; unsupported kinds and alias-wrapped literals return `None`. Boolean and null
+/// patterns participate in coverage but do not receive duplicate keys here.
 fn literal_pattern_value(
     pattern: &HirPattern,
     names: Option<&CoverageNames<'_>>,
@@ -641,6 +692,8 @@ fn literal_pattern_value(
     Some((format!("{kind}:{spelling}"), spelling))
 }
 
+/// Expand only the immediate `Or` head for arm-local duplicate checks, preserving source order.
+/// Alias wrappers and nested disjunctions are not recursively distributed by this helper.
 fn pattern_alternatives(pattern: &HirPattern) -> Vec<&HirPattern> {
     match pattern {
         HirPattern::Or(alternatives) => alternatives.iter().collect(),

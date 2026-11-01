@@ -1,61 +1,124 @@
-//! Shared semantic policy for `lista ↦ tensor` conversio.
+//! Semantic admission and shape queries for list-to-tensor conversions.
 //!
-//! `↦` may construct a tensor from a flat list when the target type witnesses
-//! the tensor element type and, when available, a literal `Figura`. Runtime
-//! routes still own element-count checking through the same `structa` /
-//! `TensorFromFlat` path used by explicit tensor construction.
+//! Typechecking uses these queries to distinguish flat buffers, bounded numeric
+//! padded snapshots, and rank-two rectangular literals. Inputs are HIR and IDs
+//! from the accompanying `TypeTable`; aliases must be acyclic and all referenced
+//! type and index IDs must belong to that table. Only `Type::Alias` wrappers are
+//! peeled here, not access markers or unresolved type inference variables.
+//!
+//! Queries return shape facts, borrowed leaves, or a small rejection enum; they
+//! neither emit diagnostics nor evaluate elements. Except for ensuring the
+//! `lista<numerus>` shape-buffer type, they do not extend the arenas. Flat-buffer
+//! length checks and materialization belong to later lowering and runtime
+//! construction (`TensorFromFlat`), not to type compatibility here. Callers in
+//! `passes/typecheck/convert.rs` translate refusals into semantic diagnostics.
 
 use radix_hir::{HirArrayElement, HirExpression, HirExpressionKind};
 
 use super::{IndexExpr, IndexId, Primitive, Type, TypeId, TypeTable, i64s_from_literal_index};
 
-/// Outcome-ladder label when `structa` rejects a flat buffer against the target `Figura`.
+/// Failure label for a flat-buffer element count that disagrees with its tensor shape.
+///
+/// This is a construction-outcome message, not a semantic diagnostic code; the
+/// type-only queries below cannot check the length of a runtime buffer.
 pub const LISTA_TO_TENSOR_STRUCTA_COUNT_MSG: &str =
     "tensor structa element count does not match shape";
 
+/// How a tensor target supplies the shape for a list conversion.
+///
+/// This classification does not prove that a source buffer has the required
+/// element count, nor does it solve inference variables.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListaToTensorShape {
+    /// Concrete dimensions, in axis order, each representable as `i64`.
+    /// An empty vector denotes rank zero, not an unknown shape.
     Literal(Vec<i64>),
-    /// Declared shape whose every dim is a literal, generic expression, or
-    /// runtime-origin extent: rank is known even when values are not.
+    /// Declared dimensions whose rank is known even when their values are not.
+    /// This also covers literal dimensions too large for the `i64` result form.
     Symbolic {
+        /// Original shape index in the queried target's type table.
         shape: IndexId,
+        /// Number of axes; this does not provide runtime extent values.
         rank: usize,
     },
+    /// No complete declared rank was recognized; use a one-dimensional shape
+    /// inferred from the flat buffer length. Also the fallback for unsupported
+    /// index forms, not a certificate that an inference solution exists.
     InferOneD,
 }
 
+/// Type-level refusal of a flat or bounded list-to-tensor source.
+///
+/// Callers supply the source span and convert these reasons into diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListaToTensorError {
+    /// The pair is not an unbounded/bounded array source and tensor target.
+    /// In particular, ranged arrays and non-tensor targets reach this case.
     NonListaSource,
+    /// The source element is itself an unbounded, bounded, or ranged array.
+    /// A rectangular literal must be checked separately, not accepted by type.
     NestedLista,
+    /// Source and target element types are not equal under `TypeTable::equals`.
     ElementMismatch,
-    /// Route C admits numeric element types only (AEU-5 fill contract).
+    /// Bounded padded snapshots require integer or float elements so unused
+    /// capacity can be filled with numeric zero.
     NonNumericElement,
-    /// Route C requires the bounded capacity to equal the rank-1 tensor dim.
+    /// Bounded capacity and tensor shape are not equal rank-one literal extents
+    /// representable as `i64`; symbolic or higher-rank shapes also fail here.
     CapacityMismatch,
 }
 
+/// Validated, nonempty rank-two literal viewed as a row-major flat buffer.
+///
+/// The analyzer borrows leaves without cloning or evaluating them. Type IDs
+/// remain local to the table supplied to the analyzer; references live only as
+/// long as the input HIR. Public fields allow construction by callers, so the
+/// guarantees below apply to values returned by the analyzer.
 #[derive(Debug)]
 pub struct RectangularListaLiteral<'a> {
+    /// Target tensor element type, equal to every leaf's recorded type.
     pub leaf_elem: TypeId,
+    /// Exactly two target extents, `[rows, columns]`, both nonzero on success.
     pub dims: Vec<i64>,
+    /// Literal expressions in source row order, then column order; never empty.
     pub flat_leaves: Vec<&'a HirExpression>,
 }
 
+/// Structural or typing refusal from the rank-two literal analyzer.
+///
+/// These are rejection reasons, not diagnostics; no source span is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RectangularListaLiteralError {
+    /// The source or a row is not an array literal, or the target is not a tensor.
     NonNestedLiteral,
+    /// The tensor target lacks exactly two concrete, `i64`-representable extents.
     NonLiteralTarget,
+    /// The outer literal or one of its rows is empty.
     Ragged,
+    /// A nonempty row's cell count differs from the target column count.
     RowLengthMismatch,
+    /// Row count differs from the target, or an extent does not fit `usize`.
     ShapeMismatch,
+    /// A row or cell is a spread or inference placeholder rather than an expression.
     Spread,
+    /// A cell expression is not a HIR literal; deeper nesting also fails here.
     NonLiteralLeaf,
+    /// A literal cell has no recorded type, so compatibility cannot be proved.
     AbsentLeafType,
+    /// A literal cell's recorded type differs from the target element type.
     ElementMismatch,
 }
 
+/// Classify the target's shape without changing it or checking source length.
+///
+/// Returns `None` only for a non-tensor target after alias peeling. Concrete
+/// dimensions take precedence over declared symbolic rank; an inference hole,
+/// unspecified shape, or unrecognized index form falls back to `InferOneD`.
+/// A literal rank-zero shape is returned as `Literal(Vec::new())`.
+///
+/// # Panics
+///
+/// Panics if a traversed type or index ID is outside `types`.
 #[must_use]
 pub fn resolve_lista_to_tensor_shape(
     target: TypeId,
@@ -76,9 +139,9 @@ pub fn resolve_lista_to_tensor_shape(
     })
 }
 
-/// Rank of a shape index whose every dim is declared — a literal or a
-/// `magnitudo` param (`[T, D]`, `[3, D]`). Inference holes and unspecified
-/// shapes declare no rank; they stay one-dimensional inferences.
+/// Recognize a fully declared rank without requiring concrete extent values.
+/// A scalar dimension has rank one; a tuple contributes its length. Holes,
+/// unspecified dimensions, nested tuples, and invalid arithmetic return `None`.
 fn symbolic_shape_rank(shape: IndexId, types: &TypeTable) -> Option<usize> {
     match types.get_index(shape) {
         IndexExpr::Literal(_)
@@ -98,6 +161,9 @@ fn symbolic_shape_rank(shape: IndexId, types: &TypeTable) -> Option<usize> {
     }
 }
 
+/// Distinguish declared extent expressions from holes and shape tuples.
+/// Arithmetic must be admissible even when its base is symbolic: recognizing
+/// rank must not bless an invalid division or overflowing concrete expression.
 fn valid_declared_dimension(index: IndexId, types: &TypeTable) -> bool {
     match types.get_index(index) {
         IndexExpr::Literal(_) | IndexExpr::Param(_) | IndexExpr::Runtime(_) => true,
@@ -113,12 +179,23 @@ fn valid_declared_dimension(index: IndexId, types: &TypeTable) -> bool {
     }
 }
 
-/// Validate that a source type is a valid list representation of a tensor.
+/// Check flat-list element compatibility and bounded-snapshot capacity policy.
+///
+/// An unbounded array must have a non-list element equal to the tensor element;
+/// its length and the tensor's shape are not checked. A bounded array additionally
+/// needs a numeric element and a literal capacity equal to the rank-one target
+/// extent. Both IDs and all their children must belong to `types`.
 ///
 /// # Errors
 ///
-/// Returns [`ListaToTensorError`] when the source type is not a valid
-/// nested-array representation of the target tensor type.
+/// Returns [`ListaToTensorError`] for an unsupported source/target pair, nested
+/// list elements, unequal elements, nonnumeric bounded elements, or a bounded
+/// capacity/shape mismatch. Checks run in that order for bounded sources, so an
+/// element failure takes precedence over a capacity failure.
+///
+/// # Panics
+///
+/// Panics if a traversed type or index ID is outside `types`.
 pub fn validate_lista_to_tensor_source(
     source: TypeId,
     target: TypeId,
@@ -131,9 +208,9 @@ pub fn validate_lista_to_tensor_source(
         (Type::Array(source_elem), Type::Tensor(target_elem, _)) => {
             validate_flat_source(*source_elem, *target_elem, types)
         }
-        // Route C (AEU-5): bounded `lista<T, magnitudo N>` snapshots into a padded
-        // `tensor<T, [N]>`. Numeric `T` only; the capacity must equal the
-        // rank-1 literal dim so every padded slot is a real fill value.
+        // A bounded snapshot includes unused capacity as numeric zero-filled
+        // elements. Requiring the whole shape to be [capacity] prevents a
+        // higher-rank target from passing on its first dimension alone.
         (Type::BoundedArray { element, capacity }, Type::Tensor(target_elem, shape)) => {
             let elem = *element;
             validate_flat_source(elem, *target_elem, types)?;
@@ -160,6 +237,8 @@ fn rank_one_literal_dim(index: IndexId, types: &TypeTable) -> Option<i64> {
     }
 }
 
+/// Reject nested storage before checking element equality, so a rectangular
+/// literal can be routed to its structural analyzer instead of a type mismatch.
 fn validate_flat_source(
     source_elem: TypeId,
     target_elem: TypeId,
@@ -179,8 +258,15 @@ fn validate_flat_source(
     Ok(())
 }
 
-/// Whether a type is a numeric scalar eligible as a Route C padded-tensor
-/// element (fill contract: zero is a real value, not `MaybeUninit`).
+/// Whether an alias-peeled type is a bare or sized integer/float scalar.
+///
+/// This is the bounded padded-snapshot fill predicate, not a general numeric
+/// capability query: decimal and wrapped numeric families do not match.
+/// The type ID must belong to `types`; this query does not mutate the arena.
+///
+/// # Panics
+///
+/// Panics if a traversed type ID is outside `types`.
 #[must_use]
 pub fn is_numeric_element(ty: TypeId, types: &TypeTable) -> bool {
     matches!(
@@ -190,10 +276,10 @@ pub fn is_numeric_element(ty: TypeId, types: &TypeTable) -> bool {
     )
 }
 
-/// Route C shape facts shared by the padded route and literal adoption: the
-/// source element, the target tensor element, the bounded capacity, and the
-/// literal bound `N`, when `source` is a numeric bounded lista whose capacity
-/// matches the rank-1 literal dim of the tensor `target`.
+/// Extract shared bounded-snapshot capacity facts without element equality.
+/// Returns source element, target element, capacity index, and literal extent
+/// only for a numeric bounded source and matching rank-one tensor extent.
+/// Keeping equality out lets literal callers perform store admission instead.
 fn padded_bound(
     source: TypeId,
     target: TypeId,
@@ -216,13 +302,17 @@ fn padded_bound(
     }
 }
 
-/// Route C padded snapshot facts: the element type and the literal bound `N`,
-/// when `source` is a numeric bounded lista whose element type is the tensor
-/// `target`'s element and whose capacity matches the rank-1 literal dim.
+/// Return `(source_element, extent)` for an eligible bounded padded snapshot.
 ///
-/// The element rule is the flat route's (`validate_flat_source`): a source
-/// whose element differs is not a padded snapshot and takes the flat route's
-/// `ElementMismatch` rejection.
+/// Requires numeric source elements equal to the target elements and a literal
+/// capacity equal to the tensor's sole extent. Returns `None` for every other
+/// pair, including non-tensor targets, symbolic extents, and rank mismatches.
+/// This checks types, not the source's current logical length or runtime data.
+/// All IDs must belong to `types`.
+///
+/// # Panics
+///
+/// Panics if a traversed type or index ID is outside `types`.
 #[must_use]
 pub fn resolve_bounded_lista_padded_shape(
     source: TypeId,
@@ -233,10 +323,20 @@ pub fn resolve_bounded_lista_padded_shape(
     types.equals(elem, target_elem).then_some((elem, dim))
 }
 
-/// Route C facts for a list *literal* whose element type is not yet the
-/// tensor's element: the source element, the tensor element, and the bound
-/// `N`. A literal's constants adopt the tensor element by store rules, so the
-/// caller admits it element by element instead of by type equality.
+/// Return `(source_element, target_element, extent)` for possible literal adoption.
+///
+/// Uses the same numeric-source and literal rank-one capacity checks as
+/// [`resolve_bounded_lista_padded_shape`], but deliberately omits element equality.
+/// `None` means those shared checks failed. All IDs must belong to `types`.
+///
+/// This function receives no HIR: it cannot prove that the source is a literal
+/// or that its cells can adopt the target element. The caller must establish
+/// both with store rules before admitting the conversion; `Some` alone is not
+/// conversion success and does not even require a numeric target element.
+///
+/// # Panics
+///
+/// Panics if a traversed type or index ID is outside `types`.
 #[must_use]
 pub fn padded_literal_facts(
     source: TypeId,
@@ -247,12 +347,27 @@ pub fn padded_literal_facts(
     Some((elem, target_elem, dim))
 }
 
-/// Analyze a rectangular lista literal against a known tensor target type.
+/// Borrow the leaves of a nonempty rank-two literal matching a concrete tensor.
+///
+/// Requires exactly two target extents, an outer array of that many rows, and
+/// nonempty array rows of the target column count. Every cell must be a HIR
+/// literal with a recorded type equal to the target element; no expected-type
+/// inference or numeric conversion happens here. Outer/row expression types
+/// are not inspected. The target and leaf type IDs must belong to `types`.
+///
+/// Success returns target dimensions and leaves in row-major order without
+/// rewriting HIR. Storage grows from observed leaves, never from target extents.
 ///
 /// # Errors
 ///
-/// Returns [`RectangularListaLiteralError`] when the literal is not a valid
-/// rectangular representation of the target tensor type.
+/// Returns [`RectangularListaLiteralError`] for a non-tensor/nonliteral or
+/// non-rank-two target, non-array source or rows, empty/mismatched rows,
+/// spreads/placeholders, nonliteral cells, missing cell types, or unequal cell
+/// types. Target validation precedes source validation; the first failure wins.
+///
+/// # Panics
+///
+/// Panics if a traversed type or index ID is outside `types`.
 pub fn analyze_rectangular_lista_literal<'a>(
     expr: &'a HirExpression,
     target: TypeId,
@@ -269,8 +384,8 @@ pub fn analyze_rectangular_lista_literal<'a>(
         return Err(RectangularListaLiteralError::ShapeMismatch);
     }
 
-    // Capacity from the walked leaves only — declared dims are untrusted
-    // input and must never size an allocation (SEC-A6).
+    // Target extents are untrusted input: preallocating their product could
+    // exhaust memory before a short authored row can report its mismatch.
     let mut flat_leaves = Vec::new();
     for row in rows {
         collect_literal_row_leaves(
@@ -289,13 +404,21 @@ pub fn analyze_rectangular_lista_literal<'a>(
     })
 }
 
+/// Target-only facts for rectangular admission; dimensions fit host indexing
+/// but have not yet been matched against the authored nonempty rows.
 struct RankTwoLiteralTarget {
+    /// Tensor element type against which every literal cell is checked.
     elem: TypeId,
+    /// Expected number of outer array elements.
     rows: usize,
+    /// Expected number of cells per row.
     cols: usize,
+    /// Original axis order for the returned shape buffer.
     dims: Vec<i64>,
 }
 
+/// Resolve only rank-two concrete targets; zero extents are rejected later by
+/// the nonempty-row checks rather than by this shape extraction.
 fn rank_two_literal_target(
     target: TypeId,
     types: &TypeTable,
@@ -322,6 +445,9 @@ fn rank_two_literal_target(
     })
 }
 
+/// Append one row after its length check, preserving source evaluation order.
+/// On a cell failure earlier appended cells remain in the temporary vector;
+/// the top-level analyzer discards it rather than returning a partial result.
 fn collect_literal_row_leaves<'a>(
     row: &'a HirArrayElement,
     expected_cols: usize,
@@ -360,20 +486,34 @@ fn collect_literal_row_leaves<'a>(
     Ok(())
 }
 
+/// Refuse extents that cannot index a host-side row, without truncating them.
 fn dim_to_usize(dim: i64) -> Result<usize, RectangularListaLiteralError> {
     usize::try_from(dim).map_err(|_| RectangularListaLiteralError::ShapeMismatch)
 }
 
+/// Look up the existing unbounded `lista<numerus>` used for shape buffers.
+///
+/// Returns `None` if that exact array type has not been interned. Does not
+/// allocate a type or search for equivalent aliases; use
+/// [`ensure_lista_numerus_type`] during mutable analysis to establish it.
 #[must_use]
 pub fn lista_numerus_type(types: &TypeTable) -> Option<TypeId> {
     types.find_array(types.primitive(Primitive::Numerus))
 }
 
+/// Ensure the unbounded `lista<numerus>` shape-buffer type exists in `types`.
+///
+/// Reuses the existing array ID or interns it and returns the table-local ID.
+/// Typechecking calls this on admitted conversions so immutable downstream
+/// consumers can use [`lista_numerus_type`] without extending the arena.
 pub fn ensure_lista_numerus_type(types: &mut TypeTable) -> TypeId {
     let numerus = types.primitive(Primitive::Numerus);
     types.ensure_array(numerus)
 }
 
+/// Peel aliases only; callers must supply valid IDs and acyclic alias chains.
+/// Access wrappers and inference substitutions belong to the typechecker, so
+/// recognizing them here would silently broaden this admission policy.
 fn normalized_type(mut ty: TypeId, types: &TypeTable) -> &Type {
     loop {
         match types.get(ty) {
