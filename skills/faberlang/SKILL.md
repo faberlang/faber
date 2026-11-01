@@ -302,6 +302,20 @@ callable transfer sink (`SEM012 transfer_sink_retired`); `match` (la `discerne`)
 scrutinees (`SEM010 discerne_pattern_not_in_closed_set`). Run-time names are
 `let`, `mut`, `ref`; `const` is compile-time only and takes `=`.
 
+## Eligibility scope markers
+
+The contextual `idonea` identity (en `eligible`) occupies the single `fac`
+modifier slot alongside `omnia` and `machina`. Syntax/HIR support is implemented;
+runtime integration remains in progress. `FacIdonea` marks a regular breakable
+body, while `FacIdoneaLoop` marks the synthesized loop and is not a breakable
+scope. `HirBlock::fac_dum_parts` separates the authored body from its trailing
+condition. Execution permission must cover only the body, including synchronous
+callees, and restore surrounding permission before that condition and on every
+exit. Eligibility is independent of deferred faults: `defers_faults` admits only
+`omnia` and `machina`. HIR enum changes update FHIR schema/version and its derived
+wire-shape gate. Parser, formatter, and artifact proofs do not establish device
+placement or runtime permission behavior.
+
 ## Language-change checklist
 
 A language change is more than compiler code. Touch, as applicable:

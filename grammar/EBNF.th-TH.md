@@ -553,7 +553,7 @@ praepara_block ::= ('เตรียม' | 'จะเตรียม' | 'หล�
 # [271] fac_stmt
 fac_stmt ::= 'ทำ' fac_modifier? block_stmt cape_clause? ('ขณะ' expression)?
 # [272] fac_modifier
-fac_modifier ::= 'ทั้งหมด' | 'อุปกรณ์'
+fac_modifier ::= 'ทั้งหมด' | 'อุปกรณ์' | 'เข้าเกณฑ์'
 # [273] IDENTIFIER
 IDENTIFIER ::=
 # [274] NUMBER
@@ -991,6 +991,7 @@ productions. It is not a second keyword authority.
 | Declarations | `ชนิด` | class |
 | Error | `โยน` | throw |
 | Error | `โยนผล` | throws marker |
+| Control | `เข้าเกณฑ์` | device-eligibility modifier after `ทำ` (en `eligible`); contextual |
 | Params | `ไม่เปลี่ยนแปลง` | immutable modifier |
 | Declarations | `สัญญา` | interface contract |
 | Genus | `เติมเต็ม` | implements |
@@ -3279,7 +3280,8 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `ทำ { ... }` is the explicit `do` block and executes its body once.
 - `ทำ { ... } ขณะ condition` is the post-test loop form; postfix `ขณะ` attaches only to `ทำ`, not arbitrary preceding blocks.
 - `จับ` is an attachment shared by several structured forms, not a semantic mode owned by `ทำ`. A plain `ทำ` is often used when an otherwise unattached block needs a local handler: `ทำ { ... } จับ err { ... }`.
-- The modifier slot directly after `ทำ` holds `ทั้งหมด` (en `do all`) or `อุปกรณ์` (en `do device`), never both: a second modifier word is `PARSE020 fac_modifier_redundant`. Both words are contextual and claimed only in this slot, so `let int device ← 1` stays legal.
+- The modifier slot directly after `ทำ` holds at most one of `ทั้งหมด` (en `do all`), `อุปกรณ์` (en `do device`), or `เข้าเกณฑ์` (en `do eligible`). Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `let int eligible ← 1` stays legal.
+- `ทำ เข้าเกณฑ์` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `ทำ` fault timing and restores surrounding permission on exit. In a trailing-`ขณะ` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `ทำ เข้าเกณฑ์` activates permission when executed.
 - In runner/device execution, `ทำ ทั้งหมด { ... } จับ err { ... }` defers per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
 - With a `ขณะ` tail, delivery occurs per iteration. Because the `จับ` on `ทำ ทั้งหมด { ... } จับ ... ขณะ condition` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `ขณะ` loop can instead let the outer loop continue.
 - `ทำ อุปกรณ์ { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `ทำ ทั้งหมด` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `ขณะ` / `วน ช่วง` loops are unchanged. Captures are classified by writes (a captured `ใน` scalar or genus is device state). The block's own `จับ` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `ขณะ` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `ทำ อุปกรณ์` (`fac_machina_nested`), a `คืน` / `หยุด` / `ไปต่อ` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `เส้นใย` loop or `ลดรูป` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device (`nucleum_region_device_read_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `ทำ ทั้งหมด`, so every device route is unchanged.

@@ -79,9 +79,8 @@ pub struct FmirTextImageFile {
     /// the program was lowered against from them. Empty when lowering
     /// supplied no interner.
     pub interner: Vec<String>,
-    /// The MIR program serialized as pretty-printed JSON and carried as one
-    /// TOML string. The binary image carries the `MirProgram` struct
-    /// directly instead.
+    /// Complete compiled device facts, sorted by function id.
+    pub device_function_metadata: Vec<FmirDeviceFunctionMetadata>,
     pub program: FmirTextProgramSection,
     /// Optional device section. `None` for pure CPU packages; present for
     /// packages compiled with a GPU backend, carrying the device program,
@@ -134,8 +133,8 @@ pub struct FmirBinaryImageFile {
     /// the program was lowered against from them. Empty when lowering
     /// supplied no interner.
     pub interner: Vec<String>,
-    /// The MIR program carried as a postcard structure; the text image
-    /// carries the same program as pretty-printed JSON instead.
+    /// Complete compiled device facts, sorted by function id.
+    pub device_function_metadata: Vec<FmirDeviceFunctionMetadata>,
     pub program: MirProgram,
     /// Optional device section. `None` for pure CPU packages; present for
     /// packages compiled with a GPU backend.
@@ -156,9 +155,8 @@ pub struct FmirTextRuntimeSection {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirTextToolchainSection {
-    /// Producing compiler version string. Decoding requires an exact match
-    /// with the expected toolchain version supplied by the caller, so an
-    /// image travels only between identical toolchains.
+    /// Compilation policy that determined the available device variants.
+    pub device_mode: radix_types::DeviceMode,
     pub faber_cli_version: String,
 }
 
@@ -247,4 +245,12 @@ pub enum FmirTextCliValueType {
     /// A final rest `textus` / `lista<textus>` operand. Consumes the
     /// remaining argv as a list of text.
     ListaTextus,
+}
+
+/// One complete device-function provenance row in a portable image.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FmirDeviceFunctionMetadata {
+    pub function: radix_mir::MirFunctionId,
+    pub metadata: radix_mir::device::MirDeviceFunctionMetadata,
 }

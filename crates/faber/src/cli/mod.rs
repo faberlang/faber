@@ -26,9 +26,23 @@ pub use emit::{EmitArgs, FaberCliTarget};
 use faber_cli::package::DeviceChoice;
 use std::path::PathBuf;
 
-// Long-form `--help` text, kept beside the shapes that reference it. The
-// strings render verbatim (clap's `long_about`), so line breaks are part of
-// the contract with `faber <command> --help` readers.
+/// Compile-time device admission, independent of runtime backend selection.
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, ValueEnum)]
+pub enum DeviceMode {
+    #[default]
+    Explicit,
+    Eligible,
+}
+
+impl DeviceMode {
+    pub fn to_compiler(self) -> radix::module::driver::DeviceMode {
+        match self {
+            Self::Explicit => radix::module::driver::DeviceMode::Explicit,
+            Self::Eligible => radix::module::driver::DeviceMode::Eligible,
+        }
+    }
+}
+
 const FABER_AFTER_HELP: &str = include_str!("../../help/faber-after-help.md");
 
 const CHECK_LONG_ABOUT: &str = "\
@@ -504,6 +518,10 @@ pub struct FieldModifierCodemodArgs {
 /// Arguments for `faber build`.
 #[derive(clap::Args, Debug)]
 pub struct BuildArgs {
+    /// Device admission policy applied while compiling source.
+    #[arg(long, value_enum, default_value = "explicit")]
+    pub device_mode: DeviceMode,
+
     /// Use compact diagnostics instead of the default message and help
     #[arg(long)]
     pub no_diagnostics: bool,
@@ -669,7 +687,12 @@ pub struct CostArgs {
 
 /// Arguments for `faber check`.
 #[derive(clap::Args, Debug)]
+#[command(group(clap::ArgGroup::new("check_report").args(["air", "check_device"]).multiple(false)))]
 pub struct CheckArgs {
+    /// Device admission policy applied while compiling source.
+    #[arg(long, value_enum, default_value = "explicit")]
+    pub device_mode: DeviceMode,
+
     /// Use compact diagnostics instead of the default message and help
     #[arg(long)]
     pub no_diagnostics: bool,
@@ -719,8 +742,8 @@ pub struct CheckArgs {
     #[arg(long)]
     pub air: bool,
 
-    /// Emit the advisory AIR report as versioned machine rows (requires --air)
-    #[arg(long, requires = "air")]
+    /// Emit the selected AIR or device report as versioned JSON Lines.
+    #[arg(long, requires = "check_report")]
     pub json: bool,
 
     /// Also compile the program to Faber's reference form without running
@@ -729,7 +752,8 @@ pub struct CheckArgs {
     #[arg(long, conflicts_with_all = ["air", "permissive"])]
     pub lower: bool,
 
-    /// Advise where the package's kernels run serialized on this device
+    /// Report stored eligibility for every callable and advise where the
+    /// package's kernels run serialized on this device
     /// (`cpu`, `metal` or `cuda`): a single-lane kernel, a kernel the device
     /// runs as one sequential call, a kernel it cannot place, and with
     /// `--partitions` a kernel that will not split across the partitions.
@@ -740,6 +764,7 @@ pub struct CheckArgs {
     /// and nothing runs. Needs a file or package path
     #[arg(
         long = "device",
+        id = "check_device",
         value_enum,
         value_name = "DEVICE",
         conflicts_with_all = ["air", "permissive"]
@@ -752,7 +777,7 @@ pub struct CheckArgs {
     #[arg(
         long = "partitions",
         value_name = "N",
-        requires = "device",
+        requires = "check_device",
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub partitions: Option<u32>,
@@ -889,6 +914,10 @@ pub struct RunArgs {
     /// Explicit worker placement and budgets for the logical device
     #[arg(long, value_name = "TOPOLOGY")]
     pub cluster: Option<PathBuf>,
+    /// Device admission policy applied while compiling source.
+    #[arg(long, value_enum, default_value = "explicit")]
+    pub device_mode: DeviceMode,
+
     /// Use compact diagnostics instead of the default message and help
     #[arg(long)]
     pub no_diagnostics: bool,

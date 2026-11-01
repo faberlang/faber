@@ -384,8 +384,7 @@ pub struct SemanticResult {
     /// Default-empty if earlier errors skipped kernel legality/requirements;
     /// carrying a report does not establish support for a selected device.
     pub kernel_requirements: passes::kernel_requirements::KernelRequirementsReport,
-    /// Accumulated errors and warnings in pipeline append order, not source order.
-    /// Empty means no findings, but success still requires HIR and access facts.
+    pub kernel_eligibility: passes::kernel_eligibility::KernelEligibilityReport,
     pub diagnostics: Vec<SemanticError>,
 }
 
@@ -474,6 +473,9 @@ pub struct PassConfig {
     /// Implements the caller's safe-mode policy; false preserves authored tiers
     /// for the later legality and device-requirement analyses.
     pub deny_kernel_tiers: bool,
+
+    /// Bounded test-harness policy for proven local scalar device helpers.
+    pub infer_kernel_helpers: bool,
 }
 
 impl PassConfig {
@@ -512,6 +514,7 @@ impl PassConfig {
             source_text: None,
             fold_literal_floats: true,
             deny_kernel_tiers: false,
+            infer_kernel_helpers: false,
         }
     }
 
@@ -845,8 +848,35 @@ pub fn analyze_with_cli(
     diagnostics.extend(evm_contract::validate_hir(&hir, &types, interner));
     let refusals = passes::ledger_gate::check(&hir, &types);
     passes::ledger_gate::replace_cascades(&mut diagnostics, refusals);
+    // The spike proves original typed bodies; it never retypes host functions
+    // under kernel posture. The proof view below serves existing contextual
+    // checkers only, while emitted HIR retains every authored role.
+    let mut kernel_eligibility = if !diagnostics.iter().any(SemanticError::is_error) {
+        passes::kernel_eligibility::infer(&hir, &resolver, &types, interner, &tensor_edge_policies)
+    } else {
+        passes::kernel_eligibility::KernelEligibilityReport::default()
+    };
+    let eligible_helpers = if config.infer_kernel_helpers {
+        kernel_eligibility.eligible_helpers()
+    } else {
+        handroll::FxHashSet::default()
+    };
+    let mut proof_hir = (!eligible_helpers.is_empty()).then(|| hir.clone());
+    if let Some(proof) = &mut proof_hir {
+        for item in &mut proof.items {
+            if eligible_helpers.contains(&item.def_id)
+                && let radix_hir::HirItemKind::Function(function) = &mut item.kind
+            {
+                function.is_kernel = true;
+            }
+        }
+    }
     if !diagnostics.iter().any(SemanticError::is_error) {
-        diagnostics.extend(passes::filum_independence::check(&hir, &types, interner));
+        diagnostics.extend(passes::filum_independence::check(
+            proof_hir.as_ref().unwrap_or(&hir),
+            &types,
+            interner,
+        ));
     }
     // Module constant evaluation needs finished types and must replace
     // initializers before later passes or backends consume them. Ordinary
@@ -874,15 +904,28 @@ pub fn analyze_with_cli(
     // Kernel legality needs trustworthy typed bodies in their original shape,
     // before AIR transforms can erase the constructs it must classify.
     if !diagnostics.iter().any(SemanticError::is_error) {
-        let legality = passes::kernel_legality::check(
+        let legality = passes::kernel_legality::check_with_eligible_helpers(
             &hir,
             &resolver,
             &types,
             interner,
             &tensor_edge_policies,
+            &eligible_helpers,
         );
+        // Constants are folded on the original HIR between independence and
+        // requirements. Refresh the proof view rather than using stale bodies.
+        if let Some(proof) = &mut proof_hir {
+            proof.clone_from(&hir);
+            for item in &mut proof.items {
+                if eligible_helpers.contains(&item.def_id)
+                    && let radix_hir::HirItemKind::Function(function) = &mut item.kind
+                {
+                    function.is_kernel = true;
+                }
+            }
+        }
         kernel_requirements = passes::kernel_requirements::check(
-            &hir,
+            proof_hir.as_ref().unwrap_or(&hir),
             &resolver,
             &types,
             interner,
@@ -1065,7 +1108,9 @@ pub fn analyze_with_cli(
         ));
     }
 
+    kernel_eligibility.cover_synthesized(&hir);
     SemanticResult {
+        kernel_eligibility,
         hir: Some(hir),
         access_facts: Some(access_facts),
         region_facts,
@@ -1131,6 +1176,7 @@ pub(crate) fn early_semantic_result(
         shape_obligations: ShapeObligationTable::default(),
         tensor_edge_policies: TensorEdgePolicyTable::default(),
         kernel_requirements: passes::kernel_requirements::KernelRequirementsReport::default(),
+        kernel_eligibility: passes::kernel_eligibility::KernelEligibilityReport::default(),
         gpu_builtins: crate::builtins::gpu::builtin_calls(&resolver),
         resolver,
         diagnostics,

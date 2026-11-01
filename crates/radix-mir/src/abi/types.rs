@@ -137,7 +137,7 @@ pub enum MirRuntimeAbiFamily {
     RuntimeCede,
     /// Device error-delivery block markers.
     RuntimeDeviceBlock,
-    /// Device invocation and workgroup builtin values.
+    RuntimeEligibilityScope,
     RuntimeGpuBuiltin,
     /// Cursor-call materialization for iteration.
     RuntimeCursorStream,
@@ -251,6 +251,11 @@ impl MirRuntimeAbi {
             MirIntrinsic::Cede => (
                 MirRuntimeAbiFamily::RuntimeCede,
                 MirRuntimeAbiKind::HostIntegration,
+                false,
+            ),
+            MirIntrinsic::EligibilityScope(_) => (
+                MirRuntimeAbiFamily::RuntimeEligibilityScope,
+                MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),
             MirIntrinsic::DeviceBlock(_) => (

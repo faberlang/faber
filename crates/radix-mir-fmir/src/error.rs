@@ -15,10 +15,10 @@ use std::fmt;
 /// Constructing or displaying a value has no diagnostic, file, or process effects.
 #[derive(Debug)]
 pub enum FmirImageError {
-    /// A codec could not serialize or deserialize the image schema.
-    ///
-    /// The string is the underlying TOML/postcard error text, not a stable issue code.
-    /// A successfully parsed text image's nested MIR JSON is not checked by these codecs.
+    /// Compiled function provenance is absent, dangling, or inconsistent.
+    FunctionMetadataInvalid { detail: String },
+    /// The payload is not valid TOML (text image) or postcard (binary image)
+    /// for the image schema.
     Parse(String),
 
     /// The outer image version differs from the one accepted by this loader.
@@ -262,6 +262,9 @@ pub enum FmirImageError {
 impl fmt::Display for FmirImageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::FunctionMetadataInvalid { detail } => {
+                write!(f, "invalid device-function metadata: {detail}")
+            }
             Self::Parse(detail) => write!(f, "{detail}"),
             Self::VersionMismatch { actual, expected } => {
                 fmt_version_mismatch(f, *actual, *expected)

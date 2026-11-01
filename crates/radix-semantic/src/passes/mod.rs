@@ -70,6 +70,7 @@ pub mod import_path;
 pub mod import_seam;
 pub mod import_target;
 pub mod insere_fold;
+pub mod kernel_eligibility;
 pub mod kernel_legality;
 mod kernel_legality_body;
 mod kernel_legality_types;
@@ -252,6 +253,10 @@ mod itera_binder_mutability_test;
 #[cfg(test)]
 #[path = "typecheck/iuncta_hole_test.rs"]
 mod iuncta_hole_test;
+
+#[cfg(test)]
+#[path = "kernel_eligibility_test.rs"]
+mod kernel_eligibility_test;
 
 #[cfg(test)]
 #[path = "kernel_legality_test.rs"]

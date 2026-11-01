@@ -35,7 +35,10 @@ fn faber_check(args: &[&str], package: &Path) -> (String, Option<i32>) {
 fn advice(stderr: &str) -> Vec<&str> {
     stderr
         .lines()
-        .filter(|line| line.starts_with("info[INFO001:"))
+        .filter(|line| {
+            line.starts_with("info[INFO001:")
+                && !line.starts_with("info[INFO001:device_eligibility]")
+        })
         .collect()
 }
 
@@ -172,4 +175,125 @@ fn a_check_without_a_spanned_cuda_device_prints_no_placement_table() {
         assert_eq!(code, Some(0), "{stderr}");
         assert!(!stderr.contains("placement ("), "{stderr}");
     }
+}
+
+fn device_eligibility_json(package: &Path, mode: &str) -> Vec<serde_json::Value> {
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("check")
+        .arg(package)
+        .args(["--device=cpu", "--json", "--device-mode", mode])
+        .output()
+        .expect("device JSON check");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("JSON stdout");
+    let rows: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON Lines row"))
+        .collect();
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|row| row["schema_version"] == 1));
+    rows
+}
+
+#[test]
+fn device_eligibility_json_reports_stored_facts_in_both_modes() {
+    let root = std::env::temp_dir().join(format!(
+        "faber-eligibility-report-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).expect("scratch");
+    let file = root.join("main.fab");
+    std::fs::write(
+        &file,
+        r#"+++
+locale = "en"
++++
+fn leaf(f32 value) → f32 { return value * 2.0 }
+fn caller(f32 value) → f32 { return leaf(value) }
+fn host_effect(f32 value) → f32 { print value
+    return value }
+@ kernel
+@ public
+fn transform(f32 value) → f32 { return value * 2.0 }
+"#,
+    )
+    .expect("source");
+    let explicit = device_eligibility_json(&file, "explicit");
+    let eligible = device_eligibility_json(&file, "eligible");
+    let proofs = |rows: Vec<serde_json::Value>| {
+        rows.into_iter()
+            .filter(|row| row["kind"] == "device_eligibility")
+            .collect::<Vec<_>>()
+    };
+    let explicit = proofs(explicit);
+    assert_eq!(explicit, proofs(eligible));
+    assert_eq!(explicit, proofs(device_eligibility_json(&file, "explicit")));
+    assert_eq!(explicit.len(), 4);
+    let caller = explicit
+        .iter()
+        .find(|row| row["data"]["eligibility"]["callable"]["name"] == "caller")
+        .expect("caller proof");
+    assert_eq!(caller["data"]["eligibility"]["status"], "proven");
+    assert_eq!(
+        caller["data"]["eligibility"]["dependencies"][0]["name"],
+        "leaf"
+    );
+    let effect = explicit
+        .iter()
+        .find(|row| row["data"]["eligibility"]["callable"]["name"] == "host_effect")
+        .expect("effect proof");
+    assert_eq!(effect["data"]["eligibility"]["status"], "rejected");
+    assert_eq!(effect["data"]["diagnostic"]["code"], "INFO001");
+    assert!(
+        effect["data"]["diagnostic"]["args"]
+            .as_array()
+            .expect("args")
+            .iter()
+            .any(|arg| arg["name"] == "issue" && arg["value"] == "device_eligibility")
+    );
+    assert!(
+        effect["data"]["eligibility"]["reasons"]
+            .as_array()
+            .expect("reasons")
+            .iter()
+            .any(|reason| reason["rule"] == "legality" && reason["code"] == "SEM008")
+    );
+    std::fs::remove_file(file).expect("remove source");
+    std::fs::remove_dir(root).expect("remove scratch");
+}
+
+#[test]
+fn device_eligibility_json_retains_advice_and_labels_placement_text() {
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("check")
+        .arg(acceptance("c4-slab-placement"))
+        .args(["--device=cuda", "--partitions=2", "--json"])
+        .output()
+        .expect("device JSON placement check");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("JSON stdout");
+    let rows: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON row"))
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|row| row["kind"] == "diagnostic" && row["data"]["code"] == "INFO001")
+    );
+    let placement = rows
+        .iter()
+        .find(|row| row["kind"] == "placement_text")
+        .expect("placement text payload");
+    assert_eq!(placement["data"]["partitions"], 2);
+    assert!(
+        placement["data"]["lines"]
+            .as_array()
+            .expect("text lines")
+            .iter()
+            .all(serde_json::Value::is_string)
+    );
 }

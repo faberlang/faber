@@ -335,6 +335,7 @@ pub(super) fn remap_runtime_call_text_symbols(
         | MirIntrinsic::ReadAll
         | MirIntrinsic::Cede
         | MirIntrinsic::DeviceBlock(_)
+        | MirIntrinsic::EligibilityScope(_)
         | MirIntrinsic::GpuBuiltin(_)
         | MirIntrinsic::CursorStream(_)
         | MirIntrinsic::Gradient(_)

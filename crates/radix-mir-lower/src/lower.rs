@@ -69,11 +69,11 @@ mod collection_higher_order;
 mod context;
 mod control;
 mod conversio_route;
-/// Typed expression dispatch and its visitor contract.
+mod discerne;
 pub mod expr;
 mod fractus_potentia;
 mod item;
-/// Device lane-region preparation and MIR construction.
+mod kernel_eligibility;
 pub mod lane_form;
 /// Local generic instantiation and concrete shape finalization.
 pub mod monomorphize;
@@ -87,6 +87,7 @@ pub mod runtime;
 mod scan;
 mod scan_device;
 mod stmt;
+mod tensor_edge;
 mod tensor_lift;
 mod union_dispatch;
 
@@ -101,6 +102,15 @@ pub use package_instantiate::{
     instantiate_merged_generic_calls_with_tensor_edge_policy,
 };
 use runtime::SyntheticHelperKey;
+// Portable tensor edge-policy identity moved to `tensor_edge`; the `pub use`
+// keeps the `radix_mir_lower::lower::…` paths (radix-program, package
+// instantiation) stable. The private `use` below keeps the sibling submodules'
+// `super::portable_tensor_edge_type_identity` paths resolving.
+pub use tensor_edge::{
+    MirTensorEdgeAppliedArg, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider, MirTensorEdgePolicySelector,
+    MirTensorEdgeShapeIdentity, MirTensorEdgeTypeIdentity, MirTensorLimesTemplate,
+};
+use tensor_edge::{portable_tensor_edge_policy_providers, portable_tensor_edge_type_identity};
 
 /// A lowering or MIR-validation failure, before caller-owned diagnostic rendering.
 ///
@@ -324,323 +334,6 @@ pub struct MirGenericParam {
     pub runtime_witness: Option<IndexId>,
 }
 
-/// Checked tensor edge-policy selector; custom callback IDs remain semantic definitions until
-/// linking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MirTensorEdgePolicySelector {
-    /// Compiler-owned shape-aware policy.
-    Builtin(MirBuiltinEdgePolicy),
-    /// Zero-field custom policy with checked callback definitions.
-    Custom {
-        /// Nominal custom policy definition.
-        policy_def: DefId,
-        /// Required coordinate-remapping callback definition.
-        remap: DefId,
-        /// Optional element-transform callback; `None` means remapping only.
-        transform: Option<DefId>,
-    },
-}
-
-/// Arena-independent type identity for checked tensor policy providers.
-///
-/// Aliases are erased; nested components retain order, except record fields are sorted by name.
-/// Only supported closed types are representable. Definitions still need package remapping.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MirTensorEdgeTypeIdentity {
-    /// Semantic primitive, independent of a type-arena index.
-    Primitive(Primitive),
-    /// Compiler-owned edge-policy type.
-    BuiltinPolicy(radix_types::BuiltinTensorEdgePolicy),
-    /// Nominal struct definition.
-    Struct(DefId),
-    /// Nominal enum definition.
-    Enum(DefId),
-    /// Nominal interface definition.
-    Interface(DefId),
-    /// Generic base and arguments in application order.
-    Applied(Box<Self>, Vec<MirTensorEdgeAppliedArg>),
-    /// List element type; no capacity or live length is encoded.
-    Array(Box<Self>),
-    /// Nullable payload type.
-    Option(Box<Self>),
-    /// Access posture and referent type.
-    Ref(SemanticMutability, Box<Self>),
-    /// Tensor element type and closed shape.
-    Tensor(Box<Self>, MirTensorEdgeShapeIdentity),
-    /// Register-vector element type and closed shape.
-    Vector(Box<Self>, MirTensorEdgeShapeIdentity),
-    /// Register-matrix element type and closed shape.
-    Matrix(Box<Self>, MirTensorEdgeShapeIdentity),
-    /// Sparse-tensor element type and closed shape.
-    Sparsa(Box<Self>, MirTensorEdgeShapeIdentity),
-    /// Numeric family and width, including scaled decimal widths.
-    SizedNumeric(Primitive, NumericWidth),
-    /// Wrapping integer width.
-    ModularWord(NumericWidth),
-    /// Saturating integer width.
-    SaturatingWord(NumericWidth),
-    /// Floating-point policy and width.
-    PolicyFloat(radix_types::FloatPolicy, NumericWidth),
-    /// Time-value precision.
-    SizedInstans(radix_types::InstansPrecision),
-    /// Tuple member types in position order.
-    Tuple(Vec<Self>),
-    /// Union members in arena-provided order; not re-sorted here.
-    Union(Vec<Self>),
-    /// Intersection members in arena-provided order.
-    Intersection(Vec<Self>),
-    /// Fields sorted by resolved name so interner and hash-map order do not affect identity.
-    Record(Vec<(String, Self)>),
-}
-
-/// A statically closed shape inside a concrete tensor-valued element or policy type argument.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MirTensorEdgeShapeIdentity {
-    /// Closed non-negative size value, not an index-arena ID.
-    Literal(u64),
-    /// Shape components in dimension order.
-    Tuple(Vec<Self>),
-}
-
-/// An applied type argument, with size terms represented by closed values.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MirTensorEdgeAppliedArg {
-    /// Closed type argument.
-    Type(MirTensorEdgeTypeIdentity),
-    /// Closed size argument.
-    Size(MirTensorEdgeShapeIdentity),
-}
-
-/// A checked policy provider available to concrete generic specializations. The callback signatures
-/// were checked against the element type during semantic discharge; package MIR rechecks the final
-/// method MIDs and tensor rank after substitution.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MirTensorEdgePolicyProvider {
-    /// Concrete selector identity (builtin tag or custom source nominal).
-    pub selector: MirTensorEdgePolicySelector,
-    /// Exact custom policy type. Builtins are universal and use `None`.
-    pub policy_type: Option<MirTensorEdgeTypeIdentity>,
-    /// Exact tensor element type accepted by a custom transform. Builtins are universal and use
-    /// `None`.
-    pub element_type: Option<MirTensorEdgeTypeIdentity>,
-    /// Statically known tensor rank accepted by the semantic policy check.
-    pub rank: usize,
-}
-
-/// One symbolic `limes<P>()` site in a generic MIR template.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MirTensorLimesTemplate {
-    /// Template source identity, rewritten to the package namespace at link.
-    pub source: DefId,
-    /// Destination temporary used to locate this runtime call in a clone.
-    pub destination: MirTempId,
-    /// Zero-based index among typus arguments in the monomorphization key.
-    pub policy_type_argument: usize,
-    /// Statically known tensor rank.
-    pub rank: usize,
-}
-
-/// Cross-module provider and deferred-site facts; empty vectors mean no such facts were collected.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MirTensorEdgePolicyMetadata {
-    /// Supported concrete providers collected from this module; package linking combines module
-    /// tables.
-    pub providers: Vec<MirTensorEdgePolicyProvider>,
-    /// Deferred sites retained for template clones; empty when no symbolic policy calls remain.
-    pub generic_limes: Vec<MirTensorLimesTemplate>,
-}
-
-/// Deduplicate portable providers; skip deferred selectors and custom types without closed
-/// identities.
-fn portable_tensor_edge_policy_providers(
-    policies: &radix_hir::TensorEdgePolicyTable,
-    types: &TypeTable,
-    interner: &Interner,
-) -> Vec<MirTensorEdgePolicyProvider> {
-    let mut providers = Vec::new();
-    for provider in &policies.provider_impls {
-        let (selector, policy_type, element_type) = match provider.policy {
-            radix_hir::ResolvedTensorEdgePolicy::Builtin(policy) => (
-                MirTensorEdgePolicySelector::Builtin(match policy {
-                    radix_types::BuiltinTensorEdgePolicy::Clamp => MirBuiltinEdgePolicy::Clamp,
-                    radix_types::BuiltinTensorEdgePolicy::Reflect => MirBuiltinEdgePolicy::Reflect,
-                    radix_types::BuiltinTensorEdgePolicy::Wrap => MirBuiltinEdgePolicy::Wrap,
-                }),
-                None,
-                None,
-            ),
-            radix_hir::ResolvedTensorEdgePolicy::Custom { policy_def, remap, transform } => {
-                let (Some(policy_type), Some(element_type)) = (
-                    portable_tensor_edge_type_identity(types, interner, provider.policy_type),
-                    portable_tensor_edge_type_identity(types, interner, provider.element_type),
-                ) else {
-                    continue;
-                };
-                (
-                    MirTensorEdgePolicySelector::Custom { policy_def, remap, transform },
-                    Some(policy_type),
-                    Some(element_type),
-                )
-            }
-            radix_hir::ResolvedTensorEdgePolicy::Deferred { .. } => continue,
-        };
-        let portable = MirTensorEdgePolicyProvider { selector, policy_type, element_type, rank: provider.rank };
-        if !providers.contains(&portable) {
-            providers.push(portable);
-        }
-    }
-    providers
-}
-
-/// Erase arena IDs recursively; `None` rejects unsupported types or non-closed nested arguments.
-fn portable_tensor_edge_type_identity(
-    types: &TypeTable,
-    interner: &Interner,
-    ty: TypeId,
-) -> Option<MirTensorEdgeTypeIdentity> {
-    use radix_types::AppliedArg;
-
-    let identity = match types.get(ty) {
-        Type::Primitive(primitive) => MirTensorEdgeTypeIdentity::Primitive(*primitive),
-        Type::TensorEdgePolicy(policy) => MirTensorEdgeTypeIdentity::BuiltinPolicy(*policy),
-        Type::Struct(definition) => MirTensorEdgeTypeIdentity::Struct(*definition),
-        Type::Enum(definition) => MirTensorEdgeTypeIdentity::Enum(*definition),
-        Type::Interface(definition) => MirTensorEdgeTypeIdentity::Interface(*definition),
-        Type::Alias(_, inner) => return portable_tensor_edge_type_identity(types, interner, *inner),
-        Type::Applied(base, args) => MirTensorEdgeTypeIdentity::Applied(
-            Box::new(portable_tensor_edge_type_identity(types, interner, *base)?),
-            args.iter()
-                .map(|argument| match argument {
-                    AppliedArg::Type(ty) => Some(MirTensorEdgeAppliedArg::Type(portable_tensor_edge_type_identity(
-                        types, interner, *ty,
-                    )?)),
-                    AppliedArg::Size(shape) => Some(MirTensorEdgeAppliedArg::Size(
-                        portable_tensor_edge_shape_identity(types, *shape)?,
-                    )),
-                })
-                .collect::<Option<Vec<_>>>()?,
-        ),
-        Type::Array(element) => {
-            MirTensorEdgeTypeIdentity::Array(Box::new(portable_tensor_edge_type_identity(types, interner, *element)?))
-        }
-        Type::Option(element) => {
-            MirTensorEdgeTypeIdentity::Option(Box::new(portable_tensor_edge_type_identity(types, interner, *element)?))
-        }
-        Type::Ref(mutability, referent) => MirTensorEdgeTypeIdentity::Ref(
-            *mutability,
-            Box::new(portable_tensor_edge_type_identity(types, interner, *referent)?),
-        ),
-        Type::Tensor(element, shape) => MirTensorEdgeTypeIdentity::Tensor(
-            Box::new(portable_tensor_edge_type_identity(types, interner, *element)?),
-            portable_tensor_edge_shape_identity(types, *shape)?,
-        ),
-        Type::Vector(element, shape) => MirTensorEdgeTypeIdentity::Vector(
-            Box::new(portable_tensor_edge_type_identity(types, interner, *element)?),
-            portable_tensor_edge_shape_identity(types, *shape)?,
-        ),
-        Type::Matrix(element, shape) => MirTensorEdgeTypeIdentity::Matrix(
-            Box::new(portable_tensor_edge_type_identity(types, interner, *element)?),
-            portable_tensor_edge_shape_identity(types, *shape)?,
-        ),
-        Type::Sparsa(element, shape) => MirTensorEdgeTypeIdentity::Sparsa(
-            Box::new(portable_tensor_edge_type_identity(types, interner, *element)?),
-            portable_tensor_edge_shape_identity(types, *shape)?,
-        ),
-        Type::SizedNumeric(primitive, width) => MirTensorEdgeTypeIdentity::SizedNumeric(*primitive, *width),
-        Type::ModularWord(width) => MirTensorEdgeTypeIdentity::ModularWord(*width),
-        Type::SaturatingWord(width) => MirTensorEdgeTypeIdentity::SaturatingWord(*width),
-        Type::PolicyFloat(policy, width) => MirTensorEdgeTypeIdentity::PolicyFloat(*policy, *width),
-        Type::SizedInstans(precision) => MirTensorEdgeTypeIdentity::SizedInstans(*precision),
-        Type::Tuple(items) => MirTensorEdgeTypeIdentity::Tuple(
-            items
-                .iter()
-                .map(|item| portable_tensor_edge_type_identity(types, interner, *item))
-                .collect::<Option<Vec<_>>>()?,
-        ),
-        Type::Union(items) => MirTensorEdgeTypeIdentity::Union(
-            items
-                .iter()
-                .map(|item| portable_tensor_edge_type_identity(types, interner, *item))
-                .collect::<Option<Vec<_>>>()?,
-        ),
-        Type::Intersection(items) => MirTensorEdgeTypeIdentity::Intersection(
-            items
-                .iter()
-                .map(|item| portable_tensor_edge_type_identity(types, interner, *item))
-                .collect::<Option<Vec<_>>>()?,
-        ),
-        Type::Record(fields) => portable_tensor_edge_record_identity(types, interner, fields)?,
-        // A ranged cell has no portable tensor-edge identity.
-        Type::RangedInt { .. }
-        | Type::BoundedArray { .. } | Type::RangedArray { .. }
-        | Type::Queue(_)
-        | Type::BoundedQueue { .. }
-        | Type::Stack(_)
-        | Type::BoundedStack { .. }
-        | Type::BoundedTextus { .. }
-        | Type::BoundedAscii { .. }
-        | Type::BoundedOcteti { .. }
-        | Type::Map(_, _)
-        | Type::Ledger(_, _)
-        | Type::Set(_)
-        | Type::Promissum(_)
-        | Type::PromissumFailable(_, _)
-        | Type::Cursor(_)
-        | Type::AsyncCursor(_, _)
-        | Type::Atomic(_)
-        | Type::Intervallum(..)
-        // Bits have no tensor-edge provider identity.
-        | Type::Bits(_)
-        | Type::Func(_)
-        | Type::Param(_)
-        | Type::Infer(_)
-        | Type::InferUnion(_)
-        | Type::MarkerHole { .. }
-        | Type::Error => return None,
-    };
-    Some(identity)
-}
-
-/// Resolve field names and sort them so hash-map/interner allocation order cannot change equality.
-fn portable_tensor_edge_record_identity(
-    types: &TypeTable,
-    interner: &Interner,
-    fields: &FxHashMap<Symbol, TypeId>,
-) -> Option<MirTensorEdgeTypeIdentity> {
-    let mut fields = fields
-        .iter()
-        .map(|(name, field_ty)| {
-            Some((
-                interner.resolve(*name).to_owned(),
-                portable_tensor_edge_type_identity(types, interner, *field_ty)?,
-            ))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    fields.sort_by(|left, right| left.0.cmp(&right.0));
-    Some(MirTensorEdgeTypeIdentity::Record(fields))
-}
-
-/// Copy literal and tuple sizes; symbolic, runtime, and unevaluated arithmetic sizes are not
-/// portable.
-fn portable_tensor_edge_shape_identity(types: &TypeTable, shape: IndexId) -> Option<MirTensorEdgeShapeIdentity> {
-    match types.get_index(shape) {
-        IndexExpr::Literal(value) => Some(MirTensorEdgeShapeIdentity::Literal(*value)),
-        IndexExpr::Tuple(items) => Some(MirTensorEdgeShapeIdentity::Tuple(
-            items
-                .iter()
-                .map(|item| portable_tensor_edge_shape_identity(types, *item))
-                .collect::<Option<Vec<_>>>()?,
-        )),
-        IndexExpr::Param(_)
-        | IndexExpr::Runtime(_)
-        | IndexExpr::Affine { .. }
-        | IndexExpr::Divide { .. }
-        | IndexExpr::Infer(_)
-        | IndexExpr::Unspecified => None,
-    }
-}
-
-/// Kernel representation policy, defined by `radix_types::KernelLowering`.
 pub use radix_types::KernelLowering;
 
 /// Optional-argument metadata for a package-linked callee absent from local HIR maps.
@@ -663,8 +356,11 @@ pub struct ImportedCallableParam {
 pub struct MirLoweringOptions {
     /// How `@ kernel` functions lower; see [`KernelLowering`].
     pub kernel_lowering: KernelLowering,
-    /// Parsed CLI field values keyed by record type; an entry takes precedence over descriptor
-    /// fields unless adapter mode is active. An empty map requests descriptor defaults.
+    /// SPIKE: infer separate device variants for proven local scalar helpers.
+    pub infer_kernel_helpers: bool,
+    /// Parsed runtime CLI record fields keyed by the `argumenta` record
+    /// `TypeId` (entry record and each `@ imperium` command record), so
+    /// surfaces sharing a binding name do not collide.
     pub cli_parsed_record_fields_by_type: Arc<FxHashMap<TypeId, Vec<MirRuntimeRecordField>>>,
     /// Descriptor-derived CLI fields keyed by record type. `lower_analyzed_unit` rebuilds this map
     /// from the analyzed CLI descriptor, replacing any supplied value.
@@ -804,6 +500,7 @@ pub fn lower_analyzed_unit(
         ranged_remove_below_minimum: interner.intern("list length range: removal below the minimum"),
     };
     let kernel_lowering = options.kernel_lowering;
+    let infer_kernel_helpers = options.infer_kernel_helpers;
     let mut lowerer = MirLowerer {
         unit,
         types: &types,
@@ -845,6 +542,9 @@ pub fn lower_analyzed_unit(
         // Host form preserves ordinary copies/calls; only device form checks and composes
         // fragments.
         if kernel_lowering == KernelLowering::Device {
+            if infer_kernel_helpers {
+                kernel_eligibility::materialize(unit, &types, &mut program, &mut device_function_metadata)?;
+            }
             apply_device_form_lowering(
                 unit,
                 &types,
@@ -854,6 +554,8 @@ pub fn lower_analyzed_unit(
                 &device_function_metadata,
                 &generic_templates,
             )?;
+        } else if infer_kernel_helpers {
+            kernel_eligibility::register_reference_candidates(unit, &types, &program, &mut device_function_metadata);
         }
         attach_backend_refusals(unit, &program, &mut device_function_metadata);
         // The display tokens the file holding the unit prints through: its own locale pack's words.
@@ -1756,6 +1458,9 @@ impl<'a> MirLowerer<'a> {
         if let Some(entry) = &self.unit.hir.entry {
             self.lower_entry(entry, &body_ctx);
         }
+        if self.options.infer_kernel_helpers && self.options.kernel_lowering == KernelLowering::Device {
+            self.lower_inferred_tensor_variants(&body_ctx);
+        }
         self.resolve_pending_tensor_limes();
     }
 
@@ -2510,6 +2215,14 @@ struct FilumCapture {
     ty: MirType,
 }
 
+/// An authored permission scope and its enclosing control boundaries.
+#[derive(Debug, Clone, Copy)]
+struct EligibilityScopeContext {
+    breakables_len: usize,
+    /// Monotonic lexical capture order when this permission scope opened.
+    capture_depth: usize,
+}
+
 /// An open handled block that carries device fault-delivery markers.
 #[derive(Debug, Clone, Copy)]
 struct DeviceBlockContext {
@@ -2873,6 +2586,8 @@ pub struct FunctionBuilder<'a> {
     /// Handled blocks open now that carry device markers; empty unless the unit declares a `⇥`
     /// kernel.
     device_blocks: Vec<DeviceBlockContext>,
+    /// Authored active-execution permission, independent of fault ownership.
+    eligibility_scopes: Vec<EligibilityScopeContext>,
     /// Active `capta` trap boundaries; see [`TrapContext`].
     traps: Vec<TrapContext>,
     /// Monotonic DFS order shared by handler and trap pushes, so `innermost_capture` picks the
@@ -2969,6 +2684,7 @@ impl<'a> FunctionBuilder<'a> {
             handlers: Vec::new(),
             resource_scopes: Vec::new(),
             device_blocks: Vec::new(),
+            eligibility_scopes: Vec::new(),
             traps: Vec::new(),
             capture_depth: 0,
             materializing_consts: FxHashSet::default(),
@@ -5681,7 +5397,8 @@ impl<'a> FunctionBuilder<'a> {
             return false;
         }
 
-        block.terminator = Some(MirTerminator { kind, span });
+        let kind = self.with_eligibility_error_cleanup(kind, span);
+        self.block_mut(current).terminator = Some(MirTerminator { kind, span });
         self.current = None;
         self.last_terminated = Some(current);
         true

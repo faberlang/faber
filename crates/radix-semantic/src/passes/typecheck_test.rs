@@ -1289,6 +1289,7 @@ fn duplico_import_contract() -> (
             }],
             ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
             err: None,
+            eligibility: None,
             is_async: false,
             is_generator: false,
             device: None,
@@ -2398,6 +2399,7 @@ fn eot_selective_test_interface() -> crate::file_interface::FileInterface {
         is_async: false,
         is_generator: false,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device: None,
     };
     let mut interface = crate::file_interface::FileInterface::new();
@@ -2494,6 +2496,7 @@ fn imported_omittable_param_interface(sponte: bool) -> crate::file_interface::Fi
             is_async: false,
             is_generator: false,
             tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
             device: None,
         }),
     });

@@ -728,7 +728,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<(Vec<Value>, Option<SermoTerminal>, Option<GeneratorCursor>), RunnerError> {
         self.refuse_kernel_execution(handler, span)?;
-        let dispatched = self.dispatches_kernel(handler, span)?;
         let function = self.function_by_id(handler, span)?;
         let is_generator = function.is_generator;
         let params = function
@@ -761,6 +760,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             ));
         }
 
+        let evaluated = locals
+            .iter()
+            .map(|(_, value)| value.clone())
+            .collect::<Vec<_>>();
+        let dispatched = self.dispatches_kernel(handler, &evaluated, span)?;
         if dispatched {
             let mut args = locals
                 .into_iter()
@@ -774,6 +778,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         if is_generator {
             let mut frame = self.new_frame(handler, MirBlockId(0));
             frame.is_generator = true;
+            frame.eligibility = crate::eligibility::EligibilityPermission::default();
             for (local, value) in locals {
                 write_slot(&mut frame.locals, local.0 as usize, value, span, "local")?;
             }
