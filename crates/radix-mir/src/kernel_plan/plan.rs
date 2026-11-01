@@ -1,193 +1,175 @@
-//! Portable collective floor for backend-neutral kernel recipes.
+//! Backend-neutral data model for collection-kernel bodies and collective scratch layouts.
 //!
-//! Every lane must be able to emit a collective as a tree reduction over
-//! shared memory plus a barrier. Lane-ISA collectives such as simdgroup/warp
-//! shuffle, reduce, or scan are recipe-local optimizations, not portable MIR
-//! semantics: each optimization carries a portable fallback or an explicit
-//! lane admission. The one admitted collective caller is the declared
-//! `summa ex … filum …` distributed sum-reduce (SFR-5,
-//! [`CollectionKernelPlan::DistributedSum`]): backends without a native arm
-//! lower it through the shared-memory tree floor this plan pins, so the plan
-//! law is satisfied by construction.
+//! The ABI contract owns resource counts and launch geometry; these plans add exact operand
+//! extents, shared-memory layouts, barrier phases, and operation-specific facts. `build.rs`
+//! constructs them from coherent MIR functions, kernel signatures, and validation metadata.
+//! `packed.rs` owns packed layout admission; `device_program/constructor.rs` also constructs lane
+//! and grid-reduction plans, and `device_program_plans/subchain_resolution.rs` constructs
+//! prefix-scan plans. Target syntax, resource binding, and execution are deliberately not owned
+//! here.
+//!
+//! All fields are public data, not proof tokens: constructing or cloning a plan does not validate
+//! it. Call `CollectionKernelPlan::validate` before consumption, and retain the matching kernel
+//! signature and MIR context for facts not carried here. Static checks in `validate.rs` cover only
+//! selected structural obligations, not arbitrary kernel code or target limits. Resource indices
+//! are local to binding-ordered storage buffers of the accompanying kernel signature; they are not
+//! persistent IDs. Runtime dimensions require launch-bound shape resources rather than interpreting
+//! a zero placeholder as a real extent.
+//!
+//! This module performs no I/O, emits no diagnostics, and launches no processes. Admission helpers
+//! return `None` when their optimization is inapplicable; checked size helpers also use `None` for
+//! overflow. `device_program_plans/launch.rs` describes downstream launch facts, and
+//! `device_program/launch_geometry.rs` binds call-site shapes to launch stages. Collective recipes
+//! carry shared-memory algorithms; native lane collectives are implementation choices, not new MIR
+//! semantics or evidence that a particular backend can execute a recipe.
 
 use crate::MirScalarLayout;
 #[allow(unused_imports)] // intra-doc links only; the plan pass lives in build.rs
 use crate::abi::CollectionOpContract;
 
-/// Conservative device workgroup-memory limit in bytes (L12). Real devices
-/// advertise more (the M5 Max and RTX 5070 exceed this); 32KB keeps every
-/// emitted kernel portable until a per-device limit channel exists.
+/// Conservative 32 KiB ceiling used by static shared-memory checks.
+///
+/// This is not a queried device capability. The current validator applies the ceiling to each
+/// buffer separately, not to the combined allocation of all buffers in a workgroup.
 pub const WORKGROUP_SHARED_MEMORY_LIMIT_BYTES: u64 = 32 * 1024;
 
-/// f32 element byte width. L7: this delivery lowers f32 shared-memory
-/// algorithms only.
+/// Bytes in one f32 shared-memory slot used by the canonical tree and matmul constructors.
 pub const F32_ELEMENT_BYTE_WIDTH: usize = 4;
 
-/// Matmul tile edge (D1-A default). Mirrors the 8×8 tile grid the
-/// [`CollectionOpContract::MatMul`] dispatch is built from; the plan keeps
-/// the tile as a named constant so a backend never hardcodes it (L6).
+/// Canonical square matmul tile edge, in elements and lanes per axis.
+///
+/// The ABI matmul contract and default plan constructors use the same 8-by-8 geometry.
 pub const MATMUL_TILE: u32 = 8;
 
-/// Elementwise-style workgroup lane count for the rank-2 transpose recipe
-/// (S5-U1): one thread per output element, no shared memory, no barriers —
-/// the recipe is a copy with a column-major index remap, so any positive
-/// lane count is correct and the conservative 64-thread default keeps the
-/// dispatch portable. The [`CollectionOpContract::Transpose`] contract
-/// applies this workgroup; [`CollectionKernelPlan::from_contract`] requires
-/// the signature to carry it (the A3 typed cross-check).
+/// Default x-axis lane count for the one-thread-per-output transpose contract.
+///
+/// Transpose needs no shared memory or barriers; its validator accepts any positive lane count,
+/// while construction cross-checks the signature against the resolved ABI contract.
 pub const TRANSPOSE_WORKGROUP_X: u32 = 64;
 
-/// Logical shared-memory buffer name for the tree-reduction recipe.
+/// Logical shared-memory identity for a tree reduction's per-lane partials.
 ///
-/// Named `wg_shared`, not `shared`: `shared` is a WGSL reserved identifier —
-/// Chrome rejects kernels that declare it (W6-A2 finding). The plan records
-/// the logical identity; backends map it to their shared-memory declaration
-/// syntax (`var<workgroup>` / `threadgroup` / `addrspace(3)`).
+/// `wg_shared` avoids the reserved identifier `shared` in shader languages. Emitters translate the
+/// logical name into their own declaration syntax.
 pub const REDUCTION_SHARED_BUFFER_NAME: &str = "wg_shared";
 
-/// Logical shared-memory buffer name for the left-matrix operand tile (the
-/// WGSL reference's `shared_a`). The matmul recipe has two distinct tiles;
-/// `shared` alone is a WGSL reserved identifier (W6-A2 lesson), so backends
-/// map these names onto their shared-memory declaration syntax.
+/// Logical identity for the left operand tile, distinct from the right tile and target syntax.
 pub const MATMUL_SHARED_A_BUFFER_NAME: &str = "shared_a";
 
-/// Logical shared-memory buffer name for the right-matrix operand tile.
+/// Logical identity for the right operand tile, distinct from the left tile and target syntax.
 pub const MATMUL_SHARED_B_BUFFER_NAME: &str = "shared_b";
 
-/// The closed recipe set for collection-op kernel bodies (L3).
+/// Closed set of algorithm recipes accompanying a compute kernel's ABI signature.
 ///
-/// Adding a variant is an explicit, reviewable change; the plan never carries
-/// a backend tag. A backend either lowers a recipe to target syntax (default:
-/// correct, portable) or overrides the whole body with a target fast path —
-/// the override must still honor the [`CollectionOpContract`] dispatch (L4).
+/// A recipe describes how a body computes, not a backend selection or an execution capability.
+/// Emitters may replace an entire body with a fast path only while preserving the accompanying
+/// resource and dispatch contract. Constructors live in `build.rs`; direct construction requires
+/// the same signature, dimension, and resource coherence, followed by [`Self::validate`].
+///
+/// Variant payloads are owned. An explicit [`Self::Elementwise`] is a no-recipe value; the
+/// constructors may instead return `None` for no applicable recipe or inconsistent input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CollectionKernelPlan {
-    /// No collection-op recipe: elementwise kernels keep the generic 1D
-    /// contract. [`CollectionKernelPlan::from_contract`] returns `None` for
-    /// these (the "no plan = elementwise" fallback, cto L5); the variant
-    /// exists so consumers can represent a no-recipe kernel as a plan value
-    /// when they prefer a uniform type.
+    /// No specialized collection recipe; retain the generic elementwise launch contract.
     Elementwise,
-    /// Tiled matmul recipe (cooperative K-tile load, barrier, inner-product
-    /// accumulation). See [`MatMulPlan`].
+    /// Dense matrix contraction with cooperative operand tiles; see [`MatMulPlan`].
     TiledMatMul(MatMulPlan),
-    /// Sequential tree-reduction recipe (grid-stride partial + power-of-2
-    /// halving + mean divisor).
+    /// Grid-stride partial fold followed by a workgroup tree; see [`ReductionPlan`].
     TreeReduction(ReductionPlan),
-    /// Rank-2 transpose recipe (`[M,N] → [N,M]`): one thread per output
-    /// element with a column-major index remap (S5-U1). See [`TransposePlan`].
+    /// Copy with a rank-2 index remap, optionally repeated across batches; see [`TransposePlan`].
     Transpose(TransposePlan),
-    /// Axis-reduction recipe (S6-N1: name frozen; admission/resolution is
-    /// S6-P1): reduce a tensor over a single axis by `op`. See
-    /// [`AxisReductionPlan`].
+    /// Sum over one resolved tensor axis; see [`AxisReductionPlan`].
     AxisReduction(AxisReductionPlan),
-    /// Row-wise softmax recipe (S6-N1: name frozen; admission/resolution is
-    /// S6-P1): numerically stable softmax over the last (row) axis. See
-    /// [`RowSoftmaxPlan`].
+    /// Numerically stable last-axis softmax, optionally batched and masked; see [`RowSoftmaxPlan`].
     RowSoftmax(RowSoftmaxPlan),
-    /// Layer-normalization recipe (S6-N1: name frozen; admission/resolution
-    /// is S6-P1): row mean/var with optional affine. See
+    /// Row mean/variance normalization with explicit affine operands; see
     /// [`LayerNormalizationPlan`].
     LayerNormalization(LayerNormalizationPlan),
-    /// Row-gather recipe (GI3-1: name frozen in this unit, S6-N1 precedent):
-    /// `out[t] = table[ids[t]]` over a rank-2 `[V, D]` table with an id
-    /// vector `[T]` → `[T, D]`. See [`GatherPlan`].
+    /// Select table rows by an id vector, producing `[id_count, table_cols]`; see [`GatherPlan`].
     Gather(GatherPlan),
-    /// Root-mean-square-normalization recipe (GI3-1: name frozen in this
-    /// unit, S6-N1 precedent): `x/sqrt(mean(x²)+eps)·γ`, no mean
-    /// subtraction, eps from the const operand. See
-    /// [`RmsNormalizationPlan`].
+    /// Normalize by root mean square and multiply by gamma; see [`RmsNormalizationPlan`].
     RmsNormalization(RmsNormalizationPlan),
-    /// Rotary-position-embedding recipe (GI3-1: name frozen in this unit,
-    /// S6-N1 precedent): llama-arch NORM consecutive-pair rotation with
-    /// host-precomputed cos/sin table inputs. See [`RopePlan`].
+    /// Rotary position embedding with an explicit angle-table operand; see [`RopePlan`].
     Rope(RopePlan),
-    /// Causal masked-row softmax recipe (GI3-1: name frozen in this unit,
-    /// S6-N1 precedent): numerically stable row softmax over the causal
-    /// scores, zero probability above the diagonal. See
+    /// Stable row softmax with zero probability above the diagonal; see
     /// [`CausalMaskedSoftmaxPlan`].
     CausalMaskedSoftmax(CausalMaskedSoftmaxPlan),
-    /// Packed quantized GEMM recipe (R-PACK-01A: name frozen; R-PACK-02A
-    /// admits per-layout dequant resolution). In-kernel block/superblock
-    /// dequant, f32 accumulate — never a whole-model F32 materialization.
-    /// F32 falls back to [`CollectionKernelPlan::TiledMatMul`].
-    /// See [`QuantizedMatMulPlan`].
+    /// Matrix contraction with block-local packed-weight dequantization and f32 accumulation. The
+    /// admission path maps F32 weights to [`Self::TiledMatMul`] instead; see
+    /// [`QuantizedMatMulPlan`].
     QuantizedMatMul(QuantizedMatMulPlan),
-    /// Grouped/segmented packed GEMM over rank-3 expert slices (R-PACK-01A:
-    /// name frozen; admission/resolution is R-PACK-03A). See
-    /// [`GroupedMatMulPlan`].
+    /// Packed matrix products over rank-3 expert slices; see [`GroupedMatMulPlan`].
     GroupedMatMul(GroupedMatMulPlan),
-    /// Head-batched attention materialization (M3-U1). This is deliberately a
-    /// distinct recipe from `GroupedMatMul`: attention carries explicit
-    /// group/head axes, GQA mapping, and a sequence-major context output.
+    /// Attention with explicit head/group axes and sequence-major context output. This is distinct
+    /// from expert grouping; see [`BatchedAttentionPlan`].
     BatchedAttention(BatchedAttentionPlan),
-    /// Hybrid SSM conv1d recipe (R-PACK-01A: name frozen; admission is
-    /// R-PACK-04A). See [`SsmConv1dPlan`].
+    /// State-space-model one-dimensional convolution; see [`SsmConv1dPlan`].
     SsmConv1d(SsmConv1dPlan),
-    /// Hybrid SSM linear-recurrence scan / state-update recipe (R-PACK-01A:
-    /// name frozen; admission is R-PACK-04A). See [`SsmScanPlan`].
+    /// State-space-model recurrence and state update; see [`SsmScanPlan`].
     SsmScan(SsmScanPlan),
-    /// Declared distributed sum-reduce (`summa ex … filum …`, SFR-5): the
-    /// first author-stated recipe — declaration, not pattern recognition.
-    /// Carries the filum metadata, the term-body MIR, and the coordinate
-    /// facts; backends without a native arm lower it through the
-    /// shared-memory tree floor the plan pins (plan law by construction).
-    /// See [`DistributedSumPlan`].
+    /// Declared distributed sum with captured term-body MIR and coordinate binders. Its
+    /// shared-memory tree is the portable fallback; see [`DistributedSumPlan`].
     DistributedSum(DistributedSumPlan),
-    /// Lane-form kernel (gpu-reset C4): a compute function with a `Lane`
-    /// builtin parameter and a written tensor resource, one thread per lane
-    /// of the lane domain. The domain is the call-site shape of the exact
-    /// source resource `source_resource`, `rank` axes; the launch
-    /// geometry is the generic 1-D workgroup rule over its element count.
+    /// One thread per element of an explicit source resource's call-site shape.
+    ///
+    /// `source_resource` indexes storage buffers in binding order in the matching signature, not
+    /// the first read buffer by convention. `rank` is that source's axis count. The generic 1D
+    /// launch covers the product of its bound extents; the body carries a `Lane` builtin parameter.
     LaneGrid { source_resource: usize, rank: u8 },
-    /// Single-lane kernel (gpu-reset A2 rung 3): a compute function with no
-    /// `thread lane` loop and no recipe is sequential, so it runs as exactly
-    /// one lane. The launch is one thread (1x1x1); there is no `Lane`
-    /// builtin and no over-launch guard, and a `mut` tensor the body writes
-    /// may also be read in the same body.
+    /// Sequential kernel with exactly one thread and no `Lane` builtin or over-launch guard. A
+    /// tensor written by the body may also be read by that same sequential body.
     SingleLane,
-    /// Whole-grid reduction (gpu-reset C4-8): the function's lane region is
-    /// one `reduce via Op from t at [...] thread lane ...` node
-    /// ([`MirFilumForm::Grid`](crate::MirFilumForm::Grid)). The dispatcher
-    /// runs two launches of two entry points emitted from the one function
-    /// (stage 1: grid-stride fold plus a workgroup tree writing one partial
-    /// per workgroup; stage 2: one workgroup combines the partials, then the
-    /// destination store runs) through a dispatcher-owned partials scratch
-    /// ([`MirKernelResourceKind::PartialsScratch`](crate::MirKernelResourceKind::PartialsScratch)).
-    /// `source_resource` names the reduced tensor's storage resource (the
-    /// node's source, never "the first read buffer"); `rank` is its axis
-    /// count.
+    /// Whole-grid reduction using two launches and dispatcher-owned partial scratch.
+    ///
+    /// Stage one folds the source into one partial per workgroup and output bucket. Stage two
+    /// combines those partials and performs the destination store. The source is the tensor named
+    /// by the MIR reduction node, not an inferred first read buffer.
     GridReduce {
+        /// Reduced source tensor index among signature storage buffers in binding order.
         source_resource: usize,
+        /// Source tensor axis count, interpreted with that same resource binding.
         rank: u8,
-        /// Literal output bucket shape for grouped sum/count. `None` keeps
-        /// the scalar whole-grid reduction layout.
+        /// Literal output bucket extents; `None` means one scalar bucket. `Some` must be nonempty
+        /// under validation; the helper product is checked for overflow.
         group_shape: Option<Vec<u64>>,
-        /// Workgroup lane count of both stages (a power of two).
+        /// Power-of-two lane count shared by both reduction stages.
         workgroup: u32,
-        /// Maximum source workgroups; scratch holds this many records per bucket.
+        /// Positive maximum source-workgroup rows retained per bucket in scratch.
         partials_cap: u32,
-        /// The byte layout of one partial.
+        /// Logical fields of one workgroup-by-bucket summary record.
         partial_layout: GridReducePartialLayout,
     },
-    /// Ordered prefix scan. Stage 1 writes chunk-local prefixes and summaries,
-    /// stage 2 turns summaries into carries, and stage 3 applies each carry
-    /// into a fresh source-shaped result tensor.
+    /// Ordered prefix scan using three launches and a fresh source-shaped result tensor.
+    ///
+    /// Stage one writes chunk-local prefixes and summaries, stage two scans summaries into carries,
+    /// and stage three applies carries. The source-resource index belongs to the matching
+    /// signature.
     Scan {
+        /// Scanned source tensor index among signature storage buffers in binding order.
         source_resource: usize,
+        /// Source tensor axis count, retained for source-shaped output and coordinate summaries.
         rank: u8,
+        /// Positive power-of-two lane count for the workgroup scan.
         workgroup: u32,
+        /// Positive maximum source-block rows represented in summary scratch.
         blocks_cap: u32,
+        /// Positive finite group count; ungrouped scans use one.
         group_count: u32,
+        /// Logical summary-record layout used when scanning block carries.
         partial_layout: GridReducePartialLayout,
-        /// Byte width of one output prefix value in `PrefixScratch`.
+        /// Positive byte width of each output prefix value in prefix scratch.
         element_bytes: u32,
+        /// Whether prefixes follow reverse rather than forward source order.
         reverse: bool,
     },
 }
 
 impl CollectionKernelPlan {
-    /// Number of buckets in a whole-grid reduction or scan.
+    /// Return the output-bucket count for a grid reduction or the finite group count for a scan.
+    ///
+    /// An ungrouped grid reduction returns `Some(1)`; a grouped reduction uses the checked product
+    /// of its extents. `None` means either another recipe or multiplication overflow. This is not
+    /// validation: an empty shape yields `Some(1)`, and zero extents can yield `Some(0)`.
     #[must_use]
     pub fn group_count(&self) -> Option<u64> {
         match self {
@@ -202,8 +184,11 @@ impl CollectionKernelPlan {
         }
     }
 
-    /// Total partial records in a whole-grid reduction's workgroup-by-bucket
-    /// scratch. The multiplication is checked before a dispatcher allocates.
+    /// Return the checked workgroup-by-bucket partial-record capacity of a grid reduction.
+    ///
+    /// `None` means another recipe, an overflowing bucket product, or an overflowing multiplication
+    /// by `partials_cap`. The value counts records, not bytes, and may be zero on unvalidated
+    /// input.
     #[must_use]
     pub fn grid_reduce_partial_slots(&self) -> Option<u64> {
         let CollectionKernelPlan::GridReduce { partials_cap, .. } = self else {
@@ -213,19 +198,19 @@ impl CollectionKernelPlan {
     }
 }
 
-/// Workgroup lane count of a [`CollectionKernelPlan::GridReduce`] (both
-/// stages).
+/// Default power-of-two lane count used by both stages of a whole-grid reduction.
 pub const GRID_REDUCE_WORKGROUP: u32 = 256;
 
-/// Partial slots in the [`CollectionKernelPlan::GridReduce`] scratch.
+/// Default maximum source-workgroup rows in whole-grid-reduction scratch, per output bucket.
 pub const GRID_REDUCE_PARTIALS_CAP: u32 = 1024;
 
-/// Source workgroups (partial rows) of a grouped grid reduction's first
-/// stage. That stage launches `rows * buckets` workgroups of `workgroup`
-/// lanes, and Metal addresses a lane's grid position as a 32-bit integer, so
-/// the rows shrink until the launch stays below 2^32 lanes. Host geometry and
-/// every device emitter use this one value; the scratch keeps `cap * buckets`
-/// slots, of which the first `rows * buckets` are used.
+/// Choose source-workgroup rows subject to a cap and a 32-bit flattened lane budget.
+///
+/// One row uses `workgroup * buckets` lanes. A zero cap, workgroup, or bucket count is treated as
+/// one for this calculation; the result is always in `1..=cap.max(1)`. Products saturate. When even
+/// a single row exceeds `u32::MAX` lanes the result is still one, so callers must not treat this
+/// helper alone as proof that arbitrarily large bucket domains fit a launch. Scratch capacity
+/// remains `cap * buckets` records; only the chosen rows need be launched.
 #[must_use]
 pub fn grouped_partial_rows(cap: u32, workgroup: u32, buckets: u64) -> u32 {
     let per_row = u64::from(workgroup.max(1)).saturating_mul(buckets.max(1));
@@ -233,28 +218,30 @@ pub fn grouped_partial_rows(cap: u32, workgroup: u32, buckets: u64) -> u32 {
     u32::try_from(rows).unwrap_or(u32::MAX).clamp(1, cap.max(1))
 }
 
-/// The byte layout of one partial of a [`CollectionKernelPlan::GridReduce`].
+/// Logical byte fields of a grid-reduction or scan summary record.
 ///
-/// Algebraic operators (sum, product, count, all, any) carry the value only.
-/// Ordered operators (max, min, argmax, argmin) also carry the `seen` flag
-/// (the combine order is "(value desc, coord asc); a number beats NaN; NaN
-/// beats unseen"), and the arg operators carry one `u32` coordinate per
-/// source axis.
+/// Algebraic operators carry only a value. Ordered extrema also carry a `seen` flag; argument
+/// extrema carry source coordinates to break equal-value ties by ascending coordinate. A number
+/// outranks NaN, and NaN outranks an unseen record. [`Self::for_op`] constructs the conventional
+/// layout; public fields still permit other, unvalidated layouts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GridReducePartialLayout {
-    /// Byte width of the value (at least four: counts and flags widen to a
-    /// `u32`).
+    /// Value byte width; `for_op` widens it to at least four for u32 counts/flags. Direct
+    /// construction must preserve the size and overflow requirements of `element_bytes`.
     pub value_bytes: u32,
-    /// `u32` coordinates carried after the value (the source rank for
-    /// argmax/argmin, otherwise zero).
+    /// `u32` coordinates carried after the value (the source rank for argmax/argmin, otherwise
+    /// zero).
     pub coordinates: u8,
     /// Whether a `u32` `seen` flag follows.
     pub seen: bool,
 }
 
 impl GridReducePartialLayout {
-    /// The layout for `op` over a `rank`-axis source whose value is
-    /// `value_bytes` wide.
+    /// Construct summary fields for `op`, a `rank`-axis source, and a value byte width.
+    ///
+    /// The value width is widened to at least four bytes. Only argmax/argmin retain `rank` u32
+    /// coordinates; max/min and both argument extrema retain a u32 `seen` flag. This does not check
+    /// source rank, target alignment, or whether the resulting record size fits u32.
     #[must_use]
     pub fn for_op(op: crate::MirReduceOp, value_bytes: u32, rank: u8) -> Self {
         use crate::MirReduceOp as Op;
@@ -270,7 +257,13 @@ impl GridReducePartialLayout {
         }
     }
 
-    /// Size of one partial in bytes (a multiple of four).
+    /// Return the record size in bytes: value rounded up to four, coordinates, then `seen`.
+    ///
+    /// No stronger target alignment is added. Callers must provide a layout whose rounded value
+    /// width plus metadata fits u32; [`Self::for_op`] alone does not enforce this upper bound.
+    ///
+    /// # Panics Panics on u32 arithmetic overflow when overflow checks are enabled. Without those
+    /// checks, overflow can wrap, so this is not an overflow-detecting allocation helper.
     #[must_use]
     pub fn element_bytes(self) -> u32 {
         self.value_bytes.div_ceil(4) * 4
@@ -279,94 +272,89 @@ impl GridReducePartialLayout {
     }
 }
 
-/// Axis-reduction recipe plan (name frozen by S6-N1; admission, resolution,
-/// and decomposition implemented by S6-P1). The axis comes from the trailing
-/// const operand of the lowering.
+/// Sum-reduction facts for one tensor axis resolved from a constant MIR operand.
+///
+/// The constructor checks operand/output counts and the axis range. Static validation admits only
+/// [`ReduceOp::Sum`] and positive projection components; it cannot recheck the source type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AxisReductionPlan {
-    /// Reduction operator (`Sum` in v1).
+    /// Combination operator; static axis-reduction validation currently admits only sum.
     pub op: ReduceOp,
-    /// Axis reduced over (from the trailing const operand).
+    /// Zero-based axis reduced over, resolved from the constant MIR operand.
     pub axis: u64,
-    /// The producer-defined reduced-resource projection (council-8 CB-3):
-    /// `axis_extent` (`dims[axis]`) and `inner_stride` (the dim product
-    /// after the axis). Carried into each consuming
-    /// [`MirKernelResource`](crate::abi::MirKernelResource) /
-    /// `WireBufferVersion` so consumers never reconstruct the reduced-buffer
-    /// mapping from element count — ambiguous for equal dims (a `[4,4]`
-    /// axis-0 vs axis-1 reduction both produce 4 elements but map
-    /// differently).
+    /// Producer-defined reduced-buffer mapping: source axis extent and product of following axes.
+    /// Equal output counts do not identify this mapping (reducing either axis of `[4, 4]` yields
+    /// four outputs). Consumers carry it with the reduced resource instead of reconstructing it.
     pub projection: crate::abi::ReducedProjection,
 }
 
-/// Row-wise softmax recipe plan (name frozen by S6-N1; admission, resolution,
-/// and decomposition implemented by S6-P1). Operates over the last (row)
-/// axis.
+/// Stable softmax over the last tensor axis, with literal or launch-bound row extents.
+///
+/// The constructor checks shapes against the signature. Static validation only adds checks for
+/// explicit batch/mask facts; `batched: None` does not itself certify rank, axis, or dimensions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowSoftmaxPlan {
     /// Whether the extents are compile-time literals or bound at run time.
     pub dims: RowOpDims,
-    /// Row axis (the last axis in v1).
+    /// Zero-based row axis; construction requires the last tensor axis.
     pub axis: u64,
-    /// U2 head-axis batch facts; `None` is the ordinary rank-1/2 image
-    /// (rank-2 resolution and the legacy wire decode) — a batched fact can
-    /// never decode as rank-2 by omission.
+    /// Explicit literal batch/mask facts for head-batched softmax. `None` is the ordinary rank-1/2
+    /// or runtime plan; it does not mean analysis failed.
     pub batched: Option<RowSoftmaxBatch>,
 }
 
-/// U2 head-axis batch facts on the row-softmax recipe: the softmax operand
-/// carries leading head/query axes, so the last-axis row law runs once per
-/// flattened leading-axis row. The last two axes are `query_seq × key_seq`
-/// and are NOT required to be square (decode is rectangular `1 × L`).
+/// Literal head/query axes flattened into independent softmax rows.
+///
+/// The last two logical axes may be rectangular query-by-key extents; square attention is not
+/// required. `batch` counts rows, not just heads, and `width` is the final key axis.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowSoftmaxBatch {
-    /// Product of the leading head/query axes — the row count the body's
-    /// row-wise law runs over.
+    /// Product of the leading head/query axes — the row count the body's row-wise law runs over.
     pub batch: u64,
     /// Last-axis (row) width — the key extent each row softmaxes over.
     pub width: u64,
-    /// Additive mask operand facts (`None` for a plain batched softmax).
-    /// The mask is data (0 at admitted positions, negative beyond), kept
-    /// as an operand — never folded into the softmax or the scale.
+    /// Additive mask operand facts; `None` means no separate mask operand. Mask values remain data,
+    /// not compile-time constraints. A conventional causal mask uses zero for admitted positions
+    /// and negative values elsewhere; those values are not checked here.
     pub mask: Option<RowSoftmaxMask>,
 }
 
-/// U2 head-axis additive-mask facts: the mask buffer's element count under
-/// the right-aligned broadcast (the mask dims are a trailing block of the
-/// score dims; each mask dim equals the score dim or is a leading 1). The
-/// body reads `mask[flat % count]`.
+/// Element-count fact for an additive mask retained as an explicit operand.
+///
+/// Construction requires a right-aligned trailing-block broadcast of score dimensions; the body
+/// addresses the mask with `flat % count`. Static validation checks only positive count and
+/// divisibility, not the original broadcast geometry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowSoftmaxMask {
-    /// The mask buffer's element count; positive and divides
-    /// `batch * width`.
+    /// The mask buffer's element count; positive and divides `batch * width`.
     pub count: u64,
 }
 
-/// Layer-normalization recipe plan (name frozen by S6-N1; admission,
-/// resolution, and decomposition implemented by S6-P1). The full field set
-/// (epsilon, affine) is resolved by P1 from the const operands.
+/// Last-axis mean/variance normalization with epsilon and affine operands in the MIR call.
+///
+/// Construction resolves row extents, axis, epsilon, and affine shape agreement. The plan stores no
+/// affine data or resource identity; consumers need the accompanying MIR and signature. Static plan
+/// validation adds no layer-normalization checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerNormalizationPlan {
     /// Whether the extents are compile-time literals or bound at run time.
     pub dims: RowOpDims,
-    /// Normalization axis (from the trailing const operand).
+    /// Zero-based normalization axis; construction requires the last tensor axis.
     pub axis: u64,
-    /// Epsilon as f32 bits. A zero value is reserved for a dynamic epsilon
-    /// operand, which remains explicit in the MIR call and kernel signature.
+    /// Epsilon as f32 bits, or zero when the epsilon is a dynamic scalar MIR operand. A literal
+    /// positive zero is also accepted and has zero bits; consult the MIR operand rather than using
+    /// this field alone to distinguish literal from dynamic epsilon.
     pub epsilon_bits: u32,
 }
 
-/// Row-gather recipe plan (GI3-1: name frozen in this unit, S6-N1
-/// precedent). The typed facts resolve from the `TensorGather` statement:
-/// the rank-2 `[V, D]` table dims and the id-vector length `T` (the output
-/// `[T, D]` row count, resolved from the statement's return-type dims). The
-/// CCI-1 source contract validated the ids' *literal* values only, so the
-/// emitted body bounds-checks the runtime token against `table_rows`
-/// (SEC-G1).
+/// Row selection from a rank-2 `[table_rows, table_cols]` table by `id_count` ids.
+///
+/// The result has shape `[id_count, table_cols]`. Construction cross-checks each resource's literal
+/// count or runtime-shape marker independently. Static validation rejects literal zero extents
+/// only; runtime id values still require a bounds check in the consuming body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatherPlan {
-    /// Table rows `V` (the first axis of `token_embd.weight` for the
-    /// pinned row).
+    /// Table row extent `V`; runtime values are bound through the corresponding shape resource.
     pub table_rows: PlanDim,
     /// Table columns `D` (the row width; also the output row width).
     pub table_cols: PlanDim,
@@ -374,70 +362,61 @@ pub struct GatherPlan {
     pub id_count: PlanDim,
 }
 
-/// Root-mean-square-normalization recipe plan (GI3-1: name frozen in this
-/// unit, S6-N1 precedent). `y = x·(1/sqrt(mean(x²)+eps))·gamma`, no mean
-/// subtraction, eps resolved from the const operand and the affine gamma
-/// peer's width cross-checked against the normalization dimension.
+/// Last-axis RMS normalization: `x / sqrt(mean(x*x) + epsilon) * gamma`.
+///
+/// There is no mean subtraction. Construction checks gamma's one-dimensional shape and its
+/// read-only resource binding. Runtime extents come from the signature; static validation checks
+/// positive `width` only on literal plans, not on runtime plans.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RmsNormalizationPlan {
     /// Whether the extents are compile-time literals or bound at run time.
     pub dims: RowOpDims,
-    /// Normalization axis (from the trailing const operand; the last axis
-    /// in v1).
+    /// Zero-based normalization axis; construction requires the last tensor axis.
     pub axis: u64,
-    /// Epsilon as f32 bits. A zero value is reserved for a dynamic epsilon
-    /// operand, which remains explicit in the MIR call and kernel signature.
+    /// Epsilon as f32 bits; zero denotes a dynamic scalar MIR operand. Construction accepts only
+    /// positive finite f32 values for literal RMS epsilon.
     pub epsilon_bits: u32,
-    /// Normalization dimension width (the row extent gamma spans).
+    /// Literal gamma/normalization width when known. For runtime plans, zero denotes an unavailable
+    /// width; a known literal may remain nonzero.
     pub width: u64,
 }
 
-/// Rotary-position-embedding recipe plan (GI3-1: name frozen in this unit,
-/// S6-N1 precedent). llama-arch NORM consecutive-pair rotation: pairs
-/// `(x[2k], x[2k+1])` with `theta[k] = pos·freq_base^(−2k/dim)`, where
-/// `freq_base` is whatever the caller used to build the explicit rope table
-/// operand (the operand carries the base; the compiler holds no constant);
-/// elements beyond `dim` on the last axis are preserved unrotated.
+/// Rotary position embedding using an explicit caller-provided angle table.
+///
+/// Only the first `dim` elements of each row rotate; later elements remain unchanged.
+/// Consecutive-pair mode rotates `(x[2*k], x[2*k+1])`; rotate-half mode pairs corresponding
+/// positions in the two halves. The constructor currently accepts a per-row interleaved table of
+/// shape `[rows, dim/2, 3]`, not separate implicit cosine/sine buffers. The caller's table encodes
+/// the frequency base; the plan supplies no model-specific default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RopePlan {
-    /// Position (from the const operand). Single-position mode only — in
-    /// per-row mode the device body never reads it (the per-row positions
-    /// ride the rank-2 tables).
+    /// Non-negative position constant retained from the MIR call. Per-row construction takes angles
+    /// from the explicit rank-3 table; consumer use of this constant in that mode is not verified
+    /// here.
     pub pos: u64,
     /// Rotated width (from the const operand; positive and even).
     pub dim: u64,
     /// Row width (the last-axis extent; elements beyond `dim` preserved).
     pub width: u64,
-    /// Per-position rotation (GI3-1 contract amendment, task): each
-    /// row rotates at its own position via the rank-2 `[rows, dim/2]`
-    /// cos/sin tables. The mode is a typed fact of the kernel — the table
-    /// operand shapes (rank-2 = per-row, rank-1 `[dim/2]` = single-position),
-    /// never inferred from text (A3). Always `true` today because
-    /// single-position mode is not built yet; the flag is an unfinished
-    /// feature, not a dead flag (operator ruling 2026-10-13, need,
-    /// finding G-04). Do not delete it; gpu-reset decides whether
-    /// single-position mode exists.
+    /// Whether each row uses its own position from the explicit angle table. The current
+    /// constructor always sets this to `true` and accepts `[rows, dim/2, 3]` tables. `false` is
+    /// representable, but construction of single-position mode is not implemented.
     pub per_row: bool,
-    /// The row count (per-row mode; the table row stride — each row's
-    /// `dim/2`-entry angle segment). Zero in single-position mode.
+    /// Per-row table row count; zero denotes no per-row count in the representable single-position
+    /// mode.
     pub rows: u64,
-    /// Qwen2 / GPT-NeoX `rotate_half` pairing (`TensorRopeHalf`). False is
-    /// the llama consecutive-pair default (`TensorRope`); the field is a
-    /// typed fact of which MIR op resolved the plan, never inferred from
-    /// text (A3).
+    /// Pairing selected by the MIR operation: `true` for `TensorRopeHalf`, `false` for `TensorRope`
+    /// consecutive pairs. It is not inferred from model or resource names.
     pub rotate_half: bool,
 }
 
-/// PGC-R5 row-reduction launch lane width: one simdgroup (32 lanes) per
-/// row under the `RowReduction` contract. The tree reduction over the
-/// workgroup's lanes and the `float4` scale pass both key off this width.
+/// Lane count of a row-reduction workgroup; one row is reduced by 32 cooperating lanes.
 pub const ROW_REDUCTION_WORKGROUP_X: u32 = 32;
 
-/// PGC-R5 row-reduction admission facts for the `RowReduction` contract
-/// (`TensorRmsNorm` / `TensorCausalMaskedSoftmax`): one workgroup per row,
-/// 32 lanes, tree-reduced in threadgroup memory. Shared by the ABI
-/// contract resolver (`abi/contract.rs`) and the Metal emitter arms so the
-/// resolved geometry and the emitted body can never disagree (A3).
+/// Shape and launch facts for one-workgroup-per-row reduction admission.
+///
+/// The ABI contract resolver uses these values to select geometry. They do not include shared
+/// storage, a validated kernel body, or proof of target execution support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowReductionFacts {
     /// Row count (the dispatch extent — one workgroup per row).
@@ -448,23 +427,21 @@ pub struct RowReductionFacts {
     pub workgroup_x: u32,
 }
 
-/// PGC-R5: admit the row-reduction contract for an RMSNorm-shaped operand
-/// `[rows, width]`. Admission requires a full simdgroup's worth of strided
-/// columns (`width >= 32`) and a `float4`-aligned width for the vectorized
-/// scale pass; any other shape keeps the generic per-element 1D contract
-/// and its frozen emission. Unlike the causal-softmax twin this admits
-/// single-row shapes (`head_rmsnorm` is T=1) — the recipe is row-wise at
-/// any row count and the decode twin (`decode_rmsnorm`, the same MIR
-/// shape) rides the same family, declared Class B in the R5 receipt.
+/// Admit an RMS-normalization row shape for the 32-lane reduction contract.
+///
+/// Returns `Some` exactly when `rows > 0`, `width >= 32`, and `width` is a multiple of four.
+/// Single-row inputs are allowed. `None` keeps the generic per-element contract; this is a geometry
+/// choice, not a diagnostic or a complete normalization-plan validator.
 #[must_use]
 pub fn rmsnorm_row_reduction_admission(rows: u64, width: u64) -> Option<RowReductionFacts> {
     row_reduction_admission(rows, width)
 }
 
-/// PGC-R5: admit the row-reduction contract for a causal masked-softmax
-/// operand `[rows, cols]`. Multi-row only: the decode T=1 masked softmax
-/// (`decode_masked_softmax`, B1/B2-landed extents and body) keeps the
-/// generic per-element 1D contract byte-for-byte.
+/// Admit a causal-softmax shape for the 32-lane reduction contract.
+///
+/// Returns `Some` exactly when `rows > 1`, `cols >= 32`, and `cols` is a multiple of four. A single
+/// row deliberately retains generic per-element geometry. `None` means this optimization is
+/// inapplicable, not that the softmax operation is invalid.
 #[must_use]
 pub fn causal_softmax_row_reduction_admission(rows: u64, cols: u64) -> Option<RowReductionFacts> {
     if rows <= 1 {
@@ -473,6 +450,10 @@ pub fn causal_softmax_row_reduction_admission(rows: u64, cols: u64) -> Option<Ro
     row_reduction_admission(rows, cols)
 }
 
+/// Share the positive-row, minimum-width, and four-element alignment gates.
+///
+/// The width floor gives each lane useful strided work; four-element alignment permits a vectorized
+/// scale pass without a partial vector tail. Causal softmax adds its own row floor.
 fn row_reduction_admission(rows: u64, width: u64) -> Option<RowReductionFacts> {
     if rows == 0 || width < u64::from(ROW_REDUCTION_WORKGROUP_X) || !width.is_multiple_of(4) {
         return None;
@@ -484,24 +465,27 @@ fn row_reduction_admission(rows: u64, width: u64) -> Option<RowReductionFacts> {
     })
 }
 
-/// Causal masked-row softmax recipe plan (GI3-1: name frozen in this unit,
-/// S6-N1 precedent). Row `i` of the causal score matrix masks columns
-/// `j > i` (zero probability above the diagonal; the diagonal is included)
-/// before the numerically stable row softmax.
+/// Stable softmax of causal score rows, excluding columns above each row's diagonal.
+///
+/// Row `i` admits `j <= i` and produces zero probability for `j > i`. `dims` determines whether the
+/// duplicated row/column numbers are literal facts or only partial information retained from
+/// runtime-shaped types.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CausalMaskedSoftmaxPlan {
     /// Whether the extents are compile-time literals or bound at run time.
     pub dims: RowOpDims,
-    /// Row (query) extent.
+    /// Literal query-row extent if known; zero can mark an unavailable runtime extent.
     pub rows: u64,
-    /// Column (key) extent.
+    /// Literal key-column extent if known; zero can mark an unavailable runtime extent.
     pub cols: u64,
 }
 
-/// Packed quantized GEMM plan (R-PACK-01A: name frozen). The layout class
-/// is a typed fact from the trailing GGML type-id const — never inferred
-/// from a filename or wire text (A3). Dequant happens in-kernel per
-/// block/tile; the plan does not admit a whole-model F32 expansion path.
+/// Packed-weight matrix contraction with per-block dequantization and f32 accumulation.
+///
+/// Construction obtains the closed storage layout from the GGML type-id constant, not a file name.
+/// Positive M/K/N and tile/workgroup coupling are statically checked. F32 is rejected by this
+/// recipe's validator and must use [`CollectionKernelPlan::TiledMatMul`] instead. The plan neither
+/// owns weight bytes nor requests a whole-model f32 expansion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuantizedMatMulPlan {
     /// Left matrix rows `M`.
@@ -512,8 +496,8 @@ pub struct QuantizedMatMulPlan {
     pub n: u64,
     /// Stored weight layout (the packed operand).
     pub layout: crate::abi::PackedStorageLayout,
-    /// Square tile edge; the contract dispatches one workgroup per
-    /// `tile × tile` output tile (same grid as [`MatMulPlan`]).
+    /// Square tile edge; the contract dispatches one workgroup per `tile × tile` output tile (same
+    /// grid as [`MatMulPlan`]).
     pub tile: u32,
     /// Workgroup lane count on `x`; must equal `tile`.
     pub workgroup_x: u32,
@@ -522,17 +506,22 @@ pub struct QuantizedMatMulPlan {
 }
 
 impl QuantizedMatMulPlan {
-    /// Typed per-layout dequant facts (R-PACK-02A). Derived from
-    /// [`Self::layout`] — not a stored field (wire-stable).
+    /// Derive block size and dequantization class from the stored [`Self::layout`].
+    ///
+    /// This is infallible for the closed layout enum and does not mutate the plan or prove that a
+    /// decoder/emitter implements the layout. Even an unvalidated F32 plan returns passthrough
+    /// facts; rejecting that plan remains the job of [`CollectionKernelPlan::validate`].
     #[must_use]
     pub fn dequant_resolution(&self) -> crate::kernel_plan::PackedDequantResolution {
         crate::kernel_plan::PackedDequantResolution::for_layout(self.layout)
     }
 }
 
-/// Grouped packed GEMM over rank-3 expert slices (R-PACK-01A: name frozen).
-/// `groups` is the expert-axis extent resolved from the rank-3 operand —
-/// never assumed from a model name.
+/// Packed matrix products over explicit rank-3 expert-weight slices.
+///
+/// `groups` is the leading expert-axis extent resolved from the operand type. The validator
+/// requires positive extents and tile/workgroup coupling but does not impose the quantized matmul
+/// recipe's F32 rejection. Resources and expert selection remain in the MIR/signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupedMatMulPlan {
     /// Left matrix rows `M` (the ungrouped activation rows).
@@ -553,7 +542,7 @@ pub struct GroupedMatMulPlan {
     pub workgroup_y: u32,
 }
 
-/// The target-neutral head-batched attention operation carried by M3.
+/// Head-batched attention operation selecting the interpretation of [`BatchedAttentionPlan`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchedAttentionKind {
     /// Project the sequence-major hidden state into query heads.
@@ -562,17 +551,20 @@ pub enum BatchedAttentionKind {
     ProjectionK,
     /// Project the sequence-major hidden state into value heads.
     ProjectionV,
-    /// Compute grouped Q·Kᵀ scores and apply the frozen attention scale.
+    /// Compute grouped query-key dot products and apply the carried score scale.
     Scores,
     /// Apply independent causal row softmax to every `(group, head)` row.
     Softmax,
-    /// Compute grouped probabilities·V directly into sequence-major hidden
-    /// storage. This is the sentinel-proven layout seam: no scatter/permute.
+    /// Multiply grouped probabilities by values directly into sequence-major hidden storage. The
+    /// output layout is explicit; this recipe does not request a later scatter or permutation.
     ContextSequenceMajor,
 }
 
-/// M3 batched attention contract. All axes and strides are explicit facts;
-/// an emitter must not infer them from a physical byte length or a model name.
+/// Attention facts with explicit head sharing, output strides, and optional decode geometry.
+///
+/// The constructor copies axes/layout/scale from the resolved ABI contract and derives strides for
+/// the operation kind. Static validation checks positive axes/strides, the context hidden width,
+/// and the optional decode partition; it does not rederive all strides, layout, or scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BatchedAttentionPlan {
     /// Operation family being materialized.
@@ -581,7 +573,7 @@ pub struct BatchedAttentionPlan {
     pub kv_heads: u64,
     /// Query heads sharing each KV head (GQA mapping).
     pub q_per_kv: u64,
-    /// Sequence extent of THIS op (projection input rows M for Q/K/V).
+    /// Sequence extent of this operation; projection input rows, with one row denoting decode.
     pub seq: u64,
     /// Per-head feature width.
     pub head_dim: u64,
@@ -591,24 +583,23 @@ pub struct BatchedAttentionPlan {
     pub layout: Option<crate::abi::PackedStorageLayout>,
     /// Explicit `NeoX` rotate-half projection mapping, when fused into Q/K.
     pub rotate_half: bool,
-    /// Row-major physical strides for the logical output view.
+    /// Physical output strides in elements for the operation's logical view. Unused trailing axes
+    /// have stride one; sequence-major context uses `[hidden, 1, 1, 1]`.
     pub output_strides: [u64; 4],
     /// IEEE-754 bits of the scale applied by scores before softmax.
     pub scale_bits: u32,
-    /// Typed launch fact for the decode (M=1) projection body: the number
-    /// of logical outputs one 64-thread workgroup computes (the body
-    /// partitions the workgroup into this many eight-lane reductions and
-    /// guards each output with `output_valid`). `Some(n)` for single-row
-    /// Q/K/V projections; `None` keeps the generic one-thread-per-output
-    /// launch law. The launch grid must be `ceil(logical / n)` workgroups —
-    /// deriving it from `ceil(logical / 64)` under-dispatches by `64 / n`
-    /// (R4 repair: 15 workgroups published 120 of 960 logical Q). The
-    /// LOGICAL output span is unchanged by this fact.
+    /// Logical projection outputs computed by one 64-thread workgroup in decode mode. `Some(n)`
+    /// requires `1 <= n <= 64` and `n` dividing 64. The constructor uses the shared projection
+    /// dispatch constant for single-row Q/K/V only; `None` retains generic geometry. The launch
+    /// must use `ceil(logical_outputs / n)` workgroups, not divide by 64; the logical output span
+    /// is unchanged. Validation checks the partition but not the operation-kind tie.
     pub decode_outputs_per_workgroup: Option<u64>,
 }
 
-/// SSM conv1d plan (R-PACK-01A: name frozen). Length, channel, and kernel
-/// width come from the operand tensor dims — never invented (MODEL-03).
+/// State-space-model convolution extents resolved from operand tensor dimensions.
+///
+/// The plan retains storage layout, not state data. Validation checks positive length, channels,
+/// and kernel width; storage support and convolution details belong to the consumer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SsmConv1dPlan {
     /// Sequence length.
@@ -621,8 +612,10 @@ pub struct SsmConv1dPlan {
     pub layout: crate::abi::PackedStorageLayout,
 }
 
-/// SSM linear-recurrence scan / state-update plan (R-PACK-01A: name frozen).
-/// Length and state dim come from the operand tensor dims — never invented.
+/// State-space-model linear recurrence and state-update extents.
+///
+/// This is distinct from [`CollectionKernelPlan::Scan`], the general prefix collective. Validation
+/// checks positive sequence/state extents, not recurrence algebra or layout support.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SsmScanPlan {
     /// Sequence length.
@@ -633,22 +626,16 @@ pub struct SsmScanPlan {
     pub layout: crate::abi::PackedStorageLayout,
 }
 
-/// Declared distributed sum-reduce plan (`summa ex … filum …`, SFR-5). The
-/// recipe is stated by the author, not recognized from a source pattern:
-/// `filum` carries the filum metadata (lane binder, frozen lane width),
-/// the term-body MIR, and the coordinate facts the per-lane inliner binds.
+/// Declared distributed sum with captured term-body MIR and a portable tree-reduction floor.
 ///
-/// The floor facts (`workgroup_x`, `shared_memory`, `barriers`,
-/// `oob_padding`) mirror the [`ReductionPlan`] tree recipe exactly: a
-/// backend with no native collective arm emits the shared-memory tree
-/// floor from these carried facts, so the portable-collective law of this
-/// module is satisfied by construction. `length` is the source tensor's
-/// element count `K`, resolved from the kernel signature's source buffer
-/// (never guessed); `partials` is the per-workgroup partial slot count.
+/// `filum` retains the declaration and coordinate binders from lowering, rather than a recognized
+/// source pattern. The term body and its local identities must stay coherent with that metadata.
+/// The constructor derives source length from the signature. Validation checks the tree floor and
+/// lane-width equality, not the captured term's binders or arithmetic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistributedSumPlan {
-    /// The filum declaration facts: filum metadata, term-body MIR, and
-    /// coordinate binders (the module lowering's captured term body).
+    /// The filum declaration facts: filum metadata, term-body MIR, and coordinate binders (the
+    /// module lowering's captured term body).
     pub filum: crate::MirFilumReduceOp,
     /// True flat source length `K` (the source buffer's element count).
     pub length: u64,
@@ -658,22 +645,19 @@ pub struct DistributedSumPlan {
     pub partials: u64,
     /// Shared-memory buffer the tree floor reduces through.
     pub shared_memory: SharedMemoryLayout,
-    /// Ordered barrier schedule of the tree floor: the post-load barrier
-    /// first, then one barrier after every tree halving step.
+    /// Ordered barrier schedule of the tree floor: the post-load barrier first, then one barrier
+    /// after every tree halving step.
     pub barriers: Vec<BarrierPoint>,
     /// Zero-fill policy for tail elements beyond `length`.
     pub oob_padding: OobPaddingPolicy,
 }
 
-/// Matmul operand shapes `(M, K, N)`, resolved from the rank-2 tensor types
-/// of the two matmul operands — the same literal dims
-/// [`CollectionOpContract::MatMul`]'s dispatch is derived from
-/// (`dispatch_y = ceil(M/8)`, `dispatch_x = ceil(N/8)`).
+/// Exact contraction extents and scalar layouts recovered from operand tensor types.
 ///
-/// The contract carries only the tile grid; the recipe needs the exact dims
-/// (K for the K-tile loop count, M/N for the output write guard and the OOB
-/// tile tails), so the caller threads the shapes from the operand types in
-/// the MIR statement scan.
+/// The ABI dispatch contains only a tile grid, which cannot recover K or distinguish different tail
+/// sizes. Construction therefore requires these facts from the same MIR scan and type context. A
+/// promoted rank-1 right operand has `n == 1`; batch counts are derived separately from signature
+/// resources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MatMulShapes {
     /// Left matrix rows `M`.
@@ -688,79 +672,73 @@ pub struct MatMulShapes {
     pub right_layout: MirScalarLayout,
 }
 
-/// Tiled-matmul recipe (WGSL `radix-mir-wgsl/src/lib.rs:1610-1700`).
+/// Dense matrix contraction with a canonical cooperative-tile body and optional fast paths.
 ///
-/// Algorithmic invariants carried from the reference body:
-/// - one workgroup per `tile × tile` output tile; the workgroup must equal
-///   the tile on both axes (PRP-004 U2: tile-local addressing derives from
-///   workgroup-local ids, so any other workgroup size aliases shared slots);
-/// - `ceil(k / tile)` K-tile iterations; each iteration cooperatively loads
-///   an A tile (`shared_a`) and a B tile (`shared_b`), barriers, then
-///   accumulates the inner product `acc += shared_a[ty][kk] * shared_b[kk][tx]`;
-/// - per-K-tile barrier schedule ([`MatMulPlan::barriers`]): the
-///   post-cooperative-load barrier first, then the post-inner-product-step
-///   barrier (the second publishes the read completion before the next K
-///   tile's load overwrites the buffers);
-/// - zero-filled tail tiles (L16): loads past `m×k` (A) / `k×n` (B) write 0;
-/// - the output element is written from global row/col within `M×N`, once
-///   per workgroup (F-035: each workgroup writes a distinct output tile).
+/// The tiled body loads two `tile * tile` operand tiles, zero-fills out-of-bounds loads, publishes
+/// them with a barrier, and accumulates the K-tile inner product. A second barrier prevents the
+/// next load from overwriting tiles still being read. Output stores are guarded by M and N.
+///
+/// Constructors keep literal dimensions duplicated in `dims` and `m/k/n`; runtime construction uses
+/// zero placeholders in `m/k/n` and a tiled class until shape specialization. Static validation
+/// does not check equality of the duplicated literals. The ordinary workgroup equals the square
+/// tile; a nonbatched one-row plan may instead use `(w, 1)` with a tile-multiple x width up to 64.
+/// Admission and full target capability checks remain separate from validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatMulPlan {
     /// Whether the extents are compile-time literals or bound at run time.
     pub dims: MatMulDims,
-    /// Left matrix rows `M` (the literal arm of [`MatMulPlan::dims`]).
+    /// Literal left-row extent; zero is a placeholder when `dims` is runtime-bound.
     pub m: u64,
-    /// Contracted inner dimension `K` (left columns / right rows; the
-    /// literal arm of [`MatMulPlan::dims`]).
+    /// Literal contracted extent; zero is a placeholder when `dims` is runtime-bound.
     pub k: u64,
-    /// Right matrix columns `N` (one for a promoted rank-1 RHS; the literal
-    /// arm of [`MatMulPlan::dims`]).
+    /// Literal right-column extent; zero is a placeholder when `dims` is runtime-bound.
     pub n: u64,
-    /// Element layout of the left operand; dense tiles stay f32 after load.
+    /// Stored left-element layout; the canonical dense shared tiles accumulate in f32.
     pub left_layout: MirScalarLayout,
-    /// Element layout of the right operand; dense tiles stay f32 after load.
+    /// Stored right-element layout; the canonical dense shared tiles accumulate in f32.
     pub right_layout: MirScalarLayout,
-    /// Square tile edge; the contract dispatches one workgroup per
-    /// `tile × tile` output tile.
+    /// Square tile edge; the contract dispatches one workgroup per `tile × tile` output tile.
     pub tile: u32,
-    /// Workgroup lane count on `x`; tile-local addressing is only correct
-    /// when it equals `tile` (PRP-004 U2).
+    /// X-axis lanes: ordinarily `tile`, or a tile multiple up to 64 for a nonbatched one-row body.
+    /// Positive launch geometry remains a caller obligation beyond this field's type.
     pub workgroup_x: u32,
-    /// Workgroup lane count on `y`; must equal `tile`.
+    /// Y-axis lanes: ordinarily `tile`, or one for the nonbatched one-row exception.
     pub workgroup_y: u32,
-    /// The two shared-memory operand tiles (`shared_a`, `shared_b`), each
-    /// `tile × tile`.
+    /// The two shared-memory operand tiles (`shared_a`, `shared_b`), each `tile × tile`.
     pub shared_memory: MatMulSharedMemory,
-    /// Per-K-tile barrier schedule: the post-cooperative-load barrier first,
-    /// then the post-inner-product-step barrier.
+    /// Per-K-tile barrier schedule: the post-cooperative-load barrier first, then the
+    /// post-inner-product-step barrier.
     pub barriers: Vec<BarrierPoint>,
-    /// Zero-fill policy for the operand tail tiles (L16).
+    /// Logical padding policy for operand loads in partial tiles; physical loads still need guards.
     pub oob_padding: OobPaddingPolicy,
-    /// Product of the receiver's leading batch axes (head-axis batched
-    /// matmul, U1 head-axis): `1` for an ordinary rank-2 contraction. The
-    /// launch folds the batch into `dispatch_y` — one padded row-block per
-    /// batch — so the workgroup/tile laws are unchanged.
+    /// Product of leading left-operand batch axes; one for an ordinary rank-2 product. Launch
+    /// geometry folds a padded row-block for each batch into dispatch y.
     pub batch: u64,
-    /// Product of the argument's leading batch axes. The argument batch
-    /// dims are a PREFIX of the receiver's (the GQA share: K/V per kv-head
-    /// broadcast over q-per-kv heads); `right_batch` divides `batch`.
+    /// Product of leading right-operand batch axes; positive and a divisor of `batch`. Construction
+    /// derives counts from signature resources. The right axes form a prefix of the left axes for
+    /// grouped-query sharing; static validation checks counts, not that axis prefix.
     pub right_batch: u64,
 }
 
-/// How a [`MatMulPlan`] knows its extents: literal numbers, or run-time
-/// extents selected by shape class. Nothing produces `Runtime` yet; it is
-/// only representable.
+/// Extent source and body class of a [`MatMulPlan`].
+///
+/// `CollectionKernelPlan::from_contract` constructs both literal and runtime forms. Runtime
+/// construction starts with [`MatMulClass::Tiled`] and leaves the plan's scalar extent fields zero;
+/// call-site shape binding supplies real extents rather than treating zeros as dimensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatMulDims {
-    /// Compile-time extents `M`, `K`, `N`.
+    /// Compile-time contraction extents: `m` left rows, `k` contracted elements, `n` right columns.
+    /// Constructors copy the same values into the containing plan's `m`, `k`, and `n` fields.
     Literal { m: u64, k: u64, n: u64 },
-    /// Extents bound at run time; the recipe body is the one for `class`.
+    /// Launch-bound extents with `class` selecting the body family. The class is a specialization
+    /// choice, not a proof that runtime shapes have been checked.
     Runtime { class: MatMulClass },
 }
 
-/// A planned tensor extent: a compile-time literal or a resource-bound
-/// extent. `Runtime` means the extent is bound at launch from a
-/// `TensorAxisExtent` resource, never a number and never a silent default.
+/// Tensor extent known as a literal or bound through a launch-time shape resource.
+///
+/// A runtime extent is not a numeric zero or a guessed default. Consumers must retain the matching
+/// `TensorAxisExtent` resource binding from the kernel signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanDim {
     /// A compile-time extent.
@@ -770,7 +748,9 @@ pub enum PlanDim {
 }
 
 impl PlanDim {
-    /// Return the compile-time extent, if this dimension is literal.
+    /// Return `Some(extent)` for a literal, including zero, or `None` for a launch-bound extent.
+    ///
+    /// This accessor does not enforce positive dimensions.
     #[must_use]
     pub const fn literal(self) -> Option<u64> {
         match self {
@@ -786,8 +766,10 @@ impl PlanDim {
     }
 }
 
-/// The matmul body a run-time-extent plan selects (one per body the literal
-/// form chooses by value).
+/// Body family selected by literal or call-site contraction extents.
+///
+/// [`matmul_class_for_extents`] applies extent-only precedence; a class is not sufficient proof of
+/// scalar layout, operand binding, workgroup, or target-specific fast-path compatibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatMulClass {
     /// `M == 1` one-row GEMV.
@@ -800,24 +782,27 @@ pub enum MatMulClass {
     Tiled,
 }
 
-/// How a row operation plan (row softmax, layer norm, RMS norm, causal
-/// softmax) knows its extents: literal numbers, or run-time extents selected
-/// by shape class. The row-op twin of [`MatMulDims`].
+/// Literal or launch-bound rows for softmax and normalization recipes.
+///
+/// Runtime construction selects [`RowOpClass::Generic1D`] or [`RowOpClass::RowMapped`] according to
+/// the result's MIR use, not only its dimensions. Any separate scalar width/row fields may retain
+/// known literals while representing unavailable extents as zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowOpDims {
-    /// Compile-time extents. `rows` is the product of the leading axes (`1`
-    /// at rank 1) and `width` the last axis.
+    /// Compile-time extents: `rows` is the product of leading axes (one at rank one), and `width`
+    /// is the final axis. These numbers do not validate the accompanying tensor type.
     Literal { rows: u64, width: u64 },
-    /// Extents bound at run time. The literal numbers are zero and `class` is
-    /// the plan-time placeholder ([`RowOpClass::Generic1D`]) until the launch
-    /// selects the real class from the call-site shape.
+    /// Launch-bound extents; `class` records the selected row-body family. Zero scalar placeholders
+    /// elsewhere in the plan are unavailable values, not empty rows.
     Runtime { class: RowOpClass },
 }
 
-/// The row-op body a run-time-extent plan selects (one per body the literal
-/// form chooses by value). The class follows from the call-site
-/// `[rows, width]` at launch: row reduction for `width >= 32 && width % 4 ==
-/// 0`, row-mapped for the wide flat shapes, generic 1D otherwise.
+/// Row-operation body families carried beside runtime extents.
+///
+/// Construction in `build.rs` distinguishes a direct, only-returned output from generic uses before
+/// choosing row-mapped versus generic form. [`RowReductionFacts`] and its admission helpers
+/// describe the separate width-dependent reduction geometry; these tags alone do not establish
+/// which body a target implements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowOpClass {
     /// Flat one-thread-per-element body.
@@ -837,54 +822,44 @@ pub struct MatMulSharedMemory {
     pub shared_b: SharedMemoryLayout,
 }
 
-/// PGC-R4 simdgroup fast-path staging facts (Metal override of the
-/// `TiledMatMul` recipe). The fast path double-buffers its two operand
-/// staging tiles so a partial output band needs only ONE barrier per K
-/// slice (the scalar body's post-load + post-inner-product pair is gone),
-/// and combines the two simdgroups' K-parity partial accumulators through
-/// one `SIMDGROUP_PARTIAL_SLOTS` threadgroup buffer at kernel end.
+/// f32 staging slots per operand for the simdgroup matmul override.
+///
+/// The 128 slots describe a double-buffered pair of canonical 8-by-8 tiles. Actual target
+/// allocation and barrier placement are not verified here; those belong to the emitter.
 pub const SIMDGROUP_MATMUL_STAGING_SLOTS: u32 = 128;
 
-/// PGC-R4 wave bound: the fast path admits projection-class output
-/// widths only. The vocab-scale `prefill_lm_head_gemv` twin carries a
-/// frozen scalar-emission pin (the terminal-row narrowing family is
-/// PGC-R2/C2 territory, not this recipe wave), so its 49,152-column
-/// launch keeps the canonical body until a follow-up card owns it.
+/// Largest output-column extent admitted by the simdgroup matmul extent gate.
+///
+/// Wider contractions retain another body family; this policy cap is not a device hardware limit.
 pub const SIMDGROUP_MATMUL_MAX_N: u64 = 8192;
 
-/// PGC-R4: the K-parity partial-accumulator combine buffer slots (two
-/// simdgroups × 64 elements).
+/// f32 slots reserved for combining two simdgroups of 64 partial accumulators each.
 pub const SIMDGROUP_MATMUL_PARTIAL_SLOTS: u32 = 128;
 
-/// PGC-R4: the simdgroup fast-path admission facts for a validated
-/// `TiledMatMul` plan. This is NOT a new `CollectionKernelPlan` variant —
-/// the module law ("a backend either lowers a recipe to target syntax or
-/// overrides the whole body with a target fast path") makes the
-/// simdgroup-matrix body a backend-local override of the SAME recipe: the
-/// dispatch geometry, signature, and wire plan facts stay byte-identical.
+/// Resource counts for a simdgroup override of the ordinary dense matmul recipe.
+///
+/// The override preserves the recipe and ABI; it is not another [`CollectionKernelPlan`] variant.
+/// These counts do not certify emitter-local operand windows or target feature support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SimdgroupMatMulFacts {
-    /// `ceil(k / tile)` K slices the two simdgroups split by parity.
+    /// Exact `k / tile` slice count; admission excludes a partial final K tile.
     pub k_tiles: u64,
-    /// Staging slots per operand tile pair (double-buffered `tile × tile`).
+    /// f32 slots per operand staging buffer, holding two `tile * tile` tiles.
     pub staging_slots: u32,
     /// Partial-accumulator combine buffer slots.
     pub partial_slots: u32,
 }
 
-/// PGC-R4: admit the Metal simdgroup-matrix fast path for a tiled-matmul
-/// plan. Plan-level gates: the multi-row law (`m > 1` with the canonical
-/// `(tile, tile)` workgroup), the rank-2 law (`batch == 1` — a batched
-/// plan keeps the scalar cooperative-tile body and its batch decomposition),
-/// `k` a tile multiple (the direct device `simdgroup_load` path admits no
-/// K tail), f32 operands, and `n` under the projection-class cap. Every
-/// `m` is admitted — the full output bands take the zero-barrier direct
-/// device loads and the `m`/`n` tail bands the guarded float4 staging
-/// path (tile-multiple square and tall GEMMs are the Whisper-encoder
-/// class; the prefill `M = 36` family keeps its partial-band staging).
-/// Backend-local declarations (strided/chunked/gathered operand windows,
-/// launch output windows) are checked at the emitter and fall back to the
-/// scalar body.
+/// Return plan-level admission facts for a simdgroup dense-matmul override.
+///
+/// Requires canonical tile/workgroup geometry, `batch == 1`, f32 operands, `m > 1`, nonzero K that
+/// is a tile multiple, and N at or below [`SIMDGROUP_MATMUL_MAX_N`]. `None` declines the override
+/// without rejecting the base recipe. The caller must first validate the literal plan; this helper
+/// reads `m/k/n`, not `dims`, and does not check `right_batch` or operand windows.
+///
+/// Unlike [`matmul_class_for_extents`], this gate does not require N to be a multiple of four. Any
+/// additional vector-load alignment and binding restrictions are the consumer's responsibility;
+/// complete target admission is not verified in this module.
 #[must_use]
 pub fn simdgroup_matmul_admission(plan: &MatMulPlan) -> Option<SimdgroupMatMulFacts> {
     if plan.tile != MATMUL_TILE
@@ -904,20 +879,21 @@ pub fn simdgroup_matmul_admission(plan: &MatMulPlan) -> Option<SimdgroupMatMulFa
     })
 }
 
-/// The extent half of the simdgroup admission: multi-row, `k` a nonzero tile
-/// multiple, `n` under the projection-class cap. Shared
-/// by [`simdgroup_matmul_admission`] (literal plans) and
-/// [`matmul_class_for_extents`] (run-time extents) so the two cannot drift.
+/// Share the multi-row, nonzero tile-multiple K, and capped-N tests.
+///
+/// This extent-only predicate intentionally says nothing about layout or workgroups. The class
+/// selector additionally requires a four-column multiple, whereas plan-level admission does not.
 fn simdgroup_extents_admitted(m: u64, k: u64, n: u64) -> bool {
     let tile = u64::from(MATMUL_TILE);
     m > 1 && k != 0 && k.is_multiple_of(tile) && n <= SIMDGROUP_MATMUL_MAX_N
 }
 
-/// The matmul class the literal path selects for these extents (design note
-/// item 7, section 5 rule 3): `OneRow` when `m == 1`, else `Gemv` when
-/// `n == 1`, else `Simdgroup` when the simdgroup admission holds and
-/// `n % 4 == 0` (the `float4` stage read of a row-major right operand), else
-/// `Tiled`. `None` for `k == 1`: the rank-1 outer update stays literal-only.
+/// Choose a body family from contraction extents without validating a plan.
+///
+/// Returns `None` for `k == 1`, whose outer-product specialization remains literal-only. Otherwise
+/// precedence is `m == 1` (one-row), then `n == 1` (GEMV), then simdgroup extent admission plus
+/// four-column alignment, then tiled. Zero extents are not rejected here; callers must establish
+/// valid bound dimensions, layouts, and resource bindings separately.
 #[must_use]
 pub fn matmul_class_for_extents(m: u64, k: u64, n: u64) -> Option<MatMulClass> {
     if k == 1 {
@@ -934,41 +910,37 @@ pub fn matmul_class_for_extents(m: u64, k: u64, n: u64) -> Option<MatMulClass> {
     })
 }
 
-/// Tree-reduction recipe (WGSL `radix-mir-wgsl/src/lib.rs:1470-1555`).
+/// Flat-tensor reduction into one partial per workgroup.
 ///
-/// Algorithmic invariants carried from the reference body:
-/// - grid-stride loop over the full tensor (`length` elements, stride
-///   `workgroup_x * partials`) — every element in `[0, length)` is visited
-///   exactly once by the union of all workgroups;
-/// - one shared slot per lane ([`SharedMemoryLayout::slot_count`] ==
-///   `workgroup_x`), named `wg_shared` (the W6-A2 reserved-word lesson);
-/// - post-load barrier, then a sequential power-of-2 halving tree with a
-///   barrier after every step ([`BarrierPhase::ReductionStep`]);
-/// - [`ReduceOp::Mean`] divides the workgroup partial by the true `length`
-///   (PRP-004 MEDIUM 1: the pre-fix kernel divided by `workgroup_x`);
-/// - the per-workgroup partial lands in `output[workgroup_id.x]`, guarded by
-///   `workgroup_id.x < partials` (PRP-004 U1: the pre-fix kernel wrote
-///   `output[0]` from every workgroup);
-/// - no OOB read is possible by construction (the grid-stride loop reads
-///   only `g < length`); lanes past the tensor length accumulate nothing.
+/// Each lane folds a grid-stride sequence, then the workgroup combines its partials through a
+/// power-of-two halving tree. The canonical constructor allocates one f32 shared slot per lane,
+/// starts the barrier schedule with the cooperative-load phase, and adds one barrier per tree step.
+/// Each workgroup writes its own partial slot; mean divides each partial by the true `length`, not
+/// by the workgroup width, so summing partials yields the mean.
+///
+/// Validation requires positive length, power-of-two workgroup, the expected partial count, barrier
+/// phase coverage, and a per-buffer memory ceiling. It does not enforce the constructor's
+/// slot-count/element-width convention. Consumers must still guard real loads and use the
+/// operator's identity for inactive lanes rather than assuming zero is correct for all operators.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReductionPlan {
-    /// Sum or mean (mean divides by the true tensor length).
+    /// Combine operator; mean scales by the true tensor length, while extrema need their own
+    /// identities.
     pub op: ReduceOp,
-    /// True flat tensor length `n` (PRP-004 U1: not the workgroup size).
+    /// Positive flat source-element count, independent of the number of workgroup lanes.
     pub length: u64,
-    /// Power-of-two workgroup lane count, from `reduction_workgroup_x()`
-    /// (the contract resolves it; the plan copies it).
+    /// Power-of-two workgroup lane count, from `reduction_workgroup_x()` (the contract resolves it;
+    /// the plan copies it).
     pub workgroup_x: u32,
-    /// Per-workgroup partial slot count `ceil(length / workgroup_x)`: one
-    /// slot per workgroup; the host combines.
+    /// Output partial records, exactly `ceil(length / workgroup_x)` for the canonical grid.
     pub partials: u64,
     /// Shared-memory buffer the tree reduces through.
     pub shared_memory: SharedMemoryLayout,
-    /// Ordered barrier schedule: the post-load barrier first, then one
-    /// barrier after every tree halving step.
+    /// Ordered barrier schedule: the post-load barrier first, then one barrier after every tree
+    /// halving step.
     pub barriers: Vec<BarrierPoint>,
-    /// Zero-fill policy for tail elements beyond `length` (L16).
+    /// Logical padding policy for positions beyond the source; no physical out-of-bounds load is
+    /// allowed.
     pub oob_padding: OobPaddingPolicy,
 }
 
@@ -985,48 +957,36 @@ pub enum ReduceOp {
     Min,
 }
 
-/// Rank-2 transpose recipe (`[M,N] → [N,M]`, S5-U1).
+/// Copy a rank-2 `[m, n]` matrix into `[n, m]`, optionally repeated across batches.
 ///
-/// The recipe is a copy with a column-major index remap: the output element
-/// at flat index `k` (row `j = k / M`, col `i = k % M`) reads
-/// `input[i * N + j]` — the matmul-VJP product (`wᵀ @ grad`) and the MLP
-/// 4×4 transpose both lower to this shape. One thread per output element
-/// under the elementwise-style 1D contract: no shared memory, no barriers,
-/// no OOB reads (every thread reads exactly one in-bounds input element).
-///
-/// The contract ([`CollectionOpContract::Transpose`]) resolves the literal
-/// rank-2 dims from the operand tensor type; the plan carries the dims
-/// plus the dispatch facts the contract applied (workgroup lane count and
-/// `M·N` dispatch extent), so an emitter lowers the recipe without
-/// re-deriving the shape and the A3 cross-check can verify the signature
-/// carries the contract.
+/// Within a batch, output flat index `k` reads input `(k % m) * n + k / m`. Each in-range output
+/// thread owns one element; over-launched threads must be guarded. No shared memory or barriers are
+/// needed. Validation checks positive dimensions/workgroup and the carried dispatch extent using
+/// saturating products, not a checked proof that the full product is representable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransposePlan {
     /// Source rows `M` (output columns).
     pub m: u64,
     /// Source columns `N` (output rows).
     pub n: u64,
-    /// Workgroup lane count on `x` (the elementwise-style 1D contract
-    /// applied by [`CollectionOpContract::Transpose`]).
+    /// Workgroup lane count on `x` (the elementwise-style 1D contract applied by
+    /// [`CollectionOpContract::Transpose`]).
     pub workgroup_x: u32,
-    /// Dispatch extent on `x` (`M·N` output elements, one thread per
-    /// output element).
+    /// Logical output-element count: `m * n`, or `batch * m * n` when `batched` is present.
     pub dispatch_x: u64,
-    /// U3 head-axis batch count; `None` is the unchanged rank-2 image
-    /// (rank-2 resolution and the legacy wire decode) — a batched fact can
-    /// never decode as rank-2 by omission. The leading head axes fold into
-    /// the same 1D contract: `dispatch_x` is `batch·M·N`.
+    /// Leading-axis batch count, or `None` for an ordinary rank-2 transpose. `Some(batch)` must be
+    /// positive and contributes to the carried dispatch extent.
     pub batched: Option<u64>,
 }
 
-/// Shared-memory buffer layout for a recipe.
+/// Logical shared-memory buffer shape, independent of target declaration syntax.
 ///
-/// Logical only: the plan never names a target keyword (L4). `buffer_name`
-/// is the logical buffer identity (e.g. `wg_shared`); backends map it to
-/// their shared-memory declaration syntax.
+/// The validator multiplies slot count by element width with saturation and compares each buffer
+/// against [`WORKGROUP_SHARED_MEMORY_LIMIT_BYTES`]. Neither a nonempty/unique name nor a positive
+/// width/count is established by that check alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedMemoryLayout {
-    /// Byte width of one element (f32 = 4; L7).
+    /// Bytes per slot; canonical f32 constructors use four.
     pub element_byte_width: usize,
     /// Number of slots (workgroup lanes for the reduction recipe).
     pub slot_count: u32,
@@ -1034,44 +994,48 @@ pub struct SharedMemoryLayout {
     pub buffer_name: String,
 }
 
-/// A barrier program point in the recipe: the phase whose shared-memory
-/// writes the barrier makes visible.
+/// Logical workgroup barrier following a recipe phase.
+///
+/// A load/reduction barrier publishes writes; an inner-product barrier instead prevents overwriting
+/// tile storage until all lanes have finished their reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BarrierPoint {
-    /// The phase whose writes this barrier publishes.
+    /// Phase whose writes or read completion the barrier orders before subsequent work.
     pub after: BarrierPhase,
 }
 
-/// What shared-memory writes a barrier publishes (L11: uniform-control-flow
-/// common subset only — no divergent barriers).
+/// Recipe phase after which a workgroup-wide barrier is required.
+///
+/// Emitters must place barriers in uniform control flow: a phase tag does not justify a barrier
+/// inside a divergent per-element guard. These are logical program points, not target opcodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarrierPhase {
     /// After the cooperative load, before any shared-memory read.
     SharedMemoryLoad,
     /// After each tree halving step.
     ReductionStep,
-    /// After the inner product over one K tile: every lane has finished
-    /// reading `shared_a`/`shared_b`, so the next K tile's cooperative load
-    /// may overwrite them.
+    /// After the inner product over one K tile: every lane has finished reading
+    /// `shared_a`/`shared_b`, so the next K tile's cooperative load may overwrite them.
     InnerProductStep,
 }
 
-/// Policy for out-of-bounds element reads in collection-op recipes.
+/// Padding rule for logical out-of-bounds loads in collection recipes.
 ///
-/// The WGSL reduction body never reads OOB (the grid-stride loop is bounded
-/// by the true length; lanes past the tensor length accumulate nothing). The
-/// policy records the padding contract so every backend applies the same
-/// zero-fill rule (L16) instead of reinventing it.
+/// The body must guard physical accesses; this tag does not make an actual out-of-bounds read safe.
+/// For reductions, padding and the combine operator's inactive-lane identity are distinct concerns.
+/// A grid-stride loop may avoid padded reads altogether.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OobPaddingPolicy {
-    /// Reads at element index ≥ `length` yield 0.
+    /// Logically return zero for element indices at or beyond `length`, without a physical read.
     ZeroFill,
 }
 
 impl OobPaddingPolicy {
-    /// Whether reads at `index` (relative to the tensor) are covered: a
-    /// zero-filled read is safe exactly when the index is at or beyond the
-    /// tensor `length`.
+    /// Whether `index` lies in the logical padding range for a tensor of `length` elements.
+    ///
+    /// With [`Self::ZeroFill`], returns `index >= length`, including every index when length is
+    /// zero. `false` denotes a real-element position, not an unsafe physical read; no buffer access
+    /// or dispatch-coverage check occurs.
     #[must_use]
     pub fn covers(&self, index: u64, length: u64) -> bool {
         match self {
