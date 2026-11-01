@@ -1,7 +1,7 @@
 //! FHIR package assembly (writer half).
 //!
 //! The FHIR package format is the portable analyzed-HIR interchange for Faber
-//! (contract: [`docs/factory/hir-artifact-fhir/fhir-package-contract.md`] in
+//! (contract: `docs/factory/hir-artifact-fhir/fhir-package-contract.md` in
 //! the radix repo). This module owns the compiler half of the faber FHIR
 //! surface: [`build_package_fhir`] analyzes a package once and writes a
 //! deterministic `.fhirpkg` envelope (per-unit `HirArtifact` records +
