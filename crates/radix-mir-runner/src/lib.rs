@@ -636,7 +636,8 @@ impl Frame {
 /// Write one slot of a frame's slot-indexed storage. An id outside the
 /// function's declared layout is an internal error (validation guarantees the
 /// layout covers every written id).
-pub(crate) fn write_slot(
+    #[inline]
+    pub(crate) fn write_slot(
     slots: &mut [Option<Value>],
     index: usize,
     value: Value,
@@ -698,27 +699,32 @@ impl FunctionSlots {
     }
 
     /// Declared local type; `None` means an out-of-range ID or an undeclared hole.
+    #[inline]
     pub(crate) fn local_ty(&self, id: MirLocalId) -> Option<TypeId> {
         self.locals.get(id.0 as usize).copied().flatten()
     }
 
     /// Declared temp type; `None` means an out-of-range ID or an undeclared hole.
+    #[inline]
     pub(crate) fn temp_ty(&self, id: MirTempId) -> Option<TypeId> {
         self.temps.get(id.0 as usize).copied().flatten()
     }
 
     /// PERF: whether `id` is a parameter with no declared local, which
     /// `operand_static_type` reads as untyped; unknown IDs are not flagged.
+    #[inline]
     fn local_param_only(&self, id: MirLocalId) -> bool {
         self.param_only.get(id.0 as usize).copied().unwrap_or(false)
     }
 
     /// Whether a local store must narrow a float carrier; unknown IDs are not flagged.
+    #[inline]
     fn local_is_f32(&self, id: MirLocalId) -> bool {
         self.f32_locals.get(id.0 as usize).copied().unwrap_or(false)
     }
 
     /// Whether a temp store must narrow a float carrier; unknown IDs are not flagged.
+    #[inline]
     fn temp_is_f32(&self, id: MirTempId) -> bool {
         self.f32_temps.get(id.0 as usize).copied().unwrap_or(false)
     }
@@ -928,6 +934,7 @@ impl WidthFacts {
 
     /// Cached [`value::effective_width`]; an out-of-range id falls back to the
     /// live walk (a `TypeId` foreign to the prepared table).
+    #[inline]
     fn effective(&self, types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
         match self.effective.get(ty.0 as usize) {
             Some(fact) => *fact,
@@ -936,6 +943,7 @@ impl WidthFacts {
     }
 
     /// Cached alias-peeled modular-word width, as `operand_modular_word_width` reads.
+    #[inline]
     fn modular(&self, types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
         match self.modular.get(ty.0 as usize) {
             Some(fact) => *fact,
@@ -944,6 +952,7 @@ impl WidthFacts {
     }
 
     /// Cached direct bits width, as `bits_width` reads.
+    #[inline]
     fn bits(&self, types: &TypeTable, ty: TypeId) -> Option<radix_types::BitsWidth> {
         match self.bits.get(ty.0 as usize) {
             Some(fact) => *fact,
@@ -1017,6 +1026,7 @@ enum PreparedRef<'a> {
 impl std::ops::Deref for PreparedRef<'_> {
     type Target = RunnerPrepared;
 
+    #[inline]
     fn deref(&self) -> &RunnerPrepared {
         match self {
             Self::Owned(prepared) => prepared,
@@ -2638,8 +2648,15 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             let mut frame_returned = false;
             let mut suspended = false;
             let mut try_call_shape_failure = None;
-            for (index, statement) in block_data.statements.iter().enumerate().skip(resume_at) {
-                let shape_guard_for_try_call = index + 1 == block_data.statements.len()
+            // PERF: index loop over the statements; the iterator chain
+            // (`enumerate().skip()`) paid a nested `next` call per statement.
+            let statement_count = block_data.statements.len();
+            let mut index = resume_at;
+            while index < statement_count {
+                let Some(statement) = block_data.statements.get(index) else {
+                    break;
+                };
+                let shape_guard_for_try_call = index + 1 == statement_count
                     && shape_guard_precedes_try_call(statement, &block_data.terminator.kind);
                 let fill_result_dropped = fill_result_is_dropped(statement, &block_data, index);
                 let result = self.execute_statement_inner(
@@ -2674,6 +2691,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         break;
                     }
                 }
+                index += 1;
             }
             if !self.errors.is_empty() || suspended {
                 break;
@@ -3624,6 +3642,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Read a constant or a current-frame storage/value slot. Cloning a carrier is not a deep
     /// copy of container storage; uninitialized slots and failed projections return errors.
+    #[inline]
     fn eval_operand(&mut self, operand: &MirOperand, span: Span) -> Result<Value, RunnerError> {
         match operand {
             MirOperand::Constant(constant) => self.eval_constant(constant, span),
@@ -4143,8 +4162,15 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let mut value = self.read_base_place(frame_index, &place.base, span)?;
-        for projection in &place.projections {
+        // PERF: index loop; the projection iterator paid a `next` call per step.
+        let projections = &place.projections;
+        let mut index = 0;
+        while index < projections.len() {
+            let Some(projection) = projections.get(index) else {
+                break;
+            };
             value = self.project(value, projection, span)?;
+            index += 1;
         }
         Ok(value)
     }
@@ -4176,19 +4202,49 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         value: Value,
         span: Span,
     ) -> Result<(), RunnerError> {
-        if place.projections.is_empty() {
-            return self.write_base_place(frame_index, &place.base, value, span);
-        }
+        self.write_projections_at(frame_index, &place.base, &place.projections, value, span)
+    }
 
-        let parent = MirPlace {
-            base: place.base.clone(),
-            projections: place.projections[..place.projections.len() - 1].to_vec(),
+    /// PERF: the projected-write walk recurses on projection slices instead of
+    /// rebuilding a parent `MirPlace` (one `Vec` clone) per nesting level.
+    fn write_projections_at(
+        &mut self,
+        frame_index: usize,
+        base: &MirPlaceBase,
+        projections: &[MirProjection],
+        value: Value,
+        span: Span,
+    ) -> Result<(), RunnerError> {
+        let Some(last) = projections.len().checked_sub(1) else {
+            return self.write_base_place(frame_index, base, value, span);
         };
-        // `is_empty()` returned above, so the last projection is present.
-        let last = &place.projections[place.projections.len() - 1];
-        let mut current = self.read_place_at(frame_index, &parent, span)?;
-        current = self.project_write(current, last, value, span)?;
-        self.write_place_at(frame_index, &parent, current, span)
+        // `last` came from `len - 1`, so both slices are in range.
+        let parent = &projections[..last];
+        let projection = &projections[last];
+        let mut current = self.read_projections_at(frame_index, base, parent, span)?;
+        current = self.project_write(current, projection, value, span)?;
+        self.write_projections_at(frame_index, base, parent, current, span)
+    }
+
+    /// `read_place_at` split so the projected-write walk can read a parent
+    /// prefix without rebuilding a `MirPlace`.
+    fn read_projections_at(
+        &mut self,
+        frame_index: usize,
+        base: &MirPlaceBase,
+        projections: &[MirProjection],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let mut value = self.read_base_place(frame_index, base, span)?;
+        let mut index = 0;
+        while index < projections.len() {
+            let Some(projection) = projections.get(index) else {
+                break;
+            };
+            value = self.project(value, projection, span)?;
+            index += 1;
+        }
+        Ok(value)
     }
 
     /// Follow caller aliases to the owning base, then narrow floats/copy register-class storage
@@ -4471,6 +4527,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Read a specific frame's local, recursively following parameter aliases. An absent frame,
     /// ID hole, or unwritten slot is an error; a present unit value is an initialized slot.
+    #[inline]
     fn read_local_at(
         &self,
         frame_index: usize,
@@ -4515,6 +4572,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     }
 
     /// Clone an initialized temporary in the active frame; absent/unwritten IDs are errors.
+    #[inline]
     fn read_temp(&self, id: MirTempId, span: Span) -> Result<Value, RunnerError> {
         self.frames
             .last()
@@ -4526,6 +4584,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Retrieve a cached computed value. Validation restricts legal value-ID reads to their
     /// defining block; this lookup is not a dominance or initialization analysis.
+    #[inline]
     fn read_value(&self, id: MirValueId, span: Span) -> Result<Value, RunnerError> {
         self.frames
             .last()
@@ -4874,12 +4933,21 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             return value::bits_binop(&left, &right, op, bits, span);
         }
         let modular = self.modular_word_width(result_ty);
+        // PERF: the modular-origin probes (two operand type resolutions each)
+        // only feed the wrapping-word Mul product and the Div/Mod zero-divisor
+        // check, and a modular word operand cannot appear under a float or
+        // decimal result width (the checker keeps families apart). Skip them
+        // everywhere their result is never read.
+        let modular_probe = matches!(op, MirBinOp::Mul | MirBinOp::Div | MirBinOp::Mod)
+            && !width.is_float()
+            && !width.is_decimal();
         // Range-based typing can erase the `wrapping<u64>` result type from a
-        // bitwise intermediate. When that value feeds multiplication, keep
-        // the word's modular product instead of trapping before the wrapping
+        // bitwise intermediate. When that value feeds multiplication, keep the
+        // word's modular product instead of trapping before the wrapping
         // destination store.
         if modular.is_none()
             && op == MirBinOp::Mul
+            && modular_probe
             && let Some(NumericWidth::U64) = self
                 .operand_modular_word_width(lhs)
                 .or_else(|| self.operand_modular_word_width(rhs))
@@ -4909,7 +4977,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         // the checked `numerus` dispatch below reports its own division issue.
         // A nonzero divisor runs the exact integer math and reduces at the
         // store, exactly as any other wrapping intermediate does.
-        let modular_origin = self.operand_is_modular_word(lhs) || self.operand_is_modular_word(rhs);
+        let modular_origin = modular_probe
+            && (self.operand_is_modular_word(lhs) || self.operand_is_modular_word(rhs));
         if let Some(error) = modular_zero_divisor(op, &right, modular_origin, span) {
             return Err(error);
         }

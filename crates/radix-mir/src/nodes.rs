@@ -212,6 +212,7 @@ impl MirType {
     }
 
     #[must_use]
+    #[inline]
     pub fn semantic_id(self) -> TypeId {
         self.semantic
     }
