@@ -4969,7 +4969,9 @@ impl FunctionBuilder<'_> {
 
     /// Walk supported struct/container target types, accumulating per-definition defaults.
     ///
-    /// Only array, map-value, set, tensor, and option wrappers recurse; other type families stop.
+    /// Every `Alias`/`Ref` layer is peeled, not just one: a target may be reached
+    /// through an alias of an alias. Only array, map-value, set, tensor, and option
+    /// wrappers recurse; other type families stop.
     fn collect_type_struct_defaults(
         &mut self,
         ty: TypeId,
@@ -4977,10 +4979,10 @@ impl FunctionBuilder<'_> {
         defaults: &mut Vec<MirStructFieldDefaults>,
         span: Span,
     ) -> Option<()> {
-        let ty = match self.types.get(ty) {
-            Type::Alias(_, inner) | Type::Ref(_, inner) => *inner,
-            _ => ty,
-        };
+        let mut ty = ty;
+        while let Type::Alias(_, inner) | Type::Ref(_, inner) = self.types.get(ty) {
+            ty = *inner;
+        }
         match self.types.get(ty).clone() {
             Type::Struct(def_id) => self.collect_struct_defaults(def_id, seen, defaults, span),
             Type::Array(inner)
@@ -6925,6 +6927,10 @@ mod imported_default_test;
 #[cfg(test)]
 #[path = "unary_mut_param_test.rs"]
 mod unary_mut_param_test;
+
+#[cfg(test)]
+#[path = "alias_chain_defaults_test.rs"]
+mod alias_chain_defaults_test;
 
 #[cfg(test)]
 #[path = "omitted_optional_test.rs"]
