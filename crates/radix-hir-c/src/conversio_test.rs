@@ -169,6 +169,25 @@ fn a_decimal_store_recovery_takes_the_failed_store() {
     assert!(code.contains(" ? faber_dec_of(faber_v"), "{code}");
 }
 
+#[test]
+fn decimal_store_recovery_effect_is_sequenced_with_its_sibling() {
+    let code = emitted(
+        "fn backup() → d64 {\n    print \"recovery\"\n    return -1.0\n}\nfn combine(d64 left, d64 right) → d64 {\n    return left + right\n}\nmain {\n    let d64 top ← 1.0\n    let d64 other ← 2.0\n    combine((top + 1.0) ↦ d64 ⊥ (backup()), other)\n}",
+    );
+    assert!(
+        code.contains("f_backup()"),
+        "the fallback remains in the store:\n{code}"
+    );
+    assert!(
+        code.contains("faber_dec faber_t1 = (__extension__"),
+        "the effectful conversion is bound before the sibling argument:\n{code}"
+    );
+    assert!(
+        code.contains("faber_dec faber_t2 = l_other; f_combine(faber_t1, faber_t2);"),
+        "the call consumes the ordered temporaries:\n{code}"
+    );
+}
+
 /// An integer `↦ d64` stores too: the scaled carrier is range-checked,
 /// never a silent scale-0 value (the runner's widen row, pinned end to end
 /// by the decimal channel exemplum).
