@@ -37,6 +37,94 @@ fn row<'a>(
 }
 
 #[test]
+fn scalar_helper_closure_matches_batch_rules_on_small_graphs() {
+    use super::kernel_eligibility::close_dependency_candidates;
+    use handroll::{FxHashMap, FxHashSet};
+    use radix_hir::DefId;
+
+    let initial: FxHashSet<_> = (1..=9).map(DefId).collect();
+    let dependencies = FxHashMap::from_iter([
+        (DefId(1), vec![DefId(2), DefId(3)]),
+        (DefId(2), vec![DefId(4)]),
+        (DefId(3), vec![DefId(4)]),
+        (DefId(4), vec![DefId(99)]),
+        (DefId(5), vec![DefId(6)]),
+        (DefId(6), vec![DefId(5)]),
+        (DefId(7), Vec::new()),
+        (DefId(8), vec![DefId(7), DefId(7)]),
+        (DefId(9), vec![DefId(100)]),
+    ]);
+    let mut batch = initial.clone();
+    loop {
+        let rejected: Vec<_> = batch
+            .iter()
+            .filter(|id| {
+                dependencies
+                    .get(id)
+                    .is_some_and(|edges| edges.iter().any(|edge| !batch.contains(edge)))
+            })
+            .copied()
+            .collect();
+        if rejected.is_empty() {
+            break;
+        }
+        for id in rejected {
+            batch.remove(&id);
+        }
+    }
+    let mut worklist = initial.clone();
+    close_dependency_candidates(&mut worklist, &initial, |id| {
+        dependencies.get(&id).cloned().unwrap_or_default()
+    });
+    assert_eq!(worklist, batch);
+    assert_eq!(
+        worklist,
+        FxHashSet::from_iter([DefId(5), DefId(6), DefId(7), DefId(8)])
+    );
+
+    let mut empty = FxHashSet::default();
+    let work = close_dependency_candidates(&mut empty, &FxHashSet::default(), |_| Vec::new());
+    assert_eq!(empty, FxHashSet::default());
+    assert_eq!(work, Default::default());
+}
+
+#[test]
+fn scalar_helper_dependency_closure_work_is_linear_on_a_large_rejected_chain() {
+    use super::kernel_eligibility::close_dependency_candidates;
+    use handroll::{FxHashMap, FxHashSet};
+    use radix_hir::DefId;
+
+    let count = 4_000_u32;
+    let mut candidates: FxHashSet<_> = (0..count).map(|id| DefId(id + 1)).collect();
+    let unrelated = DefId(20_000);
+    candidates.insert(unrelated);
+    let known = candidates.clone();
+    let dependencies: FxHashMap<_, _> = (0..count)
+        .map(|id| {
+            let target = if id + 1 == count {
+                DefId(30_000)
+            } else {
+                DefId(id + 2)
+            };
+            (DefId(id + 1), vec![target])
+        })
+        .collect();
+    let work = close_dependency_candidates(&mut candidates, &known, |id| {
+        dependencies.get(&id).cloned().unwrap_or_default()
+    });
+
+    assert_eq!(candidates, FxHashSet::from_iter([unrelated]));
+    let vertices = count as usize + 1;
+    let edges = count as usize;
+    assert!(
+        work.candidate_checks + work.dependency_checks + work.propagation_checks
+            <= 4 * (vertices + edges)
+    );
+    assert_eq!(work.candidate_checks, vertices);
+    assert_eq!(work.dependency_checks, edges);
+}
+
+#[test]
 fn kernel_eligibility_direct_two_hop_and_unused_helpers() {
     let fixture = analyze_ok(
         r"
