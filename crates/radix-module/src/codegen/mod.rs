@@ -13,7 +13,7 @@
 //!
 //! # Invariants
 //!
-//! - Backends receive `HIR` only after [`reject_hir_errors`] proves that recovery
+//! - Backends receive `HIR` only after `reject_hir_errors` proves that recovery
 //!   expressions are absent.
 //! - The shared [`Codegen`] trait does not prescribe formatting, naming, or
 //!   runtime strategy; those are backend policies.

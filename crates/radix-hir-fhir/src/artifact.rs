@@ -578,7 +578,7 @@ pub struct FunctionProvenanceTableWire {
 ///
 /// Old artifacts fail closed by design: `decode.rs` has no compatibility
 /// decoder, so any schema mismatch (v1–v6) is rejected as
-/// [`HirArtifactError::UnsupportedSchemaVersion`] before the payload is
+/// `HirArtifactError::UnsupportedSchemaVersion` before the payload is
 /// interpreted — never a confusing field-layout error.
 ///
 /// v5 (EOT-3W): the unreleased `HirExpressionKind::Transfer` (EOT-3M) and

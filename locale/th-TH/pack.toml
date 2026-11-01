@@ -4381,7 +4381,7 @@ help = "ตรวจสอบว่า clang ทำงานได้และ�
 # plain source language — the kernel calls and buffers the reader wrote.
 [diagnostics.PKG001.issues.device_dependency_cycle]
 message = "เคอร์เนลเหล่านี้ขึ้นต่อกัน: `{writer}` เขียนและ `{reader}` อ่าน{?buffer| `|` เดียวกัน}."
-help = "{?writer_at|การเขียนอยู่ที่ |. |}{?reader_at|การอ่านอยู่ที่ |. |}กำหนด tensor ของค่านั้นแยกต่างหากระหว่างสองการเรียก หรือจัดลำดับการเรียกให้การอ่านเกิดก่อนการเขียนที่ตามมา"
+help = "{?writer_at|การเขียนอยู่ที่ |. }{?reader_at|การอ่านอยู่ที่ |. }กำหนด tensor ของค่านั้นแยกต่างหากระหว่างสองการเรียก หรือจัดลำดับการเรียกให้การอ่านเกิดก่อนการเขียนที่ตามมา"
 
 [diagnostics.PKG001.issues.device_buffer_uninitialized]
 message = "เคอร์เนลอ่าน `{buffer}` ก่อนที่ค่าใดจะถูกเก็บไว้ในมัน"
