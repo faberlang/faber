@@ -69,7 +69,7 @@ pub fn plan_for_collection_op(
 /// carries, or `None` for a kernel whose op set is elementwise-only (no
 /// recipe).
 ///
-/// The emitters use this to cross-check a [`DeviceProgram`] kernel's **carried**
+/// The emitters use this to cross-check a `DeviceProgram` kernel's **carried**
 /// plan against the MIR function it was built from: a carried recipe that
 /// disagrees with the function's typed op facts fails closed (A3) instead of
 /// emitting a body that contradicts the declared plan.
