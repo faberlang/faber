@@ -503,7 +503,7 @@ fn resolve_path_templates(
 /// is the package root itself, so it short-circuits the member-path machinery
 /// (a bare `CurDir` normalizes to an empty path, which `resolve_package_member`
 /// correctly rejects as naming nothing). All other values are rejected earlier
-/// by [`validate_compiler_manifest`].
+/// by `validate_compiler_manifest`.
 /// # Errors
 /// Returns an error when the input or persisted artifact is invalid.
 pub fn resolve_source_root(
