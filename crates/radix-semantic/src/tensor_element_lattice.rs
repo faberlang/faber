@@ -1,23 +1,40 @@
-//! Canonical tensor element types and lattice pair enumeration for conversio tests.
+//! Canonical numeric tensor-element fixtures and ordered conversion-pair enumeration.
 //!
-//! WHY: `tensor<A> ↦ tensor<B>` policy lives in `numeric_width::tensor_element_conversio_allowed`.
-//! Tests enumerate every distinct element type and pair so typecheck/codegen cannot drift from
-//! the scalar widening/narrowing lattice without a deliberate policy change.
+//! This catalog removes spelling duplicates for default widths so tests can count semantic
+//! pairs rather than aliases. Acceptance comes from
+//! `numeric_width::tensor_element_conversio_allowed`; this file is not a second conversion policy.
+//! Fixture labels and source/type spellings feed conversion tests, while type IDs are interned
+//! into a caller-owned table as needed.
+//!
+//! Helpers may extend that table and its equality caches. They do not run the generated
+//! source, emit target code, or report diagnostics. `tensor_element_lattice_test` pins pair
+//! counts; an emission-class count alone does not prove a backend accepts or executes a pair.
 
 use super::numeric_width;
 use super::{NumericWidth, Primitive, TypeId, TypeTable};
 
-/// One spellable `tensor<T>` element type in the v1 lattice (bare defaults, no alias duplicates).
+/// One canonical spelling of a numeric tensor element for conversion fixtures.
+///
+/// Type construction uses private primitive/width fields rather than the public strings.
+/// Display and fixture spellings do not themselves establish target support.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TensorElementSpec {
+    /// Stable fixture key, distinguishing numeric family and non-default width.
     pub label: &'static str,
+    /// Faber element spelling inserted verbatim by `conversio_source`.
     pub faber: &'static str,
+    /// Rust scalar spelling for consumers comparing expected element representations.
     pub rust: &'static str,
+    // Bare defaults use `None`; omitting their sized aliases prevents duplicate semantic pairs.
     prim: Primitive,
     width: Option<NumericWidth>,
 }
 
-/// Distinct element types: bare `numerus`/`fractus` plus non-default sized widths only.
+/// Ordered canonical numeric element catalog: bare `numerus`/`fractus` and non-default widths.
+///
+/// Bare entries stand for `i64` and `f64`; their sized aliases are intentionally absent.
+/// Enumeration uses the slice order and includes identity pairs. This is not a catalog of
+/// every legal nonnumeric tensor element.
 pub const SPECS: &[TensorElementSpec] = &[
     TensorElementSpec {
         label: "numerus",
@@ -91,7 +108,10 @@ pub const SPECS: &[TensorElementSpec] = &[
     },
 ];
 
-/// Resolve a lattice spec to a `TypeTable` entry.
+/// Intern the spec's primitive/default or sized numeric type into `types`.
+///
+/// Returns an ID meaningful only in that table; repeated construction may reuse an entry.
+/// Does not validate a tensor shape or construct a tensor type.
 pub fn element_type_id(types: &mut TypeTable, spec: &TensorElementSpec) -> TypeId {
     match spec.width {
         Some(width) => types.sized_numeric(spec.prim, width),
@@ -99,7 +119,10 @@ pub fn element_type_id(types: &mut TypeTable, spec: &TensorElementSpec) -> TypeI
     }
 }
 
-/// Policy oracle: whether `tensor<from> ↦ tensor<to>` is accepted at typecheck.
+/// Query element-conversion policy for an ordered source/destination pair.
+///
+/// Interns both element types into `types` and delegates to the shared numeric-width policy.
+/// `true` establishes element compatibility only, not shape compatibility or backend support.
 pub fn conversio_allowed(
     types: &mut TypeTable,
     from: &TensorElementSpec,
@@ -110,7 +133,11 @@ pub fn conversio_allowed(
     numeric_width::tensor_element_conversio_allowed(types, from_id, to_id)
 }
 
-/// Whether codegen should emit `.convert_elements` (allowed and not assignable widening identity).
+/// Whether an allowed pair has structurally unequal element types.
+///
+/// Tests use this as the `.convert_elements` emission class: identity needs no conversion,
+/// while allowed width changes do. This checks equality, not assignability, and does not
+/// inspect emitted code. Both element types are interned into `types`.
 pub fn needs_convert_elements(
     types: &mut TypeTable,
     from: &TensorElementSpec,
@@ -122,7 +149,11 @@ pub fn needs_convert_elements(
         && !types.equals(from_id, to_id)
 }
 
-/// Faber `incipit` source for one element-width conversio pair.
+/// Build an illustrative Faber `incipit` fixture for one ordered element-conversion pair.
+///
+/// The source uses rank-zero tensor annotations and a `vacua` initializer, then converts
+/// to the destination element. Strings are inserted verbatim without parsing or compiling, even
+/// for pairs the policy rejects. Reader-locale selection belongs to the test caller.
 #[must_use]
 pub fn conversio_source(from: &TensorElementSpec, to: &TensorElementSpec) -> String {
     format!(
@@ -131,7 +162,11 @@ pub fn conversio_source(from: &TensorElementSpec, to: &TensorElementSpec) -> Str
     )
 }
 
-/// Count lattice pairs by acceptance and codegen emission class.
+/// Count the Cartesian product of `SPECS`, including identity pairs, in catalog order.
+///
+/// Returns `(allowed, rejected, converts)`, where `allowed + rejected == SPECS.len().pow(2)`
+/// and `converts` counts allowed pairs with unequal element types. Populates `types` as the
+/// pair queries require; no parsing, emission, or runtime acceptance is tested here.
 pub fn lattice_pair_counts(types: &mut TypeTable) -> (usize, usize, usize) {
     let mut allowed = 0usize;
     let mut rejected = 0usize;
