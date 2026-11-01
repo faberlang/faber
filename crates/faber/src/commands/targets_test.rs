@@ -253,8 +253,8 @@ fn rendered_table_contains_capability_rows_under_full_build() {
     assert!(
         table
             .lines()
-            .any(|line| line.starts_with("clif ") && line.contains("leaves=clock")),
-        "clif must declare the clock leaf and no other:\n{table}"
+            .any(|line| line.starts_with("clif ") && line.contains("leaves=fs,stdio,process,clock ")),
+        "clif must declare exactly the fs, stdio, process and clock leaves it lowers:\n{table}"
     );
     // Capability truth under the default build: device-runtime is compiled,
     // so it reports its row.
