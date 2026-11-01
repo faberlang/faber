@@ -296,7 +296,156 @@ impl<'a> FieldOrder<'a> {
 
 // Runtime carriers and shared storage
 
+/// Immutable UTF-8 text with character-count metadata computed once at construction.
+///
+/// Clones share the backing allocation, so read-only length and slice operations do not
+/// rescan or copy the complete string. Text mutations produce a fresh value and metadata.
+#[derive(Debug)]
+struct TextData {
+    bytes: String,
+    scalar_len: usize,
+    ascii: bool,
+}
+
+#[derive(Clone)]
+pub struct Text {
+    data: Rc<TextData>,
+}
+
+impl std::fmt::Debug for Text {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_str(), formatter)
+    }
+}
+
+impl Text {
+    /// Store text and record its scalar count and ASCII status in one byte pass.
+    #[must_use]
+    pub fn new(text: String) -> Self {
+        let mut scalar_len = 0;
+        let mut ascii = true;
+        for byte in text.bytes() {
+            ascii &= byte.is_ascii();
+            scalar_len += usize::from(byte & 0b1100_0000 != 0b1000_0000);
+        }
+        Self {
+            data: Rc::new(TextData {
+                bytes: text,
+                scalar_len,
+                ascii,
+            }),
+        }
+    }
+
+    /// Concatenate immutable strings while deriving metadata from the operand metadata.
+    ///
+    /// The joined bytes must be copied into their new allocation, but no additional full
+    /// scan is needed to recompute scalar length or ASCII status.
+    #[must_use]
+    pub fn concat(&self, other: &Self) -> Self {
+        let mut bytes = String::with_capacity(self.len() + other.len());
+        bytes.push_str(self.as_str());
+        bytes.push_str(other.as_str());
+        Self {
+            data: Rc::new(TextData {
+                bytes,
+                scalar_len: self.scalar_len() + other.scalar_len(),
+                ascii: self.is_ascii() && other.is_ascii(),
+            }),
+        }
+    }
+
+    /// Unicode scalar count, retained from construction.
+    #[must_use]
+    pub fn scalar_len(&self) -> usize {
+        self.data.scalar_len
+    }
+
+    /// Whether the immutable backing text contains only ASCII bytes.
+    #[must_use]
+    pub fn is_ascii(&self) -> bool {
+        self.data.ascii
+    }
+
+    /// Borrow the UTF-8 contents without copying.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.data.bytes
+    }
+}
+
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<&str> for Text {
+    fn from(text: &str) -> Self {
+        Self::new(text.to_owned())
+    }
+}
+
+impl std::ops::Deref for Text {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        self.as_str()
+    }
+}
+
+impl std::fmt::Display for Text {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl PartialEq for Text {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<str> for Text {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for Text {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<String> for Text {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<Text> for String {
+    fn eq(&self, other: &Text) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialOrd for Text {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Text {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl Eq for Text {}
+
 /// Interpreter carrier, not a complete semantic type or serialized representation.
+
 ///
 /// `Clone` shares `Rc` cells; [`Self::copied_register_class`] and [`Self::deep_copy`]
 /// implement explicit copy boundaries. Definition and MIR IDs require the owning program;
@@ -322,8 +471,8 @@ pub enum Value {
     Float(f64),
     /// Boolean payload; display spelling comes from the printing function's tokens.
     Bool(bool),
-    /// Owned UTF-8 text; one scalar may also use ASCII or character carriers.
-    Str(String),
+    /// Immutable UTF-8 text with cached ASCII and Unicode-scalar metadata.
+    Str(Text),
     /// Compact ASCII scalar (`'x'`, `s[i]`), also used for ASCII `littera` values.
     /// Producers must restrict the byte to `0..=0x7f`; this enum does not check it.
     Ascii(u8),
@@ -1449,7 +1598,7 @@ impl MapKey {
             MapKey::UInt(v) => Value::UInt(*v),
             MapKey::Magnus(v) => Value::Magnus(Rc::new(v.clone())),
             MapKey::Bool(v) => Value::Bool(*v),
-            MapKey::Str(v) => Value::Str(v.clone()),
+            MapKey::Str(v) => Value::Str(v.clone().into()),
             MapKey::Instans(nanos, precision) => {
                 Value::Instans(Instans::from_nanos(*nanos, *precision))
             }
@@ -2233,7 +2382,7 @@ impl Value {
             // Canonical `Magnus` is always beyond the 64-bit keys above.
             Value::Magnus(v) => Ok(MapKey::Magnus((**v).clone())),
             Value::Bool(v) => Ok(MapKey::Bool(*v)),
-            Value::Str(v) => Ok(MapKey::Str(v.clone())),
+            Value::Str(v) => Ok(MapKey::Str(v.to_string())),
             Value::Instans(value) => Ok(MapKey::Instans(value.nanos(), value.praecisio())),
             Value::Ascii(b) => Ok(MapKey::Str(char::from(*b).to_string())),
             Value::Char(ch) => Ok(MapKey::Str(ch.to_string())),
@@ -3661,7 +3810,7 @@ pub fn add_values(
         return decimal_numeric_binop(left, right, MirBinOp::Add, width, span);
     }
     match (left, right) {
-        (Value::Str(left), Value::Str(right)) => Ok(Value::Str(format!("{left}{right}"))),
+        (Value::Str(left), Value::Str(right)) => Ok(Value::Str(left.concat(&right))),
         (left, right) => numeric_binop(left, right, MirBinOp::Add, |a, b| a + b, width, span),
     }
 }
@@ -3902,7 +4051,7 @@ pub fn scalar_text_index(text: &str, index: usize, span: Span) -> Result<Value, 
     if ch.is_ascii() {
         ascii1_from_scalar(ch, span)
     } else {
-        Ok(Value::Str(ch.to_string()))
+        Ok(Value::Str(ch.to_string().into()))
     }
 }
 
@@ -3920,16 +4069,14 @@ pub(crate) fn proven_position(index: &Value) -> Option<usize> {
 }
 
 /// Text of a value a `textus` consumer accepts. A scalar bracket projection
-/// (`s[i]`) carries the compact one-byte `Value::Ascii` because MIR places have
-/// no static type for the runner to widen by; every `Str`-only consumer
-/// can use this helper so both carriers mean the same text. Moves an owned `Str` without
-/// copying; an ASCII carrier allocates one scalar's UTF-8 text. `None` means another
-/// carrier, including `Char`, not an empty string or a failed Unicode conversion.
+/// (`s[i]`) carries compact `Value::Ascii`; consumers get a shared immutable text value
+/// without copying an existing `Str`. An ASCII carrier allocates one scalar's text. `None`
+/// means another carrier, including `Char`, not empty text or failed Unicode conversion.
 #[must_use]
-pub fn as_text_str(value: Value) -> Option<String> {
+pub fn as_text_str(value: Value) -> Option<Text> {
     match value {
         Value::Str(text) => Some(text),
-        Value::Ascii(byte) => Some(char::from(byte).to_string()),
+        Value::Ascii(byte) => Some(char::from(byte).to_string().into()),
         _ => None,
     }
 }

@@ -181,7 +181,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 let block = &frame.blocks[index];
                 (block.handler, block.error_place.clone())
             };
-            self.write_place(&error_place, Value::Str(fault.text), span)?;
+            self.write_place(&error_place, Value::Str(fault.text.into()), span)?;
             self.set_active_block(handler, span);
             return Ok(StatementOutcome::FrameReturned);
         }

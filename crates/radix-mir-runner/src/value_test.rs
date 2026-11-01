@@ -189,8 +189,8 @@ fn mixed_carrier_list_equality_is_element_canonical() {
     ))])));
     assert!(values_equal(&nested_int, &nested_uint));
     assert!(values_equal(
-        &Value::Tuple(vec![Value::Int(1), Value::Str("a".to_owned())]),
-        &Value::Tuple(vec![Value::UInt(1), Value::Str("a".to_owned())])
+        &Value::Tuple(vec![Value::Int(1), Value::Str("a".into())]),
+        &Value::Tuple(vec![Value::UInt(1), Value::Str("a".into())])
     ));
     let vector_int = Value::Vector(Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2)])));
     let vector_uint = Value::Vector(Rc::new(RefCell::new(vec![Value::UInt(1), Value::UInt(2)])));
@@ -213,12 +213,12 @@ fn scalar_get_ascii1_equals_textus_literal() {
     // joins the carriers by character value per the Textus `accipe` contract.
     let span = Span::default();
     let ch = scalar_text_index("abc", 0, span).expect("in-range ASCII index");
-    assert!(values_equal(&ch, &Value::Str("a".to_owned())));
-    assert!(values_equal(&Value::Str("a".to_owned()), &ch));
-    assert!(!values_equal(&ch, &Value::Str("b".to_owned())));
+    assert!(values_equal(&ch, &Value::Str("a".into())));
+    assert!(values_equal(&Value::Str("a".into()), &ch));
+    assert!(!values_equal(&ch, &Value::Str("b".into())));
     // Multi-byte / non-ASCII textus is never equal to a one-byte carrier.
-    assert!(!values_equal(&ch, &Value::Str("ab".to_owned())));
-    assert!(!values_equal(&ch, &Value::Str("é".to_owned())));
+    assert!(!values_equal(&ch, &Value::Str("ab".into())));
+    assert!(!values_equal(&ch, &Value::Str("é".into())));
 }
 
 #[test]
@@ -465,7 +465,7 @@ fn tuple_value_keys_by_its_parts_and_reads_back() {
     // D3.2: a composite `iuncta` key hashes by value, so an equal tuple
     // built elsewhere finds the same entry.
     let span = Span::default();
-    let key = Value::Tuple(vec![Value::Str("east".to_owned()), Value::Int(2024)])
+    let key = Value::Tuple(vec![Value::Str("east".into()), Value::Int(2024)])
         .to_key(span)
         .expect("tuple of hashable parts is a key");
     assert_eq!(
@@ -490,8 +490,8 @@ fn class_value_map_keys_compare_by_fields_not_allocation() {
     let mut interner = radix_lexer::Interner::new();
     let name = interner.intern("name");
     let def = radix_hir::DefId(6301);
-    let first = Value::Struct(def, field_map(&[(name, Value::Str("a".to_owned()))]));
-    let second = Value::Struct(def, field_map(&[(name, Value::Str("a".to_owned()))]));
+    let first = Value::Struct(def, field_map(&[(name, Value::Str("a".into()))]));
+    let second = Value::Struct(def, field_map(&[(name, Value::Str("a".into()))]));
     let first_key = first.to_key(Span::default()).expect("hashable class key");
     let second_key = second.to_key(Span::default()).expect("equal class key");
     assert_eq!(first_key, second_key);
@@ -502,7 +502,7 @@ fn class_value_map_keys_compare_by_fields_not_allocation() {
     assert!(matches!(
         second_key.to_value(),
         Value::Struct(found, fields)
-            if found == def && fields.borrow().get(&name) == Some(&Value::Str("a".to_owned()))
+            if found == def && fields.borrow().get(&name) == Some(&Value::Str("a".into()))
     ));
 }
 
@@ -534,7 +534,7 @@ fn record_with_text_field_quotes_it() {
     let mut interner = radix_lexer::Interner::new();
     let (name, n) = (interner.intern("name"), interner.intern("n"));
     let record = Value::Record(
-        field_map(&[(name, Value::Str("x".to_owned())), (n, Value::Int(3))]),
+        field_map(&[(name, Value::Str("x".into())), (n, Value::Int(3))]),
         std::rc::Rc::from([name, n]),
     );
     let empty = handroll::FxHashMap::default();

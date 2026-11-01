@@ -360,7 +360,7 @@ fn json_genus_fields_do_not_coerce_strings_booleans_or_fractional_floats() {
     let shape = json_genus_shape(&mut types);
     let context = json_genus_context(&types, &interner, &shape);
 
-    let string_for_f64 = json_genus_document(Value::Str("1.4".to_owned()), Value::Int(100));
+    let string_for_f64 = json_genus_document(Value::Str("1.4".into()), Value::Int(100));
     let bool_for_int = json_genus_document(Value::Float(1.4), Value::Bool(true));
     let float_for_int = json_genus_document(Value::Float(1.4), Value::Float(100.5));
     let numeric_string_in_list = json_object(&[
@@ -370,7 +370,7 @@ fn json_genus_fields_do_not_coerce_strings_booleans_or_fractional_floats() {
         (
             "leaves",
             Value::Array(Rc::new(RefCell::new(vec![
-                json_object(&[("ratio", Value::Str("2.5".to_owned()))]),
+                json_object(&[("ratio", Value::Str("2.5".into()))]),
                 json_object(&[("ratio", Value::Float(3.5))]),
             ]))),
         ),
@@ -841,7 +841,7 @@ fn json_genus_nullable_fields_decode_values_null_and_absence_for_each_carrier() 
             &interner,
             json,
             genus,
-            json_object(&[("value", Value::Str("not a number".to_owned()))]),
+            json_object(&[("value", Value::Str("not a number".into()))]),
         );
         assert!(
             invalid.is_err(),
@@ -1018,13 +1018,13 @@ fn json_genus_invalid_nullable_container_payload_fails_as_one_conversion() {
                     Value::Array(Rc::new(RefCell::new(vec![
                         Value::Int(1),
                         Value::Nil,
-                        Value::Str("bad".to_owned()),
+                        Value::Str("bad".into()),
                     ])))
                 } else {
                     json_object(&[
                         ("present", Value::Int(1)),
                         ("null", Value::Nil),
-                        ("invalid", Value::Str("bad".to_owned())),
+                        ("invalid", Value::Str("bad".into())),
                     ])
                 };
                 json_object(&[("values", payload)])

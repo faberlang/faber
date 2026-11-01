@@ -379,7 +379,7 @@ fn error_text(data: &Value) -> String {
         return fault_message(&kind, &path);
     }
     match data {
-        Value::Str(text) => text.clone(),
+        Value::Str(text) => text.to_string(),
         Value::Int(value) => value.to_string(),
         Value::Float(value) => value.to_string(),
         Value::Bool(value) => value.to_string(),
@@ -405,11 +405,11 @@ fn leaf_error_facts(data: &Value) -> Option<(String, String)> {
     };
     let entries = entries.borrow();
     let kind = match entries.get(&MapKey::Str("kind".to_owned())) {
-        Some(Value::Str(kind)) => kind.clone(),
+        Some(Value::Str(kind)) => kind.to_string(),
         _ => return None,
     };
     let path = match entries.get(&MapKey::Str("path".to_owned())) {
-        Some(Value::Str(path)) => path.clone(),
+        Some(Value::Str(path)) => path.to_string(),
         _ => return None,
     };
     Some((kind, path))
@@ -453,8 +453,8 @@ pub(crate) fn database_error_facts(data: &Value) -> Option<Vec<(String, String)>
         };
         let value = match value {
             Value::Nil => continue,
-            Value::Str(value) => value.clone(),
-            Value::Int(value) => value.to_string(),
+            Value::Str(value) => value.to_string(),
+            Value::Int(value) => value.to_string().into(),
             Value::UInt(value) => value.to_string(),
             _ => return None,
         };
@@ -543,8 +543,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         for (&symbol, ty) in declared {
             let value = match self.interner.resolve(symbol) {
                 "id" | "created_ms" | "from" | "trace" => Value::Nil,
-                "parent_id" => Value::Str(conversation.id.to_string()),
-                "call" => Value::Str(conversation.route.clone()),
+                "parent_id" => Value::Str(conversation.id.to_string().into()),
+                "call" => Value::Str(conversation.route.clone().into()),
                 "data" => data.take().unwrap_or(Value::Nil),
                 "status" => {
                     let Type::Enum(status) = self.types.get(ty.semantic_id()) else {
@@ -690,9 +690,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             (
                 SermoTier::Unrouted,
                 Vec::new(),
-                Some(SermoTerminal::Error(Value::Str(format!(
-                    "unsupported ad route {route}"
-                )))),
+                Some(SermoTerminal::Error(Value::Str(
+                    format!("unsupported ad route {route}").into(),
+                ))),
                 None,
             )
         };
@@ -748,7 +748,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 Err(error) => {
                     return Ok((
                         Vec::new(),
-                        Some(SermoTerminal::Error(Value::Str(error.message))),
+                        Some(SermoTerminal::Error(Value::Str(error.message.into()))),
                         None,
                     ));
                 }

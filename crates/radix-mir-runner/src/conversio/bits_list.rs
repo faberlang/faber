@@ -268,7 +268,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 .collect::<Option<String>>(),
         };
         match decoded {
-            Some(text) => Ok(Value::Str(text)),
+            Some(text) => Ok(Value::Str(text.into())),
             None => self.recover_or_fail(recovery, span, "bits list to textus conversion failed"),
         }
     }
