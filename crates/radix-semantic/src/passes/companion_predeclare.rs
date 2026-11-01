@@ -16,7 +16,7 @@
 //! INVARIANTS
 //! ==========
 //! - Companion `DefId`s use the `0x8000_0000` high-bit scheme shared with
-//!   [`RadixLaneMetadata::allocate_companion_def_id`].
+//!   `RadixLaneMetadata::allocate_companion_def_id`.
 //! - Only functions that carry **both** `@ radix lane "air"` and
 //!   `@ radix backward "name"` are pre-registered.
 //! - This pass does **not** emit diagnostics for malformed `@ radix`

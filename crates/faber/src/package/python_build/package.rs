@@ -328,7 +328,8 @@ fn failable_facts(analysis: &AnalyzedModule) -> FailableFacts {
 /// when the path itself cannot (`../other`, a frontmatter group, or segments
 /// that need Python identifier sanitization). Imports the analysis did not
 /// resolve to a sibling (libraries, target natives) keep the textual
-/// transform.
+/// transform. A missing identity table returns an empty override map. Empty segment vectors are
+/// skipped rather than mapped to `__init__`; later inserts for a raw path replace earlier entries.
 fn sibling_import_modules(analysis: &AnalyzedModule) -> std::collections::BTreeMap<String, String> {
     let mut modules = std::collections::BTreeMap::new();
     let Some(identities) = analysis.package_import_identities.as_ref() else {

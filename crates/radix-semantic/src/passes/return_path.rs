@@ -10,7 +10,7 @@
 //!
 //! This pass owns exactly that contract. It runs after typecheck, when
 //! expression/statement types and function result types are settled, and after
-//! [`exhaustive`], reusing that pass's coverage helper to decide whether a
+//! `exhaustive`, reusing that pass's coverage helper to decide whether a
 //! `discerne` can fall out the bottom for an uncovered value.
 //!
 //! TERMINATION MODEL
