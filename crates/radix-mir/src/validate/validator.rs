@@ -29,7 +29,7 @@ use radix_types::FuncSig;
 /// patched program passes validation again.
 ///
 /// Callers that already hold a program and a known-good context can call
-/// [`ValidatedMir::new`], which re-runs validation to produce the token.
+/// `ValidatedMir::new`, which re-runs validation to produce the token.
 ///
 /// Empty-context substitution is impossible: the constructor consumes the
 /// context, so a bare `MirValidationContext::new(types)` can never produce
@@ -44,7 +44,7 @@ pub struct ValidatedMir<'a> {
     validation: MirValidationContext<'a>,
 }
 
-/// An owned, thread-movable form of a [`ValidatedMir`].
+/// An owned, thread-movable form of a `ValidatedMir`.
 ///
 /// A `ValidatedMir` is not `Send` because its context may hold the type table
 /// behind an `Rc`. [`ValidatedMir::detach`] deep-clones the program and the
@@ -138,7 +138,7 @@ fn detached_fields_are_send(context: MirValidationContext<'static>, program: Mir
 }
 
 impl DetachedMir {
-    /// Re-create a [`ValidatedMir`] from the detached parts.
+    /// Re-create a `ValidatedMir` from the detached parts.
     ///
     /// `detach` only deep-clones a program and context that already passed
     /// validation, so this goes through the same private constructor as
@@ -404,7 +404,7 @@ impl<'a> ValidatedMir<'a> {
 /// references, while the context provides the semantic type table and signature
 /// metadata needed to prove those references are coherent.
 /// # Errors
-/// Returns an error when validation or type resolution fails. See [`Vec<MirValidationError`].
+/// Returns an error when validation or type resolution fails. See `Vec<MirValidationError`.
 pub fn validate_program(
     program: &MirProgram,
     context: &MirValidationContext<'_>,

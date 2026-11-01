@@ -283,7 +283,7 @@ pub struct LogicalSignature {
 /// One optional library selection and its launch bind facts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibrarySelection {
-    /// Index into [`DeviceProgram`]`::kernels` or the compiled schedule.
+    /// Index into `DeviceProgram``::kernels` or the compiled schedule.
     pub kernel_index: usize,
     /// The logical body selected by the executor. `None` retains the
     /// generated-kernel fallback for a recipe not yet owned by library v0.
@@ -1387,7 +1387,7 @@ pub fn executor_plan_extension_v2(
 
 /// One typed buffer slot in a launch descriptor.
 ///
-/// A program fact snapshot of a [`DeviceResource`]: the binding indices, the
+/// A program fact snapshot of a `DeviceResource`: the binding indices, the
 /// versioned shape, and the slot access. Hosts bind buffers from these typed
 /// facts — never by parsing emitted MSL/LLVM/PTX (A3).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1412,7 +1412,7 @@ pub struct LaunchBufferSlot {
 /// fact; nothing is inferred from emitted text (A3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelLaunchDescriptor {
-    /// Index into [`DeviceProgram`]`::kernels`.
+    /// Index into `DeviceProgram``::kernels`.
     pub kernel_index: usize,
     /// Target-neutral logical entry name (backends map it to their syntax).
     pub entry: String,

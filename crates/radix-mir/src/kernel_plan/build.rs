@@ -415,7 +415,7 @@ impl CollectionKernelPlan {
     ///
     /// Like the transformer recipes, the filum sum has **no**
     /// `CollectionOpContract` variant: the declaration facts come from the
-    /// [`MirIntrinsic::FilumReduce`] runtime call the module lowering emitted
+    /// `MirIntrinsic::FilumReduce` runtime call the module lowering emitted
     /// (filum metadata, term-body MIR, coordinate binders), and `length` is
     /// the source buffer's element count resolved from the kernel signature
     /// — never guessed from the body. The tree-floor facts
@@ -703,7 +703,7 @@ impl CollectionKernelPlan {
             // no static grid/shared-memory structure — every algorithmic
             // fact (last-axis constraint, epsilon const/finite, affine
             // operand shapes, element counts) is a resolution-time typed
-            // check in [`CollectionKernelPlan::from_transformer_op`].
+            // check in `CollectionKernelPlan::from_transformer_op`.
             // U2 head-axis: a batched row-softmax image additionally pins
             // the batch/mask counts law.
             CollectionKernelPlan::RowSoftmax(plan) => validate_row_softmax_plan(plan),
@@ -711,7 +711,7 @@ impl CollectionKernelPlan {
             // structure — every algorithmic fact (axis/epsilon/gamma-width,
             // pos/dim/row-width, table/id dims, causal extents) is a
             // resolution-time typed check in
-            // [`CollectionKernelPlan::from_transformer_op`]; the static
+            // `CollectionKernelPlan::from_transformer_op`; the static
             // validators pin the positive-dimension floors.
             CollectionKernelPlan::Gather(plan) => validate_gather_plan(plan),
             CollectionKernelPlan::RmsNormalization(plan)
