@@ -1,7 +1,13 @@
-//! Semantic passes — re-exported from `radix-semantic::passes`.
+//! Test-build facade for semantic passes and module-level import proofs.
 //!
-//! Pipeline-shaped tests that need the driver or a backend stay hosted here.
+//! Production pass implementations and execution order belong to
+//! `radix-semantic`, especially `analyze_with_cli`; this file does not schedule
+//! passes or certify analysis. Its re-exports preserve pass paths for tests,
+//! while local suites exercise import seams, privacy, and typecheck-to-codegen
+//! behavior through the module driver. Fixtures and assertions own any effects
+//! and failures; loading this registry itself performs no work.
 
+/// Pass APIs owned by `radix_semantic::passes`, with their original contracts.
 pub use radix_semantic::passes::*;
 
 #[cfg(test)]
@@ -12,6 +18,7 @@ mod import_seam_test;
 #[path = "member_privacy_seam_test.rs"]
 mod member_privacy_seam_test;
 
+/// Driver-backed typechecking integration suites, not the production typechecker.
 #[cfg(test)]
 #[path = "typecheck/mod.rs"]
 pub mod typecheck;

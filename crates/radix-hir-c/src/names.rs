@@ -1,45 +1,54 @@
-//! C identifier policy: ASCII-only, case-sensitive uniqueness.
+//! ASCII identifier allocation for the C emitter's binding and item scopes.
 //!
-//! User bindings arrive already prefixed by the shared policy
-//! ([`radix_codegen_shared::names::prefixed_binding_name`]: `l_` for locals,
-//! `p_` for parameters), as on the Rust, Go, TypeScript, Swift, Python and
-//! Haskell targets. The prefix is what keeps a Faber name out of C's reserved
-//! space: no C keyword, no reserved `_X` / `__x` identifier, and no object-like
-//! macro of `<stdio.h>`, `<stdint.h>` or `<inttypes.h>` starts with `l_` or
-//! `p_`, so a Faber local named `char`, `stdout` or `INT64_MAX` is `l_char`,
-//! `l_stdout`, `l_INT64_MAX` and needs no keyword table.
+//! Callers supply names already prefixed for their role: locals/parameters use the shared
+//! `prefixed_binding_name` policy (`l_`/`p_`), and item emission selects its own prefixes.
+//! `sanitize_ident` performs lossy character replacement; this module adds exact, case-sensitive
+//! collision tracking. It does not resolve symbols, choose linkage, or check C keywords.
 //!
-//! EDGE: POSIX reserves the `_t` suffix for type names its headers may add
-//! (`l_size_t`). A block-scope variable cannot be broken by a later typedef of
-//! that name, and no header defines an `l_`/`p_` type, so it is accepted.
+//! Each `Namer` owns its reservation set, with no implicit parent scope. `lib.rs` and `items.rs`
+//! create separate entry/function and file-scope allocators and reserve imported C symbols.
+//! With valid nonreserved prefixes, claimed names remain ASCII identifiers and avoid ordinary
+//! C keywords and leading-underscore reserved spellings. Foreign header/macro collisions beyond
+//! that prefix policy are not verified here. Only the reservation set changes; there is no I/O
+//! or diagnostic channel. Declarations and references retain the chosen strings in emitter maps.
 
 use handroll::FxHashSet;
 use radix_codegen_shared::sanitize_ident;
 
-/// Claims unique identifiers within one C scope. C identifiers are
-/// case-sensitive, so uniqueness is exact.
+/// Allocate unique sanitized names within a caller-chosen C scope.
+/// Reservations include both explicit `reserve` calls and successful claims. A fresh/default
+/// allocator is empty; cloning copies its reservations but does not share later claims.
+/// Prefix validity is the caller's responsibility, not something this set enforces.
 #[derive(Clone, Default)]
 pub(crate) struct Namer {
+    /// Sanitized spellings already unavailable for claims, including imported symbols.
     taken: FxHashSet<String>,
 }
 
 impl Namer {
-    /// The scope of `main`.
+    /// Create an empty allocator, used for entry bodies, functions, and file-scope items.
+    /// No runtime names, C keywords, or parent-scope names are reserved automatically.
     pub(crate) fn program_scope() -> Self {
         Self::default()
     }
 
-    /// Reserve a spelling without claiming a new one: an imported function's
-    /// C symbol occupies the file-scope namespace of the importing unit, so a
-    /// private function that would sanitize to the same spelling must take a
-    /// distinct name instead of replacing the import every call reaches.
+    /// Reserve a spelling without choosing an alternative or returning a name.
+    /// Sanitizes with `l_` as the empty-input fallback; repeated reservations are harmless.
+    /// Item collection uses this before claiming private names so they cannot collide with
+    /// an imported function's C symbol. Reserving after a claim does not rename that claim.
     pub(crate) fn reserve(&mut self, name: &str) {
         self.taken.insert(sanitize_ident(name, "l_"));
     }
 
-    /// Claim a sanitized, unique spelling of a prefixed binding name. Two
-    /// Faber names can sanitize to one C name (`l_café`, `l_cafè`), so a
-    /// repeat takes a numeric suffix.
+    /// Sanitize a prefixed name, reserve it, and return an owned spelling unused by this allocator.
+    /// Non-ASCII/invalid characters become underscores; empty input falls back to `l_`. On
+    /// collision, tries `_1`, `_2`, and so on, checking full spellings including earlier suffixes.
+    /// Distinct Unicode names can therefore collide, while `l_x` and `l_X` remain distinct.
+    /// This does not add a role prefix or escape keywords: callers must supply a safe prefix.
+    ///
+    /// # Panics
+    /// Exhausting the `u32` suffix counter can panic with overflow checks enabled; there is no
+    /// structured exhaustion error.
     pub(crate) fn claim(&mut self, prefixed: &str) -> String {
         let base = sanitize_ident(prefixed, "l_");
         let mut candidate = base.clone();
