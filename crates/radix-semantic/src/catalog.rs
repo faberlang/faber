@@ -1,6 +1,6 @@
 //! Shared diagnostic catalog helpers (specs live in `radix-diagnostics`).
 //!
-//! Provides lookup and quoting utilities for [`DiagnosticArg`] slices used
+//! Provides lookup and quoting utilities for `DiagnosticArg` slices used
 //! during catalog rendering. Does not own the spec tables themselves;
 //! those are defined in `catalog_syntax`, `catalog_semantic`, and the
 //! leaf `radix-diagnostics` crate.
