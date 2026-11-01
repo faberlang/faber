@@ -31,7 +31,7 @@
 //! is not constant.
 //!
 //! Folding replaces `HirConst::value`; the authored initializer is kept on
-//! [`HirStatic::authored`] so Faber re-emission prints the source, not the
+//! `HirStatic::authored` so Faber re-emission prints the source, not the
 //! folded value.
 //!
 //! A `praefixum { … }` initializer (D8.4) is not evaluated here: the driver
