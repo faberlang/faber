@@ -1111,7 +1111,7 @@ pub fn explicit_output_subchain_signature(
 
 /// Whether a subchain's data-flow surface carries a run-time-shaped buffer:
 /// any non-vacuum param type or any outputs local type whose tensor shape has
-/// a run-time extent ([`crate::tensor_type::Dim::Runtime`]). Callers use this
+/// a run-time extent (`crate::tensor_type::Dim::Runtime`). Callers use this
 /// to pick the runtime-aware [`elementwise_subchain_signature_for_emission`]
 /// over the literal-only ABI synthesis, whose buffer element counts cannot
 /// carry a run-time extent. A param/local type that is not a tensor (e.g. a
@@ -1140,7 +1140,7 @@ pub fn subchain_has_runtime_shaped_buffer(
 /// (the first at binding 0, the rest as extra inputs at the following
 /// bindings), then the outputs bind — the primary as the signature output,
 /// each additional consumed output as an extra output — all sized by
-/// [`data_flow_element_ty_and_count_or_runtime`] so a run-time-shaped tensor
+/// `data_flow_element_ty_and_count_or_runtime` so a run-time-shaped tensor
 /// binds at the [`crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT`] marker instead
 /// of failing the literal-dimension law. A run-time-shaped surface appends one
 /// count-one `u32` [`MirKernelResourceKind::RuntimeExtent`] channel after the

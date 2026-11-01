@@ -9,14 +9,14 @@
 //! Single-launch coverage is deliberately bounded: elementwise, gather, and unbatched row softmax
 //! use output element counts; lane grids use their named source; transpose uses the first read
 //! resource; tree reductions use plan partials; single-lane bodies use one lane; matmul uses the
-//! call's tile grid. [`launch_stages_for_call`] adds two-stage whole-grid reduction and three-stage
-//! scan. Other plans return [`GEOMETRY_PLAN_NOT_COVERED`] instead of guessed dimensions.
+//! call's tile grid. `launch_stages_for_call` adds two-stage whole-grid reduction and three-stage
+//! scan. Other plans return `GEOMETRY_PLAN_NOT_COVERED` instead of guessed dimensions.
 //!
 //! Callers supply an already admitted, internally consistent plan and correctly ordered resources.
 //! The common single-launch checks enforce resource count, any declared rank, nonzero extents,
 //! and checked element products, but do not compare declared literal axes or all operand/output
 //! relationships. Scan has its own checks. Geometry derivation is not complete call validation or
-//! a target-specific hardware-limit check. Errors are returned as structured [`GeometryError`]
+//! a target-specific hardware-limit check. Errors are returned as structured `GeometryError`
 //! values without emitting diagnostics or doing I/O.
 //!
 //! [`generic_1d_workgroup`] owns generic block sizing, and the ABI owns per-axis ceiling division;
