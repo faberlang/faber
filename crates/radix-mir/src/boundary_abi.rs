@@ -410,7 +410,7 @@ pub struct MemberKernel {
 }
 
 /// The program-level role of one typed [`CallBinding`] — the wire/typed
-/// mirror of `BufferRole` (DDCP3-U4).
+/// mirror of [`BufferRole`] (DDCP3-U4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CallBindingRole {

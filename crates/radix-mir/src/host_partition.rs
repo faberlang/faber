@@ -7,9 +7,9 @@
 //! Given one analyzed and validated MIR program, this surface partitions the
 //! package into the **host side** (ordinary functions that become the native
 //! executable) and the **device side** (explicit device kernels — functions
-//! whose `shader_stage` is `MirKernelShaderStage::Compute`, the `@ nucleum`
+//! whose `shader_stage` is [`MirKernelShaderStage::Compute`], the `@ nucleum`
 //! entry surface), and derives one **typed, target-neutral
-//! `DeviceProgram`** for the device side from typed facts only (NGAB0
+//! [`DeviceProgram`]** for the device side from typed facts only (NGAB0
 //! §Partition/§Abi: identity/type/lifetime facts are never reconstructed from
 //! emitted LLVM/MSL/PTX text or naming conventions).
 //!
@@ -20,16 +20,16 @@
 //!   (the function's source name) — a carried fact, never a text-derived
 //!   symbol.
 //! - **Resources**: one typed storage-buffer slot per ABI kernel resource
-//!   (`MirKernelResource` → `DeviceResource` via the shared ABI synthesis
-//!   `MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry`).
+//!   (`MirKernelResource` → [`DeviceResource`] via the shared ABI synthesis
+//!   [`MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry`]).
 //!   Every slot carries its element type, element count, binding indices,
 //!   role, and access as typed facts.
 //! - **Launches**: the ordered launch sequence over the device kernels.
 //! - **Lifetimes**: program lifetime [`DeviceProgramLifetime::SingleRun`];
 //!   per-buffer lifetime `PerProgram` (one-shot boundary call, host copies
 //!   in/out around the single run).
-//! - **Observations**: an explicit `ResultBuffer` row for each output-role
-//!   buffer, read back at `ObservationCadence::EndOfRun`.
+//! - **Observations**: an explicit [`ResultBuffer`] row for each output-role
+//!   buffer, read back at [`ObservationCadence::EndOfRun`].
 //! - **Boundary calls**: the declared cross-boundary calls — one host
 //!   function invokes one prepared submission region containing one or more
 //!   kernels ([`BoundaryCall`], NGAB0-R1 granularity). This is the NGAB0
@@ -213,7 +213,7 @@ impl HostPartition {
 /// Derive the host/device partition of a validated MIR program.
 ///
 /// The device side is every function whose `shader_stage` is
-/// `MirKernelShaderStage::Compute` (the `@ nucleum` entry surface); the host
+/// [`MirKernelShaderStage::Compute`] (the `@ nucleum` entry surface); the host
 /// side is every other function. A package with no compute kernels yields an
 /// empty partition (`has_device() == false`) — no device payload.
 ///
@@ -221,22 +221,22 @@ impl HostPartition {
 /// callers that lower kernel closures pass their explicit metadata carrier
 /// through [`derive_host_partition_with_metadata`].
 ///
-/// The typed `DeviceProgram` is composed from the shared ABI synthesis, the
+/// The typed [`DeviceProgram`] is composed from the shared ABI synthesis, the
 /// shared plan pass, and the shared schema — never from emitted text:
 ///
-/// - per kernel: `MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry`
-///   (typed storage-buffer slots), `kernel_plan_for_function` (the typed
+/// - per kernel: [`MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry`]
+///   (typed storage-buffer slots), [`kernel_plan_for_function`] (the typed
 ///   `MirCollectionOp → CollectionKernelPlan` bridge; a body with no recipe
-///   op resolves to `CollectionKernelPlan::Elementwise`), and
-///   `KernelLaunchPlan::from_signature_and_function` (the shared
+///   op resolves to [`CollectionKernelPlan::Elementwise`]), and
+///   [`KernelLaunchPlan::from_signature_and_function`] (the shared
 ///   workgroup/dispatch/launch derivation);
-/// - resources: `DeviceResource::from_kernel_resource` maps each ABI
+/// - resources: [`DeviceResource::from_kernel_resource`] maps each ABI
 ///   storage-buffer resource onto a typed device-program slot (role from
-///   `BufferRole::from_abi_role`, element type/count carried from the
+///   [`BufferRole::from_abi_role`], element type/count carried from the
 ///   resource);
-/// - observations: one `ResultBuffer` per declared observation-point
+/// - observations: one [`ResultBuffer`] per declared observation-point
 ///   buffer, produced by its kernel's launch at
-///   `ObservationCadence::PerStep` (a single-run program's per-execution
+///   [`ObservationCadence::PerStep`] (a single-run program's per-execution
 ///   readback);
 /// - the composed program passes [`DeviceProgram::validate`] or derivation
 ///   fails closed.

@@ -3399,7 +3399,7 @@ fn gather_u32_ids_function(
 /// check each resource against its own extents, not demand that every
 /// resource be launch-bound because one extent is. A run-time table with
 /// literal ids (`[Runtime, 64]` / `[1]` / `[1, 64]`) and a literal table with
-/// run-time ids (`[7, 64]` / ``Runtime`` / `[Runtime, 64]`) resolve the Gather
+/// run-time ids (`[7, 64]` / `[Runtime]` / `[Runtime, 64]`) resolve the Gather
 /// recipe end to end (signature builder → planner), while a shape
 /// incompatibility still fails closed.
 #[test]

@@ -199,7 +199,7 @@ pub fn walk_program<V: MirVisitor>(visitor: &mut V, program: &MirProgram) {
 
 /// Fallibly walk all functions in program storage order.
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_program<V: FallibleMirVisitor>(
     visitor: &mut V,
     program: &MirProgram,
@@ -228,7 +228,7 @@ pub fn walk_function<V: MirVisitor>(visitor: &mut V, function: &MirFunction) {
 
 /// Fallibly walk a function's declarations and blocks in deterministic storage order.
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_function<V: FallibleMirVisitor>(
     visitor: &mut V,
     function: &MirFunction,
@@ -258,7 +258,7 @@ pub fn walk_block<V: MirVisitor>(visitor: &mut V, block: &MirBlock) {
 
 /// Fallibly walk straight-line statements before the block terminator.
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_block<V: FallibleMirVisitor>(
     visitor: &mut V,
     block: &MirBlock,
@@ -307,7 +307,7 @@ pub fn walk_stmt<V: MirVisitor>(visitor: &mut V, stmt: &MirStatement) {
 
 /// Fallibly walk the children of one statement without crossing block boundaries.
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_stmt<V: FallibleMirVisitor>(
     visitor: &mut V,
     stmt: &MirStatement,
@@ -383,7 +383,7 @@ pub fn walk_terminator<V: MirVisitor>(visitor: &mut V, terminator: &MirTerminato
 
 /// Fallibly walk operands and places owned by a terminator, but not successor blocks.
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_terminator<V: FallibleMirVisitor>(
     visitor: &mut V,
     terminator: &MirTerminator,
@@ -433,7 +433,7 @@ pub fn walk_value<V: MirVisitor>(visitor: &mut V, value: &MirValue) {
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_value<V: FallibleMirVisitor>(
     visitor: &mut V,
     value: &MirValue,
@@ -459,7 +459,7 @@ pub fn walk_operand<V: MirVisitor>(visitor: &mut V, operand: &MirOperand) {
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_operand<V: FallibleMirVisitor>(
     visitor: &mut V,
     operand: &MirOperand,
@@ -479,7 +479,7 @@ pub fn walk_place<V: MirVisitor>(visitor: &mut V, place: &MirPlace) {
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_place<V: FallibleMirVisitor>(
     visitor: &mut V,
     place: &MirPlace,
@@ -501,7 +501,7 @@ pub fn walk_callee<V: MirVisitor>(visitor: &mut V, callee: &MirCallee) {
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_callee<V: FallibleMirVisitor>(
     visitor: &mut V,
     callee: &MirCallee,
@@ -531,7 +531,7 @@ pub fn walk_runtime_call<V: MirVisitor>(visitor: &mut V, call: &MirRuntimeCall) 
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_runtime_call<V: FallibleMirVisitor>(
     visitor: &mut V,
     call: &MirRuntimeCall,
@@ -578,7 +578,7 @@ pub fn walk_aggregate<V: MirVisitor>(visitor: &mut V, aggregate: &MirAggregate) 
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_aggregate<V: FallibleMirVisitor>(
     visitor: &mut V,
     aggregate: &MirAggregate,
@@ -627,7 +627,7 @@ pub fn walk_option_op<V: MirVisitor>(visitor: &mut V, op: &MirOptionOp) {
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_option_op<V: FallibleMirVisitor>(
     visitor: &mut V,
     op: &MirOptionOp,
@@ -663,7 +663,7 @@ pub fn walk_option_chain_link<V: MirVisitor>(visitor: &mut V, link: &MirOptionCh
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns an error when validation or type resolution fails. See [`V::Error`].
 pub fn try_walk_option_chain_link<V: FallibleMirVisitor>(
     visitor: &mut V,
     link: &MirOptionChainLink,
