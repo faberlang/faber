@@ -4,7 +4,10 @@
 //! child or returns a diagnostic. Time and process identity reduce collisions, while
 //! `create_dir` supplies exclusivity even when the wall clock repeats. Returned paths have
 //! no automatic cleanup guard: callers own removal, publication, and any permission policy.
-//! Staging and rename/rollback decisions live in the calling build or tooling module.
+//! Staging and rename/rollback decisions live in the calling build or tooling module. The parent
+//! is trusted: exclusive creation protects against reusing the final candidate name, not against
+//! symlink redirection of ancestors or concurrent changes to the parent. Nothing is printed and
+//! no subprocess is started here.
 
 use std::fs;
 use std::io;
@@ -16,7 +19,8 @@ use radix::module::diagnostics::Diagnostic;
 /// Read wall-clock nanoseconds since the Unix epoch as a naming nonce, not a monotonic clock.
 ///
 /// Values may repeat or decrease; callers must use exclusive creation rather than assume
-/// uniqueness.
+/// uniqueness. The value has nanosecond units, not a guarantee of nanosecond clock resolution;
+/// it is not secret or suitable as a security token.
 ///
 /// # Errors
 /// Returns a package diagnostic if the system clock precedes the epoch.
@@ -36,6 +40,8 @@ pub(super) fn process_nanos() -> Result<u128, Box<Diagnostic>> {
 /// `parent` must already exist and `label` must be a single path-safe name fragment; neither
 /// is created or sanitized here. Success transfers cleanup responsibility to the caller.
 /// Permissions follow `fs::create_dir` and the host's defaults, not a private-mode guarantee.
+/// The returned path retains `parent`'s spelling, so it is relative if `parent` is relative.
+/// Neither a failed candidate nor an existing directory at that name is removed by this helper.
 ///
 /// # Errors
 /// Retries only `AlreadyExists`, up to 128 names. Returns a diagnostic for clock failure,

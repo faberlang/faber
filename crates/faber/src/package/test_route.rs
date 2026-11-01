@@ -10,7 +10,9 @@
 //! a larger stack; timeout returns a diagnostic without cancelling the detached worker. Spawn
 //! failure uses the same refusal path, while a joined worker panic resumes on the caller.
 //! These helpers read source/manifest files and create a thread, but do not execute tests or
-//! print diagnostics; `commands::test` owns those later steps.
+//! print diagnostics; `commands::test` owns those later steps. Only the receiver wait is timed:
+//! input normalization, filter preparation, discovery, configuration cloning, and thread setup
+//! happen first. Joining a worker that has sent its result may also extend the overall call.
 
 use radix::module::diagnostics::Diagnostic;
 use radix::module::driver::Config;
@@ -25,7 +27,8 @@ use std::time::Duration;
 /// Default 30-second wait for the analysis worker, excluding the descent snapshot.
 ///
 /// Unlike between-module budget checks, a receiver timeout can return even when one module
-/// never completes. It bounds the caller's wait, not the worker's lifetime.
+/// never completes. It limits waiting for a result, not the worker's lifetime or the complete
+/// analysis adapter's elapsed time.
 pub(crate) const PACKAGE_TEST_ANALYZE_BUDGET: Duration = Duration::from_secs(30);
 
 /// Extra stack for recursive analysis, in bytes; independent of the wall-clock budget.
@@ -42,7 +45,8 @@ const MAX_DESCENT_NAMES: usize = 24;
 /// Returns `None` only for a non-`.proba` input with both lists empty, meaning no source filter.
 /// An explicit file always produces `Some`, even if an exclusion subsequently rejects it.
 /// Discovery chooses the source root, falling back to the input's parent on failure; discovery
-/// errors are not diagnosed here.
+/// errors are not diagnosed here. The `.proba` classification is based on the path spelling;
+/// this helper does not require the named file to exist or enumerate individual test cases.
 pub fn test_source_filter_for_input(
     input: &Path,
     include: Vec<String>,
@@ -76,7 +80,8 @@ pub fn test_source_filter_for_input(
 /// # Errors
 /// Returns analysis diagnostics on compiler failure. Timeout or worker-spawn failure returns
 /// one `package_test_analyze_budget_exceeded` diagnostic with the discovery snapshot. The
-/// snapshot itself is not timed, and a timed-out worker is not cancelled.
+/// snapshot itself is not timed, and a timed-out worker is not cancelled. Analysis errors that
+/// arrive after timeout are discarded rather than replacing the already returned refusal.
 ///
 /// # Panics
 /// Resumes a worker panic if the worker is joined before returning.
@@ -91,7 +96,8 @@ pub fn analyze_package_for_tests(
 /// Use the same analysis route with a caller-selected worker wait duration.
 ///
 /// Intended for focused timeout tests. The cloned configuration and filter belong to the
-/// worker so it may outlive this call.
+/// worker so it may outlive this call. Caller-thread local state is not cloned into that
+/// thread; product analysis seams are constructed inside the worker.
 ///
 /// # Errors
 /// Returns compiler diagnostics or the same budget/spawn refusal as `analyze_package_for_tests`.
@@ -124,10 +130,13 @@ pub(crate) fn analyze_package_for_tests_with_budget(
     .unwrap_or_else(|()| Err(vec![bounded_analyze_diagnostic(budget, &descent)]))
 }
 
-/// Run owned work on an 8 MiB-stack thread and wait at most `budget` for its result.
+/// Run owned work on an 8 MiB-stack thread with a `budget` timeout on receiving its result.
 ///
-/// A successful result is joined before return. On timeout the join handle is dropped, not
-/// cancelled, so the worker may continue effects after this function returns.
+/// A received result is joined before return; joining and thread teardown are outside the
+/// receiver timeout, so `budget` is not a strict elapsed-time bound for this function. On
+/// timeout the join handle is dropped, not cancelled: the worker may continue effects after
+/// this function returns. Each call has its own worker and budget, with no shared concurrency
+/// limit. The owned closure must be safe to finish even if its result is never observed.
 ///
 /// # Errors
 /// `Err(())` conflates timeout, spawn failure, and disconnection after a normal worker exit.
@@ -169,7 +178,7 @@ where
 /// Empty name lists may mean no test files or a discovery error; this is not an analysis log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TestRouteDescent {
-    /// Absolute, display-form input path after product path normalization.
+    /// Display-form input path after product normalization, normally absolute.
     pub input: String,
     /// Include patterns only; empty means no include restriction, not that excludes are empty.
     pub include: Vec<String>,
@@ -220,7 +229,9 @@ pub(crate) fn test_route_descent(
 /// Build the budget refusal with millisecond duration and capped source lists as arguments.
 ///
 /// An empty include list renders as `(all)`, which does not account for exclusions. Does not
-/// print, rerun discovery, or distinguish a worker-spawn failure from an elapsed budget.
+/// print, rerun discovery, or distinguish a worker-spawn failure from an elapsed budget. The
+/// lists explain source selection, not which module the worker reached before it stopped
+/// responding; the snapshot is taken before that worker starts.
 pub(crate) fn bounded_analyze_diagnostic(
     budget: Duration,
     descent: &TestRouteDescent,
