@@ -1,15 +1,17 @@
-//! `itera ex` / `itera de` element typing (D19.4).
+//! Loop binding types for value (`itera ex`) and key/index (`itera de`) iteration.
 //!
-//! Every iterable source binds its real element type; there is no silent
-//! `numerus` fallback. `copia<T>` binds `T` (unspecified order, D19.2).
-//! Text binds `littera`, one Unicode scalar, on every backend (D10.1/D10.2 —
-//! [`TypeChecker::text_element_type`]); bytes bind `octetus` (`numerus<u8>`),
-//! the same row as `octeti[i]` ([`TypeChecker::byte_element_type`]). A source with no iteration surface — a user `genus`, a scalar, a
-//! generic parameter — is `itera_source_not_iterable`: per D19.5 a user type
-//! that should be iterable exposes a method returning a cursor.
+//! The expression checker supplies a source type after resolving inference and aliases
+//! and peeling access markers, then installs the returned type on the loop binding.
+//! Range (`itera ab`) typing and `apud` coordinate mode/arity checks live in `expr`.
+//! IDs here belong to the checker's type arena; this module does not inspect the source
+//! expression or bind a lexical name itself.
 //!
-//! `itera ab` (range bounds) and the `apud` arity/mode rules are checked by
-//! the caller before this dispatch.
+//! Unsupported sources emit a type-mismatch issue and return `error_type`, never an
+//! invented element type. An incoming error type is propagated silently. Successful
+//! dispatch establishes a binding type, not support for every source shape in a backend.
+//! Set and text value iteration also intern carriers needed by `radix-mir-lower`'s
+//! read-only type-table lookups. All effects are in-memory types and diagnostics;
+//! execution order and iteration mechanics belong to lowering and runtime consumers.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -19,25 +21,41 @@ use radix_lexer::Span;
 
 use super::expr::ISSUE_CURSOR_ITERATION_REQUIRES_EX;
 
+/// Issue emitted when source-type dispatch has no iteration surface for the mode.
 pub(super) const ISSUE_ITERA_SOURCE_NOT_ITERABLE: &str = "itera_source_not_iterable";
 
 impl TypeChecker<'_> {
-    /// Element row of text iteration and text cursors (D10.1): `littera`.
-    /// `ascii[i]` binds the same row (D10.3); `textus[i]` keeps its
-    /// `ascii<1>` row until operator fork F5 rules on its index unit.
+    /// Return the arena's `littera` type for text iteration and text cursors.
+    ///
+    /// The element denotes one Unicode scalar, not a UTF-8 byte. ASCII scalar
+    /// indexing uses this same type; general text indexing is checked separately
+    /// in `access` and does not inherit this result. No diagnostic is emitted.
     pub fn text_element_type(&mut self) -> TypeId {
         self.littera_type()
     }
 
-    /// Element row of an `octeti` scalar index and of byte iteration:
-    /// `octetus ≡ numerus<u8>` (D10.4).
+    /// Intern the unsigned eight-bit numeric type for byte iteration and indexing.
+    ///
+    /// Returns `numerus<u8>` in this checker's arena, independently of buffer
+    /// capacity or text encoding. No bounds check or diagnostic is performed.
     pub fn byte_element_type(&mut self) -> TypeId {
         self.types
             .sized_numeric(Primitive::Numerus, NumericWidth::U8)
     }
 
-    /// Binding type for an `itera ex` / `itera de` over `dispatch_ty` (already
-    /// peeled of alias and access markers). `itera ab` never reaches here.
+    /// Select the loop binding type from a normalized source and iteration mode.
+    ///
+    /// Callers must resolve aliases/inference and peel access markers before
+    /// passing `dispatch_ty`, and handle `Ab` separately. `Ex` selects elements
+    /// (map/ledger values); `De` selects map/ledger keys or `numerus` indices for
+    /// other recognized collections. Cursors require `Ex`; enums admit only
+    /// `Ex` and return the enum type itself. Generic and nominal struct types
+    /// are not probed for user-defined iteration methods.
+    ///
+    /// Unsupported dispatch emits an issue at `span` and returns `error_type`;
+    /// an existing error type adds no issue. Set/text `Ex` cases also intern
+    /// snapshot/cursor carrier types for lowering. This does not check coordinate
+    /// arity, cursor error/async handling, iteration order, or backend support.
     pub(super) fn itera_element_type(
         &mut self,
         dispatch_ty: TypeId,
@@ -52,9 +70,8 @@ impl TypeChecker<'_> {
             Type::Map(_, value) | Type::Ledger(_, value) if ex => value,
             Type::Map(key, _) | Type::Ledger(key, _) => key,
             Type::Cursor(inner) | Type::AsyncCursor(inner, _) if ex => inner,
-            // An `ordo` source iterates its own members in declared order
-            //; the element is the enum itself. `de` over an
-            // enum stays refused below.
+            // Enum value iteration binds members as their own nominal type;
+            // key/index iteration has no corresponding enum surface.
             Type::Enum(_) if ex => dispatch_ty,
             Type::Cursor(_) | Type::AsyncCursor(_, _) => {
                 self.error_issue(
@@ -64,12 +81,9 @@ impl TypeChecker<'_> {
                 );
                 self.error_type
             }
-            // Value iteration over element-carrying collections. Queue FIFO /
-            // stack top-first order is a MIR law; `copia` order is
-            // unspecified (D19.2). Tensor, matrix, vector and sparse sources
-            // bind their element; the `apud` arity rule (checked by the
-            // caller) owns shape admission, and MIR stays the decline site
-            // for shapes it cannot walk.
+            // Element typing does not establish a walk for every shape. The
+            // caller owns coordinate admission; lowering can still decline an
+            // unsupported collection or shape without inventing an element type.
             Type::Queue(inner)
             | Type::BoundedQueue { element: inner, .. }
             | Type::Stack(inner)
@@ -105,8 +119,8 @@ impl TypeChecker<'_> {
                 self.types.array(element);
                 element
             }
-            // `de` over any other iterable binds its index; MIR admits only
-            // the lista/tabula index surfaces and declines the rest.
+            // Index iteration has a numeric binding type even for sources whose
+            // index walk is not currently represented in MIR lowering.
             ref kind if matches!(mode, HirIteraMode::De) && is_iterable_kind(kind) => {
                 self.numerus_type()
             }
@@ -122,7 +136,11 @@ impl TypeChecker<'_> {
     }
 }
 
-/// Whether `kind` has an iteration surface at all (independent of mode).
+/// Recognize collection/text sources eligible for the fallback `De` index type.
+///
+/// Cursors and enums are intentionally absent: their mode-specific branches
+/// above either return an element for `Ex` or issue a diagnostic. This predicate
+/// promises neither an execution order nor an implemented lowering route.
 fn is_iterable_kind(kind: &Type) -> bool {
     matches!(
         kind,

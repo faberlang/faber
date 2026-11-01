@@ -1,4 +1,40 @@
-//! Suite-configured target toolchains and compiler inspection lanes.
+//! Recipe-driven corpus execution: every corpus target that builds or runs
+//! emitted code with outside tools, plus the compiler-inspection lanes.
+//!
+//! `cmd_corpus` dispatches here for any target that is not a built-in
+//! executor (`runner`, `clif-jit`) and has no dedicated module (`rust`,
+//! `canonical`, `gpu`). The suite's `[targets.<name>]` recipe in
+//! `corpus.toml` names the lane's mode and its commands:
+//!
+//! * `external` — emit with this faber, then run the recipe `build` and `run`
+//!   commands against the emitted source (the default mode);
+//! * `build` — the same, stopping after `build`: nothing is executed;
+//! * `emit` — judge only the emit step;
+//! * `mir` — print MIR through a `faber mir` child; no build or run;
+//! * `roundtrip` — re-emit Faber source twice and require stabilization
+//!   (needs the `hir-faber` feature of this binary);
+//! * `none` — every case must be pinned not-applicable; an applicable case
+//!   is a configuration error reported as a failing row.
+//!
+//! Ownership: this module owns emission routing, staging the case directory
+//! (emitted source, recipe `files`, `links`), running the recipe commands,
+//! and judging each phase against the case's pin. Suite and case loading,
+//! recipe validation against `corpus.toml`, the bounded child runner, and
+//! the run-kind oracles live in the parent `corpus` module; case selection
+//! lives in `selection`; the built-in executors live in their sibling
+//! modules.
+//!
+//! Boundary in: validated `Case`s and a `SuiteTarget` recipe, the suite root,
+//! and this binary's own path. Boundary out: one JSON row per case plus a
+//! summary row on stdout (a parseable JSON-lines stream; the human summary
+//! goes to stderr), and exit 0 for a passing summary, 1 for a failing one.
+//! Harness-level problems — a bad invocation, an unusable recipe, a
+//! workspace that cannot be created — exit earlier through the parent's
+//! `fail_*` helpers with their own statuses.
+//!
+//! Effects: files and symlinks under `<suite>/target/corpus/<target>` (each
+//! case owns `case_NNNN`, cleared before use), child processes for emit,
+//! prepare, build and run, and process-group kills on timeout.
 
 use super::{Case, Outcome, SUITE_STEP_TIMEOUT, SuiteTarget, ms, run_bounded, summary_status};
 use serde_json::{Value, json};
@@ -18,15 +54,47 @@ pub(super) fn emit_diagnostic_summary(diagnostic: &radix::Diagnostic) -> String 
     }
 }
 
+/// The path bindings a recipe's `{...}` templates expand against. The same
+/// table serves staging (`prepare_files`) and command expansion (`expand`).
+/// `suite` and `workspace` are shared by every case of the lane; the other
+/// slots point at one case's directory and staged files, except for the
+/// prepare step, where every case-relative slot is bound to the workspace
+/// itself (prepare runs before any case directory exists).
 struct Paths<'a> {
+    /// Suite root: the directory holding `corpus.toml`.
     suite: &'a Path,
+    /// This target's workspace, `<suite>/target/corpus/<target>`.
     workspace: &'a Path,
+    /// The recipe's `runtime` directory, when it declares one.
     runtime: Option<&'a Path>,
+    /// The per-case directory the recipe commands run in.
     case_dir: &'a Path,
+    /// Where the emitted source is staged (`main.<extension>`).
     source: &'a Path,
+    /// Where the recipe build is told to put its artifact.
     artifact: &'a Path,
 }
 
+/// Validate the recipe's shape, run the lane's one prepare step, execute every
+/// case (a small worker pool over disjoint `case_NNNN` directories), and print
+/// the per-case rows and the summary.
+///
+/// The recipe checks run before any case: an unusable `[targets.<name>]` is a
+/// configuration exit, not a failing row. The target name is also constrained
+/// to letters, digits, `-` and `_`, because it becomes a directory name under
+/// the suite. `roundtrip` mode never prepares or builds anything and leaves
+/// for `execute_roundtrip` right after the workspace directory is created.
+///
+/// One optional prepare command runs for the whole lane (in the workspace,
+/// under the suite step bound); when the prepare command cannot start, or
+/// exits unsuccessfully, every applicable case fails with its output. Cases
+/// then execute on `min(available parallelism, 4)` workers, each claiming
+/// cases by atomic index; rows are collected back and re-sorted into suite
+/// order so the stdout stream is stable run to run. A worker panic is
+/// resumed on the main thread — a case bug must not pass silently as a
+/// missing row.
+///
+/// Exits 1 when the summary status is not `pass`.
 pub(super) fn execute(
     cases: &[Case],
     suite: &Path,
@@ -181,6 +249,9 @@ pub(super) fn execute(
     }
 }
 
+/// Roundtrip lane in a build without the Faber re-emitter: the lane cannot
+/// run at all, which is an availability exit rather than a case failure —
+/// no case is judged, so none may pass or fail.
 #[cfg(not(feature = "hir-faber"))]
 fn execute_roundtrip(_cases: &[Case], target: &str, _discover_ms: f64, _started: Instant) {
     super::fail_unavailable(&format!(
@@ -188,6 +259,26 @@ fn execute_roundtrip(_cases: &[Case], target: &str, _discover_ms: f64, _started:
     ));
 }
 
+/// Judge each case by re-emission stability: compile the source to Faber
+/// (pass one), compile that text again (pass two), and require the second
+/// text to equal the first.
+///
+/// Pass one reads the original source through a default session, so a
+/// frontmatter reader locale still applies to it; the emitter writes the
+/// latin keyword surface. Pass two installs that same pack explicitly (CLI
+/// `--locale` semantics, which win over frontmatter), so the re-emitted text
+/// is read with the surface it was written in, whatever frontmatter it
+/// carries. A source that trims to nothing fails: emission turned a
+/// non-empty program into an empty file.
+///
+/// The lane executes the `emit` phase only. A known-fail pinned later than
+/// `emit` holds when emission succeeds (the pinned phase never runs here);
+/// a known-fail pinned at `emit` holds when the failure carries the pinned
+/// `diagnostic_contains` fragment, matched against `code:issue` identity
+/// summaries rather than bare message prose. Everything else — a pass that
+/// fails to emit, a known failure that changed shape, an unexpected pass —
+/// is a failing row. Cases run in suite order on a single worker, since
+/// each is one in-process compile pair.
 #[cfg(feature = "hir-faber")]
 fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: Instant) {
     use super::Judged;
@@ -362,6 +453,11 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
     }
 }
 
+/// Produce one case's row: not-applicable cases short-circuit, a failed
+/// prepare step fails every applicable case with the prepare output, and
+/// everything else goes through `run_case`. Returns the row together with
+/// the milliseconds the case spent in recipe build steps, which the summary
+/// folds into its `build` timing.
 #[allow(clippy::too_many_arguments)]
 fn run_case_row(
     case: &Case,
@@ -426,6 +522,34 @@ fn run_case_row(
     (row, build_ms)
 }
 
+/// Execute one applicable case end to end and return its row.
+///
+/// The emit step picks one of three routes:
+///
+/// * a package build (`faber build -t <emit> --out-dir <case_dir>`) when the
+///   input is a directory or the recipe is `product`. What the build prints
+///   decides what remains: a linked binary replaces the recipe build and is
+///   what runs; an emitted source file continues as a single-file emit; a
+///   directory of modules goes to `build_package_modules` (build-only);
+/// * an in-process compile through the compiler API when the input is a
+///   single file, the mode is not `mir`, and `external_target` maps the
+///   target name to a compiler target. The API compile uses that mapped
+///   target; `recipe.emit` still gates configuration and names the target in
+///   rows, but the mapped spelling decides what is compiled;
+/// * a `faber emit` child (or `faber mir` in `mir` mode) whose stdout is the
+///   emitted code — the route for target names the compiler has no API
+///   spelling for.
+///
+/// After emission, `mir` and `emit` modes stop and judge the emit pin
+/// (`judge_unexecuted_pin` covers a pin at a phase this mode never reaches);
+/// `external` and `build` stage the source plus recipe `files` and `links`,
+/// run the recipe build (skipped when the package build already linked),
+/// judge the build pin, and — `external` only — run the artifact with the
+/// case's args and stdin and compare against the goldens.
+///
+/// Timing budgets: emit and build use the case's setup bound; the package
+/// build uses the suite step bound (it stands in for the recipe build);
+/// the run uses the case's own `timeout`.
 #[allow(clippy::too_many_arguments)]
 fn run_case(
     case: &Case,
@@ -731,6 +855,9 @@ fn run_case(
         return row;
     }
     let emitted_code = if target == "go" && !emitted_code.contains("func main()") {
+        // Go links no runnable artifact from a package without `main`, and
+        // corpus sources are frequently library-shaped; give Go an empty one
+        // so the recipe build still produces something to run.
         format!("{emitted_code}\nfunc main() {{}}\n")
     } else {
         emitted_code
@@ -767,6 +894,10 @@ fn run_case(
             }
         };
         row["build_command"] = json!({"argv":argv,"cwd":case_dir});
+        // A build pin whose build now succeeds is stale: judging it here
+        // would read as an unexpected pass. Instead the run that follows
+        // decides the row (judge_stale_build_pin), which reports both the
+        // stale pin and the run's own outcome.
         stale_build_pin = mode != "build"
             && output.status.success()
             && matches!(case.target.outcome, Outcome::KnownFail)
@@ -796,6 +927,9 @@ fn run_case(
     }
     row["phase"] = json!("run");
     let running = Instant::now();
+    // A linked package artifact is a binary, not a source file the recipe's
+    // `run` command understands, so it runs through `package_run` when the
+    // recipe provides one.
     let mut run_recipe = if package_linked && !recipe.package_run.is_empty() {
         recipe.package_run.clone()
     } else {
@@ -858,6 +992,11 @@ enum PackageProduct {
     Missing,
 }
 
+/// Classify the artifact path a package build printed, judged against the
+/// recipe's source `extension`: a directory holds the emitted module set; a
+/// file with the extension is emitted source; any other existing file is
+/// taken as a linked binary. A directory with no matching files — or one
+/// that cannot be read — classifies as `Missing`.
 fn classify_package_product(path: PathBuf, extension: &str) -> PackageProduct {
     let has_extension = |path: &Path| path.extension().is_some_and(|ext| ext == extension);
     if path.is_dir() {
@@ -884,10 +1023,17 @@ fn classify_package_product(path: PathBuf, extension: &str) -> PackageProduct {
     }
 }
 
+/// One package's emitted module set: the module paths plus the directories
+/// the recipe build needs, gathered while the parent case still owns the row.
 struct PackageModules<'a> {
+    /// Suite root, for `{suite}` expansion.
     suite: &'a Path,
+    /// The target workspace, for `{workspace}` expansion.
     workspace: &'a Path,
+    /// The case's own directory; every module builds here.
     case_dir: &'a Path,
+    /// The emitted module files, sorted by path by the classifier so the
+    /// build order is stable.
     modules: &'a [PathBuf],
 }
 
@@ -932,6 +1078,9 @@ fn build_package_modules(
             artifact: &artifact,
         };
         let building = Instant::now();
+        // Each module is the `{source}` of its own build and gets its own
+        // `program-<stem>` artifact, so one module's build cannot satisfy
+        // another's and every module is built.
         let build = run_command(
             &recipe.build,
             &paths,
@@ -967,6 +1116,10 @@ fn build_package_modules(
     row
 }
 
+/// Map a corpus target name to the compiler target the in-process emit route
+/// compiles for. Unmapped names — a recipe target the compiler has no API
+/// spelling for — return `None`, and those cases take the `faber emit`
+/// child route, which accepts any `-t` value the CLI supports.
 fn external_target(target: &str) -> Option<radix::module::Target> {
     use radix::module::Target;
 
@@ -983,6 +1136,11 @@ fn external_target(target: &str) -> Option<radix::module::Target> {
     })
 }
 
+/// Judge an in-process emit that produced no output. A case pinned later
+/// than `emit` fails outright (the failure arrived too early); a known-fail
+/// pinned at `emit` holds when the pinned fragment appears in the diagnostic
+/// summaries, which carry `code:issue` identity rather than bare prose;
+/// anything else fails with the diagnostics inline.
 fn judge_api_emit_failure(case: &Case, diagnostics: &str) -> (&'static str, Option<String>) {
     if case
         .target
@@ -1018,6 +1176,8 @@ fn judge_api_emit_failure(case: &Case, diagnostics: &str) -> (&'static str, Opti
     )
 }
 
+/// Judge an in-process emit that produced output: a pass, unless the case is
+/// a known-fail pinned at `emit`, which just passed unexpectedly.
 fn judge_api_emit_success(case: &Case) -> (&'static str, Option<String>) {
     if case.target.phase.as_deref() == Some("emit")
         && matches!(case.target.outcome, Outcome::KnownFail)
@@ -1030,6 +1190,21 @@ fn judge_api_emit_success(case: &Case) -> (&'static str, Option<String>) {
     ("pass", None)
 }
 
+/// Judge one executed phase — `emit`, `build` or `run` — against the case's
+/// pin, from the child or tool output of that phase.
+///
+/// A failure in a phase earlier than the pinned one fails the case ("failed
+/// before expected phase"): the case promised the program gets further than
+/// it did. For a known-fail, the run-kind oracles (`failure_kind` pins) are
+/// consulted first, a succeeding step is an unexpected pass, and a failing
+/// step must carry the pinned `diagnostic_contains` fragment in its output.
+///
+/// Passing cases at `emit` must match the expected exit (or succeed), still
+/// print any pinned `diagnostic_contains`, and — only when the expected exit
+/// is nonzero, since a successful emit prints the program rather than
+/// diagnostics — match an emit stdout golden byte for byte. At `build`, a
+/// failed build fails with the tool's output. `run` defers to
+/// `judge_run_output`.
 fn judge_phase(case: &Case, phase: &str, output: &Output) -> (&'static str, Option<String>) {
     if case
         .target
@@ -1118,8 +1293,16 @@ fn judge_phase(case: &Case, phase: &str, output: &Output) -> (&'static str, Opti
     judge_run_output(case, output)
 }
 
-/// Compare a program run against the case's expected exit, goldens and fragments,
-/// whatever phase the case pins.
+/// Compare a program run against the case's expected exit, goldens and
+/// fragments, whatever phase the case pins.
+///
+/// The exit must match the expectation (`exit`, or any nonzero when
+/// `exit_nonzero`). A stdout golden compares after newline normalization
+/// (CRLF folded, trailing newlines trimmed) so goldens stay portable across
+/// platforms; a stderr golden compares byte for byte, since stderr is not
+/// line-normalized output. The `stdout_contains`/`stderr_contains` fragments
+/// compare lossily decoded text. A missing expectation is a case failure,
+/// never a panic.
 fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<String>) {
     let diagnostics = format!(
         "{}{}",
@@ -1231,6 +1414,10 @@ fn judge_stale_build_pin(case: &Case, run: &Output) -> (&'static str, Option<Str
 #[path = "external_test.rs"]
 mod test;
 
+/// One case row for the lane's JSON-lines stream. `argv`, when given, is the
+/// command the row's phase ran, recorded with the case's own directory as
+/// its working directory (callers overwrite `cwd` where the command really
+/// ran elsewhere, such as a failed prepare in the workspace).
 fn result(
     case: &Case,
     target: &str,
@@ -1246,6 +1433,18 @@ fn result(
         "timing_ms":{"total":ms(started)}})
 }
 
+/// Stage one case's directory before the recipe commands run: write the
+/// emitted bytes as the source file, then every recipe `files` entry and
+/// every `links` entry under the case directory, path templates expanded.
+///
+/// Writing goes through `write_if_changed`, so a rerun over an existing
+/// workspace leaves unchanged files untouched and rebuild tools that stat
+/// their inputs stay cheap. Recipe paths must stay inside the case
+/// directory (`relative_path` in the parent module enforces that). A link
+/// whose destination is missing, or whose path is occupied by something
+/// that is not a symlink, is an error; a symlink already pointing at the
+/// destination is kept, and one pointing elsewhere is replaced, so staging
+/// is idempotent.
 fn prepare_files(recipe: &SuiteTarget, paths: &Paths<'_>, bytes: &[u8]) -> Result<(), String> {
     write_if_changed(paths.source, bytes)?;
     for (relative, template) in &recipe.files {
@@ -1303,7 +1502,7 @@ fn prepare_files(recipe: &SuiteTarget, paths: &Paths<'_>, bytes: &[u8]) -> Resul
 
 /// Write a staged case file unless it already holds `bytes`. A file that
 /// cannot be written is an infrastructure failure of the corpus run, not a
-/// case outcome: it exits [`exit_status::CANT_CREATE`].
+/// case outcome: it exits `exit_status::CANT_CREATE`.
 fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<(), String> {
     match fs::read(path) {
         Ok(old) if old == bytes => Ok(()),
@@ -1313,6 +1512,13 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
+/// Apply the recipe's `stdout_lines` substitutions to a run's stdout before
+/// comparison: each line — final line without a newline included — is
+/// replaced by its mapped text when the table names it, line endings are
+/// preserved, unmapped lines pass through, and stdout that is not valid
+/// UTF-8 is left untouched so the comparison fails on the raw bytes rather
+/// than crashing the lane. The table maps whole lines whose content cannot
+/// be pinned (it varies between runs or hosts) onto stable text.
 fn normalize_stdout_lines(
     output: &mut Output,
     replacements: &std::collections::BTreeMap<String, String>,
@@ -1334,6 +1540,10 @@ fn normalize_stdout_lines(
     output.stdout = result.into_bytes();
 }
 
+/// Expand the recipe's path templates — `{suite}`, `{workspace}`, `{runtime}`,
+/// `{case_dir}`, `{source}`, `{artifact}` — against one binding. `{runtime}`
+/// expands to the empty string when the recipe declares no runtime; any
+/// other `{...}` sequence is left as written.
 fn expand(template: &str, paths: &Paths<'_>) -> String {
     let runtime = paths
         .runtime
@@ -1348,6 +1558,14 @@ fn expand(template: &str, paths: &Paths<'_>) -> String {
         .replace("{artifact}", &paths.artifact.display().to_string())
 }
 
+/// Expand and run one recipe command in `cwd`, optionally feeding a stdin
+/// fixture, under `limit` (a process-group kill on overrun, via `run_bounded`).
+///
+/// After template expansion, an argument containing `/*<suffix>` expands to
+/// the sorted list of files in that directory whose names end with `<suffix>`
+/// — how a recipe compiles a runtime directory's sources without naming each
+/// file. No matching files, and an empty command, are errors. Returns the
+/// expanded argv beside the output so rows record what actually ran.
 fn run_command(
     argv: &[String],
     paths: &Paths<'_>,

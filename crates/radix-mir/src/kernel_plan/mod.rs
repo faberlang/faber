@@ -1,30 +1,24 @@
-//! Collection-op kernel plan: the shared algorithmic recipe for compute
-//! backends (WGSL, Metal, NVVM).
+//! Backend-neutral algorithm recipes for MIR compute kernels.
 //!
-//! TARGET: the compute-host emitters (`radix-mir-wgsl`, `radix-mir-metal`,
-//! `radix-mir-llvm`). The plan is the Phase 0 design-council elevation
-//! decision (ELEVATE-WITH-CONDITIONS, 2026-08-02, locks L1-L16): the tiled
-//! matmul and tree-reduction bodies the WGSL emitter used to own are captured
-//! here as a closed recipe set that every backend lowers to target syntax.
-//! The plan never names a target keyword (L4); backends own syntax, the plan
-//! owns the algorithm.
+//! The ABI in [`crate::abi`] owns resource bindings, workgroup sizes, and dispatch contracts;
+//! this module adds algorithm facts such as operand tiles, barrier schedules, reduction
+//! projections, padding, and literal versus launch-bound extents. Target syntax and device
+//! execution live outside this module. A representable recipe is not proof of target support.
 //!
-//! WHY: three full lanes porting the same barrier-critical, shared-memory,
-//! OOB-sensitive algorithm is a correctness defect waiting to happen — the
-//! reference body is dense with fix markers (PRP-004 U1/U2/U3, F-035, C5/C6,
-//! W6-A2). One authored recipe, checked once, consumed by every backend.
+//! `plan.rs` owns the data model. `build.rs` resolves recipes from coherent MIR, kernel
+//! signatures, and the matching [`crate::MirValidationContext`]; `validate.rs` checks the
+//! static facts retained in a plan. Constructors do not implicitly call
+//! [`CollectionKernelPlan::validate`], and runtime extents still require launch-time checks.
+//! Local and type identities must retain their originating function and type arena.
 //!
-//! The plan is a sibling pass output to [`crate::abi::CollectionOpContract`]
-//! (L5): the contract stops at dispatch/workgroup/output-count; the plan adds
-//! the algorithm structure — shared-memory layout, barrier schedule, OOB
-//! padding policy. [`CollectionKernelPlan::from_contract`] consumes the
-//! resolved contract, the statement-scan collection op, and the matmul
-//! operand shapes from the MIR statement scan.
+//! `packed.rs` owns layout admission and reference arithmetic; `packed_dequant.rs` supplies
+//! additional packed decoding formulas. Admission, static validation, and implemented decoding
+//! coverage are distinct checks. These operations allocate ordinary in-memory results without
+//! file I/O, processes, device launches, or diagnostic emission. Resolution failures return
+//! `None` or typed errors; callers must not reinterpret a refused recipe as elementwise work.
 //!
-//! Reference algorithm: `radix-mir-wgsl/src/lib.rs:1470-1555` (tree
-//! reduction) and `:1610-1700` (tiled matmul). The WGSL emitter stays the
-//! parity oracle this campaign (L13); it is not refactored to consume the
-//! plan.
+//! Continue at [`crate::device_program_plans`] for whole-function and subchain classification,
+//! or [`crate::kernel_decomposition`] for splitting bodies that cannot use one recipe.
 
 mod build;
 mod packed;
@@ -32,10 +26,15 @@ mod packed_dequant;
 mod plan;
 mod validate;
 
+/// Recipe construction, shape resolution, and multi-output launch facts from `build.rs`.
 pub use build::*;
+/// Packed-layout admission and reference arithmetic from `packed.rs`.
 pub use packed::*;
+/// Additional packed block decoders and arithmetic probes from `packed_dequant.rs`.
 pub use packed_dequant::*;
+/// Backend-neutral recipe types, constants, and shape classes from `plan.rs`.
 pub use plan::*;
+/// Static recipe validation errors from `validate.rs`.
 pub use validate::*;
 
 #[cfg(test)]
