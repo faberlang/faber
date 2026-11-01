@@ -104,3 +104,79 @@ fn an_ascii_pack_is_the_fixed_width_radix() {
     assert!(code.contains("faber_try_ascii_pack(faber_a,"), "{code}");
     assert!(code.contains(", 16, 8,"), "{code}");
 }
+
+/// `↦ d64` is the store (decimal-widths D11.7): inside a failure frame the
+/// out-of-range store leaves through the function's channel, never a
+/// silently unstored carrier (the runner's ruling for the pinned
+/// short-circuit exemplum).
+#[test]
+fn a_decimal_store_in_a_failable_function_takes_the_channel() {
+    let code = emitted(
+        "fn checked(d64 top) → bool ⇥ string {\n    return ((top + 1.0) ↦ d64) ≻ top\n}\nmain {\n    print \"ready\"\n}",
+    );
+    assert!(
+        code.contains("faber_dec_try_store(faber_dec_add("),
+        "the store range-checks the exact sum:\n{code}"
+    );
+    assert!(
+        code.contains(
+            "*faber_e = (faber_chan){true, (const void *)(\"textus to numerus conversion out of range\")}; goto faber_fail;"
+        ),
+        "{code}"
+    );
+}
+
+/// Inside a `cape` frame the failure forwards to the frame's own channel,
+/// so the handler runs. (The frame carries a failable call so the catch
+/// binding resolves; a bare conversio alone leaves it `ignotum`, which the
+/// C target refuses by name.)
+#[test]
+fn a_decimal_store_in_a_handler_forwards_to_the_local_channel() {
+    let code = emitted(
+        "fn widen(int n) → d64 ⇥ string {\n    return n ↦ d64\n}\nmain {\n    do {\n        print widen(5)\n        let d64 top ← 92233720368.54775807\n        let bool seen ← ((top + 1.0) ↦ d64) ≻ top\n        print seen\n    }\n    catch err {\n        print \"caught\"\n    }\n}",
+    );
+    assert!(
+        code.contains(
+            "= (faber_chan){true, (const void *)(\"textus to numerus conversion out of range\")}; goto faber_c"
+        ),
+        "{code}"
+    );
+    assert!(code.contains("_handler:;"), "{code}");
+}
+
+/// Without a channel the store traps with the runner's text.
+#[test]
+fn a_decimal_store_without_a_frame_traps() {
+    let code = emitted(
+        "main {\n    let d64 top ← 92233720368.54775807\n    let bool seen ← ((top + 1.0) ↦ d64) ≻ top\n    print seen\n}",
+    );
+    assert!(
+        code.contains("faber_trap(\"textus to numerus conversion out of range\")"),
+        "{code}"
+    );
+}
+
+/// A `⊥` arm recovers the failed store inline.
+#[test]
+fn a_decimal_store_recovery_takes_the_failed_store() {
+    let code = emitted(
+        "main {\n    let d64 top ← 92233720368.54775807\n    let d64 x ← (top + 1.0) ↦ d64 ⊥ (-1.0)\n    print x\n}",
+    );
+    assert!(
+        code.contains("faber_dec_try_store(faber_dec_add("),
+        "{code}"
+    );
+    assert!(code.contains(" ? faber_dec_of(faber_v"), "{code}");
+}
+
+/// An integer `↦ d64` stores too: the scaled carrier is range-checked,
+/// never a silent scale-0 value (the runner's widen row, pinned end to end
+/// by the decimal channel exemplum).
+#[test]
+fn an_integer_wide_store_is_range_checked() {
+    let code = emitted("main {\n    let d64 x ← 92233720369 ↦ d64 ⊥ (-1.0)\n    print x\n}");
+    assert!(
+        code.contains("faber_dec_try_store(faber_dec_int((faber_i128)INT64_C(92233720369))"),
+        "{code}"
+    );
+}

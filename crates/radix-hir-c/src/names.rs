@@ -29,6 +29,14 @@ impl Namer {
         Self::default()
     }
 
+    /// Reserve a spelling without claiming a new one: an imported function's
+    /// C symbol occupies the file-scope namespace of the importing unit, so a
+    /// private function that would sanitize to the same spelling must take a
+    /// distinct name instead of replacing the import every call reaches.
+    pub(crate) fn reserve(&mut self, name: &str) {
+        self.taken.insert(sanitize_ident(name, "l_"));
+    }
+
     /// Claim a sanitized, unique spelling of a prefixed binding name. Two
     /// Faber names can sanitize to one C name (`l_café`, `l_cafè`), so a
     /// repeat takes a numeric suffix.
