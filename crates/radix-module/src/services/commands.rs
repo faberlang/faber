@@ -34,8 +34,10 @@ pub enum DiagnosticMode {
 /// success with any errors introduced by `deny_warnings` or `deny_codes`.
 #[derive(Debug)]
 pub struct CheckCommand {
-    /// Input arguments; single-source routes use the first path, `-`, or an
-    /// empty vector for stdin. Single-source adapters ignore later entries.
+    /// Compile-time admission policy for device functions.
+    pub device_mode: crate::driver::DeviceMode,
+
+    /// Input file path, `-`, or empty for stdin.
     pub input: Vec<String>,
 
     /// Explicit request for package routing. False still permits automatic
@@ -145,7 +147,10 @@ pub struct VerifyCommand {
 /// proves target support nor creates the output directory.
 #[derive(Debug)]
 pub struct BuildCommand {
-    /// File or package path; unlike the vector-based requests, not a stdin sentinel.
+    /// Compile-time admission policy for device functions.
+    pub device_mode: crate::driver::DeviceMode,
+
+    /// Input file or package path.
     pub input: String,
 
     /// Destination directory for build artifacts. Target-specific assembly may

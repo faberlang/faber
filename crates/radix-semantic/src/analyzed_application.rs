@@ -85,7 +85,7 @@ pub struct AnalyzedModuleApplicationView<'a> {
     pub shape_obligations: &'a crate::shape_obligations::ShapeObligationTable,
     /// Per-target device requirements inferred from this same typed-HIR run.
     pub kernel_requirements: &'a crate::passes::kernel_requirements::KernelRequirementsReport,
-    /// Resolved shifted-view policies and generic forwarding facts.
+    pub kernel_eligibility: &'a crate::passes::kernel_eligibility::KernelEligibilityReport,
     pub tensor_edge_policies: &'a radix_hir::TensorEdgePolicyTable,
     /// Definition identities for names resolved before lowering.
     pub resolver: &'a Resolver,
@@ -229,7 +229,7 @@ pub struct AnalyzedApplicationParts {
     pub tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
     /// Per-target inferred device requirements from the same typed-HIR run.
     pub kernel_requirements: crate::passes::kernel_requirements::KernelRequirementsReport,
-    /// The run's one typed-HIR access-fact table (see `access_facts`).
+    pub kernel_eligibility: crate::passes::kernel_eligibility::KernelEligibilityReport,
     pub access_facts: AccessFactTable,
     /// Region facts carried from the pipeline's single region-engine run on
     /// this same analysis snapshot; `build` never re-runs the engine.
@@ -261,6 +261,7 @@ pub struct AnalyzedApplication {
     gpu_builtins: Vec<(radix_hir::DefId, radix_types::MirKernelBuiltin)>,
     tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
     kernel_requirements: crate::passes::kernel_requirements::KernelRequirementsReport,
+    kernel_eligibility: crate::passes::kernel_eligibility::KernelEligibilityReport,
     access_facts: AccessFactTable,
     function_facts: FunctionFactTable,
     resolved_uses: ResolvedUseIndex,
@@ -292,6 +293,15 @@ impl AnalyzedApplication {
         let qualified_identities = build_qualified_identities(&parts.libraries, interner);
         let resolved_uses = analyze_resolved_uses(&parts.hir, &parts.types, &qualified_identities);
 
+        if parts
+            .kernel_eligibility
+            .missing_function(&parts.hir)
+            .is_some()
+        {
+            return Err(AnalyzedApplicationError::AbsentRequiredFacts {
+                family: "kernel eligibility",
+            });
+        }
         // Fail closed: every top-level function/method must have a fact row.
         for item in &parts.hir.items {
             match &item.kind {
@@ -359,6 +369,7 @@ impl AnalyzedApplication {
             gpu_builtins: parts.gpu_builtins,
             tensor_edge_policies: parts.tensor_edge_policies,
             kernel_requirements: parts.kernel_requirements,
+            kernel_eligibility: parts.kernel_eligibility,
             access_facts,
             function_facts,
             resolved_uses,
@@ -459,6 +470,13 @@ impl AnalyzedApplication {
         &self.semantic_diagnostics
     }
 
+    #[must_use]
+    pub fn kernel_eligibility(
+        &self,
+    ) -> &crate::passes::kernel_eligibility::KernelEligibilityReport {
+        &self.kernel_eligibility
+    }
+
     /// Per-target device requirements inferred from this exact HIR snapshot.
     #[must_use]
     pub fn kernel_requirements(
@@ -502,6 +520,7 @@ impl AnalyzedApplication {
             gpu_builtins: self.gpu_builtins,
             tensor_edge_policies: self.tensor_edge_policies,
             kernel_requirements: self.kernel_requirements,
+            kernel_eligibility: self.kernel_eligibility,
             access_facts: self.access_facts,
             function_facts: self.function_facts,
             resolved_uses: self.resolved_uses,
@@ -537,7 +556,7 @@ pub struct AnalyzedApplicationDriverFields {
     pub tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
     /// Per-target device requirements from the same typed-HIR run.
     pub kernel_requirements: crate::passes::kernel_requirements::KernelRequirementsReport,
-    /// Storage-origin and dead-source facts.
+    pub kernel_eligibility: crate::passes::kernel_eligibility::KernelEligibilityReport,
     pub access_facts: AccessFactTable,
     /// Effect, capture, and call-graph facts per function.
     pub function_facts: FunctionFactTable,

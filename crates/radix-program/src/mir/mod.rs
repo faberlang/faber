@@ -316,7 +316,7 @@ impl DeviceSelection {
 /// marker keeps this callback carrier tied to preparation; it is not an owned executable image.
 /// Device fields are the product's manifest projection, not proof of a built device payload.
 pub struct PreparedPackageMir<'a> {
-    /// Selected source entry path, also used to attribute lowering/image diagnostics.
+    pub device_mode: radix_types::DeviceMode,
     pub entry_path: PathBuf,
     /// Paths of analyzed package nodes, not linked library sources. Builders sort their displayed
     /// identities when serializing; this vector itself is not a portable ordering contract.
@@ -365,7 +365,8 @@ pub struct DeviceManifestConfig {
 /// same assembly. `image` reconstructs arenas, binds runtime arguments, and obtains a fresh
 /// validation token before running. Public construction alone establishes no validation proof.
 pub struct FmirPackageImage {
-    /// Path label used by admission, binding, validation, and runtime diagnostics.
+    pub device_function_metadata: radix_mir::device::MirDeviceFunctionMetadataMap,
+    pub device_mode: radix_types::DeviceMode,
     pub diagnostic_path: PathBuf,
     /// Origin/format label for diagnostics, not an execution capability.
     pub format: FmirPackageImageFormat,

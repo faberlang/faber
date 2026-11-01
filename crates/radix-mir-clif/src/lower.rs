@@ -4493,6 +4493,9 @@ impl FunctionLower<'_, '_> {
         call: &MirRuntimeCall,
     ) -> Lowered<()> {
         match &call.intrinsic {
+            // The eligibility scope marker is runner-only bookkeeping over
+            // ordinary `do` control flow; it emits nothing on this target.
+            MirIntrinsic::EligibilityScope(_) => Ok(()),
             MirIntrinsic::Diagnostic(kind) => {
                 let [argument] = call.args.as_slice() else {
                     return Err(Decline::new("diagnostic arity"));
@@ -4957,6 +4960,13 @@ impl FunctionLower<'_, '_> {
         }
         let types = self.state.input.types;
         let target = resolve(types, conversion.target_ty.semantic_id()).clone();
+        let list_capacity = match &target {
+            Type::BoundedArray { capacity, .. } => match types.get_index(*capacity) {
+                radix_types::IndexExpr::Literal(capacity) => Some(*capacity),
+                _ => return Err(Decline::new("bounded sermo list capacity")),
+            },
+            _ => None,
+        };
         let reply = match &target {
             Type::Primitive(Primitive::Vacuum) => Reply::Drain,
             Type::Primitive(Primitive::Numerus) => Reply::Int,
@@ -4993,6 +5003,7 @@ impl FunctionLower<'_, '_> {
             }
             return Ok(());
         };
+        let mut list_fallback = None;
         let (value, rep) = match reply {
             Reply::Drain => {
                 self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
@@ -5022,28 +5033,45 @@ impl FunctionLower<'_, '_> {
                 )
             }
             Reply::Bool => {
-                let fallback = self.builder.ins().iconst(types::I8, 0);
+                let fallback = match &conversion.recovery {
+                    Some(recovery) => self.scalar(recovery)?.0,
+                    None => self.builder.ins().iconst(types::I8, 0),
+                };
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_I8, &[handle, fallback])?,
                     Rep::Bool,
                 )
             }
-            Reply::Text => (
-                self.call_runtime(&abi::SERMO_MATERIALIZE_TEXT, &[handle])?,
-                Rep::Text,
-            ),
-            Reply::Bytes => (
-                self.call_runtime(&abi::SERMO_MATERIALIZE_BYTES, &[handle])?,
-                Rep::List,
-            ),
-            Reply::Strs => (
-                self.call_runtime(&abi::SERMO_MATERIALIZE_STRS, &[handle])?,
-                Rep::List,
-            ),
-            Reply::Valor => (
-                self.call_runtime(&abi::SERMO_MATERIALIZE_VALOR, &[handle])?,
-                Rep::Opt,
-            ),
+            Reply::Text => {
+                let fallback = self.sermo_fallback(conversion, types::I64)?;
+                (
+                    self.call_runtime(&abi::SERMO_MATERIALIZE_TEXT, &[handle, fallback])?,
+                    Rep::Text,
+                )
+            }
+            Reply::Bytes => {
+                let fallback = self.sermo_fallback(conversion, types::I64)?;
+                list_fallback = Some(fallback);
+                (
+                    self.call_runtime(&abi::SERMO_MATERIALIZE_BYTES, &[handle, fallback])?,
+                    Rep::List,
+                )
+            }
+            Reply::Strs => {
+                let fallback = self.sermo_fallback(conversion, types::I64)?;
+                list_fallback = Some(fallback);
+                (
+                    self.call_runtime(&abi::SERMO_MATERIALIZE_STRS, &[handle, fallback])?,
+                    Rep::List,
+                )
+            }
+            Reply::Valor => {
+                let fallback = self.sermo_fallback(conversion, types::I64)?;
+                (
+                    self.call_runtime(&abi::SERMO_MATERIALIZE_VALOR, &[handle, fallback])?,
+                    Rep::Opt,
+                )
+            }
             Reply::Instant => {
                 let fallback = match &conversion.recovery {
                     Some(recovery) => self.scalar(recovery)?.0,
@@ -5072,12 +5100,35 @@ impl FunctionLower<'_, '_> {
             self.sermo_fault_crossing(handle)?;
         }
         let value = value.ok_or_else(|| Decline::new("sermo materialize result"))?;
+        let value = if rep == Rep::List {
+            let region = self.recovery_region(conversion);
+            let recovery = match (&conversion.recovery, region, list_fallback) {
+                (Some(_), None, Some(fallback)) => Some((fallback, Rep::List)),
+                _ => None,
+            };
+            let failed = self.over_capacity(value, list_capacity)?;
+            self.finish_conversion(value, failed, recovery, Rep::List, region)?
+        } else {
+            value
+        };
         // A destination may hold the optional of the materialized value
         // (`consolum:lege` materializes `textus` into `string ∪ none`).
         let (variable, slot_rep) = self.place_slot(destination)?;
         let value = self.coerce(value, rep, slot_rep)?;
         self.builder.def_var(variable, value);
         Ok(())
+    }
+
+    /// The `⊥`-recovery operand of a materializing conversation, lowered to
+    /// an `i64` pointer carrier (the text, list or box handle), or the null
+    /// default when the conversion has none. A conversion without recovery
+    /// crosses its fault, so the null default is dead there — the runtime
+    /// records the fault and the crossing never uses the value.
+    fn sermo_fallback(&mut self, conversion: &MirConversion, default: ClType) -> Lowered<Value> {
+        Ok(match &conversion.recovery {
+            Some(recovery) => self.scalar(recovery)?.0,
+            None => self.builder.ins().iconst(default, 0),
+        })
     }
 
     /// The leaf-fault crossing for one materialized conversation.

@@ -47,6 +47,7 @@ mod cmd;
 pub(crate) mod composite_plan;
 #[cfg(feature = "device-runtime")]
 mod device;
+mod device_eligibility_report;
 mod dispatch;
 mod embedded_locale;
 /// Extraction of runtime support sources embedded in this binary.
@@ -714,6 +715,8 @@ pub fn faber_emission_seams() -> radix::program::emit::EmissionSeams {
         emit_go: go_build::generate_package_go_result,
         #[cfg(feature = "hir-ts")]
         emit_ts: ts_package::generate_package_ts_result,
+        #[cfg(feature = "hir-python")]
+        emit_python: python_build::package::generate_package_python_emission,
     }
 }
 

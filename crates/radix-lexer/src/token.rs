@@ -394,7 +394,8 @@ pub enum TokenKind {
     Omnia,
     /// Keyword identity `machina` for the device-region modifier after `fac`.
     Machina,
-    /// Keyword identity `praefixum` introducing a block expression.
+    /// `idonea` (en `eligible`): active execution permits proved device variants.
+    Idonea,
     Praefixum,
     /// Keyword identity `insere` for build-time file embedding in an initializer.
     Insere,

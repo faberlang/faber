@@ -60,9 +60,9 @@ pub mod module {
     /// [`radix_module::diagnostics`]. An absent output denotes failure; warnings alone need
     /// not fail compilation unless warning policy promotes them to errors.
     pub use radix_module::{
-        CompileResult, Compiler, Config, Diagnostic, FaberOutput, GoOutput, HaskellOutput, Output,
-        PythonOutput, RustOutput, Session, SwiftOutput, Target, TypeScriptOutput, WarnPolicy,
-        apply_warn_policy, is_known_diagnostic_code,
+        CompileResult, Compiler, Config, DeviceMode, Diagnostic, FaberOutput, GoOutput,
+        HaskellOutput, Output, PythonOutput, RustOutput, Session, SwiftOutput, Target,
+        TypeScriptOutput, WarnPolicy, apply_warn_policy, is_known_diagnostic_code,
     };
     /// Phase and contract namespaces owned or re-exported by [`radix_module`].
     ///

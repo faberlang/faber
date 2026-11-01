@@ -1,18 +1,15 @@
 //! Write the compiler-planned Python package module set to a persistent output directory.
 //!
-//! `radix::program::emit::compile_package_result` owns analysis, module naming, and import
-//! assembly. This adapter receives its entry text and sibling `(relative file, text)` pairs,
-//! writes siblings before `main.py`, and returns the entry path to `cmd` for reporting. It
-//! assumes the compiler plan contains safe, noncolliding relative paths; it does not recheck
-//! that plan. The `.` output sentinel selects `target/faber/python`; another path relocates it.
-//!
-//! Compilation diagnostics are printed here. Missing/wrong output and filesystem failures
-//! return diagnostics; writes are not transactional and may leave a partial module set. A JSON
-//! ownership record limits stale-file cleanup to previously recorded names, with canonical
-//! candidate checks before deletion. Shared postprocessing runs before each write; this module
-//! neither launches Python nor verifies imports by executing the generated package. The compiler
-//! assembler in `radix::program` owns the entry/sibling split and filename collision rejection;
-//! no analyzed HIR or semantic side tables cross this writer's file-output boundary.
+//! The assembly (`package`) emits every sibling unit as its own importable
+//! module file with the imports the per-unit emitter spells
+//! (`import planum as geometry`) and travels to the dispatch through the
+//! [`radix::program::emit::EmissionSeams::emit_python`] seam; this module
+//! writes the set under `target/faber/python` — an explicit `--out-dir`
+//! relocates it — with the entry as `main.py`, so running `python3 main.py`
+//! resolves the sibling imports from the same directory (or a nested package
+//! directory, which Python 3 treats as a namespace package).
+
+pub(crate) mod package;
 
 use std::collections::BTreeSet;
 use std::fs;

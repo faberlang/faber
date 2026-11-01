@@ -681,6 +681,8 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
             (
                 LexSymbol(8),
                 FileInterfaceSnapshot {
+                    eligibility_contracts: Vec::new(),
+                    device_contracts: Vec::new(),
                     exports: Vec::new(),
                     unavailable: Vec::new(),
                     const_values: Vec::new(),
@@ -692,6 +694,8 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
             (
                 LexSymbol(3),
                 FileInterfaceSnapshot {
+                    eligibility_contracts: Vec::new(),
+                    device_contracts: Vec::new(),
                     exports: Vec::new(),
                     unavailable: Vec::new(),
                     const_values: Vec::new(),
@@ -742,6 +746,8 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
         file_interfaces: vec![(
             LexSymbol(0),
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: vec![(
                     LexSymbol(1),
                     FileExportSnapshot::Struct {
@@ -805,6 +811,8 @@ fn resolver_snapshot_round_trips_nondum_gates_for_functions_and_methods() {
         file_interfaces: vec![(
             namespace,
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: vec![
                     (function, FileExportSnapshot::Function(sig.clone())),
                     (
@@ -905,6 +913,8 @@ fn resolver_snapshot_round_trips_const_values() {
         file_interfaces: vec![(
             namespace,
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: members
                     .iter()
                     .map(|&member| {
@@ -974,6 +984,8 @@ fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
         file_interfaces: vec![(
             namespace,
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: vec![
                     (
                         base,
@@ -1045,6 +1057,8 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
         file_interfaces: vec![(
             namespace,
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: vec![(
                     genus,
                     FileExportSnapshot::Struct {
@@ -1353,6 +1367,7 @@ fn imported_axis_markers_round_trip_through_the_resolver() {
         is_async: false,
         is_generator: false,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device: None,
     };
 
@@ -1407,4 +1422,104 @@ fn imported_axis_markers_round_trip_through_the_resolver() {
         vec![true],
         "imported method axis flags stay on the imported method record"
     );
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
+    use radix_hir_fhir::{
+        DeviceBodyChannelWire, DeviceContractWire, DeviceRoleWire, DeviceVisibilityWire,
+        FileInterfaceSnapshot,
+    };
+    use radix_types::DeviceMode;
+    for mode in [DeviceMode::Explicit, DeviceMode::Eligible] {
+        let mut snapshot = Resolver::new().to_snapshot();
+        snapshot.file_interfaces.push((
+            LexSymbol(2),
+            FileInterfaceSnapshot {
+                identity: None,
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                exports: Vec::new(),
+                unavailable: Vec::new(),
+                const_values: Vec::new(),
+                eligibility_contracts: Vec::new(),
+                device_contracts: vec![
+                    (
+                        LexSymbol(4),
+                        DeviceContractWire {
+                            role: DeviceRoleWire::Fragment,
+                            visibility: DeviceVisibilityWire::Private,
+                            body: DeviceBodyChannelWire::Canonical {
+                                template: vec![1, 2, 3],
+                                device_mode: mode,
+                            },
+                        },
+                    ),
+                    (
+                        LexSymbol(3),
+                        DeviceContractWire {
+                            role: DeviceRoleWire::Kernel,
+                            visibility: DeviceVisibilityWire::Public,
+                            body: DeviceBodyChannelWire::Source,
+                        },
+                    ),
+                ],
+            },
+        ));
+        let resolver = Resolver::from_snapshot(snapshot);
+        assert!(resolver.incompatible_device_body_modes(mode).is_empty());
+        let other = if mode == DeviceMode::Explicit {
+            DeviceMode::Eligible
+        } else {
+            DeviceMode::Explicit
+        };
+        assert_eq!(
+            resolver.incompatible_device_body_modes(other),
+            vec![(LexSymbol(2), LexSymbol(4), mode)]
+        );
+        let restored = Resolver::from_snapshot(resolver.to_snapshot());
+        assert_eq!(
+            restored.incompatible_device_body_modes(other),
+            vec![(LexSymbol(2), LexSymbol(4), mode)]
+        );
+        assert_eq!(restored.to_snapshot(), resolver.to_snapshot());
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn ordinary_eligibility_contract_survives_resolver_snapshot() {
+    use radix_hir_fhir::{
+        DeviceBodyChannelWire, EligibilityContractWire, EligibilityProofWire, FileInterfaceSnapshot,
+    };
+    let mut snapshot = Resolver::new().to_snapshot();
+    snapshot.file_interfaces.push((
+        LexSymbol(2),
+        FileInterfaceSnapshot {
+            identity: None,
+            const_members: Vec::new(),
+            canonical_exports: Vec::new(),
+            exports: Vec::new(),
+            unavailable: Vec::new(),
+            const_values: Vec::new(),
+            device_contracts: Vec::new(),
+            eligibility_contracts: vec![(
+                LexSymbol(3),
+                EligibilityContractWire {
+                    proof: EligibilityProofWire::ScalarF32V1,
+                    body: DeviceBodyChannelWire::Source,
+                },
+            )],
+        },
+    ));
+    let resolver = Resolver::from_snapshot(snapshot);
+    let roundtrip = resolver.to_snapshot();
+    assert_eq!(
+        roundtrip.file_interfaces[0].1.eligibility_contracts[0]
+            .1
+            .proof,
+        EligibilityProofWire::ScalarF32V1
+    );
+    assert!(roundtrip.file_interfaces[0].1.device_contracts.is_empty());
 }

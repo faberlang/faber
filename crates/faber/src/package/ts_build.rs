@@ -283,6 +283,7 @@ pub fn cmd_run_ts(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> ! {
@@ -296,6 +297,9 @@ pub fn cmd_run_ts(
                 diagnostic_mode,
             ),
         };
+    let config = config.with_device_mode(device_mode);
+    // A single `.fab` file has no package of its own: its project goes to a
+    // scratch directory instead of beside the source.
     // A manifestless file has no package-owned target tree. Keep concurrent
     // `faber run` processes from clearing one another's generated projects.
     let scratch = run_scratch_root(std::process::id());

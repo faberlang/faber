@@ -1246,13 +1246,15 @@ pub enum FacModifier {
     Omnia,
     /// `fac machina` (en `do device`): a checked device-resident region.
     Machina,
+    /// `fac idonea` (en `do eligible`): active device-eligibility permission.
+    Idonea,
 }
 
 /// A scoped `fac` block with optional error handling and post-test loop condition.
 #[derive(Debug)]
 pub struct FacStmt {
     /// The word directly after `fac`: `omnia` (en `do all`) or `machina`
-    /// (en `do device`). Neither changes the construct's host control flow.
+    /// (en `do device`) or `idonea` (en `do eligible`).
     pub modifier: FacModifier,
     /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
@@ -2798,7 +2800,19 @@ pub struct RadixLaneAnnotation {
 /// flags. The identities are the Latin keyword keys (`laxus`, `intutus`);
 /// every reader locale spells them through its pack (en `relaxed` /
 /// `unsafe`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum KernelTier {
     /// IEEE-correct float math with FMA contraction, reduction reordering and
     /// published-bound transcendentals; unproven index checks stay.

@@ -642,15 +642,18 @@ impl Parser {
             FacModifier::Omnia
         } else if self.eat_keyword_ident(TokenKind::Machina) {
             FacModifier::Machina
+        } else if self.eat_keyword_ident(TokenKind::Idonea) {
+            FacModifier::Idonea
         } else {
             FacModifier::None
         };
         if modifier != FacModifier::None
             && (self.check_keyword_ident(TokenKind::Omnia)
-                || self.check_keyword_ident(TokenKind::Machina))
+                || self.check_keyword_ident(TokenKind::Machina)
+                || self.check_keyword_ident(TokenKind::Idonea))
         {
-            // `do all device` and `do device all` (and a repeat): `device`
-            // already delivers every fault once at the block's exit.
+            // Composition uses nesting; any combined or repeated modifier
+            // would conflate separate execution permissions and fault timing.
             return Err(ParseError::structured(
                 ParseErrorKind::StatementInvalid,
                 self.current_span(),

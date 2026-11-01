@@ -102,6 +102,7 @@ lege = "اقرأ"
 lineam = "سطرا"
 omnia = "الكل"
 machina = "جهاز"
+idonea = "مؤهل"
 scriptum = "حرر"
 sparge = "انشر"
 ut = "كـ"
@@ -4513,7 +4514,7 @@ help = "تحقق من أن clang يعمل وأن أرشيف وقت التشغي�
 # plain source language — the kernel calls and buffers the reader wrote.
 [diagnostics.PKG001.issues.device_dependency_cycle]
 message = "هذه النوى تعتمد على بعضها البعض: `{writer}` يكتب و`{reader}` يقرأ{?buffer| نفس `|`}."
-help = "{?writer_at|الكتابة عند |. |}{?reader_at|القراءة عند |. |}امنح القيمة موترًا خاصًا بها بين الاستدعاءين، أو أعد ترتيب الاستدعاءات ليحدث القراءة قبل الكتابة التي تليها."
+help = "{?writer_at|الكتابة عند |. }{?reader_at|القراءة عند |. }امنح القيمة موترًا خاصًا بها بين الاستدعاءين، أو أعد ترتيب الاستدعاءات ليحدث القراءة قبل الكتابة التي تليها."
 
 [diagnostics.PKG001.issues.device_buffer_uninitialized]
 message = "تقرأ نواة `{buffer}` قبل تخزين أي قيمة فيها"
@@ -4611,6 +4612,10 @@ help = "تحقق من السبب واستخدم صيغة نواة يدعمها �
 [diagnostics.INFO001.issues.avoidable_sync]
 message = "النواة `{kernel}`: يمكن تجنّب {kind} عبر الأقسام الـ {partitions}: {avoidable} ({reason})"
 help = "اتبع سبب التدقيق للعثور على الاعتمادية. أبقِ القراءات والكتابات المقسمة محلية للخيط، واستخدم تخطيطات مخازن متطابقة حيث أمكن."
+
+[diagnostics.INFO001.issues.device_eligibility]
+message = "الدالة `{function}` (التعريف {function_id}): أهلية الجهاز {status}؛ الأسباب [{reasons}]؛ الاعتماديات [{dependencies}]"
+help = "تصف الأهلية البرهان المخزَّن بصرف النظر عن وضع الترجمة. لا تعمل الدالة المبرهَنة على جهاز إلا حين يسمح بذلك الوضع المختار والنطاق النشط."
 
 [diagnostics.SEM008.issues.region_facts_not_built]
 message = "حقائق مناطق الاستعارة لم تُبنَ بعد لـ '{construct}'؛ مدقق الاستعارة يُغلق بدل التقريب"

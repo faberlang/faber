@@ -111,7 +111,11 @@ mod host_execution_project_test;
 ///
 /// An image with any other version fails closed with
 /// [`UnsupportedVersion`](crate::error::FmirImageError::VersionMismatch).
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 8;
+// EligibilityScope changes the serialized intrinsic vocabulary. Old readers
+// must reject the image before interpreting the MIR payload.
+// Version 10 records mandatory compilation-mode identity in the toolchain.
+// Version 11 preserves complete compiled device-function provenance.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 11;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

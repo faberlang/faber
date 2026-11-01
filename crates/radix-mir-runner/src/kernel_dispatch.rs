@@ -96,22 +96,26 @@ pub trait KernelDispatcher {
         span: Span,
     ) -> Result<Option<Value>, RunnerError>;
 
-    /// Whether this dispatcher already carries a device kernel for `function`
-    /// and therefore owns its calls.
-    ///
-    /// Compute-stage calls are routed to dispatch without this probe. For a function with no
-    /// compute annotation, a `true` claim selects dispatch instead of local interpretation;
-    /// this allows a device image to own additional entry points. The ID must belong to that
-    /// image's program. The default `false` leaves such calls on the interpreter path.
+    /// Whether a precompiled device candidate exists for an ordinary function.
+    /// The runner consults this only within active eligibility permission.
+    /// Explicit compute-stage calls use their existing dispatch route.
+    /// Override [`Self::claims_dispatch_for_call`] when selection needs guards
+    /// on evaluated arguments; this default hook carries no argument guards.
     fn claims_dispatch(&mut self, _function: MirFunctionId) -> bool {
         false
     }
 
-    /// Return the physical stage count when the last [`Self::dispatch`] expanded into stages.
-    ///
-    /// The trace reads this immediately after dispatch. `None` means no multi-stage count was
-    /// supplied (normally a single launch), not that no kernel ran. The default has no stage
-    /// metadata; this value does not control execution or numeric comparison.
+    /// Select a precompiled candidate after evaluating the receiver and arguments.
+    /// The runner probes ordinary calls only while eligibility permission is active.
+    /// A claim must establish all guards before dispatch performs any work.
+    fn claims_dispatch_for_call(&mut self, function: MirFunctionId, _args: &[Value]) -> bool {
+        self.claims_dispatch(function)
+    }
+
+    /// How many physical launch stages the last [`Self::dispatch`] ran, when
+    /// it expanded the call into several stages; `None` for a call that was one
+    /// launch. Read by the kernel trace (the C3 comparator) right after a
+    /// dispatch; never needed to run a program.
     fn last_call_stages(&mut self) -> Option<u32> {
         None
     }

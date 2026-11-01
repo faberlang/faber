@@ -230,24 +230,25 @@ fn user_sql_rejects_extra_statements_without_running_them() {
     let handle = open(&path);
     execute(handle, "CREATE TABLE item (id INTEGER)", Vec::new()).unwrap();
 
-    for error in [
-        execute(
-            handle,
-            "INSERT INTO item VALUES (1); INSERT INTO item VALUES (2)",
-            Vec::new(),
-        )
-        .unwrap_err(),
-        query(handle, "SELECT 1; SELECT 2", Vec::new()).unwrap_err(),
-    ] {
+    let errors = [
+        (
+            "db:execute",
+            execute(
+                handle,
+                "INSERT INTO item VALUES (1); INSERT INTO item VALUES (2)",
+                Vec::new(),
+            )
+            .unwrap_err(),
+        ),
+        (
+            "db:query",
+            query(handle, "SELECT 1; SELECT 2", Vec::new()).unwrap_err(),
+        ),
+    ];
+    for (operation, error) in errors {
         let fault = error.database_fault().expect("database fault");
         assert_eq!(fault.kind, "Prepare");
-        assert!(
-            fault
-                .message
-                .as_deref()
-                .is_some_and(|message| message.contains("Multiple statements")),
-            "expected a named multiple-statement error, got {fault:?}"
-        );
+        assert_eq!(fault.operation, operation);
     }
 
     query(

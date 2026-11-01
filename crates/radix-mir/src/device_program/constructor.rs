@@ -430,6 +430,9 @@ fn admits_device_entry(
     let Some(row) = metadata.get(&function.id) else {
         return false;
     };
+    if row.origin == MirFunctionOrigin::InferredKernelEntry {
+        return row.role == crate::MirDeviceRole::Kernel;
+    }
     if row.origin == MirFunctionOrigin::SyntheticKernelClosure
         && row.visibility == MirFunctionVisibility::Private
     {

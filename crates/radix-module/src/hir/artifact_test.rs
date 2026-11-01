@@ -151,6 +151,16 @@ fn minimal_test_artifact() -> HirArtifact {
         shape_obligations: radix_hir_fhir::ShapeObligationTableWire::default(),
         contract_roles: radix_hir_fhir::ContractRolesWire::default(),
         kernel_requirements: radix_hir_fhir::KernelRequirementsWire::default(),
+        kernel_eligibility: radix_hir_fhir::KernelEligibilityWire {
+            functions: vec![(
+                radix_types::DefId(0),
+                radix_hir_fhir::FunctionEligibilityWire {
+                    status: radix_hir_fhir::EligibilityStatusWire::Unproven,
+                    reasons: vec![radix_hir_fhir::EligibilityReasonWire::MissingBody],
+                    dependencies: Vec::new(),
+                },
+            )],
+        },
         tensor_edge_policies: radix_hir_fhir::TensorEdgePolicyTableWire::default(),
         display_tokens: DisplayTokensWire {
             true_: "true".to_string(),
@@ -1358,6 +1368,21 @@ fn user_range_def_id_loads_ok() {
     };
 
     artifact.hir.items = vec![item0, item1];
+    artifact.kernel_eligibility.functions = artifact
+        .hir
+        .items
+        .iter()
+        .map(|item| {
+            (
+                item.def_id,
+                radix_hir_fhir::FunctionEligibilityWire {
+                    status: radix_hir_fhir::EligibilityStatusWire::Unproven,
+                    reasons: vec![radix_hir_fhir::EligibilityReasonWire::MissingAnalysis],
+                    dependencies: Vec::new(),
+                },
+            )
+        })
+        .collect();
     // Ensure interner has enough entries for all symbols used.
     artifact.interner = vec!["func0".to_string(), "x".to_string(), "func1".to_string()];
 
@@ -1464,6 +1489,7 @@ fn serialize_load_roundtrip_ok() {
         "local".to_string(),
     ];
 
+    artifact.kernel_eligibility.functions[0].0 = artifact.hir.items[0].def_id;
     let bytes = serialize_artifact(&artifact);
     let result = load_fhir(&bytes);
     match result {
@@ -2035,6 +2061,7 @@ fn build_artifact_from_unit(unit: &AnalyzedModule) -> HirArtifact {
         shape_obligations: crate::hir::serialize::from_analyzed(unit, "x", "x").shape_obligations,
         contract_roles: crate::hir::serialize::from_analyzed(unit, "x", "x").contract_roles,
         kernel_requirements: crate::hir::serialize::from_analyzed(unit, "x", "x").kernel_requirements,
+        kernel_eligibility: crate::hir::serialize::from_analyzed(unit, "x", "x").kernel_eligibility,
         tensor_edge_policies: crate::hir::serialize::from_analyzed(unit, "x", "x").tensor_edge_policies,
         display_tokens: crate::hir::serialize::from_analyzed(unit, "x", "x").display_tokens,
         conversation_constructor: crate::hir::serialize::from_analyzed(unit, "x", "x").conversation_constructor,
@@ -3216,4 +3243,55 @@ fn tensor_sum(tf32[4] x) → f32 {
         load_en_unit_for(source, target)
             .unwrap_or_else(|err| panic!("{target:?}: AIR-unrolled unit must load: {err:?}"));
     }
+}
+
+#[test]
+fn kernel_eligibility_facts_survive_fhir_round_trip() {
+    use crate::codegen::Target;
+    use crate::driver::{Config, Session, analyze_source};
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_dev_locale_root()
+            .with_target(Target::HirRust),
+    );
+    let source = "functio leaf(f32 x) → f32 { redde x * x }
+functio generic<T>(f32 x) → f32 { redde x }
+functio noisy(f32 x) → f32 { scribe x redde x }";
+    let direct =
+        analyze_source(&session, "eligibility.fab", source, AnalyzeRequest::default()).expect("fixture analyzes");
+    let artifact = crate::hir::serialize::from_analyzed(&direct, "eligibility", "eligibility.fab");
+    assert!(artifact.kernel_eligibility.functions.iter().any(|(_, row)| row.reasons.iter().any(|reason| matches!(reason, radix_hir_fhir::EligibilityReasonWire::Legality(error) if error.issue.is_some()))));
+    let bytes = radix_hir_fhir::encode(&artifact).expect("encode facts");
+    let loaded = load_fhir(&bytes).expect("load facts");
+    assert_eq!(direct.kernel_eligibility, loaded.kernel_eligibility);
+    assert_eq!(
+        direct.application_view().kernel_eligibility,
+        loaded.application_view().kernel_eligibility
+    );
+}
+
+#[test]
+fn fhir_missing_eligibility_fact_fails_closed() {
+    let mut artifact = minimal_test_artifact();
+    artifact.kernel_eligibility.functions.clear();
+    let bytes = radix_hir_fhir::encode(&artifact).expect("encode malformed facts");
+    assert!(matches!(
+        load_fhir(&bytes),
+        Err(HirArtifactError::MalformedSnapshot { kind: "kernel eligibility", .. })
+    ));
+}
+
+#[test]
+fn fhir_proven_eligibility_with_missing_callee_fails_closed() {
+    let mut artifact = minimal_test_artifact();
+    let row = &mut artifact.kernel_eligibility.functions[0].1;
+    row.status = radix_hir_fhir::EligibilityStatusWire::Proven;
+    row.reasons.clear();
+    row.dependencies.push(radix_types::DefId(999_999));
+    let bytes = radix_hir_fhir::encode(&artifact).expect("encode malformed facts");
+    assert!(matches!(
+        load_fhir(&bytes),
+        Err(HirArtifactError::MalformedSnapshot { kind: "kernel eligibility", .. })
+    ));
 }

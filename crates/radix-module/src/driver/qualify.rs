@@ -83,8 +83,51 @@ pub fn qualify_for_target(
     body: &str,
 ) -> Result<(), Vec<Diagnostic>> {
     let target = config.target;
-    // An artifact records neutral authored forms; checking against the artifact target would
-    // bind native imports prematurely and prevent later qualification for a real build target.
+    let incompatible = unit
+        .resolver
+        .incompatible_device_body_modes(config.device_mode);
+    if !incompatible.is_empty() {
+        return Err(incompatible
+            .into_iter()
+            .map(|(namespace, member, found)| {
+                let callee = format!("{}.{}", unit.interner.resolve(namespace), unit.interner.resolve(member));
+                Diagnostic::error(format!(
+                    "compiled device body {callee} uses {} mode; this build uses {}",
+                    found.as_str(),
+                    config.device_mode.as_str(),
+                ))
+                .with_code("SEM008")
+                .with_file(name.to_owned())
+                .with_arg("issue", "nucleum_fragment_effect")
+                .with_arg("reason", "incompatible_body_mode")
+                .with_arg("callee", callee)
+                .with_arg("expected_mode", config.device_mode.as_str())
+                .with_arg("found_mode", found.as_str())
+            })
+            .collect());
+    }
+    // Loaded typed HIR is proof input, not permission to reuse a producer's
+    // compilation policy. Requalify required device scopes under this build.
+    let helpers = if config.device_mode == crate::driver::DeviceMode::Eligible {
+        unit.kernel_eligibility.eligible_helpers()
+    } else {
+        handroll::FxHashSet::default()
+    };
+    let legality = crate::semantic::passes::kernel_legality::check_with_eligible_helpers(
+        &unit.hir,
+        &unit.resolver,
+        &unit.types,
+        &unit.interner,
+        &unit.tensor_edge_policies,
+        &helpers,
+    );
+    if !legality.errors.is_empty() {
+        return Err(legality
+            .errors
+            .iter()
+            .map(|error| Diagnostic::from_semantic_error(name, body, error))
+            .collect());
+    }
     if target == Target::HirFhir {
         return Ok(());
     }

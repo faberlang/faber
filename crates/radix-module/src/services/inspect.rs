@@ -515,8 +515,12 @@ pub fn mir_output_for_source_with_config(
         Err(diagnostics) => return Err(format_mir_frontend_diagnostics(&source_file, diagnostics)),
     };
 
-    match crate::mir::dump_analyzed_unit(analysis.application_view()) {
-        Ok(output) => Ok(output),
+    let options = crate::mir::MirLoweringOptions {
+        infer_kernel_helpers: prepared.session.config.device_mode == crate::driver::DeviceMode::Eligible,
+        ..crate::mir::MirLoweringOptions::default()
+    };
+    match crate::mir::lower_analyzed_unit(analysis.application_view(), options) {
+        Ok(lowered) => Ok(crate::mir::dump_program(lowered.validated.program())),
         Err(errors) => Err(format_mir_errors(&source_file, errors)),
     }
 }

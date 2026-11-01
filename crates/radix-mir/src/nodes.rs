@@ -49,6 +49,10 @@ pub struct MirSyntheticFunctionIdentity {
 pub enum MirFunctionOrigin {
     Source,
     SyntheticKernelClosure,
+    /// A separately proven scalar helper variant; never a launch entry.
+    InferredKernelHelper,
+    /// A compiled ordinary-function variant selected only under permission.
+    InferredKernelEntry,
 }
 
 /// Visibility fact for a lowered device function.
@@ -1079,6 +1083,14 @@ pub enum MirDeviceBlockOp {
     Deliver { sync: bool },
 }
 
+/// Execution-local permission for selecting proved device variants of host calls.
+/// Zero arguments and unit result; independent of handled/failable blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MirEligibilityScopeOp {
+    Enter,
+    Exit,
+}
+
 /// Compiler-runtime operations that are not ordinary user calls.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirIntrinsic {
@@ -1184,6 +1196,9 @@ pub enum MirIntrinsic {
     /// the width is a literal. No executor or backend ever sees it: a
     /// `VectorOp` that survives to validation is rejected by name.
     VectorOp(MirVectorOp),
+    /// Active-execution permission. Appended to preserve the intrinsic tags
+    /// carried by existing canonical device bodies.
+    EligibilityScope(MirEligibilityScopeOp),
 }
 
 /// The scalar operator a lane-wise [`MirVectorOp`] applies per lane.

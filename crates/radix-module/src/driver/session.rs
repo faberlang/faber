@@ -22,6 +22,7 @@ use crate::codegen::{OutputMode, Target};
 use crate::diagnostics::Severity;
 use crate::locale::LocalePack;
 use handroll::FxHashMap;
+pub use radix_types::DeviceMode;
 use radix_types::KernelLowering;
 use std::cell::RefCell;
 use std::fmt;
@@ -168,6 +169,11 @@ pub struct Config {
     /// Emit and build routes never read it.
     pub kernel_lowering: KernelLowering,
 
+    /// Compilation policy for device helpers: `Explicit` (the default) admits
+    /// only explicitly marked device functions; `Eligible` additionally
+    /// admits proved ordinary functions as private device variants.
+    pub device_mode: DeviceMode,
+
     /// When true, `llvm-text` emit for modules with device roles writes the
     /// NVVM device module (kernel bodies, `; @nucleum device-entry`) instead
     /// of the host-partition CPU stub. Used by the `--cuda-descriptor` emit route.
@@ -255,6 +261,7 @@ impl Default for Config {
             module_name: None,
             no_fuse: false,
             kernel_lowering: KernelLowering::Device,
+            device_mode: DeviceMode::Explicit,
             emit_nvvm_device_module: false,
             import_path_templates: None,
             complexity_budget: None,
@@ -448,6 +455,13 @@ impl Config {
     #[must_use]
     pub fn with_host_kernels(mut self) -> Self {
         self.kernel_lowering = KernelLowering::Host;
+        self
+    }
+
+    /// Select the device-helper compilation policy (`explicit` or `eligible`).
+    #[must_use]
+    pub fn with_device_mode(mut self, mode: DeviceMode) -> Self {
+        self.device_mode = mode;
         self
     }
 

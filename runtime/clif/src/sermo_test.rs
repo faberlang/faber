@@ -203,6 +203,30 @@ fn wrong_reply_shape_faults_and_crosses_kind_and_path_raw() {
 }
 
 #[test]
+fn leaf_fault_and_recovery_keep_the_same_failure_facts() {
+    const ROUTE: &str = "tempus:dormiet";
+    let expected = faber_leaf::serve(ROUTE, &[Arg::Int(-1)])
+        .expect("clock route")
+        .expect_err("negative duration faults");
+
+    for fallback in [0, 37] {
+        let handle = open(ROUTE);
+        __faber_clif_v1_sermo_set_opener_i64(crate::test_arena_ptr(), handle, -1);
+        assert_eq!(
+            __faber_clif_v1_sermo_materialize_i64(crate::test_arena_ptr(), handle, fallback),
+            fallback,
+            "a failure answers the selected fallback"
+        );
+        assert_eq!(
+            __faber_clif_v1_sermo_failed(crate::test_arena_ptr(), handle),
+            1,
+            "answering a recovery does not turn the leaf fault into success"
+        );
+        assert_fault_exports_match_leaf(handle, &expected);
+    }
+}
+
+#[test]
 fn no_fault_reports_an_empty_kind_and_path() {
     const ROUTE: &str = "tempus:nunc";
 
@@ -270,7 +294,8 @@ fn the_echo_route_opens_and_answers_the_opener_as_one_item() {
 
     // A textus materialization reads the opener back (the conversio
     // contract): the echoed item is the opener itself.
-    let echoed = __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), handle);
+    let echoed =
+        __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), handle, std::ptr::null());
     assert_eq!(
         unsafe { super::super::text_bytes(echoed) },
         b"salve".as_slice()
@@ -278,6 +303,43 @@ fn the_echo_route_opens_and_answers_the_opener_as_one_item() {
     assert_eq!(
         __faber_clif_v1_sermo_failed(crate::test_arena_ptr(), handle),
         0
+    );
+}
+
+#[test]
+fn text_materialization_concatenates_string_replies_like_the_runner() {
+    let mut conversation = Conversation::open("runtime:echo")
+        .with_opener(&[Opener::Strs(vec!["alpha".to_owned(), "beta".to_owned()])]);
+    assert_eq!(conversation.text(), Ok("alphabeta".to_owned()));
+}
+
+#[test]
+fn echo_answers_the_complete_opener_list() {
+    let mut conversation = Conversation::open("runtime:echo")
+        .with_opener(&[Opener::Str("first".to_owned()), Opener::Int(2)]);
+    assert_eq!(
+        conversation.reply(),
+        Ok(Reply::List(vec![
+            Reply::Str("first".to_owned()),
+            Reply::Int(2),
+        ])),
+        "echo returns the complete opener, not only its first argument"
+    );
+}
+
+#[test]
+fn echo_preserves_a_single_item_list_opener() {
+    let handle = open("runtime:echo");
+    let list = boxed_list(&[(crate::TAG_TEXT, text_handle(b"single"))]);
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), handle, list) };
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let opened = slot(&mut table, handle).expect("the handle names a slot");
+    assert_eq!(
+        opened.conversation.reply(),
+        Ok(Reply::List(vec![Reply::Str("single".to_owned())])),
+        "flattening for leaf arguments must not change the echoed opener shape"
     );
 }
 
@@ -336,6 +398,21 @@ fn drain_preserves_the_shared_empty_path_fault_facts() {
 fn sleep_with_a_zero_duration_replies_unit() {
     let mut conversation = Conversation::open("tempus:dormiet").with_opener(&[Opener::Int(0)]);
     assert_eq!(conversation.unit(), Ok(()));
+}
+
+#[test]
+fn database_routes_are_served_by_the_shared_leaf_registry() {
+    let (_temp, path) = temp_path("database");
+    let path = path.to_string_lossy().into_owned();
+    assert!(faber_leaf::is_route("db:open"));
+    assert!(faber_leaf::is_route("db:close"));
+
+    let mut open = Conversation::open("db:open").with_opener(&[Opener::Str(path)]);
+    let handle = open.int().expect("the shared Db leaf opens a session");
+    assert!(handle > 0, "database handle {handle}");
+
+    let mut close = Conversation::open("db:close").with_opener(&[Opener::Int(handle)]);
+    close.unit().expect("the shared Db leaf closes the session");
 }
 
 #[test]
@@ -456,11 +533,30 @@ fn a_list_of_strings_opener_crosses_positionally() {
         ]
     );
 
-    let joined = __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), handle);
+    let joined =
+        __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), handle, std::ptr::null());
     assert_eq!(
         unsafe { super::super::text_bytes(joined) },
         b"alpha/beta".as_slice(),
         "solum:iunge joins its parts"
+    );
+}
+
+#[test]
+fn boxed_byte_list_opener_unboxes_before_whole_list_detection() {
+    let handle = open("consolum:funde");
+    assert!(handle > 0, "open returned {handle}");
+    let first = boxed_opener(crate::TAG_BITS, 0x61);
+    let second = boxed_opener(crate::TAG_BITS, 0x62);
+    let list = boxed_list(&[
+        (crate::TAG_OPT, i64::try_from(first as usize).unwrap()),
+        (crate::TAG_OPT, i64::try_from(second as usize).unwrap()),
+    ]);
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), handle, list) };
+    assert_eq!(
+        opener_of(handle),
+        [faber_leaf::Arg::Bytes(vec![0x61, 0x62])],
+        "transparent open-data boxes must not hide the byte-list shape"
     );
 }
 
@@ -517,7 +613,8 @@ fn a_value_reply_drains_as_unit() {
 fn text_bool_and_strs_materialize_through_the_exports() {
     let cwd = open("processus:sedes");
     assert!(cwd > 0, "open returned {cwd}");
-    let text = __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), cwd);
+    let text =
+        __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), cwd, std::ptr::null());
     assert!(
         !unsafe { super::super::text_bytes(text) }.is_empty(),
         "the working directory is a non-empty text"
@@ -559,7 +656,11 @@ fn text_bool_and_strs_materialize_through_the_exports() {
             ),
         )
     };
-    let list = __faber_clif_v1_sermo_materialize_strs(crate::test_arena_ptr(), lines);
+    let list = __faber_clif_v1_sermo_materialize_strs(
+        crate::test_arena_ptr(),
+        lines,
+        std::ptr::null_mut(),
+    );
     assert_eq!(
         unsafe { crate::__faber_clif_v1_list_len(crate::test_arena_ptr(), list) },
         2,
@@ -583,7 +684,11 @@ fn a_byte_reply_materializes_as_b8_elements() {
             ),
         )
     };
-    let list = __faber_clif_v1_sermo_materialize_bytes(crate::test_arena_ptr(), handle);
+    let list = __faber_clif_v1_sermo_materialize_bytes(
+        crate::test_arena_ptr(),
+        handle,
+        std::ptr::null_mut(),
+    );
     // SAFETY: `list` is the live list the export just built.
     unsafe {
         assert_eq!(
@@ -614,7 +719,11 @@ fn a_map_reply_materializes_as_open_data() {
         (crate::TAG_TEXT, text_handle(b"exit 7")),
     ]);
     unsafe { __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), handle, list) };
-    let boxed = __faber_clif_v1_sermo_materialize_valor(crate::test_arena_ptr(), handle);
+    let boxed = __faber_clif_v1_sermo_materialize_valor(
+        crate::test_arena_ptr(),
+        handle,
+        std::ptr::null_mut(),
+    );
     let present = unsafe { boxed.as_ref() }.expect("a capture reply is open data");
     assert_eq!(present.tag, crate::TAG_MAP);
     let status = unsafe {
@@ -700,7 +809,11 @@ fn a_nil_single_value_materializes_the_none_valor() {
             .conversation
             .served = Some(Ok(Reply::Nil));
     }
-    let boxed = __faber_clif_v1_sermo_materialize_valor(crate::test_arena_ptr(), handle);
+    let boxed = __faber_clif_v1_sermo_materialize_valor(
+        crate::test_arena_ptr(),
+        handle,
+        std::ptr::null_mut(),
+    );
     assert!(boxed.is_null(), "a nil single value is the none valor");
     assert_eq!(
         __faber_clif_v1_sermo_failed(crate::test_arena_ptr(), handle),
@@ -754,7 +867,11 @@ fn a_db_null_column_and_the_row_end_cross_as_nihil() {
     let row_call = open("db:next");
     assert!(row_call > 0, "open returned {row_call}");
     __faber_clif_v1_sermo_set_opener_i64(crate::test_arena_ptr(), row_call, handle);
-    let boxed = __faber_clif_v1_sermo_materialize_valor(crate::test_arena_ptr(), row_call);
+    let boxed = __faber_clif_v1_sermo_materialize_valor(
+        crate::test_arena_ptr(),
+        row_call,
+        std::ptr::null_mut(),
+    );
     // SAFETY: `boxed` is the live valor box the export just built.
     let present = unsafe { boxed.as_ref() }.expect("a row reply is open data");
     assert_eq!(present.tag, crate::TAG_MAP);
@@ -821,7 +938,11 @@ fn a_db_null_column_and_the_row_end_cross_as_nihil() {
     let end_call = open("db:next");
     assert!(end_call > 0, "open returned {end_call}");
     __faber_clif_v1_sermo_set_opener_i64(crate::test_arena_ptr(), end_call, handle);
-    let boxed = __faber_clif_v1_sermo_materialize_valor(crate::test_arena_ptr(), end_call);
+    let boxed = __faber_clif_v1_sermo_materialize_valor(
+        crate::test_arena_ptr(),
+        end_call,
+        std::ptr::null_mut(),
+    );
     // SAFETY: `boxed` is the live valor box the export just built.
     let present = unsafe { boxed.as_ref() }.expect("the row end is open data");
     assert_eq!(present.tag, crate::TAG_MAP);

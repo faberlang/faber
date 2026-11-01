@@ -1103,6 +1103,15 @@ fn session_dispatcher(
         dispatcher.borrow_mut().set_placement(plan);
     }
     dispatcher.borrow_mut().set_backward_functions(backward);
+    dispatcher.borrow_mut().set_inferred_entries(
+        lowered
+            .device_function_metadata
+            .iter()
+            .filter_map(|(variant, row)| {
+                (row.origin == radix_mir::MirFunctionOrigin::InferredKernelEntry)
+                    .then_some((row.identity.parent, *variant))
+            }),
+    );
     super::device::install_fault_sites(&fault_sites, |entry, sites| {
         dispatcher.borrow_mut().set_fault_sites(entry, sites);
     });
@@ -1198,6 +1207,12 @@ pub(crate) fn run_admitted_device_session<H: radix_mir_runner::Host + ?Sized>(
             host,
             radix_mir_runner::RunnerKernelPolicy::Dispatch,
             Some(&hook),
+            &lowered
+                .device_function_metadata
+                .values()
+                .filter(|row| row.origin == radix_mir::MirFunctionOrigin::InferredKernelEntry)
+                .map(|row| row.identity.parent)
+                .collect::<Vec<_>>(),
         )
     } else {
         radix_mir_runner::run_function_with_kernel_dispatcher_and_stats(

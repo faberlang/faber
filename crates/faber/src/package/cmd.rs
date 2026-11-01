@@ -312,6 +312,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         let locale_pack = config.locale_pack.clone();
         (config, locale_pack)
     };
+    let config = config.with_device_mode(command.device_mode);
     let config = if safe {
         config.with_safe_kernels()
     } else {
@@ -1109,6 +1110,7 @@ pub fn cmd_check_package(
         eprintln!("error: package checking requires a path input");
         crate::exit_status::exit_usage();
     }
+    let json = device.is_some_and(|request| request.json);
     let advice_target = device.map(advice_target);
 
     let input_path = super::absolutize_path(std::path::Path::new(&command.input[0]));
@@ -1177,7 +1179,7 @@ pub fn cmd_check_package(
                 Some(budget) => config.with_kernel_complexity_budget(budget),
                 None => config,
             };
-            (config, pack)
+            (config.with_device_mode(command.device_mode), pack)
         }
         Err(diag) => {
             let diag = super::attach_path_diagnostic_context(diag);
@@ -1265,7 +1267,13 @@ pub fn cmd_check_package(
     }
 
     if fatal_errors == 0 && advice_target.is_some() {
-        print_region_report(&config, &input_path, command.diagnostic_mode);
+        print_region_report(
+            &config,
+            &input_path,
+            command.diagnostic_mode,
+            json,
+            locale_pack.as_ref(),
+        );
     }
 
     if fatal_errors == 0
@@ -1276,6 +1284,7 @@ pub fn cmd_check_package(
             &input_path,
             device,
             partitions,
+            json,
             command.diagnostic_mode,
             locale_pack.as_ref(),
         );
@@ -1385,6 +1394,7 @@ pub struct DeviceAdviceRequest {
     /// Callers must supply a positive count. The CLI parser enforces this; the command helper
     /// forwards a provided value without checking it again.
     pub partitions: Option<u32>,
+    pub json: bool,
 }
 
 /// Normalize an advice request to a concrete device and a default partition count of one.
@@ -1430,6 +1440,7 @@ fn print_device_advice(
     input_path: &Path,
     device: super::device::AdviceDevice,
     partitions: u32,
+    json: bool,
     mode: DiagnosticMode,
     locale_pack: Option<&radix::module::locale::LocalePack>,
 ) {
@@ -1473,6 +1484,20 @@ fn print_device_advice(
                 .map(|row| super::device::audit_diagnostic(row, device, partitions, &file)),
         )
         .collect();
+    if json {
+        for diagnostic in &diagnostics {
+            super::device_eligibility_report::print_json("diagnostic", diagnostic);
+        }
+        if !placement.is_empty() {
+            super::device_eligibility_report::print_json(
+                "placement_text",
+                serde_json::json!({
+                    "partitions": partitions, "lines": placement,
+                }),
+            );
+        }
+        return;
+    }
     if mode == DiagnosticMode::Diagnostics {
         if !diagnostics.is_empty() {
             let rendered = match locale_pack {
@@ -1506,11 +1531,14 @@ fn print_device_advice(
 /// device` / `fac machina`) of the checked package. A region row names what
 /// the block shares with the code around it, classified by writes, its kernel
 /// call sites, and its host syncs. The rows are advice (`INFO001`) and never
-/// change the exit status. This is a fresh package analysis: failure silently omits the report,
-/// since the primary check already owns analysis diagnostics. Source rereads are best-effort for
-/// line calculation; an unreadable source is treated as empty. Expanded rows use the built-in
-/// diagnostic renderer, not a supplied locale pack.
-fn print_region_report(config: &radix::module::Config, input_path: &Path, mode: DiagnosticMode) {
+/// change the exit status.
+fn print_region_report(
+    config: &radix::module::Config,
+    input_path: &Path,
+    mode: DiagnosticMode,
+    json: bool,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+) {
     let Ok(package) = radix::program::analyze::analyze_package(
         config,
         input_path,
@@ -1519,8 +1547,23 @@ fn print_region_report(config: &radix::module::Config, input_path: &Path, mode: 
         return;
     };
     let mut rows = Vec::new();
-    for node in package.nodes.values() {
+    let mut nodes: Vec<_> = package.nodes.values().collect();
+    nodes.sort_by(|a, b| a.path.cmp(&b.path));
+    for node in nodes {
         let analysis = &node.analysis;
+        for eligibility in super::device_eligibility_report::rows(analysis, &node.path) {
+            let diagnostic = eligibility.diagnostic();
+            if json {
+                super::device_eligibility_report::print_json(
+                    "device_eligibility",
+                    serde_json::json!({
+                        "diagnostic": diagnostic, "eligibility": eligibility,
+                    }),
+                );
+            } else {
+                rows.push(diagnostic);
+            }
+        }
         // One row per kernel with its tier: the author's `@ kernel relaxed`
         // or `@ kernel unsafe`, or the default tier. Under `--safe` the
         // analysis already reads every kernel as the default tier.
@@ -1586,6 +1629,26 @@ fn print_region_report(config: &radix::module::Config, input_path: &Path, mode: 
         }
     }
     for row in &rows {
+        if !json
+            && mode == DiagnosticMode::Diagnostics
+            && row.issue() == Some("device_eligibility")
+            && let Some(pack) = locale_pack
+        {
+            let rendered = radix::module::diagnostics::render_expanded_diagnostics_with_pack(
+                std::slice::from_ref(row),
+                pack,
+            )
+            .unwrap_or_else(|error| {
+                eprintln!("error: failed to render eligibility report: {error}");
+                crate::exit_status::exit_software();
+            });
+            eprintln!("{rendered}");
+            continue;
+        }
+        if json {
+            super::device_eligibility_report::print_json("diagnostic", row);
+            continue;
+        }
         match mode {
             DiagnosticMode::Diagnostics => {
                 eprintln!(
@@ -1609,6 +1672,7 @@ fn print_device_advice(
     _: &Path,
     _: (),
     _: u32,
+    _: bool,
     _: DiagnosticMode,
     _: Option<&radix::module::locale::LocalePack>,
 ) {

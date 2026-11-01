@@ -320,6 +320,8 @@ pub(super) fn fmir_package_image_from_lowered(
     };
     let (types, interner) = snapshot_context(lowered);
     Ok(FmirPackageImage {
+        device_mode: prepared.device_mode,
+        device_function_metadata: retained_device_function_metadata(lowered),
         diagnostic_path,
         format,
         entry_function: "run_entry".to_owned(),
@@ -499,7 +501,7 @@ pub(super) fn snapshot_context(lowered: &LoweredMirUnit<'_>) -> (TypeTableSnapsh
 /// This is not the in-memory validation-metadata carrier. Conversion into either schema moves
 /// the same fields without admission or semantic checks; `fmir_image_header` is the producer.
 pub(super) struct FmirImageHeader {
-    /// Outer wire-schema version, distinct from device and artifact section versions.
+    device_function_metadata: Vec<radix_mir_fmir::FmirDeviceFunctionMetadata>,
     version: u32,
     /// Canonical text/binary format tag, checked by the corresponding decoder.
     target: String,
@@ -527,14 +529,27 @@ pub(super) struct FmirImageHeader {
     device: Option<FmirDeviceSection>,
 }
 
-/// Assemble shared wire sections from matching prepared and lowered package data.
-/// Reads and hashes every source path, sorts source identities by recorded filename, and asks
-/// the product seam for an optional device section. Paths are relative to `package_root` where
-/// possible; the stored root is `.`. `target` must be the destination format's canonical tag:
-/// this helper records it verbatim rather than checking it. No artifact is written.
-///
-/// # Errors
-/// Returns source-read or device-builder diagnostics; source reads occur even without a device.
+// Composition borrows provenance alongside generic templates and can remove
+// inlined private variants without mutating that history map. Persist exactly
+// the metadata belonging to functions in the program being serialized.
+fn retained_device_function_metadata(
+    lowered: &LoweredMirUnit<'_>,
+) -> radix_mir::device::MirDeviceFunctionMetadataMap {
+    let retained: HashSet<_> = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .map(|function| function.id)
+        .collect();
+    lowered
+        .device_function_metadata
+        .iter()
+        .filter(|(id, _)| retained.contains(id))
+        .map(|(&id, &row)| (id, row))
+        .collect()
+}
+
 pub(super) fn fmir_image_header(
     prepared: &PreparedPackageMir<'_>,
     lowered: &LoweredMirUnit<'_>,
@@ -552,13 +567,25 @@ pub(super) fn fmir_image_header(
     // responsibility on load, after the product has chosen what optional payload to construct.
     let device = (seams.device_section_builder)(prepared, lowered, &prepared.entry_path)?;
     let (types, interner) = snapshot_context(lowered);
+    let mut device_function_metadata: Vec<_> = retained_device_function_metadata(lowered)
+        .into_iter()
+        .map(
+            |(function, metadata)| radix_mir_fmir::FmirDeviceFunctionMetadata {
+                function,
+                metadata,
+            },
+        )
+        .collect();
+    device_function_metadata.sort_by_key(|row| row.function);
     Ok(FmirImageHeader {
+        device_function_metadata,
         version: PACKAGE_MIR_ARTIFACT_VERSION,
         target: target.to_owned(),
         package_root: ".".to_owned(),
         entry: relative_or_display(package_root, &prepared.entry_path),
         entry_function: "run_entry".to_owned(),
         toolchain: FmirTextToolchainSection {
+            device_mode: prepared.device_mode,
             faber_cli_version: seams.toolchain_version.to_owned(),
         },
         runtime: FmirTextRuntimeSection {
@@ -577,6 +604,7 @@ impl FmirImageHeader {
     /// Attach already-serialized MIR JSON without parsing it; the text codec wraps it in TOML.
     fn into_text_image(self, json: String) -> FmirTextImageFile {
         let FmirImageHeader {
+            device_function_metadata,
             version,
             target,
             package_root,
@@ -592,6 +620,7 @@ impl FmirImageHeader {
             device,
         } = self;
         FmirTextImageFile {
+            device_function_metadata,
             version,
             target,
             package_root,
@@ -612,6 +641,7 @@ impl FmirImageHeader {
     /// Attach owned MIR directly so the binary codec can serialize its structure without JSON.
     fn into_binary_image(self, program: MirProgram) -> FmirBinaryImageFile {
         let FmirImageHeader {
+            device_function_metadata,
             version,
             target,
             package_root,
@@ -627,6 +657,7 @@ impl FmirImageHeader {
             device,
         } = self;
         FmirBinaryImageFile {
+            device_function_metadata,
             version,
             target,
             package_root,
@@ -708,7 +739,8 @@ pub(super) fn package_fmir_binary_image(
 /// strings retain wire order for device identity; their files are not opened or rehashed on load.
 /// Neither conversion supplies the validation side tables absent from the wire schemas.
 pub(super) struct FmirImagePayload {
-    /// Wire entry name retained for runtime CLI patching, not yet checked against the program.
+    device_mode: radix_types::DeviceMode,
+    device_function_metadata: radix_mir::device::MirDeviceFunctionMetadataMap,
     entry_function: String,
     /// Unchecked runtime requirement declarations; empty means none are declared.
     runtime_requirement: Vec<String>,
@@ -742,6 +774,12 @@ impl From<FmirTextImageFile> for FmirImagePayload {
     /// Preserve wire arena order and source hashes while deferring the nested JSON decode.
     fn from(image: FmirTextImageFile) -> Self {
         Self {
+            device_mode: image.toolchain.device_mode,
+            device_function_metadata: image
+                .device_function_metadata
+                .into_iter()
+                .map(|row| (row.function, row.metadata))
+                .collect(),
             entry_function: image.entry_function,
             runtime_requirement: image.runtime.requirement,
             interner: image.interner,
@@ -766,6 +804,12 @@ impl From<FmirBinaryImageFile> for FmirImagePayload {
     /// Preserve wire arena order and source hashes with the already-deserialized MIR payload.
     fn from(image: FmirBinaryImageFile) -> Self {
         Self {
+            device_mode: image.toolchain.device_mode,
+            device_function_metadata: image
+                .device_function_metadata
+                .into_iter()
+                .map(|row| (row.function, row.metadata))
+                .collect(),
             entry_function: image.entry_function,
             runtime_requirement: image.runtime.requirement,
             interner: image.interner,
@@ -806,6 +850,8 @@ where
     // Keep that second decode here so both wire formats converge on the same unvalidated carrier.
     let payload = decode().map_err(|error| fmir_image_decode_error(error, path, style))?;
     let FmirImagePayload {
+        device_function_metadata,
+        device_mode,
         entry_function,
         runtime_requirement,
         interner,
@@ -829,6 +875,8 @@ where
         FmirImageProgram::Binary(program) => program,
     };
     Ok(FmirPackageImage {
+        device_mode,
+        device_function_metadata,
         diagnostic_path: path.to_path_buf(),
         format,
         entry_function,
@@ -869,6 +917,7 @@ pub(super) fn fmir_image_decode_error(
     style: &FmirImageErrorStyle,
 ) -> Vec<Diagnostic> {
     match error {
+        FmirImageError::FunctionMetadataInvalid { detail } => vec![mir_issue_diag(path, "fmir_image_function_metadata_invalid", detail.clone()).with_arg("detail", detail)],
         FmirImageError::Parse(detail) => match style.parse_issue {
             Some(issue) => vec![mir_issue_diag(
                 path,
