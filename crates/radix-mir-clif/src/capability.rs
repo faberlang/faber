@@ -190,48 +190,6 @@ pub(crate) fn is_mut_union(types: &TypeTable, param: &MirParam) -> bool {
     }
 }
 
-/// MIR range counters currently land in i64 locals after every increment.
-/// Conservatively decline a function with a backward edge, an inclusive comparison and
-/// i64::MAX: the sentinel after the inclusive endpoint cannot fit that local.
-/// This is structural, not a source-file or span heuristic; dynamic edges remain
-/// a separate lowering limitation.
-pub(crate) fn has_i64_edge_loop(function: &MirFunction) -> bool {
-    #[derive(Default)]
-    struct Probe {
-        max: bool,
-        inclusive: bool,
-    }
-    impl MirVisitor for Probe {
-        fn visit_operand(&mut self, operand: &MirOperand) {
-            self.max |= matches!(operand, MirOperand::Constant(MirConstant::Int(i64::MAX)));
-            radix_mir::visit::walk_operand(self, operand);
-        }
-        fn visit_value(&mut self, value: &MirValue) {
-            self.inclusive |= matches!(
-                &value.kind,
-                MirValueKind::Binary {
-                    op: MirBinOp::LtEq | MirBinOp::GtEq,
-                    ..
-                }
-            );
-            radix_mir::visit::walk_value(self, value);
-        }
-    }
-    let mut probe = Probe::default();
-    probe.visit_function(function);
-    probe.max
-        && probe.inclusive
-        && function.blocks.iter().enumerate().any(|(index, block)| {
-            radix_mir::visit::terminator_successors(&block.terminator.kind)
-                .iter()
-                .any(|successor| {
-                    function.blocks[..=index]
-                        .iter()
-                        .any(|previous| previous.id == *successor)
-                })
-        })
-}
-
 impl<'a> ClifCapability<'a> {
     fn new(types: &'a TypeTable, signatures: &'a FxHashMap<DefId, MirFunctionSignature>) -> Self {
         Self {
@@ -791,11 +749,6 @@ impl MirVisitor for ClifCapability<'_> {
             && !reachable.contains(&function.id)
         {
             return;
-        }
-        if has_i64_edge_loop(function) {
-            self.record(Gap::Subset(
-                "inclusive loop with i64-max operand".to_owned(),
-            ));
         }
         // An `optional` parameter is lowered as a plain one whose omitted
         // calls either inline a default (coalesce) or pass none under the
