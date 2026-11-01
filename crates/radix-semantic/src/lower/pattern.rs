@@ -6,6 +6,13 @@
 //! variants through the resolver while allocating new `DefId`s for names that
 //! the pattern binds.
 //!
+//! Boundary: in comes a parser `Pattern` (or `Literal`) plus the shared
+//! `Lowerer`; out goes an `HirPattern` whose fresh bindings are already
+//! entered into the lowerer's local scopes. The callers are the `discerne`
+//! arm lowering and the `elige` case values in `stmt` (each arm opens its own
+//! scope before its patterns lower) and expression lowering, which reuses
+//! `lower_literal`.
+//!
 //! INVARIANTS
 //! ==========
 //! - Fresh pattern bindings are immediately added to the lowering scope so guard
@@ -64,7 +71,14 @@ fn reject_mutable_pattern_binding(lowerer: &mut Lowerer, mutability: AstMutabili
     }
 }
 
-/// Lower alternatives while preserving one binding identity for an agreeing arm.
+/// Lower an or-pattern whose alternatives must agree on their bindings.
+///
+/// When every alternative binds the same names in the same order, all are
+/// rewritten onto the first alternative's `DefId`s and that canonical set is
+/// bound once, so the arm body sees one identity per name no matter which
+/// alternative matched. When they disagree, each alternative keeps its own
+/// bindings — all of which were already entered into scope while lowering —
+/// and the disagreement itself is left to later analysis to report.
 fn lower_or_pattern(lowerer: &mut Lowerer, alternatives: &[Pattern]) -> HirPattern {
     let mut lowered_patterns: Vec<_> = alternatives
         .iter()
@@ -90,12 +104,16 @@ fn lower_or_pattern(lowerer: &mut Lowerer, alternatives: &[Pattern]) -> HirPatte
     HirPattern::Or(lowered_patterns)
 }
 
+/// The `(DefId, name)` pairs a pattern binds, in binding order.
 fn pattern_bindings(pattern: &HirPattern) -> Vec<(radix_hir::DefId, radix_lexer::Symbol)> {
     let mut bindings = Vec::new();
     collect_pattern_bindings(pattern, &mut bindings);
     bindings
 }
 
+/// Pre-order accumulation of every binding position: direct bindings,
+/// aliases (the alias first, then the wrapped pattern), type-test bindings,
+/// and the nested alternatives of variant and or-patterns.
 fn collect_pattern_bindings(
     pattern: &HirPattern,
     bindings: &mut Vec<(radix_hir::DefId, radix_lexer::Symbol)>,
@@ -120,6 +138,8 @@ fn collect_pattern_bindings(
     }
 }
 
+/// Replace every binding `DefId` in `pattern` with the canonical list's
+/// entry at the same binding position.
 fn rewrite_pattern_bindings(
     pattern: &mut HirPattern,
     canonical: &[(radix_hir::DefId, radix_lexer::Symbol)],
@@ -128,6 +148,9 @@ fn rewrite_pattern_bindings(
     rewrite_pattern_bindings_at(pattern, canonical, &mut index);
 }
 
+/// Positional rewrite engine for [`rewrite_pattern_bindings`]. `index`
+/// walks the same pre-order that `collect_pattern_bindings` produces, so
+/// the canonical list and the walker agree on binding order by construction.
 fn rewrite_pattern_bindings_at(
     pattern: &mut HirPattern,
     canonical: &[(radix_hir::DefId, radix_lexer::Symbol)],
@@ -158,6 +181,19 @@ fn rewrite_pattern_bindings_at(
     }
 }
 
+/// Lower a type-test pattern: `ty`, `ty as alias`, or `ty { bindings }`.
+///
+/// The type expression lowers through the ordinary type path, with pattern
+/// capacity holes normalized away first (see [`normalize_pattern_width_hole`]).
+/// A bare named type that also resolves to exactly one variant carries that
+/// variant as `candidate`; typecheck lets the scrutinee decide — a candidate
+/// that is a member of the scrutinee's union wins over the named type, and
+/// otherwise the named type stays the predicate target. An ambiguous or
+/// absent variant lookup leaves the candidate empty.
+///
+/// Bindings: `as alias` binds the whole matched value under the alias name;
+/// a binding list accepts exactly one name (an empty list is refused, extras
+/// are refused beyond the first) and binds it to the tested value.
 fn lower_type_pattern(
     lowerer: &mut Lowerer,
     ty_expr: &TypeExpr,
@@ -235,6 +271,13 @@ fn normalize_pattern_width_hole(lowerer: &mut Lowerer, ty: crate::TypeId) -> cra
     }
 }
 
+/// Lower a bare identifier pattern by classification.
+///
+/// A name the resolver knows as a variant is a constructor pattern; a name
+/// that resolves as a type lowers as a type-test pattern (the body comments
+/// give the exact lookup order); anything else introduces a fresh binding.
+/// The optional bind suffix then wraps that core: `as alias` binds the whole
+/// value, and a binding list supplies variant-payload names.
 fn lower_ident_pattern(
     lowerer: &mut Lowerer,
     ident: &radix_syntax::Ident,
@@ -282,10 +325,10 @@ fn lower_ident_pattern(
     }
 
     // Not a variant: a name that resolves as a type (declared here or
-    // selectively imported, D22.5) lowers as a type pattern — the same
+    // selectively imported) lowers as a type pattern — the same
     // classification the parser's file-local prescan applies to local names,
-    // so an imported class is matchable exactly like a local one
-    // (BUG-82852379). Genuinely unknown names keep the binding fallthrough.
+    // so an imported class is matchable exactly like a local one. Genuinely
+    // unknown names keep the binding fallthrough.
     if lowerer.resolver.lookup_type(ident.name).is_some()
         || lowerer
             .resolver
@@ -329,13 +372,14 @@ fn lower_ident_pattern(
 /// penultimate segment's union when it names one. A path with leading path
 /// segments (`a.A.X`) resolves the leading path as a real qualifier first — a
 /// prefix that is not a real qualifier fails closed as an unknown variant, so
-/// `missing.A.X` must never silently bind the local `A.X` (CG2-R07); a
-/// qualified imported parent resolves through the imported union's parent link
-/// (CTO UVN-1). Otherwise the terminal segment resolves through the bare table
-/// and the per-union namespace, so single-union bare variants keep resolving
-/// exactly as before. A two-segment path whose namespace pair names an
-/// imported type (`geo.Circle`) lowers as a type pattern instead of a variant
-/// reference (BUG-82852379).
+/// `missing.A.X` must never silently bind the local `A.X`; a qualified
+/// imported parent resolves through the imported union's parent link, because
+/// two imported unions may share a terminal variant name. Otherwise the
+/// terminal segment resolves through the bare table and the per-union
+/// namespace, so single-union bare variants keep resolving exactly as before.
+/// A two-segment path whose namespace pair names an imported type
+/// (`geo.Circle`) lowers as a type pattern instead of a variant reference, the
+/// qualified twin of the bare imported-name classification.
 fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
     lowerer.current_span = path.span;
     let Some(last) = path.segments.last() else {
@@ -343,11 +387,11 @@ fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
         return HirPattern::Wildcard;
     };
     let def_id = if path.segments.len() >= 3 {
-        // CG2-R07 mirror: a path with leading path segments must resolve the
-        // leading path as a real qualifier before the penultimate segment can
-        // name the parent union — `casu missing.A.X { }` must never bind the
-        // local `A.X`, and a shadowing local enum must never capture a
-        // qualified imported pattern.
+        // A path with leading path segments must resolve the leading path as
+        // a real qualifier before the penultimate segment can name the parent
+        // union — `casu missing.A.X { }` must never bind the local `A.X`, and
+        // a shadowing local enum must never capture a qualified imported
+        // pattern.
         let symbols: Vec<radix_lexer::Symbol> =
             path.segments.iter().map(|ident| ident.name).collect();
         match lowerer.resolver.qualified_variant_path(&symbols) {
@@ -375,13 +419,13 @@ fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
             // reached through their namespace, so `token.TokenKind.Palabra`
             // never binds `TokenKind` in scope). A qualified imported parent
             // (`a.A.X`) resolves through the imported union's parent link
-            // BEFORE any bare fallback (CTO UVN-1): two imported unions may
-            // share the terminal variant name, and a miss against an
-            // identified variant-bearing parent fails closed instead of
-            // synthesizing an identity or binding through another union.
-            // Anything else falls back to the terminal segment's own identity
-            // through the bare table and the per-union namespace — exactly the
-            // single-segment policy (uvf-u1).
+            // BEFORE any bare fallback: two imported unions may share the
+            // terminal variant name, and a miss against an identified
+            // variant-bearing parent fails closed instead of synthesizing an
+            // identity or binding through another union. Anything else falls
+            // back to the terminal segment's own identity through the bare
+            // table and the per-union namespace — exactly the single-segment
+            // policy.
             let symbols: Vec<radix_lexer::Symbol> =
                 path.segments.iter().map(|ident| ident.name).collect();
             match lowerer.resolver.qualified_variant_path(&symbols) {
@@ -393,10 +437,9 @@ fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
                 crate::QualifiedVariantPathLookup::NotQualified => {
                     // A two-segment path naming an imported type (`geo.Circle`)
                     // lowers as a type pattern — the qualified twin of the bare
-                    // imported-name classification (BUG-82852379). A namespace
-                    // member that is not a type keeps the bare-terminal
-                    // fallback below, so unknown members still fail closed at
-                    // typecheck.
+                    // imported-name classification. A namespace member that is
+                    // not a type keeps the bare-terminal fallback below, so
+                    // unknown members still fail closed at typecheck.
                     if lowerer
                         .resolver
                         .namespace_file_type(parent.name, last.name)
@@ -457,6 +500,11 @@ fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
 }
 
 /// Allocate fresh local bindings for a variant payload list.
+///
+/// A plain field name binds directly and enters scope. An aliased field
+/// (`label: alias`) lowers as an alias pattern around a binding for the field
+/// label; only the alias enters scope there, so the label itself is not
+/// addressable in the arm body.
 fn lower_pattern_bindings(
     lowerer: &mut Lowerer,
     bindings: &[radix_syntax::ExField],
@@ -497,6 +545,14 @@ fn lower_alias_pattern(
 }
 
 /// Lower a literal pattern through the expression literal taxonomy.
+///
+/// Shared with expression lowering, so a literal means the same thing in a
+/// pattern and in an expression. Four payloads are refused as patterns —
+/// JSON values, regex and forma literals, and NaN (which never equals
+/// itself, so a NaN pattern could never match) — each recording its
+/// diagnostic and lowering to `Nil` so the rest of the arm still lowers.
+/// Other literals map through `literal_to_hir`; a mapping failure arrives as
+/// a legacy message string and is converted into a stable issue fact.
 pub fn lower_literal(lowerer: &mut Lowerer, lit: &Literal, span: Span) -> HirPattern {
     lowerer.current_span = span;
     let literal = match lit {
@@ -512,7 +568,7 @@ pub fn lower_literal(lowerer: &mut Lowerer, lit: &Literal, span: Span) -> HirPat
             lowerer.error("forma_literal_pattern");
             HirLiteral::Nil
         }
-        // D22.3: NaN never equals itself, so a NaN pattern could never match.
+        // NaN never equals itself, so a NaN pattern could never match.
         Literal::Float(value) if value.is_nan() => {
             lowerer.error("nan_pattern");
             HirLiteral::Nil

@@ -1,3 +1,17 @@
+//! Host runtime-requirement recognition and device artifact compatibility.
+//!
+//! Two independent admission surfaces live here. The `host:*` requirement
+//! allowlist names the host capabilities a package image may declare;
+//! `kernel:*` requirements are recognized by the loading policy in
+//! `radix-program`, which can resolve kernel module and verb identities —
+//! this crate cannot. The device side is table-driven: compiled-in backends
+//! declare which (backend, format, stage) combinations they admit, with the
+//! allowed target id and the permitted feature ids, and admission validates
+//! an artifact's declared target and features against the assembled table.
+//! Unknown backends, formats, and features stay representable on the wire
+//! and are rejected by a named rule instead of being guessed, remapped, or
+//! silently dropped.
+
 use crate::error::FmirImageError;
 use crate::schema::{
     DeviceArtifactFormat, DeviceTargetId, FmirDeviceBackend, MaterializationStage,
@@ -5,10 +19,12 @@ use crate::schema::{
 
 /// Whether a runtime requirement is a known `host:*` capability.
 ///
-/// `kernel:*` requirements are validated by the `faber` loading policy, which
-/// has access to the kernel module/verb manifest resolution in the `radix`
-/// package. The host surface is the S1 source/runtime surface — separate from
-/// the typed device target-feature surface below.
+/// This is the closed host surface of the format: a `host:` requirement
+/// not in this list is unknown to every consumer and fails closed at load.
+/// `kernel:*` requirements are validated by the `faber` loading policy,
+/// which has access to the kernel module/verb manifest resolution; the
+/// host surface and the typed device target-feature surface below are
+/// separate admission checks.
 #[must_use]
 pub fn is_known_host_requirement(requirement: &str) -> bool {
     matches!(
@@ -27,14 +43,13 @@ pub fn is_known_host_requirement(requirement: &str) -> bool {
     )
 }
 
-/// One declarative artifact-compatibility row (DDCP3-U0 (e) / CTO9-6 e): a
-/// (backend, format, stage) combination a compiled-in leaf admits, its
-/// allowed target id, and its permitted required features. The rows are the
-/// table-driven replacement for the flat `is_known_target_feature`
-/// allowlist + the hard-coded compiled-in target mapping, and the substrate
-/// for the backend/format/stage/target/feature combination validation
-/// (CTO9-6 d). Rows are `Copy` + const-constructible so the leaf crates
-/// export their rows as `pub const fn` data.
+/// One declarative artifact-compatibility row: a (backend, format, stage)
+/// combination a compiled-in leaf admits, its allowed target id, and its
+/// permitted required features. The rows are the table-driven replacement
+/// for a flat feature allowlist plus a hard-coded compiled-in target
+/// mapping, and the substrate for the backend/format/stage/target/feature
+/// combination validation. Rows are `Copy` and const-constructible so the
+/// leaf crates can export their rows as `pub const fn` data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArtifactCompatibilityRow {
     /// Backend id (the [`FmirDeviceBackend::spelling`] form, e.g. `"metal"`).
@@ -50,32 +65,29 @@ pub struct ArtifactCompatibilityRow {
     pub features: &'static [&'static str],
 }
 
-/// The declarative artifact-compatibility table (DDCP3-U0 (e)): the rows the
-/// caller assembles from the compiled-in leaves
-/// (`radix-mir-metal::compat::metal_compatibility_rows` /
-/// `radix-mir-llvm::compat::cuda_compatibility_rows`) and passes into
+/// The declarative artifact-compatibility table: the rows the caller
+/// assembles from the compiled-in leaves (for example
+/// `radix_mir_metal::compat::metal_compatibility_rows` and
+/// `radix_mir_llvm::compat::cuda_compatibility_rows`) and passes into
 /// [`admit_device_section_with_compat`](crate::schema::admit_device_section_with_compat).
-/// The FMIR default table keeps the mid-flight faber consumer admissible;
-/// default-table removal + faber caller-supplied assembly is a recorded
-/// same-boundary contract item for DDPP1-U5/U6 + DDCP4 (NOT removed here).
+/// A caller that does not assemble a leaf-owned table uses
+/// [`default_compatibility_table`] instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArtifactCompatibilityTable {
     /// The assembled rows.
     pub rows: &'static [ArtifactCompatibilityRow],
 }
 
-/// The FMIR default compatibility table (DDCP3-U0 (e)): the current
-/// Metal/CUDA/AMD facts as data — Metal artifacts carry `msl` (compiler-input)
-/// / `metallib` (finalized-binary) for target `macos-arm64` with the
-/// `metal`/`macos-arm64` features; CUDA artifacts carry `ptx` for target
-/// `sm_120` with the `cuda`/`sm_80`/`sm_120` features; AMD artifacts carry
-/// `llvm-ir` for the explicit `gfx942` target with the
-/// `amdgpu`/`cdna3`/`gfx942` features (the AMD-A3 `amd` backend row — the
-/// OQ1 backend-id spelling, mirroring the leaf's
-/// `amdgpu_compatibility_rows`). Kept as the mid-flight default so faber's
-/// `admit_device_section` decode path does not break; the leaf-owned rows
-/// are the same facts exported by the leaf crates for caller-supplied
-/// assembly (removal = recorded residual, not this unit).
+/// The FMIR default compatibility table: the current Metal/CUDA/AMD facts
+/// as data — Metal artifacts carry `msl` (compiler-input) / `metallib`
+/// (finalized-binary) for target `macos-arm64` with the `metal` and
+/// `macos-arm64` features; CUDA artifacts carry `ptx` for target `sm_120`
+/// with the `cuda`, `sm_80`, and `sm_120` features; AMD artifacts carry
+/// `llvm-ir` for the explicit `gfx942` target with the `amdgpu`, `cdna3`,
+/// and `gfx942` features. It exists so decode paths that do not assemble a
+/// leaf-owned table (the crate-internal admission used by the codecs) still
+/// admit the known backends; the leaf crates export the same facts as their
+/// own rows for caller-supplied assembly.
 #[must_use]
 pub fn default_compatibility_table() -> ArtifactCompatibilityTable {
     ArtifactCompatibilityTable {
@@ -119,9 +131,8 @@ pub fn default_compatibility_table() -> ArtifactCompatibilityTable {
     }
 }
 
-/// Whether a target feature id is known to the assembled compatibility table
-/// (DDCP3-U0 (e) — the table-driven replacement for the flat allowlist): a
-/// feature is known iff some row permits it. An unknown feature is
+/// Whether a target feature id is known to the assembled compatibility
+/// table: a feature is known iff some row permits it. An unknown feature is
 /// representable on the packet and rejected honestly by validation — never
 /// guessed.
 #[must_use]
@@ -129,20 +140,19 @@ pub fn is_known_target_feature_in(table: &ArtifactCompatibilityTable, feature: &
     table.rows.iter().any(|row| row.features.contains(&feature))
 }
 
-/// Whether a target feature id is known to the FMIR default table (the
-/// DDCP2-U3 flat allowlist as data: `metal`/`cuda`/`macos-arm64`/`sm_80`/
-/// `sm_120`).
+/// Whether a target feature id is known to the FMIR default table
+/// ([`default_compatibility_table`]).
 #[must_use]
 pub fn is_known_target_feature(feature: &str) -> bool {
     is_known_target_feature_in(&default_compatibility_table(), feature)
 }
 
-/// Duplicate-only feature validation (DDCP3-U0 (f) preserve-until-selection):
-/// an unknown-backend artifact is validated as far as its declared fields
-/// allow — the feature ALLOWLIST is leaf-specific knowledge and does not
-/// apply (the artifact is rejected at selection use instead), but a
-/// duplicated required feature is structurally invalid regardless of
-/// backend and fails closed with the named rule.
+/// Duplicate-only feature validation. An artifact of an unknown backend is
+/// validated as far as its declared fields allow — the feature allowlist is
+/// leaf-specific knowledge and does not apply (the artifact is rejected at
+/// selection use instead) — but a duplicated required feature is
+/// structurally invalid regardless of backend and fails closed with the
+/// named rule.
 ///
 /// # Errors
 ///
@@ -162,12 +172,11 @@ pub fn validate_duplicate_target_features(target: &DeviceTargetId) -> Result<(),
     Ok(())
 }
 
-/// Validate an artifact's typed target id + required features against a
-/// compatibility table (DDCP3-U0 (b)/(e)): every required feature must be a
-/// known feature (an unknown feature fails closed with the named rule) and
-/// **no required feature may appear twice** (a duplicate fails closed with
-/// [`FmirImageError::DuplicateRequiredFeature`] — the CTO9-6 b duplicate
-/// rejection, independent of hashing).
+/// Validate an artifact's typed target id and required features against a
+/// compatibility table: every required feature must be a known feature (an
+/// unknown feature fails closed with the named rule) and no required
+/// feature may appear twice (a duplicate fails closed with
+/// [`FmirImageError::DuplicateRequiredFeature`], independent of hashing).
 ///
 /// # Errors
 ///
@@ -189,8 +198,8 @@ pub fn validate_target_features_in(
     Ok(())
 }
 
-/// Validate an artifact's typed target id + required features against the
-/// FMIR default table (DDCP2-U3 wrapper).
+/// Validate an artifact's typed target id and required features against the
+/// FMIR default table.
 ///
 /// # Errors
 ///
@@ -200,12 +209,11 @@ pub fn validate_target_features(target: &DeviceTargetId) -> Result<(), FmirImage
     validate_target_features_in(target, &default_compatibility_table())
 }
 
-/// Exhaustive target validation for the compiled-in leaves against a
-/// compatibility table (contract §Unknown future backends: compiled-in
-/// leaves keep exhaustive validation of their own artifact fields). A known
-/// backend's target id must be one of the rows' allowed targets. Unknown
-/// backends are handled by the unknown-backend admission (representable +
-/// preserved-until-selection).
+/// Exhaustive target validation for the compiled-in leaves: a known
+/// backend's target id must be one of its rows' allowed targets. A backend
+/// with no rows in the table is unknown here and is handled by the
+/// unknown-backend admission path instead (representable on the wire,
+/// preserved until selection).
 ///
 /// # Errors
 ///
@@ -237,8 +245,7 @@ pub fn validate_compiled_in_target_in(
     })
 }
 
-/// Exhaustive target validation against the FMIR default table (DDCP2-U3
-/// wrapper).
+/// Exhaustive target validation against the FMIR default table.
 ///
 /// # Errors
 ///
@@ -250,14 +257,14 @@ pub fn validate_compiled_in_target(
     validate_compiled_in_target_in(backend, target, &default_compatibility_table())
 }
 
-/// Combination validation for the compiled-in leaves (DDCP3-U0 (d) /
-/// CTO9-6 d): a **known backend cannot carry an incompatible known format or
-/// an unrelated known feature** — the (backend, format, stage) triple must
-/// have a row in the table, and every required feature must be permitted for
-/// that backend. Unknown-backend artifacts are validated as far as their
-/// declared fields allow: the format/stage/feature combination rules are
-/// skipped (leaf-specific knowledge), while the global known-feature check
-/// still applies via [`validate_target_features_in`].
+/// Combination validation for the compiled-in leaves: a known backend
+/// cannot carry an incompatible known format or an unrelated known feature
+/// — the (backend, format, stage) triple must have a row in the table, and
+/// every required feature must be permitted for that backend. Artifacts of
+/// unknown backends are validated as far as their declared fields allow:
+/// the format/stage/feature combination rules are leaf-specific knowledge
+/// and are skipped, while the global known-feature check still applies via
+/// [`validate_target_features_in`].
 ///
 /// # Errors
 ///
@@ -272,9 +279,8 @@ pub fn validate_artifact_combination(
 ) -> Result<(), FmirImageError> {
     let backend_spelling = backend.spelling();
     if matches!(backend, FmirDeviceBackend::Unknown(_)) {
-        // Preserve-until-selection: unknown-backend artifacts are admitted as
-        // far as their declared fields allow — no leaf-specific combination
-        // knowledge applies.
+        // Unknown-backend artifacts are admitted as far as their declared
+        // fields allow; no leaf-specific combination knowledge applies.
         return Ok(());
     }
     let format_spelling = format.spelling();

@@ -71,7 +71,7 @@ pub enum TargetCommandSurface {
 
 /// The discoverable target rows, shared by the `radix targets` and
 /// `faber targets` printers (re-exported through the `radix` façade).
-/// One owner: this list plus [`DISCOVERABLE_TARGET_ROWS`]'s
+/// One owner: this list plus `DISCOVERABLE_TARGET_ROWS`'s
 /// set-equality test against the variant universe — no consumer keeps
 /// its own copy.
 #[must_use]
@@ -135,7 +135,7 @@ pub fn target_leaves_label(target: crate::codegen::Target) -> String {
 
 /// Return the canonical CLI spelling owned by [`crate::codegen::Target`].
 ///
-/// This includes hidden targets without a [`DISCOVERABLE_TARGET_ROWS`] entry.
+/// This includes hidden targets without a `DISCOVERABLE_TARGET_ROWS` entry.
 #[must_use]
 pub fn target_name(target: crate::codegen::Target) -> &'static str {
     target.as_str()

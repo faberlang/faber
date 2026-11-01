@@ -1,17 +1,22 @@
-//! Anonymous closures.
+//! Non-capturing anonymous closures lowered to file-scope C functions.
 //!
-//! A `HirExpressionKind::Clausura` has no `DefId`, so it cannot be emitted
-//! inline: C has no nested functions. A closure that reads no enclosing binding
-//! is exactly a top-level function with the closure's parameters and body, and
-//! its value is a C function pointer — the class the function-value machinery
-//! already spells and calls indirectly ([`crate::expr`] `Value::Func`). Each
-//! such closure is synthesized once and flushed with the function texts.
+//! `expr.rs` supplies an analyzed `Clausura` expression, parameters, optional authored return type,
+//! and body. Definition IDs, type IDs, and symbols must belong to the emitter's module, type table,
+//! and name catalog. Named function signatures must already be collected in `items.rs`: the capture
+//! check uses that table to distinguish callable declarations from enclosing bindings.
 //!
-//! A closure that captures an enclosing binding would need a closure struct
-//! carrying the captured cells, which this subset does not emit, so it is
-//! rejected by name. The check is deliberately conservative: anything the body
-//! references that is not its own parameter, an inner local, or a named
-//! function counts as a capture.
+//! Accepted closures produce a function-pointer `Operand` and an owned `PendingClosure` record.
+//! C has no standard nested functions, so `lib.rs` flushes these records after ordinary bodies and
+//! entry emission, before assembling prototypes, definitions, and runtime support. Each accepted
+//! occurrence gets a fresh name; closure bodies may discover further closures during the flush.
+//! Function-pointer spelling and indirect calls remain in `ty.rs` and `expr.rs`.
+//!
+//! No environment object is emitted. References outside the parameters and locals recognized by
+//! the capture walk, except collected named functions, cause a structured unsupported error.
+//! Missing types and unsupported parameter, result, or body forms also return `CodegenError`.
+//! These routines mutate emitter tables and support requirements, not source HIR; errors do not
+//! roll back that state, so the enclosing emission must be abandoned. They perform no I/O and
+//! neither compile nor execute the generated C.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -28,25 +33,40 @@ use radix_hir::{
     HirStatementKind,
 };
 
-/// A closure waiting for its synthesized top-level function to be written.
+/// Owned inputs for one deferred file-scope function definition.
+///
+/// Constructed by `closure` only after type classification and capture rejection. `params`,
+/// `param_types`, and `pointee` are parallel vectors in declaration order; their IDs and symbols
+/// retain the original module's identity space. Cloning retains HIR for later emission rather
+/// than borrowing a body while the emitter's work list grows.
 #[derive(Clone)]
 pub(crate) struct PendingClosure {
-    /// The claimed file-scope C name (`f_closure_<n>`).
+    /// Unique file-scope identifier claimed from the emitter's item scope (`f_closure_<n>`).
     pub(crate) name: String,
+    /// Original parameter bindings, names, types, and access modes; empty for a nullary closure.
     pub(crate) params: Vec<HirParam>,
-    /// Per parameter, the classified C storage class.
+    /// Classified C storage class for each parameter, with access wrappers removed.
     pub(crate) param_types: Vec<Ty>,
-    /// Per parameter, whether the C storage is a pointer to the caller's cell
-    /// (a `ref`/`mut` scalar parameter, as for a named function).
+    /// Whether each parameter is a pointer to the caller's scalar cell, not a by-value slot.
+    /// List and genus values already use pointers independently of this flag.
     pub(crate) pointee: Vec<bool>,
-    /// `None` for a closure with no result.
+    /// Classified result, or `None` for a C void result, including never-returning signatures.
     pub(crate) ret: Option<Ty>,
+    /// Original block or expression body, emitted only when the work list is flushed.
     pub(crate) body: HirExpression,
 }
 
 impl Emitter<'_> {
-    /// A closure in value position: synthesize a top-level C function and yield
-    /// a function pointer to it ([`Value::Func`]).
+    /// Queue a non-capturing closure and return its C function-pointer operand.
+    ///
+    /// `expr.ty` must classify as a function in this emitter's type table. `ret == None` means
+    /// infer the result from that function signature; an explicitly void result becomes
+    /// `PendingClosure::ret == None`. Success claims a fresh item name and clones the inputs
+    /// into the pending list; it does not yet validate or emit the body.
+    ///
+    /// # Errors
+    /// Returns a named rejection for missing or non-function types, captures, unsupported
+    /// parameters, or an unrepresentable return type. Body errors are deferred to the flush.
     pub(crate) fn closure(
         &mut self,
         expr: &HirExpression,
@@ -87,10 +107,12 @@ impl Emitter<'_> {
         Ok(Operand::new(name, Value::Func(id)))
     }
 
-    /// Classify a closure's parameters the way a named function's are: a
-    /// `ref`/`mut` scalar is a pointer to the caller's cell, everything else is
-    /// its declared class. An omitted-argument slot has no meaning for a call
-    /// through a function value, so an optional parameter is refused.
+    /// Classify parameters into parallel class and caller-cell-pointer vectors.
+    ///
+    /// Optional parameters are refused because indirect calls have no omitted-argument slots.
+    /// `classify_ref` determines caller-cell pointers. Access-mode checks admit owned and `ex`
+    /// parameters, `de` text, and `de`/`in` list, genus, or caller-cell parameters. Other
+    /// combinations are rejected. Successful entries register their runtime support requirements.
     fn closure_params(
         &mut self,
         params: &[HirParam],
@@ -124,8 +146,12 @@ impl Emitter<'_> {
         Ok((types, pointees))
     }
 
-    /// Whether the closure body reads an enclosing binding (a capture). Its own
-    /// parameters, inner locals, and named functions are not captures.
+    /// Test for path references outside recognized body declarations and collected functions.
+    ///
+    /// The walk descends into nested closures, adding their parameters and locals to the same
+    /// sets. This is a conservative reference test, not lexical-scope or capture-mode analysis:
+    /// only `visit_param` and `visit_local` add declarations. Module constants and bindings
+    /// introduced solely through the visitor's `visit_def` hook are not exempted.
     fn captures(&self, params: &[HirParam], body: &HirExpression) -> bool {
         let mut free = FreeVars::default();
         for param in params {
@@ -137,13 +163,22 @@ impl Emitter<'_> {
             .any(|def_id| !free.declared.contains(def_id) && !self.functions.contains_key(def_id))
     }
 
-    /// Write every synthesized closure function discovered so far, as the
-    /// prototype text and the definition text. A closure body may itself hold
-    /// closures, so the work list grows as it is drained.
+    /// Emit all queued closure functions as `(prototypes, definitions)` in discovery order.
+    ///
+    /// Nested bodies can append more entries, which are emitted by the same traversal. Empty
+    /// input returns two empty strings. The queue is retained, not drained: `lib.rs` calls this
+    /// once per emission. Emission replaces the current function context and adds locals,
+    /// reference-parameter IDs, helper requirements, and any further work-list entries.
+    ///
+    /// # Errors
+    /// Propagates any signature or body rejection; partially accumulated text is not returned.
+    /// Emitter mutations are not rolled back, and the caller must abandon this emission.
     pub(crate) fn flush_closures(&mut self) -> Result<(String, String), CodegenError> {
         let mut prototypes = String::new();
         let mut definitions = String::new();
         let mut done = 0;
+        // Body emission can append nested closures, so retain an index and clone the record
+        // rather than holding a reference into the vector while recursively emitting it.
         while done < self.closures.len() {
             let pending = self.closures[done].clone();
             done += 1;
@@ -154,9 +189,13 @@ impl Emitter<'_> {
         Ok((prototypes, definitions))
     }
 
-    /// One closure function: its signature is the closure's parameters and
-    /// result, its body the closure's body. A `return` inside emits through
-    /// `Returns::Value`, exactly as a named function's does.
+    /// Emit one deferred signature and body, replacing rather than saving the function context.
+    ///
+    /// `pending` must satisfy the parallel-vector contract. Parameters enter the shared local
+    /// table by module-unique `DefId`; the naming scope and loop depth are reset. `current` is
+    /// `None` because the closure has no named-function entry. The hidden arena parameter follows
+    /// the enclosing emission's arena decision, including when this particular body does not
+    /// allocate. Parameter-name lookup, C type spelling, and body failures return rejections.
     fn emit_closure(&mut self, pending: &PendingClosure) -> Result<(String, String), CodegenError> {
         self.scope = Namer::program_scope();
         self.loops = 0;
@@ -218,10 +257,12 @@ impl Emitter<'_> {
         Ok((prototype, definition))
     }
 
-    /// The closure's body: a block is its statements (a result-typed block that
-    /// does not end in `return` gets the same unreachable trap a function
-    /// gets); an expression body is `return <expr>;` when the closure has a
-    /// result, or a discarded statement when it does not.
+    /// Append a block body or a single expression to the function text.
+    ///
+    /// For blocks, only a final explicit `Redde` statement suppresses the missing-return trap
+    /// for a value result; this is not a control-flow completeness analysis. An expression result
+    /// is settled to `ret` and must have the matching value class, or emission fails. With
+    /// `ret == None`, a void expression is a statement and any other expression is discarded.
     fn closure_body(
         &mut self,
         out: &mut String,
@@ -266,11 +307,16 @@ impl Emitter<'_> {
     }
 }
 
-/// Every `Path` a body reads, and every binding the body itself declares
-/// (parameters, locals, and the parameters of any nested closure).
+/// Reference and declaration sets for the capture test, using module-local definition IDs.
+///
+/// Traversal includes nested closures. Declarations are recorded only for parameter and local
+/// nodes, not every binding exposed by `HirVisitor::visit_def`; a reference to any other binding
+/// is conservatively treated as external unless it names a collected function.
 #[derive(Default)]
 struct FreeVars {
+    /// Parameters and local declarations encountered anywhere in the visited body.
     declared: FxHashSet<DefId>,
+    /// Definitions mentioned by path expressions, independent of reference order.
     referenced: FxHashSet<DefId>,
 }
 

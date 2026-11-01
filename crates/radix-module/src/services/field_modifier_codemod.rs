@@ -1,17 +1,16 @@
-//! Span-based `varia` insertion for unmarked `genus` fields (DECISIONS D16.4(1)).
+//! Byte-preserving insertion of explicit writable modifiers on class fields.
 //!
-//! D16.1 makes every field declare `sit` / `varia` / `fixum`. Existing
-//! sources are migrated by inserting the reader pack's `varia` spelling
-//! (`var` in en) before each unmarked field. The meaning is unchanged: an
-//! unmarked field is writable today.
+//! Given a whole source document and its reader pack, locate unmarked fields
+//! of top-level `genus` declarations and insert the pack's `varia` spelling.
+//! Frontmatter, comments, and every existing byte are retained; union/variant
+//! payloads and nested declarations are outside this traversal. HIR re-emission
+//! is deliberately avoided because it can normalize layout and authored forms.
 //!
-//! WHY span-based: HIR re-emission (`faber format`) is lossy for this job
-//! (it normalizes layout and comments). This rewriter only inserts
-//! `"<varia> "` at each field's first token and leaves every other byte of
-//! the file identical, so the diff is exactly the migration.
-//!
-//! Scope: top-level `genus` fields only. `discretio` variant payload fields
-//! and union member fields keep today's form (operator fork F7 held).
+//! The parser may recover the missing-modifier error being repaired, but all
+//! other lex/parse errors refuse the rewrite. Re-parsing checks that no visited
+//! field remains unmarked; this is not semantic analysis or a proof of runtime
+//! equivalence. The service returns owned text or an error and never writes a
+//! file; callers own persistence and locale selection.
 
 use crate::lexer::{self, Token, TokenKind};
 use crate::locale::{KeywordSurface, LocalePack};
@@ -23,21 +22,28 @@ use crate::syntax::{ClassMemberKind, StmtKind};
 pub struct FieldModifierCodemod {
     /// The rewritten document (the input unchanged when nothing was inserted).
     pub source: String,
-    /// Number of `varia` keywords inserted.
+    /// Number of inserted `varia` keywords; zero means the document was unchanged.
     pub inserted: usize,
 }
 
 /// Insert `pack`'s `varia` spelling before every unmarked `genus` field.
 ///
 /// `source` is a whole document (optional frontmatter included); `pack` is
-/// the file's reader pack. The document must lex and parse cleanly; a source
-/// that does not is refused rather than rewritten by guesswork. The rewrite is
-/// re-parsed to prove it left no unmarked field behind.
+/// the file's reader pack, supplied by the caller rather than loaded from its
+/// frontmatter. Bodyless functions are accepted, as are recoverable
+/// `field_modifier_missing` parse errors; other lex/parse failures are refused.
+/// Only fields in top-level classes are visited. Existing modifiers are kept,
+/// and annotations stay before the insertion. The rewrite is re-parsed to
+/// verify that no visited field remains unmarked. Zero insertions returns an
+/// owned copy of the original document without a second parse.
 ///
 /// # Errors
 ///
-/// Returns a message when the frontmatter is invalid, the body does not lex or
-/// parse, or the rewritten body fails the re-parse proof.
+/// Returns a message when frontmatter delimiters are invalid, the body does not lex or
+/// parse under the exceptions above, a field has no first token, or the
+/// rewritten body fails parsing or still contains an unmarked visited field.
+/// Frontmatter TOML is retained without validation. On failure no partial
+/// rewritten document is returned and no file is changed.
 pub fn insert_field_modifiers(pack: &LocalePack, source: &str) -> Result<FieldModifierCodemod, String> {
     let split = crate::driver::split_frontmatter(source).map_err(|error| format!("invalid frontmatter: {error}"))?;
     let body_offset = split.body_byte_offset as usize;
@@ -50,6 +56,8 @@ pub fn insert_field_modifiers(pack: &LocalePack, source: &str) -> Result<FieldMo
     let word = KeywordSurface::new(pack).keyword(TokenKind::Varia);
     let mut rewritten = String::with_capacity(source.len() + offsets.len() * (word.len() + 1));
     let mut cursor = 0usize;
+    // Ascending body offsets let us copy untouched slices from the original;
+    // insertion lengths never shift the coordinates used by later insertions.
     for offset in &offsets {
         let at = body_offset + offset;
         rewritten.push_str(&source[cursor..at]);
@@ -67,7 +75,10 @@ pub fn insert_field_modifiers(pack: &LocalePack, source: &str) -> Result<FieldMo
     Ok(FieldModifierCodemod { source: rewritten, inserted: offsets.len() })
 }
 
-/// Body byte offsets of the first token of every unmarked `genus` field, ascending.
+/// Find ascending body-relative byte offsets for unmarked top-level class fields.
+///
+/// Missing-modifier errors are expected recovery input. Any other parse error,
+/// missing AST, lexical error, or missing field token makes rewriting unsafe.
 fn unmarked_field_offsets(pack: &LocalePack, body: &str) -> Result<Vec<usize>, String> {
     let lexed = lexer::lex_with_locale_pack(body, pack);
     if !lexed.success() {
@@ -77,7 +88,7 @@ fn unmarked_field_offsets(pack: &LocalePack, body: &str) -> Result<Vec<usize>, S
     // Bodyless declarations (`@ externa`, contracts) are legal in packages;
     // the codemod parses leniently and only reads field spans.
     let parsed = parser::parse_with_options(lexed, parser::ParseOptions { allow_bodyless_functions: true });
-    // An unmarked field is itself a (recoverable) parse error since D5c; it is
+    // An unmarked field is itself a recoverable parse error; it is
     // exactly what this codemod repairs, so only other errors refuse the file.
     let mut blocking = parsed
         .errors
@@ -126,7 +137,7 @@ fn unmarked_field_offsets(pack: &LocalePack, body: &str) -> Result<Vec<usize>, S
     Ok(offsets)
 }
 
-/// Whether a parse error is the D16.1 missing-field-modifier error.
+/// Recognize the one recoverable parse issue that this migration repairs.
 fn is_missing_field_modifier(error: &parser::ParseError) -> bool {
     error
         .args

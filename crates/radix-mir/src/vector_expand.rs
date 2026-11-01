@@ -74,6 +74,10 @@ pub fn expand_vector_ops(types: &TypeTable, function: &mut MirFunction) -> Vec<M
             };
             match expand_site(types, function, &mut next_value, block, index, &site) {
                 Ok(Expansion::Inline(count)) => index += count,
+                // A split moved the rest of this block into an appended join
+                // block, so scanning of this block stops here; the moved
+                // statements (and any sites among them) are picked up when
+                // the block loop reaches the join.
                 Ok(Expansion::Split) => break,
                 Err(error) => {
                     errors.push(error);
@@ -86,6 +90,8 @@ pub fn expand_vector_ops(types: &TypeTable, function: &mut MirFunction) -> Vec<M
     errors
 }
 
+/// One deferred call site, copied out of its statement before rewriting
+/// begins: the op, its operands, destination, result type, and span.
 struct Site {
     op: MirVectorOp,
     args: Vec<MirOperand>,
@@ -95,6 +101,7 @@ struct Site {
 }
 
 impl Site {
+    /// Recognize a runtime-call statement that carries a `VectorOp`.
     fn of(statement: &MirStatement) -> Option<Self> {
         let MirStatementKind::RuntimeCall { destination, call } = &statement.kind else {
             return None;
@@ -112,6 +119,7 @@ impl Site {
     }
 }
 
+/// How one site's expansion landed.
 enum Expansion {
     /// The call became this many statements in its own block.
     Inline(usize),
@@ -121,21 +129,26 @@ enum Expansion {
 
 /// What the lane builders need to know about one site.
 struct Shape {
+    /// Literal receiver width, in `1..=4`.
     width: u8,
+    /// The type of one lane of the result.
     element: MirType,
 }
 
 /// A receiver or peer operand, resolved to lane-readable storage.
 enum Source {
+    /// Storage already readable lane-wise: an unprojected place.
     Place(MirPlace),
     /// A statement-defined value: copied into a temp before lane reads.
     Value(MirOperand, MirType),
 }
 
+/// Attach a stable issue code and message to a site's span.
 fn site_error(site: &Site, issue: &'static str, message: &'static str) -> MirValidationError {
     MirValidationError::with_issue(site.span, issue, message)
 }
 
+/// The operand-shape refusal: no lane-readable storage.
 fn unresolved(site: &Site) -> MirValidationError {
     site_error(
         site,
@@ -144,6 +157,14 @@ fn unresolved(site: &Site) -> MirValidationError {
     )
 }
 
+/// Rewrite one site in place.
+///
+/// Phases: resolve every operand to lane-readable storage (an unresolvable
+/// operand refuses the site), take the receiver type from the first operand,
+/// resolve the literal width and result element, run the op-specific
+/// refusals (cross width, swizzle shape), then build the lane statements and
+/// either splice them into the block or split the block (`select`,
+/// `normalized`).
 fn expand_site(
     types: &TypeTable,
     function: &mut MirFunction,
@@ -301,6 +322,12 @@ fn expand_site(
     Ok(Expansion::Inline(count))
 }
 
+/// Resolve one operand to lane-readable storage and its type.
+///
+/// Temps and unprojected places are read directly; a statement-defined value
+/// is marked for a copy into a temp. A projected place or a constant has no
+/// lane-readable storage here (`None`): the producer is expected to have
+/// copied such a receiver into a temp first.
 fn resolve_source(function: &MirFunction, arg: &MirOperand) -> Option<(Source, MirType)> {
     match arg {
         MirOperand::Place(place) if place.projections.is_empty() => {
@@ -329,6 +356,13 @@ fn unalias(types: &TypeTable, mut ty: TypeId) -> &Type {
     }
 }
 
+/// The literal width and result element of a site.
+///
+/// The width comes from the receiver type and must be a literal in `1..=4`.
+/// The element comes from the result type when the op returns a vector - the
+/// result element is not always the receiver's (a comparison lane is
+/// `bivalens`) - and is the result type itself for the scalar results of
+/// `dot`, `norm`, and `count`.
 fn resolve_shape(
     types: &TypeTable,
     site: &Site,
@@ -358,6 +392,8 @@ fn resolve_shape(
     Ok(Shape { width, element })
 }
 
+/// A swizzle pattern must name exactly one source lane per result lane, and
+/// each named lane must exist in the receiver.
 fn check_swizzle(site: &Site, lanes: &[u8], width: u8) -> Result<(), MirValidationError> {
     if lanes.len() != usize::from(width) {
         return Err(site_error(
@@ -418,6 +454,7 @@ impl<'a> Lanes<'a> {
         }
     }
 
+    /// Append a fresh temp to the function's temp table and return its id.
     fn temp(&mut self, ty: MirType) -> MirTempId {
         let id = MirTempId(u32::try_from(self.temps.len()).unwrap_or(u32::MAX));
         self.temps.push(MirTemp {
@@ -428,6 +465,7 @@ impl<'a> Lanes<'a> {
         id
     }
 
+    /// Allocate the next value id for one computed value.
     fn value(&mut self, kind: MirValueKind, ty: MirType) -> MirValue {
         let id = MirValueId(*self.next_value);
         *self.next_value += 1;
@@ -439,6 +477,7 @@ impl<'a> Lanes<'a> {
         }
     }
 
+    /// Append `place = operand` as a plain operand assignment.
     fn assign(&mut self, place: MirPlace, operand: MirOperand, ty: MirType) {
         let value = self.value(MirValueKind::Operand(operand), ty);
         self.statements.push(MirStatement {
@@ -447,6 +486,7 @@ impl<'a> Lanes<'a> {
         });
     }
 
+    /// Append `temp = value` and return the temp as the readable result.
     fn assign_temp(&mut self, kind: MirValueKind, ty: MirType) -> MirOperand {
         let temp = self.temp(ty);
         let value = self.value(kind, ty);
@@ -460,6 +500,7 @@ impl<'a> Lanes<'a> {
         MirOperand::Temp(temp)
     }
 
+    /// `lhs op rhs` into a fresh temp.
     fn binary(
         &mut self,
         op: MirBinOp,
@@ -495,6 +536,7 @@ impl<'a> Lanes<'a> {
         true
     }
 
+    /// Build a `construct vector` over the lane operands into a fresh temp.
     fn construct_vector(&mut self, lanes: Vec<MirOperand>, ty: MirType) -> MirOperand {
         let temp = self.temp(ty);
         self.statements.push(MirStatement {
@@ -565,6 +607,8 @@ impl LaneSink for Lanes<'_> {
     }
 }
 
+/// The operand reading one lane of a place: the place with a `VectorLane`
+/// projection appended.
 fn lane(place: &MirPlace, lane: u8) -> MirOperand {
     let mut projections = place.projections.clone();
     projections.push(MirProjection::VectorLane(lane));
@@ -586,6 +630,7 @@ fn lane_ty(types: &TypeTable, ty: MirType) -> MirType {
     }
 }
 
+/// Lane-wise binary over two vectors of the same width.
 fn elementwise(
     b: &mut Lanes<'_>,
     lhs: &MirPlace,
@@ -651,6 +696,7 @@ fn negate(
 /// `(lhs_a, rhs_a, lhs_b, rhs_b)` per result lane: `l[a]*r[a'] - l[b]*r[b']`.
 const CROSS_LANES: [(u8, u8, u8, u8); 3] = [(1, 2, 2, 1), (2, 0, 0, 2), (0, 1, 1, 0)];
 
+/// The 3-lane cross product from the fixed lane pairs of `CROSS_LANES`.
 fn cross(
     b: &mut Lanes<'_>,
     lhs: &MirPlace,
@@ -669,6 +715,7 @@ fn cross(
     b.construct_vector(fields, vector)
 }
 
+/// The inner product as a mul/add chain in lane order.
 fn dot(
     b: &mut Lanes<'_>,
     lhs: &MirPlace,
@@ -702,7 +749,7 @@ fn norm_lanes(b: &mut Lanes<'_>, vector: &MirPlace, width: u8, element: MirType)
     )
 }
 
-/// Every lane is the element zero at the receiver's width.
+/// The `crea` method: a fresh vector whose every lane is the element zero.
 fn crea(
     b: &mut Lanes<'_>,
     width: u8,
@@ -738,6 +785,7 @@ pub fn numeric_zero_constant(element: TypeId, types: &TypeTable) -> MirConstant 
     }
 }
 
+/// A pure lane permutation: result lane `i` reads the named source lane.
 fn swizzle(b: &mut Lanes<'_>, source: &MirPlace, lanes: &[u8], vector: MirType) -> MirOperand {
     let fields = lanes.iter().map(|index| lane(source, *index)).collect();
     b.construct_vector(fields, vector)
@@ -782,12 +830,15 @@ fn fresh_block_base(blocks: &[MirBlock]) -> u32 {
 }
 
 struct SelectSplit<'a> {
+    /// Block index of the call being split.
     block: usize,
+    /// Statement index of the call within its block.
     index: usize,
     shape: &'a Shape,
     site: &'a Site,
     /// Whether the then and else operands are vectors (else one shared scalar).
     picks: [bool; 2],
+    /// Lane type of the mask operand.
     mask_lane: MirType,
 }
 
@@ -869,6 +920,8 @@ fn select(
     };
 
     let mut tail = blocks[block].statements.split_off(index);
+    // The call statement itself is dropped; everything after it belongs to
+    // the final join block.
     tail.remove(0);
     let original_terminator = blocks[block].terminator.clone();
     blocks[block].statements.extend(head.statements);
@@ -898,6 +951,9 @@ fn select(
             terminator: goto_join(),
             span,
         });
+        // Lane `i`'s join either reads lane `i + 1`'s mask (branching again)
+        // or, after the last lane, builds the result vector and takes the
+        // call's tail plus the original terminator.
         let (statements, terminator) = if let Some((read, condition)) =
             pending_reads.get_mut(usize::from(i)).and_then(Option::take)
         {
@@ -917,7 +973,9 @@ fn select(
 }
 
 struct NormalizedSplit<'a> {
+    /// Block index of the call being split.
     block: usize,
+    /// Statement index of the call within its block.
     index: usize,
     shape: &'a Shape,
     site: &'a Site,

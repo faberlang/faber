@@ -1,13 +1,26 @@
-//! Compiler-owned receiver intrinsic registry.
+//! Lookup and classification for compiler-owned intrinsic signatures.
 //!
-//! Radix promotes a fixed catalog of `lista`, `queue`, `stack`, `tabula`,
-//! `copia`, `textus`, `ascii`, `numerus`, `fractus`, `tensor`, `matrix`,
-//! `vector`, `intervallum`, and `atomic`
-//! methods. Semantic analysis, MIR lowering, and target backends consult this
-//! module instead of maintaining parallel string tables.
+//! The catalog in `registry.rs` owns canonical method identities and signature recipes; this
+//! file indexes those rows, maps semantic receiver types to families, and exposes lowering and
+//! mutation classifications. Locale authorization, argument typing, diagnostics, and target
+//! support checks belong to consumers, not to lookup here.
+//!
+//! Names must already be canonical catalog spellings, not reader-locale aliases. Value arity
+//! excludes the receiver and explicit generics. Type-ID APIs require the matching type arena
+//! and valid, acyclic alias/access-marker chains; plain-type APIs expect resolved payloads.
+//! Results borrow immutable static rows. Most lookups return `None` for either a miss or an
+//! ambiguous match; generic-arity lookup deliberately keeps the first catalog match.
+//!
+//! Lookup emits no diagnostics and does no file or process I/O. The only shared mutation is
+//! lazy, thread-safe construction of in-memory indexes. A row establishes catalog membership,
+//! not that a call has passed analysis or that a backend supports it. Follow
+//! `radix-semantic/src/passes/typecheck/intrinsics.rs` for recipe interpretation,
+//! `radix-mir-lower/src/lower/runtime.rs` for analyzed-HIR lowering, and
+//! `radix-hir-c/src/list.rs` for an example source-emitter consumer.
 
 mod registry;
 
+/// Static catalog data and signature recipes, defined in `registry.rs`.
 pub use registry::{
     CatalogGenericDefault, CatalogGenericParam, INTRINSICS, IntrinsicMirKind, IntrinsicParamKind,
     IntrinsicReceiver, IntrinsicReturnKind, MethodIntrinsic, NAMESPACE_INTRINSICS,
@@ -20,9 +33,11 @@ use std::sync::OnceLock;
 
 use radix_types::{MirAtomicOp, MirCollectionOp, Primitive, Type, TypeId, TypeTable};
 
-/// Once-built key index over [`INTRINSICS`]: catalog row positions grouped by
-/// `(receiver, faber_name)`, every bucket in catalog order. The static catalog
-/// stays the single source of truth; `registry.rs` is never mutated.
+/// Cache catalog positions by receiver and name without copying or replacing rows.
+///
+/// Buckets preserve catalog order and retain duplicates: lookup must distinguish an ambiguous
+/// bucket from an absent one, and generic lookup must retain first-match semantics. Positions
+/// are valid only in `INTRINSICS`; the `OnceLock` publishes a fully built, immutable index.
 fn method_index() -> &'static HashMap<IntrinsicReceiver, HashMap<&'static str, Vec<usize>>> {
     static INDEX: OnceLock<HashMap<IntrinsicReceiver, HashMap<&'static str, Vec<usize>>>> =
         OnceLock::new();
@@ -49,8 +64,10 @@ fn method_positions(receiver: IntrinsicReceiver, method: &str) -> &'static [usiz
         .map_or(&[], Vec::as_slice)
 }
 
-/// Once-built key index over [`NAMESPACE_INTRINSICS`]: catalog row positions
-/// grouped by `(namespace, faber_name)`, every bucket in catalog order.
+/// Cache namespace catalog positions with the same ordering and duplicate policy as methods.
+///
+/// Positions refer only to `NAMESPACE_INTRINSICS`. Initialization allocates once, independently
+/// of the method index, and never mutates the catalog.
 fn namespace_index() -> &'static HashMap<&'static str, HashMap<&'static str, Vec<usize>>> {
     static INDEX: OnceLock<HashMap<&'static str, HashMap<&'static str, Vec<usize>>>> =
         OnceLock::new();
@@ -76,8 +93,11 @@ fn namespace_positions(namespace: &str, method: &str) -> &'static [usize] {
         .map_or(&[], Vec::as_slice)
 }
 
-/// Unique-row semantics over a keyed bucket: `None` when the bucket holds
-/// more than one row passing the filter.
+/// Select a row only if exactly one bucket position passes `keep`.
+///
+/// Both zero and multiple matches return `None`; this refuses an ambiguous signature rather
+/// than making catalog order decide it. Every bucket position must index the supplied catalog;
+/// the index builders establish that invariant for production callers.
 fn unique_bucket_row<'a, T>(
     bucket: &[usize],
     catalog: &'a [T],
@@ -96,8 +116,10 @@ fn unique_bucket_row<'a, T>(
     found
 }
 
-/// First-match semantics over a keyed bucket: the earliest row in bucket
-/// (catalog) order passing the filter.
+/// Select the first bucket position passing `keep`, or `None` if no position does.
+///
+/// Unlike unique lookup, duplicates do not invalidate a match. Bucket order must therefore
+/// remain catalog order, and positions must be valid for the supplied catalog.
 fn first_bucket_row<'a, T>(
     bucket: &[usize],
     catalog: &'a [T],
@@ -109,13 +131,13 @@ fn first_bucket_row<'a, T>(
         .find(|entry| keep(entry))
 }
 
-/// Lookup a promoted intrinsic by receiver family, Faber name, and value arity.
+/// Find the unique method row matching a receiver family, canonical name, and value arity.
 ///
-/// Value-arity lookup remains unique while every row's generic list is empty.
-/// When a later unit adds a generic row, [`lookup_method_generic`] distinguishes
-/// it from a same-name value-arity twin. Typecheck uses this function, then
-/// inspects [`MethodIntrinsic::generic`] so a declared row can bind through the
-/// shared generic binder instead of falling through as an unknown method.
+/// `arg_count` excludes the receiver and generics. Generic declarations do not participate in
+/// this lookup: a generic row can be returned even before its arguments are bound. `None`
+/// means no match or more than one match, including rows differing only in generic arity.
+/// Use [`lookup_method_generic`] for an exact declared generic count. Success returns a
+/// static signature recipe, not a checked call or an inferred return type.
 #[must_use]
 pub fn lookup_method(
     receiver: IntrinsicReceiver,
@@ -127,9 +149,11 @@ pub fn lookup_method(
     })
 }
 
-/// Lookup the unique row for a receiver and name, ignoring value arity.
+/// Find a receiver's unique row by canonical name, ignoring all arities.
 ///
-/// Returns `None` when two rows share the name with different value arities.
+/// Returns `None` for no row or for multiple rows with that name, regardless of how their
+/// signatures differ. Typechecking uses this to recover a generic signature after an arity
+/// miss so it can report that signature's diagnostic rather than an unknown method.
 #[must_use]
 pub fn lookup_method_named(
     receiver: IntrinsicReceiver,
@@ -138,7 +162,12 @@ pub fn lookup_method_named(
     unique_bucket_row(method_positions(receiver, method), INTRINSICS, |_| true)
 }
 
-/// Lookup a promoted intrinsic by receiver, name, generic arity, and value arity.
+/// Find the first method row matching receiver, canonical name, and both declared arities.
+///
+/// `generic_count` is the number of generic declarations, including defaulted ones, not the
+/// minimum number the caller must supply. `arg_count` counts value arguments only. Returns
+/// `None` on a miss; duplicate exact keys select the first catalog row rather than failing
+/// as ambiguous. Catalog invariant tests require those complete keys to be unique.
 #[must_use]
 pub fn lookup_method_generic(
     receiver: IntrinsicReceiver,
@@ -151,7 +180,11 @@ pub fn lookup_method_generic(
     })
 }
 
-/// Lookup a namespace/struct catalog row by owner, name, and value arity.
+/// Find a namespace or named-struct row by canonical owner, name, and value arity.
+///
+/// The owner is a catalog string such as `tensor` or `sermo`, not a receiver type or a
+/// qualified source path. Matching is exact and case-sensitive. Returns a static row only
+/// for one match; `None` covers both absence and ambiguity. Generic arity is not checked.
 #[must_use]
 pub fn lookup_namespace_method(
     namespace: &str,
@@ -165,7 +198,10 @@ pub fn lookup_namespace_method(
     )
 }
 
-/// Lookup a namespace/struct catalog row by name, ignoring value arity.
+/// Find the unique namespace or named-struct row by canonical owner and method name.
+///
+/// Ignores generic and value arities so a checker can diagnose them after finding a row.
+/// Returns `None` for no match or multiple rows; no locale conversion or diagnostics occur.
 #[must_use]
 pub fn lookup_namespace_method_by_name(
     namespace: &str,
@@ -178,11 +214,17 @@ pub fn lookup_namespace_method_by_name(
     )
 }
 
-/// Map a normalized semantic receiver type to intrinsic receiver families.
+/// Map a resolved semantic payload type to its ordered intrinsic receiver families.
 ///
-/// `fractus` values may satisfy both [`IntrinsicReceiver::Fractus`] and
-/// [`IntrinsicReceiver::Numeric`] rows; callers should try fractus-specific rows
-/// before shared numeric rows.
+/// The returned static slice is empty for unmapped types, including aliases, access markers,
+/// inference holes, and `Type::Error`; it is not a diagnostic. This function does not follow
+/// arena IDs, normalize types, or check which methods are legal on a particular value.
+/// Use [`receivers_for_type_id`] when wrappers still need peeling.
+///
+/// Order is dispatch precedence: float-specific rows precede shared numeric rows, and bounded
+/// ASCII tries ASCII before text methods. Bounded and ranged collections share families with
+/// their plain forms. Modular words map to numeric here; their narrower method policy is
+/// applied by [`lookup_method_for_type`], not by this family classification.
 #[must_use]
 pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
     match ty {
@@ -191,12 +233,8 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         }
         Type::Queue(_) | Type::BoundedQueue { .. } => &[IntrinsicReceiver::Queue],
         Type::Stack(_) | Type::BoundedStack { .. } => &[IntrinsicReceiver::Stack],
-        // WHY: `octeti` is semantic sugar for `lista<numerus<u8>>`. Routing it to
-        // the Lista receiver family gives octeti values every `lista` method.
-        // The assignability rule in `semantic/types.rs` makes the two types
-        // bidirectionally assignable; this arm makes method dispatch agree.
-        // Bounded `octeti<N>` keeps the same family; `N` is identity, not a
-        // second method table.
+        // Byte buffers share list method identities. Their unsigned-byte element and capacity
+        // constraints are interpreted by typechecking, not encoded as separate method tables.
         Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
             &[IntrinsicReceiver::Lista]
         }
@@ -206,11 +244,9 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
             &[IntrinsicReceiver::Textus]
         }
         Type::Primitive(Primitive::Ascii) => &[IntrinsicReceiver::Ascii],
-        // WHY: bounded `ascii<N>` shares the live cord vocabulary with `textus`
-        // (bare `ascii` stays cursor-only). Naming the Textus family here lets
-        // every family-scoped consumer — notably the locale pack's
-        // surface→canonical spelling lookup — see `length` / `is_empty` on it,
-        // not just the registry row lookup.
+        // Include Textus here, not just in method lookup: locale authorization is also
+        // family-scoped and must see bounded ASCII's shared text vocabulary. Bare ASCII
+        // remains cursor-only.
         Type::BoundedAscii { .. } => &[IntrinsicReceiver::Ascii, IntrinsicReceiver::Textus],
         Type::Primitive(Primitive::Regex) => &[IntrinsicReceiver::Regex],
         Type::Primitive(Primitive::Match) => &[IntrinsicReceiver::Match],
@@ -230,9 +266,15 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
     }
 }
 
-/// Map a receiver type ID to intrinsic families after peeling aliases and
-/// access markers. The plain [`receivers_for_type`] API accepts a fully
-/// resolved [`Type`] and therefore cannot inspect a `Type::Ref` payload ID.
+/// Map an arena-local receiver ID to families after peeling all aliases and access markers.
+///
+/// Every traversed ID must belong to `types`, and the wrapper chain must terminate: cycles
+/// are not detected. No inference substitution is performed. The returned static slice has
+/// the ordering and empty-result meaning of [`receivers_for_type`]. The arena is not mutated.
+///
+/// # Panics
+///
+/// Panics through [`TypeTable::get`] if a traversed ID is out of range.
 #[must_use]
 pub fn receivers_for_type_id(type_id: TypeId, types: &TypeTable) -> &'static [IntrinsicReceiver] {
     let mut payload_id = type_id;
@@ -242,7 +284,16 @@ pub fn receivers_for_type_id(type_id: TypeId, types: &TypeTable) -> &'static [In
     receivers_for_type(types.get(payload_id))
 }
 
-/// Resolve a promoted intrinsic from a semantic receiver type.
+/// Find a method recipe for a resolved, access-marker-free semantic receiver type.
+///
+/// Tries [`receivers_for_type`] in order using unique value-arity lookup, then admits the
+/// one-argument `appende` fallback for bounded text and ASCII via the list append row.
+/// Modular words are restricted to names with explicit unsigned-word lowering. `None` means
+/// no family or fallback supplied a unique permitted match; ambiguity in one family does
+/// not prevent trying a later family. Names are canonical and arity excludes the receiver.
+///
+/// No argument types, generic bindings, capacities, mutability, or target capabilities are
+/// checked. In particular, the reused append row does not itself encode bounded overflow.
 #[must_use]
 pub fn lookup_method_for_type(
     receiver_ty: &Type,
@@ -260,8 +311,18 @@ pub fn lookup_method_for_type(
     bounded_cord_appende(receiver_ty, method, arg_count)
 }
 
-/// Resolve a promoted intrinsic from a type-table receiver ID, peeling aliases
-/// and access markers before receiver-family lookup.
+/// Find a method recipe using a receiver ID and its owning type arena.
+///
+/// The normal input is an acyclic alias chain with at most one access marker. Family lookup
+/// peels all wrappers via [`receivers_for_type_id`]; the modular-word guard and bounded-cord
+/// fallback use [`TypeTable::peel_access_marker`], which removes at most one access marker.
+/// No inference variables are resolved. Lookup order, canonical-name requirements, and
+/// unchecked call properties are otherwise as in [`lookup_method_for_type`].
+///
+/// # Panics
+///
+/// Panics through [`TypeTable::get`] if any traversed ID is out of range. All IDs must refer
+/// to `types`; wrapper cycles are not detected.
 #[must_use]
 pub fn lookup_method_for_type_id(
     receiver_type: TypeId,
@@ -282,9 +343,10 @@ pub fn lookup_method_for_type_id(
     bounded_cord_appende(payload, method, arg_count)
 }
 
-/// Bounded cords reuse lista `appende` (Inner, Vacuum, Append) so overflow is
-/// the same recoverable alternate exit. Unbounded `textus`/`ascii` stay
-/// without `appende` — concatenation is `+`, not a capacity-checked grow.
+/// Reuse the list append recipe only for bounded text or ASCII with one value argument.
+///
+/// Typechecking supplies the cord element and recoverable overflow contract; the shared row
+/// stays the ordinary list row. Unbounded text/ASCII deliberately get no grow method here.
 fn bounded_cord_appende(
     receiver_ty: &Type,
     method: &str,
@@ -303,9 +365,10 @@ fn bounded_cord_appende(
     }
 }
 
-/// Modular words expose only operations with an explicit u32 lowering. Do not
-/// let the shared numeric registry admit methods whose Rust implementation
-/// would rely on signed/float behavior or an unproven target contract.
+/// Limit modular-word dispatch to names with an explicit unsigned-word lowering.
+///
+/// Sharing the numeric family must not also admit signed/float-specific behavior. This
+/// allowlist is a name gate only; registry arity matching still has to succeed.
 fn is_modular_word_method(method: &str) -> bool {
     matches!(
         method,
@@ -340,7 +403,11 @@ fn is_modular_word_method(method: &str) -> bool {
     )
 }
 
-/// Return the MIR collection op for a registry row, when MIR models the method.
+/// Extract a row's direct MIR collection operation.
+///
+/// Returns `None` for every other classification, including higher-order expansions and
+/// special lowering paths. Absence here does not prove MIR lowering is unsupported. This
+/// reads the supplied row only; it neither checks catalog membership nor validates a call.
 #[must_use]
 pub fn mir_collection_op(entry: &MethodIntrinsic) -> Option<MirCollectionOp> {
     match entry.mir_kind {
@@ -360,7 +427,10 @@ pub fn mir_collection_op(entry: &MethodIntrinsic) -> Option<MirCollectionOp> {
     }
 }
 
-/// Return the MIR atomic op for a registry row, when MIR models the method.
+/// Extract a row's direct MIR atomic operation, or `None` for all other classifications.
+///
+/// The operation is copied from the supplied row without checking catalog membership,
+/// payload support, receiver storage, or call validity. Those checks belong to consumers.
 #[must_use]
 pub fn mir_atomic_op(entry: &MethodIntrinsic) -> Option<MirAtomicOp> {
     match entry.mir_kind {
@@ -380,7 +450,12 @@ pub fn mir_atomic_op(entry: &MethodIntrinsic) -> Option<MirAtomicOp> {
     }
 }
 
-/// Whether MIR lowers this method through the higher-order lista helpers.
+/// Whether a row requests one of the higher-order collection lowering helpers.
+///
+/// Covers predicate tests/search, filtering, mapping, reduction, keyed sorting, and prefix
+/// scanning. Despite the name, this tests only `mir_kind`, not the receiver family (set rows
+/// can share these tags). `false` includes list extension, which uses no callback, and does
+/// not mean that MIR lowering is unavailable.
 #[must_use]
 pub fn mir_is_higher_order_lista(entry: &MethodIntrinsic) -> bool {
     matches!(
@@ -396,11 +471,12 @@ pub fn mir_is_higher_order_lista(entry: &MethodIntrinsic) -> bool {
     )
 }
 
-/// Catalog fact: this intrinsic mutates its receiver in place.
+/// Whether a row is classified as an in-place receiver mutation.
 ///
-/// Authority is the registry row (`return_kind` and in-place MIR ops), never a
-/// post-typecheck void-return heuristic on a call expression. `Lista "appende"`
-/// is the named example: `IntrinsicReturnKind::Vacuum`.
+/// All `Vacuum` return recipes count, as do collection delete/end-removal and atomic
+/// exchange/compare-exchange operations, even though those return values. This is a catalog
+/// predicate, not a heuristic on a checked call's result type. It does not inspect arguments,
+/// receiver access rights, or aliases; typechecking enforces those constraints separately.
 #[must_use]
 pub fn is_mutating_receiver(entry: &MethodIntrinsic) -> bool {
     match entry.return_kind {
@@ -416,7 +492,12 @@ pub fn is_mutating_receiver(entry: &MethodIntrinsic) -> bool {
     }
 }
 
-/// Imperativus numeric operator methods that mutate a `varia` receiver in place.
+/// Whether a canonical name denotes an in-place numeric operator method.
+///
+/// Recognizes imperative arithmetic, bitwise, and shift names. A `true` result identifies
+/// spelling only, not a catalog row or permission to mutate: callers must still establish a
+/// numeric receiver, valid arguments, and the required mutable access. Unknown names are
+/// `false`; no locale translation is attempted.
 #[must_use]
 pub fn is_numeric_imperativus_operator(method: &str) -> bool {
     matches!(
@@ -436,7 +517,12 @@ pub fn is_numeric_imperativus_operator(method: &str) -> bool {
     )
 }
 
-/// Bitwise and shift operator methods (catalog + receiver) — bare `numerus` only in v1.
+/// Whether a canonical name denotes a bitwise or shift operator method.
+///
+/// Includes both in-place and value-producing forms. This is independent of receiver type;
+/// semantic analysis uses it to reject float receivers despite their shared numeric family.
+/// It does not decide integer widths, modular-word policy, arity, or mutable access. Unknown
+/// or localized spellings are not normalized here.
 #[must_use]
 pub fn is_numeric_bitwise_operator(method: &str) -> bool {
     matches!(
@@ -456,7 +542,11 @@ pub fn is_numeric_bitwise_operator(method: &str) -> bool {
     )
 }
 
-/// Compiler-owned atomic method names reserved for `atomic<T>` receivers.
+/// Whether a canonical name is one of the four reserved atomic operator methods.
+///
+/// Recognizes `load`, `store`, `exchange`, and `compare_exchange` only. This name predicate
+/// lets a caller reject their use on non-atomic receivers; it does not check arity, payload
+/// type, storage, or target support, and it emits no diagnostic itself.
 #[must_use]
 pub fn is_atomic_operator_method(method: &str) -> bool {
     matches!(method, "load" | "store" | "exchange" | "compare_exchange")
