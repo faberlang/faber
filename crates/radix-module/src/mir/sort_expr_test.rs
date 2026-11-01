@@ -82,3 +82,24 @@ incipit {{
     ));
     assert_eq!(lines, vec![r#"["a", "c", "l", "m"]"#, r#"["l", "m", "a", "c"]"#, "[]"]);
 }
+
+/// A nested closure called inside the sort body must not donate its return
+/// type to the selector: only the body's own `redde` statements pick the
+/// key type. Before the key-type probe pruned closure bodies, the closure's
+/// `redde "sneak"` (visited after the body's `redde x`) overwrote the key
+/// with `textus`, and the synthesized selector returned invalid MIR.
+#[test]
+fn sort_body_nested_closure_return_keeps_the_body_key_type() {
+    let lines = run_lines(
+        "incipit {
+    sit lista<textus> dump ← [\"s\"]
+    sit lista<numerus> xs ← [3, 1, 2]
+    nota ordinata via ascendens ex xs sit x {
+        redde x
+        nota clausura → textus { redde \"sneak\" }()
+    }
+}
+",
+    );
+    assert_eq!(lines, vec!["[1, 2, 3]"]);
+}
