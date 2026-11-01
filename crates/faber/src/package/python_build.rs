@@ -10,7 +10,9 @@
 //! return diagnostics; writes are not transactional and may leave a partial module set. A JSON
 //! ownership record limits stale-file cleanup to previously recorded names, with canonical
 //! candidate checks before deletion. Shared postprocessing runs before each write; this module
-//! neither launches Python nor verifies imports by executing the generated package.
+//! neither launches Python nor verifies imports by executing the generated package. The compiler
+//! assembler in `radix::program` owns the entry/sibling split and filename collision rejection;
+//! no analyzed HIR or semantic side tables cross this writer's file-output boundary.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -34,8 +36,9 @@ const ENTRY_FILE: &str = radix::program::PYTHON_ENTRY_FILE;
 /// The caller supplies a Python-target configuration, discovery layout, and output directory;
 /// `.` selects the layout-owned default. `format` and `linter` pass through shared
 /// postprocessing. The optional locale pack affects diagnostic rendering only. Compilation
-/// diagnostics are printed before inspecting output; the caller handles the returned failure
-/// status rather than printing that compilation batch again.
+/// diagnostics are printed before inspecting output; on absent output, those same diagnostics
+/// are also returned. A caller that renders the returned batch will therefore print it again.
+/// An empty sibling list is valid and writes only the entry and ownership record.
 ///
 /// # Errors
 /// Returns compiler diagnostics when output is absent, one package diagnostic for a wrong
@@ -180,6 +183,8 @@ fn write_python_file(
 /// Only names absent from `owned` are considered; no readable record or canonical output root
 /// means no cleanup. Candidate paths must pass `confined_owned_file`. Regular files and
 /// symlinks are unlinked by recorded name, never by canonical target; other entry kinds stay.
+/// A recorded name that is still in `owned` is not inspected here; subsequent writes overwrite
+/// it under the compiler-path trust contract rather than reusing this deletion check.
 /// A dangling symlink or one whose target is outside the root fails the candidate check and
 /// stays. Files absent from the record are not enumerated for deletion.
 ///
@@ -232,8 +237,8 @@ fn remove_previously_owned_python_files(
         })?;
         emptied_dirs.push(parent);
     }
-    // Deepest first, so a nested module directory disappears before its
-    // parent is judged empty. The output root itself is never removed.
+    // Order candidate parents deepest first if several levels are represented in the record.
+    // Only immediate parents collected above are tried; no recursive ancestor pruning occurs.
     emptied_dirs.sort_by(|a, b| b.components().cmp(a.components()));
     emptied_dirs.dedup();
     for dir in emptied_dirs {
@@ -272,7 +277,8 @@ fn remove_previously_owned_python_files(
 /// any failed check or canonicalization, including dangling symlinks. The returned deletion
 /// path preserves a final symlink so cleanup unlinks the name rather than its target.
 /// The parent is canonicalized separately for directory cleanup; only the candidate target
-/// receives the root-prefix check in this function.
+/// receives the root-prefix check in this function. These checks apply to stale deletions,
+/// not to module writes or the ownership record's own path.
 fn confined_owned_file(root: &Path, output_dir: &Path, file: &str) -> Option<(PathBuf, PathBuf)> {
     if file.is_empty() || !file.ends_with(".py") || file.contains('\\') {
         return None;

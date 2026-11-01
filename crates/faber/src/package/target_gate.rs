@@ -3,8 +3,10 @@
 //! A known `Target` is not necessarily compiled into this binary. This module maps every
 //! variant to product Cargo features before build/emit dispatch; it does not establish that
 //! a file, package, build, or run route is supported. Those capabilities belong to command
-//! routing and the compiler service tables. The exhaustive target match forces review when
-//! target identity grows; an unrecognized feature string fails closed.
+//! routing and the compiler service tables. This gate uses the product's own feature flags,
+//! rather than treating neutral target identity or backend availability as command admission.
+//! The exhaustive target match forces review when target identity grows; an unrecognized
+//! feature string fails closed.
 //!
 //! Queries and diagnostic construction are side-effect free. Refusals carry
 //! `PKG001:target_not_in_this_build` plus `target` and `feature` facts; only the exit adapter
@@ -38,7 +40,9 @@ const RUNNER_FEATURE: &str = "runner";
 ///
 /// The stepper is always admitted; Scena and both FMIR encodings use `runner`. Other variants
 /// use their required feature, with missing or unknown feature names refused. `true` is not a
-/// promise of command-route support or acceptance of a particular program.
+/// promise of command-route support or acceptance of a particular program. This query is
+/// independent of the feature-name bucket used to select diagnostic help; that bucket is not
+/// an authoritative list of defaults or of features enabled in the running binary.
 #[must_use]
 pub fn target_compiled_in(target: Target) -> bool {
     match target {
@@ -106,7 +110,9 @@ fn feature_compiled(feature: &str) -> bool {
 ///
 /// The caller must first establish unavailability; this constructor does not check it.
 /// Targets without a required feature are labelled `runner` for diagnostic purposes. No
-/// output is printed, and help wording is selected by the local feature-name bucket.
+/// output is printed, and help wording is selected by the local feature-name bucket. The
+/// feature argument describes rebuild guidance, not a check of the current Cargo flags; even
+/// an available target can be passed here and will receive a refusal diagnostic.
 #[must_use]
 pub fn target_not_in_this_build(target: Target) -> Diagnostic {
     let name = target.as_str();
@@ -144,17 +150,12 @@ pub fn require_target_compiled_in(target: Target) -> Result<(), Diagnostic> {
     }
 }
 
-/// Render the gate refusal for terminal output: the compact identity, the
-/// message and the help.
+/// Render the refusal's compact identity, own message, and optional help without a locale pack.
 ///
-/// WHY not `render_plain`: the plain renderer keeps a `PKG001` diagnostic that
-/// carries an issue compact — its prose renders only through a reader-pack row
-/// (the reader-locale contract on issue'd PKG001), and this gate fires before
-/// any reader pack is loaded and has no pack row, so `render_plain` dropped the
-/// message and help and the refusal printed as
-/// `error[PKG001:target_not_in_this_build]: ` with nothing after it. The
-/// gate's prose is build guidance (feature names, rebuild steps), not reader
-/// surface, so the exit prints the diagnostic's own text directly.
+/// The shared plain renderer expects an issue-specific reader-pack row for `PKG001` prose.
+/// This gate can run before a reader pack is loaded and has no such row, so using that renderer
+/// can lose the message and help. Build guidance must remain readable even when source-locale
+/// discovery is unavailable. This adapter returns text; only the exit wrapper writes it.
 fn render_gate_refusal(diag: &Diagnostic) -> String {
     let label = diag.display_label().unwrap_or_else(|| "PKG001".to_owned());
     let mut out = format!("error[{label}]: {}", diag.message);
