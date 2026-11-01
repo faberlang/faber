@@ -1,7 +1,7 @@
 //! Structural lowerability classifier for the MIR runner (scena).
 //!
 //! TARGET: pre-execution capability check mirroring the runtime `unsupported`
-//! sites in [`super::runtime`] and [`super`] statement dispatch, so the fast
+//! sites in `super::runtime` and [`super`] statement dispatch, so the fast
 //! coverage matrix and callers receive a classified [`CapabilityGap`] verdict
 //! without executing the program.
 //!
@@ -16,7 +16,7 @@
 //! (unhandled [`MirIntrinsic`] families, the `Vector` aggregate construct,
 //! `VectorLane` / `ClosureCapture` projection writes) plus the entry-function
 //! existence check from [`super::run_entry`]. It does NOT duplicate semantic
-//! typechecking (owned by [`MirValidationContext`]) and does NOT prove
+//! typechecking (owned by `MirValidationContext`) and does NOT prove
 //! behavioral success: a `Capable` verdict means no structural gap was found;
 //! run-tier execution may still reject behaviorally (e.g. a provider sym the
 //! host cannot resolve, numerus overflow, tensor element-count policy).

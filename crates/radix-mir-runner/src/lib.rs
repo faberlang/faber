@@ -693,7 +693,7 @@ pub struct RunnerRunOutcome {
 
 type RegexLiteralMap = FxHashMap<(Symbol, Option<Symbol>), Rc<RegexProgram>>;
 
-/// The immutable whole-program indexes a [`Runner`] reads: the block cache,
+/// The immutable whole-program indexes a `Runner` reads: the block cache,
 /// function and definition indexes, value and slot types, and the field
 /// display indexes.
 ///
@@ -1254,7 +1254,7 @@ pub fn run_function_with_kernel_policy<H: Host + ?Sized>(
 /// execute corpus programs (the coverage matrix) use this so a program with
 /// unbounded work stops at a named limit instead of stalling the caller.
 /// `step_budget: None` applies [`DEFAULT_TEST_STEP_BUDGET`]; a deadline is
-/// checked cooperatively every [`DEADLINE_CHECK_INTERVAL`] steps.
+/// checked cooperatively every `DEADLINE_CHECK_INTERVAL` steps.
 ///
 /// # Errors
 ///
@@ -1499,7 +1499,7 @@ pub fn run_function_with_step_budget<H: Host + ?Sized>(
 /// Run a specific MIR function with the test-path limits: an optional step
 /// budget (`None` applies [`DEFAULT_TEST_STEP_BUDGET`]) and an optional
 /// wall-clock deadline (checked cooperatively every
-/// [`DEADLINE_CHECK_INTERVAL`] steps).
+/// `DEADLINE_CHECK_INTERVAL` steps).
 ///
 /// # Errors
 ///
