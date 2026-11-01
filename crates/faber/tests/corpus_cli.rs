@@ -437,6 +437,11 @@ fn corpus_rust_pilot_builds_once_and_checks_generated_binaries() {
     assert_eq!(rows.len(), 7);
     assert_eq!(rows[6]["passed"], 6);
     assert_eq!(rows[6]["build"]["cargo_invocations"], 1);
+    assert_eq!(rows[6]["build"]["finished"], true);
+    assert_eq!(rows[6]["build"]["timed_out"], false);
+    assert_eq!(rows[6]["build"]["unbuilt_cases"], serde_json::json!([]));
+    assert_eq!(rows[6]["build"]["command"]["argv"][4], "--jobs");
+    assert_eq!(rows[6]["build"]["command"]["argv"][5], "8");
     assert!(rows[6]["timing_ms"]["build"].is_number());
     let rejection = rows
         .iter()
