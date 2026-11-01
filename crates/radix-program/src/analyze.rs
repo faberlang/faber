@@ -1,27 +1,44 @@
-//! Multi-unit package analysis composing Radix single-unit analysis (RP3).
+//! Package source loading and graph-wide composition of single-module analysis.
 //!
-//! This is the production analysis spine for a package source graph: load
-//! package files, resolve imports/libraries, extract cross-unit file
-//! interfaces, and analyze every unit through the radix driver
-//! (`analyze_source_with_kernel_template_admissions` with an
-//! [`AnalyzeRequest`] and the unit's package kernel-template admissions →
-//! [`AnalyzedModule`]).
-//! The production [`AnalyzedProgram`] contract is radix-program-owned; Faber's
-//! package consumers use it directly.
+//! Discovery in `discovery.rs` supplies a `PackageSpec`; this module validates
+//! its manifest, loads local sources, expands library imports, plans mounted
+//! commands, and analyzes local dependencies before their importers. Parsing,
+//! semantic analysis, and target qualification remain with the module driver,
+//! entered through `analyze_source_with_kernel_template_admissions`.
 //!
-//! Product orchestration stays faber-side and enters here through explicit
-//! [`AnalysisSeams`] (the `RP2c` `LocaleLoader` posture): reader-locale pack
-//! loading, strict product-view manifest validation, `--library-home` /
-//! `[paths] library_home` and workspace probing, and the G4 linked-crate map
-//! from faber's artifact plan. Nothing here reads the ambient environment.
+//! Public entry points accept configuration and explicit product callbacks in
+//! [`AnalysisSeams`]. Path inputs should already be absolute; graph keys are
+//! lexically normalized, not filesystem-canonicalized. Loaded module names must
+//! be unique and local imports acyclic before unit analysis starts. Each node
+//! in the returned [`AnalyzedProgram`] keeps its HIR and companion arenas in one
+//! [`AnalyzedModule`]; namespace contracts, portable file interfaces, import
+//! identities, provider analyses, routes, and the prepared resolver travel with
+//! the graph. A shared `Session` preserves memo identity across per-file configs.
+//!
+//! Error diagnostics prevent a partial graph from escaping. Independent modules
+//! can still be checked after a provider fails; its importers are skipped without
+//! adding misleading missing-interface errors. Retained warnings accompany
+//! successful analysis. Test analysis checks a cooperative deadline between phases
+//! and units, not within a running loader or analysis call.
+//!
+//! Loading and delegated analysis read sources, manifests, lockfiles, and locale
+//! or library data. With `runner`, deferred compile-time initializers may link
+//! and execute over a local import closure. This module does not write artifacts
+//! or launch external tools itself; product callbacks own their effects. Source
+//! assembly continues in `emit.rs`, and package MIR preparation in `mir/driver.rs`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Wall-clock budget for package test analysis. The package test route accepts
-/// untrusted source, so a loader defect must become a diagnostic instead of an
-/// unbounded multi-unit analysis.
+/// Thirty-second wall-clock allowance for the test-analysis core.
+///
+/// The clock starts before source loading when test sources are enabled. Checks
+/// after loading, before each unit, and after the unit loop return
+/// `package_analysis_budget_exceeded` on expiry. This is cooperative: it neither
+/// interrupts a call in progress nor covers initial discovery, resolver creation,
+/// route merging, or final feature-specific validation. Production analysis has
+/// no deadline here.
 pub const PACKAGE_TEST_ANALYSIS_BUDGET: Duration = Duration::from_secs(30);
 
 use radix_module::diagnostics::Diagnostic;
@@ -55,14 +72,19 @@ use crate::test_source_filter::TestSourceFilter;
 use crate::{LibraryImportBinding, PackageFile};
 use radix_module::program::{program_declaration_surface, program_export_surface};
 
-/// Reused [`artifact_plan::ModuleId`] — the one module identity in this crate.
+/// Package-qualified graph identity shared with artifact planning.
+///
+/// The definition and its segment rules live in [`crate::artifact_plan::ModuleId`];
+/// this is a re-export, not a separate identity namespace.
 pub use crate::artifact_plan::ModuleId;
 
 /// Resolved local and library import edges for an [`AnalyzedProgram`].
 ///
-/// Edges are recorded at analysis time from the same `resolve_import` walk
-/// that schedules units. Target assembly and MIR linking consume this graph
-/// instead of reconstructing it from path scans or unit-vector order.
+/// Construction resolves loaded import declarations and adds expanded library
+/// bindings. Target assembly and MIR linking use these edges rather than infer
+/// dependencies from node order. The default graph is empty. Insertion preserves
+/// the first occurrence of each binding/target pair; it does not check node
+/// membership, reject competing targets for one binding, or detect cycles.
 #[derive(Clone, Default)]
 pub struct ModuleGraph {
     /// Local source edges: importer → `(binding, imported module)`.
@@ -72,6 +94,11 @@ pub struct ModuleGraph {
 }
 
 impl ModuleGraph {
+    /// Record a local import binding from importer `from` to provider `to`.
+    ///
+    /// An identical binding/target pair is ignored; other edges append in call
+    /// order. Both IDs should use the enclosing program's identity namespace.
+    /// Neither endpoint has to be present in a node map for insertion to succeed.
     pub fn insert_local(&mut self, from: ModuleId, binding: String, to: ModuleId) {
         let edges = self.local.entry(from).or_default();
         if !edges
@@ -82,6 +109,11 @@ impl ModuleGraph {
         }
     }
 
+    /// Record a resolved library binding for importer `from`.
+    ///
+    /// A matching binding name and resolved module keeps the first record,
+    /// including its visibility and span; otherwise the record is appended.
+    /// Resolution and expansion must be performed by the caller.
     pub fn insert_library(&mut self, from: ModuleId, binding: LibraryImportBinding) {
         let edges = self.library.entry(from).or_default();
         if !edges.iter().any(|existing| {
@@ -91,17 +123,28 @@ impl ModuleGraph {
         }
     }
 
-    /// Local import targets from `from`, in recorded order.
+    /// Borrow the `(binding, target)` edges from `from` in insertion order.
+    ///
+    /// An unknown importer or one with no local imports returns an empty slice.
+    /// The graph does not guarantee that any target has an analyzed node.
     pub fn local_edges(&self, from: &ModuleId) -> &[(String, ModuleId)] {
         self.local.get(from).map_or(&[], Vec::as_slice)
     }
 
-    /// Local successors of `from`.
+    /// Iterate local targets in edge order, excluding library imports.
+    ///
+    /// Different bindings to the same target produce repeated IDs. An unknown
+    /// importer or one with no local edges produces an empty iterator.
     pub fn local_successors(&self, from: &ModuleId) -> impl Iterator<Item = &ModuleId> {
         self.local_edges(from).iter().map(|(_, target)| target)
     }
 
-    /// Module ids reachable from `roots` along local edges, roots first.
+    /// Collect roots and every transitively reachable local target.
+    ///
+    /// Roots are included even if they have no graph entry. The returned set is
+    /// sorted by `ModuleId`, not traversal order; empty roots yield an empty set.
+    /// A visited set makes repeated roots, shared dependencies, and cycles finite.
+    /// Library edges are deliberately outside this closure.
     pub fn local_closure<'a, I>(&self, roots: I) -> BTreeSet<ModuleId>
     where
         I: IntoIterator<Item = &'a ModuleId>,
@@ -124,33 +167,59 @@ impl ModuleGraph {
     }
 }
 
-/// The analyzed whole-program graph: every local module analyzed once, keyed
-/// by the reused [`ModuleId`], with explicit entry/roots and import edges.
+/// Package graph with coherent per-module analysis and cross-module contracts.
 ///
-/// `library_resolver` is the resolver analysis already built — not a second
-/// stored constructor. Downstream linking threads this value instead of
-/// reconstructing a resolver from config after `analyze_package*`.
+/// Successful `analyze_package*` calls return one node per loaded local module,
+/// no error diagnostics, an explicit entry/root selection, and the resolver used
+/// for library analysis. Node-map order is identity order, not analysis order.
+/// Library modules are represented by import bindings and carried analysis, not
+/// additional local nodes. Provider emission can require a separate analysis
+/// from the local node's analysis.
+///
+/// Fields are public for artifact reconstruction and test isolation, so a value
+/// constructed or edited by a caller is not itself proof of successful analysis.
+/// Keep each node's HIR, types, interner, resolver, and side tables together.
 pub struct AnalyzedProgram {
+    /// Discovered source layout and import templates, not an output layout.
     pub spec: PackageSpec,
+    /// Loaded node matching `spec.entry`, or `None` for an entry-less graph.
+    /// This does not imply that the node contains an executable HIR entry block.
     pub entry: Option<ModuleId>,
+    /// Roots selected for linking or test discovery. Production prefers the
+    /// entry, otherwise all nodes; test analysis selects `.proba` files and
+    /// modules containing test functions, in identity order. May be empty.
     pub roots: Vec<ModuleId>,
+    /// Local analyzed modules, keyed by package-qualified module identity.
+    /// Successful source analysis rejects colliding module names before insertion.
     pub nodes: BTreeMap<ModuleId, AnalyzedProgramNode>,
+    /// Resolved local edges and direct/expanded library bindings for the graph.
     pub imports: ModuleGraph,
-    // Entry frontmatter feeds the hir-rust test-selection merge (rust_target)
-    // and the hir-fhir writer. `allow(dead_code)`: dead only in builds with
-    // neither `hir-rust` nor `hir-fhir` enabled (minimal target leaves).
+    /// Frontmatter of the loaded file at `spec.entry`, or `None` if absent or
+    /// there is no such file. Retained for test-selection merging and FHIR output;
+    /// scoping to a test closure does not replace it with that root's frontmatter.
+    // Some target-only builds have no consumer of the retained frontmatter.
     #[allow(dead_code)]
     pub entry_frontmatter: Option<radix_module::driver::FileFrontmatter>,
+    /// Package diagnostics collected from successful module analysis and final
+    /// checks. Successful source-analysis results contain no errors; an empty
+    /// vector means no retained diagnostics. Node diagnostics are drained here.
     pub diagnostics: Vec<Diagnostic>,
-    /// Analysis-prepared library resolver (lock + home). Threaded into MIR
-    /// linking; not reconstructed from config after analyze.
+    /// Analysis-prepared library resolver, including home and lock information.
+    /// Linking reuses this value rather than rediscovering configuration.
     pub library_resolver: LibraryResolver,
-    /// Program-wide `@ ad` handler table (tier 1 of the router).
+    /// Static `@ ad` handlers from local nodes and their expanded library
+    /// imports. An empty table means no handlers were retained. Test scoping
+    /// clones the whole table rather than recomputing it for the closure.
     pub routes: crate::route_table::RouteTable,
 }
 
 impl AnalyzedProgram {
-    /// Empty program for the given spec (tests and FHIR rehydration).
+    /// Construct an unvalidated empty graph for tests or artifact rehydration.
+    ///
+    /// Does no discovery or I/O. Entry, roots, nodes, imports, diagnostics, and
+    /// routes start empty; no entry frontmatter is retained. The resolver has
+    /// neither an explicit library home nor package locks. Callers populate the
+    /// graph and validate the contracts needed by their consumer.
     #[must_use]
     pub fn from_spec(spec: PackageSpec) -> Self {
         Self {
@@ -166,10 +235,16 @@ impl AnalyzedProgram {
         }
     }
 
-    /// A copy of this program narrowed to `root` and its local import
-    /// closure, with `root` as the only entry and test root. Only the closure's
-    /// nodes are cloned; the source program is left untouched so one analysis
-    /// can serve every test unit.
+    /// Clone only the nodes in `root`'s local import closure for an isolated test.
+    ///
+    /// Sets `entry` and the sole root to `root`, but does not change node
+    /// `is_entry` flags, HIR entry blocks, or `spec.entry`. Imports, routes,
+    /// diagnostics, frontmatter, and the resolver are cloned without filtering.
+    /// Consumers must use the retained node set when deciding what to link.
+    ///
+    /// The source is unchanged. Callers normally choose an existing node; an
+    /// unknown root is still installed as the entry/root, without creating a
+    /// corresponding node or returning an error.
     #[must_use]
     pub fn scoped_to_closure(&self, root: &ModuleId) -> Self {
         let included = self.imports.local_closure(std::iter::once(root));
@@ -191,19 +266,30 @@ impl AnalyzedProgram {
         }
     }
 
-    // Go package assembly (`generate_package_go_result`) consumes the entry
-    // node directly. `allow(dead_code)`: dead only in builds without `hir-go`.
+    /// Borrow the node selected by `entry`.
+    ///
+    /// Returns `None` for an entry-less graph or a dangling entry ID. Does not
+    /// consult `spec.entry`, node flags, or the presence of an executable block.
+    // Go package assembly consumes this lookup directly.
     #[allow(dead_code)]
     #[must_use]
     pub fn entry_node(&self) -> Option<&AnalyzedProgramNode> {
         self.entry.as_ref().and_then(|id| self.nodes.get(id))
     }
 
+    /// Find the first node whose stored path equals `path`.
+    ///
+    /// Comparison is lexical: no normalization, canonicalization, or filesystem
+    /// access occurs. Returns `None` if absent; caller-created duplicate paths
+    /// select the least `ModuleId` in map order.
     #[must_use]
     pub fn node_by_path(&self, path: &Path) -> Option<(&ModuleId, &AnalyzedProgramNode)> {
         self.nodes.iter().find(|(_, node)| node.path == path)
     }
 
+    /// Mutable counterpart of `node_by_path`, with the same exact-path lookup.
+    /// Keep the node's module identity and companion analysis state coherent
+    /// when editing it; the map key is borrowed and cannot be changed here.
     pub(crate) fn node_by_path_mut(
         &mut self,
         path: &Path,
@@ -213,15 +299,15 @@ impl AnalyzedProgram {
 
     /// Named remapping/type-identity host for a package test MIR link.
     ///
-    /// Declared package entry wins. Otherwise the remapping host is a test
-    /// root ([`Self::roots`], least [`ModuleId`]). A non-test library module
-    /// must not be the host: `lower_package_units` treats the host as the
-    /// merge entry (original `DefIds`), while sibling namespace calls are
-    /// rewritten to synthetics — using the callee as host leaves those
-    /// synthetics without a MIR function.
+    /// Prefer `entry_node()`, then a node at `spec.entry`, then the least ID
+    /// in `roots` if that ID has a node. Finally return `spec.entry` even if no
+    /// node exists, so linking diagnoses the missing host rather than guessing.
     ///
-    /// Missing hosts fall back to [`PackageSpec::entry`] so the linker can
-    /// fail closed.
+    /// In a valid entry-less test graph, roots are test modules rather than
+    /// arbitrary library callees. Package MIR lowering keeps the host's original
+    /// definition IDs but rewrites sibling namespace calls to synthetic IDs;
+    /// choosing a callee as host can leave those calls without a MIR function.
+    /// No path existence check or graph mutation is performed.
     #[must_use]
     pub fn test_remap_anchor(&self) -> PathBuf {
         if let Some(node) = self.entry_node() {
@@ -241,49 +327,97 @@ impl AnalyzedProgram {
 
 /// One graph node inside an [`AnalyzedProgram`].
 ///
-/// This is the program-node (the graph node, not a second analysis stamp).
-/// Path/entry/export/library-import metadata stays here; [`AnalyzedModule`]
-/// remains the module-coherent analysis.
+/// Package path, identity, and interface metadata surround the module-coherent
+/// [`AnalyzedModule`]; they are not another analysis stamp. Source analysis uses
+/// normalized paths and clears non-entry modules' HIR entry blocks. Any semantic
+/// mutation affecting exports must also update the extracted file interface.
 #[derive(Clone)]
 pub struct AnalyzedProgramNode {
+    /// Lexically normalized source path used for diagnostics and graph lookups.
     pub path: PathBuf,
+    /// Sanitized package module segments derived from frontmatter or source-root
+    /// relative paths. Empty segments identify the source-root module; these
+    /// match the enclosing node-map key when produced by source analysis.
     pub module_segments: Vec<String>,
+    /// Whether this file matched the discovered entry path during analysis.
+    /// Not recomputed when a program is scoped to a different root.
     pub is_entry: bool,
+    /// HIR with its matching type/symbol arenas, resolver, and semantic side
+    /// tables. Package diagnostics have been moved to the enclosing program.
     pub analysis: AnalyzedModule,
+    /// Portable exported facts extracted from `analysis` for later importers.
+    /// Runner-enabled deferred evaluation republishes these after folding.
     pub file_interface: radix_module::file_interface::FileInterface,
+    /// Names in the parsed export surface, sorted by name; empty for no exports.
+    /// Re-exported namespaces need not have a corresponding file export, so this
+    /// can differ from the keys retained in `file_interface.exports`.
     pub export_names: Vec<String>,
+    /// Import binding → exported name → visibility, supplied to module analysis.
+    /// Includes local and expanded library imports, not this module's own exports;
+    /// empty means no namespace export facts were installed.
     pub namespace_exports: BTreeMap<String, BTreeMap<String, VisibilityTier>>,
+    /// Library import closure in dependency-first order, deduplicated by library
+    /// identity. Empty when no library imports are reachable.
     pub expanded_library_imports: Vec<LibraryImportBinding>,
 }
 
-/// Strict product-view manifest validation seam (FBR-P1-001).
+/// Product manifest validation callback, invoked before source loading.
 ///
-/// The product-view parse that rejects unknown product fields is faber product
-/// policy; the loader receives the validator instead of duplicating it.
+/// Receives the discovered spec and returns `Ok(())` only if the product accepts
+/// it. The Faber callback also rejects unknown product fields and missing
+/// previously discovered manifests; compiler-view parsing happens separately.
+///
+/// # Errors
+/// Return the manifest diagnostic on rejection. The loader forwards it as a
+/// one-element error vector and does not continue loading sources.
 pub type ManifestValidator = fn(&PackageSpec) -> Result<(), Box<Diagnostic>>;
 
-/// Package library-resolver construction seam. `--library-home` /
-/// `[paths] library_home` resolution and the workspace-ancestor probe stay
-/// faber-side; analysis receives the resolved resolver.
+/// Construct a resolver from effective configuration and the package root.
+///
+/// The product callback owns library-home policy, workspace probing, and lock
+/// setup. Analysis uses the returned resolver throughout the run and retains a
+/// clone in the resulting program for downstream linking.
+///
+/// # Errors
+/// Return resolver/configuration diagnostics when setup cannot proceed. Analysis
+/// forwards them unchanged and does not load the package graph.
 pub type LibraryResolverForPackage = fn(&Config, &Path) -> Result<LibraryResolver, Vec<Diagnostic>>;
 
-/// Faber-supplied package-orchestration seams for multi-unit analysis (RP3).
+/// Product callbacks separating package analysis from product configuration policy.
 ///
-/// Every seam is an explicit function input — no ambient env, locale, or
-/// toolchain reads happen inside `radix-program` (package-api.md §3/§5).
+/// The production Faber adapter is `faber_analysis_seams` in its package module.
+/// Callers supply these function pointers explicitly; callbacks may read product
+/// configuration or installed data. Supplying a no-op validator changes what is
+/// checked, not the compiler's own source and import validation.
 #[derive(Clone, Copy)]
 pub struct AnalysisSeams {
+    /// Load the selected reader pack for an input path and optional locale name.
+    /// `Ok(None)` supplies no pack; per-file/library loading determines whether
+    /// that is an allowed fallback or a missing declared locale error.
     pub locale_loader: LocaleLoader,
+    /// Apply product-view validation before compiler-view manifest loading.
     pub manifest_validator: ManifestValidator,
+    /// Prepare library resolution after effective-config and package discovery.
+    /// Spec-based entry points instead use their explicit resolver argument.
     pub resolver_for_package: LibraryResolverForPackage,
 }
 
-/// Analyze a package source graph.
+/// Discover and analyze a production package graph without emitting artifacts.
 ///
-/// RP3: moved from `crates/faber/src/package/compile.rs`; the seam bundle is
-/// the faber product-orchestration input.
+/// `input` is an absolute source-file, package-directory, or manifest path.
+/// An existing config pack is preserved; otherwise the locale callback selects
+/// one. Discovery and the resolver callback precede source loading, import/CLI
+/// validation, dependency-ordered module analysis, and route merging. `.proba`
+/// files are excluded and cannot be imported. Retained warnings accompany `Ok`;
+/// analysis success does not prove that a later backend can emit or lower the
+/// package. Reads package/library data and may evaluate compile-time initializers;
+/// does not modify the caller's config or write build outputs.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns discovery, locale, manifest, resolver, loading, import/cycle/collision,
+/// mounted-command, module-analysis, interface, provenance, or route diagnostics.
+/// Enabled Rust/FHIR final checks may also reject. No partial program is returned;
+/// independent modules may contribute diagnostics after another module fails.
 pub fn analyze_package(
     config: &Config,
     input: &Path,
@@ -292,10 +426,11 @@ pub fn analyze_package(
     analyze_package_retaining_library_cache(config, input, seams).map(|(package, _)| package)
 }
 
-/// [`analyze_package`], also returning the [`LibraryInterfaceCache`] the
-/// analysis filled. The MIR preparation that follows analyzes the same
-/// libraries under the same target, so it reuses this cache instead of
-/// rebuilding every library interface.
+/// Analyze as `analyze_package`, retaining the library-analysis cache for MIR.
+///
+/// Reuse is valid only for the same analysis target and locale-loader callback;
+/// the cache's `analyzes_like` check enforces that at the preparation boundary.
+/// Errors and filesystem effects are those of the public analysis entry point.
 pub(crate) fn analyze_package_retaining_library_cache(
     config: &Config,
     input: &Path,
@@ -317,13 +452,11 @@ pub(crate) fn analyze_package_retaining_library_cache(
 
 /// Check every loaded package module and return diagnostics without codegen.
 ///
-/// The checker mirrors package compilation discovery and CLI mount analysis so
-/// `faber check` reports the same import, manifest, and mounted-command policy
-/// errors that a package build would encounter.
-///
-/// RP6: moved from `crates/faber/src/package/compile.rs` (the command-entry
-/// adapter); the faber command consumes this entry directly with the product
-/// seams.
+/// Uses `analyze_package` with the same absolute-path, config, callback, and
+/// filesystem contracts. On success returns retained warnings; on failure returns
+/// the error vector, which may include warnings. An empty result means analysis
+/// produced no retained diagnostics, not that every backend can handle the graph.
+/// Compile-time evaluation can still occur even though no output is generated.
 #[must_use]
 pub fn check_package(config: &Config, input: &Path, seams: &AnalysisSeams) -> Vec<Diagnostic> {
     match analyze_package(config, input, seams) {
@@ -334,12 +467,21 @@ pub fn check_package(config: &Config, input: &Path, seams: &AnalysisSeams) -> Ve
 
 /// Analyze a package for `faber test`: includes `*.proba` and optional path filters.
 ///
-/// Production [`analyze_package`] keeps `include_proba = false` so build/run graphs
-/// stay free of test sources.
+/// Uses the same absolute-path, discovery, locale, and resolver contracts as
+/// [`analyze_package`], but loads test sources and selects test-bearing nodes as
+/// roots. `None` or an empty filter imposes no test-path restriction. A named
+/// `.proba` input replaces the filter's include patterns with that file while
+/// preserving excludes. Product modules are not path-filtered; they remain
+/// available through the entry or local import closure. Test sources themselves
+/// may never be import targets.
 ///
-/// RP3: moved from `crates/faber/src/package/compile.rs`.
+/// The core has the cooperative [`PACKAGE_TEST_ANALYSIS_BUDGET`]. A successful
+/// graph can have no test roots; actual test selection/linking/execution happens
+/// later. This call may run compile-time initializers, not the test bodies.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns the same analysis/setup failures as `analyze_package`, plus deadline
+/// expiry diagnostics. No partial graph is returned on error.
 pub fn analyze_package_for_tests(
     config: &Config,
     input: &Path,
@@ -355,7 +497,10 @@ pub fn analyze_package_for_tests(
     analyze_package_spec(&config, spec, &library_resolver, true, proba_filter, seams)
 }
 
-/// A named `.proba` file under a package root selects that file only.
+/// Restrict discovery for a named `.proba` input, retaining existing excludes.
+///
+/// Non-test inputs return `None`, leaving the caller's filter unchanged. Patterns
+/// are relative to a directory source root, or the entry's parent otherwise.
 fn explicit_proba_path_filter(
     spec: &PackageSpec,
     input: &Path,
@@ -379,12 +524,15 @@ fn explicit_proba_path_filter(
     ))
 }
 
-/// Apply the package's reader-locale pack when the config has none yet.
+/// Clone configuration, loading a reader pack only if no pack is present.
 ///
-/// RP3: moved from `crates/faber/src/package/compile.rs`; the locale-pack
-/// loader is the caller-supplied product seam.
+/// Any existing pack wins, whether explicit or a default. Otherwise calls
+/// `locale_loader(input, None)`; `Ok(Some(pack))` installs the pack and `Ok(None)`
+/// leaves the clone unchanged. The callback interprets the input path and owns
+/// any filesystem or product-policy effects; this function does no discovery.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Wraps a loader failure in a one-element diagnostic vector.
 pub fn effective_package_config(
     config: &Config,
     input: &Path,
@@ -403,8 +551,11 @@ pub fn effective_package_config(
 /// Resolve the package root for a package input, falling back to the input
 /// path shape when no build layout is discoverable.
 ///
-/// RP3: moved from `crates/faber/src/package/compile.rs`; consumed by faber's
-/// emission half through the package-module adapter.
+/// Reads discovery/layout data but creates no directories. On any discovery
+/// failure, suppresses the diagnostic and returns an existing file's parent
+/// (or `.` if unavailable), otherwise the input itself. This is a resolver-base
+/// fallback, not validation that the returned path is a usable package root.
+/// Pass an absolute input when the result must remain independent of the CWD.
 #[must_use]
 pub fn package_root_for_input(input: &Path) -> PathBuf {
     match discover_build_layout(input) {
@@ -422,14 +573,24 @@ pub fn package_root_for_input(input: &Path) -> PathBuf {
     }
 }
 
-/// Analyze a package spec that discovery already resolved: load package
-/// files, then run the per-unit analysis loop.
+/// Load and analyze an already-discovered package with a prepared resolver.
 ///
-/// RP3: moved from `crates/faber/src/package/compile.rs` (the multi-unit
-/// analysis core — composing radix single-unit analysis, never a duplicated
-/// compiler phase).
+/// The caller supplies coherent, normalized absolute paths in `spec`, the desired
+/// reader configuration, and a resolver for that package. Unlike the path-based
+/// entry points, this does not call `effective_package_config`, discover a spec,
+/// or invoke `seams.resolver_for_package`. It still validates the manifest and
+/// uses `seams.locale_loader` for source and library packs.
+///
+/// `include_proba` enables test discovery, test-root selection, and the cooperative
+/// deadline. `proba_filter` restricts only test paths; `None` or an empty filter
+/// allows all discovered tests. Production mode rejects a test entry or import.
+/// Successful nodes and diagnostic policy match [`analyze_package`]; the resolver
+/// is cloned into the result, and no build outputs are written.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns manifest, loading, graph/CLI, per-unit, interface/provenance, route,
+/// or enabled final-validation diagnostics, plus deadline expiry in test mode.
+/// Error-bearing partial graphs are discarded.
 pub fn analyze_package_spec(
     config: &Config,
     spec: PackageSpec,
@@ -449,6 +610,9 @@ pub fn analyze_package_spec(
     .map(|(package, _)| package)
 }
 
+/// Preserve analyzed library interfaces for a downstream phase using the same
+/// target and locale policy. Only test-inclusive calls start a deadline; setup
+/// in the path-based wrappers has already completed before this clock starts.
 fn analyze_package_spec_retaining_library_cache(
     config: &Config,
     spec: PackageSpec,
@@ -469,6 +633,13 @@ fn analyze_package_spec_retaining_library_cache(
     )
 }
 
+/// Compose loading, mount planning, import contracts, module analysis, and routes.
+///
+/// `deadline == None` disables expiry checks; an explicit instant also permits
+/// deterministic expiry tests. Local interfaces are published only after their
+/// provider succeeds. Errors skip dependent modules while allowing independent
+/// work, then reject the entire graph. Final Rust/FHIR checks are feature-gated
+/// and run only after ordinary diagnostics are known to contain no errors.
 fn analyze_package_spec_with_deadline(
     config: &Config,
     spec: PackageSpec,
@@ -478,9 +649,8 @@ fn analyze_package_spec_with_deadline(
     deadline: Option<Instant>,
     seams: &AnalysisSeams,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
-    // One package analysis = one driver run (ARCH-U3): the session minted
-    // here owns the parse-once memo identity shared by loading, mount
-    // planning, and every per-file analysis below (through re-wraps).
+    // Sharing one session's memo identity avoids repeating import-target parsing
+    // and package-root discovery when loading and per-file analysis revisit paths.
     let session = Session::new(config.clone());
     let files = load_package_with_session(
         &spec,
@@ -497,8 +667,8 @@ fn analyze_package_spec_with_deadline(
         .iter()
         .find(|file| file.path == spec.entry)
         .and_then(|file| file.frontmatter.clone());
-    // Install [paths.templates] into the driver config so SEM006 accepts §name/…
-    // and validation matches package resolution.
+    // Driver import validation must see the same template roots as package
+    // resolution; otherwise a package-resolved §name/… import can be rejected.
     let mut config = config.clone();
     if !spec.templates.is_empty() {
         let mut templates = BTreeMap::new();
@@ -521,8 +691,8 @@ fn analyze_package_spec_with_deadline(
     // "interface was not analyzed before importer" PKG001 that would hide the
     // provider's actual failure.
     let mut failed_interface_paths = BTreeSet::new();
-    // Carriage minted per import target within this package run (ARCH-U4):
-    // every edge to the same target shares one analyzed provider unit.
+    // Provider emission needs its own analysis contract. Share that carried
+    // result (including failure markers) across every edge to the same path.
     let mut provider_carriage_minted: BTreeMap<PathBuf, CarriedProviderUnit> = BTreeMap::new();
     // Native-binding crates are derived from the package root and lockfile at
     // the compiler-owned consumer; no product seam or analyzed-package shell
@@ -630,9 +800,9 @@ fn analyze_package_spec_with_deadline(
                 continue;
             }
         };
-        // Per-file re-wrap (ARCH-U3): the file's own reader pack config keeps
-        // the package run's memo identity, so targets shared across files
-        // parse once for the whole package analysis.
+        // Reader policy is file-local, but the memo identity remains package-wide.
+        // Declared packs are explicit; product defaults remain eligible for the
+        // driver's wrong-locale advisory rather than masking authored intent.
         let file_config = match file.locale_pack.as_ref() {
             Some(pack) if file.locale_declared => session
                 .config
@@ -641,19 +811,16 @@ fn analyze_package_spec_with_deadline(
             Some(pack) => session.config.clone().with_locale_pack(pack.clone()),
             None => session.config.clone(),
         };
-        // Gate J (ST2-2.7): the package hook below evaluates the sites that
-        // reach an import; without the runner leaf no driver evaluates them
-        // and every backend refuses the unevaluated initializer by name. This
-        // is the per-file session only: the provider-carriage session above
-        // never defers.
+        // Import-reaching initializers need the linked package closure, which
+        // the single-unit driver cannot evaluate here. Only the file session
+        // defers to the package hook; provider emission uses the base session.
+        // Without `runner`, this package-level evaluation hook is unavailable.
         #[cfg(feature = "runner")]
         let file_config = file_config.with_defer_imported_praefixum();
         let file_session = session.re_wrap(file_config);
-        // PKG-ADM: the file's own package export surface is the admission
-        // fact for exported size-generic kernel templates — registered here,
-        // before the per-unit orphan check, so a package API with no
-        // same-unit caller is not mistaken for an orphan. A missing surface
-        // stays fail-closed (empty admissions).
+        // A public kernel template can be demanded by a later importer even
+        // without a same-unit caller. Supply the package export fact before
+        // the driver's orphan check; a missing surface grants no admissions.
         let kernel_template_admissions = export_surfaces_by_path
             .get(&file.path)
             .map(PackageKernelTemplateAdmissions::from_export_surface)
@@ -696,11 +863,10 @@ fn analyze_package_spec_with_deadline(
                     &file.raw_source,
                     file.body_byte_offset,
                 );
-                // Carry the analyzed provider units for this file's import
-                // edges (ARCH-U4 parity on the package-analysis path):
-                // backend emission maps over the view instead of re-entering
-                // the front half from disk, on this surface exactly as on the
-                // program-layer walk.
+                // Emission receives provider analyses with the import edge so
+                // it can consume their facts without reopening the front end.
+                // A carried failure remains a later emission refusal, not an
+                // additional package-analysis diagnostic here.
                 analysis.provider_units = provider_carriage_for_file(
                     &spec,
                     file,
@@ -737,6 +903,8 @@ fn analyze_package_spec_with_deadline(
         }
 
         let is_entry = file.path == spec.entry;
+        // Imported modules contribute declarations, not another executable entry.
+        // The root alone receives the CLI plan assembled across mounted modules.
         if !is_entry {
             analysis.hir.entry = None;
         }
@@ -772,8 +940,8 @@ fn analyze_package_spec_with_deadline(
         analyzed_interfaces_by_path.insert(file.path.clone(), file_interface.clone());
 
         diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
-        // Hoisted above the deferred-site hook: the MIR lowering the hook
-        // runs reads the package import identities through the unit.
+        // The deferred-site hook lowers MIR and needs these package identities
+        // already attached to the unit it receives.
         analysis.package_import_identities = Some(package_import_identities_for_file(
             &spec,
             file,
@@ -783,16 +951,13 @@ fn analyze_package_spec_with_deadline(
         ));
         let module_id = ModuleId::for_spec(&spec, file.module_segments.clone());
 
-        // Gate J (ST2-2.7): when analysis deferred an import-reaching
-        // `comptime` site, the package layer evaluates it now, over the
-        // linked local import closure. Faber re-emission keeps the authored
-        // bodies and is never evaluated here.
+        // Dependencies are now analyzed, so a deferred initializer can evaluate
+        // against its linked local closure. Faber re-emission instead preserves
+        // authored initializer bodies and bypasses this hook.
         //
-        // PERF: the per-site closure clone and link are confined to modules
-        // that defer a site (a module with no import-reaching comptime pays
-        // nothing); the fact that would change this is a package with many
-        // deferred sites measured slow, and the follow-up is one link per
-        // module instead of one per site.
+        // Closure cloning/linking is paid per site only for modules that defer.
+        // If many deferred sites make this costly, measure whether sharing one
+        // link per module is worthwhile before widening the cache lifetime.
         #[cfg(feature = "runner")]
         if file_session.config.target != radix_module::codegen::Target::HirFaber
             && holds_deferred_praefixum(&analysis)
@@ -840,10 +1005,9 @@ fn analyze_package_spec_with_deadline(
                 failed_interface_paths.insert(file.path.clone());
                 continue;
             }
-            // ST2-2.8: later importers of this module must carry the analysis
-            // the hook just evaluated. A fresh provider re-analysis refuses
-            // the import-reaching site this run already folded, so the
-            // evaluated unit (with its own nested view) is the carriage.
+            // Later provider emission must see the folded values. Re-analysis
+            // cannot reproduce this package-level fold in isolation, so carry
+            // the evaluated unit, including its nested provider view.
             provider_carriage_minted.insert(
                 file.path.clone(),
                 carried_provider_unit_from_evaluated(analysis.clone()),
@@ -949,20 +1113,23 @@ fn analyze_package_spec_with_deadline(
     Ok((program, library_cache))
 }
 
-/// Whether the unit still holds a `Praefixum` initializer: analysis deferred
-/// at least one site because its body reaches an import (ST2-2.4). A module
-/// either defers all its sites or none, so one remaining site means every
-/// site of the unit is still for [`evaluate_deferred`](radix_module::driver::evaluate_deferred).
+/// Test whether the initializer-order scan succeeds and finds remaining sites.
+///
+/// The package hook uses this after driver analysis to detect deferred work.
+/// This is not a cycle diagnostic: an ordering error returns `false`, just like
+/// an empty site list; the earlier analysis is responsible for rejecting cycles.
 #[cfg(feature = "runner")]
 pub(crate) fn holds_deferred_praefixum(analysis: &AnalyzedModule) -> bool {
     radix_module::semantic::passes::praefixum::evaluation_order(&analysis.hir, &analysis.types)
         .is_ok_and(|sites| !sites.is_empty())
 }
 
-/// Reduce a module the package hook evaluated to the carried provider unit
-/// later import edges share (ST2-2.8): the same facts
-/// [`provider_unit_for_target`] carries, taken from this run's analysis
-/// instead of a re-analysis that cannot see the deferred evaluation.
+/// Move an evaluated module's provider facts into shared emission carriage.
+///
+/// Keeps HIR, arenas, resolver, tensor/shape facts, diagnostics, and nested
+/// providers together, using the same provider shape as `provider_unit_for_target`.
+/// Other application-only fields are discarded. Sharing the already-folded
+/// analysis avoids a provider re-analysis that lacks the package evaluation hook.
 #[cfg(feature = "runner")]
 fn carried_provider_unit_from_evaluated(analysis: AnalyzedModule) -> CarriedProviderUnit {
     let AnalyzedModule {
@@ -988,10 +1155,13 @@ fn carried_provider_unit_from_evaluated(analysis: AnalyzedModule) -> CarriedProv
     })))
 }
 
-/// Merge the `@ ad` routes of every analyzed package module and every
-/// library module in their expanded import closure (F11 default; Q6 module
-/// granularity). Library modules that fail to analyze were already
-/// diagnosed by the import walk and contribute nothing here.
+/// Merge static `@ ad` handlers from local nodes and expanded library imports.
+///
+/// Handlers link at module granularity even if no member is referenced. The
+/// builder deduplicates repeated module paths and diagnoses routes supplied by
+/// different modules. A cached-library analysis failure is skipped here, relying
+/// on import analysis to have diagnosed it; route snapshot failures are collected
+/// along with duplicate diagnostics. Cache population can read library data.
 fn program_route_table(
     nodes: &BTreeMap<ModuleId, AnalyzedProgramNode>,
     package_name: Option<&String>,
@@ -1052,6 +1222,11 @@ fn program_route_table(
     }
 }
 
+/// Produce an expiry diagnostic at a cooperative checkpoint.
+///
+/// `None` disables the check. At or after the deadline, attach `phase` and either
+/// the current file or the package root. This does not cancel work in progress;
+/// the budget argument is the standard test allowance, not an elapsed duration.
 fn analysis_deadline_diagnostic(
     spec: &PackageSpec,
     deadline: Option<Instant>,
@@ -1078,6 +1253,11 @@ fn analysis_deadline_diagnostic(
     )
 }
 
+/// Select test-bearing nodes in test mode, otherwise prefer the package entry.
+///
+/// Production falls back to a node at an existing `spec.entry` file, then all
+/// nodes. Test mode has no entry fallback: an empty test set gives no roots.
+/// Map-derived results are in `ModuleId` order, independent of analysis order.
 fn program_roots(
     spec: &PackageSpec,
     nodes: &BTreeMap<ModuleId, AnalyzedProgramNode>,
@@ -1101,6 +1281,9 @@ fn program_roots(
     nodes.keys().cloned().collect()
 }
 
+/// A `.proba` path is a root even with no test functions; ordinary modules are
+/// roots only when a top-level HIR function carries test metadata. This does not
+/// select individual cases or interpret ignored/focused test annotations.
 fn node_is_test_root(node: &AnalyzedProgramNode) -> bool {
     if is_proba_source_path(&node.path) {
         return true;
@@ -1113,6 +1296,12 @@ fn node_is_test_root(node: &AnalyzedProgramNode) -> bool {
     })
 }
 
+/// Snapshot resolved edges using the IDs assigned to loaded local files.
+///
+/// Target-qualified imports are backend dependencies, not source graph edges.
+/// Missing local IDs and failed/unsupported resolution contribute no edge here;
+/// the loader owns their diagnostics. Expanded library imports supplement the
+/// direct declarations, with duplicate binding/module pairs suppressed.
 fn build_module_graph(
     spec: &PackageSpec,
     files: &[PackageFile],
@@ -1154,13 +1343,14 @@ fn build_module_graph(
     graph
 }
 
-/// The package import identities of one file. A local import whose target
-/// exports a device function also records the target's interface in
-/// `device_interfaces`, as the compile path does (DFV2-3,
-/// `radix_module::program::compile`): lowering reads it to learn that a
-/// sibling module exports a `⇥` kernel, so handled blocks over that kernel
-/// deliver faults at the block instead of syncing on every call. Targets are
-/// analyzed before their importers, so `analyzed_interfaces` holds them.
+/// Record one file's package/module identity and local binding-to-module map.
+///
+/// Only loaded local targets participate; library and target-qualified imports
+/// have separate identity/provenance paths. If a target's analyzed interface
+/// exports a device callable, retain that interface under the binding too. MIR
+/// lowering needs it to recognize imported kernels and their fault boundaries
+/// rather than treating calls as ordinary per-call synchronization points.
+/// Dependency-first analysis makes successful target interfaces available here.
 fn package_import_identities_for_file(
     spec: &PackageSpec,
     file: &PackageFile,
@@ -1213,19 +1403,33 @@ fn interface_bears_device(interface: &radix_module::file_interface::FileInterfac
         .any(|export| matches!(&export.kind, FileExportKind::Function(callable) if callable.device.is_some()))
 }
 
-/// Load a package's source graph as [`PackageFile`]s.
+/// Load, parse, and resolve a package source graph as [`PackageFile`]s.
 ///
-/// RP3: moved from `crates/faber/src/package/mod.rs` (the loader
-/// composition). Manifests are validated through the caller-supplied product
-/// seam; source loading, import resolution, library expansion, and cycle
-/// detection are compiler-owned here.
+/// Provide a discovered spec with normalized absolute paths, a resolver for that
+/// package, and the intended reader config. This validates the product manifest,
+/// reads the compiler manifest and sources, binds default import names, expands
+/// library imports, merges library locale rows, and checks collisions/cycles.
+/// Returned files are sorted by path, not dependency order; each parsed program
+/// must remain paired with its own interner and source/body offsets. This is not
+/// full semantic analysis, and it does not create an `AnalyzedProgram`.
 ///
-/// Session-less entry (product harnesses, tests): one call mints its own
-/// driver-run session, so its memo scope ends with the load. The package
-/// analysis run threads its own shared session through
-/// [`load_package_with_session`] instead (ARCH-U3).
+/// `include_proba` enables test discovery. A nonempty `proba_filter` restricts
+/// discovered test paths relative to the source root but never filters product
+/// files. For directory entries it seeds only selected tests, with product files
+/// reached through imports; file entries remain initial seeds. No restriction is
+/// imposed by `None` or an empty filter. Test files may not be imported in either
+/// mode. This loader has no deadline; analysis wrappers apply their own checks.
+///
+/// Creates a fresh session whose memo scope ends with this call. Full package
+/// analysis instead shares its session with the internal loader. Only the locale
+/// and manifest callbacks are used; the resolver is already supplied. Filesystem
+/// reads occur, but no output files or external tool processes are created here.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns manifest, I/O, lex/parse, import/library, locale-merge, module-name
+/// collision, or cycle diagnostics. Load failures accumulate where possible;
+/// no partial file vector is returned. Warning-only loader diagnostics are not
+/// included in the success value.
 pub fn load_package_with_config(
     spec: &PackageSpec,
     library_resolver: &LibraryResolver,
@@ -1245,11 +1449,10 @@ pub fn load_package_with_config(
     )
 }
 
-/// Session-carrying loader half: `session` owns the parse-once memo identity
-/// for the load (package-root walks during library-locale merging share the
-/// caller's driver run).
-/// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Load with the caller's session so library-locale package-root walks share
+/// memo identity with later module analysis. Validation, file ordering, filtering,
+/// and error policy match `load_package_with_config`; warnings collected locally
+/// are dropped on success because the return type carries only files.
 fn load_package_with_session(
     spec: &PackageSpec,
     library_resolver: &LibraryResolver,
@@ -1258,15 +1461,13 @@ fn load_package_with_session(
     proba_filter: Option<&TestSourceFilter>,
     seams: &AnalysisSeams,
 ) -> Result<Vec<PackageFile>, Vec<Diagnostic>> {
-    // Manifest presence is validated at load (FBR-P1-001: a validated manifest
-    // that later disappears or becomes unreadable is a diagnostic, never a
-    // silent default); the strict product-view parse also rejects unknown
-    // product fields here (faber product seam).
+    // Revalidate at load time: discovery does not guarantee that a manifest is
+    // still readable. Product-only field validation belongs to this callback.
     if let Err(diag) = (seams.manifest_validator)(spec) {
         return Err(vec![*diag]);
     }
-    // Compiler-view manifest for source loading (RP2b: frontmatter conflict
-    // validation and lib-bodyless parsing moved with `load_package_source`).
+    // Source preparation needs the compiler view independently of product
+    // validation, including frontmatter policy and bodyless library parsing.
     let compiler_manifest = match manifest_path_for_spec(spec) {
         Some(manifest_path) => Some(read_manifest(&manifest_path).map_err(|diag| vec![*diag])?),
         None => None,
@@ -1446,10 +1647,12 @@ fn load_package_with_session(
     }
 }
 
-/// Resolved target of one import statement, recorded while the package source
-/// graph loads so default import names can be bound once every target parsed.
+/// Resolved import target retained alongside its source statement index.
+/// Binding is delayed until all loaded targets can supply their declared names.
 enum ImportTarget {
+    /// Normalized local path, looked up in the parsed files' region-name map.
     Local(PathBuf),
+    /// Resolved library interface, whose region name is read through the cache.
     Library(crate::library::ResolvedLibraryModule),
 }
 
@@ -1475,12 +1678,16 @@ fn import_error_at_decl(
 
 /// Bind every package file's imports once the whole source graph has loaded.
 ///
-/// D7.7: a default-named import binds its target's declared `regio` name, so
-/// bindings wait until every local target is parsed (and library targets are
-/// read through the interface cache). The consumer's AST is rewritten in place
-/// — every later binding-keyed surface (namespace exports, file interfaces,
-/// module graph edges) reads the declared name — and the path → name map rides
-/// the file so the driver rewrites its own parse identically.
+/// Default-named imports use the target's declared region name when available,
+/// so binding must wait for all local parses and cached library region reads.
+/// Explicit aliases are not replaced. The AST is rewritten in place and the
+/// path-to-name map is retained for the driver's later parse of the same source.
+/// Library bindings are built only after this rewrite so later binding-keyed
+/// contracts agree with the AST. Library failures append diagnostics.
+///
+/// `file_import_targets` must have one vector per file in the same order, with
+/// valid statement indices from that file's unchanged parse. The loader constructs
+/// both vectors together; mismatches would truncate the zip or panic on indexing.
 fn bind_package_imports(
     files: &mut [PackageFile],
     file_import_targets: Vec<Vec<(usize, ImportTarget)>>,
@@ -1552,7 +1759,9 @@ fn bind_package_imports(
 /// The source loader must lex and parse before it can resolve provider imports,
 /// so this projection happens after library expansion but before any unit is
 /// handed to semantic analysis. The same pack then drives the semantic import
-/// projection and keeps the parser's source identities unchanged.
+/// projection and keeps the parser's source identities unchanged. No pack is a
+/// no-op. Direct and expanded imports contribute distinct package roots through
+/// the session memo; a merge/load failure becomes a file-local `LOCALE001` error.
 fn merge_library_locale_pack_for_file(
     session: &Session,
     file: &mut PackageFile,
@@ -1584,9 +1793,12 @@ fn merge_library_locale_pack_for_file(
     })
 }
 
-/// Order package files for analysis: dependencies before importers.
+/// Return every loaded file once, with local dependencies before importers.
 ///
-/// RP3: moved from `crates/faber/src/package/compile.rs`.
+/// Starts in the supplied file order and traverses import declarations in source
+/// order. The loader must already have rejected cycles; this walk only orders
+/// files and silently ignores unresolved or unloaded targets. Library interfaces
+/// have their own cache/expansion path rather than entries in this vector.
 fn package_analysis_order<'a>(
     spec: &PackageSpec,
     files: &'a [PackageFile],
@@ -1608,9 +1820,11 @@ fn package_analysis_order<'a>(
     ordered
 }
 
-/// Depth-first visit of a package file and its local-import dependencies.
+/// Postorder DFS over loaded local imports, marking paths before recursion.
 ///
-/// RP3: moved from `crates/faber/src/package/compile.rs`.
+/// Early marking bounds repeated visits and cycles, but does not diagnose cycles
+/// or establish dependency-first order for cyclic input. Validation belongs to
+/// loading. Target-qualified imports do not participate in source ordering.
 fn visit_package_analysis_file<'a>(
     spec: &PackageSpec,
     file: &'a PackageFile,
@@ -1649,18 +1863,15 @@ fn visit_package_analysis_file<'a>(
     ordered.push(file);
 }
 
-/// Mint the provider carriage for one file's direct import edges (ARCH-U4
-/// parity on the package-analysis path).
+/// Build an import-path-keyed view of direct providers for later emission.
 ///
-/// Every edge that resolves to a real target gets its analyzed provider unit
-/// — or its fail-closed `Failed` marker — under the same codegen contract the
-/// program-layer walk uses: [`provider_unit_for_target`], not a forked
-/// config. Local siblings mint from their on-disk source, library modules
-/// from the cached interface body the package path already resolves. Edges
-/// that stay unresolved (`Unsupported`/`Error`, unreadable library source)
-/// install no carriage, matching the surfaceless-by-design posture: their
-/// bindings get no file interface either, so provider emission never
-/// consults them.
+/// `minted` shares each target path's first result across the package, including
+/// a `CarriedProviderUnit::Failed` marker. `provider_unit_for_target` owns the
+/// provider config/analysis contract; it can differ from the local node contract.
+/// Local targets use the already-loaded raw source, including frontmatter;
+/// libraries use the cached peeled interface body. Unresolved, unloaded,
+/// target-qualified, or unreadable-library edges install no entry. Failures are
+/// not propagated here: emission must reject a carried failure when needed.
 fn provider_carriage_for_file(
     spec: &PackageSpec,
     file: &PackageFile,
@@ -1706,17 +1917,27 @@ fn provider_carriage_for_file(
     view
 }
 
-/// Borrowed graph state shared by direct and transitive interface installs.
+/// One importer's interface-install state shared across recursive local walks.
 struct LocalInterfaceInstallState<'a> {
+    /// Successful providers published earlier in dependency order.
     analyzed_interfaces_by_path: &'a BTreeMap<PathBuf, radix_module::file_interface::FileInterface>,
+    /// Providers already diagnosed, including importers skipped because of them.
     failed_interface_paths: &'a BTreeSet<PathBuf>,
+    /// Local paths already traversed transitively for this consumer.
     visited: &'a mut BTreeSet<PathBuf>,
+    /// Consumer binding → portable interface, including nominal dependencies.
     interfaces: &'a mut BTreeMap<String, radix_module::file_interface::FileInterface>,
 }
 
-/// Resolve every import binding's cross-unit interface for a file.
+/// Assemble direct and transitive file interfaces for one consumer's contract.
 ///
-/// RP3: moved from `crates/faber/src/package/compile.rs`.
+/// Local providers must already be analyzed. `Ok(Some(map))` supplies the complete
+/// install, possibly empty. `Ok(None)` means a local dependency has already failed:
+/// skip this importer without inventing another diagnostic. `Err` means a missing
+/// supposedly-ready local interface or a library load/analysis failure. Direct
+/// inserts overwrite the current binding; transitive inserts fill vacant names.
+/// Expanded library entries are installed last. Target-qualified imports are
+/// excluded, and resolution failures are left to the loader's diagnostics.
 fn file_interfaces_for_file(
     spec: &PackageSpec,
     file: &PackageFile,
@@ -1795,17 +2016,16 @@ fn file_interfaces_for_file(
     Ok(Some(std::mem::take(state.interfaces)))
 }
 
-/// Install file interfaces for a local import target's own local imports,
-/// transitively (MRL-4).
+/// Install nominal dependencies reachable through a local provider's imports.
 ///
 /// A package module's public surface can name sibling nominals through its
 /// own imports (`list<attribute.BufferAttribute>` in a `data.BufferGeometry`
 /// field); a consumer that imports only the outer module cannot remap those
-/// fields without the sibling modules' nominal registrations. Mirrors the
-/// transitive library-leaf install: sibling namespaces carry the producer's
-/// binding but have no consumer HIR import binding, so they stay inert
-/// unless a snapshot resolves a nominal through them. A consumer's own
-/// direct binding for the same name always wins.
+/// fields without the sibling modules' nominal registrations. These interfaces
+/// use the producer's binding spelling but add no consumer HIR import binding;
+/// they matter only when a snapshot resolves a nominal through them. Existing
+/// bindings are preserved by these transitive inserts. Later direct inserts in
+/// the caller can overwrite them; the first transitive insertion otherwise wins.
 ///
 /// The target's library imports (and their transitive leaves) install the
 /// same way: a local module's public signature can name a library nominal the
@@ -1813,6 +2033,11 @@ fn file_interfaces_for_file(
 /// imports only the loader module. Without the library interface the
 /// canonical-identity lookup misses (`NominalIdentityUnknown`) and the whole
 /// export is skipped (WARN014), so the call types as unresolved.
+///
+/// Returns `false` for an already-failed local provider, `Err` for an unexpectedly
+/// missing local interface or library failure, and `true` when the walk completes.
+/// An unloaded starting target is a no-op. The path-based visited set is shared
+/// across this consumer's direct imports to bound recursion and repeated work.
 fn install_transitive_local_interfaces(
     spec: &PackageSpec,
     target: &Path,
@@ -1884,9 +2109,13 @@ fn install_transitive_local_interfaces(
     Ok(true)
 }
 
-/// Resolve every import binding's exported namespace surface for a file.
+/// Build binding-to-export-visibility maps for namespace access checking.
 ///
-/// RP3: moved from `crates/faber/src/package/compile.rs`.
+/// Local surfaces come from parsed declarations and need no prior semantic
+/// analysis; library surfaces may load/cache interfaces and their public imports.
+/// Expanded libraries are installed last and can replace an existing binding.
+/// Missing local surfaces and failed/unsupported resolutions are omitted here;
+/// library surface failures return a diagnostic. An empty map installs no facts.
 fn namespace_exports_for_file(
     spec: &PackageSpec,
     file: &PackageFile,
@@ -1932,10 +2161,12 @@ fn namespace_exports_for_file(
     Ok(exports)
 }
 
-/// Per-binding same-package flags from the already-resolved import graph.
+/// Resolve bindings to same-package (`true`) or library (`false`) access seams.
 ///
-/// Local package files are same-package. Library bindings are cross-package.
-/// This does not walk `faber.toml` or resolve a library home.
+/// Expanded library imports are also cross-package and are installed last.
+/// Target-qualified and failed/unsupported imports have no entry. This reruns
+/// import resolution against the prepared resolver; it does not construct a new
+/// resolver or itself parse a manifest.
 fn namespace_seams_for_file(
     spec: &PackageSpec,
     file: &PackageFile,
@@ -1967,7 +2198,13 @@ fn namespace_seams_for_file(
     seams
 }
 
-/// Per-binding declaration surfaces, including module-private names.
+/// Build declaration-visibility maps, retaining names absent from export surfaces.
+///
+/// Semantic analysis uses these to distinguish inaccessible declarations from
+/// unknown members. Local maps come from parsed files; library maps may read the
+/// cache and return load/analysis diagnostics. Missing local maps and unresolved
+/// imports are omitted, and expanded libraries overwrite bindings last, as in
+/// `namespace_exports_for_file`. An empty map means no declaration facts.
 fn namespace_declarations_for_file(
     spec: &PackageSpec,
     file: &PackageFile,
@@ -2017,20 +2254,20 @@ fn namespace_declarations_for_file(
     Ok(declarations)
 }
 
-/// The namespace binding an import declaration introduces.
+/// Return the contract-table key for an import using its own parse's interner.
 ///
-/// RP3: moved from `crates/faber/src/package/compile.rs`.
+/// Named imports prefer an alias, wildcard imports use their required alias,
+/// and selective imports use the path spelling because they bind no namespace.
+/// Default region names must already have been applied by `bind_package_imports`
+/// so every graph and semantic-contract table agrees on this spelling.
 fn import_binding(interner: &Interner, decl: &ImportDecl) -> String {
     match &decl.kind {
         ImportKind::Named { name, alias, .. } => interner
             .resolve(alias.as_ref().unwrap_or(name).name)
             .to_owned(),
         ImportKind::Wildcard { alias } => interner.resolve(alias.name).to_owned(),
-        // EOT-2M: a selective import introduces no namespace binding; key its
-        // interface by the import path itself so the semantic resolve pass
-        // (which has no namespace to consult) finds members there. Paths are
-        // never valid identifiers, so this key cannot collide with a named or
-        // wildcard namespace entry.
+        // Without a namespace binding, semantic resolution looks up selective
+        // members under the source import path rather than a local alias.
         ImportKind::Selective { .. } => interner.resolve(decl.path).to_owned(),
     }
 }
