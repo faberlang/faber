@@ -34,6 +34,22 @@ pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
 }
 
+/// PERF: whether `route` is a pure, zero-side-effect clock read the runtime
+/// can answer inline on the calling thread, without a handler thread. Exactly
+/// the three read routes: they only observe a clock (non-blocking), leave no
+/// observable effect behind, and have no cancellation behavior to honor — so
+/// answering them synchronously under a held conversation lock is
+/// behavior-identical. `tempus:dormiet` is deliberately excluded: it sleeps
+/// and reports cancellation, so it keeps the asynchronous handler path. Pure
+/// name lookup; reads no clock.
+#[must_use]
+pub fn is_pure_read(route: &str) -> bool {
+    matches!(
+        route,
+        "tempus:nunc" | "tempus:monotonicum" | "tempus:activum"
+    )
+}
+
 /// Answer a `tempus:*` route. `None` means the route is not this leaf.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
