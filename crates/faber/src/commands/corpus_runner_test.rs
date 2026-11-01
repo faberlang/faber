@@ -22,6 +22,7 @@ fn case(args: &[&str]) -> Case {
             outcome: Outcome::Pass,
             phase: None,
             failure_kind: None,
+            observed_exit: None,
             args: None,
             diagnostic_contains: None,
             reason: None,
