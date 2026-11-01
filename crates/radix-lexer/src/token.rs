@@ -350,7 +350,7 @@ pub enum TokenKind {
     /// Conversion glyph `↦`, also the identity used by conversion annotations.
     Conversio, // ↦
     /// Postfix type-ascription glyph `∷`, also the identity used by `verte` annotations.
-    Verte,     // ∷ postfix ascription
+    Verte, // ∷ postfix ascription
     // === Keywords: Output ===
     /// Keyword identity `mone` in output-statement syntax.
     Mone,
@@ -455,76 +455,76 @@ pub enum TokenKind {
 
     // === Punctuation ===
     /// Opening `(` delimiter for grouping or calls.
-    LParen,    // (
+    LParen, // (
     /// Closing `)` delimiter.
-    RParen,    // )
+    RParen, // )
     /// Opening `{` delimiter for blocks or records.
-    LBrace,    // {
+    LBrace, // {
     /// Closing `}` delimiter.
-    RBrace,    // }
+    RBrace, // }
     /// Opening `[` delimiter for indexing or collections.
-    LBracket,  // [
+    LBracket, // [
     /// Closing `]` delimiter.
-    RBracket,  // ]
+    RBracket, // ]
     /// Comma `,` separator.
-    Comma,     // ,
+    Comma, // ,
     /// Colon `:` separator; grammar determines its role.
-    Colon,     // :
+    Colon, // :
     /// Semicolon `;` punctuation, not a newline-trivia token.
     Semicolon, // ;
     /// Member-access dot `.`; ASCII repeated dots are not combined into range tokens.
-    Dot,       // .
+    Dot, // .
     /// Arrow `→` used by signature and arm syntax.
-    Arrow,     // →
+    Arrow, // →
     /// Exit/recovery arrow `⇥`, distinct from conversion or assignment.
     ExitArrow, // ⇥
     /// Default-channel marker `⊥` following a conversion target.
-    UpTack,    // ⊥ default channel (D17.7)
+    UpTack, // ⊥ default channel (D17.7)
     /// Value-conditional then marker `✓`.
-    Check,     // ✓ value conditional then-marker (D4.5)
+    Check, // ✓ value conditional then-marker (D4.5)
     /// Value-conditional else marker `✗`.
-    Ballot,    // ✗ value conditional else-marker (D4.5)
+    Ballot, // ✗ value conditional else-marker (D4.5)
     /// Format operator `¶`.
-    Pilcrow,   // ¶ format operator (D2.1)
+    Pilcrow, // ¶ format operator (D2.1)
     /// Inline union glyph `∪`.
-    Cup,       // ∪ inline union
+    Cup, // ∪ inline union
     /// Inline intersection glyph `∩`.
-    Cap,       // ∩ inline intersection
+    Cap, // ∩ inline intersection
     /// Annotation introducer `@`.
-    At,        // @
+    At, // @
 
     // === Membership glyphs (no ASCII or word spelling) ===
     /// Membership glyph `∈`; has no ASCII alias in the scanner.
-    ElementOf,    // ∈ membership over a range or collection
+    ElementOf, // ∈ membership over a range or collection
     /// Non-membership glyph `∉`; has no ASCII alias in the scanner.
     NotElementOf, // ∉ non-membership over a range or collection
 
     // === Operators ===
     /// Plus `+`; operator admission is decided by the parser.
-    Plus,   // +
+    Plus, // +
     /// Minus `-`, including a separate unary sign before numeric tokens.
-    Minus,  // -
+    Minus, // -
     /// Asterisk `*`; grammar distinguishes multiplication and wildcard uses.
-    Star,   // *
+    Star, // *
     /// Division slash `/` when the contextual regex-body opener does not apply.
-    Slash,  // /
+    Slash, // /
     /// True-division glyph `÷`.
     Obelus, // ÷ U+00F7 true division
 
     // === Prefix radicals (radical-glyphs family) ===
     /// Prefix square-root glyph `√`, not a keyword identity.
-    RadicalSqrt,   // √ U+221A prefix square root (never a keyword)
+    RadicalSqrt, // √ U+221A prefix square root (never a keyword)
     /// Prefix real cube-root glyph `∛`, not a keyword identity.
-    RadicalCbrt,   // ∛ U+221B prefix real cube root (never a keyword)
+    RadicalCbrt, // ∛ U+221B prefix real cube root (never a keyword)
     /// Prefix fourth-root glyph `∜`, not a keyword identity.
     RadicalFourth, // ∜ U+221C prefix fourth root (never a keyword)
 
     /// Remainder operator `%`.
-    Percent,    // %
+    Percent, // %
     /// Bitwise conjunction glyph `∧`.
     BitwiseAnd, // ∧
     /// Bitwise disjunction glyph `∨`.
-    BitwiseOr,  // ∨
+    BitwiseOr, // ∨
     /// Bitwise exclusive-or glyph `⊻`.
     BitwiseXor, // ⊻
     /// Bitwise complement glyph `¬`.
@@ -534,23 +534,23 @@ pub enum TokenKind {
     /// Bitwise right-shift glyph `⇒`.
     BitwiseShr, // ⇒
     /// Copy-into glyph `⇇`, distinct from ordinary assignment.
-    Transfer,   // ⇇ U+21C7 copy-into operator (never a keyword)
+    Transfer, // ⇇ U+21C7 copy-into operator (never a keyword)
     /// Sink-into glyph `⇜`, distinct from copy-into.
-    SinkInto,   // ⇜ U+21DC sink-into operator (never a keyword)
+    SinkInto, // ⇜ U+21DC sink-into operator (never a keyword)
     /// Standalone `!`; adjacent `.`, `[`, or `(` instead forms a compound token.
-    Bang,       // !
+    Bang, // !
     /// Standalone `?`; adjacent `.`, `[`, or `(` instead forms a compound token.
-    Question,   // ?
+    Question, // ?
 
     // === Glyph products (tensor-glyphs family) ===
     /// Inner-product glyph `·`; later types distinguish dot, matrix, and vector products.
-    MiddleDot,     // · U+00B7 inner product (dot / matvec / matmul)
+    MiddleDot, // · U+00B7 inner product (dot / matvec / matmul)
     /// Cross-product glyph `×`.
-    Cross,         // × U+00D7 cross product (3-vectors)
+    Cross, // × U+00D7 cross product (3-vectors)
     /// Outer/Kronecker-product glyph `⊗`.
-    CircledTimes,  // ⊗ U+2297 outer / Kronecker product
+    CircledTimes, // ⊗ U+2297 outer / Kronecker product
     /// Elementwise-product glyph `⊙`.
-    CircledDot,    // ⊙ U+2299 Hadamard / elementwise product
+    CircledDot, // ⊙ U+2299 Hadamard / elementwise product
     /// Elementwise-division glyph `⊘`.
     CircledDivide, // ⊘ U+2298 Hadamard / elementwise divide
 
@@ -570,75 +570,75 @@ pub enum TokenKind {
 
     // === Comparison ===
     /// ASCII equals `=`; grammar selects declaration or operator use.
-    Eq,              // =
+    Eq, // =
     /// Ordinary assignment arrow `←`.
-    Assign,          // ←
+    Assign, // ←
     /// Await-assignment arrow `↢`.
-    AwaitAssign,     // ↢ U+21A2
+    AwaitAssign, // ↢ U+21A2
     /// Conversion-assignment arrow `↤`.
     ConversioAssign, // ↤ U+21A4
     /// Exact-equality glyph `≡`, not a pair of ASCII equals signs.
-    EqEq,            // ≡
+    EqEq, // ≡
     /// Reserved equality variant with no current scanner spelling.
-    EqEqEq,          // reserved; no source form
+    EqEqEq, // reserved; no source form
     /// Promoted-exact equality glyph `≅`.
-    ApproxEq,        // ≅ promoted-exact
+    ApproxEq, // ≅ promoted-exact
     /// Promoted-exact inequality glyph `≇`.
-    ApproxNotEq,     // ≇ promoted-exact negation
+    ApproxNotEq, // ≇ promoted-exact negation
     /// Tolerance-comparison equality glyph `≈`.
-    FuzzyEq,         // ≈ tolerance compare
+    FuzzyEq, // ≈ tolerance compare
     /// Tolerance-comparison inequality glyph `≉`.
-    FuzzyNotEq,      // ≉ tolerance compare negation
+    FuzzyNotEq, // ≉ tolerance compare negation
     /// Exact-inequality glyph `≢`.
-    BangEq,          // ≢
+    BangEq, // ≢
     /// Retired glyph `≠`, retained for the parser diagnostic `neq_glyph_retired` and recovery.
-    BangEqRetired,   // ≠ (U+2260, retired; parser records neq_glyph_retired)
+    BangEqRetired, // ≠ (U+2260, retired; parser records neq_glyph_retired)
     /// Reserved inequality variant with no current scanner spelling.
-    BangEqEq,        // reserved; no source form
+    BangEqEq, // reserved; no source form
     /// Strict less-than glyph `≺`.
-    Lt,              // ≺
+    Lt, // ≺
     /// Strict greater-than glyph `≻`.
-    Gt,              // ≻
+    Gt, // ≻
     /// ASCII `<` used as a generic delimiter; comparison admission belongs to the parser.
-    LtAscii,         // < generic delimiter (legacy comparison during migration)
+    LtAscii, // < generic delimiter (legacy comparison during migration)
     /// ASCII `>` used as a generic delimiter; comparison admission belongs to the parser.
-    GtAscii,         // > generic delimiter (legacy comparison during migration)
+    GtAscii, // > generic delimiter (legacy comparison during migration)
     /// Less-than-or-equal glyph `≤`.
-    LtEq,            // ≤
+    LtEq, // ≤
     /// Greater-than-or-equal glyph `≥`.
-    GtEq,            // ≥
+    GtEq, // ≥
 
     // === Postfix increment/decrement (statement-only) ===
     /// Postfix increment glyph `↑`; statement-only admission is enforced after scanning.
-    PostInc,    // ↑
+    PostInc, // ↑
     /// Rounding opener `⌊`, paired by the parser with a floor or ceiling closer.
-    FloorOpen,  // ⌊ (U+230A)
+    FloorOpen, // ⌊ (U+230A)
     /// Rounding closer `⌋`.
     FloorClose, // ⌋ (U+230B)
     /// Rounding opener `⌈`.
-    CeilOpen,   // ⌈ (U+2308)
+    CeilOpen, // ⌈ (U+2308)
     /// Rounding closer `⌉`, including nearest rounding when paired with `⌊`.
-    CeilClose,  // ⌉ (U+2309)
+    CeilClose, // ⌉ (U+2309)
     /// Postfix decrement glyph `↓`; statement-only admission is enforced after scanning.
-    PostDec,    // ↓
+    PostDec, // ↓
 
     // === Optional chaining ===
     /// Adjacent `?.` optional member-access joint.
-    QuestionDot,     // ?.
+    QuestionDot, // ?.
     /// Adjacent `?[` optional indexing joint, including the opening bracket.
     QuestionBracket, // ?[
     /// Adjacent `?(` optional call joint, including the opening parenthesis.
-    QuestionParen,   // ?(
+    QuestionParen, // ?(
     /// Adjacent `!.` required member-access joint.
-    BangDot,         // !.
+    BangDot, // !.
     /// Adjacent `![` required indexing joint, including the opening bracket.
-    BangBracket,     // ![
+    BangBracket, // ![
     /// Adjacent `!(` required call joint, including the opening parenthesis.
-    BangParen,       // !(
+    BangParen, // !(
 
     // === Range ===
     /// Exclusive range glyph `‥`, one Unicode scalar rather than ASCII `..`.
-    DotDot,   // ‥ exclusive
+    DotDot, // ‥ exclusive
     /// Inclusive range glyph `…`, one Unicode scalar rather than ASCII `...`.
     Ellipsis, // … inclusive
 
@@ -656,7 +656,7 @@ pub enum TokenKind {
     ///
     /// CRLF retains a two-byte span rather than rewriting the source. Literal-internal
     /// newlines are not emitted separately. Both comments and newlines are trivia.
-    Newline,             // \n (or \r\n normalized to one token)
+    Newline, // \n (or \r\n normalized to one token)
 
     // === Special ===
     /// Terminal end-of-input sentinel; scanner output has exactly one at the final empty span.
