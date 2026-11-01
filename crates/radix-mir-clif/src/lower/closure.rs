@@ -1,13 +1,22 @@
-//! Function values, captured environments and shared cells.
+//! Function-value ABI adapters, capture records, and shared binding cells.
 //!
-//! A function value is a runtime object `[code, environment]`. Calling one
-//! passes the environment first, so a function referenced as a value goes
-//! through a shim that drops it, and a closure body takes it as a hidden
-//! leading parameter whose record holds the captures in capture order.
+//! Reads MIR closure values and constructions together with `StructMeta::environments`, the
+//! matching type table, and interner. Capture analysis and MIR construction belong to
+//! `radix-mir-lower`; slot declaration, projection access, and direct calls live in `lower.rs`.
 //!
-//! A binding that is rebound after capture lives in a shared cell, a
-//! one-element runtime list; the binding's slot holds the cell and every read
-//! or write of it goes through the `SharedCell` projection.
+//! A function value is a runtime list `[code, environment]`. An ordinary indirect call passes
+//! `(arena, environment, user arguments...)`: a plain function uses a cached shim that discards
+//! the environment, whereas a closure body receives its capture record after the arena.
+//! Capture positions follow the environment metadata, not the supplied named-field order.
+//! Shared captures retain a one-element list cell, so rebinding remains visible to every
+//! closure holding that cell. Whole slots containing cells or environments need their physical
+//! representation established before the function's variables are declared.
+//!
+//! These routines emit CLIF, runtime calls, and lazily queued shim definitions; they do not
+//! allocate runtime objects or execute MIR in the compiler. Missing metadata, unsupported
+//! representations, and Cranelift errors return `Decline`; partial emission is not rolled back.
+//! Input identities and function-object layout must be coherent: indirect calls do not validate
+//! the object's tags or the code pointer's signature. Final object/JIT assembly lives in `jit.rs`.
 
 use radix_mir::{MirClosureValue, MirOperand};
 
@@ -19,7 +28,10 @@ use super::{
     Slot, Type, Value, abi, cranelift_error, param_value_type, rep_of, resolve, types,
 };
 
-/// The environment of a closure body, when `function` is one.
+/// Find a body's capture metadata by program-local function ID, returning an owned copy.
+///
+/// `None` means no environment describes this function. Producers must supply at most one:
+/// duplicate descriptions are not diagnosed here, and the first map value found wins.
 fn environment_of(
     state: &ModuleState<'_>,
     function: MirFunctionId,
@@ -34,7 +46,10 @@ fn environment_of(
 }
 
 impl ModuleState<'_> {
-    /// The environment a closure body receives, when `function` is one.
+    /// Return the capture metadata that adds a hidden environment parameter to `function`.
+    ///
+    /// `None` means no hidden capture-record parameter is needed. The returned clone may be used
+    /// while mutating module state; its IDs and symbols still belong to the input program's tables.
     pub(super) fn closure_environment(
         &self,
         function: MirFunctionId,
@@ -42,8 +57,14 @@ impl ModuleState<'_> {
         environment_of(self, function)
     }
 
-    /// The shim that lets a plain function be called as a function value: the
-    /// function's signature behind a leading environment parameter.
+    /// Declare or reuse the adapter for a plain function referenced as a value.
+    ///
+    /// Inserts an ignored `i64` environment after the arena parameter, preserving the target's
+    /// other parameters and returns. A new declaration is cached by MIR function ID and queued
+    /// for `define_value_shim`; this does not define the body. The caller must select a plain
+    /// function, not a body already requiring an environment.
+    ///
+    /// Returns `Decline` for an unknown function, unsupported signature, or declaration failure.
     pub(super) fn value_shim(&mut self, function: MirFunctionId) -> Lowered<FuncId> {
         if let Some(found) = self.shims.get(&function) {
             return Ok(*found);
@@ -67,7 +88,12 @@ impl ModuleState<'_> {
     }
 }
 
-/// Define the shim of `function`: drop the environment, call through.
+/// Define the queued function-value adapter, forwarding the arena, arguments, and all returns.
+///
+/// `function` must be a plain MIR function in this module. Declaring the underlying target can
+/// queue its body for the outer lowering loop. The environment is deliberately ignored, so the
+/// zero environment used by `plain_function_value` is never dereferenced.
+/// Unknown IDs, unsupported signatures, and Cranelift declaration/definition failures decline.
 pub(super) fn define_value_shim(
     state: &mut ModuleState<'_>,
     function: MirFunctionId,
@@ -99,6 +125,7 @@ pub(super) fn define_value_shim(
         builder.switch_to_block(block);
         let params = builder.block_params(block).to_vec();
         let reference = state.module.declare_func_in_func(target, builder.func);
+        // The arena belongs to every generated call; only the function-value environment is extra.
         let mut call_args = vec![params[0]];
         call_args.extend_from_slice(&params[2..]);
         let call = builder.ins().call(reference, &call_args);
@@ -114,7 +141,11 @@ pub(super) fn define_value_shim(
 }
 
 impl FunctionLower<'_, '_> {
-    /// `[code, environment]` as a runtime object.
+    /// Emit allocation of a function-value list with code at index zero and environment at one.
+    ///
+    /// Both values must fit the runtime's pointer-sized carrier. The integer/record tags encode
+    /// the payload for list storage; they are not a dynamic signature check. Runtime import or
+    /// result-shape failures decline, while allocation itself happens only in generated code.
     pub(super) fn function_object(&mut self, code: Value, environment: Value) -> Lowered<Value> {
         let object = self
             .call_runtime(&abi::LIST_NEW, &[])?
@@ -126,7 +157,10 @@ impl FunctionLower<'_, '_> {
         Ok(object)
     }
 
-    /// A plain function as a function value.
+    /// Emit a plain function value using its cached adapter and a zero, unused environment.
+    ///
+    /// The function must exist in the input and use the plain-function ABI. Adapter declaration,
+    /// address materialization, and runtime-list emission may return `Decline`.
     pub(super) fn plain_function_value(&mut self, function: MirFunctionId) -> Lowered<Value> {
         let shim = self.state.value_shim(function)?;
         let reference = self
@@ -139,7 +173,11 @@ impl FunctionLower<'_, '_> {
         self.function_object(code, none)
     }
 
-    /// A closure value: the closure body and its environment record.
+    /// Emit a closure object pairing the body address with its already-built environment record.
+    ///
+    /// The input's environment metadata must identify the body so its declared signature includes
+    /// the hidden parameter. A non-record environment or unavailable callee/runtime import declines;
+    /// the record's capture layout is trusted rather than checked again here.
     pub(super) fn closure_value(&mut self, closure: &MirClosureValue) -> Lowered<Value> {
         let (environment, rep) = self.scalar(&closure.environment)?;
         if rep != Rep::Record {
@@ -151,7 +189,10 @@ impl FunctionLower<'_, '_> {
         self.function_object(code, environment)
     }
 
-    /// The code pointer and environment of a function value object.
+    /// Emit reads of `(code, environment)` from a well-formed function-value list.
+    ///
+    /// The caller must supply the layout created by `function_object`. No tag or signature check
+    /// is emitted; list access uses the runtime's bounds checks. Import/result failures decline.
     pub(super) fn function_parts(&mut self, object: Value) -> Lowered<(Value, Value)> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let one = self.builder.ins().iconst(types::I64, 1);
@@ -164,8 +205,16 @@ impl FunctionLower<'_, '_> {
         Ok((code, environment))
     }
 
-    /// Call the function object `object` of function type `ty`; the result and
-    /// its representation, when the function returns one.
+    /// Emit an indirect ordinary call through a function object described by `ty`.
+    ///
+    /// `ty` must resolve to a function type matching the object's code, and `args` must have the
+    /// validated arity and parameter types. The emitted ABI prefixes the arena and environment;
+    /// mutable-reference arguments use scratch addresses and are read back after the call.
+    /// `None` means the ABI has no result (unit), not a failed call. This path does not construct
+    /// a generator collector or an alternate-exit return channel.
+    ///
+    /// Non-function types, unit parameters, unsupported representations, and argument/runtime
+    /// lowering failures decline. Panics if function setup has not installed the arena parameter.
     pub(super) fn indirect_call_value(
         &mut self,
         object: Value,
@@ -213,8 +262,12 @@ impl FunctionLower<'_, '_> {
         Ok(results.first().map(|result| (*result, result_rep)))
     }
 
-    /// A call whose result lands in a projected place (a shared cell's
-    /// content): run it into a scratch slot, then store the slot.
+    /// Adapt a call destination with projections by receiving into a fresh temporary first.
+    ///
+    /// Ordinary call lowering writes whole variables, so shared-cell, field, or element results
+    /// must pass through `write_projected` after the call, not bypass the projection's store rules.
+    /// Only call/runtime-call statements are accepted. The destination must have a supported
+    /// value type; statement or projected-store failures decline after any partial emission.
     pub(super) fn statement_into_projection(
         &mut self,
         statement: &MirStatement,
@@ -222,6 +275,7 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         let ty = self.place_type(destination)?;
         let rep = rep_of(self.state.input.types, ty)?;
+        // Stay above declared and previously synthesized temporaries, including unused MIR slots.
         let scratch = MirTempId(
             self.slots
                 .keys()
@@ -262,7 +316,15 @@ impl FunctionLower<'_, '_> {
         self.write_projected(destination, value, rep)
     }
 
-    /// `construct closure_env`: a record of the captures in capture order.
+    /// Emit a capture record using metadata order and named operands from `aggregate`.
+    ///
+    /// Every declared capture must have a supplied operand with the same interned name. Shared
+    /// captures must already be list cells and retain their identity; other captures use the
+    /// declared capture type's element conversion. Extra supplied names are not consumed.
+    /// The destination must be a whole slot predeclared as `Rep::Record`.
+    ///
+    /// Unknown environments, missing captures, non-named fields, invalid representations, and
+    /// runtime emission failures return `Decline`. Record allocation occurs when the code runs.
     pub(super) fn construct_environment(
         &mut self,
         destination: &MirPlace,
@@ -285,6 +347,7 @@ impl FunctionLower<'_, '_> {
         let record = self
             .call_runtime(&abi::RECORD_NEW, &[name, variant])?
             .ok_or_else(|| Decline::new("record new result"))?;
+        // Projection reads use these metadata positions, regardless of initializer field order.
         for (position, capture) in environment.captures.iter().enumerate() {
             let Some(item) = supplied.iter().find(|item| item.name == capture.name) else {
                 return Err(Decline::new("closure capture without a value"));
@@ -319,7 +382,11 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// `construct shared_cell`: a one-element list holding the binding.
+    /// Emit a one-element shared cell whose payload uses `aggregate.ty` as its content type.
+    ///
+    /// Requires exactly one ordered operand and a whole destination slot predeclared as a list.
+    /// The semantic content type is not the cell's physical representation. Invalid fields,
+    /// unsupported element/destination representations, or runtime emission failures decline.
     pub(super) fn construct_cell(
         &mut self,
         destination: &MirPlace,
@@ -349,7 +416,10 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Position, type and mode of the capture `source` in the environment.
+    /// Resolve a captured definition to its zero-based position, semantic type, and capture mode.
+    ///
+    /// Both IDs belong to the input's closure metadata. A shared capture's returned type describes
+    /// its content, while its stored value is a cell handle. Unknown environments or sources decline.
     pub(super) fn capture_slot(
         &self,
         id: MirClosureEnvironmentId,
@@ -374,8 +444,12 @@ impl FunctionLower<'_, '_> {
     }
 }
 
-/// The slots a function fills with shared cells and with environments, by
-/// scanning its constructions.
+/// Collect whole destination slots constructed as `(shared cells, closure environments)`.
+///
+/// The sets override semantic slot types during variable declaration: cells are lists and
+/// environments are records even when their MIR types describe the content. Projected
+/// destinations and other statements are ignored; this is a construction scan, not alias or
+/// dataflow analysis. Empty sets mean no matching whole-slot constructions were found.
 pub(super) fn construction_slots(
     function: &MirFunction,
 ) -> (handroll::FxHashSet<Slot>, handroll::FxHashSet<Slot>) {

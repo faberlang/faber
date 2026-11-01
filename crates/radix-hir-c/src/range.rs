@@ -1,17 +1,26 @@
-//! Range loops: `for range a‥b step s const i`, and the range product
-//! `for range a‥b, c‥d const i, const j`.
+//! Integer range-loop and Cartesian range-product statement emission for C.
 //!
-//! The counter is an exact `faber_i128`, as the runner's is: an inclusive walk
-//! to `i64::MAX` steps past it, and only a step beyond the representation cap
-//! traps (`numerus overflow`, through `faber_add` / `faber_sub`). Bounds are
-//! evaluated once, in source order, before the walk; the direction comes from
-//! the bounds (`start ≤ end` ascends) and a written step is a positive stride,
-//! so a zero or negative one aborts at run time. When the bounds and the
-//! stride all fold to compile-time constants in `int64_t`, and the one step
-//! past the last visited value stays in range, the walk provably never leaves
-//! `int64_t` and runs in one instead. A range product evaluates every axis's
-//! bounds first, then nests the loops first-axis-outermost, so C's `break` and
-//! `continue` act on the innermost axis as `rumpe` and `perge` do.
+//! `stmt.rs` supplies analyzed `Intervallum` expressions, binder definition/symbol pairs, and a
+//! body from the same HIR/name/type context. This module appends scoped C statements to `out`,
+//! installs integer binder locals, and updates indentation, loop depth, temporaries, and runtime
+//! requirements. Range membership expressions belong to `expr.rs`, not this loop path.
+//!
+//! All axes' bounds are evaluated once before any loop, axis by axis: start, end, then written
+//! stride. Direction follows the bounds (`start <= end` ascends); a written stride is a positive
+//! magnitude, with zero/negative values aborting in generated code. The default stride is one.
+//! The first axis is outermost, so ordinary C break/continue target the innermost axis.
+//!
+//! General counters use exact `faber_i128` runtime arithmetic. A conservative constant-bound proof
+//! permits `int64_t` arithmetic only when the post-body step also stays in range. Each visible
+//! binder is an `int64_t` value refreshed at the top of its iteration, separately from the counter;
+//! changing a mutable binder does not change the walk. Entry locals and IDs must already agree
+//! with the name catalog. On success indentation and loop depth are restored; binder entries
+//! remain in the emitter's local map for their HIR identities.
+//!
+//! Invalid range shapes, noninteger bounds, and missing binder metadata return `CodegenError`.
+//! Failure can leave partial text/state: the caller must abandon emission, not reuse it as output.
+//! No files or processes are touched. Bounds/store/overflow checks run later in generated C via
+//! `runtime/c/faber.h`; `lib.rs` owns final output assembly and runtime-header selection.
 
 use crate::Emitter;
 use crate::Local;
@@ -24,26 +33,33 @@ use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::{DefId, HirBlock, HirExpression, HirExpressionKind, HirRangeKind};
 use radix_lexer::Symbol;
 
-/// One bound: its C text lands in `const faber_i128 name`, and a folded
-/// constant comes back for the boundedness proof.
+/// Facts about one emitted bound, whose value is held in a `const faber_i128` temporary.
+/// Used separately for safe binder casts and the narrower counter proof; neither fact is a
+/// substitute for the generated bound expression.
 struct RangeBound {
-    /// The bound is an `int64_t` value, so a plain cast to the binder is exact.
+    /// The bound's read form is `int64_t`, so it is known to fit the visible integer binder.
     fits: bool,
-    /// The bound as a compile-time constant, when folding produced one.
+    /// Folded integer value, or `None` when emission has no constant fact for the expression.
     constant: Option<i128>,
 }
 
-/// One axis: the C names its loop head reads.
+/// One prepared loop axis, referring to bound/stride temporaries emitted before the nest.
+/// A missing narrow proof selects checked exact arithmetic rather than assuming a safe C step.
 struct Axis {
+    /// Private induction-variable name, distinct from the user-visible binder.
     counter: String,
+    /// Temporary holding the first value.
     start: String,
+    /// Temporary holding the far bound; `inclusive` decides whether it is visited.
     end: String,
+    /// Runtime direction flag, or an empty string when `narrow` fixes direction at emit time.
     up: String,
     /// The stride magnitude: a variable for a written step, `1` otherwise.
     step: String,
+    /// Include the far bound when true; otherwise stop before it in either direction.
     inclusive: bool,
-    /// Both bounds are `int64_t` values, so the counter always fits an `int`
-    /// binder and a plain cast is exact.
+    /// Both bounds are `int64_t` values, so visited counter values fit the visible binder.
+    /// This does not prove the post-body update fits; `narrow` carries that stronger proof.
     fits: bool,
     /// Bounds and stride are compile-time constants in `int64_t` and the one
     /// step past the last visited value stays in range, so the walk provably
@@ -52,6 +68,9 @@ struct Axis {
 }
 
 impl Axis {
+    /// Form an opening C `for` header using only this axis's already-held inputs.
+    /// `narrow` permits ordinary signed arithmetic; without that proof the update uses checked
+    /// exact helpers and the nonempty runtime direction flag. The caller emits the body/brace.
     fn head(&self) -> String {
         let (below, above) = if self.inclusive {
             ("<=", ">=")
@@ -83,10 +102,14 @@ impl Axis {
     }
 }
 
-/// The walk direction when bounds and stride are compile-time constants that
-/// fit an `int64_t` and the move past the last visited value stays in range:
-/// the C for-loop tests after stepping, so that overshoot is the only value
-/// the counter holds beyond the visited span.
+/// Prove a conservative `int64_t` counter walk and return its direction (true means ascending).
+/// All inputs must be known constants fitting `int64_t`, with a positive stride. `None` means
+/// no proof, including unknown inputs or an overshoot that might leave the range; it does not
+/// mean the range itself is invalid. Intermediate calculations use the wider `i128` domain.
+///
+/// The C update runs before the next condition, so even the step after the last body execution
+/// must fit. Bounding that step by the far boundary plus/minus the stride avoids needing an
+/// exact iteration count; this may conservatively reject safe, non-divisible strides.
 fn bounded_walk(
     start: Option<i128>,
     end: Option<i128>,
@@ -103,8 +126,8 @@ fn bounded_walk(
         return None;
     }
     let rising = start <= end;
-    // The last visited value: the far bound itself when inclusive, the one
-    // inside it otherwise.
+    // Bound the last visited value by the far endpoint (or its interior neighbour for an
+    // exclusive range). A stride need not land exactly there, so this is a conservative bound.
     let boundary = if inclusive {
         end
     } else if rising {
@@ -121,7 +144,14 @@ fn bounded_walk(
 }
 
 impl Emitter<'_> {
-    /// `for range a‥b …`: one axis, one loop.
+    /// Emit one range loop by using the range-product machinery with one axis/binder.
+    /// `iter` must be analyzed integer-range HIR; `binding` must name a catalogued local.
+    /// `mutable` controls the visible binder declaration, not the induction variable.
+    /// Appends statements with the state policy of `range_product`.
+    ///
+    /// # Errors
+    /// Propagates invalid-axis, noninteger-bound, missing-binder, and body-emission errors from
+    /// `range_product`; partial text/state must be discarded.
     pub(crate) fn range_loop(
         &mut self,
         out: &mut String,
@@ -133,7 +163,19 @@ impl Emitter<'_> {
         self.range_product(out, &[iter], &[binding], body, mutable)
     }
 
-    /// The axes' bounds first, in order, then the nested loops.
+    /// Emit a nonempty Cartesian product with one binder per range, first axis outermost.
+    /// Requires equal nonzero slice lengths, `Intervallum` axes, integer bounds/strides, and
+    /// catalogued binding IDs/symbols from this emitter's context. All axis setup precedes the
+    /// loop nest; the body runs only in the innermost loop. Registers exact arithmetic support
+    /// and installs each visible binder as an integer local, mutable only when requested.
+    ///
+    /// Success restores indentation/loop depth but retains local-map entries. Shape, type,
+    /// binder, or body failures can leave partial output/state. Nonpositive strides and numeric
+    /// failures abort/trap at runtime.
+    ///
+    /// # Errors
+    /// Rejects empty/unequal slices, non-range axes, noninteger bounds/strides, or missing binder
+    /// metadata. Bound, binder-declaration, and body errors propagate; discard partial emission.
     pub(crate) fn range_product(
         &mut self,
         out: &mut String,
@@ -179,7 +221,10 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Evaluate one range's bounds into constants and settle its direction.
+    /// Emit one axis's held start/end/stride and choose a proved narrow or runtime direction.
+    /// Rejects non-range HIR or noninteger bound expressions. Written strides receive a runtime
+    /// positivity check even when known constants; omitted strides use literal one. Each axis
+    /// consumes one temporary-number group. Returned names refer to declarations already in `out`.
     fn range_axis(
         &mut self,
         out: &mut String,
@@ -245,7 +290,9 @@ impl Emitter<'_> {
         })
     }
 
-    /// One bound into `const faber_i128 name`, with its folded constant.
+    /// Lower an integer bound once into a `const faber_i128` declaration named by the caller.
+    /// `name` must be a fresh C identifier. Returns read-form and constant facts for later proofs;
+    /// a missing constant fact is normal. Noninteger values and expression failures reject.
     fn range_bound(
         &mut self,
         out: &mut String,
@@ -263,7 +310,12 @@ impl Emitter<'_> {
         })
     }
 
-    /// The loop binder: the counter at the top of every pass, as an `int`.
+    /// Declare the user-visible integer binder initialized from this iteration's counter.
+    /// Requires a catalogued `binding` and matching symbol. Claims a prefixed name and returns
+    /// its `Local` for the caller to install. A narrow counter or two known-i64 bounds justify
+    /// a direct read/cast; otherwise `faber_store_i64` checks the value at runtime. The returned
+    /// local has no constant fact, even when the range bounds were constant. Declaration or
+    /// metadata failures return `CodegenError`; `mutable` only controls binder assignability.
     fn range_binder(
         &mut self,
         out: &mut String,

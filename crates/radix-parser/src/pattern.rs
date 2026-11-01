@@ -1,20 +1,21 @@
-//! Pattern grammar for `discerne` arms.
+//! Arm-head pattern parsing for `discerne`, separate from expression and declaration binders.
 //!
-//! Pattern parsing is deliberately narrower than expression parsing. It accepts
-//! the shapes that can appear after `casu` inside `discerne`: wildcards,
-//! literals, identifiers, qualified paths, aliases, and shallow binding lists.
-//! It does not parse arbitrary expressions or nested destructuring trees.
+//! `stmt` calls `parse_patterns` after consuming `casu`. This module consumes the shared
+//! `Parser` token stream and reader identity tables, returning nonempty `Pattern` vectors in
+//! subject order. `aut` groups alternatives within one subject; `{` or `ergo` remains unconsumed
+//! for the arm-body parser. Symbols belong to the parser's interner and spans keep lexer byte
+//! coordinates; there is no pattern-specific side table.
 //!
-//! The parser records syntactic pattern intent and leaves type-aware matching,
-//! variant resolution, and exhaustiveness to later phases.
+//! Atoms are wildcards, selected literals, unresolved names/paths, or type expressions with
+//! optional alias/payload bindings. Payload binding lists are shallow; type expressions reuse
+//! `types`, including its generic and figure grammar. Resolution, binding compatibility,
+//! closed-set membership, and exhaustiveness belong to `radix_semantic`, whose `lower::pattern`
+//! consumes these syntax forms. A parsed type candidate is not proof that the name is a type.
 //!
-//! - `et` separates patterns (a comma is a named migration diagnostic), and
-//!   body-starting tokens stop the pattern list so `ergo` and `{` remain
-//!   statement-body syntax.
-//! - Pattern literals are parsed independently from expression literals because
-//!   this context accepts constants, not operators or calls.
-//! - `sit` and `varia` (en `let`/`mut`) in pattern binds describe captured binding mutability;
-//!   they are not declaration statements inside the arm head.
+//! Malformed heads return structured `ParseError` values without local synchronization. Selected
+//! migration cases instead append diagnostics to the shared error buffer and retain syntax;
+//! `Ok` therefore does not mean the head is error-free. Enclosing statement/block parsing owns
+//! recovery. Effects are limited to parser state and interning; no files or processes are used.
 
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_lexer::TokenKind;
@@ -23,17 +24,22 @@ use radix_syntax::{ExField, Literal, PathPattern, Pattern, PatternBind};
 // PATTERN PARSING
 
 impl Parser {
-    /// Parse one or more arm-head patterns.
+    /// Parse a nonempty arm-head pattern vector after the caller has consumed `casu`.
     ///
-    /// GRAMMAR:
-    ///   patterns := pattern (`et` pattern)*
-    ///   pattern := `pattern_atom` (`aut` `pattern_atom`)*
+    /// The shape is `pattern (et pattern)*`, where each `pattern` can be an `aut`-separated
+    /// alternative group. Entries preserve subject order, but this parser does not compare
+    /// their count with the `discerne` subject count. Reader maps determine keyword spellings.
+    /// Success leaves `{` or `ergo` for the caller's body parser.
     ///
-    /// `et` is the only subject-pattern separator. A comma is the retired
-    /// separator: it is reported once per arm head (`discerne_pattern_comma_retired`)
-    /// and read as `et`. `aut` groups alternatives for one subject into a
-    /// single AST node. The parser stops before `{` or `ergo` so the arm body
-    /// is not consumed as another pattern.
+    /// A retired comma separator appends `discerne_pattern_comma_retired` once per invocation
+    /// and continues as if it were `et`. A comma immediately before a body marker is consumed
+    /// with that same diagnostic; an `et` there still requires another pattern.
+    ///
+    /// # Errors
+    ///
+    /// Returns an atom/binding/type error, or `item_list_missing_separator` when neither a
+    /// separator nor a body marker follows a pattern. The cursor may already have advanced;
+    /// no local rewind or synchronization occurs. `Ok` can still have appended diagnostics.
     pub(super) fn parse_patterns(&mut self) -> Result<Vec<Pattern>, ParseError> {
         let mut patterns = Vec::new();
         let mut comma_reported = false;
@@ -74,7 +80,12 @@ impl Parser {
         Ok(patterns)
     }
 
-    /// Parse one subject pattern and its `aut` alternatives.
+    /// Parse one subject's atom or flat `aut` alternative group.
+    ///
+    /// One atom is returned unchanged; `Pattern::Or` is constructed only for two or more atoms
+    /// in authored order. `aut` binds more tightly than the outer `et` subject separator.
+    /// Binding agreement and alternative compatibility are semantic obligations. Each consumed
+    /// `aut` must be followed by an atom; atom errors propagate without rolling the cursor back.
     fn parse_pattern(&mut self) -> Result<Pattern, ParseError> {
         let first = self.parse_pattern_atom()?;
         if !self.eat_keyword_ident(TokenKind::Aut) {
@@ -91,16 +102,22 @@ impl Parser {
         Ok(Pattern::Or(alternatives))
     }
 
-    /// Parse one pattern atom plus its optional binding suffix.
+    /// Parse a wildcard, selected literal, type candidate, or unresolved name/path.
     ///
-    /// GRAMMAR:
-    ///   `pattern_atom` := `_` | `-` number | literal | type-pattern [`bind`] | ident [`bind`] | path bind
-    ///   type-pattern := type-name [type-arguments]
-    ///   bind := `ut` ident | (`fixum`|`varia`) binding-list
-    ///   binding-list := ident [`ut` ident] (',' ident [`ut` ident])*
+    /// Wildcards and literals return immediately and do not take binding suffixes. A known type
+    /// candidate not followed by `.` goes through `parse_type`, retaining the full type grammar,
+    /// then an optional suffix. Other identifier heads become `Pattern::Ident` for one segment
+    /// or `Pattern::Path` for two or more dotted segments, also with an optional suffix. Path
+    /// order and the span through the last consumed name/binding are preserved.
     ///
-    /// Qualified paths are kept syntactic here; later phases decide whether a
-    /// path names an enum variant, union variant, or invalid pattern target.
+    /// Name/type classification is syntactic and file-wide, not scope-aware resolution. Paths
+    /// are not required to resolve as variants here. A missing suffix is stored as `None`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates type, name, and suffix errors. An unrecognized head reports `PatternInvalid`
+    /// at the current grammar token; arbitrary operators, calls, and nested payload patterns
+    /// are not parsed as expressions to recover a match head.
     fn parse_pattern_atom(&mut self) -> Result<Pattern, ParseError> {
         if let TokenKind::Underscore(_) = self.peek().kind {
             let span = self.peek().span;
@@ -112,11 +129,10 @@ impl Parser {
             return Ok(literal);
         }
 
-        // Type-name lookahead mirrors `est` classification. `nihil` is a
-        // deliberate exception to the ordinary literal table: in a `discerne`
-        // arm it denotes the null member of the scrutinee union. Parse the
-        // complete type expression so bounded families (`lista<T, magnitudo N>`) and
-        // tensor figures remain available to lowering.
+        // Literals and wildcards must win before name classification. The null type is not a
+        // null-value literal here: it selects the scrutinee's null union member. A following dot
+        // instead keeps even a known type spelling in the unresolved path branch. Reusing the
+        // full type parser preserves bounded-family and tensor-figure arguments for analysis.
         if (self.check_keyword_ident(TokenKind::Nihil)
             || self.check_null_type_word()
             || self.peek_starts_type_name())
@@ -157,14 +173,19 @@ impl Parser {
         )
     }
 
-    /// Parse an optional binding suffix for a pattern.
+    /// Parse an optional whole-value alias or shallow payload-binding suffix.
     ///
-    /// GRAMMAR:
-    ///   bind := `ut` ident | (`sit`|`varia`) ident (',' ident)*
+    /// `ut name` returns `Some(PatternBind::Alias(...))`. A `sit` or `varia` head returns
+    /// `Some(PatternBind::Bindings { ... })` with a nonempty, source-ordered list of names and
+    /// optional per-name aliases. `None` means no suffix was present and consumes nothing.
+    /// The mutability is recorded, not semantically approved; lowering currently diagnoses
+    /// mutable payload bindings.
     ///
-    /// `ut name` aliases the whole matched value. `sit` and `varia` capture a
-    /// shallow list of names with the requested mutability; deeper shape checks
-    /// belong to semantic analysis.
+    /// # Errors
+    ///
+    /// Propagates required-name or binding-list failures after consuming the suffix head.
+    /// The shared binder parser also consumes refused `fixum`/`de` heads, appends a diagnostic,
+    /// and recovers as an immutable binding; those cases can return `Ok(Some(...))`.
     fn parse_pattern_bind(&mut self) -> Result<Option<PatternBind>, ParseError> {
         let bind = if self.eat_keyword_ident(TokenKind::Ut) {
             let alias = self.parse_ident()?;
@@ -183,7 +204,20 @@ impl Parser {
         Ok(bind)
     }
 
-    /// Parse comma-separated payload bindings with optional `ut` aliases.
+    /// Parse a nonempty comma-separated list of `name` or `name ut alias` payload selections.
+    ///
+    /// Returns `ExField` entries in authored order, with `alias: None` when no rename was
+    /// written. It leaves `{`, `ergo`, `et`, and `aut` unconsumed for their enclosing grammar.
+    /// A comma followed by a name and binder head also remains unconsumed so `parse_patterns`
+    /// can report it as the retired subject-pattern separator. Other commas belong to this
+    /// binding list, even when the following name could look like a variant.
+    ///
+    /// # Errors
+    ///
+    /// Required names and aliases must parse as identifiers. A consumed comma before `{`,
+    /// `ergo`, or `et` reports `item_list_trailing_comma`; a non-boundary without a comma reports
+    /// `item_list_missing_separator`. Commas before other invalid heads reach name parsing.
+    /// No nested binding shape or constructor-payload arity is checked here.
     fn parse_pattern_bind_list(&mut self) -> Result<Vec<ExField>, ParseError> {
         let mut bindings = Vec::new();
         loop {
@@ -194,9 +228,9 @@ impl Parser {
                 None
             };
             bindings.push(ExField { name, alias });
-            // L-2: a comma stays a binding comma, except where the next two
-            // words are a name and a binder word (`sit`/`varia`) — that is the retired
-            // pattern comma, handled by `parse_patterns`.
+            // A bare following name is still a payload selection. Only the extra binder-head
+            // lookahead distinguishes a second pattern, whose comma must be diagnosed by the
+            // outer list rather than swallowed here as another payload separator.
             if self.check(&TokenKind::Comma) && self.comma_starts_next_pattern() {
                 break;
             }
@@ -231,8 +265,11 @@ impl Parser {
         Ok(bindings)
     }
 
-    /// Whether the comma at the cursor is followed by a name and a binding
-    /// introducer (`, Name sit`), which can only begin another pattern.
+    /// Whether lookahead after the current comma is `Ident` followed by a binder head.
+    ///
+    /// This is only the binding-list disambiguator, not a general pattern-start test. It uses
+    /// trivia-skipping reader-aware keyword identity, including refused `fixum` and `de` heads
+    /// so their diagnostics remain the shared binder parser's responsibility.
     fn comma_starts_next_pattern(&self) -> bool {
         matches!(self.peek_at(1).kind, TokenKind::Ident(_))
             && matches!(
@@ -241,14 +278,20 @@ impl Parser {
             )
     }
 
-    /// Try to parse a literal pattern in arm-head context.
+    /// Claim a supported literal atom, or return `None` without consuming anything.
     ///
-    /// This intentionally stops at constants. Operators, calls, and object/array
-    /// expressions are not pattern syntax.
+    /// Accepts integer/big-integer and floating token forms, ordinary/ASCII/octet strings, and
+    /// reader-claimed booleans or NaN. A minus is accepted only before a numeric token; the
+    /// returned `NegatedLiteral` retains the unnegated payload and spans both sign and number.
+    /// Literal symbols are reused from the interner rather than evaluated or converted here.
+    ///
+    /// Unsupported heads, including a minus before a name, are left to atom classification.
+    /// There is no returned error channel: NaN is retained as a literal for named semantic
+    /// rejection rather than being accepted as a meaningful match value.
     fn try_parse_pattern_literal(&mut self) -> Option<Pattern> {
-        // D22.2: the lexer never produces a signed number, so a leading minus
-        // directly before a number literal is claimed here as the pattern's
-        // sign. `-` before anything else is not pattern syntax.
+        // The lexer separates a numeric magnitude from its sign. Retaining the minus on the
+        // pattern avoids evaluating it in the parser and preserves large magnitudes for later
+        // numeric checks. A minus before any non-number must not consume that following token.
         if self.check(&TokenKind::Minus) {
             let literal = match self.peek_at(1).kind {
                 TokenKind::Integer(n) => Literal::Int(n),
@@ -308,9 +351,8 @@ impl Parser {
                 } else if self.check_keyword_ident(TokenKind::Falsum) {
                     Some(Literal::Bool(false))
                 } else if self.is_nan_literal_claim() {
-                    // D22.3: NaN claims the literal slot exactly as in
-                    // expressions, so lowering can reject it by name rather
-                    // than binding a catch-all local called `nonnumerus`.
+                    // NaN must stay a literal so lowering can diagnose its impossible equality
+                    // match instead of introducing a catch-all binding with this spelling.
                     Some(Literal::Float(f64::NAN))
                 } else {
                     None
@@ -325,8 +367,11 @@ impl Parser {
         }
     }
 
-    /// Whether the current identifier is the locale's NaN spelling in a
-    /// literal slot (not a call head), mirroring the expression-primary claim.
+    /// Whether the current identifier claims NaN without a following call parenthesis.
+    ///
+    /// The reader surface gate is the same as expression-primary parsing. Excluding call heads
+    /// leaves a function with this spelling available to expression syntax; it does not make
+    /// calls legal patterns. No identifier is consumed by this predicate.
     fn is_nan_literal_claim(&self) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;

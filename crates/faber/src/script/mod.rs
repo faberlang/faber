@@ -315,9 +315,9 @@ pub fn interpret_source<H: Host>(
 
 /// The tool's exit status for a run that failed before or while running.
 ///
-/// Front-end error diagnostics are the source's fault ([`exit_status::DATA_ERROR`]
+/// Front-end error diagnostics are the source's fault (`exit_status::DATA_ERROR`
 /// or the class they carry). A MIR or runner failure keeps
-/// [`exit_status::FAILURE`]: it may be the program's own trap, whose status is
+/// `exit_status::FAILURE`: it may be the program's own trap, whose status is
 /// the program's, not the tool's.
 #[cfg(feature = "runner")]
 pub fn status_for_run_source_error(error: &RunSourceError) -> i32 {

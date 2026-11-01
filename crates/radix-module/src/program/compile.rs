@@ -1,9 +1,34 @@
-//! CLI compilation helpers, import-contract resolution, and package-mode policy.
+//! Single-file program discovery and the CLI-to-module compilation boundary.
 //!
-//! This file is the radix CLI compile boundary: read a single-file input,
-//! resolve its import contract and package identities, and compile through
-//! [`crate::Compiler`] / [`crate::driver::Session`]. Package inputs are rejected
-//! with a message pointing at the `faber` CLI.
+//! Path-based entries pair caller-supplied raw source with its filesystem origin, resolve reader
+//! policy, and discover imports before entering [`crate::driver::compile`] or
+//! [`crate::driver::analyze_source`]. Discovery produces visibility surfaces, portable
+//! [`FileInterface`] snapshots, default import names, package identities, and carried provider
+//! analyses. The returned session shares the caller's memo cells but can have a module-specific
+//! reader pack. Keep these inputs together: binding-keyed tables must agree with the default-name
+//! rewrite, and each analyzed provider's HIR, types, symbols, and resolver belong to that provider.
+//!
+//! CLI helpers own stdin/file selection and reject package mode; package graphs and artifact
+//! assembly belong to `radix-program`, and the `faber` product owns output writing and tool launch.
+//! In-memory compilation uses an empty import contract even for a path-shaped diagnostic name; only
+//! the explicitly named preparation/analysis helpers test whether such a name is a real file. The
+//! module driver owns authoritative source diagnostics, semantic analysis, target qualification,
+//! and emission. Syntax-built interfaces here are discovery inputs, not proof of successful
+//! analysis.
+//!
+//! Preparation rejects an unresolvable declared consumer locale, an unparseable readable import, or
+//! an unresolved provider-qualified import. Unresolved relative/template edges and any unreadable
+//! resolved target install no surface. Provider analysis errors travel as failure markers rather
+//! than becoming consumer diagnostics. A failed consumer pre-parse supplies an empty contract so
+//! the driver can diagnose the source itself; successful preparation does not certify valid source.
+//!
+//! Discovery reads sources, package manifests, and locale data and mutates session-scoped memos.
+//! Cache keys use the reader-pack ID and target path, with raw/canonical aliases where available;
+//! callers should not change pack contents under the same ID during a run. A parsed entry is
+//! published before recursive provider analysis to break cycles, then enriched with semantic facts.
+//! This module writes no artifacts and launches no external processes. See `export_surface` for
+//! visibility policy, `default_import` for binding rewrites, and `crate::file_interface` for the
+//! portable schema consumed by semantic resolution.
 
 use super::export_surface::{import_binding, program_declaration_surface, program_export_surface};
 use crate::file_interface::{
@@ -27,67 +52,70 @@ use handroll::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// Session import-target memo: `(reader-pack id, target path)` → export
-/// surface, full declaration tiers (including module-private), interface, and
-/// the resolved target path.
+/// One successfully parsed import target, shared through a session's memo aliases.
+///
+/// The name surfaces come from the same AST/interner as the interface. Semantic enrichment is
+/// separate: a parsed target may still carry a failed provider analysis. Entries are cloned on
+/// lookup; provider handles share their analyzed arenas rather than copying them.
 #[derive(Clone)]
 pub(crate) struct CachedImportTarget {
+    /// Importable top-level names with public/internal tiers; no module-private names.
     exports: BTreeMap<String, VisibilityTier>,
+    /// All named top-level declarations, including module-private names for visibility diagnostics.
     declarations: BTreeMap<String, VisibilityTier>,
+    /// Portable declaration metadata, later enriched with folded constants and static defaults.
     interface: FileInterface,
     /// Path the target resolved to when this entry was filled. Retained so
     /// consumers can recompute the package seam relative to the *current*
     /// consumer without a fresh filesystem resolution, which would fail once
     /// the target has been deleted and change the contract across calls.
     target_path: PathBuf,
-    /// The target's declared `regio` name: the default binding for a
-    /// path-inferred import of this target.
+    /// The target's declared `regio` name, used as a path-inferred import's default binding.
+    /// `None` means no region name was declared; the import keeps its spelling-derived binding.
     region_name: Option<String>,
-    /// Analyzed unit carried for HIR emission: the target is analyzed once per
-    /// driver run, right where this entry parses it, under the contract codegen
-    /// needs. Backend emission maps over carried units instead of re-entering
-    /// the front half from disk. `None` only in the transient window between
-    /// the parse-memo insert (the recursion brake) and the analysis back-patch,
-    /// and for targets a cyclic import re-enters during that window.
+    /// Provider analysis result for emission, including a failure marker when analysis fails.
+    /// `None` means the parse entry was published before recursive analysis finished. A cyclic
+    /// lookup can observe that state and omit the corresponding carried edge; back-patching the
+    /// cache does not retroactively update contracts already constructed from a clone.
     provider_unit: Option<crate::driver::CarriedProviderUnit>,
 }
 
-/// Memoized outcome for one import target.
+/// Memoized parse outcome, including failures that must not become empty namespaces.
 ///
-/// `Parsed` serves the cached surface. `Unparsable` records a target that
-/// resolved and read but produced no parseable program: the failure is
-/// memoized with the surface so a repeated import of the same physical file
-/// reports the same named import-site failure once per driver run instead of
-/// silently matching no namespace. The session memo both scopes and
-/// deduplicates the failure.
+/// Reusing a failure avoids another target read/parse. Import-site facts are still recorded by
+/// each consumer walk; this cache does not globally deduplicate diagnostics across consumers.
 #[derive(Clone)]
 pub(crate) enum CachedImportTargetEntry {
+    /// A syntax-built surface, possibly awaiting or carrying failed provider analysis.
     Parsed(Box<CachedImportTarget>),
+    /// Resolved, readable target whose source peeling, lexing, or parsing failed.
     Unparsable(PathBuf),
 }
 
-/// Lookup result for one import target.
+/// Outcome of resolution and parse-memo lookup before attaching a consumer's import site.
 ///
-/// `Unresolved` keeps the pre-existing silent skip for absent, disallowed, or
-/// unreadable non-provider targets — surfaceless-by-design namespaces (kernel
-/// manifests, bare-driver empty contracts) live here and must not trip the
-/// fail-closed gate.
+/// Resolution failures distinguish provider-qualified specifiers from other forms. Read failures
+/// after successful resolution use `Unresolved` for every form, including provider imports.
 enum ImportTargetLookup {
+    /// Parsed surface, without any guarantee that the provider passed semantic analysis.
     Parsed(Box<CachedImportTarget>),
+    /// Readable target rejected by source peeling, lexing, or parsing.
     Unparsable(PathBuf),
     /// A provider-qualified specifier that named no library module.
     UnresolvedProvider(Box<crate::import_resolve::ImportResolveError>),
+    /// Resolution failed for a non-provider form, or the resolved file could not be read.
     Unresolved,
 }
 
-/// Map type of the driver-run-scoped import-target memo cell carried by
-/// [`SessionMemos`](crate::driver::SessionMemos).
+/// Driver-run import-target memo keyed by caller reader-pack ID and filesystem path.
+///
+/// `None` is the no-supplied-pack key, not the selected default pack's ID. Raw and canonical path
+/// aliases can address the same target. The cell lives in the driver's private `SessionMemos`.
 pub(crate) type ImportTargetCache = FxHashMap<(Option<String>, PathBuf), CachedImportTargetEntry>;
 
-/// True when the file interface exports at least one device-bearing
-/// function — the only imports whose interface the provider route carries.
-/// Recorded per consumer on
-/// [`PackageImportIdentities::device_interfaces`](crate::driver::PackageImportIdentities::device_interfaces).
+/// Whether any exported function has device metadata, regardless of its body channel. Used to
+/// select interfaces for the consumer's `PackageImportIdentities::device_interfaces` map; a missing
+/// body must remain visible so the provider route can reject it instead of losing the role.
 fn interface_bears_device(interface: &FileInterface) -> bool {
     interface
         .exports
@@ -95,8 +123,13 @@ fn interface_bears_device(interface: &FileInterface) -> bool {
         .any(|export| matches!(&export.kind, FileExportKind::Function(callable) if callable.device.is_some()))
 }
 
+/// Borrowed reader selection; `None` delegates selection to the receiving entry's locale policy.
 type ReaderPackRef<'a> = Option<&'a crate::locale::LocalePack>;
 
+/// Read the first CLI input, ignoring later elements; absent input or `-` reads UTF-8 stdin.
+///
+/// Returns diagnostic identity plus raw source, using `<stdin>` for the stream. I/O or invalid
+/// UTF-8 returns `IO001` with a source-specific issue instead of terminating the process.
 #[allow(clippy::result_large_err)]
 fn read_input_source(input: &[String]) -> Result<(String, String), crate::Diagnostic> {
     if input.is_empty() || input[0] == "-" {
@@ -118,6 +151,7 @@ fn read_input_source(input: &[String]) -> Result<(String, String), crate::Diagno
     Ok((input[0].clone(), source))
 }
 
+/// Report a tool-policy refusal with no output, keeping the issue stable for diagnostic consumers.
 fn package_reject(message: &str, issue: &str) -> crate::CompileResult {
     crate::CompileResult {
         output: None,
@@ -130,19 +164,28 @@ fn package_reject(message: &str, issue: &str) -> crate::CompileResult {
     }
 }
 
-/// Return whether an input path syntactically names package mode.
+/// Detect package input by an existing directory or the exact filename `faber.toml`.
+///
+/// Directory detection queries the filesystem; the filename test does not require an existing
+/// manifest or valid TOML. Filesystem metadata failures simply make the directory test false.
 #[must_use]
 pub fn should_treat_as_package(path: &Path) -> bool {
     path.is_dir() || path.file_name().and_then(|name| name.to_str()) == Some("faber.toml")
 }
 
-/// Combine explicit package mode with path-based package detection.
+/// Select package mode when explicitly forced or detected by [`should_treat_as_package`].
+///
+/// This only selects policy; it neither loads a package nor establishes that one is valid.
 #[must_use]
 pub fn resolve_package_mode(path: &Path, force_package: bool) -> bool {
     force_package || should_treat_as_package(path)
 }
 
-/// Compile command input after applying stdin and package-mode policy.
+/// Compile the first CLI input as an application with default reader and module-name policy.
+///
+/// Empty `input` or a first element of `-` reads stdin; later elements are ignored. Other inputs
+/// use the filesystem discovery route. This is the default-policy wrapper around
+/// [`compile_cli_input_with_locale_pack`], including its diagnostic and package-refusal behavior.
 #[must_use]
 pub fn compile_cli_input(input: &[String], package: bool, target: crate::codegen::Target) -> crate::CompileResult {
     compile_cli_input_with_locale_pack(
@@ -156,7 +199,22 @@ pub fn compile_cli_input(input: &[String], package: bool, target: crate::codegen
     )
 }
 
-/// Compile command input with optional reader-pack source tokenization.
+/// Compile the first CLI input with a fallback reader pack and selected output mode.
+///
+/// Empty `input` or a first element of `-` reads stdin and compiles with an empty import contract.
+/// Otherwise the first element is a path: its source is read and its imports are discovered. Later
+/// elements are ignored. `package` forces package policy; directories and paths named `faber.toml`
+/// also select it. Package input is refused, with no output and a `TOOL002` diagnostic.
+///
+/// `code_pack: None` leaves reader selection to source frontmatter and the driver's default;
+/// `Some` supplies a fallback that frontmatter may override. `module_name: None` keeps the driver
+/// default. `locale_base`, when present, supplies only the locale root and loader, not its other
+/// configuration; an absent root there deliberately overrides development-root discovery.
+///
+/// Returns generated output and diagnostics without writing files or launching tools. Source read
+/// failures return `IO001`; preparation, analysis, and emission errors return diagnostics with no
+/// output. A successful path-based `HirFaber` result preserves the peeled source body rather than
+/// the driver's generated text. In-memory/stdin compilation uses the driver's output unchanged.
 #[must_use]
 pub fn compile_cli_input_with_locale_pack(
     input: &[String],
@@ -179,8 +237,11 @@ pub fn compile_cli_input_with_locale_pack(
     )
 }
 
-/// Compile command input with an explicit reader pack that must win over any
-/// source frontmatter locale (radix CLI `--locale` semantics).
+/// Compile CLI input with a reader pack that overrides source frontmatter (`--locale` policy).
+///
+/// Input selection, configuration, effects, and diagnostic behavior otherwise match
+/// [`compile_cli_input_with_locale_pack`]. `Some(code_pack)` is installed as an exact selection;
+/// `None` installs no explicit override and retains normal source/default locale selection.
 #[must_use]
 pub fn compile_cli_input_with_locale_pack_explicit(
     input: &[String],
@@ -203,15 +264,26 @@ pub fn compile_cli_input_with_locale_pack_explicit(
     )
 }
 
-/// Resolves the opaque route-to-spelling maps for the library package roots a
-/// single-file input imports. The caller (the `faber` layer) owns reading
-/// binding manifests; the compiler only transports the resulting maps.
+/// Product callback mapping discovered library package roots to opaque target bindings.
+///
+/// Roots are deduplicated and ordered; an empty set is valid and an empty returned map means no
+/// bindings. The callback may borrow product state for `'a`; it is called synchronously and is
+/// not retained by the prepared session. Manifest reading and validation belong to the caller.
+/// There is no error channel: a caller collecting load diagnostics must suppress any resulting
+/// output itself if those diagnostics make the binding map incomplete.
 pub type LibraryBindingsResolver<'a> = &'a dyn Fn(&BTreeSet<PathBuf>) -> crate::driver::TargetBindings;
 
-/// Compile command input like [`compile_cli_input_with_locale_pack`], then hand
-/// the maps `library_bindings` returns for the input's imported library roots
-/// to the driver as `Config::target_bindings`. Package and stdin inputs take
-/// the existing route unchanged (stdin has no import closure).
+/// Compile a file after asking the product for bindings owned by its directly imported libraries.
+///
+/// Uses the input and fallback-locale policy of [`compile_cli_input_with_locale_pack`]. Stdin and
+/// package inputs delegate there without invoking `library_bindings`. For a file, successful
+/// contract discovery invokes the callback once, even for an empty root set, and installs its map
+/// as `Config::target_bindings` before consumer compilation. The callback's own effects and error
+/// handling follow [`LibraryBindingsResolver`]; preparation can analyze providers before it runs.
+///
+/// Read failures return `IO001`; preparation or driver failures return diagnostics with no output.
+/// This file route returns the driver's output directly, without the path helper's `HirFaber`
+/// source-body replacement. The compiler itself writes no output files and launches no tools.
 #[must_use]
 pub fn compile_cli_input_with_library_bindings(
     input: &[String],
@@ -273,6 +345,7 @@ pub fn compile_cli_input_with_library_bindings(
     }
 }
 
+/// Keep stdin policy separate from path discovery while preserving the explicit-reader flag.
 fn compile_cli_input_with_locale_pack_inner(
     input: &[String],
     package: bool,
@@ -317,13 +390,27 @@ fn compile_cli_input_with_locale_pack_inner(
     )
 }
 
-/// Compile a single file path through the public compiler API.
+/// Compile a file as an application with default reader and module-name policy.
+///
+/// Delegates to [`compile_cli_path_with_locale_pack`], including package refusal, source reading,
+/// import discovery, and diagnostic handling. A path of `-` is an ordinary filename here.
 #[must_use]
 pub fn compile_cli_path(path: &Path, package: bool, target: crate::codegen::Target) -> crate::CompileResult {
     compile_cli_path_with_locale_pack(path, package, target, None, crate::codegen::OutputMode::Application, None)
 }
 
-/// Compile a single file path with optional reader-pack source tokenization.
+/// Read and compile a file with import discovery and an optional fallback reader pack.
+///
+/// `package`, a directory path, or the filename `faber.toml` returns `TOOL002` without reading
+/// source. Otherwise reads UTF-8 source and resolves imports relative to `path`; `-` does not mean
+/// stdin. `code_pack: None` uses frontmatter/default reader policy; `Some` is a fallback, not an
+/// explicit override. `output_mode` selects the driver route and `module_name: None` keeps its
+/// default. Locale lookup uses development-default configuration, with no product loader supplied.
+///
+/// Read failures return `IO001`; discovery or driver failures return diagnostics and no output. On
+/// successful `HirFaber` compilation the returned code is the original frontmatter-stripped body,
+/// not a reformatted body. Other targets retain driver output. No output file is written and no
+/// external tool is launched.
 #[must_use]
 pub fn compile_cli_path_with_locale_pack(
     path: &Path,
@@ -336,6 +423,7 @@ pub fn compile_cli_path_with_locale_pack(
     compile_cli_path_with_locale_pack_inner(path, package, target, code_pack, output_mode, module_name, false, None)
 }
 
+/// Reject package policy before I/O, then prepare a real file for the module driver.
 fn compile_cli_path_with_locale_pack_inner(
     path: &Path,
     package: bool,
@@ -377,6 +465,8 @@ fn compile_cli_path_with_locale_pack_inner(
     ));
     let mut result = compile_prepared_program_path(&session, path, &source);
 
+    // Preserve authored text only after the normal driver has accepted it. This shortcut must
+    // not turn a failed analysis or an unavailable target into a successful source echo.
     if target == crate::codegen::Target::HirFaber && result.success() {
         result.output = Some(crate::Output::Faber(crate::FaberOutput {
             code: peeled_source_body(&name, &source).unwrap_or(source),
@@ -386,13 +476,25 @@ fn compile_cli_path_with_locale_pack_inner(
     result
 }
 
-/// Compile in-memory command source through the public compiler API.
+/// Compile raw in-memory source as an application with default reader/module-name policy.
+///
+/// Delegates to [`compile_cli_source_with_locale_pack`]. `name` labels diagnostics only, even if
+/// it names an existing file; this entry does not discover an import contract from the filesystem.
 #[must_use]
 pub fn compile_cli_source(name: &str, source: &str, target: crate::codegen::Target) -> crate::CompileResult {
     compile_cli_source_with_locale_pack(name, source, target, None, crate::codegen::OutputMode::Application, None)
 }
 
-/// Compile in-memory command source with optional reader-pack source tokenization.
+/// Compile raw source without filesystem-based import discovery.
+///
+/// `name` is diagnostic identity only. Frontmatter can override `code_pack`; `None` delegates to
+/// frontmatter and then the driver's default reader pack. `output_mode` and `module_name` select
+/// driver output policy, with `None` preserving the default module name. Locale data can be read
+/// using development-default configuration, but no source file is read for `name`.
+///
+/// Uses an empty module import contract and returns the driver's generated output unchanged.
+/// Source preparation, analysis, or emission errors produce diagnostics with no output; warnings
+/// can accompany success. No output files are written or external tools launched.
 #[must_use]
 pub fn compile_cli_source_with_locale_pack(
     name: &str,
@@ -405,6 +507,7 @@ pub fn compile_cli_source_with_locale_pack(
     compile_cli_source_with_locale_pack_inner(name, source, target, code_pack, output_mode, module_name, false, None)
 }
 
+/// Enter `Compiler::compile_str` without inferring imports from the diagnostic name.
 fn compile_cli_source_with_locale_pack_inner(
     name: &str,
     source: &str,
@@ -418,6 +521,7 @@ fn compile_cli_source_with_locale_pack_inner(
     compiler_for_target(target, code_pack, output_mode, module_name, explicit, locale_base).compile_str(name, source)
 }
 
+/// Give the in-memory route the same target and reader configuration as the path route.
 fn compiler_for_target(
     target: crate::codegen::Target,
     code_pack: ReaderPackRef<'_>,
@@ -436,6 +540,10 @@ fn compiler_for_target(
     ))
 }
 
+/// Build fresh CLI policy, copying only locale lookup sources from an optional product base.
+///
+/// The pack is cloned into the configuration; only a supplied pack plus `explicit` installs an
+/// override. Other base settings, such as warning policy and import templates, are not inherited.
 fn config_for_target(
     target: crate::codegen::Target,
     code_pack: ReaderPackRef<'_>,
@@ -469,6 +577,11 @@ fn config_for_target(
     }
 }
 
+/// Discovery result before diagnostic gating and conversion to the driver's import contract.
+///
+/// Namespace maps use the effective consumer binding (or the path spelling for selective imports).
+/// Transitive nominal dependencies can add file interfaces without adding namespace exports.
+/// Empty collections mean no facts were discovered, not that the source passed analysis.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct ImportContract {
     /// Importable names per binding, with their visibility tier. `@ interna`
@@ -476,26 +589,25 @@ pub(crate) struct ImportContract {
     /// cross-package importability); unmarked and `@ privata` declarations
     /// are absent.
     pub(crate) namespace_exports: BTreeMap<String, BTreeMap<String, VisibilityTier>>,
-    /// Per-binding same-package flag from `find_package_root`.
+    /// Per-binding seam from `import_resolve::same_package`; true permits package-internal names.
     pub(crate) namespace_seams: BTreeMap<String, bool>,
     /// All target top-level names including module-private, keyed by binding.
     pub(crate) namespace_declarations: BTreeMap<String, BTreeMap<String, VisibilityTier>>,
+    /// Portable declaration snapshots for direct imports and their nominal dependencies.
+    /// Absence can mean unresolved input or an unsupported snapshot, not an empty valid module.
     pub(crate) file_interfaces: BTreeMap<String, FileInterface>,
-    /// Package roots of resolved `provider:module` imports. Used to load
-    /// library-owned `locale/<consumer-locale>/pack.toml` fragments.
+    /// Deduplicated roots of directly resolved colon-form imports. These supply library-owned
+    /// reader fragments and, when requested by the product, target-binding maps.
     pub(crate) library_package_roots: BTreeSet<PathBuf>,
-    /// Analyzed provider units for this module's direct import edges, keyed
-    /// by import-path spelling: carriage for backend emission, not a resolver
-    /// fact. `into_module_contract` leaves it here and the program-layer
-    /// entries move it onto the analyzed output.
+    /// Provider results for direct edges, keyed by import spelling for emission, not resolution.
+    /// Extract before consuming this value with `into_module_contract`, which discards carriage.
     pub(crate) provider_units: crate::driver::ProviderUnitView,
-    /// Fail-closed import-site facts: imported libraries that resolved and
-    /// read but did not parse. The binding's namespace surface stays
-    /// uninstalled — it stops silently matching — and the driver surfaces
-    /// each fact as a named import-site `Diagnostic`.
+    /// Readable imports that failed source peeling, lexing, or parsing, in consumer source order.
+    /// No surface is installed for the failed edge; preparation returns the first such fact as
+    /// `IMP001` rather than allowing it to become an interfaceless namespace.
     pub(crate) import_site_failures: Vec<ImportSiteFailure>,
-    /// Provider-qualified imports that could not resolve to a library module;
-    /// the driver turns the first fact into the package diagnostic identity.
+    /// Provider-qualified resolution failures in source order. Preparation reports the first as
+    /// `PKG001`, after giving parse-failed imports priority; unreadable resolved files are absent.
     pub(crate) import_resolve_failures: Vec<ImportResolveFailure>,
     /// Import path spelling → target `regio` name for default-named imports
     /// whose target declares one. Every binding-keyed map above is keyed by
@@ -517,16 +629,22 @@ pub(crate) struct ImportSiteFailure {
 /// One provider-qualified import that failed during library-module resolution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ImportResolveFailure {
+    /// Effective consumer binding retained with the failed edge.
     pub(crate) binding: String,
+    /// Full specifier as written at the import site.
     pub(crate) import_path: String,
+    /// Provider segment extracted from the specifier.
     pub(crate) provider: String,
+    /// Resolver's human-readable explanation, used in the diagnostic message.
     pub(crate) message: String,
+    /// Stable resolver issue retained as the diagnostic's `cause_issue` argument.
     pub(crate) cause_issue: &'static str,
 }
 
-/// Named import-site diagnostic for a parse-failed imported library: it uses
-/// the driver-side [`Diagnostic`] channel only, never a `FileInterfaceError`
-/// or an interface-type change.
+/// Render a parse-failed import as `IMP001` on the consumer's file, not the target's parse span.
+///
+/// Target parsing is a discovery probe that discards detailed diagnostics. The stable issue and
+/// binding/path arguments preserve the actionable import site through the driver's diagnostic API.
 fn import_site_parse_failure_diagnostic(consumer: &Path, failure: &ImportSiteFailure) -> crate::Diagnostic {
     crate::Diagnostic::error(format!(
         "imported library `{}` from `{}` did not parse: {}",
@@ -542,7 +660,7 @@ fn import_site_parse_failure_diagnostic(consumer: &Path, failure: &ImportSiteFai
     .with_file(consumer.display().to_string())
 }
 
-/// Named package diagnostic for a provider-qualified import that resolved no module.
+/// Render a provider resolution failure as `PKG001`, retaining its structured underlying issue.
 fn import_resolve_failure_diagnostic(consumer: &Path, failure: &ImportResolveFailure) -> crate::Diagnostic {
     crate::Diagnostic::error(format!(
         "unknown library module `{}` for provider `{}`: {}",
@@ -558,6 +676,8 @@ fn import_resolve_failure_diagnostic(consumer: &Path, failure: &ImportResolveFai
 }
 
 impl ImportContract {
+    /// Move only resolver-facing tables into the driver. Callers must gate failures and extract
+    /// provider carriage first; library roots and discovery-only facts are discarded here.
     fn into_module_contract(self) -> crate::driver::ModuleImportContract {
         crate::driver::ModuleImportContract {
             namespace_exports: self.namespace_exports,
@@ -569,8 +689,17 @@ impl ImportContract {
     }
 }
 
-/// Program-layer compile of one on-disk source: discover contracts, then
-/// fail-closed module analysis.
+/// Discover a filesystem-backed module's imports, then analyze and emit its supplied source.
+///
+/// `source` is raw text, including any frontmatter; `path` anchors import/package lookup and
+/// diagnostic identity. The root source is not read again or checked against the file on disk.
+/// Use a session whose target, reader sources, and import policy match the requested compilation.
+/// Discovery may read imported files/manifests and populate the session's shared memos.
+///
+/// On successful preparation, forwards the prepared session, contract, package identities, and
+/// provider analyses to [`crate::driver::compile`]. Preparation failure returns one diagnostic and
+/// no output; driver errors likewise refuse output. Success does not write artifacts or launch
+/// tools. This entry does not apply the CLI path helper's package rejection or source-body echo.
 #[must_use]
 pub fn compile_prepared_program_path(
     session: &crate::driver::Session,
@@ -592,23 +721,53 @@ pub fn compile_prepared_program_path(
     }
 }
 
+/// Coherent discovery inputs for analyzing or compiling one module with the driver.
+///
+/// Construct with [`prepare_program_module`] or [`prepare_program_module_for_name`] and pass the
+/// fields with that same source and diagnostic origin. The carrier is not an analyzed module:
+/// preparation can succeed with an empty contract after the consumer fails its discovery parse.
+/// The fields are public, so callers assembling this type themselves must preserve their agreement.
 pub struct PreparedProgramModule {
+    /// Module-specific reader/binding configuration sharing the originating session's memo cells.
+    /// A resolved reader pack is installed explicitly so driver lexing uses the discovered surface.
     pub session: crate::driver::Session,
+    /// Binding-keyed visibility and portable type facts, including default import-name rewrites.
     pub contract: crate::driver::ModuleImportContract,
+    /// Path-derived package-local identities for relative namespace imports. `None` means no
+    /// nonempty import map was retained, or discovery could not derive identities; it is not an
+    /// error flag.
     pub package_identities: Option<crate::driver::PackageImportIdentities>,
-    /// Analyzed provider units for this module's import edges, keyed by
-    /// import-path spelling: carriage for the analyzed output. The
-    /// program-layer analysis entries install it on the returned unit, and
-    /// `compile_prepared_*` threads it through
-    /// [`crate::driver::ModuleCompileRequest`].
+    /// Provider analysis results keyed by the consumer's import-path spelling, not binding name. An
+    /// entry may be a failure marker; an empty view means no carried edges. Analysis helpers attach
+    /// this view to their result, while compilation forwards it in
+    /// [`crate::driver::ModuleCompileRequest`]. Recursive lookups can omit an edge still in
+    /// progress.
     pub provider_units: crate::driver::ProviderUnitView,
 }
 
-/// Build caller-supplied analysis inputs from a real file path.
+/// Discover a module's import context using a filesystem origin and caller-supplied raw source.
 ///
-/// This is the program/discovery helper. Module analysis must not call it.
+/// `path` anchors relative imports, package lookup, and diagnostics; this function neither reads
+/// the root source nor requires it to match a file on disk. `source` must include frontmatter if
+/// its reader declaration is to participate. The AST and its interner are constructed together,
+/// then discarded after producing portable interfaces and binding-keyed facts.
+///
+/// Resolves the reader policy, discovers imports, merges library reader fragments, rewrites default
+/// names for identity collection, and returns a rewrapped session sharing the caller's memos.
+/// May read imported sources, manifests, and locale files and analyze providers. This program-layer
+/// discovery must precede module analysis; the module driver does not call it implicitly.
+///
+/// A successful result is context, not proof of valid source: consumer peel/lex/parse failures
+/// leave an empty import contract for the authoritative driver pass to diagnose. Provider semantic
+/// failures are retained as carriage markers, not returned here.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+///
+/// Returns `LOCALE003` for an invalid/unloadable declared consumer locale unless the session has an
+/// explicit reader override, or `LOCALE001` when library reader fragments cannot merge. Returns
+/// `IMP001` for the first readable import that fails its discovery parse, otherwise `PKG001` for
+/// the first unresolved provider-qualified import. Unresolved relative/template edges and any
+/// unreadable resolved targets install no surface. No code is emitted and no artifacts are written.
 pub fn prepare_program_module(
     path: &Path,
     source: &str,
@@ -617,8 +776,11 @@ pub fn prepare_program_module(
     prepare_program_module_with_bindings(path, source, session, None)
 }
 
-/// [`prepare_program_module`] that also installs `Config::target_bindings` from
-/// the library package roots the module's imports resolved to.
+/// Prepare context and optionally replace target bindings with the product callback's map.
+///
+/// Provider analysis happens during discovery, before binding installation. Library reader
+/// fragments are merged before import failures are gated; package identities are collected only
+/// after default names have been rewritten to agree with the driver's binding-keyed contract.
 fn prepare_program_module_with_bindings(
     path: &Path,
     source: &str,
@@ -656,10 +818,8 @@ fn prepare_program_module_with_bindings(
             )
         })?;
     }
-    // Fail-closed import-site propagation: a parse-failed imported library
-    // stops the compile with its named diagnostic instead of degrading to an
-    // interfaceless namespace. The first failure names the site; the contract
-    // carries every fact.
+    // A readable but malformed target must not become an interfaceless namespace. Prefer the
+    // first parse failure over any provider resolution failure, even if it appears later in source.
     if let Some(failure) = import.import_site_failures.first() {
         return Err(Box::new(import_site_parse_failure_diagnostic(path, failure)));
     }
@@ -694,10 +854,19 @@ fn prepare_program_module_with_bindings(
     })
 }
 
-/// Program/discovery helper keyed by diagnostic name: walk only when `name`
-/// is an existing file. In-memory names keep empty contracts.
+/// Prepare filesystem context only when `name` identifies an existing file.
+///
+/// An existing file delegates to [`prepare_program_module`] with the supplied raw `source`; its
+/// contents are not reread. Other names, directories, and metadata failures return a rewrapped
+/// session with unchanged configuration, an empty contract/provider view, and no package
+/// identities. The name test performs filesystem I/O; unlike in-memory compilation, this entry
+/// deliberately makes a path-shaped diagnostic name opt into discovery when the file exists.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+///
+/// For an existing file, returns the locale/import preparation diagnostics documented by
+/// [`prepare_program_module`]. Non-file names return no preparation error; source validity remains
+/// the responsibility of the subsequent driver analysis.
 pub fn prepare_program_module_for_name(
     name: &str,
     source: &str,
@@ -718,12 +887,24 @@ pub fn prepare_program_module_for_name(
     }
 }
 
-/// Analyze one on-disk source after program-layer contract discovery.
+/// Discover imports and analyze supplied raw source relative to a filesystem path, without
+/// emission.
 ///
-/// Module analysis stays fail-closed. Path-shaped e2e / interpret / verify
-/// callers enter here instead of empty-contract [`crate::driver::analyze_source`].
+/// Uses [`prepare_program_module`] and then [`crate::driver::analyze_source`]. `path` is the origin
+/// for discovery and diagnostics, not a request to reread the root file. The returned analyzed
+/// module owns coherent HIR, type/symbol arenas, and driver side tables, with the discovered
+/// provider view attached. This helper discards preparation's package identities rather than
+/// attaching them to the analysis; callers needing those facts must arrange their own driver
+/// integration.
+///
+/// May read imports/manifests/locale data and populate shared session memos. It emits no target
+/// code, writes no artifacts, and launches no tools.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+///
+/// Returns a one-element diagnostic vector on preparation failure, or the driver's analysis
+/// diagnostics on source/semantic/admission failure. A failed provider can remain in carriage on
+/// a successful consumer analysis; success is not a promise of eventual backend support.
 pub fn analyze_prepared_program_path(
     session: &crate::driver::Session,
     path: &Path,
@@ -744,11 +925,20 @@ pub fn analyze_prepared_program_path(
     Ok(unit)
 }
 
-/// Analyze a diagnostic name after program-layer discovery when `name` is a file.
+/// Analyze raw source, discovering imports only when its diagnostic name is an existing file.
 ///
-/// In-memory names keep empty contracts.
+/// Combines [`prepare_program_module_for_name`] with [`crate::driver::analyze_source`] and attaches
+/// provider carriage to the analyzed result. Non-file names keep an empty contract even when
+/// `source` contains imports. Existing-file names anchor discovery but do not reread root text.
+/// Like [`analyze_prepared_program_path`], this drops preparation's package identity field.
+///
+/// Filesystem/locale reads and memo effects follow preparation; no target emission, artifact
+/// writing, or external tool execution occurs.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+///
+/// Returns preparation failure as a one-element diagnostic vector, otherwise the driver's analysis
+/// diagnostics. Successful analysis can still carry failed provider results for emission to reject.
 pub fn analyze_prepared_program_name(
     session: &crate::driver::Session,
     name: &str,
@@ -768,22 +958,24 @@ pub fn analyze_prepared_program_name(
     Ok(unit)
 }
 
-/// Resolve and parse one import target through the session cache.
+/// Resolve, parse, snapshot, and analyze an import target through a shared session memo.
 ///
-/// Returns the cached exports and `FileInterface` when available. Relative
-/// imports are probed before resolution (key = joined spelling, mirroring
-/// `resolve_fab_file`'s extension normalization), so a previously parsed
-/// target is served even if the target file has since been deleted — no I/O
-/// and no parse on the hit path. On a miss the target is resolved, looked up
-/// under the raw and canonical path keys, and read+parsed once, with both
-/// keys inserted on success.
+/// Callers must apply the appropriate path-policy guard before this helper. `pack_key` namespaces
+/// the memo by the original consumer's reader selection. `code_pack` supplies this edge's fallback;
+/// the transitive walk can change that fallback while retaining the original key. The target's
+/// frontmatter/package locale can override it in turn. Reuse is keyed by ID, not pack contents.
 ///
-/// A target that resolved and read but did not parse returns
-/// [`ImportTargetLookup::Unparsable`]: the parse failure is a named import-site
-/// fact for the consumer, never a silent `None`. Provider-qualified resolution
-/// failures retain their structured error for the consumer's package
-/// diagnostic; unresolved relative and `§` targets stay
-/// [`ImportTargetLookup::Unresolved`].
+/// Relative `./` imports first probe the joined spelling with a `.fab` extension, without I/O.
+/// Other cache hits require resolution first. A miss also checks a canonical-path alias before
+/// reading, and caches both parse success and parse failure under raw/canonical keys. Filesystem
+/// and reader inputs are treated as stable within the run; the relative fast path can serve an
+/// entry after deletion, but this is not a general filesystem snapshot.
+///
+/// A readable target rejected by source peeling, lexing, or parsing returns `Unparsable`, retaining
+/// only the path so the caller can diagnose its own import site. Provider resolution failures
+/// return their structured error; other resolution failures and all read failures are `Unresolved`.
+/// Successful parsing publishes a provisional surface before provider analysis, then back-patches
+/// semantic metadata and carriage. Recursive lookups can observe the provisional entry.
 fn cached_import_target(
     session: &crate::driver::Session,
     from_file: &Path,
@@ -792,6 +984,7 @@ fn cached_import_target(
     code_pack: ReaderPackRef<'_>,
     templates: Option<&BTreeMap<String, String>>,
 ) -> ImportTargetLookup {
+    // Cache entries are owned clones, so no RefCell borrow survives a recursive discovery call.
     fn serve(entry: Option<CachedImportTargetEntry>) -> Option<ImportTargetLookup> {
         entry.map(|entry| match entry {
             CachedImportTargetEntry::Parsed(target) => ImportTargetLookup::Parsed(target),
@@ -847,9 +1040,8 @@ fn cached_import_target(
     let Some((target_program, target_interner)) =
         parse_program_for_namespace_exports(&target_path.display().to_string(), &target_source, target_pack.as_ref())
     else {
-        // Fail-closed parse-failure propagation: the library has content but
-        // no parseable program. Memoize the failure under both path keys so a
-        // repeated import reports once.
+        // Cache the failure under the same aliases as success. Later consumers must still name
+        // their own import site, but need not reread the malformed target to establish the failure.
         {
             let mut cache = session.memos.import_targets.borrow_mut();
             let entry = CachedImportTargetEntry::Unparsable(target_path.clone());
@@ -922,8 +1114,10 @@ fn cached_import_target(
     }))
 }
 
-/// Folded values of the provider unit's module constants, by export name.
-/// A failed provider carries none, so its constants stay value-less.
+/// Collect representable folded module constants by declaration name from provider-owned arenas.
+///
+/// A failed provider or an unsnapshotable expression contributes no value. Visibility is not
+/// filtered here; `apply_const_values` updates only constants already present in the interface.
 fn provider_const_values(provider: &crate::driver::CarriedProviderUnit) -> Vec<(String, InterfaceConstValue)> {
     let Some(unit) = provider.lock_unit() else {
         return Vec::new();
@@ -946,6 +1140,8 @@ fn provider_const_values(provider: &crate::driver::CarriedProviderUnit) -> Vec<(
         .collect()
 }
 
+/// Enrich matching constant exports without creating exports or changing their declared types.
+/// Values absent from the supplied list leave their existing slots unchanged.
 fn apply_const_values(interface: &mut FileInterface, values: &[(String, InterfaceConstValue)]) {
     for (name, value) in values {
         if let Some(FileExport { kind: FileExportKind::Const(_, slot), .. }) = interface.exports.get_mut(name) {
@@ -954,10 +1150,12 @@ fn apply_const_values(interface: &mut FileInterface, values: &[(String, Interfac
     }
 }
 
-/// Patch the analyzed provider unit's genus static-field initializers into the
-/// sibling interface's class fields. A failed provider carries none, so its
-/// fields stay `default: None` and the consumer's `module.Tab.Z` read keeps
-/// failing closed.
+/// Snapshot analyzed static-field initializers into matching syntax-built class fields.
+///
+/// Only static fields with an initializer are considered, using the provider's type/interner/
+/// resolver context and the interface's identity. Snapshot failure clears that field's default to
+/// `None`; a failed provider leaves the interface untouched. An AST-only field starts without a
+/// portable default, so consumers must not invent a value when no snapshot is available.
 fn apply_static_field_defaults(interface: &mut FileInterface, provider: &crate::driver::CarriedProviderUnit) {
     let Some(unit) = provider.lock_unit() else {
         return;
@@ -992,10 +1190,13 @@ fn apply_static_field_defaults(interface: &mut FileInterface, provider: &crate::
     }
 }
 
-/// Attach semantic `limes<P>()` requirements to the syntax-built package
-/// interface. The initial package surface is needed before target analysis;
-/// the carried provider unit is the typed authority that fills this metadata
-/// once available.
+/// Enrich function exports with analyzed tensor edge-policy requirements, or remove unsafe exports.
+///
+/// The syntax surface must exist before recursive analysis, so the provider's semantic table is
+/// consulted afterward. Aliases are peeled to require a callable-owned type parameter as the
+/// portable policy witness; the element type must also snapshot with the provider's own resolver.
+/// If any requirement is unrepresentable, remove the whole function export rather than advertise
+/// it without an obligation. Functions absent from the requirement table are left unchanged.
 fn apply_tensor_edge_policy_requirements(interface: &mut FileInterface, provider: &crate::driver::ProviderUnit) {
     let mut rejected_exports = Vec::new();
     for item in &provider.hir.items {
@@ -1056,17 +1257,26 @@ fn apply_tensor_edge_policy_requirements(interface: &mut FileInterface, provider
     }
 }
 
-/// Analyze one parsed import target under the contract codegen needs: the
-/// importing session's own config plus bodyless functions and the target
-/// package's `[reader] locale` pack — the same configuration used by the Rust
-/// provider-module emitter when it re-enters the front half from disk, so
-/// carried emission facts match the analysis-time facts they replace. Failures
-/// are carried as the marker, never propagated: the consumer's compile path
-/// does not analyze providers today and must not start failing on their
-/// diagnostics; emission fails closed on the marker instead.
+/// Analyze a provider with emission policy and retain its arenas and nested import results.
 ///
-/// Public so the package-analysis path (radix-program) mints carriage through
-/// this same entry instead of forking the provider analysis config.
+/// `target_source` is caller-supplied raw text; `target_path` anchors diagnostics, imports, and
+/// package reader selection without rereading the root source. Derives configuration from
+/// `session`, allows bodyless functions, clears its explicit-reader flag, and uses any resolvable
+/// package locale as a fallback. The provider's own frontmatter can therefore select its reader
+/// surface rather than inheriting a consumer's explicit override. Other target and analysis policy
+/// remains inherited. Imported sources, manifests, and locale data may be read through shared
+/// session memos.
+///
+/// Returns [`crate::driver::CarriedProviderUnit::Unit`] on successful contract discovery and driver
+/// analysis, retaining HIR, types, interner, resolver, tensor facts, diagnostics, and nested
+/// carriage together. Shared ownership permits consumers to reuse those arenas for emission. This
+/// function itself is not a target-path memo: callers cache its result when reuse is required.
+///
+/// Discovery or analysis failure returns [`crate::driver::CarriedProviderUnit::Failed`] with a
+/// summary message, not consumer diagnostics or a partial analyzed unit. Consumers must refuse
+/// emission when they need that failed provider rather than retrying analysis from disk. No target
+/// code is emitted, artifacts written, or external processes launched. The package-analysis route
+/// uses this same entry to preserve the provider configuration contract.
 #[must_use]
 pub fn provider_unit_for_target(
     session: &crate::driver::Session,
@@ -1087,10 +1297,8 @@ pub fn provider_unit_for_target(
     // session pack rides only as the non-explicit fallback, never as an
     // explicit override that would mask a declared provider locale.
     config.locale_pack_explicit = false;
-    // The package `[reader] locale` (e.g. tela's `locale = "en"` for
-    // `tela:valida`) is threaded as a non-explicit session pack so an English
-    // provider stays English under an otherwise Latin-default session instead
-    // of failing PARSE001.
+    // A package locale is a fallback rather than an explicit choice: it prevents a provider
+    // inheriting the consumer's reader surface while leaving provider frontmatter authoritative.
     if let Some(pack) = package_reader_locale_pack(session, target_path) {
         config = config.with_locale_pack(pack);
     }
@@ -1162,13 +1370,10 @@ pub fn provider_unit_for_target(
     })))
 }
 
-/// Build namespace export names and typed file interfaces for a source file's imports.
+/// Test convenience entry using a fresh development-default session for one discovery walk.
 ///
-/// Resolves relative paths, `norma:*`, and other `provider:module` imports via
-/// the configured library home.
-/// Test-support entry: the check walk now carries its own locale policy
-/// through [`import_contract_for_file_with_config`]; the in-repo tests keep
-/// the dev-default session this entry mints.
+/// Accepts caller-owned root source and optional reader/templates; returns facts, including import
+/// failures, rather than applying the compile preparation gates. Each call has a new memo scope.
 #[cfg(test)]
 pub(crate) fn import_contract_for_file(
     path: &Path,
@@ -1179,10 +1384,12 @@ pub(crate) fn import_contract_for_file(
     import_contract_for_file_with_config(path, source, code_pack, templates, &crate::driver::Config::default())
 }
 
-/// [`import_contract_for_file`] under a caller-owned locale policy: the
-/// session the walk mints resolves a declared frontmatter locale through
-/// `config`'s root and product loader, so a product tool (faber's embedded
-/// reader packs) keeps its pack sources on this check-path walk too.
+/// Build discovery facts with a fresh session retaining the caller's locale lookup sources.
+///
+/// This source/check entry does not gate recorded failures or merge library reader fragments.
+/// `code_pack` is an already-selected reader override for this probe; absent one, frontmatter is
+/// resolved through `config`'s root/loader. An invalid declaration is ignored by this probe so the
+/// authoritative driver can report it. The caller supplies templates independently of `config`.
 pub(crate) fn import_contract_for_file_with_config(
     path: &Path,
     source: &str,
@@ -1198,6 +1405,10 @@ pub(crate) fn import_contract_for_file_with_config(
     import_contract_for_session(&session, path, source, code_pack, templates)
 }
 
+/// Parse the consumer for discovery, deferring its own parse/locale diagnostics to the driver.
+///
+/// A failed pre-parse has no import sites to inspect and returns an empty contract. A successful
+/// one must carry its matching interner into the session-scoped target walk.
 fn import_contract_for_session(
     session: &crate::driver::Session,
     path: &Path,
@@ -1205,14 +1416,9 @@ fn import_contract_for_session(
     code_pack: ReaderPackRef<'_>,
     templates: Option<&BTreeMap<String, String>>,
 ) -> ImportContract {
-    // The analysis driver resolves a source's `+++ locale = "…" +++` frontmatter
-    // into a reader pack before lexing, so the import contract must recognize
-    // the same keyword surface or English-surface `import from …` / `const`
-    // spellings are missed and module exports never install (corpus converted
-    // to the default English locale). Explicit caller packs still win. A
-    // declared locale that cannot be resolved reads as no pack here — the
-    // authoritative diagnostic comes from the compile pass, which fails
-    // closed before this walk re-parses the consumer.
+    // Discovery must recognize the same reader spellings as the source's actual analysis or it
+    // can miss imports entirely. This probe does not return locale diagnostics; full preparation
+    // validates a declared locale, while direct check callers leave diagnosis to the driver.
     let resolved_pack = code_pack.map(ToOwned::to_owned).or_else(|| {
         frontmatter_locale_pack_from_source(&session.config, &path.display().to_string(), source)
             .ok()
@@ -1231,11 +1437,18 @@ fn import_contract_for_session(
     import_contract_for_parsed_file(session, path, &program, &interner, resolved_pack.as_ref(), templates)
 }
 
-/// Build an import contract from a program that has already been parsed.
+/// Discover import surfaces from a parsed consumer and its matching interner.
 ///
-/// Keeping the parsed program and interner together lets callers that need
-/// several program-layer facts share the same pre-parse. The session is the
-/// driver-run carrier: every target lookup in the walk shares its memo cells.
+/// `path` anchors resolution; `resolved_pack` is the consumer's optional reader selection and the
+/// fallback for its targets (`None` leaves the syntax probe to select its default). All target
+/// lookups share `session`'s memo cells. Target-qualified imports and disallowed spellings are
+/// skipped before resolution. Selective imports key their interface by path; namespace imports use
+/// the effective binding, including a target's default region name.
+///
+/// Returns failures as facts instead of diagnostics and can install incomplete syntax snapshots.
+/// Direct imports populate export/declaration/seam maps and provider carriage. A separate recursive
+/// walk supplies additional nominal interfaces without making those producer-side bindings into
+/// consumer imports; the consumer's own binding wins on collision. No semantic success is implied.
 pub(crate) fn import_contract_for_parsed_file(
     session: &crate::driver::Session,
     path: &Path,
@@ -1266,7 +1479,8 @@ pub(crate) fn import_contract_for_parsed_file(
             continue;
         };
         let import_path = interner.resolve(decl.path);
-        // Do not open targets `validate_import_paths` would later reject.
+        // Filter forbidden traversal/absolute spellings and unsupported forms before I/O;
+        // the authoritative semantic pass still checks full provider/template syntax.
         if !import_contract_path_allowed(import_path, templates) {
             continue;
         }
@@ -1370,24 +1584,20 @@ pub(crate) fn import_contract_for_parsed_file(
     contract
 }
 
-/// Collect file interfaces for the same-package imports of an imported
-/// module, transitively.
+/// Collect nominal dependencies reachable through an imported module's own imports.
 ///
-/// Relative (`./sibling`), provider-form (`norma:fault`), and package-form
-/// (bare source-root) edges are followed: the provider and package-form
-/// edges belong to the imported module's own AST, so only the shared
-/// traversal/absolute guards apply to them.
-/// `visited` guards cycles (a module diamond or a genuine import cycle both
-/// stop at the first visit). Interfaces are keyed by the producer-side
-/// binding; the caller decides precedence against the consumer's own
-/// bindings.
+/// Reparses `from_file` under its reader policy, then follows relative, provider, and source-root
+/// forms; template and target-qualified edges are skipped. Despite the helper's name, provider
+/// edges are followed without a separate same-package seam test. Relative edges use the direct
+/// contract path guard, while provider/source-root edges use only the traversal/absolute guard.
+/// Unreadable/unparseable modules and unresolved child edges contribute nothing here.
 ///
-/// `from_identity` is the importing module's own canonical identity. Each
-/// collected interface is re-keyed to the identity the importer's snapshot
-/// context derives for the edge (`import_target_identity(edge,
-/// from_identity)`) — the install and the snapshot must agree on the
-/// canonical key or the consumer's identity lookup fails closed (WARN014
-/// export skip).
+/// `visited` is shared across direct-import roots and tracks resolved target paths, stopping cycles
+/// and diamonds after their first visit. `out` is appended in depth-first discovery order with
+/// producer-side bindings, not consumer aliases; the caller controls collision precedence.
+/// `from_identity` supplies the importer's identity context. Re-key each interface with the same
+/// spelling-based identity rule used by its exported signatures, so canonical nominal lookup sees
+/// the same key on both sides. These extra interfaces register types, not new consumer namespaces.
 fn collect_transitive_same_package_interfaces(
     session: &crate::driver::Session,
     from_file: &Path,
@@ -1505,16 +1715,16 @@ fn collect_transitive_same_package_interfaces(
     }
 }
 
-/// Resolve the frontmatter `locale` reader pack when the caller supplied none.
+/// Probe raw source frontmatter for a declared reader pack using the supplied configuration.
 ///
 /// Resolution uses `config`'s language-pack root and product loader, so the
 /// session that will parse the source is also the one that resolves its
 /// declared locale.
 ///
-/// Returns `Ok(None)` when the source declares no locale. A declared locale
-/// that cannot be resolved (non-string value, invalid id, unloadable pack)
-/// returns its `LOCALE003` diagnostic: the caller fails closed instead of
-/// silently reading the source in another surface.
+/// Returns `Ok(None)` when no locale is declared or source peeling itself fails; the latter is
+/// left to the driver's source-load diagnostic. A non-string, invalid, or unloadable declaration
+/// returns `LOCALE003`. This probe does not itself enforce explicit-reader precedence: callers
+/// decide whether to consult it, and some target-selection probes intentionally discard its error.
 pub(crate) fn frontmatter_locale_pack_from_source(
     config: &crate::driver::Config,
     name: &str,
@@ -1554,13 +1764,19 @@ pub(crate) fn frontmatter_locale_pack_from_frontmatter(
     }
 }
 
-/// Resolve an explicit `--locale <name>` to its reader pack via stdlib.
+/// Resolve a CLI locale identifier through development-default locale configuration.
 ///
-/// Mirrors the frontmatter-locale resolver, but an explicit CLI locale that
-/// cannot be resolved exits with the resolver's diagnostic instead of falling
-/// back silently. Returns `None` when no locale was given.
+/// Trims surrounding whitespace; absent or blank input returns `Ok(None)`. Other identifiers are
+/// loaded through the driver's frontmatter-locale resolver and returned as owned packs. This entry
+/// has no product-supplied loader parameter; installed products must arrange their own lookup
+/// policy when development defaults are insufficient. It can read locale files but never exits the
+/// process.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+///
+/// Returns `LOCALE003` for invalid identifiers, missing pack sources, load/parse failures, or a
+/// pack resolving outside its configured root. A requested pack never silently becomes `None` on
+/// error.
 #[allow(clippy::result_large_err)]
 pub fn explicit_locale_pack(locale: Option<&str>) -> Result<Option<crate::locale::LocalePack>, crate::Diagnostic> {
     let Some(locale) = locale.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -1573,19 +1789,13 @@ pub fn explicit_locale_pack(locale: Option<&str>) -> Result<Option<crate::locale
     }
 }
 
-/// Resolve the reader pack a cross-package import target must be parsed under.
+/// Select a target reader without imposing the consumer's explicit-reader choice on a provider.
 ///
-/// A provider module is lexed in its own reader surface, not the importing
-/// module's. Resolution chain:
-///
-/// 1. The target's own `+++ locale = "…" +++` frontmatter (a declared id that
-///    cannot be loaded falls through — the loose-file chain is a selection,
-///    and the fail-closed parse gate below reports a target that then does
-///    not parse).
-/// 2. The target package's `faber.toml` locale (no frontmatter).
-/// 3. The importing module's pack (loose same-locale files keep the session
-///    `--locale` behavior).
-/// 4. `None` — the built-in Latin surface.
+/// Tries resolvable target frontmatter, then a resolvable package manifest locale, then clones
+/// `reader_pack`. Errors at either lookup stage are discarded and permit fallback; this selection
+/// alone does not validate a declared locale. `None` means no selection here, not Latin: the
+/// discovery parser then asks `driver::default_code_pack` for its development-default English pack.
+/// Later full provider preparation validates its own frontmatter declaration independently.
 pub(crate) fn import_target_locale_pack(
     session: &crate::driver::Session,
     target_path: &Path,
@@ -1599,14 +1809,13 @@ pub(crate) fn import_target_locale_pack(
         .or_else(|| reader_pack.cloned())
 }
 
-/// Resolve the `[reader] locale` reader pack declared by the package
-/// `faber.toml` containing `path`, when present.
+/// Load the containing package's manifest-selected reader pack through the session's root/loader.
 ///
-/// Resolution goes through the session's own config (root + product loader):
-/// a caller-configured root or an installed binary's embedded packs serve the
-/// manifest locale, never a freshly discovered workspace default. An
-/// unresolvable manifest locale returns `None` — the caller's chain then
-/// keeps the importing module's pack, the documented loose-file fallback.
+/// Package-root discovery uses the session memo, but the manifest itself is read here. Selection
+/// accepts the canonical `[locale] locale` key and legacy `[reader] locale` key. No package, an
+/// unreadable/malformed manifest, no usable locale, or an unloadable pack all yield `None`,
+/// allowing the caller's target-reader chain to continue rather than producing diagnostics at this
+/// probe.
 pub(crate) fn package_reader_locale_pack(
     session: &crate::driver::Session,
     path: &Path,
@@ -1620,8 +1829,10 @@ pub(crate) fn package_reader_locale_pack(
 
 /// Parse the `locale = "…"` value from a `faber.toml` manifest source.
 ///
-/// Accepts the canonical `[locale]` table and the legacy `[reader]` alias. Returns
-/// `None` when the manifest has neither table or no `locale` key.
+/// Tries a string key in canonical `[locale]` before legacy `[reader]`. Malformed TOML, absent
+/// string keys, or an empty selected string return `None`. The empty-string filter runs after key
+/// selection, so an empty canonical string does not fall through to a legacy value. No whitespace
+/// trimming or identifier validation is performed here.
 #[must_use]
 fn reader_locale_from_manifest(toml_source: &str) -> Option<String> {
     let manifest = toml::from_str::<toml::Value>(toml_source).ok()?;
@@ -1632,18 +1843,24 @@ fn reader_locale_from_manifest(toml_source: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Package identity facts for a source file path, regardless of local imports.
+/// Derive a file's package/module identity and its resolvable relative namespace-import identities.
 ///
-/// Package harnesses compiling a sibling LIBRARY unit (a file with no local
-/// imports of its own, e.g. `auxilium.fab`) need the product + module segments
-/// to record the canonical identity on the unit's own exported functions so
-/// the emitted module defines the external symbol its consumers call.
+/// Reads UTF-8 source from `path` and selects its reader using `config`, including explicit-pack
+/// precedence over frontmatter. Creates a fresh session for this walk, not a cache shared with any
+/// caller session. May additionally read manifests, locale data, and imported sources while
+/// recording device-bearing interfaces and provider analyses.
 ///
-/// The file is re-parsed under the caller-resolved reader pack, with the
-/// source's frontmatter still able to select a pack when the caller did not
-/// make an exact choice. This mirrors the pack used by the package graph, so
-/// local imports register as same-package identities instead of falling
-/// through to a hidden product default.
+/// The product name comes from the containing package-root directory, or the file's parent when no
+/// manifest root is found. Module segments are path-derived and sanitized. Only untargeted `./`
+/// namespace imports contribute entries; provider/template and selective imports do not. This entry
+/// passes no import templates. A successful result can have an empty import map, so library units
+/// can still use their own product/module identity; unlike preparation, it does not filter that
+/// out.
+///
+/// Returns `None` if the root source cannot be read/parsed or a usable directory identity cannot be
+/// derived. Reader resolution diagnostics are discarded by this probe; failure leaves no selected
+/// pack and the syntax probe can retry with its own default. Missing child imports are skipped, not
+/// returned as errors. The result is identity metadata, not a certificate of semantic validity.
 #[must_use]
 pub fn package_identity_facts_for_path(
     path: &Path,
@@ -1659,6 +1876,8 @@ pub fn package_identity_facts_for_path(
     package_identity_facts_for_file(&session, path, &source, code_pack.as_ref(), None)
 }
 
+/// Ask the authoritative source-reader selector for a pack, discarding diagnostics for this probe.
+/// `None` includes source peeling/selection failure as well as a successful no-pack selection.
 fn package_effective_reader_pack(
     path: &Path,
     source: &str,
@@ -1672,11 +1891,8 @@ fn package_effective_reader_pack(
         .flatten()
 }
 
-/// Compute package-local import identity facts for one compiled file.
-///
-/// Local sibling imports are the `./rel` form only: `norma:*` and other
-/// provider-module imports are library identities, not user-code cross-module
-/// calls.
+/// Normalize the origin and pre-parse supplied source before collecting local identity facts.
+/// `code_pack` is already selected; templates affect child path admission/resolution, not parsing.
 fn package_identity_facts_for_file(
     session: &crate::driver::Session,
     path: &Path,
@@ -1689,6 +1905,12 @@ fn package_identity_facts_for_file(
     package_identity_facts_for_parsed_file(session, &path, &program, &interner, code_pack, templates)
 }
 
+/// Collect path-derived identities from a consumer AST and its matching interner.
+///
+/// Uses the manifest root or file-parent fallback and returns `Some` even without local imports.
+/// Child resolution is best-effort. Device-bearing interfaces are served through the target memo,
+/// but resolving the child path first means this walk does not have the cache's deletion fast path.
+/// Callers needing target-declared default names must rewrite the AST before entering here.
 fn package_identity_facts_for_parsed_file(
     session: &crate::driver::Session,
     path: &Path,
@@ -1748,8 +1970,8 @@ fn package_identity_facts_for_parsed_file(
     Some(crate::driver::PackageImportIdentities { product, module_segments, imports, device_interfaces })
 }
 
-/// Normalize a CLI path against the process CWD so package-root discovery from
-/// a relative input (`importa.fab`, parent = "") uses the real directory.
+/// Anchor a relative origin to the process CWD for package lookup, without canonicalizing it.
+/// If the CWD cannot be read, retain the original spelling instead of inventing an origin.
 fn absolute_cli_path(path: &Path) -> PathBuf {
     if path.is_absolute() {
         path.to_path_buf()
@@ -1758,9 +1980,11 @@ fn absolute_cli_path(path: &Path) -> PathBuf {
     }
 }
 
-/// Canonical module segments for a file under a source root — mirror of the
-/// package machinery's `module_segments_for_file` (frontmatter `group`, else
-/// source-root-relative path with `.fab`/`main.fab`/`mod.fab` normalization).
+/// Derive module segments from a root-relative path; frontmatter `group` is not consulted here.
+///
+/// A file outside `root` uses its full path's normal components. Trailing `main.fab`/`mod.fab`
+/// disappears, `.fab` is stripped, and `.proba` becomes `_proba`; each remaining segment is
+/// sanitized. A root entry such as `main.fab` can therefore have an empty module path.
 fn module_segments_relative_to(root: &Path, file: &Path) -> Vec<String> {
     let relative = file.strip_prefix(root).unwrap_or(file);
     let mut parts: Vec<String> = relative
@@ -1785,9 +2009,9 @@ fn module_segments_relative_to(root: &Path, file: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Map a filesystem path segment to a valid module identifier — mirror of the
-/// package machinery's `sanitize_rust_module_ident` (ASCII alphanumeric +
-/// `_` kept, everything else `_`, leading digit prefixed, empty → `m`).
+/// Produce an ASCII module segment, replacing non-alphanumeric/non-underscore characters.
+/// Leading/trailing underscores are trimmed; an empty result becomes `m`, and a leading digit
+/// gains `m_`. This is lossy normalization, not a uniqueness check or a reserved-keyword escape.
 fn sanitize_module_segment(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len().max(1));
     for c in segment.chars() {
@@ -1809,24 +2033,25 @@ fn sanitize_module_segment(segment: &str) -> String {
     ident
 }
 
-/// Snapshot context for one import target's export interface.
+/// Spelling-derived identity and access policy for one syntax-built export interface.
 ///
-/// `module_identity` is the target module's own canonical identity (derived
-/// from its `provider:module` import path), and `bindings` maps each import
-/// binding the module declares to its target module's identity. Nominal
-/// references in exported signatures resolve through these identities at the
-/// consumer: local names bind to the module's own identity, qualified names
-/// (`visus.Visus`) bind to the qualifier target's identity — no short-name
-/// ambiguity when multiple namespaces export the same name, and no WARN014
-/// skip when the referenced sibling is itself imported by the consumer.
+/// Snapshotting has no target resolver/type arena yet. Local nominal declarations can use the
+/// supplied module identity; qualified names use identities derived from this module's own import
+/// bindings. Missing identity deliberately retains name-based remapping instead of fabricating a
+/// canonical key. These are syntax facts, not proof that the referenced declarations resolve.
 #[derive(Default, Clone)]
 struct SnapshotContext {
+    /// Canonical identity for locally declared nominals, or `None` for a name-only surface.
     module_identity: Option<InterfaceLibraryIdentity>,
+    /// Producer-side namespace binding to target identity; selective/target-native imports omitted.
     bindings: BTreeMap<String, InterfaceLibraryIdentity>,
+    /// Whether parameter type access modes become portable `Ref` wrappers.
     preserve_param_access_markers: bool,
 }
 
 impl SnapshotContext {
+    /// Derive namespace identities without I/O, using the program's own interner and import names.
+    /// Does not resolve files, validate import paths, or rewrite target-declared default names.
     fn for_program(
         program: &Program,
         interner: &crate::lexer::Interner,
@@ -1857,9 +2082,14 @@ impl SnapshotContext {
     }
 }
 
-/// Derive a module's canonical identity from its `provider:module` import
-/// path. Relative (`./sibling`) and `§template` imports have no derivable
-/// provider identity; those snapshots stay on the legacy name-keyed path.
+/// Derive a portable identity from import spelling and, for local edges, an enclosing identity.
+///
+/// Provider form creates a new identity with `package: None` and slash-separated module segments.
+/// Relative `./` form appends segments to `module_identity`; bare source-root form replaces its
+/// module path while preserving provider/package. Those forms need an enclosing identity, otherwise
+/// return `None`. Templates also return `None`. No filesystem, extension normalization, or
+/// traversal validation occurs here; callers must admit only spellings appropriate to their
+/// discovery route.
 fn import_target_identity(
     import_path: &str,
     module_identity: Option<&InterfaceLibraryIdentity>,
@@ -1915,6 +2145,7 @@ fn import_target_identity(
     None
 }
 
+/// Test wrapper preserving parameter type access markers in syntax snapshots.
 #[cfg(test)]
 fn file_interface_for_program(
     program: &Program,
@@ -1924,6 +2155,17 @@ fn file_interface_for_program(
     file_interface_for_program_with_access_markers(program, interner, module_identity, true)
 }
 
+/// Build portable declaration metadata from a program and its matching interner, without analysis.
+///
+/// Visibility gating is separate from this representation: unmarked/internal declarations remain
+/// available as nominal dependencies, but explicitly private declarations are excluded. Unsupported
+/// declarations or signatures are skipped individually. Class/union builders can also omit an
+/// unsupported member while retaining its owner. Constants have types but no folded values yet;
+/// static-field defaults and tensor policy requirements are added after provider analysis.
+///
+/// `module_identity: None` retains name-based nominal lookup and suppresses enum/union variant
+/// projection. `preserve_param_access_markers` controls type-level parameter access wrappers only;
+/// parameter passing modes are always recorded independently.
 fn file_interface_for_program_with_access_markers(
     program: &Program,
     interner: &crate::lexer::Interner,
@@ -1937,16 +2179,14 @@ fn file_interface_for_program_with_access_markers(
     let nominal_kinds = nominal_kinds_for_program(program, interner);
     let ctx = SnapshotContext::for_program(program, interner, module_identity, preserve_param_access_markers);
     for stmt in &program.statements {
-        // Keep the legacy unmarked-exported surface for interface snapshots
-        // (mirror of the package path's `program_export_surface`): a public
-        // callable's signature may reference an unmarked nominal of the same
-        // module, and dropping that nominal from the interface poisons the
-        // callable's import (WARN014 skip → false SEM010s in consumers).
-        // Explicit `@ privata` declarations stay excluded.
+        // The interface is wider than the importable-name surface: a public callable may refer
+        // to an unmarked local nominal. Retain that nominal for remapping without making its name
+        // importable; the separate export/declaration tiers enforce visibility. An explicit
+        // private annotation still excludes the declaration from this snapshot.
         if crate::semantic::passes::visibility_annotation::has_private_visibility_annotation(stmt, interner) {
             continue;
         }
-        // Skip constructs we cannot snapshot yet; do not drop the whole interface.
+        // A missing portable form must not poison unrelated exports from the same module.
         let Some(export) = file_export_from_stmt(stmt, interner, &nominal_kinds, &ctx) else {
             continue;
         };
@@ -1961,8 +2201,9 @@ fn file_interface_for_program_with_access_markers(
     interface
 }
 
-/// The `@ nondum [target] ["reason"]` gates written on one declaration, in
-/// sugar or braced spelling, as portable interface records.
+/// Project recognized `@ nondum` gates in source order from sugar or braced annotations.
+/// Missing target/reason values stay `None`; unrelated or unrecognized annotations contribute
+/// nothing, so an empty result means this probe found no portable unavailability gates.
 fn unavailable_gates_from_annotations(
     annotations: &[Annotation],
     interner: &crate::lexer::Interner,
@@ -1985,12 +2226,16 @@ fn unavailable_gates_from_annotations(
         .collect()
 }
 
+/// Copy the body for the path CLI's source-preserving output; `None` leaves original text to the
+/// caller if peeling fails. Normal compilation has already supplied authoritative diagnostics.
 fn peeled_source_body(name: &str, source: &str) -> Option<String> {
     crate::driver::peel_raw_source(name, source)
         .ok()
         .map(|peeled| peeled.body.to_owned())
 }
 
+/// Index local nominal declaration categories before walking signatures, allowing forward names.
+/// Includes declarations regardless of visibility; unknown names are handled as guesses later.
 fn nominal_kinds_for_program(
     program: &Program,
     interner: &crate::lexer::Interner,
@@ -2016,6 +2261,8 @@ fn nominal_kinds_for_program(
     kinds
 }
 
+/// Dispatch declaration snapshotting; `None` means no supported export representation for this
+/// statement, including failure to represent any required part of a callable or alias signature.
 fn file_export_from_stmt(
     stmt: &Stmt,
     interner: &crate::lexer::Interner,
@@ -2034,6 +2281,12 @@ fn file_export_from_stmt(
     }
 }
 
+/// Snapshot a callable signature, keeping type parameters symbolic and recording passing modes.
+///
+/// Any unsupported parameter, result, error type, or generic default drops this export. An omitted
+/// result becomes `vacuum`; no error type means no alternate exit. Defaults mark parameters
+/// optional but their expressions are not copied. Device/body posture comes from syntax; tensor
+/// requirements remain empty until analyzed-provider enrichment.
 fn func_export_from_stmt(
     stmt: &Stmt,
     decl: &crate::syntax::FuncDecl,
@@ -2093,6 +2346,12 @@ fn func_export_from_stmt(
     })
 }
 
+/// Snapshot a class's generic names, fields, methods, implemented contracts, and annotation role.
+///
+/// Unsupported fields, methods, or implemented contracts are omitted individually, not fatal to
+/// the class export. Class type parameters are in scope for fields and methods; method parameters
+/// extend that set. A field is required only when neither optional nor initialized in source, but
+/// its portable default starts as `None`. Only analyzed static defaults are patched later.
 fn class_export_from_stmt(
     stmt: &Stmt,
     decl: &ClassDecl,
@@ -2220,8 +2479,9 @@ fn class_export_from_stmt(
     })
 }
 
-/// Portable form of one `implements` contract: a nominal, applied to its
-/// arguments when the contract is generic.
+/// Snapshot one implemented contract as a nominal, optionally applied to type arguments.
+/// An unsupported argument returns `None`; an unrecognized base name retains a guessed nominal
+/// kind for later remapping rather than claiming semantic resolution has succeeded.
 fn contract_ref_snapshot(
     contract: &radix_syntax::ContractRefExpr,
     interner: &crate::lexer::Interner,
@@ -2248,6 +2508,8 @@ fn contract_ref_snapshot(
     Some(InterfaceTypeSnapshot::Applied(Box::new(base), args))
 }
 
+/// Snapshot an enum name and, only with a module identity, its payload-free member names.
+/// No methods, generic parameters, or shared fields are projected for this AST declaration kind.
 fn enum_export_from_stmt(
     decl: &crate::syntax::EnumDecl,
     interner: &crate::lexer::Interner,
@@ -2274,7 +2536,7 @@ fn enum_export_from_stmt(
         name: name.clone(),
         kind: FileExportKind::Enum(InterfaceNominalExport {
             name,
-            // AST `discretio` declarations carry no generic parameters.
+            // Plain enum declarations have no generic parameters in this AST representation.
             params: Vec::new(),
             methods: Vec::new(),
             variants,
@@ -2284,6 +2546,11 @@ fn enum_export_from_stmt(
     })
 }
 
+/// Snapshot a tagged union's generic names and identity-backed variants/shared fields.
+///
+/// Without a module identity both field/variant collections stay empty. Unsupported field types
+/// are omitted independently; their containing variant and the union remain. Payload/shared fields
+/// are required/public in this snapshot, with no defaults or methods carried.
 fn union_export_from_stmt(
     decl: &crate::syntax::UnionDecl,
     interner: &crate::lexer::Interner,
@@ -2291,14 +2558,9 @@ fn union_export_from_stmt(
     ctx: &SnapshotContext,
 ) -> Option<FileExport> {
     let name = interner.resolve(decl.name.name).to_owned();
-    // Mirror the package path's enum snapshot: `discretio` variants
-    // ride the file interface (name + payload fields) so imported
-    // union patterns (`module.VARIANT` in `discerne` arms) resolve
-    // instead of failing SEM001. Identity-bearing snapshots only —
-    // identity-less relative-import targets keep the legacy
-    // empty-variant surface the error-masking
-    // diagnostics pin (SEM001.unknown_variant / SEM008 on imported
-    // union refs).
+    // Variant names and payloads let consumers resolve imported union patterns. Projection is
+    // limited to identity-bearing snapshots; the name-only route retains an empty variant surface
+    // rather than claiming payload information without canonical nominal registration.
     let (variants, shared_fields) = if ctx.module_identity.is_some() {
         let type_param_names: BTreeSet<&str> = decl
             .type_params
@@ -2371,6 +2633,10 @@ fn union_export_from_stmt(
     })
 }
 
+/// Snapshot a contract's generic names, supported method signatures, and recognized radix role.
+/// Unsupported methods are omitted; an absent or invalid role annotation leaves `radix_contract`
+/// unset. Variant/shared-field collections are empty because this is a contract, not a tagged
+/// union.
 fn interface_export_from_stmt(
     stmt: &Stmt,
     decl: &crate::syntax::InterfaceDecl,
@@ -2410,6 +2676,8 @@ fn interface_export_from_stmt(
     })
 }
 
+/// Snapshot an alias without expanding it; its generic names remain symbolic in the body.
+/// An unsupported body returns `None` for this alias rather than discarding sibling exports.
 fn type_alias_export_from_stmt(
     decl: &crate::syntax::TypeAliasDecl,
     interner: &crate::lexer::Interner,
@@ -2433,6 +2701,9 @@ fn type_alias_export_from_stmt(
     })
 }
 
+/// Admit only explicitly typed immutable identifier bindings as constant-shaped exports.
+/// Destructuring, mutable/untyped bindings, and unsupported types return `None`. The value slot is
+/// intentionally empty until an analyzed provider supplies a representable folded constant.
 fn var_export_from_stmt(
     var: &crate::syntax::VarDecl,
     interner: &crate::lexer::Interner,
@@ -2459,6 +2730,8 @@ fn var_export_from_stmt(
     })
 }
 
+/// Translate passing posture independently of type access wrappers; `Axis` uses owned passing
+/// here and retains its special posture in `InterfaceParam::axis` at each call site.
 fn semantic_param_mode(mode: AstParamMode) -> SemanticParamMode {
     match mode {
         AstParamMode::Owned | AstParamMode::Axis => SemanticParamMode::Owned,
@@ -2468,6 +2741,7 @@ fn semantic_param_mode(mode: AstParamMode) -> SemanticParamMode {
     }
 }
 
+/// Preserve declaration generic names, kinds, and order, without callable constraints/defaults.
 fn interface_generic_params(
     params: &[crate::syntax::TypeParam],
     interner: &crate::lexer::Interner,
@@ -2478,11 +2752,11 @@ fn interface_generic_params(
         .collect()
 }
 
-/// Callable-side descriptor row for the AST export snapshot.
+/// Snapshot ordered callable generic descriptors with symbolic type defaults and literal sizes.
 ///
-/// Constraints are not represented in this syntax-side snapshot, so they
-/// stay `Any`; defaults snapshot through the same type-expression walker as
-/// parameter types.
+/// Constraints are not represented by this syntax path and stay `Any`; absent defaults stay
+/// `None`. If any type default has no portable snapshot, returns `None` for the entire descriptor
+/// list so the enclosing callable is skipped rather than advertised with a different default.
 fn interface_callable_params(
     params: &[crate::syntax::TypeParam],
     interner: &crate::lexer::Interner,
@@ -2517,6 +2791,9 @@ fn interface_callable_params(
         .collect()
 }
 
+/// Treat type/name generic arguments as type syntax for the portable type walker.
+/// A bare name is ambiguous in the AST, so reuse normal type-parameter/primitive/nominal handling.
+/// Size and range arguments have no type snapshot here and return `None`.
 fn interface_type_from_generic_arg(
     arg: &radix_syntax::GenericArgExpr,
     interner: &crate::lexer::Interner,
@@ -2543,6 +2820,8 @@ fn interface_type_from_generic_arg(
     }
 }
 
+/// Recognize a name or an unapplied named type for numeric-width/instant-precision markers.
+/// Compound types and explicit size/range arguments are not marker spellings.
 fn generic_arg_bare_name(arg: &radix_syntax::GenericArgExpr) -> Option<radix_syntax::Ident> {
     match arg {
         radix_syntax::GenericArgExpr::Name(name) => Some(name.clone()),
@@ -2554,6 +2833,9 @@ fn generic_arg_bare_name(arg: &radix_syntax::GenericArgExpr) -> Option<radix_syn
     }
 }
 
+/// Add a parameter-only access wrapper when policy preserves an authored type mode.
+/// The general walker handles the underlying type; no mode or disabled preservation leaves it
+/// unchanged. The wrapper's mutability comes from the semantic access-marker mapping.
 fn interface_parameter_type_from_type_expr(
     ty: &TypeExpr,
     interner: &crate::lexer::Interner,
@@ -2569,6 +2851,18 @@ fn interface_parameter_type_from_type_expr(
     Some(InterfaceTypeSnapshot::Ref(mutability, Box::new(snapshot)))
 }
 
+/// Translate the supported type-syntax subset into portable, arena-independent interface types.
+///
+/// Requires the AST's interner, its in-scope generic names, and local nominal categories. This is
+/// not semantic type inference: bare generics stay `Param`, recognized canonical primitives and
+/// containers get structural forms, and unknown bare names become nominal guesses. Qualified
+/// nominals use the first path segment's import identity and the last segment's type name; generic
+/// qualified forms are unsupported. Unknown applied types return `None` rather than a guessed
+/// application. Type access modes are handled only by the parameter-specific wrapper above.
+///
+/// Two-member unions with `nihil` become `Option`; larger unions remain explicit. Callable and
+/// aggregate children must all snapshot successfully. Unsupported syntax or child/index failures
+/// return `None` for the caller to omit the enclosing signature/member; no diagnostic is emitted.
 fn interface_type_from_type_expr(
     ty: &TypeExpr,
     interner: &crate::lexer::Interner,
@@ -2803,7 +3097,9 @@ fn interface_type_from_type_expr(
 /// Mirrors the analysis-side `snapshot_interface_index`: declared `size`
 /// parameters remain symbolic, affine offsets and exact constant division
 /// retain structured nodes, and `[R, C]` shapes remain tuples. Concrete
-/// arithmetic is folded only after natural-range and exactness checks.
+/// arithmetic is folded only after natural-range and exactness checks. `None` rejects inference
+/// holes, negative/whole-shape lifts, zero or inexact literal division, and arithmetic overflow;
+/// symbolic division remains structured for later semantic handling.
 fn interface_index_snapshot(figura: &FiguraExpr, interner: &crate::lexer::Interner) -> Option<InterfaceIndexSnapshot> {
     match figura {
         FiguraExpr::Literal(value) => Some(InterfaceIndexSnapshot::Literal(*value)),
@@ -2855,6 +3151,9 @@ fn interface_index_snapshot(figura: &FiguraExpr, interner: &crate::lexer::Intern
     }
 }
 
+/// Peel nested additions/subtractions into a checked signed offset and return the residual base.
+/// Mutates the caller's accumulator; overflow returns `None`, so callers must discard that partial
+/// offset on failure. Natural-range validation happens after combining it with any literal base.
 fn interface_figura_affine_base<'a>(figura: &'a FiguraExpr, offset: &mut i128) -> Option<&'a FiguraExpr> {
     match figura {
         FiguraExpr::Add(value, amount) => {
@@ -2869,10 +3168,9 @@ fn interface_figura_affine_base<'a>(figura: &'a FiguraExpr, offset: &mut i128) -
     }
 }
 
-/// Nominal snapshot for a name declared in the snapshotting module itself
-/// (or unknown): local names bind to the module's own canonical identity so
-/// same-named classes across providers never collide in the consumer's
-/// name-keyed table.
+/// Preserve a local nominal's exact category and optional module identity.
+/// Unknown names use `Struct` with `kind_guessed: true` and no identity, allowing remapping to
+/// distinguish an unverified syntax guess from an authoritative local declaration.
 fn nominal_snapshot(
     name: &str,
     nominal_kinds: &BTreeMap<String, InterfaceNominalKind>,
@@ -2913,6 +3211,12 @@ fn nominal_snapshot_qualified(
     })
 }
 
+/// Strict discovery pre-parse yielding a program and its owning interner, without diagnostics.
+///
+/// Peels frontmatter and rejects any lexical/parse error or missing program. A supplied pack is
+/// used directly; otherwise loads `driver::default_code_pack` from a fresh default configuration,
+/// not the caller's session. `None` therefore covers peel/default-pack/lex/parse failure alike.
+/// Full driver analysis remains responsible for reporting the source failure.
 fn parse_program_for_namespace_exports(
     name: &str,
     source: &str,
@@ -2938,9 +3242,12 @@ fn parse_program_for_namespace_exports(
     Some((program?, interner))
 }
 
+/// Import resolution is owned by `crate::import_resolve`; retain this path for program callers.
 pub(crate) use crate::import_resolve::resolve_namespace_import;
 
-/// One implendum method as an importable signature (bodyless).
+/// Snapshot a bodyless contract method using the contract's in-scope generic names.
+/// Unsupported signature types drop this method; absent result/error types become `vacuum`/`None`.
+/// No method-specific generic descriptors, device contract, or unavailable gates are projected.
 fn interface_method_from_ast(
     method: &crate::syntax::InterfaceMethod,
     interner: &crate::lexer::Interner,
@@ -2991,6 +3298,8 @@ fn interface_method_from_ast(
     })
 }
 
+/// Recognize dedicated posture annotations and canonical statement/braced family names.
+/// The caller supplies the canonical family spelling; no reader-locale resolution occurs here.
 fn annotations_include_callable_family(
     annotations: &[Annotation],
     interner: &crate::lexer::Interner,
@@ -3012,8 +3321,8 @@ fn annotations_include_callable_family(
 /// `@ nucleum` (or the reader-locale `@ kernel` spelling) sets the role, the
 /// `@ publica` tier sets launch visibility, and a missing declaration body is
 /// an explicit [`InterfaceBodyChannel::Missing`] — never a silent
-/// signature-only export. Conflicting nucleum annotations yield no contract
-/// (mirroring the HIR role-exclusivity check).
+/// signature-only export. No nucleum annotation or conflicting kernel/fragment roles returns
+/// `None`; repeated annotations with the same role are accepted by this snapshot probe.
 fn device_contract_from_stmt(
     stmt: &Stmt,
     decl: &crate::syntax::FuncDecl,
@@ -3051,6 +3360,12 @@ fn device_contract_from_stmt(
     Some(InterfaceDeviceContract { role, visibility, body })
 }
 
+/// Project an `annotatio`-marked class as a portable annotation target and supported field schema.
+///
+/// The first marker selects the target, defaulting to `functio` if its payload cannot be read.
+/// Supported scalar fields become optional for `sponte`, a `nihil` union member, or any
+/// initializer; unsupported fields are omitted. The syntax path leaves `qualified_identity: None`
+/// for later semantic identity installation. A class without a marker returns `None`.
 fn annotation_contract_from_stmt(
     stmt: &Stmt,
     decl: &ClassDecl,
@@ -3079,6 +3394,7 @@ fn annotation_contract_from_stmt(
     Some(InterfaceAnnotationContract { target, fields, qualified_identity: None })
 }
 
+/// Recognize canonical `annotatio` in statement/braced syntax, without interpreting its payload.
 fn is_annotatio(annotation: &Annotation, interner: &crate::lexer::Interner) -> bool {
     match &annotation.kind {
         AnnotationKind::Braced(braced) => interner.resolve(braced.name.name) == "annotatio",
@@ -3087,6 +3403,8 @@ fn is_annotatio(annotation: &Annotation, interner: &crate::lexer::Interner) -> b
     }
 }
 
+/// Read a braced `target` or use `functio` for empty markers and missing/unreadable braced values.
+/// Nonempty statement arguments are not decoded and return `None` for the caller's default.
 fn annotatio_target(annotation: &Annotation, interner: &crate::lexer::Interner) -> Option<String> {
     match &annotation.kind {
         AnnotationKind::Statement(stmt) if stmt.args.is_empty() => Some("functio".to_owned()),
@@ -3101,6 +3419,8 @@ fn annotatio_target(annotation: &Annotation, interner: &crate::lexer::Interner) 
     }
 }
 
+/// Accept an annotation target as an identifier, string literal, or unapplied named type.
+/// Other expressions/types have no spelling-level target representation and return `None`.
 fn annotatio_target_field_value(value: &AnnotationFieldValue, interner: &crate::lexer::Interner) -> Option<String> {
     match value {
         AnnotationFieldValue::Expr(expr) => match &expr.kind {
@@ -3115,6 +3435,9 @@ fn annotatio_target_field_value(value: &AnnotationFieldValue, interner: &crate::
     }
 }
 
+/// Admit a known scalar contract-field spelling, optionally unioned with `nihil`.
+/// Returns the scalar spelling and whether `nihil` occurred. A union must contain exactly one
+/// recognized non-`nihil` member; compound types, multiple scalar members, and unknown names fail.
 fn contract_field_type_spelling(ty: &TypeExpr, interner: &crate::lexer::Interner) -> Option<(String, bool)> {
     match &ty.kind {
         TypeExprKind::Named(name, params) if params.is_empty() => {
@@ -3148,13 +3471,11 @@ fn contract_field_type_spelling(ty: &TypeExpr, interner: &crate::lexer::Interner
     }
 }
 
-/// Pre-check: reject import specifiers that `validate_import_paths` would later
-/// reject, so resolution + filesystem I/O never touch policy-illegal targets.
+/// Reject slash-delimited parent traversal, Unix absolute paths, and drive-like `x:` prefixes.
 ///
-/// Mirrors the checks in `crate::semantic::passes::import_path::validate_import_paths`.
-/// Traversal and absolute-path guards shared by the direct contract walk and
-/// the transitive same-package walk. Scheme allowlisting stays in
-/// [`import_contract_path_allowed`].
+/// Shared by direct and transitive discovery before resolver I/O. This is a spelling guard, not
+/// filesystem containment or complete import validation; the resolver owns canonical containment
+/// and semantic `validate_import_paths` owns diagnostics. Form admission is separate below.
 fn import_path_shape_allowed(path: &str) -> bool {
     !(path == ".."
         || path.starts_with("../")
@@ -3164,11 +3485,17 @@ fn import_path_shape_allowed(path: &str) -> bool {
         || path.chars().nth(1) == Some(':'))
 }
 
+/// Split exactly one colon with nonempty provider/module parts, without validating either part.
+/// Used to distinguish structured provider-resolution failures from silent non-provider misses.
 fn provider_segments(path: &str) -> Option<(&str, &str)> {
     path.split_once(':')
         .filter(|(provider, module)| !provider.is_empty() && !module.is_empty() && !module.contains(':'))
 }
 
+/// Admit direct-discovery forms after the shared traversal/absolute guard.
+/// Accepts `./`, one nonempty provider colon, or any `§` prefix when templates are configured.
+/// This does not validate a template's name, holes, or contents, nor provider identifier syntax;
+/// those remain resolver/semantic checks. Bare source-root forms are not direct-discovery inputs.
 fn import_contract_path_allowed(path: &str, templates: Option<&BTreeMap<String, String>>) -> bool {
     if !import_path_shape_allowed(path) {
         return false;
