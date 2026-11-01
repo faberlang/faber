@@ -134,6 +134,7 @@ fn verify_resolves_its_inputs_manifest_library_home() {
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
+        // ALLOW_DIAGNOSTIC_RENDER_TEXT: asserts the PKG001 code is absent, not message text.
         !stderr.contains("PKG001"),
         "verify ignored its input's [paths] library_home: {stderr}"
     );

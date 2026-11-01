@@ -708,12 +708,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
-        let missing_policy =
-            if matches!(self.types.get(source_ty), Type::Primitive(Primitive::Json)) {
-                MissingFieldPolicy::Json
-            } else {
-                MissingFieldPolicy::Valor
-            };
+        let missing_policy = if matches!(
+            self.types.get(self.resolve_conversion_target(source_ty)),
+            Type::Primitive(Primitive::Json)
+        ) {
+            MissingFieldPolicy::Json
+        } else {
+            MissingFieldPolicy::Valor
+        };
         match value {
             Value::Struct(source_def, cell) if source_def == def_id => {
                 Ok(Value::Struct(source_def, cell))
@@ -962,6 +964,22 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
         missing_policy: MissingFieldPolicy,
     ) -> Result<Value, RunnerError> {
+        // Nullable fields use the same nil carrier whether their semantic
+        // type is an Option, a nullable union, or an alias of either. Decode
+        // present payloads through the ordinary dynamic rules so invalid
+        // values still fail at this boundary.
+        if let Some(inner) = self.types.nullable_inner(target) {
+            return match value {
+                Value::Nil => Ok(Value::Nil),
+                value => self.extract_dynamic_value_for_type(
+                    value,
+                    inner,
+                    struct_defaults,
+                    span,
+                    missing_policy,
+                ),
+            };
+        }
         // An alias target decodes as the type it names, the same resolution
         // the static `↦` path applies before it reads its target row.
         let target = self.resolve_conversion_target(target);
@@ -1239,14 +1257,23 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         target: TypeId,
         missing_policy: MissingFieldPolicy,
     ) -> Option<Value> {
+        let nullable = match missing_policy {
+            MissingFieldPolicy::Json => {
+                self.types.nullable_inner(target).is_some()
+                    || matches!(self.types.get(target), Type::Primitive(Primitive::Nihil))
+            }
+            MissingFieldPolicy::Valor => matches!(
+                self.types.get(target),
+                Type::Primitive(Primitive::Nihil) | Type::Option(_)
+            ),
+        };
+        if nullable {
+            return Some(Value::Nil);
+        }
         if matches!(missing_policy, MissingFieldPolicy::Json) {
-            return match self.types.get(target) {
-                Type::Primitive(Primitive::Nihil) | Type::Option(_) => Some(Value::Nil),
-                _ => None,
-            };
+            return None;
         }
         match self.types.get(target) {
-            Type::Primitive(Primitive::Nihil) | Type::Option(_) => Some(Value::Nil),
             Type::Primitive(Primitive::Bivalens) => Some(Value::Bool(false)),
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
                 Some(Value::Int(0))

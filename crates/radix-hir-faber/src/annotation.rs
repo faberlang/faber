@@ -41,6 +41,44 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Annotation run of one function declaration. Identical to
+    /// [`Self::write_hir_annotations`], except that the kernel marker can be
+    /// left out: when the declaration re-emits the keyword kernel head, the
+    /// marker rides the head word instead of an annotation line (operator
+    /// ruling 2026-10-30). The run keeps its authored ordinals — a skipped
+    /// marker never renumbers the later annotations, whose type-valued fields
+    /// are keyed by the authored position.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn write_function_annotations(
+        &self,
+        annotations: &[HirAnnotation],
+        skip_kernel_marker: bool,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        owner: Option<DefId>,
+        writer: &mut CodeWriter,
+    ) {
+        for (annotation_ordinal, annotation) in annotations.iter().enumerate() {
+            if skip_kernel_marker && self.is_nucleum_annotation(annotation) {
+                continue;
+            }
+            self.write_hir_annotation(
+                annotation,
+                owner,
+                self.slot_ordinal(annotation_ordinal, "annotation count"),
+                names,
+                surface,
+                writer,
+            );
+            writer.newline();
+        }
+    }
+
+    /// Whether `annotation` is the kernel marker family (`@ nucleum`).
+    pub(super) fn is_nucleum_annotation(&self, annotation: &HirAnnotation) -> bool {
+        self.interner.resolve(annotation.family) == "nucleum"
+    }
+
     // Entry point for one annotation: `owner` and `annotation_ordinal` name
     // the site its type-valued fields are re-emitted against.
     pub(super) fn write_hir_annotation(
