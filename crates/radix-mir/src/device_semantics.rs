@@ -8,7 +8,7 @@
 //! omits — which buffer holds which logical value, which launch performed
 //! which logical write, what may run when, which gradients belong to which
 //! parameters, and how storage becomes defined and observable — lives here,
-//! alongside the program in `DeviceSemantics`, validated fail-closed by
+//! alongside the program in [`DeviceSemantics`], validated fail-closed by
 //! [`DeviceSemantics::validate`]. Every fact is **carried**, never
 //! reconstructed from names, shapes, binding positions, or declaration
 //! order.

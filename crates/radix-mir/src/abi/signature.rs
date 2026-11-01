@@ -281,7 +281,7 @@ fn scan_tensor_element_count(
 /// axis-extent guard and a single-lane body runs one invocation, so neither
 /// dispatches per element — and a run-time-shaped surface outside the
 /// elementwise rule keeps the pre-U2 skip. A whole-grid reduction
-/// (`MirIntrinsic::FilumReduce` in its grid form) and a whole-source scan
+/// ([`MirIntrinsic::FilumReduce`] in its grid form) and a whole-source scan
 /// ([`MirIntrinsic::Scan`]) are the contract-bearing collectives of that
 /// law in their lane-form spellings, not `Collection` intrinsics: they are
 /// excluded here by their node, because a singleton source (`[1] -> [1]`)

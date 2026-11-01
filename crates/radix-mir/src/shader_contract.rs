@@ -12,7 +12,7 @@
 //! [`MirAbiError`] — including the depth-compare table, which must error
 //! rather than degrade to `Never`.
 //!
-//! Builders project the records onto `MirKernelReflection` and
+//! Builders project the records onto [`MirKernelReflection`] and
 //! [`MirGraphicsPipelineReflection`].
 
 use crate::{
@@ -425,7 +425,7 @@ pub fn bound_resource_reflection_from_shader_contract(
     }
 }
 
-/// Build a vertex-stage entry `MirKernelReflection` from a vertex-layout
+/// Build a vertex-stage entry [`MirKernelReflection`] from a vertex-layout
 /// contract.
 ///
 /// # Errors
@@ -443,7 +443,7 @@ pub fn vertex_entry_from_shader_contract(
     MirKernelReflection::vertex_entry(function, entry_name, vertex_inputs, resources)
 }
 
-/// Build a source-annotation vertex-stage entry `MirKernelReflection` from a
+/// Build a source-annotation vertex-stage entry [`MirKernelReflection`] from a
 /// vertex-layout contract: provenance is the resolved source definition.
 ///
 /// # Errors
@@ -460,7 +460,7 @@ pub fn source_vertex_entry_from_shader_contract(
     Ok(entry)
 }
 
-/// Build a fragment-stage entry `MirKernelReflection` from a varying +
+/// Build a fragment-stage entry [`MirKernelReflection`] from a varying +
 /// fragment-output contract.
 ///
 /// # Errors
@@ -490,7 +490,7 @@ pub fn fragment_entry_from_shader_contract(
     )
 }
 
-/// Build a source-annotation fragment-stage entry `MirKernelReflection` from
+/// Build a source-annotation fragment-stage entry [`MirKernelReflection`] from
 /// a varying + fragment-output contract.
 ///
 /// # Errors

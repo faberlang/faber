@@ -276,8 +276,8 @@ pub struct MirKernelWorkgroupCount {
 /// effective workgroup (D-A1, delivery D-W6-A1).
 ///
 /// The single shared semantics every reflection consumer applies after
-/// `MirKernelReflection::from_signature` via
-/// `MirKernelReflection::apply_effective_workgroup`:
+/// [`MirKernelReflection::from_signature`] via
+/// [`MirKernelReflection::apply_effective_workgroup`]:
 /// - **matmul** (`TensorMatMul`, `TensorQuantizedMatMul`,
 ///   `TensorGroupedMatMul`): `dispatch_size` is the tile grid (one
 ///   workgroup per output tile) — the count is `dispatch_size` verbatim;
