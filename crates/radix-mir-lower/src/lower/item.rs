@@ -1,17 +1,21 @@
-//! Top-level item selection for MIR lowering.
+//! Select executable declarations from analyzed HIR items for MIR construction.
 //!
-//! MIR lowering is currently function-body centered: struct, enum, interface,
-//! type-alias, and import declarations provide context maps, but they do not
-//! produce standalone executable MIR items. This module keeps that policy
-//! separate from expression and statement lowering so unsupported top-level
-//! executable surfaces fail in a single, visible place.
+//! `MirLowerer::lower` collects whole-module maps before constructing this visitor. Inputs
+//! are source-ordered HIR items and the matching `BodyLoweringContext`; function signatures,
+//! type IDs, symbols, and declaration metadata must come from that same analysis. This pass
+//! delegates free functions and struct methods to `MirLowerer`, appending functions,
+//! synthetic companions, and any diagnostics to its in-memory state.
 //!
-//! SUPPORTED SURFACE
-//! =================
-//! Functions lower into [`MirFunction`] values through [`MirLowerer`]. Structs,
-//! enums, interfaces, type aliases, and imports are intentionally skipped here
-//! because their data has already been harvested by context collection. Other
-//! item kinds are reported as unsupported rather than silently discarded.
+//! Unavailable declarations and generic AIR source templates are not executable bodies
+//! here. Other declarations (including constants) emit no standalone MIR in this visitor;
+//! their uses and metadata are handled by context collection and expression lowering.
+//! Structs still contribute their methods in declaration order. Entry-block lowering runs
+//! separately after this pass in `lower.rs`, followed by whole-program processing/validation.
+//!
+//! This is selection, not another semantic walk: it does not descend into function bodies
+//! with `HirVisitor` or independently validate declarations it skips. Delegated lowering
+//! accumulates `MirError`s rather than returning a result from the visitor. There is no
+//! file I/O, process launch, or execution of the produced MIR.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
@@ -21,15 +25,21 @@ use radix_hir::visit::HirVisitor;
 /// Visitor that lowers the MIR-producing subset of HIR items.
 ///
 /// The pass borrows whole-unit context collected before item lowering. It does
-/// not discover semantic facts itself; it decides which HIR items are executable
-/// MIR inputs and delegates supported functions to the main lowerer.
+/// not discover semantic facts itself; it selects free functions and struct methods for
+/// the main lowerer. The borrows keep the lowerer and its context maps together for the
+/// visit; output and errors accumulate in `lowerer`, not in a returned program.
 pub(super) struct ItemLoweringPass<'lowerer, 'unit, 'maps> {
+    /// Destination for emitted functions and diagnostics; also supplies the analyzed HIR.
     lowerer: &'lowerer mut MirLowerer<'unit>,
+    /// Previously collected maps used by every body selected during this visit.
     body_ctx: &'maps BodyLoweringContext<'maps, 'unit>,
 }
 
 impl<'lowerer, 'unit, 'maps> ItemLoweringPass<'lowerer, 'unit, 'maps> {
-    /// Create an item-lowering visitor for one whole-unit lowering run.
+    /// Borrow a lowerer and the already-collected body context for its analyzed module.
+    ///
+    /// Both arguments must describe the same HIR, type arena, and symbols. Construction
+    /// itself emits no functions or diagnostics.
     pub(super) fn new(
         lowerer: &'lowerer mut MirLowerer<'unit>,
         body_ctx: &'maps BodyLoweringContext<'maps, 'unit>,
@@ -39,8 +49,10 @@ impl<'lowerer, 'unit, 'maps> ItemLoweringPass<'lowerer, 'unit, 'maps> {
 
     /// Visit source items in HIR order and lower the MIR-producing subset.
     ///
-    /// Source order becomes MIR function order for now, which keeps dumps stable
-    /// and makes unsupported-item diagnostics deterministic.
+    /// Free functions and methods retain source traversal order, with synthetic functions
+    /// inserted by the delegated lowerer next to their parent. An empty item list emits
+    /// nothing here; it does not suppress the separately lowered module entry block.
+    /// Errors remain in the lowerer for the whole-program failure check.
     pub(super) fn lower_items(&mut self) {
         let items = &self.lowerer.unit.hir.items;
         for item in items {
@@ -50,6 +62,10 @@ impl<'lowerer, 'unit, 'maps> ItemLoweringPass<'lowerer, 'unit, 'maps> {
 }
 
 impl HirVisitor for ItemLoweringPass<'_, '_, '_> {
+    /// Select this declaration without recursively walking its children.
+    ///
+    /// Bodies must be visited by a fresh function builder, while methods require their
+    /// enclosing struct's receiver metadata; the generic HIR walker supplies neither.
     fn visit_item(&mut self, item: &HirItem) {
         // A declaration-only `@ nondum` function has no body to lower; every
         // use was refused by semantic analysis.
@@ -80,6 +96,8 @@ impl HirVisitor for ItemLoweringPass<'_, '_, '_> {
                         .lower_method(item, strukt, method, self.body_ctx);
                 }
             }
+            // These declarations have no standalone executable MIR item. Their absence
+            // here is not a claim that expression lowering supports every possible use.
             HirItemKind::Enum(_)
             | HirItemKind::Interface(_)
             | HirItemKind::TypeAlias(_)

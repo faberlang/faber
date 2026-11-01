@@ -1,39 +1,56 @@
-//! Expression dispatch for HIR-to-MIR lowering.
+//! Dispatch typed HIR expressions into the function builder's MIR operations.
 //!
-//! This module is the expression-facing boundary of the function builder. It
-//! maps the HIR expression taxonomy onto narrower lowering routines that own
-//! particular MIR contracts: value creation, addressable-place projection,
-//! control-flow construction, aggregate construction, and runtime/intrinsic
-//! calls. The dispatch is deliberately explicit so unsupported HIR shapes stay
-//! visible as diagnostics instead of being silently approximated in MIR.
+//! `HirExpressionLoweringVisitor` separates shape dispatch from the implementations in
+//! `lower.rs`, `place.rs`, `aggregate.rs`, `control.rs`, `runtime.rs`, and `callable.rs`.
+//! This file also handles a few boundary cases: static/imported constant reads, copy-into
+//! and marked-copy intrinsics, and routing of pre-scanned device lane reductions.
 //!
-//! ERROR STRATEGY
-//! ==============
-//! MIR lowering only consumes HIR that semantic analysis has already typed and
-//! resolved. When a shape is not represented in MIR yet, or when required type
-//! information is absent, this layer records a `MirError` and returns `None`.
-//! That fail-closed behavior prevents later codegen from guessing about
-//! upstream semantic facts.
+//! Input expressions must carry the semantic types required by their lowering routines;
+//! definition IDs, symbols, conversion routes, and side tables must match the builder's
+//! analyzed module and arenas. Dispatch uses analyzed routes before intrinsic conversion
+//! lowering and does not perform name resolution or redo typechecking.
+//!
+//! Output is an operand plus mutations to function-local storage and CFG state, and possibly
+//! synthetic functions/closure metadata. `Some(Unit)` represents an effect-only result;
+//! `None` can mean failed lowering or an intentional control transfer such as throw/panic.
+//! Even a returned operand does not prove the current block is open. The caller must use
+//! the builder's frontier state, not the presence of a value, to decide whether to emit more.
+//!
+//! Unsupported forms and missing required facts generally append `MirError`s. Delegates
+//! can also propagate `None` without another diagnostic, and mutations are not rolled back.
+//! `lower.rs` owns final error rejection and MIR validation before interpreter, image, or
+//! native consumers. Runtime/host effects are only represented here: lowering does not read
+//! stdin, write program output, open resources, or launch the emitted calls.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
 use super::*;
 use radix_hir::HirCallArg;
 
-/// Visitor contract for lowering a HIR expression when the caller needs a MIR
-/// operand.
+/// Expression-to-operand dispatch with overridable hooks for individual HIR shapes.
 ///
-/// The default dispatcher encodes the supported expression set for this MIR
-/// phase. Implementors may return places, temps, constants, or runtime values,
-/// but they must report unsupported forms through `MirError` rather than
-/// manufacturing placeholder MIR.
+/// Callers provide analyzed HIR and coherent semantic context. The default dispatcher
+/// borrows child expressions without evaluating them; each hook owns evaluation order,
+/// storage, and any required control flow. `expr` normally denotes the entire expression,
+/// supplying its result type and diagnostic span, rather than another child to evaluate.
+///
+/// Hooks return constants, places, or temps usable in the resulting CFG context. `Some`
+/// is not a validation token or a guarantee of an open block. `None` means no usable
+/// operand: implementations must distinguish diagnostics from intentional divergence in
+/// their own state. Effect-only success uses the unit constant, not `None`.
+///
+/// The `FunctionBuilder` implementation appends MIR and `MirError`s to itself and does
+/// not undo partial work on failure. Unsupported forms must be diagnosed rather than
+/// replaced with fabricated values; shared type/identity preconditions apply to every
+/// hook below. The dispatcher itself neither validates MIR nor executes runtime effects.
 pub trait HirExpressionLoweringVisitor {
-    /// Lower a typed HIR expression into the operand form expected by MIR users.
+    /// Select the hook for `expr` without eagerly visiting its children.
     ///
-    /// Control-producing expressions may still terminate or switch the current
-    /// block as part of producing their operand. Callers must therefore treat a
-    /// `None` result as both "no value" and "current CFG state may have been
-    /// intentionally sealed after a diagnostic."
+    /// Conversion routes take priority over interval clamps and intrinsic conversions;
+
+    /// coalescing has its own hook so recovery evaluation need not be eager. Unhandled
+    /// HIR variants reach `visit_unsupported_expr`. Returns the hook's operand/absence
+    /// unchanged, including intentional divergence and any change of the CFG frontier.
     fn lower_expr_value(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.visit_path_expr(*def_id, expr),
@@ -81,8 +98,8 @@ pub trait HirExpressionLoweringVisitor {
                 };
                 self.visit_conversio_expr(source, target_ty, params, recovery.as_deref(), implicit.clone(), expr)
             }
-            // inf-wn: the implicit bounded → `inf` widening is the authored
-            // `↦ inf` row (ruling 40, row 1): total, canonical carrier unchanged.
+            // Implicit widening shares the explicit conversion path; it introduces
+            // neither conversion parameters nor a recovery expression.
             HirExpressionKind::Widen { operand, to, .. } => {
                 self.visit_conversio_expr(operand, *to, &[], None, None, expr)
             }
@@ -153,9 +170,25 @@ pub trait HirExpressionLoweringVisitor {
         }
     }
 
+    /// Resolve a semantic definition to its binding, constant, or callable operand.
+    ///
+    /// `def_id` is already resolved in this module; this is not a textual-name lookup.
     fn visit_path_expr(&mut self, def_id: DefId, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Materialize a literal using `expr`'s analyzed type and source span.
+    ///
+    /// The literal payload and any interned symbols must belong to the input arenas.
     fn visit_literal_expr(&mut self, literal: &HirLiteral, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower a unary operation with its operand and the whole expression's result type.
+    ///
+    /// The hook, not the dispatcher, evaluates `operand` and selects scalar or lifted MIR.
     fn visit_unary_expr(&mut self, op: HirUnOp, operand: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower a non-coalescing binary expression without losing its evaluation rules.
+    ///
+    /// The hook handles short-circuit versus eager/lifted forms; dispatch does not evaluate
+    /// `lhs` or `rhs` in advance. Coalescing is sent to `visit_coalesce_expr` instead.
     fn visit_binary_expr(
         &mut self,
         op: HirBinOp,
@@ -163,12 +196,26 @@ pub trait HirExpressionLoweringVisitor {
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower optional fallback selection, or a pre-scanned coalesced grid reduction.
+    ///
+    /// Ordinary scalar fallback effects must run only on absence; grid reductions instead
+    /// carry `rhs` as their identity. The builder distinguishes these using lane-region metadata.
     fn visit_coalesce_expr(
         &mut self,
         lhs: &HirExpression,
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower a resolved call, preserving argument order, modes, and alternate exits.
+    ///
+    /// `type_args` is empty when no explicit type arguments are carried. `conversion` names
+    /// the conversion arm for propagating a call's error to the enclosing function's error
+    /// channel, not a conversion of its success result. `None` supplies no call-site arm;
+
+    /// the builder can still consult registered error conversions. Failable calls may split
+    /// the CFG rather than emit an ordinary call statement.
     fn visit_call_expr(
         &mut self,
         callee: &HirExpression,
@@ -177,18 +224,32 @@ pub trait HirExpressionLoweringVisitor {
         conversion: Option<DefId>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Emit a copy into the target's existing tensor storage, not a rebinding.
+    ///
+    /// The builder evaluates `target` before `value`, once each, then emits `TensorCopyInto`.
+    /// With the analyzed vacuum result type, success returns the unit constant.
     fn visit_copy_into_expr(
         &mut self,
         target: &HirExpression,
         value: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower insertion of `item` into the analyzed `sink` through the sink operation.
+    ///
+    /// The hook owns evaluation and provider/runtime selection; dispatch does not execute I/O.
     fn visit_sink_into_expr(
         &mut self,
         sink: &HirExpression,
         item: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower a method call using the analyzed receiver and interned method name.
+    ///
+    /// `generic_args` may be empty. `conversion` optionally carries the error-propagation
+    /// conversion arm, as for direct calls; it does not convert the method's success result.
     fn visit_method_call_expr(
         &mut self,
         receiver: &HirExpression,
@@ -198,35 +259,79 @@ pub trait HirExpressionLoweringVisitor {
         conversion: Option<DefId>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Read a field, including constants that have no instance-storage projection.
+    ///
+    /// The builder checks local static initializers, imported static initializers, and imported
+    /// module constants before ordinary field lowering. Missing local static initialization
+    /// is diagnosed; otherwise the resolved initializer/value is lowered at the read site.
     fn visit_field_expr(&mut self, object: &HirExpression, name: Symbol, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower an indexed read with the collection's analyzed indexing contract.
+    ///
+    /// The result may be a projected place or an intrinsic result; callers must not assume
+    /// that every collection read becomes an MIR `Index` projection.
     fn visit_index_expr(
         &mut self,
         object: &HirExpression,
         index: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower the analyzed optional-chain operation without reading an absent payload.
+    ///
+    /// `chain` describes the operation to apply when `object` is present.
     fn visit_optional_chain_expr(
         &mut self,
         object: &HirExpression,
         chain: &HirOptionalChainKind,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower the analyzed non-null access or unwrap of `object`.
+    ///
+    /// `chain` selects the HIR access form; the hook owns the corresponding unwrap behavior.
     fn visit_non_null_expr(
         &mut self,
         object: &HirExpression,
         chain: &HirNonNullKind,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower a value-side copy marker as a deep duplicate of `inner`.
+    ///
+    /// The builder emits `Duplicate` with the outer expression's type; it does not merely
+    /// forward the original place or rerun semantic ownership analysis.
     fn visit_marked_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Construct the empty collection selected by `expr`'s analyzed type.
+    ///
+    /// This is not the unit/vacuum value; unsupported or missing collection types fail lowering.
     fn visit_vacua_expr(&mut self, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Construct an array from source-ordered elements, retaining spread metadata.
+    ///
+    /// An empty element list is a legitimate typed aggregate, not missing analysis.
     fn visit_array_expr(&mut self, elements: &[HirArrayElement], expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Construct the resolved struct from named source field expressions.
+    ///
+    /// `def_id` identifies the struct in the collected field maps; omitted-field behavior
+    /// belongs to aggregate lowering, not this dispatcher.
     fn visit_struct_expr(
         &mut self,
         def_id: DefId,
         fields: &[(Symbol, HirExpression)],
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Construct a typed tuple from its ordered items, including the empty tuple.
     fn visit_tuple_expr(&mut self, items: &[HirExpression], expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower aggregate construction/conversion into the analyzed `target` type.
+    ///
+    /// `entries == None` means no object-field list was carried, not an empty object list.
+    /// The aggregate lowerer checks which source/target combinations need entries.
     fn visit_verte_expr(
         &mut self,
         source: &HirExpression,
@@ -234,31 +339,61 @@ pub trait HirExpressionLoweringVisitor {
         entries: Option<&Vec<HirObjectField>>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Emit the diagnostic/output operation selected by `kind` with ordered arguments.
+    ///
+    /// This constructs runtime calls; it does not print during compilation.
     fn visit_scribe_expr(
         &mut self,
         kind: HirScribeKind,
         args: &[HirExpression],
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower an interned interpolation template and its ordered substitution expressions.
+    ///
+    /// `template` must resolve in the matching interner; no substitutions is a valid list.
     fn visit_scriptum_expr(
         &mut self,
         template: Symbol,
         args: &[HirExpression],
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Format `value` using the interned, analyzed format specification `spec`.
+    ///
+    /// Formatting effects are represented by MIR, not performed by this hook at compile time.
     fn visit_format_expr(&mut self, value: &HirExpression, spec: Symbol, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower an assertion, with an optional authored failure message.
+    ///
+    /// `message == None` omits the message operand, leaving default reporting to the runtime;
+
+    /// it is not a missing type fact.
     fn visit_adfirma_expr(
         &mut self,
         cond: &HirExpression,
         message: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Open a stream for an interned route string and optionally attach an opener value.
+    ///
+    /// `route` belongs to the matching interner, not a definition-ID namespace. The builder
+    /// emits `SermoOpen` first; an opener is then lowered, converted to `valor`, and attached.
+    /// `opener == None` leaves the stream without that attachment. No stream is opened by
+    /// the compiler while constructing these calls.
     fn visit_ad_expr(
         &mut self,
         route: Symbol,
         opener: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Construct an interval with source-ordered endpoints and the supplied inclusion rule.
+    ///
+    /// `step == None` omits the explicit stride operand. Stride validity is checked where
+    /// the window is consumed, not by this dispatch layer.
     fn visit_interval_expr(
         &mut self,
         start: &HirExpression,
@@ -267,6 +402,11 @@ pub trait HirExpressionLoweringVisitor {
         kind: HirRangeKind,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Clamp `source` to the interval-valued `target` expression.
+    ///
+    /// `recovery` is an optional fallback, but the current builder rejects its presence
+    /// for interval clamps. Without it, the builder emits the interval-clamp intrinsic.
     fn visit_interval_clamp(
         &mut self,
         source: &HirExpression,
@@ -274,6 +414,13 @@ pub trait HirExpressionLoweringVisitor {
         recovery: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower a conversion without a preselected member-table/function route.
+    ///
+    /// `params` carries interned conversion parameters and may be empty. `recovery == None`
+    /// leaves failure to the conversion's ordinary exit. `implicit` identifies a checked
+    /// store boundary when present, not a second source expression. Device grid stores
+    /// can consume that boundary without materializing a wide intermediate.
     fn visit_conversio_expr(
         &mut self,
         source: &HirExpression,
@@ -283,6 +430,11 @@ pub trait HirExpressionLoweringVisitor {
         implicit: Option<radix_hir::HirStoreSite>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower the member-table or registered-function route chosen by typechecking.
+    ///
+    /// `recovery` is evaluated on failure where the route supports it; absence uses the
+    /// active alternate exit. The route is consumed as supplied, not selected again here.
     fn visit_conversio_route_expr(
         &mut self,
         source: &HirExpression,
@@ -290,7 +442,19 @@ pub trait HirExpressionLoweringVisitor {
         recovery: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower a block's statements and optional tail into its expression result.
+    ///
+    /// The builder uses unit for vacuum blocks and a shared destination for other results;
+
+    /// a missing tail is not a value for a non-vacuum result.
     fn visit_block_expr(&mut self, block: &HirBlock, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower a conditional and merge normal result paths through storage when needed.
+    ///
+    /// `then_catch == None` means no handler. `else_block == None` is allowed for a
+    /// statement-like result; value-producing conditionals require an else block, and the
+    /// current builder rejects a handler on a value-producing then branch.
     fn visit_si_expr(
         &mut self,
         cond: &HirExpression,
@@ -299,14 +463,35 @@ pub trait HirExpressionLoweringVisitor {
         else_block: Option<&HirBlock>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower analyzed scrutinees and ordered pattern arms into control flow.
+    ///
+    /// Bindings and tests belong to pattern lowering; source arm order remains significant.
     fn visit_discerne_expr(
         &mut self,
         scrutinees: &[HirExpression],
         arms: &[HirCasuArm],
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower a loop block, including the normalized post-test `fac ... dum` shape.
+    ///
+    /// The builder recognizes the post-test parts to send continue to the test rather
+    /// than the body head; other loop blocks repeat unconditionally. Only vacuum results
+    /// are accepted, not value-yielding loops.
     fn visit_loop_expr(&mut self, block: &HirBlock, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower a conditional loop, preserving repeated condition evaluation.
+    ///
+    /// The current builder rejects non-vacuum results rather than inventing a loop value.
     fn visit_dum_expr(&mut self, cond: &HirExpression, block: &HirBlock, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower collection iteration or the pre-scanned device lane region.
+    ///
+    /// `coordinates` is the ordered coordinate-binder list; empty means no coordinate
+    /// binders. `binding`/`name` identify the element local and `mutable` retains its HIR
+    /// posture. Host iteration remains sequential; device dispatch depends on the region
+    /// recorded before body lowering, not merely on the presence of a lane annotation.
     fn visit_itera_expr(
         &mut self,
         mode: HirIteraMode,
@@ -318,6 +503,12 @@ pub trait HirExpressionLoweringVisitor {
         block: &HirBlock,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower coordinated iteration over the ordered source and binder lists.
+    ///
+    /// The lists must retain the arity and identities established by semantic analysis;
+
+    /// the hook owns source evaluation, iteration control, and coordinate binding.
     fn visit_itera_lockstep_expr(
         &mut self,
         sources: &[HirExpression],
@@ -326,6 +517,10 @@ pub trait HirExpressionLoweringVisitor {
         body: &HirBlock,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower iteration over analyzed ranges with their ordered binders.
+    ///
+    /// `mutable` is the HIR binder posture; range/binder correspondence comes from analysis.
     fn visit_itera_range_expr(
         &mut self,
         ranges: &[HirExpression],
@@ -334,6 +529,14 @@ pub trait HirExpressionLoweringVisitor {
         body: &HirBlock,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower a reduction using its analyzed source, binders, and optional region metadata.
+    ///
+    /// `group` supplies grouping when present; `filum` is the lane binder when parallel
+    /// permission is carried. `binding` and `body` describe an explicit term computation;
+
+    /// absence uses the reduction's implicit form. `identity` carries an explicit identity
+    /// when present. Device grid/declared forms and sequential folds are selected by the builder.
     fn visit_reduction_expr(
         &mut self,
         op: radix_hir::HirReductionOp,
@@ -346,8 +549,16 @@ pub trait HirExpressionLoweringVisitor {
         identity: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower a scan by inspecting the complete analyzed scan expression.
+    ///
+    /// The whole node retains scan-specific grouping and total metadata for `scan.rs`.
     fn visit_scan_expr(&mut self, expr: &HirExpression) -> Option<MirOperand>;
 
+    /// Lower sorting with the analyzed direction and map-key/value source mode.
+    ///
+    /// `binding` and `body` jointly describe an optional key computation; their absence
+    /// means no explicit keyed body. The hook owns evaluation and temporary storage.
     fn visit_sort_expr(
         &mut self,
         direction: radix_hir::HirSortDirection,
@@ -357,8 +568,25 @@ pub trait HirExpressionLoweringVisitor {
         body: Option<&HirBlock>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Lower a body with a `cape` alternate-exit handler.
+    ///
+    /// The current builder supports the statement-like/vacuum result only and diagnoses
+    /// value-producing handled expressions instead of fabricating a joined value.
     fn visit_handled_expr(&mut self, body: &HirBlock, catch: &HirCape, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower a capture boundary that packages a body's normal or alternate result.
+    ///
+    /// The builder's trap stack and capture depth determine which failures are captured;
+
+    /// this is not a catch for runtime panics.
     fn visit_trap_expr(&mut self, body: &HirBlock, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower a failable body with a recovery expression evaluated only on failure.
+    ///
+    /// `err_ty` carries the analyzed alternate-channel type; its absence is diagnosed on
+    /// the ordinary call-default path. Kernel lowering instead admits only checked tensor
+    /// reads and emits a bounds-based select without unwinding.
     fn visit_call_default_expr(
         &mut self,
         body: &HirBlock,
@@ -366,9 +594,28 @@ pub trait HirExpressionLoweringVisitor {
         err_ty: Option<radix_semantic::TypeId>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Preserve the addressable place of `inner` for a shallow reference.
+    ///
+    /// Semantic borrow/access checks must already have run; the builder does not repeat them.
     fn visit_ref_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Read a shallow reference using the outer expression's result type.
+    ///
+    /// The builder materializes place operands into a temp and forwards other operands.
     fn visit_deref_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Emit the stdin-read intrinsic selected by the complete HIR read expression.
+    ///
+    /// The read-all/read-line distinction stays on `expr`; no input is read during lowering.
     fn visit_read_line_expr(&mut self, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower a closure to a synthetic function and, when needed, a capture environment.
+    ///
+    /// `ret_ty == None` requests the lowerer's inferred closure result type. `err_ty == None`
+    /// means no declared alternate exit. Parameters and body must share the analyzed IDs;
+
+    /// new functions and environment metadata accumulate in the builder alongside the operand.
     fn visit_clausura_expr(
         &mut self,
         params: &[radix_hir::HirParam],
@@ -377,13 +624,46 @@ pub trait HirExpressionLoweringVisitor {
         body: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Emit a yield intrinsic for `inner`, retaining the analyzed outer result type.
     fn visit_cede_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Evaluate an awaited payload carrier for effects and return unit, discarding its value.
     fn visit_tacebit_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Materialize an awaited success payload for an enclosing return.
+    ///
+    /// The builder returns unit for a vacuum payload; this hook itself does not emit the
+    /// enclosing function's return terminator.
     fn visit_reddet_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower the complete assignment with its store/transfer semantics.
+    ///
+    /// Pass the original HIR node so target evaluation and any tensor writeback are not
+    /// split into unrelated reads by the dispatcher.
     fn visit_assignment_expr(&mut self, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower a compound conversion assignment using the complete analyzed store node.
+    ///
+    /// The hook owns the destination seam and conversion failure behavior together.
     fn visit_conversio_assign_expr(&mut self, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Transfer `value` through the innermost capture/handler or the function error return.
+    ///
+    /// The builder returns `None` after a successful control transfer. With no permitted
+    /// alternate exit it records an unsupported error instead; `None` alone cannot distinguish
+    /// the two outcomes.
     fn visit_throw_expr(&mut self, value: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Emit a runtime panic and seal the current path unreachable.
+    ///
+    /// The builder returns `None`; this represents divergence, not a compiler panic.
     fn visit_panic_expr(&mut self, value: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Test an analyzed value against a semantic type with the requested polarity.
+    ///
+    /// Here `expr` is the tested child and `outer` supplies the result type/span. `positive`
+    /// selects membership versus its negation; null tests use the presence-test lowering.
     fn visit_type_check_expr(
         &mut self,
         positive: bool,
@@ -391,6 +671,11 @@ pub trait HirExpressionLoweringVisitor {
         expr: &HirExpression,
         outer: &HirExpression,
     ) -> Option<MirOperand>;
+
+    /// Reject a HIR form with no supported expression-lowering hook.
+    ///
+    /// The builder appends an unsupported `MirError` naming `kind` at `expr.span`, returns
+    /// `None`, and never substitutes a placeholder operand.
     fn visit_unsupported_expr(&mut self, kind: &HirExpressionKind, expr: &HirExpression) -> Option<MirOperand>;
 }
 
@@ -423,6 +708,8 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        // In a grid node the fallback is the identity contribution for inactive lanes,
+        // not an ordinary optional-value operation performed after the reduction.
         if self.is_lane_region(expr) {
             return self.lower_grid_reduce_coalesce(lhs, rhs, expr);
         }
@@ -446,9 +733,9 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         value: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        // `target ⇇ value`: the value is evaluated exactly once, then written
-        // through the target's existing storage by one `TensorCopyInto`. The
-        // statement itself produces no value operand.
+        // Keep the destination before the source in evaluation order. Reusing its
+        // storage is the point of this operation; assigning a new tensor would rebind it.
+        // The vacuum runtime-call helper returns unit rather than a value destination.
         let target_operand = self.lower_expr_value(target)?;
         let value_operand = self.lower_expr_value(value)?;
         let vacuum = self.expr_ty(expr)?;
@@ -657,6 +944,8 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         implicit: Option<radix_hir::HirStoreSite>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        // The admitted store boundary supplies the cell type to the grid node itself;
+        // lowering the reduction wide and then converting would add a device error path.
         if implicit.is_some()
             && recovery.is_none()
             && self.is_lane_region(expr)
