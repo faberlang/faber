@@ -2013,7 +2013,7 @@ fn extract_order_cycle(
 /// than a thread stack allows) and keeps the path position of every grey
 /// node in a map, so the back-edge test is constant time instead of a scan
 /// of the whole path per visit (quadratic over a long chain).
-fn cycle_from(
+pub(super) fn cycle_from(
     launch: LaunchId,
     dependents: &BTreeMap<LaunchId, BTreeSet<LaunchId>>,
     visited: &mut BTreeSet<LaunchId>,
@@ -2036,25 +2036,28 @@ fn cycle_from(
     if !visited.insert(launch) {
         return None;
     }
-    let mut enter =
-        |node: LaunchId,
-         on_path: &mut BTreeMap<LaunchId, usize>,
-         path: &mut Vec<LaunchId>,
-         stack: &mut Vec<(LaunchId, std::vec::IntoIter<LaunchId>)>| {
-            on_path.insert(node, path.len());
-            path.push(node);
-            let successors = dependents
-                .get(&node)
-                .into_iter()
-                .flatten()
-                .copied()
-                .collect::<Vec<_>>();
-            stack.push((node, successors.into_iter()));
-        };
+    let enter = |node: LaunchId,
+                 on_path: &mut BTreeMap<LaunchId, usize>,
+                 path: &mut Vec<LaunchId>,
+                 stack: &mut Vec<(LaunchId, std::vec::IntoIter<LaunchId>)>| {
+        on_path.insert(node, path.len());
+        path.push(node);
+        let successors = dependents
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>();
+        stack.push((node, successors.into_iter()));
+    };
     enter(launch, &mut on_path, path, &mut stack);
     while let Some(frame) = stack.last_mut() {
         let Some(next) = frame.1.next() else {
-            let (finished, _) = stack.pop().expect("frame just inspected");
+            let Some((finished, _)) = stack.pop() else {
+                path.clear();
+                on_path.clear();
+                return None;
+            };
             on_path.remove(&finished);
             path.pop();
             continue;
@@ -2069,56 +2072,6 @@ fn cycle_from(
         enter(next, &mut on_path, path, &mut stack);
     }
     None
-}
-
-#[cfg(test)]
-mod cycle_walk_tests {
-    use super::*;
-
-    fn launch(id: u32) -> LaunchId {
-        LaunchId(id)
-    }
-
-    /// A chain of launches with no cycle: the walk finishes (no overflow at
-    /// a depth no thread stack could recurse over) and leaves the path
-    /// empty, in time that stays linear in the chain length.
-    #[test]
-    fn a_long_acyclic_chain_walks_without_recursing() {
-        const LENGTH: u32 = 100_000;
-        let mut dependents: BTreeMap<LaunchId, BTreeSet<LaunchId>> = BTreeMap::new();
-        for id in 0..LENGTH - 1 {
-            dependents.insert(launch(id), [launch(id + 1)].into_iter().collect());
-        }
-        let mut visited = BTreeSet::new();
-        let mut path = Vec::new();
-        assert_eq!(
-            cycle_from(launch(0), &dependents, &mut visited, &mut path),
-            None
-        );
-        assert!(path.is_empty(), "the walk unwinds its path: {path:?}");
-    }
-
-    /// A back edge at the end of a long chain closes the cycle from its
-    /// first node: the witness is the path slice, each launch once.
-    #[test]
-    fn a_back_edge_over_a_long_chain_closes_the_exact_cycle() {
-        const LENGTH: u32 = 50_000;
-        const CYCLE_START: u32 = LENGTH - 10;
-        let mut dependents: BTreeMap<LaunchId, BTreeSet<LaunchId>> = BTreeMap::new();
-        for id in 0..LENGTH - 1 {
-            dependents.insert(launch(id), [launch(id + 1)].into_iter().collect());
-        }
-        dependents
-            .entry(launch(LENGTH - 1))
-            .or_default()
-            .insert(launch(CYCLE_START));
-        let mut visited = BTreeSet::new();
-        let mut path = Vec::new();
-        let cycle = cycle_from(launch(0), &dependents, &mut visited, &mut path)
-            .expect("the back edge closes a cycle");
-        let expected: Vec<LaunchId> = (CYCLE_START..LENGTH).map(launch).collect();
-        assert_eq!(cycle, expected);
-    }
 }
 
 /// Build the dependency-cycle witness of an extracted order cycle: the two

@@ -18,6 +18,9 @@ mod explain_render;
 // is live only for the contract tests.
 #[cfg_attr(not(test), allow(dead_code))]
 mod build_env;
+#[cfg(test)]
+#[path = "build_env_test.rs"]
+mod build_env_tests;
 pub mod input_shape;
 /// Best-effort prompt and in-memory rendering writes.
 pub mod io_buf;
