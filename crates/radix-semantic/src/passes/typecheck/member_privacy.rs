@@ -1,15 +1,21 @@
-//! Genus member visibility at access sites (DECISIONS D5.2, D5.3, D5.4, D9.2).
+//! Genus member visibility checks at reads, writes, and calls.
 //!
-//! Members are public by default. `@ privata` limits a member to its type:
-//! only the type's own methods (and field defaults) may read, write, or call
-//! it, from any instance of the type. `@ interna` limits a member to code in
-//! the declaring package; an imported genus reached through a cross-package
-//! binding exposes no `@ interna` member.
+//! Collection supplies field/method visibility tables, and imported declaration
+//! metadata supplies `cross_package_structs`. `item.rs` sets `current_member_owner`
+//! around a genus's methods and field defaults: private access requires that
+//! exact owner, even for another instance. Internal access instead requires that
+//! the owner is not marked cross-package. Unmarked members are public.
 //!
-//! Construction literals never reach these checks: any construction literal,
-//! from any file, may set a private field, and `Genus { … } ex p` copies it
-//! (D5.4, D15.2). A write through a union overlap reaches every member's
-//! field, so every member must declare the field with the same visibility.
+//! Access and call checking pass resolved receiver types and member symbols from
+//! the same arena/interner. Union accesses check each declared member; overlapping
+//! union writes additionally require equal declared visibility. Missing members
+//! are skipped here, leaving existence and type compatibility to `access.rs` and
+//! `call.rs`. Construction literals use separate rules in `aggregate.rs`: setting
+//! or copying private fields during construction is not an access checked here.
+//!
+//! Denials append `MemberInaccessible` diagnostics without rewriting HIR or
+//! declarations. Union expansion may intern variant types, and type resolution
+//! may compress substitutions. No files, processes, or runtime checks are involved.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -17,16 +23,26 @@ use super::*;
 use crate::passes::visibility_annotation::{hir_member_visibility, member_visibility_spelling};
 use radix_syntax::MemberVisibility;
 
-/// How an access site uses a member.
+/// Access operation used to choose the diagnostic for an unreachable member.
+///
+/// This does not encode mutability or existence: callers check those separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberAccess {
+    /// Observe a field, including a callable field used as a callee.
     Read,
+    /// Store through a field after construction.
     Write,
+    /// Invoke a declared method.
     Call,
 }
 
+/// Issue for an overlapping union write whose declarations disagree on visibility.
 const ISSUE_UNION_MEMBER_VISIBILITY_DIFFERS: &str = "union_member_visibility_differs";
 
+/// Select the internal/private denial issue for the operation.
+///
+/// Called only after reachability fails; public visibility uses the private
+/// fallback arm but cannot be denied by `member_reachable`.
 fn denied_issue(visibility: MemberVisibility, access: MemberAccess) -> &'static str {
     match (visibility, access) {
         (MemberVisibility::Interna, MemberAccess::Read) => "member_interna_read",
@@ -39,7 +55,10 @@ fn denied_issue(visibility: MemberVisibility, access: MemberAccess) -> &'static 
 }
 
 impl TypeChecker<'_> {
-    /// Visibility of a local `genus` member from its lowered annotations.
+    /// Interpret local member annotations using the visibility annotation pass's rules.
+    ///
+    /// Returns public visibility without an interner. Annotation validation is
+    /// separate; this helper does not report malformed or conflicting annotations.
     pub(super) fn hir_member_visibility(
         &self,
         annotations: &[radix_hir::HirAnnotation],
@@ -49,7 +68,11 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// Whether code here may reach a member of `owner` with `visibility`.
+    /// Apply owner identity for private access and import provenance for internal access.
+    ///
+    /// `current_member_owner == None` grants no private access. An owner absent
+    /// from `cross_package_structs` is treated as same-package, so imported
+    /// provenance must be collected before access checks.
     fn member_reachable(&self, owner: DefId, visibility: MemberVisibility) -> bool {
         match visibility {
             MemberVisibility::Publica => true,
@@ -58,6 +81,7 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Recover the owner's diagnostic name, or an empty string without resolver/interner data.
     fn nominal_display_name(&self, def_id: DefId) -> String {
         self.resolver
             .get_symbol(def_id)
@@ -68,7 +92,12 @@ impl TypeChecker<'_> {
             .unwrap_or_default()
     }
 
-    /// Reject an access the member's visibility does not admit here (D5.3).
+    /// Append a denial diagnostic if the supplied declaration is unreachable here.
+    ///
+    /// The caller must provide the actual declaring `owner` and its visibility;
+    /// this helper does not look up or validate the member. Successful access has
+    /// no effect. A denial names the member and owner and uses `access` to select
+    /// the issue, while traversal continues.
     pub(super) fn check_member_visibility(
         &mut self,
         owner: DefId,
@@ -87,7 +116,11 @@ impl TypeChecker<'_> {
         self.errors.push(error);
     }
 
-    /// Visibility of field `name` on the genus behind `ty`, with that genus.
+    /// Return the declaring genus and field visibility without checking reachability.
+    ///
+    /// Uses ordinary struct extraction (aliases, references, applied bases, but
+    /// not options). `None` means a non-struct receiver or missing struct/field
+    /// metadata, not a visibility denial. No diagnostic is emitted.
     pub(super) fn struct_field_visibility(
         &self,
         ty: TypeId,
@@ -98,8 +131,12 @@ impl TypeChecker<'_> {
         Some((struct_def, field.visibility))
     }
 
-    /// Check a field access against the member visibility of every genus it
-    /// reaches: the receiver itself, or each member of a union receiver.
+    /// Check reachability for every declared field reached by this receiver type.
+    ///
+    /// Expands unions, options, and enum variants through `union_members_of`, or
+    /// checks the original receiver when expansion is unavailable. Missing fields
+    /// are ignored here. Multiple unreachable declarations can each emit an error;
+    /// no successful arm suppresses another arm's denial.
     pub(super) fn check_field_visibility(
         &mut self,
         object_ty: TypeId,
@@ -117,8 +154,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Check a method call against the member visibility of every genus it
-    /// dispatches to: the receiver itself, or each member of a union receiver.
+    /// Check each nominal method declaration reached by a receiver or its union members.
+    ///
+    /// Non-struct receivers and absent methods are skipped; this does not check
+    /// interface or intrinsic visibility. A declared method with no visibility
+    /// entry defaults to public. Denials use the call operation and accumulate.
     pub(super) fn check_method_visibility(
         &mut self,
         receiver_ty: TypeId,
@@ -147,8 +187,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// A write through a union overlap needs one visibility on every member
-    /// that declares the field (D9.2); the diagnostic names each member's.
+    /// Require one declared visibility across all union members that contain the field.
+    ///
+    /// `members` is the caller's constituent list, not a receiver to expand here.
+    /// Zero or one matching declaration succeeds, as do equal visibilities. On
+    /// disagreement, append one diagnostic listing each declaration in input
+    /// order. This compares visibility only: each arm's actual reachability,
+    /// field existence, and writable type remain separate checks.
     pub(super) fn check_union_write_visibility(
         &mut self,
         members: &[TypeId],

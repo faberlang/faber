@@ -1,10 +1,13 @@
-//! User-facing Faber project and package tool (`faber` binary).
+//! Process entry point for the `faber` project and package tool.
 //!
-//! Clap shapes live in [`cli`]; handlers live in [`commands`]. Package-aware
-//! compilation routes through the `faber_cli` lib's `package` module (S09-2:
-//! the shared modules — `package`, `library`, `input_shape`, `io_buf`,
-//! `postprocess` — are declared only in the lib and compiled once); single-file
-//! compiler inspection delegates to typed `radix::module::services`.
+//! This binary declares argument shapes in `cli`, dispatch and handlers in `commands`, and script
+//! support in `script`. Shared package policy and rendering live in the `faber_cli` library;
+//! compiler analysis and output generation live behind `radix` module/program APIs.
+//!
+//! `main` passes control to `commands::run` for argument parsing and command/eval dispatch. Normal
+//! command dispatch selects library-home policy. Handlers own diagnostics, files, tool execution,
+//! and explicit exit statuses; returning normally from the entry point means process success. This
+//! layer does not construct HIR/MIR or certify that a selected target is compiled into the binary.
 
 mod cli;
 mod commands;
@@ -26,6 +29,7 @@ mod construction_source_run_test;
 #[path = "multi_print_one_line_test.rs"]
 mod multi_print_one_line_test;
 
+/// Keep process startup separate from argument parsing and command-specific effects.
 fn main() {
     commands::run();
 }
