@@ -12,10 +12,14 @@
 //! Annotation-parser findings are discarded here so the later metadata collection owns those
 //! diagnostics.
 //!
-//! Name collisions return structured errors with a synthetic/default span. Registration continues
-//! after a collision, and successful resolver insertions are not rolled back on error. Apart from
-//! resolver mutation and the returned data, this pass has no effects: it does not read files or run
-//! tools.
+//! INVARIANTS
+//! ==========
+//! - Companion `DefId`s use the `0x8000_0000` high-bit scheme shared with
+//!   `RadixLaneMetadata::allocate_companion_def_id`.
+//! - Only functions that carry **both** `@ radix lane "air"` and
+//!   `@ radix backward "name"` are pre-registered.
+//! - This pass does **not** emit diagnostics for malformed `@ radix`
+//!   annotations — `radix_lane::collect` owns all error reporting for those.
 
 use crate::radix_lane;
 use crate::{Resolver, SemanticError, SemanticErrorKind, Symbol, SymbolKind};

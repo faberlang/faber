@@ -1,8 +1,29 @@
-//! HIR aspect recognition and reporting substrate.
+//! HIR aspect recognition, checking, and coverage summary.
 //!
-//! Aspects are small, named verification targets over checked HIR. This module
-//! owns the data-first report model, Lean checker integration, and
-//! coverage summaries used before any public CLI behavior is exposed.
+//! An *aspect* is a named verification target over checked HIR: `discerne
+//! omnia` exhaustive enum coverage, or one of the structural AIR proof
+//! obligations (unroll equivalence, mask neutrality, gate purity). This
+//! module owns the data model and the pipeline around it:
+//!
+//! - `report` recognizes aspect candidates in checked HIR and builds the
+//!   deterministic [`HirAspectReport`] (entry points [`report_hir_aspects`]
+//!   and [`report_hir_aspects_with_interner`]);
+//! - `verifier` is the backend-neutral checking interface, and
+//!   `lean_checker` implements it with an external Lean toolchain;
+//! - `coverage` joins a report with check results into the per-obligation
+//!   summary the developer CLI prints for `verify`;
+//! - `obligation` gives recognized records a stable, backend-neutral
+//!   identity;
+//! - the `air_*_proof` modules own each AIR aspect's Lean proof source and
+//!   shape recognizer.
+//!
+//! Everything here only constructs data, except the Lean checker, which
+//! launches external `lake`/`lean` processes and writes throwaway project
+//! directories under the system temp root. Input HIR and type tables are
+//! never mutated. The product-facing entry point is
+//! `crate::services::verify_source` with its `_with_config` variant;
+//! coverage rendering is [`render_hir_aspect_coverage`] fed by
+//! [`summarize_hir_aspect_coverage`].
 
 mod air_mask_proof;
 mod air_purity_proof;

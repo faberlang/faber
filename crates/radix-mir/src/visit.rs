@@ -13,6 +13,11 @@
 //! not recursively followed by terminator visitors. CFG consumers should call
 //! `terminator_successors` and manage reachability, deduplication, and worklists
 //! themselves.
+//!
+//! Both traits borrow the MIR they walk; no walk here mutates the program or
+//! allocates visitor state of its own. The `walk_*` and `try_walk_*` functions
+//! are the single shared body per node kind, so the infallible and fallible
+//! orders cannot drift apart.
 
 use super::nodes::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBlock, MirBlockId, MirCallee,
@@ -26,60 +31,86 @@ use super::nodes::{
 /// Override the methods where a pass needs to observe a node. The default
 /// methods walk children but do not maintain CFG state or revisit target blocks.
 pub trait MirVisitor: Sized {
+    /// Visit every function of the program, in vector order.
     fn visit_program(&mut self, program: &MirProgram) {
         walk_program(self, program);
     }
 
+    /// Visit a function's parameters, locals, temps, then blocks, in storage
+    /// order.
     fn visit_function(&mut self, function: &MirFunction) {
         walk_function(self, function);
     }
 
+    /// Visit one function parameter, in declaration order.
     fn visit_param(&mut self, _param: &MirParam) {}
 
+    /// Visit one declared local, in declaration order (parameters are
+    /// separate).
     fn visit_local(&mut self, _local: &MirLocal) {}
 
+    /// Visit one compiler temp, in allocation order.
     fn visit_temp(&mut self, _temp: &MirTemp) {}
 
+    /// Visit a block's statements in order, then its terminator.
     fn visit_block(&mut self, block: &MirBlock) {
         walk_block(self, block);
     }
 
+    /// Visit one statement; the default walks its children without crossing
+    /// block boundaries.
     fn visit_stmt(&mut self, stmt: &MirStatement) {
         walk_stmt(self, stmt);
     }
 
+    /// Visit one terminator; the default walks its operands and places but
+    /// never follows successor blocks.
     fn visit_terminator(&mut self, terminator: &MirTerminator) {
         walk_terminator(self, terminator);
     }
 
+    /// Visit one computed value; the default walks its operands or nested
+    /// option operation.
     fn visit_value(&mut self, value: &MirValue) {
         walk_value(self, value);
     }
 
+    /// Visit one operand; the default descends into place operands only.
     fn visit_operand(&mut self, operand: &MirOperand) {
         walk_operand(self, operand);
     }
 
+    /// Visit one place; the default walks the index operands of its
+    /// projections.
     fn visit_place(&mut self, place: &MirPlace) {
         walk_place(self, place);
     }
 
+    /// Visit one callee; the default walks closure environments and
+    /// value-callee operands.
     fn visit_callee(&mut self, callee: &MirCallee) {
         walk_callee(self, callee);
     }
 
+    /// Visit one runtime call; the default walks its arguments plus a
+    /// conversion's recovery value and struct defaults.
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) {
         walk_runtime_call(self, call);
     }
 
+    /// Visit one aggregate; the default walks its field operands in
+    /// construction order.
     fn visit_aggregate(&mut self, aggregate: &MirAggregate) {
         walk_aggregate(self, aggregate);
     }
 
+    /// Visit one option operation; the default walks its operands.
     fn visit_option_op(&mut self, op: &MirOptionOp) {
         walk_option_op(self, op);
     }
 
+    /// Visit one chain link; the default walks an index operand or a call
+    /// link's callee and arguments.
     fn visit_option_chain_link(&mut self, link: &MirOptionChainLink) {
         walk_option_chain_link(self, link);
     }
@@ -91,100 +122,157 @@ pub trait MirVisitor: Sized {
 /// emitters that stop at the first unsupported MIR shape, while validators that
 /// collect many diagnostics should usually keep their own error vector instead.
 pub trait FallibleMirVisitor: Sized {
+    /// The error type this visitor fails with; the first error aborts the
+    /// walk.
     type Error;
 
+    /// Visit every function of the program, in vector order.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_program(&mut self, program: &MirProgram) -> Result<(), Self::Error> {
         try_walk_program(self, program)
     }
 
+    /// Visit a function's parameters, locals, temps, then blocks, in storage
+    /// order.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_function(&mut self, function: &MirFunction) -> Result<(), Self::Error> {
         try_walk_function(self, function)
     }
 
+    /// Visit one function parameter, in declaration order.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns the implementor's error; the default leaf never fails.
     fn visit_param(&mut self, _param: &MirParam) -> Result<(), Self::Error> {
         Ok(())
     }
 
+    /// Visit one declared local, in declaration order (parameters are
+    /// separate).
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns the implementor's error; the default leaf never fails.
     fn visit_local(&mut self, _local: &MirLocal) -> Result<(), Self::Error> {
         Ok(())
     }
 
+    /// Visit one compiler temp, in allocation order.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns the implementor's error; the default leaf never fails.
     fn visit_temp(&mut self, _temp: &MirTemp) -> Result<(), Self::Error> {
         Ok(())
     }
 
+    /// Visit a block's statements in order, then its terminator.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_block(&mut self, block: &MirBlock) -> Result<(), Self::Error> {
         try_walk_block(self, block)
     }
 
+    /// Visit one statement; the default walks its children without crossing
+    /// block boundaries.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_stmt(&mut self, stmt: &MirStatement) -> Result<(), Self::Error> {
         try_walk_stmt(self, stmt)
     }
 
+    /// Visit one terminator; the default walks its operands and places but
+    /// never follows successor blocks.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_terminator(&mut self, terminator: &MirTerminator) -> Result<(), Self::Error> {
         try_walk_terminator(self, terminator)
     }
 
+    /// Visit one computed value; the default walks its operands or nested
+    /// option operation.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_value(&mut self, value: &MirValue) -> Result<(), Self::Error> {
         try_walk_value(self, value)
     }
 
+    /// Visit one operand; the default descends into place operands only.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_operand(&mut self, operand: &MirOperand) -> Result<(), Self::Error> {
         try_walk_operand(self, operand)
     }
 
+    /// Visit one place; the default walks the index operands of its
+    /// projections.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_place(&mut self, place: &MirPlace) -> Result<(), Self::Error> {
         try_walk_place(self, place)
     }
 
+    /// Visit one callee; the default walks closure environments and
+    /// value-callee operands.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_callee(&mut self, callee: &MirCallee) -> Result<(), Self::Error> {
         try_walk_callee(self, callee)
     }
 
+    /// Visit one runtime call; the default walks its arguments plus a
+    /// conversion's recovery value and struct defaults.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) -> Result<(), Self::Error> {
         try_walk_runtime_call(self, call)
     }
 
+    /// Visit one aggregate; the default walks its field operands in
+    /// construction order.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_aggregate(&mut self, aggregate: &MirAggregate) -> Result<(), Self::Error> {
         try_walk_aggregate(self, aggregate)
     }
 
+    /// Visit one option operation; the default walks its operands.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_option_op(&mut self, op: &MirOptionOp) -> Result<(), Self::Error> {
         try_walk_option_op(self, op)
     }
 
+    /// Visit one chain link; the default walks an index operand or a call
+    /// link's callee and arguments.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`Self::Error`].
+    /// Returns `Err` when this node or a nested one fails; the walk stops at
+    /// the first error. See [`Self::Error`].
     fn visit_option_chain_link(&mut self, link: &MirOptionChainLink) -> Result<(), Self::Error> {
         try_walk_option_chain_link(self, link)
     }
@@ -199,7 +287,8 @@ pub fn walk_program<V: MirVisitor>(visitor: &mut V, program: &MirProgram) {
 
 /// Fallibly walk all functions in program storage order.
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_program<V: FallibleMirVisitor>(
     visitor: &mut V,
     program: &MirProgram,
@@ -228,7 +317,8 @@ pub fn walk_function<V: MirVisitor>(visitor: &mut V, function: &MirFunction) {
 
 /// Fallibly walk a function's declarations and blocks in deterministic storage order.
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_function<V: FallibleMirVisitor>(
     visitor: &mut V,
     function: &MirFunction,
@@ -258,7 +348,8 @@ pub fn walk_block<V: MirVisitor>(visitor: &mut V, block: &MirBlock) {
 
 /// Fallibly walk straight-line statements before the block terminator.
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_block<V: FallibleMirVisitor>(
     visitor: &mut V,
     block: &MirBlock,
@@ -307,7 +398,8 @@ pub fn walk_stmt<V: MirVisitor>(visitor: &mut V, stmt: &MirStatement) {
 
 /// Fallibly walk the children of one statement without crossing block boundaries.
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_stmt<V: FallibleMirVisitor>(
     visitor: &mut V,
     stmt: &MirStatement,
@@ -383,7 +475,8 @@ pub fn walk_terminator<V: MirVisitor>(visitor: &mut V, terminator: &MirTerminato
 
 /// Fallibly walk operands and places owned by a terminator, but not successor blocks.
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_terminator<V: FallibleMirVisitor>(
     visitor: &mut V,
     terminator: &MirTerminator,
@@ -417,6 +510,9 @@ pub fn try_walk_terminator<V: FallibleMirVisitor>(
     }
 }
 
+/// Walk a computed value's inputs: the operand of an operand or unary value,
+/// a closure's environment, a tensor-extent read's tensor, both operands of a
+/// binary, or the nested option operation.
 pub fn walk_value<V: MirVisitor>(visitor: &mut V, value: &MirValue) {
     match &value.kind {
         MirValueKind::Operand(operand) | MirValueKind::Unary { operand, .. } => {
@@ -433,7 +529,8 @@ pub fn walk_value<V: MirVisitor>(visitor: &mut V, value: &MirValue) {
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_value<V: FallibleMirVisitor>(
     visitor: &mut V,
     value: &MirValue,
@@ -452,6 +549,8 @@ pub fn try_walk_value<V: FallibleMirVisitor>(
     }
 }
 
+/// Descend into a place operand only; temps, value references, and constants
+/// are leaves.
 pub fn walk_operand<V: MirVisitor>(visitor: &mut V, operand: &MirOperand) {
     if let MirOperand::Place(place) = operand {
         visitor.visit_place(place);
@@ -459,7 +558,8 @@ pub fn walk_operand<V: MirVisitor>(visitor: &mut V, operand: &MirOperand) {
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_operand<V: FallibleMirVisitor>(
     visitor: &mut V,
     operand: &MirOperand,
@@ -470,6 +570,8 @@ pub fn try_walk_operand<V: FallibleMirVisitor>(
     Ok(())
 }
 
+/// Walk the index operands of a place's projections; field, lane, cell, and
+/// capture projections carry no operands.
 pub fn walk_place<V: MirVisitor>(visitor: &mut V, place: &MirPlace) {
     for projection in &place.projections {
         if let MirProjection::Index(index) | MirProjection::ProvenIndex(index) = projection {
@@ -479,7 +581,8 @@ pub fn walk_place<V: MirVisitor>(visitor: &mut V, place: &MirPlace) {
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_place<V: FallibleMirVisitor>(
     visitor: &mut V,
     place: &MirPlace,
@@ -492,6 +595,8 @@ pub fn try_walk_place<V: FallibleMirVisitor>(
     Ok(())
 }
 
+/// Walk a closure callee's environment or a value callee's operand; function
+/// and definition callees are leaves.
 pub fn walk_callee<V: MirVisitor>(visitor: &mut V, callee: &MirCallee) {
     match callee {
         MirCallee::Closure(closure) => visitor.visit_operand(&closure.environment),
@@ -501,7 +606,8 @@ pub fn walk_callee<V: MirVisitor>(visitor: &mut V, callee: &MirCallee) {
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_callee<V: FallibleMirVisitor>(
     visitor: &mut V,
     callee: &MirCallee,
@@ -514,6 +620,8 @@ pub fn try_walk_callee<V: FallibleMirVisitor>(
     Ok(())
 }
 
+/// Walk a runtime call's arguments, and for a `Convert` call its recovery
+/// value and struct-default field values.
 pub fn walk_runtime_call<V: MirVisitor>(visitor: &mut V, call: &MirRuntimeCall) {
     for arg in &call.args {
         visitor.visit_operand(arg);
@@ -531,7 +639,8 @@ pub fn walk_runtime_call<V: MirVisitor>(visitor: &mut V, call: &MirRuntimeCall) 
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_runtime_call<V: FallibleMirVisitor>(
     visitor: &mut V,
     call: &MirRuntimeCall,
@@ -552,6 +661,8 @@ pub fn try_walk_runtime_call<V: FallibleMirVisitor>(
     Ok(())
 }
 
+/// Walk the operands of an aggregate's fields in construction order (both
+/// key and value for keyed aggregates).
 pub fn walk_aggregate<V: MirVisitor>(visitor: &mut V, aggregate: &MirAggregate) {
     match &aggregate.fields {
         MirAggregateFields::Ordered(items) => {
@@ -578,7 +689,8 @@ pub fn walk_aggregate<V: MirVisitor>(visitor: &mut V, aggregate: &MirAggregate) 
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_aggregate<V: FallibleMirVisitor>(
     visitor: &mut V,
     aggregate: &MirAggregate,
@@ -608,6 +720,7 @@ pub fn try_walk_aggregate<V: FallibleMirVisitor>(
     Ok(())
 }
 
+/// Walk the operands of an option operation.
 pub fn walk_option_op<V: MirVisitor>(visitor: &mut V, op: &MirOptionOp) {
     match op {
         MirOptionOp::None => {}
@@ -627,7 +740,8 @@ pub fn walk_option_op<V: MirVisitor>(visitor: &mut V, op: &MirOptionOp) {
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_option_op<V: FallibleMirVisitor>(
     visitor: &mut V,
     op: &MirOptionOp,
@@ -649,6 +763,8 @@ pub fn try_walk_option_op<V: FallibleMirVisitor>(
     }
 }
 
+/// Walk the operands of one chain link: an index operand, or a call link's
+/// callee and arguments.
 pub fn walk_option_chain_link<V: MirVisitor>(visitor: &mut V, link: &MirOptionChainLink) {
     match link {
         MirOptionChainLink::Field(_) | MirOptionChainLink::VariantField { .. } => {}
@@ -663,7 +779,8 @@ pub fn walk_option_chain_link<V: MirVisitor>(visitor: &mut V, link: &MirOptionCh
 }
 
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+/// Returns the visitor's first error, from this node or a nested one.
+/// See `V::Error`.
 pub fn try_walk_option_chain_link<V: FallibleMirVisitor>(
     visitor: &mut V,
     link: &MirOptionChainLink,
@@ -684,7 +801,9 @@ pub fn try_walk_option_chain_link<V: FallibleMirVisitor>(
 /// Return explicit CFG successors for a terminator.
 ///
 /// The order matches the terminator's source order: success then error for
-/// `TryCall`, then/else for branches, cases then default for switches.
+/// `TryCall`, then/else for branches, cases then default for switches. The
+/// list may repeat a block (a branch with equal targets, a switch case equal
+/// to the default); deduplication is the caller's job.
 #[must_use]
 pub fn terminator_successors(kind: &MirTerminatorKind) -> Vec<MirBlockId> {
     match kind {

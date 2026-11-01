@@ -1,40 +1,30 @@
-//! Integer interval facts for the typecheck flow machinery (need,
-//! slices 1-2).
+//! Symbolic integer intervals and their control-flow lifetime during HIR typechecking.
 //!
-//! A flow fact value ([`FactValue`]) can carry a narrowed type (null/member
-//! narrowing, unchanged) and/or an integer interval ([`IntRange`]). Nothing in
-//! the checker produces interval facts yet; this module owns the data model,
-//! the conservative join, and the invalidation rules that later producers and
-//! consumers rely on.
+//! `flow_range_produce` derives facts from typed expressions, guards, and loop binders;
+//! `control` determines which normal edges reach a merge and when mutations invalidate facts.
+//! This module owns the interval algebra, binding-keyed snapshots, undo records, and live-length
+//! mutation identities. `flow_range_index` and `flow_range_access` consume these facts; runtime
+//! check removal and handler admission do not happen here. Type refinements share `FactValue`
+//! with intervals, but their application and field-path handling remain in `control`.
 //!
-//! BOUNDS
-//! ======
-//! An interval endpoint is symbolic ([`BoundKey`]) with a strictness flag: a
-//! literal, a resolved tensor-axis extent ([`AxisIdentity`], built from the
-//! resolved `IndexExpr`, never from rendered text), the live length of a
-//! list/text source at a mutation version, or the value of an immutable
-//! binding. Two bounds are comparable only when both are literals or both name
-//! the identical symbolic key; anything else is incomparable and the join
-//! drops that side rather than guess.
+//! All IDs and symbols belong to one checker's resolver, type table, and interner. Producers
+//! must admit only integer subjects. Each side stores at most one endpoint: conjunction may
+//! choose either valid incomparable bound, while a join drops an incomparable side. A missing
+//! endpoint means no bound, not an empty interval; contradictions are not an unreachable-edge
+//! representation. Only literal values or identical symbolic keys are comparable.
 //!
-//! INVALIDATION (version-1 closed rule, evaluator amendment Q4)
-//! ===========================================================
-//! Any call, mutating intrinsic, closure call, or store through an alias or
-//! projection kills every fact about a mutable source: facts whose subject
-//! binding is mutable, and facts with a live-length endpoint on a mutable
-//! source. A list is a mutable source whatever its binding: a `let` list, an
-//! unmarked parameter, a field read or an element of another list can all be
-//! the same object a `mut` name writes, and the checker does not prove a list
-//! unaliased. The kill also moves the source's mutation version, so a stale
-//! live-length identity can never compare equal to a fresh one. Facts on `let`
-//! integer bindings, captured loop endpoints and fixed tensor extents survive;
-//! so does a text length (a text value is never written in place).
+//! Live list/text lengths include a source binding and mutation version. Callers classify
+//! mutable bindings and aliased sources for invalidation: an immutable list binding may still
+//! name mutable contents, whereas text contents are not changed in place. Snapshots restore
+//! edge state, never the fresh-version counter, so separately mutated edges cannot accidentally
+//! share a newly minted length identity. Joins strip endpoints whose versions no longer match.
 //!
-//! `FactKey::Field` joins are not built, so interval facts are keyed by binding
-//! only; a range value attached to a field-path key is ignored.
+//! Operations mutate only in-memory facts and, for `axis_bound`, index canonicalization state
+//! and the type table. Unknown bounds lose precision rather than produce a proof; no diagnostics,
+//! files, or processes are produced here. The version counter is a `u32` with unchecked increment,
+//! so freshness assumes it does not overflow during a checker run.
 
-// The consumers (slices 4-5) use the queries (`proves_at_least`, `proves_at_most`);
-// until then only the tests call them, so a non-test build sees them as unused.
+// Some interval constructors and queries are also exercised directly by focused flow tests.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use std::cmp::Ordering;
@@ -45,35 +35,44 @@ use radix_lexer::Symbol;
 
 use crate::{IndexExpr, IndexId, IndexInferState, RuntimeExtentId, TypeId, TypeTable};
 
-/// A symbolic tensor-axis extent, built structurally from a resolved
-/// `IndexExpr`. Equality is the precedent in `tensor_index.rs`
-/// (`dimensions_provably_equal`): the same size parameter or the same runtime
-/// extent identity, extended structurally through affine/divide terms because
-/// index ids are not hash-consed.
+/// Structural identity of a non-literal tensor-axis extent.
+///
+/// Index IDs are not hash-consed, so equality follows resolved terms rather than numeric IDs
+/// or rendered text. This recognizes identical parameter/runtime identities and identically
+/// shaped affine/divide terms, not all algebraically equivalent expressions.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum AxisIdentity {
+    /// A size parameter's interned name in the current checker context.
     Param(Symbol),
+    /// An extent with the runtime identity supplied by index inference.
     Runtime(RuntimeExtentId),
+    /// A symbolic extent shifted by a constant; no algebraic reassociation is performed here.
     Affine {
+        /// The unshifted structural term.
         base: Box<AxisIdentity>,
+        /// Signed offset in extent units, not bytes.
         offset: i128,
     },
+    /// A symbolic exact-division term whose validity is owned by index construction/inference.
     Divide {
+        /// The structural term before division.
         numerator: Box<AxisIdentity>,
+        /// Divisor retained as part of identity; it is not validated in this representation.
         divisor: u64,
     },
 }
 
-/// The identity of one interval endpoint.
+/// The value named by an interval endpoint, independent of lower/upper direction.
+/// A binding or source ID is local to this checker run, not a persistent source identity.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum BoundKey {
     /// A compile-time integer.
     Const(i128),
     /// A non-literal tensor-axis extent.
     Axis(AxisIdentity),
-    /// The live length of a list/text source, valid only while the source's
-    /// mutation version equals `version`. A length read after a kill has a
-    /// different version, so it never equals a stale bound.
+    /// The live length of a list/text source. `source` identifies the binding and `version`
+    /// identifies its length at a particular mutation state. Once that dependency is
+    /// invalidated, later length reads cannot match a surviving stale endpoint.
     LiveLength { source: DefId, version: u32 },
     /// The value of an immutable binding (a captured loop endpoint or `let`).
     /// Mutable bindings never get a key.
@@ -91,6 +90,7 @@ impl BoundKey {
         }
     }
 
+    /// Extract the source and mutation version only for `LiveLength`; other keys yield `None`.
     pub(super) fn live_length_source(&self) -> Option<(DefId, u32)> {
         match self {
             Self::LiveLength { source, version } => Some((*source, *version)),
@@ -103,17 +103,21 @@ impl BoundKey {
 /// lower endpoint, `value ≤ key` (or `<`) for an upper one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Endpoint {
+    /// Literal or symbolic value against which the subject is compared.
     pub(super) key: BoundKey,
+    /// Exclude the key itself (`>` for a lower bound, `<` for an upper bound).
     pub(super) strict: bool,
 }
 
 impl Endpoint {
+    /// Construct an endpoint without normalizing integer strictness or checking consistency.
     pub(super) fn new(key: BoundKey, strict: bool) -> Self {
         Self { key, strict }
     }
 
     /// A strict literal endpoint moved `step` to the adjacent integer and made
-    /// non-strict; anything else unchanged.
+    /// non-strict; anything else unchanged. Callers supply `1` for a lower side and `-1` for
+    /// an upper side. Overflow retains the original strict bound rather than wrapping it.
     fn normalized(self, step: i128) -> Self {
         match (&self.key, self.strict) {
             (BoundKey::Const(value), true) => match value.checked_add(step) {
@@ -125,15 +129,20 @@ impl Endpoint {
     }
 }
 
-/// An integer interval with optional symbolic endpoints. An absent endpoint is
-/// unbounded on that side.
+/// An integer interval with at most one endpoint per side.
+///
+/// An absent endpoint is unbounded on that side; the default has no useful constraints.
+/// Construction does not verify that the lower and upper sides admit any common value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct IntRange {
+    /// Lower constraint, or `None` when no lower bound is known.
     pub(super) lo: Option<Endpoint>,
+    /// Upper constraint, or `None` when no upper bound is known.
     pub(super) hi: Option<Endpoint>,
 }
 
 impl IntRange {
+    /// Construct a lower-bounded interval with no upper constraint.
     pub(super) fn from_lo(key: BoundKey, strict: bool) -> Self {
         Self {
             lo: Some(Endpoint::new(key, strict)),
@@ -141,6 +150,7 @@ impl IntRange {
         }
     }
 
+    /// Construct an upper-bounded interval with no lower constraint.
     pub(super) fn from_hi(key: BoundKey, strict: bool) -> Self {
         Self {
             lo: None,
@@ -185,13 +195,15 @@ impl IntRange {
         }
     }
 
+    /// Whether neither side carries a constraint; this does not test for an empty value set.
     pub(super) fn is_unbounded(&self) -> bool {
         self.lo.is_none() && self.hi.is_none()
     }
 
-    /// Both facts hold (conjunction): per side keep the stronger endpoint, or
-    /// the existing one when the two are incomparable (either is true, so
-    /// keeping one is sound).
+    /// Conjoin two facts, keeping the stronger comparable endpoint on each side.
+    /// When endpoints are incomparable either is sound: prefer an absolute lower floor or a
+    /// length/axis upper relation, retaining the left endpoint on a preference tie. This
+    /// operation does not detect contradictions.
     pub(super) fn meet(&self, other: &Self) -> Self {
         Self {
             lo: meet_side(self.lo.as_ref(), other.lo.as_ref(), Ordering::Greater),
@@ -210,7 +222,9 @@ impl IntRange {
         (!joined.is_unbounded()).then_some(joined)
     }
 
-    /// Whether this interval proves `value ≥ key` (`>` when `strict`).
+    /// Whether the lower endpoint proves `value ≥ key` (`>` when `strict`).
+    /// Missing or incomparable endpoints return `false`; normalize integer strictness first
+    /// when adjacent literal values should compare as equivalent constraints.
     pub(super) fn proves_at_least(&self, key: &BoundKey, strict: bool) -> bool {
         let Some(lo) = &self.lo else { return false };
         match lo.key.compare(key) {
@@ -220,7 +234,8 @@ impl IntRange {
         }
     }
 
-    /// Whether this interval proves `value ≤ key` (`<` when `strict`).
+    /// Whether the upper endpoint proves `value ≤ key` (`<` when `strict`).
+    /// Missing or incomparable endpoints return `false`; the opposite side is not consulted.
     pub(super) fn proves_at_most(&self, key: &BoundKey, strict: bool) -> bool {
         let Some(hi) = &self.hi else { return false };
         match hi.key.compare(key) {
@@ -230,6 +245,7 @@ impl IntRange {
         }
     }
 
+    /// Visit present endpoints lower-first; one exact range can yield the same key twice.
     fn endpoints(&self) -> impl Iterator<Item = &Endpoint> {
         self.lo.iter().chain(self.hi.iter())
     }
@@ -293,11 +309,14 @@ fn hull_side(a: Option<&Endpoint>, b: Option<&Endpoint>, weaker: Ordering) -> Op
 /// narrowed type, an integer interval, or both.
 #[derive(Clone, Debug, Default)]
 pub(super) struct FactValue {
+    /// Narrowed semantic type in the current arena; `None` means no type refinement.
     pub(super) ty: Option<TypeId>,
+    /// Integer constraint; `None` means no interval refinement. Applied only to binding keys.
     pub(super) range: Option<IntRange>,
 }
 
 impl FactValue {
+    /// Construct a type-only refinement without an integer constraint.
     pub(super) fn ty(ty: TypeId) -> Self {
         Self {
             ty: Some(ty),
@@ -305,7 +324,7 @@ impl FactValue {
         }
     }
 
-    // No producer yet (slice 3); the control-flow tests drive it.
+    /// Construct an interval-only refinement, leaving the subject's type unchanged.
     #[allow(dead_code)]
     pub(super) fn range(range: IntRange) -> Self {
         Self {
@@ -315,16 +334,19 @@ impl FactValue {
     }
 }
 
-/// The interval facts and mutation versions at one control-flow edge.
+/// Owned interval and version state for one control-flow edge.
+/// Restore only into the originating flow engine; the fresh-version allocator is not captured.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct RangeSnapshot {
+    /// Constraints on binding values; a missing entry conveys no flow interval.
     facts: FxHashMap<DefId, IntRange>,
+    /// Current length identity per source; absent sources implicitly have version zero.
     versions: FxHashMap<DefId, u32>,
 }
 
 impl RangeSnapshot {
-    /// Drop facts naming a live-length identity older than its source's
-    /// current version.
+    /// Strip endpoints whose live-length version differs from their source's current version,
+    /// then drop facts left with no endpoints. Versions are identities, not numeric orderings.
     fn prune_stale(&mut self) {
         let versions = &self.versions;
         let current = |key: &BoundKey| match key {
@@ -341,40 +363,50 @@ impl RangeSnapshot {
     }
 }
 
-/// The value a fact had before [`RangeFlow::assume`], for [`RangeFlow::retract`].
+/// Undo record for one `RangeFlow::assume` on the same subject and engine.
+/// The applied value guards against restoring a fact that a subsequent store or kill changed.
 pub(super) struct RangeUndo {
+    /// Previous interval; `None` means the subject originally had no entry.
     prior: Option<IntRange>,
+    /// Interval installed by the assumption, used to detect intervening changes.
     applied: IntRange,
 }
 
 /// The live interval facts, owned by the checker next to the type facts.
 #[derive(Debug, Default)]
 pub(super) struct RangeFlow {
+    /// Facts and source versions at the checker's current evaluation point.
     now: RangeSnapshot,
-    /// Source of fresh mutation versions. Deliberately outside
-    /// [`RangeSnapshot`]: a restore never rewinds it, so a version minted on
-    /// one edge is never reused on another.
+    /// Source of fresh mutation versions. Deliberately outside the snapshot: a restore never
+    /// rewinds it, so a version minted on one edge is never reused on another before overflow.
     next_version: u32,
 }
 
 impl RangeFlow {
+    /// Clone current edge state for a later restore or join; does not advance versions.
     pub(super) fn snapshot(&self) -> RangeSnapshot {
         self.now.clone()
     }
 
+    /// Replace current facts and versions from an earlier edge of this engine.
+    /// The caller owns branch ordering; the fresh-version counter deliberately stays advanced.
     pub(super) fn restore(&mut self, snapshot: &RangeSnapshot) {
         self.now.clone_from(snapshot);
     }
 
+    /// Borrow the current binding constraint; `None` means no recorded flow interval.
     pub(super) fn get(&self, subject: DefId) -> Option<&IntRange> {
         self.now.facts.get(&subject)
     }
 
+    /// Unmodified sources use the implicit initial version zero.
     fn version_of(&self, source: DefId) -> u32 {
         self.now.versions.get(&source).copied().unwrap_or(0)
     }
 
     /// The canonical live-length identity of `source` right now.
+    /// Does not validate its type or register a dependency; that happens when an interval
+    /// endpoint stores the key. A store with no such dependent fact need not advance the version.
     pub(super) fn live_length(&self, source: DefId) -> BoundKey {
         BoundKey::LiveLength {
             source,
@@ -382,7 +414,8 @@ impl RangeFlow {
         }
     }
 
-    /// Conjoin `range` into the subject's fact.
+    /// Conjoin an integer constraint and return its undo record for this same subject.
+    /// No type or emptiness check is made; producers must establish the integer precondition.
     pub(super) fn assume(&mut self, subject: DefId, range: &IntRange) -> RangeUndo {
         let prior = self.now.facts.get(&subject).cloned();
         let applied = prior
@@ -392,7 +425,7 @@ impl RangeFlow {
         RangeUndo { prior, applied }
     }
 
-    /// Take back an [`Self::assume`]. A fact a kill or store changed in the
+    /// Take back an `assume` on this subject and engine. A fact a kill or store changed in the
     /// meantime is left as it is: restoring the prior value over it could
     /// resurrect a stale fact.
     pub(super) fn retract(&mut self, subject: DefId, undo: RangeUndo) {
@@ -405,13 +438,21 @@ impl RangeFlow {
         };
     }
 
+    /// Advance the non-restored version allocator. Assumes fewer than `u32::MAX` advances;
+    /// overflow panics with overflow checks enabled and wraps otherwise.
     fn fresh_version(&mut self) -> u32 {
         self.next_version += 1;
         self.next_version
     }
 
-    /// A binding was stored to: its own interval dies, its live length is a new
-    /// identity, and every fact bounded by the old length dies with it.
+    /// Forget a stored or out-of-scope binding's interval and dependent live-length bounds.
+    ///
+    /// Advance its source version only if a remaining fact mentions that live length. Pruning
+    /// removes stale endpoints individually, retaining an independent bound on the other side.
+    ///
+    /// # Panics
+    ///
+    /// With overflow checks enabled, panics if advancing the `u32` version allocator overflows.
     pub(super) fn drop_subject(&mut self, subject: DefId) {
         self.now.facts.remove(&subject);
         if self.now.facts.values().any(|range| {
@@ -425,7 +466,8 @@ impl RangeFlow {
         }
     }
 
-    /// Every source some fact is currently bounded by the live length of.
+    /// Return the distinct live-length sources in current facts, sorted by numeric `DefId`.
+    /// An empty vector means no recorded interval depends on a live length.
     pub(super) fn live_length_sources(&self) -> Vec<DefId> {
         let mut sources: Vec<DefId> = self
             .now
@@ -439,7 +481,7 @@ impl RangeFlow {
         sources
     }
 
-    /// Kill every fact about a mutable source (the version-1 closed rule):
+    /// Conservatively invalidate facts after an operation that may mutate reachable state:
     /// facts whose subject is mutable, and the endpoints bounded by the live
     /// length of a source another name may write (the rest of such a fact
     /// stays). Every killed source gets a fresh version.
@@ -447,7 +489,12 @@ impl RangeFlow {
     /// `is_mutable` is whether a binding can itself be stored to. `is_aliased`
     /// is whether a source's contents can change through some other name: a
     /// `let` list can alias a `mut` one, so a live length is bounded by a
-    /// binding that no store through it can write yet a call can.
+    /// binding that no store through it can write yet a call can. Callers must classify unknown
+    /// bindings conservatively; this engine does not inspect types or prove absence of aliases.
+    ///
+    /// # Panics
+    ///
+    /// With overflow checks enabled, panics if advancing the `u32` version allocator overflows.
     pub(super) fn kill_mutable_sources(
         &mut self,
         is_mutable: impl Fn(DefId) -> bool,
@@ -483,6 +530,7 @@ impl RangeFlow {
         self.prune_stale();
     }
 
+    /// Reconcile endpoint versions after invalidation; keep independent non-stale sides.
     fn prune_stale(&mut self) {
         self.now.prune_stale();
     }
@@ -493,6 +541,14 @@ impl RangeFlow {
     /// conservative hull and an incomparable side is dropped. A source whose
     /// version differs between edges gets a fresh one, which prunes every fact
     /// bounded by its old live length. No edge at all joins to `incoming`.
+    ///
+    /// Supply only reachable normal edges from this engine; diverging edges are excluded by
+    /// `control`. Allocates fresh versions as needed but returns the result without installing
+    /// it as current state. One edge returns its facts after stale-endpoint pruning.
+    ///
+    /// # Panics
+    ///
+    /// With overflow checks enabled, panics if advancing the `u32` version allocator overflows.
     pub(super) fn join(
         &mut self,
         incoming: &RangeSnapshot,
@@ -530,10 +586,16 @@ impl RangeFlow {
     }
 }
 
-/// The canonical bound for a tensor axis: `Const` when the resolved extent is
-/// a literal, otherwise a structural [`AxisIdentity`]. `None` for an
-/// unresolved hole, a tuple shape or the unspecified marker: those prove
-/// nothing.
+/// Canonicalize a tensor-axis term to a literal bound or structural `AxisIdentity`.
+///
+/// `None` means an unresolved/unspecified term, a tuple rather than one axis, or a failed
+/// literal fold. Mutates index inference and may intern terms, but emits no diagnostic.
+/// IDs must belong to `types` and `infer`; division terms must have a nonzero divisor.
+///
+/// # Panics
+///
+/// A zero-divisor term with a literal numerator can panic: the quotient passed to `then_some`
+/// is evaluated even when the validity predicate is false.
 pub(super) fn axis_bound(
     types: &mut TypeTable,
     infer: &mut IndexInferState,
@@ -546,11 +608,16 @@ pub(super) fn axis_bound(
     }
 }
 
+/// Intermediate axis result, separating foldable literals from structural symbolic identity.
 enum AxisTerm {
+    /// A non-negative extent folded with checked arithmetic.
     Const(i128),
+    /// A term that must be compared by identity rather than numeric order.
     Symbolic(AxisIdentity),
 }
 
+/// Convert an already-canonical index term. Overflow, negative affine literals, and inexact
+/// literal division yield `None`; malformed zero divisors are outside the input contract.
 fn axis_term(types: &TypeTable, id: IndexId) -> Option<AxisTerm> {
     match types.get_index(id) {
         IndexExpr::Literal(value) => Some(AxisTerm::Const(i128::from(*value))),
