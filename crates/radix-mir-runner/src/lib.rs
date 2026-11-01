@@ -136,7 +136,7 @@ use std::rc::Rc;
 use std::time::Instant;
 use value::{
     GradientStorage, add_values, compare_values, decimal_numeric_binop, decimal_scale_factor,
-    effective_width, int_bitwise_binop, modular_word_bitnot, modular_word_bitwise_binop,
+    int_bitwise_binop, modular_word_bitnot, modular_word_bitwise_binop,
     modular_word_compare_values, modular_word_neg, modular_word_numeric_binop,
     modular_zero_divisor, numeric_binop, round_float, values_equal,
 };
@@ -537,6 +537,9 @@ struct PlaceAlias {
 struct Frame {
     /// Program-local function whose declarations give this frame its slot layout.
     function: MirFunctionId,
+    /// PERF: the function's prepared slot table, shared by refcount so
+    /// operand/store paths read layout facts without hashing the function id.
+    slots: Rc<FunctionSlots>,
     /// Slot-indexed by `MirLocalId` (dense per function; `None` = never
     /// written). Gaps in sparse ID layouts also remain `None`; vectors avoid hashing on each read.
     locals: Vec<Option<Value>>,
@@ -664,6 +667,11 @@ pub(crate) struct FunctionSlots {
     temps: Vec<Option<TypeId>>,
     /// Parameter local IDs in declaration order; initial frames seed these cells with unit.
     param_locals: Vec<MirLocalId>,
+    /// PERF: per local slot, whether this id is a parameter with no declared
+    /// local. `operand_static_type` reads those as untyped (the pre-table
+    /// lookup walked declared locals only), so the dense flag replaces the
+    /// per-read `param_locals` scan plus `function.locals` search.
+    param_only: Vec<bool>,
     /// `(local, mode)` of every parameter in declaration order, shared so a
     /// call reads it with a refcount bump instead of rebuilding a `Vec`.
     params: Rc<[(MirLocalId, MirParamMode)]>,
@@ -676,6 +684,19 @@ pub(crate) struct FunctionSlots {
 }
 
 impl FunctionSlots {
+    /// PERF: all-empty layout for a function id the index missed.
+    fn empty() -> Self {
+        Self {
+            locals: Vec::new(),
+            temps: Vec::new(),
+            param_locals: Vec::new(),
+            param_only: Vec::new(),
+            params: Rc::from(vec![]),
+            f32_locals: Vec::new(),
+            f32_temps: Vec::new(),
+        }
+    }
+
     /// Declared local type; `None` means an out-of-range ID or an undeclared hole.
     pub(crate) fn local_ty(&self, id: MirLocalId) -> Option<TypeId> {
         self.locals.get(id.0 as usize).copied().flatten()
@@ -684,6 +705,12 @@ impl FunctionSlots {
     /// Declared temp type; `None` means an out-of-range ID or an undeclared hole.
     pub(crate) fn temp_ty(&self, id: MirTempId) -> Option<TypeId> {
         self.temps.get(id.0 as usize).copied().flatten()
+    }
+
+    /// PERF: whether `id` is a parameter with no declared local, which
+    /// `operand_static_type` reads as untyped; unknown IDs are not flagged.
+    fn local_param_only(&self, id: MirLocalId) -> bool {
+        self.param_only.get(id.0 as usize).copied().unwrap_or(false)
     }
 
     /// Whether a local store must narrow a float carrier; unknown IDs are not flagged.
@@ -725,7 +752,7 @@ fn slot_table_len(ids: impl Iterator<Item = u32>) -> usize {
 fn index_slot_types(
     program: &MirProgram,
     types: &TypeTable,
-) -> FxHashMap<MirFunctionId, FunctionSlots> {
+) -> FxHashMap<MirFunctionId, Rc<FunctionSlots>> {
     let mut table = FxHashMap::default();
     for function in &program.functions {
         let mut locals = vec![
@@ -741,12 +768,19 @@ fn index_slot_types(
         // Params first: a declared local wins the slot, matching the
         // locals-then-params lookup order this table replaces.
         let mut param_locals = Vec::with_capacity(function.params.len());
+        let mut param_only = vec![false; locals.len()];
         for param in &function.params {
             locals[param.local.0 as usize] = Some(param.ty.semantic_id());
             param_locals.push(param.local);
+            param_only[param.local.0 as usize] = true;
         }
         for local in &function.locals {
             locals[local.id.0 as usize] = Some(local.ty.semantic_id());
+            // A declared local answers the static-type lookup even when the
+            // slot is also a parameter.
+            if let Some(flag) = param_only.get_mut(local.id.0 as usize) {
+                *flag = false;
+            }
         }
         let mut temps = vec![None; slot_table_len(function.temps.iter().map(|temp| temp.id.0))];
         for temp in &function.temps {
@@ -756,10 +790,11 @@ fn index_slot_types(
         let f32_temps = f32_slot_flags(types, &temps);
         table.insert(
             function.id,
-            FunctionSlots {
+            Rc::new(FunctionSlots {
                 locals,
                 temps,
                 param_locals,
+                param_only,
                 params: function
                     .params
                     .iter()
@@ -767,7 +802,7 @@ fn index_slot_types(
                     .collect(),
                 f32_locals,
                 f32_temps,
-            },
+            }),
         );
     }
     table
@@ -836,8 +871,10 @@ pub struct RunnerPrepared {
     /// Functions whose body reads a `MirOperand::Value`; only their frames
     /// record `Assign` results.
     value_reading_functions: FxHashSet<MirFunctionId>,
-    /// Declared local/temp slot types per function (O(1) id lookups).
-    slot_types: FxHashMap<MirFunctionId, FunctionSlots>,
+    /// Declared local/temp slot types per function (O(1) id lookups). PERF:
+    /// shared per frame, so operand and store paths read `frame.slots` without
+    /// hashing the function id on every operation.
+    slot_types: FxHashMap<MirFunctionId, Rc<FunctionSlots>>,
     /// Declared non-f64 float widths of struct fields, for width-aware display.
     field_float_widths: value::FieldFloatWidths,
     /// Struct and variant fields holding a `littera`, so display quotes them
@@ -848,6 +885,87 @@ pub struct RunnerPrepared {
     /// Struct and variant fields whose declared type holds a tuple, so display
     /// prints them as `iuncta [..]` at their element widths.
     field_tuple_parts: value::FieldTupleParts,
+    /// PERF: width facts resolved once per semantic `TypeId`, indexed densely.
+    /// `eval_binop`/`eval_value` ask for the effective, modular, or bits width
+    /// of static types on every operation; the live `TypeTable` walk (alias
+    /// chasing plus arena indexing) dominated arithmetic-heavy runs.
+    width_facts: WidthFacts,
+}
+
+/// PERF: per-`TypeId` width facts, resolved once against the immutable type
+/// table a program runs with. `TypeId` is a dense index into that table, so
+/// each fact is one `Vec` read instead of a recursive `TypeTable` walk.
+struct WidthFacts {
+    /// The runner's `effective_width` (policy floats included), or `None`.
+    effective: Vec<Option<NumericWidth>>,
+    /// Alias-peeled modular-word width; `None` for every non-word type.
+    modular: Vec<Option<NumericWidth>>,
+    /// Direct `Type::Bits` width; `None` for other types (including aliases).
+    bits: Vec<Option<radix_types::BitsWidth>>,
+}
+
+impl WidthFacts {
+    fn build(types: &TypeTable) -> Self {
+        let count = types.type_count();
+        let mut effective = Vec::with_capacity(count);
+        let mut modular = Vec::with_capacity(count);
+        let mut bits = Vec::with_capacity(count);
+        for index in 0..count {
+            let ty = TypeId(index as u32);
+            effective.push(value::effective_width(types, ty));
+            modular.push(modular_word_aliased(types, ty));
+            bits.push(match types.get(ty) {
+                Type::Bits(width) => Some(*width),
+                _ => None,
+            });
+        }
+        Self {
+            effective,
+            modular,
+            bits,
+        }
+    }
+
+    /// Cached [`value::effective_width`]; an out-of-range id falls back to the
+    /// live walk (a `TypeId` foreign to the prepared table).
+    fn effective(&self, types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
+        match self.effective.get(ty.0 as usize) {
+            Some(fact) => *fact,
+            None => value::effective_width(types, ty),
+        }
+    }
+
+    /// Cached alias-peeled modular-word width, as `operand_modular_word_width` reads.
+    fn modular(&self, types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
+        match self.modular.get(ty.0 as usize) {
+            Some(fact) => *fact,
+            None => modular_word_aliased(types, ty),
+        }
+    }
+
+    /// Cached direct bits width, as `bits_width` reads.
+    fn bits(&self, types: &TypeTable, ty: TypeId) -> Option<radix_types::BitsWidth> {
+        match self.bits.get(ty.0 as usize) {
+            Some(fact) => *fact,
+            None => match types.get(ty) {
+                Type::Bits(width) => Some(*width),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// PERF: alias-following `wrapping<W>` probe over the live table (the
+/// `WidthFacts` builder and the out-of-range fallback). Aliases are well
+/// founded by construction; a non-word leaf returns `None`.
+fn modular_word_aliased(types: &TypeTable, mut ty: TypeId) -> Option<NumericWidth> {
+    loop {
+        match types.get(ty) {
+            Type::ModularWord(width) => return Some(*width),
+            Type::Alias(_, inner) => ty = *inner,
+            _ => return None,
+        }
+    }
 }
 
 impl RunnerPrepared {
@@ -885,6 +1003,7 @@ impl RunnerPrepared {
             field_char_set: index_field_char_set(context, types),
             field_bits_widths: index_field_bits_widths(context, types),
             field_tuple_parts: index_field_tuple_parts(context, types),
+            width_facts: WidthFacts::build(types),
         }
     }
 }
@@ -919,6 +1038,9 @@ pub(crate) struct Runner<'a, H: Host + ?Sized> {
     interner: &'a Interner,
     host: &'a mut H,
     frames: Vec<Frame>,
+    /// PERF: fallback layout for a function id the slot index missed, shared
+    /// by every such frame instead of rebuilding an empty table per call.
+    empty_slots: Rc<FunctionSlots>,
     /// Emptied slot buffers of returned frames, reused by the next call.
     slot_pool: Vec<Vec<Option<Value>>>,
     /// Optional diagnostic meter. `None` is the unmetered fast path: no
@@ -1027,6 +1149,7 @@ impl<'a, H: Host + ?Sized> Runner<'a, H> {
             interner,
             host,
             frames: Vec::new(),
+            empty_slots: Rc::new(FunctionSlots::empty()),
             slot_pool: Vec::new(),
             stats: None,
             errors: Vec::new(),
@@ -2220,7 +2343,17 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         mut locals: Vec<Option<Value>>,
         mut temps: Vec<Option<Value>>,
     ) -> Frame {
-        if let Some(slots) = self.prepared.slot_types.get(&function_id) {
+        // PERF: the frame keeps the shared slot table, so later operand and
+        // store paths skip the per-function hash lookup. An id missing from
+        // the index (index and program are incoherent) degrades to the shared
+        // empty layout, as the former `if let Some(slots)` did.
+        let slots = self
+            .prepared
+            .slot_types
+            .get(&function_id)
+            .cloned()
+            .unwrap_or_else(|| Rc::clone(&self.empty_slots));
+        if Rc::strong_count(&slots) > 1 {
             locals.resize(slots.locals.len(), None);
             for param in slots.param_locals.iter().copied() {
                 if let Some(slot) = locals.get_mut(param.0 as usize) {
@@ -2231,6 +2364,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         }
         Frame {
             function: function_id,
+            slots,
             locals,
             aliases: FxHashMap::default(),
             mut_writebacks: Vec::new(),
@@ -3072,16 +3206,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             return Err(RunnerError::internal(span, "no active frame"));
         };
         let error_place_ty = match &error_place.base {
-            MirPlaceBase::Local(id) => self
-                .prepared
-                .slot_types
-                .get(&frame.function)
-                .and_then(|slots| slots.local_ty(*id)),
-            MirPlaceBase::Temp(id) => self
-                .prepared
-                .slot_types
-                .get(&frame.function)
-                .and_then(|slots| slots.temp_ty(*id)),
+            MirPlaceBase::Local(id) => frame.slots.local_ty(*id),
+            MirPlaceBase::Temp(id) => frame.slots.temp_ty(*id),
         };
         Ok(error_place_ty.is_some_and(|ty| {
             matches!(
@@ -3554,26 +3680,18 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// projections retain the collection type for wrapper-aware display helpers; unsupported
     /// projections and constants have no answer. This is not general MIR type inference.
     fn operand_static_type(&self, operand: &MirOperand) -> Option<TypeId> {
-        let function = || {
-            self.program
-                .indexed_function(&self.prepared.function_index, self.frames.last()?.function)
-        };
-        // WHY: the prepared slot table answers temps and non-parameter locals
-        // in O(1); a linear scan per operand dominated device-form lane runs.
-        // A parameter local keeps the declared-locals-only lookup, which the
-        // table (params fill unset local slots) does not reproduce.
-        let slots = || self.prepared.slot_types.get(&self.frames.last()?.function);
+        // PERF: the frame's shared slot table answers temps and locals without
+        // hashing the function id per read; a parameter local with no declared
+        // local stays untyped, exactly as the declared-locals-only lookup this
+        // replaced (`param_only` carries that fact densely).
+        let frame = self.frames.last()?;
         let ty = match operand {
-            MirOperand::Temp(id) => slots()?.temp_ty(*id)?,
+            MirOperand::Temp(id) => frame.slots.temp_ty(*id)?,
             MirOperand::Place(place) => {
                 let base = match place.base {
-                    MirPlaceBase::Temp(id) => slots()?.temp_ty(id),
-                    MirPlaceBase::Local(id) if slots()?.param_locals.contains(&id) => function()?
-                        .locals
-                        .iter()
-                        .find(|l| l.id == id)
-                        .map(|l| l.ty.semantic_id()),
-                    MirPlaceBase::Local(id) => slots()?.local_ty(id),
+                    MirPlaceBase::Temp(id) => frame.slots.temp_ty(id),
+                    MirPlaceBase::Local(id) if frame.slots.local_param_only(id) => None,
+                    MirPlaceBase::Local(id) => frame.slots.local_ty(id),
                 }?;
                 let mut ty = base;
                 for projection in &place.projections {
@@ -3612,7 +3730,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             MirOperand::Value(id) => self
                 .prepared
                 .value_types
-                .get(&(self.frames.last()?.function, *id))
+                .get(&(frame.function, *id))
                 .map(|ty| ty.semantic_id())?,
             MirOperand::Constant(_) => return None,
         };
@@ -3632,7 +3750,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let Value::Float(v) = value else {
             return value;
         };
-        match effective_width(self.types, ty) {
+        match self.prepared.width_facts.effective(self.types, ty) {
             Some(width) if width.is_float() => Value::Float(round_float(v, width)),
             _ => Value::Float(v),
         }
@@ -4100,14 +4218,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         // A value has no width until it is stored: a float stored into a bare
         // `f32` cell rounds to the nearest binary32 (ties to even).
         let narrows_to_f32 = matches!(value, Value::Float(_))
-            && self
-                .prepared
-                .slot_types
-                .get(&frame.function)
-                .is_some_and(|slots| match base {
-                    MirPlaceBase::Local(id) => slots.local_is_f32(*id),
-                    MirPlaceBase::Temp(id) => slots.temp_is_f32(*id),
-                });
+            && match base {
+                MirPlaceBase::Local(id) => frame.slots.local_is_f32(*id),
+                MirPlaceBase::Temp(id) => frame.slots.temp_is_f32(*id),
+            };
         let value = match value {
             Value::Float(v) if narrows_to_f32 => Value::Float(f64::from(v as f32)),
             other => other,
@@ -4423,16 +4537,18 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// Resolve the semantic numeric result width used by arithmetic dispatch. Nonnumeric or
     /// unrecognized widths fall back to `i64`; float store fidelity is handled separately.
     fn resolve_int_width(&self, ty: radix_mir::MirType) -> NumericWidth {
-        effective_width(self.types, ty.semantic_id()).unwrap_or(NumericWidth::I64)
+        self.prepared
+            .width_facts
+            .effective(self.types, ty.semantic_id())
+            .unwrap_or(NumericWidth::I64)
     }
 
     /// Raw-bits width of a direct bits type, or `None` for other types (including aliases).
     /// Bit operations on these carriers act at exactly that width.
     fn bits_width(&self, ty: radix_mir::MirType) -> Option<radix_types::BitsWidth> {
-        match self.types.get(ty.semantic_id()) {
-            Type::Bits(width) => Some(*width),
-            _ => None,
-        }
+        self.prepared
+            .width_facts
+            .bits(self.types, ty.semantic_id())
     }
 
     /// Width of a direct modular-word result type; `None` selects non-modular result dispatch.
@@ -4448,14 +4564,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// intermediate can lose its word result type even though the other
     /// multiplication operand remains a `wrapping<W>` value.
     fn operand_modular_word_width(&self, operand: &MirOperand) -> Option<NumericWidth> {
-        let mut ty = self.operand_static_type(operand)?;
-        loop {
-            match self.types.get(ty) {
-                Type::ModularWord(width) => return Some(*width),
-                Type::Alias(_, inner) => ty = *inner,
-                _ => return None,
-            }
-        }
+        let ty = self.operand_static_type(operand)?;
+        self.prepared.width_facts.modular(self.types, ty)
     }
 
     /// Whether an operand's *static* type is a `wrapping<W>` word, following
@@ -4463,16 +4573,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// arithmetic on such operands a plain integer result, so the result type
     /// alone cannot decide whether `/` is modular.
     fn operand_is_modular_word(&self, operand: &MirOperand) -> bool {
-        let Some(mut ty) = self.operand_static_type(operand) else {
+        let Some(ty) = self.operand_static_type(operand) else {
             return false;
         };
-        loop {
-            match self.types.get(ty) {
-                Type::ModularWord(_) => return true,
-                Type::Alias(_, inner) => ty = *inner,
-                _ => return false,
-            }
-        }
+        self.prepared.width_facts.modular(self.types, ty).is_some()
     }
 
     /// Dispatch unary scalar operations and the supported tensor lifts. Exact integers and

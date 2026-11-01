@@ -77,7 +77,6 @@ use radix_runtime_contract::trap::text::{
 };
 use radix_types::{
     IndexExpr, IndexId, MirMathFunction, NumericWidth, Primitive, Type, TypeId, TypeTable,
-    effective_width,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -3438,7 +3437,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 ));
             }
         };
-        let width = effective_width(self.types, element_ty).unwrap_or(NumericWidth::I64);
+        let width = self
+            .prepared
+            .width_facts
+            .effective(self.types, element_ty)
+            .unwrap_or(NumericWidth::I64);
         match (&left, &right) {
             (Value::Array(left), Value::Array(right)) => {
                 let left = left.borrow();
@@ -3769,7 +3772,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         };
         let tensor = self.tensor_arg(receiver, span)?;
         let element = self.tensor_element_type(return_ty);
-        let width = element.and_then(|element| effective_width(self.types, element));
+        let width = element.and_then(|element| self.prepared.width_facts.effective(self.types, element));
         let int_width = width.unwrap_or(NumericWidth::I64);
         let float_width = width
             .filter(|width| width.is_float())
@@ -3827,7 +3830,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 ));
             }
         };
-        let width = effective_width(self.types, return_ty.semantic_id())
+        let width = self
+            .prepared
+            .width_facts
+            .effective(self.types, return_ty.semantic_id())
             .filter(|width| width.is_float())
             .unwrap_or(NumericWidth::F64);
         Ok(Value::Float(round_float(
@@ -4188,7 +4194,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let element = self
             .tensor_element_type(return_ty)
             .unwrap_or_else(|| return_ty.semantic_id());
-        let element_width = effective_width(self.types, element).unwrap_or(NumericWidth::I64);
+        let element_width = self
+            .prepared
+            .width_facts
+            .effective(self.types, element)
+            .unwrap_or(NumericWidth::I64);
         let axis = match &args[1] {
             MirOperand::Constant(MirConstant::Int(i)) => *i,
             other => {
@@ -4285,8 +4295,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return Err(RunnerError::internal(span, "tensor layernorm arity"));
         }
 
-        let width =
-            effective_width(self.types, return_ty.semantic_id()).unwrap_or(NumericWidth::I64);
+        let width = self
+            .prepared
+            .width_facts
+            .effective(self.types, return_ty.semantic_id())
+            .unwrap_or(NumericWidth::I64);
 
         // Axis and epsilon can be typed temporaries, not just literal operands.
         let axis = match self.eval_operand(&args[1], span)? {
@@ -4860,9 +4873,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let Some(frame) = self.frames.last() else {
             return Ok(None);
         };
-        let Some(slots) = self.prepared.slot_types.get(&frame.function) else {
-            return Ok(None);
-        };
+        let slots = &frame.slots;
         let mut ty = match &place.base {
             MirPlaceBase::Local(id) => slots.local_ty(*id),
             MirPlaceBase::Temp(id) => slots.temp_ty(*id),
@@ -5678,7 +5689,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return self.tensor_elementwise_or_scalar(args, span, "tensor extremum", op, return_ty);
         }
         // Inf extrema must not round arbitrary-precision operands through f64.
-        if effective_width(self.types, return_ty.semantic_id()) == Some(NumericWidth::Inf) {
+        if self.prepared.width_facts.effective(self.types, return_ty.semantic_id())
+            == Some(NumericWidth::Inf)
+        {
             return self.inf_extremum(args, span, take_greater);
         }
         let [left, right] = args else {
@@ -5746,8 +5759,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
         // Narrow element bounds do not constrain partial sums; only the completed result reaches a
         // store.
-        let width =
-            effective_width(self.types, return_ty.semantic_id()).unwrap_or(NumericWidth::I64);
+        let width = self
+            .prepared
+            .width_facts
+            .effective(self.types, return_ty.semantic_id())
+            .unwrap_or(NumericWidth::I64);
         // Bignum accumulation still enforces the runner resource ceiling.
         if (width == NumericWidth::Inf || values.iter().any(|v| matches!(v, Value::Magnus(_))))
             && !values.iter().any(|v| matches!(v, Value::Float(_)))
@@ -5957,7 +5973,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return None;
         };
         let frame = self.frames.last()?;
-        let slots = self.prepared.slot_types.get(&frame.function)?;
+        let slots = &frame.slots;
         let ty = match place.base {
             radix_mir::MirPlaceBase::Local(id) => slots.local_ty(id),
             radix_mir::MirPlaceBase::Temp(id) => slots.temp_ty(id),
