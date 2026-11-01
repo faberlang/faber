@@ -8,15 +8,18 @@
 //! Success emits `MirIntrinsic::Scan` and returns its materialized tensor result. Its operands are
 //! the source, term captures, term function, then each group axis's captures and key function.
 //! Helpers take owned captures before coordinates, with an additional source element for the term.
-//! Their MIR, nested closure environments, and private compute-kernel metadata are added to the
-//! parent builder; function IDs use offsets from its parent function ID.
+//! Capture counts delimit these operand segments; they do not include the coordinates or element
+//! supplied by the collective. Their MIR, nested closure environments, and private compute-kernel
+//! metadata are added to the parent builder together. Function IDs use offsets from the parent
+//! function ID; each helper's block, local, and temporary IDs belong only to that helper.
 //!
-//! Tensor sources and positive coordinate ranks fitting `u8` are required. Grouped scans need
-//! finite, nonempty key domains with bounded summary storage and proven key tensor reads; shared
-//! captures are refused. Unsupported cases append `MirError` values, while absent facts, numeric
-//! overflow, or child failure may return `None` without a new error. Failure does not undo already
-//! emitted MIR or helpers. This module builds data only, with no I/O or device execution; `lower.rs`
-//! owns final assembly and validation.
+//! Tensor sources and positive coordinate ranks fitting `u8` are required. Semantic analysis must
+//! establish coordinate arity and term/result compatibility; this file does not recheck them fully.
+//! Grouped scans need finite, nonempty key domains with bounded summary storage and proven key
+//! tensor reads; shared captures are refused. Unsupported cases append `MirError` values. Absent
+//! facts, numeric overflow, or child failure may return `None` without a new error. Failure does not
+//! undo emitted MIR or helpers. This module builds data only, with no I/O or device execution;
+//! `lower.rs` owns final assembly and validation.
 
 use super::expr::HirExpressionLoweringVisitor;
 use super::{
@@ -31,10 +34,11 @@ use radix_hir::{HirReductionOp, HirScanKeyDomain, HirScanTotal};
 impl FunctionBuilder<'_> {
     /// Emit a typed scan declaration and register the helper functions its operands reference.
     ///
-    /// The caller selects device-form routing and supplies coherent analyzed source, result, term,
-    /// coordinate, and optional group-domain facts. The source is lowered before helper capture
-    /// operands are assembled. Returned storage has the analyzed tensor result type; this does
-    /// not establish that any particular device backend can execute the collective.
+    /// The caller selects device-form routing, supplies an open frontier, and provides coherent
+    /// analyzed source, result, term, coordinate, and optional group-domain facts. The source is
+    /// lowered before helper capture operands are assembled. A `group_domain` without `group` is
+    /// ignored; a group without its finite-domain facts is rejected. Returned storage has the
+    /// analyzed tensor result type; this does not establish backend support for the collective.
     ///
     /// # Errors
     /// Returns `None` for non-scan input, missing types, overflow in rank/capture/ID conversion,
@@ -109,6 +113,8 @@ impl FunctionBuilder<'_> {
         args.push(MirOperand::Constant(MirConstant::Function(term_function)));
 
         let scan_group = if let (Some(group), Some(group_domain)) = (group.as_deref(), group_domain) {
+            // Finite key values do not prove that computing a key is in bounds. This structural
+            // check separately requires recognized tensor reads to use matching source axes.
             if !super::control::grouped_key_tensor_reads_are_proven(self.types, source, coordinates, group) {
                 self.errors
                     .push(MirError::unsupported(group.span, "scan_group_key_index_unproven"));
@@ -198,8 +204,10 @@ impl FunctionBuilder<'_> {
     /// Build the term helper with parameters ordered as captures, coordinates, then element.
     ///
     /// Coordinate and element definitions are excluded from capture discovery; remaining captures
-    /// keep discovery order. Shared captures add an error and return `None`. Successful nested
-    /// lowering transfers helper functions, environments, and device metadata to this builder.
+    /// are unique by definition ID and keep first-path-visit order, including uses in nested bodies.
+    /// Only parent bindings discoverable by `callable.rs` can become captures; an empty vector
+    /// means none were discovered, not that every free path was resolved. Shared captures add an
+    /// error and return `None`. Success transfers helpers, environments, and device metadata.
     /// Missing facts, ID exhaustion, or nested errors return `None` without a partial helper result.
     /// `group == None` limits coordinate-type lookup to the body; unused coordinates use `numerus`.
     fn lower_scan_term_function(
@@ -282,11 +290,11 @@ impl FunctionBuilder<'_> {
 
     /// Build one key helper from caller-checked captures, followed by coordinate parameters.
     ///
-    /// The caller must reject shared captures and supply the analyzed key type. `group` supplies
-    /// coordinate-use types, defaulting unused coordinates to `numerus`; no element parameter is
-    /// added. Success registers a private helper and transfers its nested metadata. `None` means ID
-    /// exhaustion or failed expression/body lowering; nested diagnostics are copied into the parent
-    /// and no result helper is registered.
+    /// The caller must reject shared captures and supply the analyzed key type and capture order
+    /// used in the intrinsic's operand segment. `group` supplies coordinate-use types, defaulting
+    /// unused coordinates to `numerus`; no element parameter is added. Success registers a private
+    /// helper and transfers its nested metadata. `None` means ID exhaustion or failed expression/body
+    /// lowering; nested diagnostics are copied into the parent and no result helper is registered.
     fn lower_scan_group_key_function(
         &mut self,
         key: &HirExpression,
@@ -408,6 +416,8 @@ fn scan_synthetic_function_id(builder: &FunctionBuilder<'_>) -> Option<MirFuncti
 ///
 /// Requires `id >= parent`; the difference becomes the synthetic ordinal. There is no lane-domain
 /// local and no initial backend refusal. The helper's `MirFunction` itself has no source or stage.
+/// Metadata always assigns the kernel role, independently of the role inherited by the nested
+/// builder while lowering its body; this record alone does not prove backend support.
 ///
 /// # Panics
 /// With overflow checks enabled, an ID below its parent panics when computing the ordinal.
@@ -430,8 +440,10 @@ fn scan_closure_metadata(parent: MirFunctionId, id: MirFunctionId) -> MirDeviceF
 /// `None` means no value return supplied a type or the last such expression was untyped. The caller
 /// relies on analyzed HIR for agreement between term returns; no diagnostic is recorded here.
 fn scan_device_term_type(body: &HirBlock) -> Option<MirType> {
+    /// Last valued return observed by the HIR walk, not a scope-aware return-type accumulator.
     struct Term(Option<TypeId>);
     impl HirVisitor for Term {
+        /// A return's expression is walked too, so nested returns can replace the recorded type.
         fn visit_stmt(&mut self, statement: &HirStatement) {
             if let HirStatementKind::Redde(Some(value)) = &statement.kind {
                 self.0 = value.ty;
@@ -451,7 +463,7 @@ fn scan_device_term_type(body: &HirBlock) -> Option<MirType> {
 /// statement blocks containing them, or if statements with returning blocks on both sides. This
 /// predicate does not analyze arbitrary CFG paths or count a block tail as a term return.
 fn scan_device_term_is_total(body: &HirBlock) -> bool {
-    // A nested collective or callable owns its own exits; they do not escape this term.
+    /// Record explicit loop escapes, excluding the nested callable/collective return scopes below.
     struct Escapes(bool);
     impl HirVisitor for Escapes {
         fn visit_stmt(&mut self, statement: &HirStatement) {
@@ -470,7 +482,10 @@ fn scan_device_term_is_total(body: &HirBlock) -> bool {
             radix_hir::visit::walk_expr(self, expr);
         }
     }
-    // Keep this recognition aligned with the host route so routing does not change admission.
+    /// Recognize an unconditional valued return by syntax, without general reachability analysis.
+    ///
+    /// This recognition must stay aligned with `scan.rs` so routing does not change admission.
+    /// Earlier divergence in an unrecognized statement is not examined.
     fn returns(body: &HirBlock) -> bool {
         body.statements
             .iter()
