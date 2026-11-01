@@ -4,13 +4,13 @@
 //! package files, resolve imports/libraries, extract cross-unit file
 //! interfaces, and analyze every unit through the radix driver
 //! (`analyze_source_with_kernel_template_admissions` with an
-//! [`AnalyzeRequest`] and the unit's package kernel-template admissions →
-//! [`AnalyzedModule`]).
-//! The production [`AnalyzedProgram`] contract is radix-program-owned; Faber's
+//! `AnalyzeRequest` and the unit's package kernel-template admissions →
+//! `AnalyzedModule`).
+//! The production `AnalyzedProgram` contract is radix-program-owned; Faber's
 //! package consumers use it directly.
 //!
 //! Product orchestration stays faber-side and enters here through explicit
-//! [`AnalysisSeams`] (the `RP2c` `LocaleLoader` posture): reader-locale pack
+//! `AnalysisSeams` (the `RP2c` `LocaleLoader` posture): reader-locale pack
 //! loading, strict product-view manifest validation, `--library-home` /
 //! `[paths] library_home` and workspace probing, and the G4 linked-crate map
 //! from faber's artifact plan. Nothing here reads the ambient environment.
@@ -55,7 +55,7 @@ use crate::test_source_filter::TestSourceFilter;
 use crate::{LibraryImportBinding, PackageFile};
 use radix_module::program::{program_declaration_surface, program_export_surface};
 
-/// Reused [`artifact_plan::ModuleId`] — the one module identity in this crate.
+/// Reused `artifact_plan::ModuleId` — the one module identity in this crate.
 pub use crate::artifact_plan::ModuleId;
 
 /// Resolved local and library import edges for an [`AnalyzedProgram`].
@@ -1223,7 +1223,7 @@ fn interface_bears_device(interface: &radix_module::file_interface::FileInterfac
 /// Session-less entry (product harnesses, tests): one call mints its own
 /// driver-run session, so its memo scope ends with the load. The package
 /// analysis run threads its own shared session through
-/// [`load_package_with_session`] instead (ARCH-U3).
+/// `load_package_with_session` instead (ARCH-U3).
 /// # Errors
 /// Returns an error when the input or persisted artifact is invalid.
 pub fn load_package_with_config(

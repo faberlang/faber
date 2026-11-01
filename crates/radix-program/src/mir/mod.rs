@@ -16,7 +16,7 @@
 //! runtime model, and unsupported package shapes return diagnostics.
 //!
 //! Faber product surfaces stay faber-side and enter here through explicit
-//! [`MirSeams`] (the RP4 `EmissionSeams` posture): executed-lane target
+//! `MirSeams` (the RP4 `EmissionSeams` posture): executed-lane target
 //! resolution, library resolver/cache construction, the `[device]` manifest
 //! projection, the device-section builder, the host-construction route
 //! policy. Nothing here reads the ambient
@@ -298,7 +298,7 @@ pub struct PreparedPackageMir<'a> {
     /// S1-6 device request (`[device] device`), if declared.
     pub device_selection: Option<DeviceSelection>,
     /// S5-U5b declared training step count (`[device] steps`), if declared.
-    /// Absent selects the portable default [`DEFAULT_TRAINING_STEPS`].
+    /// Absent selects the portable default `DEFAULT_TRAINING_STEPS`.
     pub device_steps: Option<u32>,
     /// Whether the package declared any `[device]` surface (device or
     /// inputs) — the opt-in that constructs a device payload.
