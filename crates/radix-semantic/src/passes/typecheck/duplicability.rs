@@ -1,18 +1,35 @@
-//! `copy` over a value that holds something non-duplicable (ruling 7b25889f
-//! R5: `copy` stays deep; a value containing something that cannot be
-//! duplicated must be refused at compile time, never silently shared).
+//! Compile-time refusal of `copy` over a value that holds something with
+//! identity.
 //!
-//! A deep duplicate duplicates every member, so the law is transitive: the
-//! walk looks through fields, collection elements, wrapper payloads, unions
-//! and tuple members, and refuses when it reaches a member with identity —
-//! the conversation family (`sermo`, `meus`, `tuus`; a file or other host
-//! resource enters the type system as one of these through `ad`) or a genus
-//! that declares `implet Closable` (D8.3: a closable type has identity).
-//! The refusal names the member path, e.g. `Pocket.s`.
+//! `copy` stays deep: duplicating a value duplicates every member, so a value
+//! containing something that cannot be duplicated is refused here at compile
+//! time, never silently shared. The walk looks through fields, collection
+//! elements, wrapper payloads, unions and tuple members, and refuses when it
+//! reaches a member with identity — the conversation family (`sermo` and its
+//! directional views `meus`, `tuus`; a file or other host resource enters the
+//! type system as one of these through `ad`) or a genus that declares
+//! `implet Closable` (a closable type owns a resource, so it has identity).
+//! The refusal names the offending member's path, e.g. `Pocket.s`.
 //!
-//! The generic carriers (`Type::Param`, an unsolved hole) stay unchecked:
-//! duplicability is decided per instantiation at the call site
-//! ([`TypeChecker::refuse_copy_argument_of_nonduplicable`]).
+//! Ownership: this file owns the deep walk and its diagnostic. The `copy`
+//! access marker lives in `radix_types`; the closable-contract facts live in
+//! `closing`; the conversation-family builtin definitions live in
+//! `builtins::frame_types`. The callers decide which positions acquire a
+//! copy: locals and parameters (`stmt`, `item`), the value-side `copy` rebind
+//! (`expr`), and generic parameters, which defer the decision to each call's
+//! concrete argument (`call`).
+//!
+//! Boundary and failure: the input is one `TypeId` in the checker's shared
+//! type table plus the span of the acquisition; the output is at most one
+//! structured error (`CopyNonduplicable`, issue
+//! `copy_nonduplicable_member`, args `head` and, for a nested member,
+//! `path`). Success reports nothing; no HIR is rewritten and no other state
+//! changes.
+//!
+//! Generic carriers (`Type::Param`, an unsolved hole) stay unchecked: a
+//! declaration cannot decide duplicability for a type it does not know, so
+//! `type_is_generic_carrier` marks the payload and the call site decides per
+//! instantiation.
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
@@ -24,7 +41,10 @@ use crate::builtins::frame_types;
 use crate::locale::{FrameTypeKind, LocalePack, TypeBindingKind};
 use crate::{ISSUE_COPY_NONDUPLICABLE_MEMBER, SemanticErrorKind};
 
-/// The deepest walk through one type. Mirrors the closable-cycle walk's cap.
+/// Deepest walk through one type. Bounds both cyclic genus graphs (together
+/// with the path-local `seen` set below) and pathologically deep nesting;
+/// past the cap the walk stops and admits rather than refusing on depth
+/// alone. The closable-cycle walk in `closing` uses the same cap.
 const MAX_DEPTH: u32 = 64;
 
 /// Path segment for an unnamed member: a collection element, a wrapper
@@ -35,7 +55,8 @@ impl TypeChecker<'_> {
     /// Refuse a `copy`-marked binding slot whose payload transitively holds a
     /// non-duplicable member. `slot_ty` is the declared type with its access
     /// marker; the refusal fires only for the `copy` marker (`own` takes the
-    /// resource over, it never duplicates).
+    /// resource over, it never duplicates). A slot that already carries the
+    /// error type is skipped: an earlier diagnostic owns that failure.
     pub(super) fn refuse_copy_slot_of_nonduplicable(&mut self, slot_ty: TypeId, span: Span) {
         if slot_ty == self.error_type {
             return;
@@ -50,8 +71,10 @@ impl TypeChecker<'_> {
 
     /// Refuse a `copy` acquisition over `payload` when it transitively holds
     /// a non-duplicable member. `payload` is the copied value's type past the
-    /// `copy` marker; `span` points at the acquisition. The reported member
-    /// path is rooted at the copied value's own type (`Pocket.s`).
+    /// `copy` marker; `span` points at the acquisition. The diagnostic's
+    /// `head` arg names the offending member's locale surface; the `path` arg
+    /// is its member path rooted at the copied value's nominal name
+    /// (`Pocket.s`) and is omitted when the value itself is the member.
     pub(super) fn refuse_copy_of_nonduplicable(&mut self, payload: TypeId, span: Span) {
         let root = self.root_path_segment(payload);
         let Some((path, head)) =
@@ -95,6 +118,10 @@ impl TypeChecker<'_> {
         self.type_contains_generic_carrier(ty, &mut FxHashSet::default(), 0)
     }
 
+    /// Search `ty` for an unsolved generic carrier anywhere inside it:
+    /// through aliases, wrappers, collection elements, union and tuple
+    /// members. `seen` is a global visited set here — the question is
+    /// containment, so each type needs inspecting once.
     fn type_contains_generic_carrier(
         &self,
         ty: TypeId,
@@ -125,8 +152,14 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Depth-first search for a member with identity. Returns the member path
-    /// (empty for the value itself) and its locale surface name.
+    /// Depth-first search, in declaration order, for the first member with
+    /// identity. Returns that member's path (equal to the root segment when
+    /// the value itself is the member) and its locale surface name, or `None`
+    /// when every member is duplicable. `seen` is the active search path, not
+    /// a global visited set: entries are removed on the way out, so a genus
+    /// reached through two different members is still walked, while a cycle
+    /// back onto the current path stops. Past `MAX_DEPTH` the walk gives up
+    /// and admits.
     fn nonduplicable_member(
         &mut self,
         ty: TypeId,
@@ -152,6 +185,9 @@ impl TypeChecker<'_> {
                 if !seen.insert(def) {
                     return None;
                 }
+                // `seen` guards the current path only: remove on the way out
+                // so a member type shared by two fields is still walked from
+                // the second one.
                 let found = self.search_struct_fields(def, &path, seen, depth, None);
                 seen.remove(&def);
                 found
@@ -216,7 +252,12 @@ impl TypeChecker<'_> {
     }
 
     /// Walk one genus's instance fields in declaration order (span order,
-    /// because the field table is a hash map).
+    /// because the field table is a hash map keyed by symbol). Const fields
+    /// are skipped: a `fixum`/`const` member is shared through the type name,
+    /// not stored per instance, so a deep duplicate does not copy it. With
+    /// `applied_args`, each field type is re-substituted through the genus's
+    /// type parameters, so a generic field is judged at the instantiated
+    /// member, not as an unresolved parameter.
     fn search_struct_fields(
         &mut self,
         def: DefId,
@@ -258,6 +299,9 @@ impl TypeChecker<'_> {
                 .map(|interner| interner.resolve(name).to_owned())
                 .unwrap_or_default();
             let child_path = join_field(path, &segment);
+            // Substitute the applied arguments into the declared field type:
+            // a generic field must be judged at the instantiated member, not
+            // left speaking the genus's own parameter.
             let field_ty = if applied_args.is_some() {
                 self.substitute_type_params(field.ty, &mut variables, Some(&mut shape_variables))
             } else {
@@ -379,7 +423,10 @@ impl TypeChecker<'_> {
         Some(surface.to_owned())
     }
 
-    /// A def's source name; builtins without a pack keep the Latin identity.
+    /// A def's source name. Falls back to the Latin `sermo` spelling when no
+    /// display name is available (a builtin def in a session without a
+    /// locale pack); the fallback only surfaces for conversation-family
+    /// heads, whose Latin name is `sermo`.
     fn def_surface_name(&self, def: DefId) -> String {
         self.function_display_name(def)
             .unwrap_or_else(|| "sermo".to_owned())
