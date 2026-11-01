@@ -122,6 +122,13 @@ impl TypeChecker<'_> {
     /// and declarations without either side receive a fresh inference variable
     /// that must be resolved before finalization.
     pub fn check_local(&mut self, local: &mut HirLocal) {
+        // Preserve namespace identity across a direct local alias. Namespace
+        // paths intentionally type as `ignotum`, which would otherwise let an
+        // alias reach the dynamic-call hatch after its source name is gone.
+        let namespace_alias = local.init.as_ref().is_some_and(|init| {
+            matches!(&init.kind, HirExpressionKind::Path(def_id) if self.is_namespace_binding(*def_id))
+        });
+
         // Z1: a static `const size N = 3` records its literal value so affine
         // extents over `N` fold at the stores that name it.
         if local.size_decl
@@ -286,6 +293,9 @@ impl TypeChecker<'_> {
         self.reject_read_only_share_into_var(local, inferred);
         self.record_binding_name(local.def_id, local.name);
         self.insert_binding_with_scalar(local.def_id, inferred, scalar_text, local.mutable);
+        if namespace_alias {
+            self.namespace_aliases.insert(local.def_id);
+        }
         self.seed_let_range(local);
         if !local.mutable {
             self.const_locals.insert(local.def_id);
