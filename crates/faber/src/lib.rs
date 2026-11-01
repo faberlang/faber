@@ -1,36 +1,52 @@
-//! User-facing Faber project and package orchestration.
+//! Product policy and package orchestration shared by the `faber` CLI and library consumers.
 //!
-//! This crate owns the `faber` package-tool surface: project layout discovery,
-//! source package loading, explain-command rendering, and the thin integration
-//! points that hand validated source to the compiler library in `radix`.
-//! Compiler feature work belongs in `radix`; this crate keeps CLI/package policy
-//! close to user workflows.
+//! This library is named `faber_cli`. It owns input routing, library/locale discovery, package
+//! workflows, artifact postprocessing, reference rendering, and diagnostic exit classification.
+//! Command-line parsing and dispatch live in the binary's `cli` and `commands` modules, not here.
+//! Compiler parsing, semantic analysis, coherent analyzed HIR, and validated MIR are owned by the
+//! module/program APIs exposed through `radix`; this layer supplies product policy to those APIs.
 //!
-//! The public modules intentionally mirror user-facing capabilities: `package`
-//! for project compilation and `explain` for language reference lookup. The
-//! `faber` binary and the `exempla` crate are both consumers of this lib
-//! (S09-2: `package/` compiles once, into `faber_cli`; the bin declares only
-//! its own `cli`/`commands`/`script` modules). Private helpers stay
-//! crate-local so lower-level compiler APIs do not inherit package tool
-//! assumptions.
+//! There is no single crate-wide success token: each public operation documents its own inputs,
+//! diagnostics, and optional results. Package operations can read/write files, materialize embedded
+//! support, launch tools, or execute programs; reference rendering itself constructs strings.
+//! `exit_status` provides both pure classifiers and explicitly terminating wrappers. Importing the
+//! library does not parse process arguments or start a compilation.
 
 mod explain_locale;
 mod explain_render;
+/// Input routing hints and locale-flag shape checks before package discovery.
 pub mod input_shape;
+/// Best-effort prompt and in-memory rendering writes.
 pub mod io_buf;
+/// Ambient library-home selection and provider checkout classification.
 pub mod library;
 
 mod reference_parse;
 
+/// Diagnostic code/issue reference lookup in embedded or supplied locale packs.
 pub mod diagnostic_explain;
+/// Tool failure classes, diagnostic classification, and explicit process exits.
 pub mod exit_status;
+/// Validated reference registry, lookup/search results, and text/JSON rendering.
 pub mod explain;
+/// Package discovery, locale policy, compilation, build, and execution workflows.
 pub mod package;
+/// Product-level handling of emitted artifacts and external postprocessing tools.
 pub mod postprocess;
+/// Embedded exempla term table and construction of explain registries.
 pub mod reference;
 
+/// Stable code for product/package diagnostics constructed by [`package_diagnostic_error`].
+///
+/// The code alone does not identify an exit class; callers attach structured arguments or use the
+/// classified constructors in [`exit_status`] when the failure class is known.
 pub const PACKAGE_DIAGNOSTIC_CODE: &str = "PKG001";
 
+/// Construct an error-severity product diagnostic carrying [`PACKAGE_DIAGNOSTIC_CODE`].
+///
+/// Preserves the supplied message and the base diagnostic's defaults; no source location, issue, or
+/// exit-class argument is attached. This only constructs data: rendering and process exit are the
+/// caller's responsibility.
 pub fn package_diagnostic_error(
     message: impl Into<String>,
 ) -> radix::module::diagnostics::Diagnostic {
