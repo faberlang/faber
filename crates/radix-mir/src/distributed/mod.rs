@@ -31,9 +31,9 @@
 //! - **Completion boundaries, not generations**: an
 //!   [`ExecutionCommitBoundary`] names the barrier/launch set that commits a
 //!   value; it is deliberately not a value-generation number.
-//! - **Deterministic derivation**: [`derive`] is a pure function — identical
+//! - **Deterministic derivation**: `derive` is a pure function — identical
 //!   input yields identical output, byte-for-byte.
-//! - **N=1 synthesis**: [`synthesize`] is a pure constructor — a
+//! - **N=1 synthesis**: `synthesize` is a pure constructor — a
 //!   single-device program becomes a one-partition plan with an empty
 //!   communication graph.
 //! - **Canonical encoding**: [`encode_logical_plan`] is the stable
