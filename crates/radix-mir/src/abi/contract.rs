@@ -597,7 +597,7 @@ fn filum_declaration_launch_facts(
 
 /// Detect a collection-op kernel and resolve its dispatch contract from the
 /// operand MIR types (statement scan analogous to
-/// `called_builtins_for_function`).
+/// [`called_builtins_for_function`]).
 ///
 /// The plan pass (`kernel_plan::CollectionKernelPlan::from_contract`) consumes
 /// the resolved contract as its dispatch half (L5); this resolver stays the

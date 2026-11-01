@@ -1,7 +1,7 @@
 use super::types::{BufferId, BufferIdentity, BufferVersion, LaunchId};
 
 /// The derived registry of every buffer, version, and data-flow edge in a
-/// device program (see `DeviceProgram::buffer_registry`).
+/// device program (see [`DeviceProgram::buffer_registry`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BufferRegistry {
     /// One entry per distinct buffer id, in first-reference order.
@@ -18,7 +18,7 @@ impl BufferRegistry {
     /// Inter-kernel data-flow edges: for every buffer version, the
     /// producer→consumer launch pairs.
     ///
-    /// This is the generalized `InterKernelBufferIdentity` concept: the WGSL
+    /// This is the generalized [`InterKernelBufferIdentity`] concept: the WGSL
     /// descriptor maps positional output (kernel, binding) pairs to input
     /// pairs; here an edge is a declared buffer identity + content version,
     /// attributed to the launching that produce and consume it. Self-edges

@@ -1,7 +1,7 @@
-//! N=1 plan synthesis from a single-device `DeviceProgram` (MD3H-R1).
+//! N=1 plan synthesis from a single-device [`DeviceProgram`] (MD3H-R1).
 //!
 //! [`synthesize`] is a **pure, total** constructor: every single-device
-//! program yields a `DistributedExecutionPlan` with exactly one logical
+//! program yields a [`DistributedExecutionPlan`] with exactly one logical
 //! partition and an empty communication graph. It never rejects, never
 //! invents Transfer/Collective/Barrier or host-staged copies, and never
 //! names a physical device. The plan is a run-time synthesis — it is not

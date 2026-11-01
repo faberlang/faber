@@ -71,7 +71,7 @@ pub(crate) fn is_elementwise_collection_op(op: MirCollectionOp) -> bool {
 /// (`kernel_plan_for_function` in `mapping.rs`) and the decomposition slice
 /// ([`crate::kernel_decomposition::decompose_kernel_function`]): every op
 /// outside it is either an elementwise transform
-/// (`is_elementwise_collection_op`) or unplannable (a typed diagnostic).
+/// ([`is_elementwise_collection_op`]) or unplannable (a typed diagnostic).
 #[must_use]
 pub fn is_recipe_op(op: MirCollectionOp) -> bool {
     matches!(

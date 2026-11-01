@@ -415,7 +415,7 @@ impl CollectionKernelPlan {
     ///
     /// Like the transformer recipes, the filum sum has **no**
     /// `CollectionOpContract` variant: the declaration facts come from the
-    /// `MirIntrinsic::FilumReduce` runtime call the module lowering emitted
+    /// [`MirIntrinsic::FilumReduce`] runtime call the module lowering emitted
     /// (filum metadata, term-body MIR, coordinate binders), and `length` is
     /// the source buffer's element count resolved from the kernel signature
     /// — never guessed from the body. The tree-floor facts

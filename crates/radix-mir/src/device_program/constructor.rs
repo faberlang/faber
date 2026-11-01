@@ -1,4 +1,4 @@
-//! The single typed MIR → `DeviceProgram` materializer (DPSC-U2; extended
+//! The single typed MIR → [`DeviceProgram`] materializer (DPSC-U2; extended
 //! to the faber superset in DPSC-U4a: decomposition fallback, training
 //! param/gradient aliasing, dependency-ordered launches, declared
 //! observation cadence, and the effective step count).
@@ -367,7 +367,7 @@ fn admits_device_entry(
     row.entry_role() == Some(crate::MirDeviceRole::Kernel)
 }
 
-/// Build the one target-neutral `DeviceProgram`, its carried semantics, and
+/// Build the one target-neutral [`DeviceProgram`], its carried semantics, and
 /// the effective declared step count.
 ///
 /// `interner` is explicit because kernel entry identity is a typed MIR fact
