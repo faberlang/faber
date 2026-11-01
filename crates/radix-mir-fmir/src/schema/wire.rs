@@ -468,7 +468,7 @@ pub enum WireStorageLayout {
 /// Program execution-lifetime regime. A `RepeatingStep` program carries its
 /// **declared step count** (the S5-U5b wire carriage): the number of training
 /// steps the route drives on one session, admitted fail-closed at decode (a
-/// zero count is rejected by [`crate::schema::validate_wire_program`]).
+/// zero count is rejected by `crate::schema::validate_wire_program`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireProgramLifetime {
