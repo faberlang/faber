@@ -2,6 +2,14 @@
 
 //! Exit/abort traps so interpreted Faber can return an [`ExitCode`] without
 //! terminating the embedder process.
+//!
+//! The runner ends a program through the [`Host`] methods `exit` and `abort`,
+//! both of which never return; the hosts shipped with the runner terminate
+//! the real process or panic. [`TrapHost`] overrides the two to raise
+//! [`HostTrap`] as a panic payload instead, and [`run_trapped`] catches
+//! exactly that payload and turns it back into an [`ExitCode`]. Any other
+//! panic passes through untouched, so a genuine bug still crashes the way it
+//! would without the trap.
 
 use radix::module::mir::{Host, MirDiagnosticKind, MirProvider, RunnerError, Value, serve_route};
 use std::any::Any;
@@ -11,13 +19,21 @@ use std::process::ExitCode;
 /// Control-flow trap raised when interpreted Faber calls `exi` or aborts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HostTrap {
+    /// The requested process status (`processus:exi`).
     Exit(i32),
+    /// The abort reason text, already reported on the host's stderr channel
+    /// by `TrapHost::abort`.
     Abort(String),
 }
 
 /// Wraps a [`Host`] so script runners can return an [`ExitCode`] instead of
-/// terminating the process.
+/// terminating the process. Every method forwards to the inner host
+/// unchanged except `abort`, `exit`, and `sermo_route`: the first two raise
+/// the trap, and route serving must stay on the wrapper so an interpreted
+/// `processus:exi` reaches the trap rather than the inner host's process
+/// exit.
 pub(crate) struct TrapHost<'a> {
+    /// The embedder's host; identical in behavior for every forwarded call.
     pub inner: &'a mut dyn Host,
 }
 
@@ -113,10 +129,16 @@ impl Host for TrapHost<'_> {
     }
 }
 
+/// Raise `trap` by resuming an unwind. `resume_unwind` rather than `panic!`
+/// keeps the default panic hook quiet: the trap is control flow, not a bug
+/// to report with a backtrace.
 fn panic_trap(trap: HostTrap) -> ! {
     std::panic::resume_unwind(Box::new(trap));
 }
 
+/// An [`ExitCode`] from an interpreted program's status. The eight-bit mask
+/// matches how a Unix shell reports an exit: statuses 0 and 256 are the same
+/// exit, and so is every multiple of 256.
 pub(crate) fn exit_code_from_i32(code: i32) -> ExitCode {
     // WHY: Unix wait status uses the low eight bits of the exit code.
     // SAFETY: `& 0xff` confines the value to `u8` range before the cast.
@@ -125,7 +147,10 @@ pub(crate) fn exit_code_from_i32(code: i32) -> ExitCode {
     ExitCode::from(low)
 }
 
-/// Inverse of [`exit_code_from_i32`] for [`std::process::exit`].
+/// Inverse of [`exit_code_from_i32`] for [`std::process::exit`]: the integer
+/// status an [`ExitCode`] stands for. `ExitCode` exposes no accessor, so the
+/// value is recovered by comparison; the final `1` is unreachable for any
+/// code this module produces (every value is 0..=255).
 pub fn raw_exit_code(code: ExitCode) -> i32 {
     if code == ExitCode::SUCCESS {
         return 0;
@@ -141,14 +166,19 @@ pub fn raw_exit_code(code: ExitCode) -> i32 {
     1
 }
 
+/// The trap inside a panic payload, if the panic is one.
 fn trap_from_payload(payload: &(dyn Any + Send)) -> Option<HostTrap> {
     payload.downcast_ref::<HostTrap>().cloned()
 }
 
 /// Run interpreted Faber until completion, explicit exit, or abort.
 ///
+/// Normal completion is success; an exit trap maps to its masked status; an
+/// abort trap maps to the exit class the runtime contract gives the abort's
+/// reason (the reason itself was already printed by `TrapHost::abort`).
+///
 /// Returns a foreign panic payload when the closure panics for a reason other
-/// than [`HostTrap`].
+/// than [`HostTrap`]; callers resume it so real bugs keep crashing.
 pub(crate) fn run_trapped<F>(run: AssertUnwindSafe<F>) -> Result<ExitCode, Box<dyn Any + Send>>
 where
     F: FnOnce(),

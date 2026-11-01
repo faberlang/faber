@@ -1,8 +1,14 @@
-//! Dense-projection packed GEMM device-run seam (R-PACK-02O).
+//! Fixed dense-projection shapes and their packed matrix-multiplication plans.
 //!
-//! Names the attention QKV/O, FFN gate/up/down, and logits-head projections
-//! and admits each through `QuantizedMatMul`. The prefill f32 bring-up path
-//! stays unchanged; this is the packed request the device-run binds.
+//! This module is currently compiled only for tests by `package::mod`; it has
+//! no production device-run caller. It supplies the attention, feed-forward,
+//! and logits shapes used by `packed_projection_test.rs`, then delegates plan
+//! selection to `radix_mir::kernel_plan::admit_quantized_matmul`.
+//!
+//! Inputs are element counts and an already decoded storage-layout enum.
+//! Selection preserves those counts but does not validate buffer lengths or
+//! packed-block alignment. It constructs a plan only: no tensors are loaded,
+//! expanded, dispatched, or checked against a device's capabilities here.
 
 use radix_mir::MirScalarLayout;
 use radix_mir::abi::PackedStorageLayout;
@@ -10,22 +16,28 @@ use radix_mir::kernel_plan::{
     CollectionKernelPlan, MatMulShapes, QuantizedMatMulPlan, admit_quantized_matmul,
 };
 
-/// One dense-rung projection (SmolLM2-360M pinned shapes).
+/// Matrix extents for one named projection: `(m × k) · (k × n) -> (m × n)`.
+///
+/// Counts describe logical elements, not bytes or packed blocks. Arbitrary
+/// values can be constructed; plan selection does not check shape validity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PackedProjectionOp {
-    /// Tensor / kernel name (`attn_q`, `ffn_gate`, `logits`, …).
+    /// Descriptive tensor/kernel label; not used to select or validate a plan.
     pub name: &'static str,
-    /// Activation rows (prompt tokens).
+    /// Left-hand rows, corresponding to prompt tokens in the fixed inventory.
     pub m: u64,
-    /// Contracted hidden / head / FFN dim.
+    /// Contracted dimension shared by left-hand columns and right-hand rows.
     pub k: u64,
-    /// Output columns.
+    /// Right-hand columns and therefore output columns.
     pub n: u64,
 }
 
-/// SmolLM2-360M-Instruct dense-rung projection inventory (GQA per-head
-/// QKV/O, `SwiGLU` FFN, tied logits). `T = 9`, `H = 960`, `D = 64`,
-/// `FFN = 2560`, `V = 49152`.
+/// Fixed SmolLM2-360M-Instruct projection inventory for plan-selection tests.
+///
+/// Entries are query/key/value, attention output, feed-forward gate/up/down,
+/// then logits. Shapes use nine tokens, hidden width 960, head width 64,
+/// feed-forward width 2560, and vocabulary size 49152. These are individual
+/// matrix shapes, not a complete model graph or a model-file shape check.
 pub const DENSE_PROJECTIONS: &[PackedProjectionOp] = &[
     PackedProjectionOp {
         name: "attn_q",
@@ -77,8 +89,13 @@ pub const DENSE_PROJECTIONS: &[PackedProjectionOp] = &[
     },
 ];
 
-/// Admit `op` through the packed GEMM. F32 would fall back to
-/// `TiledMatMul`; the dense-rung layouts stay `QuantizedMatMul`.
+/// Select a matrix-multiplication plan for `op` and the stored weight layout.
+///
+/// `F32` selects `TiledMatMul`; every other layout selects `QuantizedMatMul`.
+/// Both dense operand scalar layouts are supplied as F32. The name is ignored
+/// and the dimensions are copied without checking positivity, packed-block
+/// divisibility, buffer sizes, or runtime support. Callers must establish those
+/// conditions before executing the plan; selection itself is infallible.
 #[must_use]
 pub fn admit_packed_projection(
     op: PackedProjectionOp,
@@ -96,13 +113,19 @@ pub fn admit_packed_projection(
     )
 }
 
-/// True when the admitted plan is packed (no whole-model F32 expansion).
+/// Test whether a plan is the `QuantizedMatMul` variant.
+///
+/// This is a variant check, not proof of device support or of the memory used
+/// by an eventual execution. Other packed operation variants also return false.
 #[must_use]
 pub fn is_packed_quantized_matmul(plan: &CollectionKernelPlan) -> bool {
     matches!(plan, CollectionKernelPlan::QuantizedMatMul(_))
 }
 
-/// Extract the packed plan, or `None` if the projection fell back to dense.
+/// Borrow the plan payload only for the `QuantizedMatMul` variant.
+///
+/// `None` means any other collection plan, including dense `TiledMatMul` and
+/// unrelated operations; it does not denote failed analysis or a missing plan.
 #[must_use]
 pub fn packed_projection_plan(plan: &CollectionKernelPlan) -> Option<&QuantizedMatMulPlan> {
     match plan {

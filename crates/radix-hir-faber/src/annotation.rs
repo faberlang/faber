@@ -1,22 +1,9 @@
 //! Re-emit normalized HIR annotations as Faber source through a keyword surface.
 //!
-//! Annotation lowering in `radix-semantic` supplies the records; semantic validation and
-//! contract resolution are not repeated here. Declaration emission in `crate::decl` and entry
-//! emission in `crate::module` supply a name table and an optional carrying definition. Symbols,
-//! type IDs, names, and installed presentation facts must belong to the generator's arenas.
-//!
-//! Authored type forms use the carrying definition, the annotation's original list ordinal,
-//! and an ordinal counting only type-valued fields. Callers must preserve that order; no owner
-//! means canonical type rendering without a site lookup. Type-field counts must fit in `u32`.
-//! Single-record emission leaves the line open; list emission terminates each annotation.
-//! Structured fields and trailing raw arguments are both retained, but raw-token rendering is
-//! a limited reconstruction, not a lossless token printer.
-//!
-//! Writers append to an in-memory `CodeWriter` and may record a deferred type-emission error.
-//! `FaberCodegen::generate` returns that error instead of publishing the partial buffer. There
-//! is no file access, process execution, or direct diagnostic reporting here. Invalid arena
-//! handles can panic; these helpers do not validate arbitrary hand-built HIR. Type spelling
-//! and literal delimiters are owned by `crate::types` and `crate::literal`, respectively.
+//! Owns the re-emission of normalized `HirAnnotation` records back
+//! to Faber source syntax. Handles field-based and raw-token annotation
+//! bodies; keyword surface dispatch goes through [`KeywordSurface`].
+//! Emission only — annotation analysis belongs in semantic phases.
 
 use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
