@@ -1,13 +1,13 @@
 //! Lowers analyzed HIR into validated, execution-shaped MIR.
 //!
-//! [`AnalyzedModuleApplicationView`] supplies semantic identities, resolved
+//! `AnalyzedModuleApplicationView` supplies semantic identities, resolved
 //! definitions, inferred types, and entry metadata. Lowering extends its own
 //! cloned type arena and interner rather than mutating the analyzed input.
 //!
-//! `MirLowerer` owns whole-program ordering and metadata; [`FunctionBuilder`]
+//! `MirLowerer` owns whole-program ordering and metadata; `FunctionBuilder`
 //! owns each body's storage, values, and control-flow frontier. Every emitted
 //! block has exactly one terminator before validation. Unsupported HIR, missing
-//! types, sealed-block misuse, and validation failures produce [`MirError`]
+//! types, sealed-block misuse, and validation failures produce `MirError`
 //! values rather than a partially accepted program.
 
 use handroll::{FxHashMap, FxHashSet};
