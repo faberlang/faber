@@ -2,7 +2,7 @@
 //! subchain kernels with explicit data-flow.
 //!
 //! The one-contract-per-kernel limit (`device_program_plans.rs`): a kernel
-//! carries exactly ONE [`CollectionKernelPlan`] under its dispatch contract,
+//! carries exactly ONE `CollectionKernelPlan` under its dispatch contract,
 //! and [`kernel_plan_for_function`](crate::device_program_plans::kernel_plan_for_function)
 //! fails on a body whose complete op set mixes distinct recipes. But the MLP
 //! device-resident bodies mix recipes by construction: the forward lane
@@ -90,13 +90,13 @@ pub struct KernelSubchain {
     /// (the slice this kernel lowers from).
     pub statements: Vec<usize>,
     /// The single plan this subchain carries (elementwise-only subchains
-    /// carry [`CollectionKernelPlan::Elementwise`]).
+    /// carry `CollectionKernelPlan::Elementwise`).
     pub plan: CollectionKernelPlan,
     /// Typed elementwise expression plan for a legal elementwise-only
     /// subchain. `None` when [`Self::plan`] is a recipe or when the slice
     /// hits a typed [`crate::elementwise_plan::ElementwiseBarrierError`]. The
     /// collection-plan classification is unchanged: this is additive
-    /// payload, not a replacement for [`CollectionKernelPlan::Elementwise`].
+    /// payload, not a replacement for `CollectionKernelPlan::Elementwise`.
     pub elementwise_plan: Option<ElementwisePlan>,
     /// Indices into [`KernelDecomposition::subchains`] whose produced local
     /// this subchain reads — its explicit carried data-flow inputs.

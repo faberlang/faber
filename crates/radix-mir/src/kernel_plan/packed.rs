@@ -70,7 +70,7 @@ pub enum PackedAdmissionError {
 
 /// Packed embedding-table gather admission (R-PACK-02A).
 ///
-/// Not a [`CollectionKernelPlan`] variant — the carried plan stays
+/// Not a `CollectionKernelPlan` variant — the carried plan stays
 /// [`CollectionKernelPlan::Gather`] so the accepted wire is unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuantizedGatherPlan {
