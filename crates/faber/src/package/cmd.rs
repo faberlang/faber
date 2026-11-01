@@ -189,7 +189,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         );
         crate::exit_status::exit_usage();
     }
-    let is_package = use_package_compiler(target, &raw_input_path, command.package);
+    let is_package = use_package_compiler_for_build(target, &raw_input_path, command.package);
     let input_path = if is_package {
         super::absolutize_path(&raw_input_path)
     } else {
@@ -489,6 +489,36 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
                 &layout,
                 format,
                 linter,
+                locale_pack.as_ref(),
+                command.diagnostic_mode,
+            ) {
+                Ok(program) => {
+                    println!("{}", program.binary.display());
+                    return;
+                }
+                Err(failure) => failure.exit(locale_pack.as_ref(), command.diagnostic_mode),
+            }
+        }
+    }
+
+    // Package C builds write one translation unit per module under
+    // target/faber/c and produce a native binary with the host C compiler
+    // (GCC or Clang) against the embedded header-only runtime. Output must
+    // match the runner: the C target's own law.
+    if is_package && target == Target::HirC {
+        #[cfg(not(feature = "hir-c"))]
+        super::target_gate::exit_target_not_in_this_build(target);
+        #[cfg(feature = "hir-c")]
+        {
+            let layout = match discover_build_layout(&input_path, &command.out_dir) {
+                Ok(l) => l,
+                Err(d) => fail_with_diagnostic(&d),
+            };
+            match super::c_build::build_c_program(
+                &config,
+                &input_path,
+                &layout,
+                command.release,
                 locale_pack.as_ref(),
                 command.diagnostic_mode,
             ) {
@@ -821,13 +851,16 @@ fn should_treat_as_package(path: &std::path::Path) -> bool {
         || path.extension().is_some_and(|ext| ext == "fab")
 }
 
-/// Target-aware package routing for emit/build.
+/// Target-aware package routing shared by emit, check, and the corpus
+/// emitters.
 ///
 /// Single `.fab` files use the package loader for Rust, package-image, and
 /// metal-text targets so `norma:*` imports resolve through the package graph
 /// and metal-text sees the merged consumer's imported device registrations.
 /// MIR probe targets and HIR inspection targets (`go`, `ts`) use the radix
-/// single-file path, matching `radix emit`.
+/// single-file path, matching `radix emit`. The `clif` object emitter takes
+/// an import-declaring file through the package-MIR object route (see
+/// [`use_package_compiler_for_build`] for the `c` build's wider rule).
 pub fn use_package_compiler(target: Target, path: &std::path::Path, force_package: bool) -> bool {
     if force_package {
         return true;
@@ -849,17 +882,42 @@ pub fn use_package_compiler(target: Target, path: &std::path::Path, force_packag
         ) {
             return true;
         }
-        // A lone file that imports a sibling module is package-shaped for the
-        // native `clif` lanes: a single-file object carries no linked sibling
-        // code, so the imported call would decline as CODEGEN001
-        // `external definition call`. The package-MIR emitter links the import
-        // graph, the same route `faber run` already interprets such files
-        // through. Files without such imports keep the single-file route.
+        // A lone file that imports a sibling module is package-shaped for
+        // the native `clif` lane: a single-file object carries no linked
+        // sibling code, so the imported call would decline as CODEGEN001
+        // (`external definition call`). The package emitter links the
+        // import graph, the same route `faber run` already interprets such
+        // files through. Files without such imports keep the single-file
+        // route. The `c` target keeps its single-file emit route and its
+        // named import refusal here; only `faber build` widens the rule
+        // ([`use_package_compiler_for_build`]).
         if target == Target::MirClif && super::manifestless_file_declares_non_kernel_import(path) {
             return true;
         }
     }
     false
+}
+
+/// Build-only package routing: [`use_package_compiler`] plus the C build's
+/// wider rule.
+///
+/// `faber build --target c` sends a lone importing `.fab` to the C package
+/// builder, because a build must link: a single translation unit carries no
+/// sibling code, so the imported call would decline as CODEGEN001
+/// (`import (library modules)`) and no binary could come out. Emit and check
+/// keep the shared single-file route and its named refusal — emission is an
+/// inspection surface, not a link step.
+pub fn use_package_compiler_for_build(
+    target: Target,
+    path: &std::path::Path,
+    force_package: bool,
+) -> bool {
+    if use_package_compiler(target, path, force_package) {
+        return true;
+    }
+    target == Target::HirC
+        && path.extension().is_some_and(|ext| ext == "fab")
+        && super::manifestless_file_declares_non_kernel_import(path)
 }
 
 /// CLI-argument variant of [`use_package_compiler`].

@@ -19,6 +19,10 @@ pub use radix_mir_runner::{
 mod ad_close_tests;
 
 #[cfg(test)]
+#[path = "air_backward_run_test.rs"]
+mod air_backward_run_tests;
+
+#[cfg(test)]
 #[path = "ad_serve_test.rs"]
 mod ad_serve_tests;
 
