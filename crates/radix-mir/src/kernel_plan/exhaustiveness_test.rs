@@ -1,4 +1,4 @@
-//! Owning-crate exhaustiveness guard for [`CollectionKernelPlan`].
+//! Owning-crate exhaustiveness guard for `CollectionKernelPlan`.
 //!
 //! Audit F1 (device-executor M3): `BatchedAttention` escaped python lower and
 //! distributed validate because exhaustive matches over this enum live across
@@ -21,7 +21,7 @@
 use super::*;
 use crate::abi::{PackedStorageLayout, ReducedProjection};
 
-/// Closed variant-name set. Adding a [`CollectionKernelPlan`] variant
+/// Closed variant-name set. Adding a `CollectionKernelPlan` variant
 /// without listing it here is a red test once the exhaustive match compiles.
 const KNOWN_VARIANTS: &[&str] = &[
     "Elementwise",
@@ -47,7 +47,7 @@ const KNOWN_VARIANTS: &[&str] = &[
     "Scan",
 ];
 
-/// Exhaustive variant naming. A new [`CollectionKernelPlan`] variant
+/// Exhaustive variant naming. A new `CollectionKernelPlan` variant
 /// without an arm here fails compilation — that is the owning-crate F1 lock.
 fn variant_coverage(plan: &CollectionKernelPlan) -> &'static str {
     match plan {

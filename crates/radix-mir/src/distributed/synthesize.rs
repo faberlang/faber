@@ -1,7 +1,7 @@
-//! N=1 plan synthesis from a single-device [`DeviceProgram`].
+//! N=1 plan synthesis from a single-device `DeviceProgram`.
 //!
 //! [`synthesize`] is a **pure, total** constructor: every single-device
-//! program yields a [`DistributedExecutionPlan`] with exactly one logical
+//! program yields a `DistributedExecutionPlan` with exactly one logical
 //! partition and an empty communication graph. It never rejects, never
 //! invents Transfer/Collective/Barrier or host-staged copies, and never
 //! names a physical device — a single-device execution can therefore ride

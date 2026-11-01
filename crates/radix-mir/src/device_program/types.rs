@@ -12,7 +12,7 @@ use crate::{MirFunction, MirFunctionId, MirType};
 ///
 /// Buffers are the unit of data flow between kernels: a kernel writes a buffer
 /// version and a later kernel reads it. The numeric id is the identity key;
-/// [`DeviceProgram::buffer_registry`] derives the program-level registry from
+/// `DeviceProgram::buffer_registry` derives the program-level registry from
 /// every resource and result that references an id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BufferId(pub u32);
@@ -27,7 +27,7 @@ pub struct BufferId(pub u32);
 ///   one kernel and read by another (activations, gradients, optimizer state).
 ///
 /// The role is program-level; the per-slot read/write usage at a kernel is the
-/// resource's [`MirKernelResourceAccess`]. [`BufferRole::from_abi_role`] maps
+/// resource's [`MirKernelResourceAccess`]. `BufferRole::from_abi_role` maps
 /// the ABI role/access pair onto the program role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BufferRole {
@@ -125,7 +125,7 @@ impl BufferLifetime {
 ///
 /// Every resource and result that references a buffer repeats these facts; the
 /// program registry verifies they agree. Storage layout is the live MIR
-/// [`MirTensorStorageLayout`] — a device-program buffer is
+/// `MirTensorStorageLayout` — a device-program buffer is
 /// [`DeviceHandle`](MirTensorStorageLayout::DeviceHandle) for device-resident
 /// storage or [`HostOwned`](MirTensorStorageLayout::HostOwned) for host-side
 /// storage that the host copies in/out.
@@ -147,7 +147,7 @@ pub struct BufferIdentity {
 ///
 /// Shape-changing operations are explicit: a new shape is a **new version**,
 /// and no slot may rebind an existing version to a different shape (no
-/// in-place reinterpretation — [`DeviceProgram::validate`] enforces this).
+/// in-place reinterpretation — `DeviceProgram::validate` enforces this).
 /// Version numbers are program-unique per buffer and start at 1 (0 is
 /// reserved as the unset sentinel).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -315,7 +315,7 @@ pub fn is_generic_1d_plan(plan: &CollectionKernelPlan) -> bool {
 /// plan means elementwise) whose signature carries the ABI default `1×1×1`
 /// launches [`GENERIC_1D_WORKGROUP_X`] threads per workgroup.
 ///
-/// The one place the policy lives: the device program's [`KernelLaunchPlan`]
+/// The one place the policy lives: the device program's `KernelLaunchPlan`
 /// and the NVVM kernel descriptor both derive their geometry from it, so the
 /// two cannot drift. A kernel with a single work item, a multi-dimensional
 /// dispatch, a contract-sized workgroup, or more than
@@ -417,7 +417,7 @@ impl KernelLaunchPlan {
 ///
 /// `function` identifies the MIR function this kernel lowers from; `entry` is
 /// the target-neutral logical entry name (backends map it to their syntax);
-/// `plan` is the shared algorithmic recipe ([`CollectionKernelPlan`], with the
+/// `plan` is the shared algorithmic recipe (`CollectionKernelPlan`, with the
 /// `Elementwise` variant covering the no-recipe fallback); `resources` is the
 /// typed resource list; `launch` is the workgroup/dispatch/launch plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -450,7 +450,7 @@ pub struct LaunchId(pub u32);
 /// edges, not the dependency graph itself — the generalized form of the
 /// WGSL chain descriptor's `chain`. Adjacency in the vector imposes no
 /// semantic order between launches: only the carried producer-consumer edges
-/// ([`BufferRegistry`] data-flow pairs, [`DeviceSemantics`] dependencies)
+/// (`BufferRegistry` data-flow pairs, `DeviceSemantics` dependencies)
 /// decide what must wait for what, and independent launches may execute in
 /// any order or concurrently. A kernel may be launched multiple times
 /// (a repeated per-step launch or a re-launch after a shape change); the
@@ -460,7 +460,7 @@ pub struct LaunchId(pub u32);
 pub struct LaunchUnit {
     /// Program-unique launch id.
     pub id: LaunchId,
-    /// Index into [`DeviceProgram`]`::kernels`.
+    /// Index into `DeviceProgram``::kernels`.
     pub kernel_index: usize,
 }
 
@@ -526,7 +526,7 @@ impl ObservationCadence {
 /// the declared observation is read back every step (`PerStep` — e.g. the loss)
 /// or once after the step loop (`EndOfRun` — e.g. the final forward, gradients,
 /// params). The observation role must agree with the buffer's identity role
-/// ([`DeviceProgram::validate`] enforces the cross-check), and the cadence
+/// (`DeviceProgram::validate` enforces the cross-check), and the cadence
 /// must be consistent with the buffer's lifetime class: a `PerStep` result
 /// names an `ObservationPoint` buffer; an `EndOfRun` result names a `PerStep` or
 /// `PerProgram` buffer — never read-only input state.
@@ -574,8 +574,8 @@ pub enum DeviceProgramLifetime {
 /// - `results`: the explicit multi-output result buffers.
 ///
 /// Buffer identities, versions, and the producer/consumer data-flow edges are
-/// derived as a [`BufferRegistry`] (see [`DeviceProgram::buffer_registry`]);
-/// [`DeviceProgram::validate`] enforces the consistency rules, including the
+/// derived as a `BufferRegistry` (see `DeviceProgram::buffer_registry`);
+/// `DeviceProgram::validate` enforces the consistency rules, including the
 /// shape-changing contract (a new shape is a new version; no in-place
 /// reinterpretation).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

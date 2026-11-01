@@ -1507,7 +1507,7 @@ impl MirFilumForm {
     }
 }
 
-/// Filum reduction facts carried by [`MirIntrinsic::FilumReduce`] (SFR-5,
+/// Filum reduction facts carried by `MirIntrinsic::FilumReduce` (SFR-5,
 /// C4-8): the operator, filum metadata (lane binder + workgroup lane width),
 /// the per-element binders, and the captured term-body MIR the per-lane
 /// inliner replays. The axis count is `coordinates.len()`.
