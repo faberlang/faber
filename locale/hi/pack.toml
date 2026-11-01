@@ -4377,6 +4377,32 @@ help = "LLVM का opt llvm-as के पास या PATH में इंस
 message = "clang {path} को लिंक करने में विफल रहा: {detail}"
 help = "जाँचें कि clang काम करता है और रनटाइम आर्काइव इस कंपाइलर से मेल खाता है; विवरण स्वयं clang का आउटपुट है"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "ये कर्नेल एक-दूसरे पर निर्भर हैं: `{writer}` लिखता है और `{reader}` पढ़ता है{?buffer| वही `|`}."
+help = "{?writer_at|लेखन | पर है. |}{?reader_at|पढ़ना | पर है. |}दोनों कॉल के बीच मान को उसका अपना tensor दें, या कॉलों को इस क्रम में रखें कि पढ़ना उस लेखन से पहले हो जो बाद में आता है."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "एक कर्नेल `{buffer}` को पढ़ता है जबकि उसमें कोई मान संग्रहित नहीं है"
+help = "कोई मान पास करें, या पढ़े जाने से पहले tensor को किसी पूर्व कर्नेल कॉल से भरें"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "कर्नेल `{kernel}` ऐसा रूप उपयोग करता है जिसे {device} डिवाइस लॉन्च नहीं कर सकता"
+help = "कर्नेल के पैरामीटर और बॉडी को चुने गए डिवाइस के समर्थित रूपों से जाँचें, या दूसरा डिवाइस चुनें"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "कर्नेल `{kernel}` ऐसे कार्य मिलाता है जिन्हें {device} डिवाइस अलग-अलग लॉन्च नहीं कर सकता"
+help = "कर्नेल को इस तरह विभाजित करें कि प्रत्येक कॉल एक कार्य करे, या पैकेज को उस डिवाइस पर चलाएँ जो यह संयोजन समर्थित करता है"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "{device} डिवाइस इस प्रोग्राम को अस्वीकार करता है: {reason}"
+help = "कारण बताता है कि डिवाइस क्या सीमित करता है; प्रोग्राम बदलें या दूसरा डिवाइस चुनें"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "{device} डिवाइस इस प्रोग्राम को चलाते समय विफल हुआ: {reason}"
+help = "कारण बताता है कि डिवाइस ने क्या लौटाया; डिवाइस और कर्नेल के इनपुट जाँचें, फिर दोबारा चलाएँ"
+
 [diagnostics.PKG001.issues.c_compiler_unavailable]
 message = "C पैकेज बिल्ड करने के लिए PATH पर C कंपाइलर (`cc`, `gcc` या `clang`) चाहिए, और कोई नहीं मिला"
 help = "GCC या Clang इंस्टॉल करें, या सुनिश्चित करें कि `cc`, `gcc`, `clang` में से कोई एक PATH पर है, फिर दुबारा बिल्ड करें"

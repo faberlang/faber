@@ -4362,6 +4362,32 @@ help = "請將 LLVM 的 opt 安裝在 llvm-as 旁或 PATH 中，然後重新建�
 message = "clang 連結 {path} 失敗：{detail}"
 help = "請確認 clang 可正常運作且執行階段封存檔與本編譯器相符；詳情為 clang 自身的輸出"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "這些核心相互依賴：`{writer}` 寫入而 `{reader}` 讀取{?buffer| 同一個 `|`}。"
+help = "{?writer_at|寫入位於 |。|}{?reader_at|讀取位於 |。|}在兩次呼叫之間為該值配置獨立的 tensor，或調整呼叫順序，使讀取早於其後的寫入。"
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "核心在 `{buffer}` 存入任何值之前讀取它"
+help = "傳入一個值，或在讀取之前先用更早的核心呼叫填充 tensor"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "核心 `{kernel}` 使用了 {device} 裝置無法啟動的形式"
+help = "對照所選裝置支援的形式檢查核心的參數與主體，或選擇其他裝置"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "核心 `{kernel}` 混合了 {device} 裝置無法分開啟動的操作"
+help = "拆分核心，使每次呼叫只涵蓋一個操作，或在支援該組合的裝置上執行套件"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "{device} 裝置拒絕此程式：{reason}"
+help = "原因指出裝置的限制；修改程式或選擇其他裝置"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "{device} 裝置在執行此程式時失敗：{reason}"
+help = "原因指出裝置回傳的內容；檢查裝置與核心的輸入，然後重新執行"
+
 [diagnostics.PKG001.issues.c_compiler_unavailable]
 message = "建置 C 套件需要 PATH 上有 C 編譯器（`cc`、`gcc` 或 `clang`），但未找到任何一個"
 help = "請安裝 GCC 或 Clang，或確保 `cc`、`gcc`、`clang` 之一位於 PATH 上，然後重新建置"
