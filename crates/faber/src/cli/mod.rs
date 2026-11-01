@@ -1,4 +1,23 @@
 //! Clap command shapes for the `faber` binary.
+//!
+//! This module owns the argv surface only: [`Cli`] is the root parser and
+//! [`Command`] enumerates the subcommands, each variant carrying the flags
+//! its handler reads. The long `--help` prose for the heavier commands is
+//! embedded here as constants so a flag and its explanation change together.
+//! Execution lives elsewhere: `crate::commands::run` parses argv into these
+//! types and dispatches, and no handler, file read, tool run, or process
+//! exit happens in this module. Two facts cross the boundary before
+//! dispatch: [`Command::library_home_inputs`] feeds ambient library-home
+//! configuration, and [`Command::installs_embedded_library_fallback`]
+//! decides whether dispatch pre-installs the embedded Norma library home
+//! for the commands whose single-file lanes need it on a released binary.
+//!
+//! Validation policy is split: clap enforces the structural relations
+//! declared on the flags (mode exclusions such as `--check`/`--write`/
+//! `--stdout`/`--stdin`, requirements such as `--json` needing `--air`),
+//! while everything semantic — locale names, target availability, input
+//! existence — is refused later by the command handlers, which fail closed
+//! with classed exit statuses.
 
 mod emit;
 
@@ -7,6 +26,9 @@ pub use emit::{EmitArgs, FaberCliTarget};
 use faber_cli::package::DeviceChoice;
 use std::path::PathBuf;
 
+// Long-form `--help` text, kept beside the shapes that reference it. The
+// strings render verbatim (clap's `long_about`), so line breaks are part of
+// the contract with `faber <command> --help` readers.
 const FABER_AFTER_HELP: &str = include_str!("../../help/faber-after-help.md");
 
 const CHECK_LONG_ABOUT: &str = "\
@@ -143,6 +165,8 @@ pub struct Cli {
     #[arg(last = true, allow_hyphen_values = true, hide = true)]
     pub eval_args: Vec<String>,
 
+    /// Selected subcommand. `None` with no `-c`/`--command` source is a
+    /// usage error the dispatcher refuses; `--command` runs without one.
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -335,6 +359,8 @@ fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
 /// Arguments for `faber doctor`.
 #[derive(clap::Args, Debug, Default)]
 pub struct DoctorArgs {
+    /// Library-home override for import resolution (`LibraryHomeArgs`);
+    /// `None` has doctor report the ambient resolution as it stands
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 }
@@ -393,8 +419,8 @@ pub struct FormatArgs {
     pub width: Option<u32>,
 
     /// Normalize kernel declarations to the keyword head: every kernel
-    /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`
-    /// (operator ruling 2026-10-30). Ordinary formatting keeps the authored
+    /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`,
+    /// the canonical declaration form. Ordinary formatting keeps the authored
     /// head; only this flag rewrites it. `@ kernel` markers stay accepted
     /// either way.
     #[arg(long)]
@@ -442,8 +468,8 @@ pub struct ConvertArgs {
     pub stdin: bool,
 
     /// Normalize kernel declarations to the keyword head: every kernel
-    /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`
-    /// (operator ruling 2026-10-30). Ordinary conversion keeps the authored
+    /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`,
+    /// the canonical declaration form. Ordinary conversion keeps the authored
     /// head; only this flag rewrites it. `@ kernel` markers stay accepted
     /// either way.
     #[arg(long)]
@@ -532,6 +558,9 @@ pub struct BuildArgs {
     #[arg(value_name = "INPUT")]
     pub input: String,
 
+    /// Library-home override for import resolution (`LibraryHomeArgs`);
+    /// `None` defers to the manifest `[paths] library_home` and then the
+    /// embedded home
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 }
@@ -602,6 +631,8 @@ pub struct CheckLibraryArgs {
     /// v1 does not accept a path; use `faber check` for a package directory.
     pub name: String,
 
+    /// Library home the name resolves from (`--library-home` or a manifest
+    /// `[paths] library_home`, else the embedded Norma home)
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 }
@@ -737,6 +768,9 @@ pub struct CheckArgs {
     /// Input file or package path, or '-' / omitted for stdin
     pub input: Vec<String>,
 
+    /// Library-home override for import resolution (`LibraryHomeArgs`);
+    /// `None` defers to the manifest `[paths] library_home` and then the
+    /// embedded home
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 }
@@ -857,6 +891,9 @@ pub struct RunArgs {
     #[arg(default_value = ".")]
     pub path: PathBuf,
 
+    /// Library-home override for import resolution (`LibraryHomeArgs`);
+    /// `None` defers to the manifest `[paths] library_home` and then the
+    /// embedded home
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 
@@ -874,8 +911,8 @@ pub struct RunArgs {
     #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
 
-    /// Device selection for device-capable packages (differentiable-GPU
-    /// campaign N1.1): `auto`, `reference`, `cpu`, `metal`, or `cuda`. When omitted, the
+    /// Device selection for device-capable packages: `auto`, `reference`,
+    /// `cpu`, `metal`, or `cuda`. When omitted, the
     /// manifest `[device] device` wins; otherwise the default `auto` applies.
     /// Precedence: CLI > manifest > `auto`. An explicit device request never
     /// silently falls back: it fails closed before launch
@@ -971,7 +1008,7 @@ pub struct FmirRunArgs {
     /// FMIR image path to execute.
     pub image: PathBuf,
 
-    /// Device selection override for the image-runner route (N1.1). When
+    /// Device selection override for the image-runner route. When
     /// omitted, the image's declared `device.selection` wins; otherwise
     /// `auto` applies.
     #[arg(long = "device", value_enum, value_name = "DEVICE")]
@@ -1003,6 +1040,9 @@ pub struct TestArgs {
     #[arg(default_value = ".")]
     pub path: PathBuf,
 
+    /// Library-home override for import resolution (`LibraryHomeArgs`);
+    /// `None` defers to the manifest `[paths] library_home` and then the
+    /// embedded home
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 

@@ -1,13 +1,30 @@
-//! Range typing for trapping integer expressions (d11-6 rulings 8, 12, 13, 16, 19, 20).
+//! Integer constant evaluation and range-based result typing during HIR checking.
 //!
-//! An integer expression's type is the smallest integer type holding every
-//! possible result, computed by interval arithmetic over the operands' declared
-//! types (`radix_types::numeric_range`). Integer constants are untyped exact
-//! values: beside a typed operand a constant takes part by value; alone it
-//! defaults to `int`, or takes an integer slot's type. `wrapping` and
-//! `saturating` words compute exactly like their width: the word reduces or
-//! clamps only where a value is stored into a slot. Device functions keep
-//! today's typing until N6.
+//! `ops.rs`, branch/aggregate joins, intrinsic checking, and `store.rs` supply HIR
+//! expressions and types from the same checker arena. This module distinguishes exact
+//! syntactic constants from declared integer widths, computes inclusive `i128` intervals
+//! through `radix_types::numeric_range`, and interns result types. Bounded results choose
+//! the smallest width up to the signed/unsigned 64-bit cap; a capped type need not contain
+//! the full expression interval. `value_range` retains bounds used by later store checks.
+//!
+//! Constants use exact `Magnus` values with an `i128` fast path and a bounded binary-fold
+//! budget. They participate by value rather than by the provisional type on their HIR
+//! node. Most queries do not follow named bindings; the separate resolved-value helper
+//! accepts a definition-to-value map containing already stored immutable constants.
+//! Integer slots may shape constant-only expressions, while typed `inf` operands are
+//! handled before bounded interval arithmetic because `inf` has no finite interval.
+//!
+//! Range arithmetic uses saturating endpoints and conservative bounds, not a proof that
+//! every value in an interval is reachable. Device functions generally bypass host range
+//! widening; interval-endpoint joins are deliberately shared with them. Word-policy
+//! admission remains coordinated with `numeric_twin.rs`; checked stores and runtime
+//! narrowing nodes belong to `store.rs`, and explicit conversion rules to `convert.rs`.
+//!
+//! Pure fold queries return `None` on unsupported/unavailable folds without diagnostics.
+//! Checker methods may type operand HIR, intern types, and append structured errors.
+//! Optional typing results distinguish "use the caller's family rules" (`None`) from
+//! "handled but rejected" (`Some(error_type)`). No file or process I/O occurs here;
+//! finalization in `finalize.rs` resolves the remaining checker-local type facts.
 
 use super::ops::IntFamily;
 #[allow(clippy::wildcard_imports)]
@@ -17,34 +34,45 @@ use radix_types::Magnus;
 use radix_types::big_literal::parse_big_literal;
 use radix_types::numeric_range::{self as range, IntRange};
 
-/// Ruling 8: `u64` with a signed typed operand has no lossless join.
+/// Diagnostic for a typed `u64`/signed pair requiring an explicit conversion.
 pub(super) const U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION: &str =
     "u64_signed_arithmetic_requires_conversion";
-/// Ruling 16: integer, decimal and float never mix implicitly.
+/// Diagnostic for an implicit crossing between integer, decimal, and float families.
 pub(super) const NUMERIC_FAMILY_CROSSING_REQUIRES_CONVERSIO: &str =
     "numeric_family_crossing_requires_conversio";
+/// Diagnostic for implicit constant shaping that would lose integer precision.
 const FLOAT_CONSTANT_INEXACT: &str = "float_constant_inexact";
+/// Diagnostic for a constant beyond the selected float width's finite range.
 const FLOAT_CONSTANT_OUT_OF_RANGE: &str = "float_constant_out_of_range";
+/// Diagnostic for a statically negative integer shift count.
 const SHIFT_COUNT_NEGATIVE: &str = "shift_count_negative";
-/// Ruling 34: an exact constant that cannot land where it is written.
+/// Diagnostic for an exact integer constant inadmissible at its join or destination.
 const NUMERUS_LITERAL_OUT_OF_RANGE: &str = "numerus_literal_out_of_range";
+/// Diagnostic for a statically negative integer-power exponent.
 const POTENTIA_EXPONENT_NEGATIVE: &str = "potentia_exponent_negative";
 
-/// Bit-length ceiling of a compile-time fold (ruling 45's implementation
-/// ceiling, applied to the compiler): a constant expression whose exact value
-/// would exceed it (`1 ⇐ 4000000000`) is not folded, so it is not a constant
-/// and the operation is left to run time.
+/// Bit-length budget for bignum binary constant folds (one mebibit).
+///
+/// A declined fold returns `None`; callers then use their nonconstant typing path.
+/// This is a compiler work limit, not the runtime range of `inf`, and does not limit
+/// literal parsing or unary folding. Multiplication/left shift preflight allocation;
+/// other bignum binary results are tested after construction.
 const FOLD_CEILING_BITS: u64 = 1 << 20;
 
-/// Exact value of an integer constant expression (literals and operators over
-/// literals), at any size (inf track, ruling 34), or `None` when the
-/// expression is not a pure integer constant.
+/// Evaluate a supported literal-only integer expression to an owned exact value.
 ///
-/// Floor division and remainder follow ruling 14; every operator computes the
-/// exact value (ruling 17). The fold runs on `i128` while both operands fit
-/// it and on the shared bignum otherwise, so it never gives up on size; it
-/// gives up only on a zero divisor, a negative shift count and the
-/// `FOLD_CEILING_BITS` ceiling.
+/// Recognizes integer/big-integer literals, unary negation and bitwise complement,
+/// and binary `+`, `-`, `*`, floor division/remainder, bitwise operations, and shifts.
+/// Does not read `expr.ty`, follow paths, unwrap conversions, or inspect checker
+/// state. Bitwise operations use infinite two's-complement semantics; right shift
+/// is arithmetic. The borrowed HIR is not changed and no diagnostics are emitted.
+///
+/// `None` means an unsupported expression/operator, malformed big-literal digits,
+/// zero divisor, negative shift count, unrepresentable left-shift count, or a binary
+/// fold declined by the bit-length ceiling. Binary folds try checked `i128` first
+/// and then `Magnus`; literal parsing and unary operations do not apply that ceiling.
+/// This is a foldability query, not a guarantee that the expression is well-typed
+/// or that its value fits its eventual destination slot.
 #[must_use]
 pub fn const_int_exact(expr: &HirExpression) -> Option<Magnus> {
     match &expr.kind {
@@ -61,26 +89,37 @@ pub fn const_int_exact(expr: &HirExpression) -> Option<Magnus> {
     }
 }
 
-/// Exact value of an integer constant expression when it fits `i128`; `None`
-/// for a non-constant or a constant beyond `i128` (see [`const_int_exact`]).
+/// Return a supported syntactic integer constant only when its exact value fits `i128`.
+///
+/// Uses the same grammar, fold budget, and no-diagnostic policy as [`const_int_exact`].
+/// `None` also includes a successfully folded value outside `i128`; it does not
+/// distinguish an oversized constant from an unsupported or failed fold.
 #[must_use]
 pub fn const_int_value(expr: &HirExpression) -> Option<i128> {
     const_int_exact(expr)?.to_i128()
 }
 
-/// Whether `expr` is an integer constant expression of any size.
+/// Test whether [`const_int_exact`] can currently fold this HIR expression.
+///
+/// This performs the fold, including its allocation/work budget; it is not merely a
+/// syntax classification or a check of `expr.ty`. `false` includes unsupported and
+/// declined folds, not just runtime-dependent values. No HIR or checker state changes.
 #[must_use]
 pub fn is_const_int(expr: &HirExpression) -> bool {
     const_int_exact(expr).is_some()
 }
 
-/// Exact `i128` value of an integer constant expression that may also name a
-/// recorded compile-time integer binding through `values`:
-/// an immutable `const int` local or a module constant. A bare `Path` reads
-/// its binding's recorded value; operators fold over operands resolved the
-/// same way, so `K + 1` works when `K` is a named constant. `None` when any
-/// operand is not an integer constant or a reference has no recorded value
-/// (a `var` binding, a runtime parameter).
+/// Fold an `i128` integer expression using recorded named constant values as leaves.
+///
+/// `values` must use the same analysis's `DefId`s and contain post-store immutable
+/// integer values, not raw initializers or mutable bindings. A `Path` reads only that
+/// map; no resolver lookup or initializer recursion is performed. All other accepted
+/// shapes follow the literal/operator grammar of `const_int_exact`.
+///
+/// Unlike that bignum fold, operator evaluation here stays on the `i128` fast path.
+/// `None` includes missing names, unsupported nodes/operators, overflow, zero divisors,
+/// and shift counts outside that path's limits (left: 0..100; right: 0..127).
+/// The map and HIR are not mutated and failure emits no diagnostic.
 #[must_use]
 pub(crate) fn const_int_value_resolved(
     expr: &HirExpression,
@@ -105,6 +144,10 @@ pub(crate) fn const_int_value_resolved(
     }
 }
 
+/// Divide with floor rounding, correcting Rust's truncation when signs differ.
+///
+/// `None` covers zero divisors and `i128::MIN / -1`. The checked division precedes
+/// remainder so neither exceptional division can reach an unchecked remainder.
 fn floor_div(a: i128, b: i128) -> Option<i128> {
     let q = a.checked_div(b)?;
     Some(if a % b != 0 && ((a < 0) != (b < 0)) {
@@ -114,8 +157,11 @@ fn floor_div(a: i128, b: i128) -> Option<i128> {
     })
 }
 
-/// The `i128` fast path of [`fold_const_binary`]: `None` when an operand or
-/// the result leaves `i128` (the caller then folds on the bignum).
+/// Try a checked small-integer fold without allocating a bignum.
+///
+/// `None` means unsupported operator, overflow, invalid division, or a shift count
+/// outside this fast path's limits. `fold_const_binary` can retry on `Magnus`, but
+/// `const_int_value_resolved` deliberately treats `None` as an unavailable fold.
 fn fold_const_i128(op: HirBinOp, a: i128, b: i128) -> Option<i128> {
     match op {
         HirBinOp::Add => a.checked_add(b),
@@ -138,6 +184,13 @@ fn fold_const_i128(op: HirBinOp, a: i128, b: i128) -> Option<i128> {
     }
 }
 
+/// Fold an integer operator exactly, retrying small-path failures on `Magnus`.
+///
+/// Multiplication and left shift check the bit budget before constructing a large
+/// result; all bignum binary results are checked against it afterward. Unsupported
+/// operators and bignum arithmetic errors return `None` without diagnostics. A left
+/// shift requires a count representable as `u64`; a large right shift can collapse
+/// to zero or minus one without constructing a correspondingly large integer.
 fn fold_const_binary(op: HirBinOp, a: &Magnus, b: &Magnus) -> Option<Magnus> {
     if let (Some(x), Some(y)) = (a.to_i128(), b.to_i128())
         && let Some(folded) = fold_const_i128(op, x, y)
@@ -165,11 +218,11 @@ fn fold_const_binary(op: HirBinOp, a: &Magnus, b: &Magnus) -> Option<Magnus> {
 enum Operand {
     /// Untyped integer constant with its exact value.
     Const(i128),
-    /// Untyped integer constant beyond `i128` (only an `inf` can hold it).
+    /// Exact integer constant beyond `i128`; its value is recovered for slot checks.
     Big,
-    /// Trapping integer of a declared width.
+    /// Declared participating integer width, including policy words outside word rings.
     Plain(NumericWidth),
-    /// Float, decimal, word, or non-numeric: not range-typed.
+    /// Operand outside integer range typing, such as a float, decimal, or unresolved type.
     Other,
 }
 
@@ -178,7 +231,9 @@ fn const_operand(expr: &HirExpression) -> Option<Operand> {
     const_int_exact(expr).map(|value| value.to_i128().map_or(Operand::Big, Operand::Const))
 }
 
-/// Ruling 8: a `u64` beside a signed typed integer has no lossless join.
+/// Recognize typed widths whose full ranges have no single bounded lossless join.
+///
+/// Constants use their exact value instead and must not be passed as typed widths.
 fn u64_meets_signed(a: NumericWidth, b: NumericWidth) -> bool {
     (a == NumericWidth::U64 && b.is_signed_int()) || (b == NumericWidth::U64 && a.is_signed_int())
 }
@@ -189,34 +244,42 @@ enum ConstSlot {
     Integer(TypeId),
     /// A float slot: the constant takes its type after an exactness check.
     Float(TypeId),
-    /// A word or decimal slot keeps the pre-range shaping.
+    /// A word or decimal slot retains its own family-specific shaping.
     Legacy,
-    /// No slot: the constant defaults to `int`.
+    /// No usable numeric hint: the constant defaults to bare `numerus`.
     Default,
 }
 
 impl TypeChecker<'_> {
-    /// Declared width of a trapping (plain) integer type; `None` for words,
-    /// decimals, floats and non-numerics.
+    /// Resolve the width of a plain integer, including trapping ranged cells and `inf`.
     ///
-    /// The unbounded `inf` is an integer width (ruling 32) whose
-    /// `integer_range()` is `None`: it has no interval, so every range rule
-    /// below answers it before any interval arithmetic (ruling 35: a typed
-    /// `inf` operand makes the result `inf`).
+    /// Peels substitutions, aliases, and outer access markers. `None` excludes policy
+    /// words, decimals, floats, holes, and non-numerics. Ranged cells contribute their
+    /// declared width, not their refined bounds. `NumericWidth::Inf` is recognized but
+    /// its `integer_range()` is `None`, so consumers must handle it separately.
     fn plain_int_width(&self, ty: TypeId) -> Option<NumericWidth> {
         let resolved = self.resolve_inferred_type(ty);
         let (_, resolved) = self.types.peel_access_marker(resolved);
         radix_types::numeric_width::numerus_integer_width(self.types, resolved)
     }
 
-    /// The value an immutable integer cell declared as `declared` holds after
-    /// `value` is stored into it, or `None` when the binding is not an integer
-    /// constant (a float, text, decimal or `inf` cell, or a value that does not
-    /// fit a trapping slot).
+    /// Compute the recorded immutable integer value after applying a declared store policy.
     ///
-    /// WHY: width limits apply at the store and a word policy reduces there,
-    /// so `fixum modulus<u8> k ← 256` holds 0, and a named axis must read what
-    /// the cell holds rather than the raw initializer.
+    /// `declared == None` retains the raw `i128` value. A plain bounded integer must hold
+    /// the value, a modular word reduces it to its signed/unsigned ring, and a saturating
+    /// word clamps it. Ranged integer cells apply their policy to their explicit bounds.
+    /// Returns `None` for unsupported cells (including `inf`, floats, and decimals) or a
+    /// trapping value outside its slot. The caller records only immutable definitions.
+    ///
+    /// Named-axis/extent consumers must see the stored value: a modular `u8` initialized
+    /// with 256 holds zero, not 256. No map entry or HIR is modified here. Wrapping
+    /// formulas use ordinary `i128` intermediates, not the bignum constant-fold path.
+    ///
+    /// # Panics
+    ///
+    /// With overflow checks enabled, a wrapping formula can panic when `value - lo`
+    /// exceeds `i128`, even if the final stored residue would fit the declared width.
+    /// Ranged bounds are assumed to be valid, ordered bounds from type lowering.
     pub(crate) fn stored_const_int(&self, declared: Option<TypeId>, value: i128) -> Option<i128> {
         let Some(declared) = declared else {
             return Some(value);
@@ -265,6 +328,10 @@ impl TypeChecker<'_> {
         })
     }
 
+    /// Intern the plain integer type for `width`, canonicalizing `I64` to bare `numerus`.
+    ///
+    /// Callers supply an integer width (including `Inf`), not a float or decimal width.
+    /// Returns an ID in this checker's arena and does not validate that precondition.
     pub(super) fn width_type(&mut self, width: NumericWidth) -> TypeId {
         if width == NumericWidth::I64 {
             self.numerus_type()
@@ -273,6 +340,11 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Classify an expected type for constant-only expression typing.
+    ///
+    /// No expectation or a non-numeric shape means default integer typing. Word/decimal
+    /// families retain their own shaping; a plain float requests an exactness check.
+    /// The selected payload type is obtained through `numeric_expected_type`.
     fn const_slot(&self, expected: Option<TypeId>) -> ConstSlot {
         let Some(expected) = expected else {
             return ConstSlot::Default;
@@ -291,12 +363,21 @@ impl TypeChecker<'_> {
         ConstSlot::Integer(ty)
     }
 
-    /// Whether a constant-only pair under `expected` keeps the old shaping.
+    /// Tell operand checking to retain word/decimal shaping for a constant-only pair.
+    ///
+    /// `None` or a non-numeric expected type is not such a hint. This query does not
+    /// evaluate the operands, bind holes, or diagnose unsupported destinations.
     pub(super) fn const_pair_is_legacy(&self, expected: Option<TypeId>) -> bool {
         matches!(self.const_slot(expected), ConstSlot::Legacy)
     }
 
-    /// Check one integer-constant operand without shaping it to a peer.
+    /// Type a syntactic integer constant without forcing it to a bounded peer's width.
+    ///
+    /// The caller has identified a constant expression. Wide positive `Int` literals
+    /// receive a `u64` hint; larger non-small-literal folds receive `inf` so the eventual
+    /// join or store, rather than an intermediate literal, can judge the exact value.
+    /// Small literals and directly negated small literals retain normal literal checks.
+    /// Delegates to expression checking, which annotates HIR and can append diagnostics.
     pub(super) fn check_const_operand(&mut self, expr: &mut HirExpression) -> TypeId {
         let wide = matches!(
             &expr.kind,
@@ -308,7 +389,7 @@ impl TypeChecker<'_> {
                 .sized_numeric(Primitive::Numerus, NumericWidth::U64);
             return self.check_expr_with_expected(expr, Some(u64_ty));
         }
-        // Ruling 34: a constant is untyped and exact, so one beyond every
+        // A constant is untyped and exact, so one beyond every
         // 64-bit integer (`18446744073709551616`, `2 ⇐ 200`) is checked as an
         // `inf` here and judged where it lands (`constant_expression_type`,
         // the store and the range rule), never by its own literal.
@@ -329,10 +410,11 @@ impl TypeChecker<'_> {
         self.check_expr(expr)
     }
 
-    /// Check one operand of a comparison or equality: an integer constant is
-    /// untyped and exact (ruling 34), so a constant beyond every 64-bit type
-    /// compares by value as an `inf` operand instead of being judged as a
-    /// literal; every other operand is checked as usual.
+    /// Check a comparison operand, preserving host integer constants as exact values.
+    ///
+    /// Host foldable integer expressions use `check_const_operand`, allowing the peer
+    /// comparison rules to judge their value. Other expressions and device functions
+    /// use ordinary checking. Returns the checked type and may annotate HIR or diagnose.
     pub(super) fn check_comparison_operand(&mut self, expr: &mut HirExpression) -> TypeId {
         if !self.current_device_function && is_const_int(expr) {
             return self.check_const_operand(expr);
@@ -340,11 +422,13 @@ impl TypeChecker<'_> {
         self.check_expr(expr)
     }
 
-    /// Check an integer-constant operand beside an already checked peer.
+    /// Check a known constant operand after the peer's type has been established.
     ///
-    /// A trapping-integer peer leaves the constant unshaped (it joins by
-    /// value). Float and word peers give the constant their type (ruling 20
-    /// checks the value), and an inference-hole peer keeps the old shaping.
+    /// Plain bounded peers generally leave it unshaped for value-based joining. An `inf`
+    /// peer supplies `inf`; float or policy peers supply their numeric payload hint unless
+    /// a word-ring exception applies. An unresolved monomorphic peer uses literal hints
+    /// from the peer or `expected` (`None` means no outer hint). Error/non-numeric peers
+    /// leave the constant independent. Expression checking annotates HIR and may diagnose.
     pub(super) fn check_const_beside(
         &mut self,
         expr: &mut HirExpression,
@@ -359,7 +443,7 @@ impl TypeChecker<'_> {
             return self.check_expr_with_expected(expr, hint);
         }
         if self.is_inf_type(resolved) {
-            // Ruling 35: an untyped constant beside an `inf` joins by exact
+            // An untyped constant beside an `inf` joins by exact
             // value, whatever its size.
             return self.check_expr_with_expected(expr, Some(resolved));
         }
@@ -374,6 +458,10 @@ impl TypeChecker<'_> {
         self.check_expr_with_expected(expr, Some(hint))
     }
 
+    /// Prefer a foldable constant's value over its provisional HIR type, else use its width.
+    ///
+    /// Policy words can participate by width outside a word-ring expression. `Other`
+    /// signals that this operand needs the caller's non-range numeric-family rules.
     fn classify_operand(&self, expr: &HirExpression, ty: TypeId) -> Operand {
         if let Some(operand) = const_operand(expr) {
             return operand;
@@ -382,21 +470,25 @@ impl TypeChecker<'_> {
             .map_or(Operand::Other, Operand::Plain)
     }
 
-    /// Ruling 35: a typed `inf` operand makes the result `inf` for every
-    /// integer operator; an untyped constant beside it joins by exact value.
+    /// Return `inf` before bounded arithmetic if either operand is a typed `inf` width.
+    ///
+    /// A `Big` constant alone does not select `inf`: absent a typed `inf` peer or slot,
+    /// its admissibility is checked by the constant/default rules instead.
     fn inf_join(&mut self, l: Operand, r: Operand) -> Option<TypeId> {
         let is_inf = |operand: Operand| matches!(operand, Operand::Plain(NumericWidth::Inf));
         (is_inf(l) || is_inf(r)).then(|| self.inf_type())
     }
 
+    /// Intern the unbounded plain integer in this checker's type arena.
     pub(super) fn inf_type(&mut self) -> TypeId {
         self.width_type(NumericWidth::Inf)
     }
 
-    /// Ruling 34: an untyped constant beside a bounded operand must fit a
-    /// 64-bit integer; one that fits none (a big literal, `2 ⇐ 200`) is
-    /// `numerus_literal_out_of_range`, never a value outside its own type.
-    /// Reports and returns `true` when a constant does not fit.
+    /// Reject the first constant outside the combined signed/unsigned 64-bit value range.
+    ///
+    /// Call after the typed-`inf` join, which permits larger exact constants. Reports
+    /// `numerus_literal_out_of_range` at that operand's span and returns `true`; typed
+    /// widths and non-range operands do not fail this check. No operand HIR is changed.
     fn reject_unfit_constant(&mut self, sides: [(Operand, &HirExpression); 2]) -> bool {
         for (operand, expr) in sides {
             let fits = match operand {
@@ -412,6 +504,7 @@ impl TypeChecker<'_> {
         false
     }
 
+    /// Append the named integer-constant range error at `span`, without changing HIR.
     pub(super) fn numerus_literal_out_of_range(&mut self, span: radix_lexer::Span) {
         self.error_issue(
             SemanticErrorKind::TypeMismatch,
@@ -420,6 +513,9 @@ impl TypeChecker<'_> {
         );
     }
 
+    /// Return a singleton constant interval or a bounded declared-width interval.
+    ///
+    /// `Big`, `Other`, and `Plain(Inf)` have no `i128` interval and return `None`.
     fn operand_range(operand: Operand) -> Option<IntRange> {
         match operand {
             Operand::Const(value) => Some((value, value)),
@@ -434,8 +530,13 @@ impl TypeChecker<'_> {
         konst.map_or_else(|| width.integer_range(), |value| Some((value, value)))
     }
 
-    /// Type of a constant-only expression: the integer slot's type, a float
-    /// slot's type after the exactness check, or `int`.
+    /// Choose a constant-only result from its slot or the default bare integer type.
+    ///
+    /// `None` means word/decimal shaping belongs to the caller. Integer slots return
+    /// their type without a fit check here; float slots check a supplied exact value.
+    /// Without a slot, values outside the combined 64-bit range diagnose and return
+    /// `Some(error_type)`. A missing fold value skips value checks, not type selection;
+    /// later store validation still owns whether the value can land in the slot.
     fn constant_expression_type(
         &mut self,
         value: Option<Magnus>,
@@ -452,7 +553,7 @@ impl TypeChecker<'_> {
                 Some(ty)
             }
             ConstSlot::Default => {
-                // Ruling 34: a lone constant defaults to `int`, so it must
+                // A lone constant defaults to `int`, so it must
                 // fit a 64-bit integer; only an `inf` slot holds more.
                 if value.is_some_and(|v| !Self::fits_container_value(&v)) {
                     self.numerus_literal_out_of_range(span);
@@ -463,15 +564,20 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether an exact value lies in the single 64-bit range
-    /// [-2^63, 2^64 - 1] some 64-bit integer holds (ruling 17).
+    /// Test exact membership in the combined bounded range `[-2^63, 2^64 - 1]`.
+    ///
+    /// This is not membership in one particular type: a positive value above `i64::MAX`
+    /// may pass because `u64` holds it. Values outside `i128` necessarily return `false`.
     pub(super) fn fits_container_value(value: &Magnus) -> bool {
         value
             .to_i128()
             .is_some_and(|v| range::fits_container((v, v)))
     }
 
-    /// Width of a float type, `f64` for the bare `fractus`.
+    /// Read a resolved sized/policy float width, defaulting to `F64` otherwise.
+    ///
+    /// Callers supply a known float slot; the fallback also serves bare `fractus`.
+    /// This is width selection, not validation that an arbitrary type is a float.
     fn float_slot_width(&self, float_ty: TypeId) -> NumericWidth {
         match self.types.get(self.resolve_inferred_type(float_ty)) {
             Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width) => *width,
@@ -479,8 +585,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Ruling 20(1)/(2): an integer constant taking a float type must be
-    /// exactly representable there. Reports and returns `false` when it is not.
+    /// Check an `i128` constant's range and exact representability in a known float slot.
+    ///
+    /// Reports a `TypeMismatch` at `span` and returns `false` on overflow or loss of
+    /// integer precision; otherwise returns `true`. Overflow takes diagnostic precedence
+    /// over inexactness. Does not perform a conversion or change the expression type.
     pub(super) fn check_float_integer_constant(
         &mut self,
         float_ty: TypeId,
@@ -499,9 +608,15 @@ impl TypeChecker<'_> {
         false
     }
 
-    /// [`Self::check_float_integer_constant`] for a constant of any size: one
-    /// beyond `i128` is out of range unless the float width holds it, and
-    /// exact only when it is a float's integral value.
+    /// Check a constant of any size when implicit float shaping requests exactness.
+    ///
+    /// Values fitting `i128` use `check_float_integer_constant`. Larger values are checked
+    /// against the slot's finite range using their `f64` approximation, then round-tripped
+    /// through `Magnus::from_f64` for exactness. That larger-value branch tests the `f64`
+    /// round trip, not a separate round trip at the destination's precision.
+    ///
+    /// Failure appends an overflow/inexactness `TypeMismatch` at `span` and returns
+    /// `false`; success returns `true`. No HIR conversion is constructed here.
     pub(super) fn check_float_exact_constant(
         &mut self,
         float_ty: TypeId,
@@ -524,9 +639,12 @@ impl TypeChecker<'_> {
         false
     }
 
-    /// Ruling 20 on `↦`: an integer constant converted into a float type must
-    /// lie inside its finite range (rounding to nearest is the conversion's
-    /// job and is not checked). Reports and returns `false` when it does not.
+    /// Reject an integer constant explicitly converted beyond a float slot's finite range.
+    ///
+    /// Explicit conversion may round, so this does not impose implicit shaping's
+    /// exactness test. `true` also means not applicable: the target is not a recognized
+    /// float slot or the source cannot be folded. Otherwise overflow reports at `span`
+    /// and returns `false`. The conversion node itself is owned by `convert.rs`.
     pub(super) fn check_float_conversion_constant(
         &mut self,
         source: &HirExpression,
@@ -557,8 +675,12 @@ impl TypeChecker<'_> {
         approx.is_infinite() || radix_types::float_overflows(width, approx)
     }
 
-    /// Ruling 20(2): a written float that rounds to infinity in the float
-    /// type is a compile error. Reports and returns `false` when it does.
+    /// Check a written float using the selected width's finite overflow threshold.
+    ///
+    /// The caller supplies a known float slot and the parsed `f64` literal value.
+    /// Delegates to `radix_types::float_overflows`; a failing check reports at `span`
+    /// and returns `false`, otherwise `true`. This helper adds no separate non-finite
+    /// test or precision check and does not round or rewrite the literal.
     pub(super) fn check_float_literal_range(
         &mut self,
         float_ty: TypeId,
@@ -577,8 +699,10 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Ruling 10: a negative shift count is an error, and a compile error when
-    /// the count is a constant. Returns `true` when it reported one.
+    /// Reject a foldable negative count for left/right shift, returning whether it diagnosed.
+    ///
+    /// Reports at the count's span. Non-shift operators and unavailable/nonnegative folds
+    /// return `false`; a runtime count's sign must be enforced outside this static check.
     pub(super) fn reject_negative_shift_count(
         &mut self,
         op: HirBinOp,
@@ -597,10 +721,12 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Ruling 28: a negative `potentia` exponent on an integer receiver (any
-    /// policy family) is an error of the negative-shift-count class, and a
-    /// compile error when the exponent is a constant. A `fractus` receiver
-    /// keeps IEEE `pow`. Returns `true` when it reported one.
+    /// Reject a foldable negative exponent for the numeric integer `potentia` intrinsic.
+    ///
+    /// Only the first argument is inspected; method resolution and arity checking belong
+    /// to the caller. A float receiver, other intrinsic, or unavailable/nonnegative fold
+    /// returns `false`. A rejection appends the named error at the exponent's span and
+    /// returns `true`; this helper does not establish a runtime exponent's sign.
     pub(super) fn reject_negative_potentia_exponent(
         &mut self,
         entry: &radix_intrinsics::MethodIntrinsic,
@@ -627,10 +753,17 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Range-typed result of a scalar arithmetic operator (`+ - * / %`).
+    /// Select a host scalar result type for integer `+`, `-`, `*`, floor division/remainder.
     ///
-    /// `None` means the pair is not integer-range typed (float, decimal, word,
-    /// inference hole, device function) and the caller keeps the family rules.
+    /// Operands must already be checked and their types belong to this checker. `None`
+    /// delegates unsupported families, word rings, open/error types, device functions,
+    /// or unsupported operators to the caller. `Some(error_type)` means a handled join
+    /// failed and has emitted a diagnostic at `span` or an offending constant's span.
+    ///
+    /// Policy agreement precedes the `inf` join; constants alone use the optional slot
+    /// hint, and constants beside bounded values must fit the combined 64-bit range.
+    /// Other results select a width from declared ranges, capped at 64 bits rather than
+    /// proving the actual expression value fits that type. Store checks remain necessary.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn arithmetic_range_type(
         &mut self,
@@ -677,17 +810,22 @@ impl TypeChecker<'_> {
         Some(self.width_type(range::smallest_width(result)))
     }
 
+    /// Recognize pairs of exact constant classes, including values beyond `i128`.
     fn both_constant(l: Operand, r: Operand) -> bool {
         matches!(l, Operand::Const(_) | Operand::Big)
             && matches!(r, Operand::Const(_) | Operand::Big)
     }
 
-    /// The exact fold of a constant-only binary expression, at any size.
+    /// Fold a constant-only binary pair, with the same decline cases as `const_int_exact`.
     fn fold_constants(op: HirBinOp, lhs: &HirExpression, rhs: &HirExpression) -> Option<Magnus> {
         fold_const_binary(op, &const_int_exact(lhs)?, &const_int_exact(rhs)?)
     }
 
-    /// Exact range of `+ - * / %` over operand ranges (ruling 19a).
+    /// Compute a bounded interval for scalar arithmetic or left shift.
+    ///
+    /// Endpoint operations saturate in `i128`; division/remainder are conservative range
+    /// bounds, not tight value sets or zero-divisor checks. Unsupported operators return
+    /// `None`. The caller supplies ordered inclusive operand intervals.
     fn scalar_binary_range(op: HirBinOp, a: IntRange, b: IntRange) -> Option<IntRange> {
         Some(match op {
             HirBinOp::Add => range::add(a, b),
@@ -700,14 +838,17 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// Range-typed result of the integer methods that have no operator:
-    /// `absolutum` (`|x|`) and `potentia` (`x ^ n`).
+    /// Refine a resolved `absolutum`/`potentia` intrinsic's registry result by integer range.
     ///
-    /// Only trapping integer receivers are range typed; every other receiver
-    /// (float, decimal, word) keeps the registry's `SameAsReceiver` result.
-    /// `potentia` with a constant exponent gets the exact interval of `x^n`;
-    /// with a variable exponent it sits at the 64-bit cap (ruling 13), and
-    /// the store check of ruling 17 applies where the value is used.
+    /// Inputs are checked receiver/argument types from this arena; `result` is the
+    /// registry's fallback type. Host plain bounded integers use their declared interval;
+    /// float, decimal, policy-word, unbounded, device, or unrelated receivers keep the
+    /// fallback. Tensor absolute value has a separate element-width path below.
+    ///
+    /// A constant exponent in the range helper's supported domain computes a power
+    /// interval; all other exponents use the sign-sensitive 64-bit cap. Negative constant
+    /// exponents must be rejected separately. This helper interns result types but does
+    /// not diagnose or insert a store check.
     pub(super) fn integer_method_range_type(
         &mut self,
         entry: &radix_intrinsics::MethodIntrinsic,
@@ -747,11 +888,11 @@ impl TypeChecker<'_> {
         self.width_type(range::smallest_width(range))
     }
 
-    /// Tensor `absolutum` follows the scalar `absolutum` typing (K5, rule 15:
-    /// lifting is "the scalar operation per element"). A trapping integer
-    /// element is range typed to the smallest width holding `|x|` (an `i8`
-    /// tensor gives a `u8` tensor); a float, decimal or word element keeps
-    /// the receiver's own type. Device functions keep the element type.
+    /// Refine a tensor absolute value by the scalar bounded-integer element interval.
+    ///
+    /// Preserves shape identity and selects the smallest width for `abs(element)`;
+    /// policy, float, decimal, unbounded, and non-tensor carriers retain `result`.
+    /// The caller excludes device functions before entering this host-only refinement.
     fn tensor_abs_range_type(&mut self, receiver_ty: TypeId, result: TypeId) -> TypeId {
         let carrier = self.value_carrier_type(receiver_ty);
         let (_, mut payload) = self.types.peel_access_marker(carrier);
@@ -773,11 +914,12 @@ impl TypeChecker<'_> {
         self.types.tensor_with_shape(element, shape)
     }
 
-    /// Whether an integer expression sits at the 64-bit cap with a value that
-    /// can reach past `i64::MAX` (`i64 + i64`, `-i64`, `i64 ⇐ n`, a `summa`,
-    /// or any of them nested or yielded by a conditional). Its type is `i64`
-    /// but its value is not bounded by it, so a store into an `i64` slot is a
-    /// real check (ruling 17b) and cannot be omitted.
+    /// Test whether a nonconstant host expression's interval reaches above `i64::MAX`.
+    ///
+    /// This keeps a checked store necessary even when a capped arithmetic expression
+    /// and its destination both have the `i64` type. Constants and device expressions
+    /// return `false` here; constant fit checks and device policy use separate paths.
+    /// An unavailable interval also returns `false`, not a general proof of safety.
     pub(super) fn exceeds_i64(&self, expr: &HirExpression, ty: TypeId) -> bool {
         if self.current_device_function || is_const_int(expr) {
             return false;
@@ -786,13 +928,19 @@ impl TypeChecker<'_> {
             .is_some_and(|(_, hi)| hi > i128::from(i64::MAX))
     }
 
-    /// The exact interval an integer expression can evaluate to. At the 64-bit
-    /// cap the expression's *type* is `i64` while its exact value is not
-    /// bounded by it (ruling 13), so the interval is computed from the value
-    /// ranges of the operands, recursively: only a leaf (a binding, field,
-    /// element, call result or converted value, each already checked at the
-    /// store that produced it) is bounded by its declared type. `None` when
-    /// the expression is not range-typed integer arithmetic.
+    /// Recover a host integer expression's interval without truncating it to its type width.
+    ///
+    /// `ty` overrides `expr.ty`; with neither, only foldable `i128` constants have a range.
+    /// Arithmetic recurses into value operands so a capped `i64` type cannot hide a wider
+    /// intermediate. Declared widths bound leaves such as stored bindings, fields, calls,
+    /// and conversions. Reductions/scans and supported methods use special cap rules;
+    /// block/branch results use their tails and interval hulls, falling back to the
+    /// declared leaf width when those paths have no interval.
+    ///
+    /// `None` means no usable interval, including ordinary `inf` leaves or unavailable
+    /// arithmetic children. Endpoints saturate in `i128`. This query
+    /// does not run device admission itself; callers needing host-only behavior guard
+    /// that context. No diagnostics or HIR mutations are performed.
     pub(super) fn value_range(&self, expr: &HirExpression, ty: Option<TypeId>) -> Option<IntRange> {
         if let Some(value) = const_int_value(expr) {
             return Some((value, value));
@@ -834,8 +982,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The hull of the branch intervals; `None` as soon as one branch has no
-    /// integer interval (the caller then judges the whole by its declared type).
+    /// Combine branch intervals; an empty iterator or any unavailable branch returns `None`.
+    ///
+    /// Callers can then fall back to a declared type instead of assuming that the known
+    /// branches alone bound the whole expression.
     fn hull_of(branches: impl Iterator<Item = Option<IntRange>>) -> Option<IntRange> {
         let mut hull: Option<IntRange> = None;
         for branch in branches {
@@ -845,13 +995,16 @@ impl TypeChecker<'_> {
         hull
     }
 
+    /// Query a block tail's value interval; a statement-only block has no interval here.
     fn block_value_range(&self, block: &radix_hir::HirBlock) -> Option<IntRange> {
         self.value_range(block.expr.as_deref()?, None)
     }
 
-    /// An expression at the 64-bit cap whose exact bound is not known (a
-    /// `summa`, or `potentia` with a variable exponent): a signed `i64` reaches
-    /// anywhere in the single 64-bit range; any other width keeps its own.
+    /// Use the combined 64-bit value range for an unknown capped result, else its width.
+    ///
+    /// Bare/signed `i64` and unavailable/unbounded widths use `[-2^63, 2^64 - 1]`;
+    /// other bounded integer widths retain their declared interval. This is the current
+    /// fallback for reductions and nonconstant powers, not an unbounded-value proof.
     fn cap_or_declared(&self, ty: TypeId) -> IntRange {
         let anywhere = (i128::from(i64::MIN), i128::from(u64::MAX));
         match self.plain_int_width(ty) {
@@ -860,9 +1013,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Interval of a binary operator over operand intervals. `& | ^ >>` never
-    /// leave the 64-bit range when their operands sit inside it; an operand
-    /// beyond it lets the result go anywhere in the single 64-bit range.
+    /// Bound a supported binary value computation over ordered inclusive input intervals.
+    ///
+    /// Arithmetic delegates to the saturating interval helpers. AND uses its own bound;
+    /// OR/XOR use the signed 64-bit interval when both inputs fit it, otherwise the combined
+    /// 64-bit range. Right shift includes the input interval and zero. `None` denotes an
+    /// unsupported operator; count-sign checks and runtime validity are handled elsewhere.
     pub(super) fn binary_value_range(op: HirBinOp, a: IntRange, b: IntRange) -> Option<IntRange> {
         if let Some(result) = Self::scalar_binary_range(op, a, b) {
             return Some(result);
@@ -882,8 +1038,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Interval of the receiver methods whose result is not bounded by their
-    /// declared type: `summa` over a list or tensor (ruling 21) and `potentia`.
+    /// Recover bounds for list/tensor `summa` or an `i64`-capped integer `potentia`.
+    ///
+    /// Requires an interner, typed receiver, and recognized name/arity. Missing facts or
+    /// unrelated methods return `None` so `value_range` can use the declared leaf width.
+    /// Powers use the receiver's value interval, not merely its capped type width.
     fn method_value_range(
         &self,
         receiver: &HirExpression,
@@ -912,13 +1071,18 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// Result type of `÷` (d11-6 rulings 15 and 23): an integer `÷` yields the
-    /// smallest float that holds every value of both operand types exactly,
-    /// never below `f32` — `f32` when the widest integer operand is 8 or 16
-    /// bits, `f64` for 32 or 64. An untyped constant joins by value beside a
-    /// typed operand and defaults to `int` alone. Float and decimal operands
-    /// follow `/`'s family rules, and an integer beside a float or decimal is
-    /// rejected like `/` (ruling 16).
+    /// Select the result of `TrueDiv` (`÷`) for checked scalar operands.
+    ///
+    /// Recognized integer-range pairs produce `f32` only when there is a typed narrow
+    /// operand, all typed widths are 8/16-bit, and all constant values fit such a width;
+    /// all other integer pairs produce bare `fractus` (`f64`). Two constants alone also
+    /// default to `f64`. This width rule does not guarantee exact representation of every
+    /// 64-bit integer or every quotient.
+    ///
+    /// Other pairs first use numeric-family checking; noninteger results pass through,
+    /// while word/device integer cases use declared widths plus constant values. Returns
+    /// a type from this arena and may retain diagnostics from family checking. Divisor
+    /// validity and the actual division operation are not evaluated here.
     pub(super) fn true_division_type(
         &mut self,
         lhs: &HirExpression,
@@ -954,7 +1118,10 @@ impl TypeChecker<'_> {
         self.division_float_type(&operands)
     }
 
-    /// The float an integer `÷` produces from its operands (ruling 23).
+    /// Choose `f32` for an all-narrow integer pair with a typed operand, otherwise `f64`.
+    ///
+    /// `Inf`, `Big`, and constants outside 8/16-bit ranges prevent the narrow result.
+    /// An empty or constant-only operand list also defaults to `f64`.
     fn division_float_type(&mut self, operands: &[Operand]) -> TypeId {
         let narrow = |width: NumericWidth| {
             matches!(
@@ -983,7 +1150,14 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Range-typed result of `∧ ∨ ⊻ ⇐ ⇒` over trapping integers.
+    /// Select a host integer result type for AND, OR, XOR, and arithmetic shifts.
+    ///
+    /// Inputs are checked operands in this arena. `None` delegates word rings, device
+    /// functions, unsupported families/types, or operators. `Some(error_type)` denotes
+    /// diagnosed rejection; `Some(type)` is a capped range result or constant-slot type.
+    /// Non-shift policy agreement is checked before `inf`; unfit constants and bounded
+    /// signed/`u64` pairs with no lossless join are refused. Shifts do not require matching
+    /// operand policies, and negative counts must be checked separately by the caller.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn bitwise_range_type(
         &mut self,
@@ -1043,6 +1217,10 @@ impl TypeChecker<'_> {
         Some(self.width_type(range::smallest_width(result)))
     }
 
+    /// Classify a checked host pair only when both can participate in integer range typing.
+    ///
+    /// Device contexts, resolved error/monomorphic-hole types, and `Other` classifications
+    /// return `None` without diagnostics. Constants are classified by value before width.
     fn range_operands(
         &self,
         lhs: &HirExpression,
@@ -1067,8 +1245,12 @@ impl TypeChecker<'_> {
         Some((l, r))
     }
 
-    /// Range-typed result of unary `-` / `¬` over a non-constant trapping
-    /// integer; `None` keeps the operand's own type.
+    /// Select a range type for nonconstant host integer negation or bitwise complement.
+    ///
+    /// Constants, word rings, device contexts, unsupported operators, and noninteger types
+    /// return `None` so the caller keeps its existing rules. `inf` stays `inf`; bounded
+    /// participating widths use their declared interval and the 64-bit width cap. Does
+    /// not diagnose or apply the destination's store policy.
     pub(super) fn unary_range_type(
         &mut self,
         op: radix_hir::HirUnOp,
@@ -1097,10 +1279,12 @@ impl TypeChecker<'_> {
         Some(self.width_type(range::smallest_width(result)))
     }
 
-    /// Branch/element join of two trapping integer types: the smallest type
-    /// holding both ranges (ruling 21). A range that no single 64-bit type
-    /// holds (`u64` with a signed type) is the ruling-8 error, not a value
-    /// outside its own type.
+    /// Join two plain integer branch/element types by their declared-width intervals.
+    ///
+    /// Inputs belong to this arena. Either `inf` makes the result `inf`. Other pairs
+    /// select the smallest capped width, except a hull spanning negatives and values
+    /// above `i64::MAX` diagnoses at `span` and returns `Some(error_type)`. `None` means
+    /// one side is not a plain integer. Device exclusion, if needed, is the caller's job.
     pub(super) fn integer_hull_type(
         &mut self,
         a: TypeId,
@@ -1115,11 +1299,14 @@ impl TypeChecker<'_> {
         Some(self.join_range_type(joined, span))
     }
 
-    /// Element join of two integer operands of an elementwise tensor operator
-    /// (F9, K4): the smallest type holding both operand ranges, an untyped
-    /// constant taking part by value. The operator stores each result per
-    /// element, so the join is the element type, not the widened range type
-    /// of a scalar expression. `None` unless both sides are trapping integers.
+    /// Join integer operand ranges for an elementwise result's element type.
+    ///
+    /// Each pair contains an arena-local type and an optional exact `i128` constant
+    /// value; `None` uses the declared width instead. Both types must be plain integers
+    /// even when a constant supplies its interval. A typed `inf` selects `inf`; bounded
+    /// hulls use `join_range_type` and may diagnose an impossible signed/`u64` join at
+    /// `span`. Nonintegers and device contexts return `None` for the caller's fallback.
+    /// This joins operands, not the widened scalar operation's result interval.
     pub(super) fn integer_operand_join(
         &mut self,
         a: (TypeId, Option<i128>),
@@ -1141,11 +1328,14 @@ impl TypeChecker<'_> {
         Some(self.join_range_type(joined, span))
     }
 
-    /// Element type of a lifted integer arithmetic operator (operator ruling
-    /// 2026-10-15, need): the scalar range rule for `op` over the
-    /// operand ranges, an untyped constant taking part by value. `None` unless
-    /// both sides are trapping integers — a word, float, decimal, `inf`,
-    /// inference hole or device function keeps the caller's F9 join.
+    /// Apply scalar arithmetic range typing to a lifted integer operation's element type.
+    ///
+    /// Pairs contain checked arena-local types and optional singleton constant values.
+    /// Plain integer widths participate, with `inf` handled before interval arithmetic.
+    /// Nonintegers, device contexts, and unsupported operators return `None`; policy-word
+    /// and other family joins remain the caller's responsibility. A typed signed/`u64`
+    /// pair without constant exemptions diagnoses at `span` and returns `Some(error_type)`.
+    /// Other bounded results use the scalar interval rule and its 64-bit width cap.
     pub(super) fn integer_arith_element_type(
         &mut self,
         op: HirBinOp,
@@ -1160,7 +1350,8 @@ impl TypeChecker<'_> {
         if wa == NumericWidth::Inf || wb == NumericWidth::Inf {
             return Some(self.inf_type());
         }
-        // Ruling 8: a `u64` beside a signed typed operand has no lossless join.
+        // Full signed and `u64` ranges have no bounded lossless join; constants
+        // are exempt because they contribute only their known singleton interval.
         if l.1.is_none() && r.1.is_none() && u64_meets_signed(wa, wb) {
             self.invalid_operand_types(U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION, span);
             return Some(self.error_type);
@@ -1173,8 +1364,10 @@ impl TypeChecker<'_> {
         Some(self.width_type(range::smallest_width(result)))
     }
 
-    /// The type of a joined range, or the ruling-8 error when it spans both
-    /// negative values and values above `i64::MAX`.
+    /// Select a capped integer width, rejecting a hull no bounded signed/unsigned type holds.
+    ///
+    /// A range spanning negative values and values above `i64::MAX` emits the named
+    /// signed/`u64` join error at `span` and returns the checker error type.
     fn join_range_type(&mut self, joined: IntRange, span: radix_lexer::Span) -> TypeId {
         if joined.0 < 0 && joined.1 > i128::from(i64::MAX) {
             self.invalid_operand_types(U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION, span);
@@ -1183,17 +1376,21 @@ impl TypeChecker<'_> {
         self.width_type(range::smallest_width(joined))
     }
 
-    /// Exact range of an untyped integer-constant branch or element.
+    /// Return a singleton interval for a foldable `i128` branch/element constant.
+    ///
+    /// `None` includes unsupported folds and exact constants beyond `i128`; named
+    /// bindings are not consulted. This does not inspect or modify the expression type.
     pub(super) fn const_join_range(expr: &HirExpression) -> Option<IntRange> {
         const_int_value(expr).map(|value| (value, value))
     }
 
-    /// Join of two branch or element types where either may be an untyped
-    /// constant of a known range (ruling 8 extended: constants are exempt).
+    /// Join branch/element types with optional exact constant intervals.
     ///
-    /// A constant beside a typed integer joins by value, so `c ✓ x ✗ 0` with
-    /// `x: u64` stays `u64`; only a range no 64-bit type holds is an error.
-    /// Anything else is the plain [`Self::common_type`].
+    /// Each `None` interval means use that side's type, not a known constant value. When
+    /// exactly one side is constant and the other a host plain integer, an `inf` peer
+    /// wins and the special bounded `u64` case joins by value. Ordinary cases, both/no
+    /// constants, and device functions delegate to `common_type`. An impossible bounded
+    /// hull diagnoses at `span`; returns an arena-local result or recovery error type.
     pub(super) fn common_type_with_consts(
         &mut self,
         a: (TypeId, Option<IntRange>),
@@ -1212,7 +1409,7 @@ impl TypeChecker<'_> {
             return self.common_type(a.0, b.0, span);
         };
         if width == NumericWidth::Inf {
-            // Ruling 35: a constant beside an `inf` joins by exact value.
+            // A constant beside an `inf` joins by exact value.
             return self.inf_type();
         }
         if width != NumericWidth::U64 && konst.1 <= i128::from(i64::MAX) {
@@ -1225,15 +1422,13 @@ impl TypeChecker<'_> {
         self.join_range_type(joined, span)
     }
 
-    /// Join of the two endpoints of an `intervallum` (ruling 12): an untyped
-    /// integer constant joins the other endpoint by value, and two trapping
-    /// integers of different widths join like any binary pair. `None` when the
-    /// pair is not a trapping-integer pair or is already two constants, so the
-    /// exact-type rule still applies (int against float stays an error).
+    /// Join checked plain integer endpoints by width or singleton constant value.
     ///
-    /// Ruling 12 joins kernel endpoints by the same rule as host endpoints:
-    /// an integer literal joined with an `i32`/`u32` endpoint is an `i32`/`u32`
-    /// in both places, so a kernel range over `0‥n` takes the joined width.
+    /// Two foldable `i128` constants return `None` to preserve the caller's exact-type
+    /// rule; noninteger endpoints also return `None`. Otherwise `inf` wins, or a bounded
+    /// hull chooses the smallest width and diagnoses impossible signed/`u64` joins at
+    /// `span`. This applies in device as well as host contexts, so a literal with an
+    /// `i32`/`u32` endpoint can keep that width. Does not validate endpoint order or step.
     pub(super) fn join_intervallum_bounds(
         &mut self,
         start: (&HirExpression, TypeId),
@@ -1247,7 +1442,7 @@ impl TypeChecker<'_> {
         let (start_width, start_const) = side(self, start)?;
         let (end_width, end_const) = side(self, end)?;
         if start_const.is_none() || end_const.is_none() {
-            // Ruling 35/43: an `inf` endpoint makes the binder an `inf`.
+            // A nonconstant `inf` endpoint gives the loop binder an `inf` type.
             if start_width == NumericWidth::Inf || end_width == NumericWidth::Inf {
                 return Some(self.inf_type());
             }
@@ -1262,13 +1457,12 @@ impl TypeChecker<'_> {
         Some(self.join_range_type(joined, span))
     }
 
-    /// Type of an integer total over reduction terms — a `summa` or a
-    /// `factum`: the element count is unbounded, so the total sits at the
-    /// 64-bit cap and keeps the term range's sign (ruling 21). A `wrapping`
-    /// or `saturating` word term totals exactly like its width: the policy
-    /// reduces or clamps only where the total is stored into a slot, so the
-    /// total itself is a 64-bit-cap integer. Non-integer terms keep their own
-    /// type.
+    /// Choose a sign-sensitive 64-bit-cap type for an integer reduction total.
+    ///
+    /// The count of terms is unbounded, so bounded signed terms yield `i64` and unsigned
+    /// terms `u64`. Policy words contribute their width without reducing/clamping each
+    /// intermediate here. Noninteger/unbounded terms and device functions retain `elem`.
+    /// Returns an arena-local type; store checks still own whether the total fits its slot.
     pub(super) fn summa_result_type(&mut self, elem: TypeId) -> TypeId {
         if self.current_device_function {
             return elem;
@@ -1286,9 +1480,12 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// Expected type handed to a unary operand. A literal takes the slot's
-    /// width; any other operand keeps its own type (the result may be wider),
-    /// so an open inference-hole slot must not bind to the operand's type.
+    /// Filter an outer type hint so a nonconstant operand keeps its own integer width.
+    ///
+    /// Devices and constants receive `expected` unchanged. Other host operands discard
+    /// a monomorphic-hole or participating integer hint, preventing the operand from
+    /// binding the result slot before negation/complement can widen the result. `None`
+    /// means check the operand without that contextual hint, not an invalid operand.
     pub(super) fn unary_operand_expected(
         &self,
         operand: &HirExpression,
@@ -1300,16 +1497,19 @@ impl TypeChecker<'_> {
         // A non-constant operand keeps its own type, so a plain integer slot
         // is not handed to it as an expected type: `¬u` (u: `u64`) into an
         // `int` slot is a checked narrowing of the range-typed result, not a
-        // mismatch of the operand (ruling 19a).
+        // mismatch of the operand.
         expected.filter(|ty| {
             let resolved = self.resolve_inferred_type(*ty);
             !self.is_infer(resolved) && self.range_int_width(resolved).is_none()
         })
     }
 
-    /// Expected type handed to the branches of a value conditional. An open
-    /// (non-union) hole would bind to the first branch; the join is computed
-    /// by [`Self::common_type`] instead (ruling 21).
+    /// Filter the slot hint before independently checking value-conditional branches.
+    ///
+    /// Host monomorphic holes would bind too early, and bounded integer stores must
+    /// narrow the joined value rather than pre-shape each branch. Those hints become
+    /// `None`; union holes remain open for accumulation. Device contexts preserve the
+    /// original hint. This helper does not compute the eventual branch join.
     pub(super) fn branch_expected(&self, expected: Option<TypeId>) -> Option<TypeId> {
         if self.current_device_function {
             return expected;
@@ -1318,19 +1518,19 @@ impl TypeChecker<'_> {
             let resolved = self.resolve_inferred_type(*ty);
             // An integer slot is not a hint for the branches: each is typed on
             // its own, the join is the range rule's, and the store into the
-            // slot narrows the joined value (rulings 17b, 21).
+            // slot narrows the joined value.
             (!self.is_infer(resolved) || self.infer_union_var_of(resolved).is_some())
                 && self.store_int_slot(resolved).is_none()
         })
     }
 
-    /// Strict equality compares exact types, but an untyped integer constant
-    /// beside an integer operand takes part by value (rulings 12, 22):
-    /// `x % 2 ≡ 0` holds for every width of `x % 2`, and `a ≡ 300` with
-    /// `a: u8` compares exactly and is simply false. A `wrapping` or
-    /// `saturating` word is a policy cell of the same width: the constant
-    /// adopts the cell's type exactly as it does beside the bare width
-    /// (operator ruling 2026-10-02, need).
+    /// Allow strict equality to compare one syntactic integer constant by value.
+    ///
+    /// Exactly one side must fold as a constant, and the other must be a plain integer
+    /// (including `inf`) or a modular/saturating integer word. Then different provisional
+    /// widths need not fail exact-type equality: a constant outside the peer's range can
+    /// simply compare unequal. Both/no constants or other families return `false`.
+    /// This exemption neither reduces the constant to the word's ring nor rewrites HIR.
     pub(super) fn equality_constant_exempt(
         &self,
         lhs: &HirExpression,
