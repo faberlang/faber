@@ -1104,6 +1104,27 @@ functio _probe(tensor<f32, [4, 8]> a, tensor<f32, [4, 8]> b) → tensor<f32, [4,
 }
 
 #[test]
+fn assigned_import_namespace_alias_is_not_a_dynamic_callee() {
+    let unit = analyze_math_consumer(
+        r#"importa ex "./math" math
+
+incipit {
+    varia ignotum alias ← 0
+    alias ← math
+    alias()
+}"#,
+    );
+    assert!(
+        unit.diagnostics.iter().any(|diag| diag
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "namespace_not_callable")),
+        "a namespace assigned into a local must stay non-callable, got: {:?}",
+        unit.diagnostics
+    );
+}
+
+#[test]
 fn namespace_call_without_import_surface_keeps_bare_driver_leniency() {
     // KPC-SEM boundary control: with no import contract at all (bare driver
     // mode, `AnalyzeRequest::default()`), an import binding has no surface and

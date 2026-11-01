@@ -983,17 +983,26 @@ class Grid {
 /// both heads; targets that refuse the kernel refuse by the same named
 /// diagnostic. The emitting side must really emit (exit 0, non-empty), so
 /// the identity is never two shared refusals.
+///
+/// Targets are gated by the compiled build: `faber targets` reports each
+/// row's availability for the binary under test, and a target whose emitter
+/// feature is not compiled is skipped — a reduced build must skip the
+/// pairing, not fail it.
 #[test]
 fn both_heads_agree_on_every_default_target() {
     const EMITTING: [&str; 5] = ["rust", "ts", "go", "wasm-text", "sexp"];
     const REFUSING: [&str; 5] = ["python", "haskell", "c", "metal-text", "wgsl-text"];
 
+    let availability = compiled_target_availability();
     let annotation_dir = TempDir::new("faber-kernel-head", "emit-annotation");
     let head_dir = TempDir::new("faber-kernel-head", "emit-head");
     let annotation_path = write_fixture(&annotation_dir, "case.fab", SCALAR_ANNOTATION);
     let head_path = write_fixture(&head_dir, "case.fab", SCALAR_HEAD);
 
     for target in EMITTING {
+        if availability.get(target) != Some(&true) {
+            continue;
+        }
         let output = faber()
             .arg("emit")
             .arg("--target")
@@ -1031,6 +1040,9 @@ fn both_heads_agree_on_every_default_target() {
     }
 
     for target in REFUSING {
+        if availability.get(target) != Some(&true) {
+            continue;
+        }
         let refusal = |path: &Path| {
             let output = faber()
                 .arg("emit")
@@ -1060,12 +1072,49 @@ fn both_heads_agree_on_every_default_target() {
             labels.sort();
             labels
         };
+        let annotation_refusal = refusal(&annotation_path);
+        assert!(
+            !annotation_refusal.is_empty(),
+            "{target}: the refusal identity must carry an error[code] label"
+        );
         assert_eq!(
-            refusal(&annotation_path),
+            annotation_refusal,
             refusal(&head_path),
             "{target}: both heads must refuse by the same identity"
         );
     }
+}
+
+/// Each emit target's availability for the binary under test, from
+/// `faber targets` (the product's own capability surface): rows print
+/// `name available=yes|no …`. A target missing from the table is never
+/// silently paired.
+fn compiled_target_availability() -> BTreeMap<String, bool> {
+    let output = faber().arg("targets").output().expect("run faber targets");
+    assert!(
+        output.status.success(),
+        "faber targets must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.split_whitespace();
+            let name = columns.next()?.to_owned();
+            let available = columns.next()?.strip_prefix("available=")? == "yes";
+            Some((name, available))
+        })
+        .collect::<BTreeMap<_, _>>()
+}
+
+#[test]
+fn target_availability_table_lists_the_primary_backend() {
+    // A render change that emptied the table would silently skip every
+    // pairing above; the primary backend row must always be present.
+    assert!(
+        compiled_target_availability().contains_key("rust"),
+        "faber targets must report the rust row"
+    );
 }
 
 /// Reader-locale conversion keeps the authored head in every embedded pack:

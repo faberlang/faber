@@ -1624,10 +1624,7 @@ fn load_package_with_session(
             }
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        diagnostics.extend(crate::modules::detect_module_name_collisions(
-            &files,
-            &spec.entry,
-        ));
+        diagnostics.extend(crate::modules::detect_module_name_collisions(&files));
         diagnostics.extend(detect_import_cycles(spec, &files));
         if diagnostics.iter().any(radix_module::Diagnostic::is_error) {
             return Err(diagnostics);
