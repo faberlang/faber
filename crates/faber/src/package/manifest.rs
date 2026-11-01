@@ -1,13 +1,20 @@
-//! Product view of the package manifest (`faber.toml`).
+//! Product configuration and validation for `faber.toml`.
 //!
-//! `RP2a`: the compiler view (package identity, source paths, library identity,
-//! build target, locale, dependencies, lock-resolved inputs) moved to
-//! `radix-program`. This module keeps the product-only manifest
-//! interpretation — `[device]`, `[product]`, `[dispatch]`,
-//! product emit — plus the strict one-pass parse (`deny_unknown_fields`)
-//! that discovery and product flows validate against (goal §Manifest
-//! boundary). Compiler-view types and target selection are consumed directly
-//! from `radix-program`; this module retains only the product projection.
+//! Combines compiler-owned identity, source-layout, target, and locale types from
+//! `radix::program::manifest` with device, packaging, provider, check, and format settings.
+//! Package discovery and compiler analysis remain in `radix::program`; this module does not
+//! discover source graphs, select an executable backend, or build artifacts.
+//!
+//! `read_manifest` reads UTF-8 TOML, rejects unknown fields and the retired device key, and
+//! returns owned configuration. It does not establish semantic validity: `validate_manifest`
+//! checks cross-field constraints, supported source roots, and product paths, returning the
+//! first diagnostic. Runner-specific device checks are compiled only with `runner`.
+//!
+//! Input-path resolvers rediscover the governing manifest and return defaults when discovery
+//! fails or the file is absent. Most propagate read errors once a file is found; the locale,
+//! check-budget, and safe-kernel probes deliberately suppress them. CLI short-circuiting is
+//! documented at each resolver. These helpers read files but do not write them or launch tools;
+//! callers render diagnostics and apply the resolved settings to analysis or execution.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,7 +24,6 @@ use radix::module::codegen::Target;
 use radix::module::diagnostics::Diagnostic;
 use serde::Deserialize;
 
-// DDPP1-U2 (C2 feature isolation): the shared route-selection request type.
 use radix::program::library::is_valid_provider_segment;
 use radix::program::manifest::{
     ManifestBuild, ManifestLibrary, ManifestPackage, ManifestPaths, ManifestReader, ManifestTarget,
@@ -26,51 +32,56 @@ use radix::program::manifest::{
 #[cfg(feature = "runner")]
 use radix::program::mir::DeviceSelection;
 
+/// Strict product projection of a package manifest, including compiler configuration.
+///
+/// Missing optional sections use their field defaults; `[package]` remains required. Direct
+/// deserialization checks shape, not cross-field validity. Product loaders must also call
+/// `validate_manifest` before relying on package identity, build-kind, or path constraints.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FaberManifest {
     /// Package identity used for generated crate metadata and binary naming.
     pub package: ManifestPackage,
 
-    /// Source-layout settings for package graph discovery.
+    /// Source-layout settings for package graph discovery; absent sections use `src`.
     #[serde(default)]
     pub paths: ManifestPaths,
 
-    /// Source-library provider metadata.
+    /// Source-library provider metadata; `None` is allowed for binaries, but not libraries.
     #[serde(default)]
     pub library: Option<ManifestLibrary>,
 
-    /// Build settings accepted by the current package compiler.
+    /// Build settings; an absent section defaults to a binary with no explicit target.
+    /// Package validation still requires a binary entry path.
     #[serde(default)]
     pub build: ManifestBuild,
 
-    /// Device settings used by the package runner (device selection, N1.1).
+    /// Device defaults and image inputs; an absent section uses `ManifestDevice::default`.
     #[serde(default)]
     pub device: ManifestDevice,
 
-    /// Product packaging recipe owned by faber, not by Radix codegen targets.
+    /// Optional product packaging recipe, separate from compiler target selection.
+    /// `None` requests no product recipe.
     #[serde(default)]
     pub product: Option<ManifestProduct>,
 
-    /// Code-locale settings used to select a source and diagnostic surface.
-    ///
-    /// Canonical TOML section is `[locale]`.
-    ///
-    /// TODO(locale-rename): LEGACY — drop `alias = "reader"` after examples and
-    /// sibling packages are retagged to `[locale]` (default-en Stage 2 / clean
-    /// break). Sweep marker: `LEGACY_READER_MANIFEST_ALIAS`.
+    /// Package reader-locale defaults, including an optional locale-pack path.
+    /// `[locale]` is canonical; `[reader]` is accepted as a compatibility alias.
+    /// Missing settings leave locale policy to the caller, not the TOML parser.
     #[serde(default, alias = "reader")]
     pub locale: ManifestReader,
 
-    /// Target-specific build and binding metadata, e.g. `[target.rust]`.
+    /// Target-specific build and binding metadata, keyed by canonical target spelling.
+    /// An empty map adds no overrides; a key does not prove a backend is compiled in.
     #[serde(default)]
     pub target: BTreeMap<String, ManifestTarget>,
 
-    /// Direct exact dependency pins (`name = "version"`). Resolved paths live in `faber.lock`.
+    /// Direct dependency version strings, intended as exact pins; empty means none.
+    /// This module checks nonempty names and versions, not version syntax or lock resolution.
     #[serde(default)]
     pub dependencies: BTreeMap<String, String>,
 
-    /// Explicit additions to the native host provider selection.
+    /// Explicit additions to native host providers; an absent section adds none.
     #[serde(default)]
     pub dispatch: ManifestDispatch,
 
@@ -85,21 +96,20 @@ pub struct FaberManifest {
 
 /// The `faber run --device` / `[device] device` value set.
 ///
-/// `reference` and `cpu` are explicit choices: `reference` lowers kernels as
-/// ordinary functions and runs them single-threaded on the MIR runner; `cpu`
-/// runs them on the CPU device session by `[device] threads` / `--threads`
-/// workers. Neither is ever substituted for another choice.
+/// This is a request, not evidence of backend availability. The command layer resolves
+/// CLI, manifest, and default precedence before admission. `reference` requests sequential
+/// interpretation; the product CPU route uses a device session and a shared worker budget.
+/// Neither is a silent fallback for an unavailable explicit GPU request.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceChoice {
-    /// Resolve against host capability probes; fail closed when the machine
-    /// admits zero or more than one device.
+    /// Resolve kernel execution against host capability probes; fail closed if no unique
+    /// device is admitted. Kernel-free packages need not open a device at all.
     Auto,
     /// Select the reference route explicitly: plain sequential code on the
     /// MIR runner; the oracle device results are checked against.
     Reference,
-    /// Select the CPU device explicitly: processor cores as one device, the
-    /// kernels run by `--threads` workers (split over `--partitions` core
-    /// sets) through the device session.
+    /// Select CPU kernel dispatch through a device session. Logical partitions share
+    /// the total worker budget; this choice does not imply CPU affinity or disjoint cores.
     Cpu,
     /// Select Metal explicitly; never silently falls back.
     Metal,
@@ -108,7 +118,8 @@ pub enum DeviceChoice {
 }
 
 impl DeviceChoice {
-    /// Parse a choice from its stable spelling.
+    /// Parse an exact, case-sensitive spelling, with no whitespace trimming.
+    /// Returns `None` for every unrecognized string, including the empty string.
     #[must_use]
     pub fn from_spelling(spelling: &str) -> Option<Self> {
         match spelling {
@@ -121,18 +132,12 @@ impl DeviceChoice {
         }
     }
 
-    /// The CLI spelling of the emit target whose device route this choice
-    /// launches under `faber run`, or `None` when the choice runs on the
-    /// interpreter alone. Keyed by spelling so the product crate names no
-    /// backend variant (open-core boundary).
+    /// Emit-target spelling associated with an explicit GPU run route.
     ///
-    /// `faber run` takes no `--target` and executes no emitted artifact: it
-    /// interprets source. A device choice is the only way a target's route
-    /// is reached from it (`metal` launches the Metal route, `cuda` the
-    /// NVVM/PTX route owned by the LLVM target). `faber targets` derives its
-    /// `run` column from this match, so the report cannot claim a target
-    /// that `faber run` has no way to select; the match is exhaustive, so a
-    /// new choice must decide here.
+    /// `None` for `auto`, `reference`, and `cpu` means there is no single named emit target
+    /// associated with that choice; `auto` can still admit a GPU. Capability reporting uses
+    /// this mapping to relate run choices to targets. It neither checks feature availability
+    /// nor promises that every program accepted by the emitter can execute on that route.
     #[must_use]
     pub const fn run_target_spelling(self) -> Option<&'static str> {
         match self {
@@ -154,7 +159,8 @@ impl DeviceChoice {
         }
     }
 
-    /// The route-selection request for this choice.
+    /// Convert this product spelling to the shared package route request.
+    /// No capability probe, manifest read, or fallback occurs here.
     #[must_use]
     #[cfg(feature = "runner")]
     pub const fn selection(self) -> DeviceSelection {
@@ -168,13 +174,11 @@ impl DeviceChoice {
     }
 }
 
-/// `[device]` metadata for package runner device selection (N1.1), the
-/// S1-6 vertical-slice host inputs, and the S5-U5b declared training step
-/// count.
+/// `[device]` runner defaults and optional portable-image inputs.
 ///
-/// Mirrors `[locale] locale` / `[build] target`: the manifest key is the CLI
-/// flag name. The package-level default is overridden by the CLI `--device`
-/// flag; both are overridden by the portable default `auto`.
+/// Most fields remain raw until validated or projected for a consumer. Missing selection
+/// means `auto`; a CLI selection takes precedence. Inputs and steps describe image payload
+/// construction, while worker count and safe-kernel policy configure product execution.
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestDevice {
@@ -183,62 +187,51 @@ pub struct ManifestDevice {
     #[serde(default)]
     pub device: Option<String>,
 
-    /// Retired spelling of [`Self::device`]. Parsed only so [`read_manifest`]
+    /// Retired spelling of `Self::device`. Parsed only so `read_manifest`
     /// can refuse it with a diagnostic naming the new key; never read
     /// otherwise.
     #[serde(default)]
     pub backend: Option<toml::Value>,
 
-    /// Host input values for the package's device-program input buffers
-    /// (S1-6 vertical slice). Keys are the kernel functions' buffer names
-    /// (parameter names); values are flat f32 element lists, row-major.
-    /// Carried into the packaged FMIR image's canonical device payload so
-    /// the ordinary `faber run --device <metal|cuda>` command can copy them
-    /// in at launch.
+    /// Host inputs keyed by device buffer name, stored as flat row-major element lists.
+    /// The image projection casts each `f64` to `f32`, with rounding and possible overflow;
+    /// this model does not check tensor lengths or finiteness. Empty means no external inputs.
     #[serde(default)]
     pub inputs: BTreeMap<String, Vec<f64>>,
 
-    /// Declared training step count of the package's `RepeatingStep` device
-    /// program (S5-U5b). Defaults to 100 when absent; validated against the
-    /// source training loop's constant bound at construction (a mismatch
-    /// fails closed). `None` selects the portable default.
+    /// Optional declared step count for a repeating training program.
+    /// Zero is invalid. `None` lets the device-section builder choose its default (100);
+    /// the constructor checks the count against the source loop. A count alone does not
+    /// opt into device payload construction.
     #[serde(default)]
     pub steps: Option<u32>,
 
-    /// Worker count of the `cpu` device (gpu-reset rule 16.9): a positive
-    /// integer. It applies when the run selects `cpu`; `--threads N` wins
-    /// over it, and without either the device uses half the available cores,
-    /// at least one. Valid only when `device` is absent or `"cpu"`. Held as a
-    /// raw value so a negative or non-integer count is refused with a
-    /// diagnostic naming this key ([`manifest_device_threads`]).
+    /// Worker count of the `cpu` device: a positive integer fitting in `u32`.
+    /// Applies when the run selects `cpu`; `--threads N` wins over it. Without either,
+    /// the route uses half the available cores, at least one. Valid only when `device`
+    /// is absent or `"cpu"`. A raw value preserves negative/non-integer values so
+    /// `manifest_device_threads` can report a diagnostic naming this key.
     #[serde(default)]
     pub threads: Option<toml::Value>,
 
-    /// Path to NVIDIA `libdevice.10.bc`, linked into CUDA modules that call
-    /// libdevice math. A relative path is resolved against the directory of
-    /// `faber.toml`. When absent the library is located from `CUDA_HOME`,
-    /// `CUDA_PATH`, then the standard CUDA installation (those variables only
-    /// locate the toolkit; they never configure the build).
+    /// Optional explicit CUDA math bitcode path, relative to the manifest directory
+    /// unless absolute. This module checks only that it is nonblank, not that it exists
+    /// or contains bitcode. `None` leaves toolkit lookup to the CUDA consumer.
     #[serde(default)]
     pub cuda_libdevice: Option<String>,
 
-    /// The kernel safe switch (operator ruling 2026-10-28): when true, every
-    /// kernel runs at the default tier whatever its `@ kernel relaxed` or
-    /// `@ kernel unsafe` annotation says. It can only lower a tier. `faber
-    /// run --safe` and `faber build --safe` set it for one command; no
-    /// environment variable does.
+    /// Request default-tier kernels regardless of authored relaxed or unsafe tiers.
+    /// Defaults to false; the effective value is ORed with the command's `--safe` flag.
+    /// This stores policy only: analysis applies the tier restriction.
     #[serde(default)]
     pub safe: bool,
 }
 
-/// Configuration for shader artifact packaging.
+/// Optional recipe for copying precompiled shader artifacts into a browser product.
 ///
-/// When `shaders.source` is set, `faber build` copies pre-compiled shader
-/// artifacts from that directory into `dist/generated/` and includes them
-/// in the product manifest. This supports the non-goal of requiring the
-/// MIR→WGSL compiler pass — reference artifacts produced by U1 are
-/// checked into version control under `src/shaders/test-data/` and
-/// packaged at build time.
+/// The packaging consumer expects `kernel.wgsl` and `reflection.json` in `source` and
+/// copies them below the configured product output's `generated/` directory. This is
+/// asset packaging, not a request for a shader compiler pass or proof of a runnable backend.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestProductShaders {
@@ -251,39 +244,52 @@ pub struct ManifestProductShaders {
 ///
 /// This selects a faber-owned product recipe. It deliberately does not add a
 /// Radix `web` backend: browser controllers emit TypeScript and packaging owns
-/// assets plus product manifests.
+/// assets plus product manifests. Validation requires nonempty slash-separated relative
+/// paths without empty, `.` or `..` segments; it does not inspect files or symlinks.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestProduct {
+    /// Required recipe identity; currently only `browser-app` deserializes.
     pub kind: ManifestProductKind,
+    /// Required controller output language; currently only `typescript` deserializes.
     pub emit: ManifestProductEmit,
+    /// Output directory relative to the package root; defaults to `dist`.
     #[serde(default = "default_product_out")]
     pub out: String,
+    /// Template source directory relative to the package root; defaults to `pages`.
     #[serde(default = "default_product_templates")]
     pub templates: String,
+    /// Stylesheet source directory relative to the package root; defaults to `styles`.
     #[serde(default = "default_product_styles")]
     pub styles: String,
+    /// Public asset source directory relative to the package root; defaults to `public`.
     #[serde(default = "default_product_public")]
     pub public: String,
+    /// Asset-index filename relative to `out`; defaults to `assets.json`.
     #[serde(default = "default_product_assets_manifest")]
     pub assets_manifest: String,
+    /// Controller-index filename relative to `out`; defaults to `controllers.json`.
     #[serde(default = "default_product_controllers_json")]
     pub controllers_json: String,
     /// Optional shader artifact packaging config. When present, the build
-    /// copies pre-compiled WGSL + reflection from `shaders.source` into
-    /// `dist/generated/` and records them in the product manifest (stage 2+).
+    /// copies precompiled WGSL and reflection into `out/generated/`.
+    /// `None` omits these assets; presence does not validate the files here.
     #[serde(default)]
     pub shaders: Option<ManifestProductShaders>,
 }
 
+/// Product recipe vocabulary, independent of compiler target availability.
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum ManifestProductKind {
+    /// Browser application recipe, serialized as `browser-app`.
     BrowserApp,
 }
 
+/// Controller source language accepted by the product recipe.
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 pub enum ManifestProductEmit {
+    /// TypeScript controllers, serialized as `typescript`; this does not enable a backend.
     #[serde(rename = "typescript")]
     TypeScript,
 }
@@ -293,7 +299,8 @@ pub enum ManifestProductEmit {
 #[serde(default, deny_unknown_fields)]
 pub struct ManifestDispatch {
     /// Explicit provider additions; route analysis still supplies inferred
-    /// providers, so this list never silently removes a required family.
+    /// providers, so an empty list removes nothing. Validation accepts only provider-name
+    /// segments and permits nonempty additions only with explicit `[build] target = "rust"`.
     pub providers: Vec<String>,
 }
 
@@ -311,7 +318,7 @@ pub struct ManifestCheck {
     pub complexity_budget: Option<u32>,
 
     /// Advisory kernel-entry complexity warning budget for `faber check`
-    /// (`@ nucleum` functions); `None` leaves the baked kernel default in
+    /// (kernel functions); `None` leaves the baked kernel default in
     /// place. Warns only; never gates kernel admission.
     pub kernel_complexity_budget: Option<u32>,
 }
@@ -325,12 +332,14 @@ pub struct ManifestCheck {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ManifestFormat {
-    /// Wrap width in display columns for `faber format`; `None` means no
-    /// wrapping. Held as a raw value so a zero, negative or non-integer width
-    /// is refused with a diagnostic naming this key ([`manifest_format_width`]).
+    /// Wrap width in display columns for `faber format`; `None` leaves width to the CLI,
+    /// or disables wrapping if no override is supplied. A raw value lets
+    /// `manifest_format_width` reject zero, negative, or non-integer values by key.
     pub width: Option<toml::Value>,
 }
 
+// Keep serde defaults in one literal-to-owned-string adapter; defaults are still subject
+// to the same path validation as explicit recipe values.
 macro_rules! product_path_default {
     ($name:ident, $value:literal) => {
         fn $name() -> String {
@@ -364,11 +373,12 @@ fn input_manifest(
 
 /// The one resolver for "what `Target` does this package's `faber.toml`
 /// declare?", shared by `faber build`, `faber check`, `faber check-library`
-/// and the executed lane. `Ok(None)` means there is no manifest, and each
-/// caller then applies its own named no-manifest default. A manifest that
-/// names an unreadable or unsupported target is always an error: the declared
-/// target is never silently ignored in favor of a default. A manifest naming
-/// no target resolves to the implicit portable default.
+/// and interpreted execution. `Ok(None)` means discovery failed or found no manifest;
+/// each caller then applies its own no-manifest default. A manifest that
+/// names an unsupported target, or cannot be parsed, is an error: a declared
+/// target is not silently ignored. A manifest naming no target resolves to the
+/// portable FHIR target. This resolves identity, not compiled-in availability or
+/// executable package-route support; it does not run full manifest validation.
 ///
 /// # Errors
 /// Fails when a discoverable manifest exists but cannot be read, or when it
@@ -382,7 +392,7 @@ pub fn manifest_package_build_target(input: &Path) -> Result<Option<Target>, Box
 
 /// The `[build] target` a package manifest explicitly declares for an input
 /// path. `Ok(None)` when no manifest is discoverable or its `[build]` table
-/// names no target: unlike [`manifest_package_build_target`], the implicit
+/// names no target: unlike `manifest_package_build_target`, the implicit
 /// portable default is not substituted, so callers can tell "declared" from
 /// "defaulted" (plain `faber check` compiles against a declared target only).
 ///
@@ -399,11 +409,11 @@ pub fn manifest_declared_build_target(input: &Path) -> Result<Option<Target>, Bo
     }
 }
 
-/// Whether the manifest governing an input path declares a library package
-/// (`[build] kind = "lib"`): a package with no entry unit of its own, whose
-/// `[build] target` names the lane its consumers link it under rather than
-/// an artifact build of the library itself. `Ok(false)` when no manifest is
-/// discoverable.
+/// Test whether the governing manifest has exact `[build] kind = "lib"`.
+///
+/// `Ok(false)` when no manifest is discoverable, the kind defaults to `bin`, or the kind
+/// has any other spelling. This is a read-only declaration probe, not build-kind validation;
+/// it does not check required provider metadata, supported target lists, or entry shape.
 ///
 /// # Errors
 /// Fails when a discoverable manifest exists but cannot be read, so callers
@@ -424,7 +434,7 @@ pub fn manifest_declares_library(input: &Path) -> Result<bool, Box<Diagnostic>> 
 /// by the caller: CLI flag beats the section key, which beats the baked
 /// default.
 pub(crate) fn manifest_check_section(input: &Path) -> Option<ManifestCheck> {
-    // Same discovery + read seam as [`input_manifest`]; a read failure here
+    // Same discovery + read seam as `input_manifest`; a read failure here
     // degrades to `None` so the caller applies the baked defaults.
     input_manifest(input)
         .ok()
@@ -480,12 +490,12 @@ pub fn manifest_format_width(
 
 /// Resolve the effective `faber format` wrap width for an input path: CLI
 /// `--width N` > manifest `[format] width` > `None` (no wrapping; there is no
-/// built-in default). The same precedence as `--device`. An invalid manifest
-/// width fails closed even when the flag would win over it.
+/// built-in default). Unlike device selection, reads and validates a found manifest
+/// before applying the flag: an invalid width is an error even when the flag would win.
 ///
 /// # Errors
 /// Fails when the discovered manifest cannot be read, or when its `[format]
-/// width` value is invalid ([`manifest_format_width`]).
+/// width` value is invalid (`manifest_format_width`).
 pub fn resolve_format_width(
     cli: Option<std::num::NonZeroU32>,
     input_path: &Path,
@@ -497,7 +507,7 @@ pub fn resolve_format_width(
     Ok(cli.or(manifest_width))
 }
 
-/// Map a manifest `[device] device` value to a device choice (N1.1). `None`
+/// Map a manifest `[device] device` value to a device choice after trimming it. `None`
 /// when the key is absent — the caller applies the portable default `auto`.
 /// An unsupported spelling fails closed with a structured diagnostic (never
 /// silently ignored).
@@ -527,15 +537,15 @@ pub fn manifest_device_choice(
     }
 }
 
-/// Resolve the effective device selection for a route (N1.1): CLI `--device` >
-/// manifest `[device] device` > default `auto`. One precedence for every
-/// route that takes `--device` (`faber run`, `faber test`). An invalid
-/// manifest value fails closed with a structured diagnostic (never silently
-/// ignored).
+/// Resolve a device request: CLI `--device` > manifest `[device] device` > `auto`.
+///
+/// A CLI choice returns immediately without reading the manifest. Without it, failed
+/// discovery or an absent manifest chooses `auto`; a found manifest is read strictly.
+/// This does not probe capability or open a device.
 ///
 /// # Errors
-/// Fails when the discovered manifest cannot be read, or when its `[device]
-/// device` value is unsupported.
+/// Without a CLI override, returns diagnostics for manifest read/parse failures or an
+/// unsupported `[device] device` value. Other semantic validation belongs to package loading.
 #[cfg(feature = "runner")]
 pub fn resolve_device_selection(
     cli: Option<DeviceChoice>,
@@ -556,10 +566,11 @@ pub fn resolve_device_selection(
     Ok(manifest_device.map_or(DeviceSelection::Auto, DeviceChoice::selection))
 }
 
-/// Map a manifest `[device] threads` value to a CPU worker count (gpu-reset
-/// rule 16.9). `None` when the key is absent: the caller applies the device
-/// default. A value that is not a positive integer, or a count beside a
-/// `[device] device` other than `cpu`, fails closed (never silently ignored).
+/// Map a manifest `[device] threads` value to a CPU worker count.
+///
+/// `None` when the key is absent: the caller applies the device default, and this helper
+/// does not validate the selection. A present count requires a positive integer and an
+/// absent or explicit `cpu` selection; otherwise returns a diagnostic.
 ///
 /// # Errors
 /// Fails when the count is zero, negative, not an integer or above `u32::MAX`,
@@ -606,7 +617,8 @@ pub fn manifest_device_threads(
 }
 
 /// The `[device] cuda_libdevice` path of a manifest, resolved against the
-/// manifest's directory. `None` when the key is absent.
+/// manifest's directory. `None` when the key is absent. Nonblank values are joined
+/// verbatim without canonicalization, whitespace removal, or existence checks.
 ///
 /// # Errors
 /// Fails when the key is present but empty.
@@ -635,8 +647,8 @@ pub fn manifest_device_cuda_libdevice(
 
 /// Whether kernels run at the default tier for the package that owns
 /// `input_path`: the `--safe` flag, or `[device] safe = true` in its
-/// `faber.toml`. A manifest that cannot be read counts as not set here; the
-/// package config reports it.
+/// `faber.toml`. True `cli_safe` short-circuits without reading a manifest. Otherwise
+/// discovery/read/parse failure counts as false here; this helper reports no diagnostics.
 #[must_use]
 pub fn resolve_safe_kernels(cli_safe: bool, input_path: &Path) -> bool {
     cli_safe
@@ -665,18 +677,17 @@ pub fn resolve_cuda_libdevice(
     manifest_device_cuda_libdevice(&manifest.device, &layout.manifest_path)
 }
 
-/// Resolve the CPU device worker count for a route (gpu-reset rule 16.9):
-/// CLI `--threads N` > manifest `[device] threads` > `None` (the device
-/// default, half the available cores). One precedence for `faber run` and
-/// `faber test`. The flag is valid only when `selection` is the CPU device
-/// and fails closed otherwise (`E_THREADS_REQUIRES_CPU`, need); the
-/// manifest key is a package default that applies only when the run selects
-/// `cpu`, so `--device reference` over a package that sets it runs unchanged.
+/// Resolve CPU workers: CLI `--threads N` > manifest `[device] threads` > route default.
+///
+/// `selection` must already be resolved. A supplied flag returns without reading the
+/// manifest; on CPU, zero currently maps to `None`, as does an absent effective count.
+/// Without a flag, non-CPU selections return `None` without reading CPU defaults. Thus a
+/// reference run ignores a manifest worker default, while a CPU run validates it.
 ///
 /// # Errors
-/// Fails when the flag is given for a selection other than `cpu`, when the
-/// discovered manifest cannot be read, or when its `[device] threads` value is
-/// invalid ([`manifest_device_threads`]).
+/// Returns `E_THREADS_REQUIRES_CPU` for a flag with a non-CPU selection. On CPU without
+/// a flag, propagates manifest read/parse errors and invalid worker defaults from
+/// `manifest_device_threads`. Discovery failure or an absent manifest returns `None`.
 #[cfg(feature = "runner")]
 pub fn resolve_cpu_threads(
     cli: Option<u32>,
@@ -708,10 +719,10 @@ pub fn resolve_cpu_threads(
     manifest_device_threads(&manifest.device, &layout.manifest_path)
 }
 
-/// Map a manifest `[device] inputs` map to typed f32 host inputs (S1-6
-/// vertical slice). `None` when the key is absent. Values are flat f32
-/// element lists; f64 manifest values are converted to f32 (the campaign
-/// dtype).
+/// Copy manifest host inputs into the device image's `f32` representation.
+///
+/// Preserves names, ordering within each flat list, and empty lists/maps. The casts round
+/// `f64` values and may overflow to infinity; this projection does not check shapes or ranges.
 #[must_use]
 pub(crate) fn manifest_device_inputs(
     inputs: &BTreeMap<String, Vec<f64>>,
@@ -724,7 +735,7 @@ pub(crate) fn manifest_device_inputs(
                 values
                     .iter()
                     .map(|value| {
-                        // cast: manifest inputs are intentionally rounded to the campaign's f32 dtype.
+                        // The payload stores f32 even though TOML numbers deserialize through f64.
                         *value as f32
                     })
                     .collect(),
@@ -736,7 +747,9 @@ pub(crate) fn manifest_device_inputs(
 /// Read and deserialize a `faber.toml` manifest.
 ///
 /// Unknown manifest fields are rejected by the manifest structs so spelling
-/// mistakes become diagnostics rather than silently ignored configuration.
+/// mistakes become diagnostics rather than silently ignored configuration. Success proves
+/// deserialization and absence of `[device] backend`, not semantic or cross-field validity;
+/// the package loader calls `validate_manifest` separately. Reads only the named file.
 ///
 /// # Errors
 /// Fails when the file cannot be read, when the TOML does not parse as a
@@ -764,13 +777,16 @@ pub fn read_manifest(path: &Path) -> Result<FaberManifest, Box<Diagnostic>> {
     Ok(manifest)
 }
 
-/// Read the validated manifest for a package spec, if the package is
-/// manifest-backed.
+/// Reread the manifest for a package spec previously established by discovery.
 ///
 /// Legacy manifestless inputs (file or directory without `faber.toml`) return
 /// `Ok(None)`. A spec whose manifest was read and validated during discovery
 /// must keep its manifest: a later missing or unreadable manifest is a
-/// diagnostic, never a silent `None` default (FBR-P1-001).
+/// diagnostic, never a silent `None` default. Success establishes the read/parse contract
+/// only; it does not repeat semantic validation if the file changed after discovery.
+///
+/// # Errors
+/// Returns a missing-after-discovery diagnostic or propagates strict read/parse failures.
 pub(super) fn manifest_for_spec(
     spec: &radix::program::discovery::PackageSpec,
 ) -> Result<Option<FaberManifest>, Box<Diagnostic>> {
@@ -794,6 +810,15 @@ pub(super) fn manifest_for_spec(
     read_manifest(&path).map(Some)
 }
 
+/// Validate product constraints after deserialization, stopping at the first diagnostic.
+///
+/// Does not mutate the manifest or access referenced paths. Checks identity and source roots
+/// before build-kind requirements, then target tables and product settings. Device selection
+/// and worker-count validation require `runner`; CUDA path and positive-step checks do not.
+/// Dependency version syntax, backend availability, and artifact existence are not checked.
+///
+/// # Errors
+/// Returns a file-attributed package diagnostic for the first unsupported or inconsistent value.
 pub(crate) fn validate_manifest(
     manifest: &FaberManifest,
     path: &Path,
@@ -817,20 +842,16 @@ pub(crate) fn validate_manifest(
 
     validate_target_tables(&manifest.target, path)?;
 
-    // N1.1: the `[device] device` selection default is validated at package
-    // load so an unsupported spelling fails closed early, never silently
-    // ignored.
+    // Validate defaults at load time as well as in resolvers, so a supported CLI override
+    // does not make an invalid package configuration valid.
     #[cfg(feature = "runner")]
     manifest_device_choice(manifest.device.device.as_deref(), path)?;
-    // Rule 16.9: the `[device] threads` worker count is validated at package
-    // load too, so a bad count fails before any route runs.
+    // Worker defaults must be well formed even when the selected route will not use them.
     #[cfg(feature = "runner")]
     manifest_device_threads(&manifest.device, path)?;
 
-    // S5-U5b: the `[device] steps` declared training step count is validated
-    // at package load — a zero count is a contradiction (a RepeatingStep
-    // program must drive at least one step) and fails closed early, never
-    // silently ignored.
+    // A repeating program must drive at least one step. Reject zero here before the
+    // image constructor compares the declaration with the source loop.
     if let Some(steps) = manifest.device.steps
         && steps == 0
     {
@@ -867,8 +888,7 @@ pub(crate) fn validate_manifest(
             ));
         }
         if manifest.locale.locale.is_none() {
-            // TODO(locale-rename): LEGACY_READER_MANIFEST_ALIAS — drop "legacy
-            // [reader]" from this diagnostic when the serde alias is removed.
+            // Name both accepted sections because serde also accepts the reader alias.
             return Err(Box::new(
                 crate::package_diagnostic_error(
                     "faber.toml locale.pack requires locale (section [locale] or legacy [reader])",
@@ -883,6 +903,8 @@ pub(crate) fn validate_manifest(
     Ok(())
 }
 
+/// Check nonempty dependency pins, provider-name syntax, and target-specific host policy.
+/// No dependency resolution or version parsing occurs; provider additions require Rust.
 fn validate_dependencies_and_dispatch(
     manifest: &FaberManifest,
     path: &Path,
@@ -970,6 +992,8 @@ fn validate_dependencies_and_dispatch(
     Ok(())
 }
 
+/// Check package/provider names and the source-layout assumptions used by discovery.
+/// Only `src` and `.` are accepted source roots; path existence is checked elsewhere.
 fn validate_package_identity(manifest: &FaberManifest, path: &Path) -> Result<(), Box<Diagnostic>> {
     if manifest.package.name.trim().is_empty() {
         return Err(Box::new(
@@ -1008,11 +1032,9 @@ fn validate_package_identity(manifest: &FaberManifest, path: &Path) -> Result<()
         ));
     }
 
-    // FBR-P1-001: the supported source-root set is exactly `src` (default) and
-    // `.` (package root). Everything else — nested roots like
-    // `components/faber` or depth-1 customs like `lib` — is rejected loudly
-    // until a usage contract for custom source roots is decided. The
-    // `manifest_path_for_spec` probes are only provably complete for this set.
+    // Manifest rediscovery probes only the conventional source directory and package
+    // root. Accepting custom roots here would let discovery create specs whose manifest
+    // later resolvers could not reliably find.
     match manifest.paths.source.trim() {
         "src" | "." => {}
         unsupported => {
@@ -1052,6 +1074,7 @@ fn validate_package_identity(manifest: &FaberManifest, path: &Path) -> Result<()
     Ok(())
 }
 
+/// Validate every configurable recipe path without creating or inspecting product files.
 fn validate_product(product: &ManifestProduct, path: &Path) -> Result<(), Box<Diagnostic>> {
     match product.kind {
         // Only BrowserApp exists today; future kind variants will need their
@@ -1076,6 +1099,8 @@ fn validate_product(product: &ManifestProduct, path: &Path) -> Result<(), Box<Di
     Ok(())
 }
 
+/// Reject empty, absolute-slash, or traversing slash-separated recipe paths.
+/// This is a lexical check on trimmed text, not canonicalization or a symlink boundary.
 fn validate_product_path(field: &str, value: &str, path: &Path) -> Result<(), Box<Diagnostic>> {
     let trimmed = value.trim();
     if trimmed.is_empty()
@@ -1098,6 +1123,7 @@ fn validate_product_path(field: &str, value: &str, path: &Path) -> Result<(), Bo
     Ok(())
 }
 
+/// Require one binary entry and an accepted target; target lists are library-only.
 fn validate_binary_build(manifest: &FaberManifest, path: &Path) -> Result<(), Box<Diagnostic>> {
     if manifest.paths.entry.is_none() {
         return Err(Box::new(
@@ -1121,6 +1147,8 @@ fn validate_binary_build(manifest: &FaberManifest, path: &Path) -> Result<(), Bo
     Ok(())
 }
 
+/// Require provider metadata and a nonempty list of accepted consumer targets.
+/// This does not require a binary entry or check that each backend is compiled in.
 fn validate_library_build(manifest: &FaberManifest, path: &Path) -> Result<(), Box<Diagnostic>> {
     if manifest.library.is_none() {
         return Err(Box::new(

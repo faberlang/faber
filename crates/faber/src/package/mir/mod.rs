@@ -1,19 +1,31 @@
-//! Faber package-MIR product surface (RP5 residual).
+//! Product adapters for package-MIR preparation, portable device payloads, and execution.
 //!
-//! RP5: the compiler-owned subset of this module moved to
-//! `radix-program/src/mir/` (lowering/linking/image/routes/driver/cli/diag/
-//! manifest writer + test support). This module keeps the faber product
-//! surface:
+//! `radix::program::mir` owns package analysis, linking, arena/identity remapping, lowering,
+//! validation, CLI binding, and image codecs. This module injects Faber's library, target,
+//! manifest, and version policy through `faber_mir_seams`, then lends coherent lowering
+//! results to consumers. A `LoweredMirUnit` and its validation context, interner, companions,
+//! and device metadata belong together; numeric identities cannot be mixed across runs.
 //!
-//! - [`faber_mir_seams`] — the faber-supplied seam bundle (executed-lane
-//!   target, library resolver/cache, `[device]` projection, device-section
-//!   builder, host-route policy, runner writer, toolchain version) that the
-//!   compiler subset receives.
-//! - Faber product entry adapters that inject those seams into the typed
-//!   `radix-program` MIR operations. These adapters are product boundaries,
-//!   not compiler compatibility modules.
+//! With `runner`, preparation adapters read package sources and manifests but do not execute
+//! programs. With `device-runtime` as well, image construction and device-session routes
+//! are available. The device-section seam returns no payload without that feature. Payload
+//! construction is separate from execution: session routes need no `[device]` table and
+//! run an argument-bound validated entry while dispatching kernel calls through a session.
+//!
+//! Explicit session runs admit before preparation; conditional CPU/auto routes prepare first
+//! to ask whether compute kernels exist. Admission, lowering, image, and runner failures
+//! become diagnostics; an unavailable requested device is not replaced by reference execution.
+//! Conditional routes may return no device result after a failed preparation/probe so their
+//! caller can try the reference route. Runtime outcomes can retain partial measurements.
+//!
+//! Effects include filesystem reads, backend-tool invocation during image construction,
+//! device discovery/compilation/transfers, CPU lane-image registration, stderr discovery
+//! receipts, and effects supplied by the caller's runner host (including process exit).
+//! The program entry itself runs in-process. `cpu_proba` adapts this setup for isolated test
+//! cases; `radix::program::mir` owns the subsequent portable-image and ordinary runner routes.
 #![allow(dead_code)] // Binary and library targets exercise different package runner surfaces.
 
+/// Per-case CPU session setup and full-lowering callbacks for package tests.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub mod cpu_proba;
 #[cfg(feature = "runner")]
@@ -44,14 +56,20 @@ use radix::program::mir::DeviceSelection;
 #[cfg(feature = "runner")]
 use radix::program::mir::mir_diag;
 
+/// Convert a phase's wall duration to the receipt's nanosecond counter.
+/// `None` indicates overflow, which callers report rather than truncate or wrap.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 fn elapsed_nanoseconds(duration: std::time::Duration) -> Option<u64> {
     u64::try_from(duration.as_nanos()).ok()
 }
 
-/// The faber-supplied package-MIR seams (RP5). Every faber product input the
-/// moved compiler subset needs enters as an explicit function — no ambient
-/// reads inside `radix-program`.
+/// Construct the product policy callbacks consumed by `radix::program::mir`.
+///
+/// Supplies analysis/library resolution, interpreted-target policy, strict device-manifest
+/// projection, device-section construction, and this product's compiled package version.
+/// Constructing the bundle has no I/O or execution effects; invoking its callbacks can read
+/// package configuration and build device artifacts. The compiler package layer receives
+/// those policies explicitly rather than depending on the product crate.
 #[cfg(feature = "runner")]
 pub fn faber_mir_seams() -> radix::program::mir::MirSeams {
     radix::program::mir::MirSeams {
@@ -64,25 +82,29 @@ pub fn faber_mir_seams() -> radix::program::mir::MirSeams {
     }
 }
 
-/// The faber product build of the FMIR device-section builder seam
-/// (ownership-freeze §5.1): faber's `device/` subtree builds the device
-/// payload. `Ok(None)` when the package declares no `[device]` surface or
-/// when this build compiles no `device-runtime`.
+/// Build the optional FMIR device payload from one prepared/lowered package pair.
+///
+/// Requires matching identities and companion metadata. `Ok(None)` means the manifest
+/// projection did not opt in, or the constructor found no device program. A nonempty result
+/// carries checked device-program metadata, resolved host inputs, selection, and backend
+/// artifacts; constructing those artifacts can invoke backend tools.
+///
+/// # Errors
+/// Propagates device-program/artifact diagnostics and refuses step declarations on
+/// nonrepeating programs, Metal-ineligible kernels, and missing external inputs.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 fn device_section_builder(
     prepared: &radix::program::mir::PreparedPackageMir<'_>,
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     diagnostic_path: &Path,
 ) -> Result<Option<radix_mir_fmir::FmirDeviceSection>, Vec<Diagnostic>> {
-    // DDPP1-U2 (C2 feature isolation): the device-section builder compiles
-    // only under `device-runtime` (it consumes the faber `device/` subtree);
-    // without it no package carries a device payload.
+    // Manifest opt-in controls persisted payload construction, not in-process session
+    // execution. Do not infer it merely from the presence of compute functions.
     if !prepared.device_declared {
         return Ok(None);
     }
-    // S5-U5b: the manifest `[device] steps` channel (or the portable
-    // default) is the declared repeating step count the constructor
-    // admits against the source loop bound and the wire carries.
+    // Pass the effective declaration to the constructor before encoding so the source
+    // loop bound and the persisted step count cannot silently disagree.
     let declared_steps = prepared
         .device_steps
         .unwrap_or(super::device::DEFAULT_TRAINING_STEPS);
@@ -102,14 +124,12 @@ fn device_section_builder(
             diagnostics
         })?
     else {
-        // The selected entry lowers to no compute kernel: no device
-        // payload. An explicit GPU request fails closed at run time
-        // (N1.1); `auto` keeps the CPU route.
+        // No program was constructed. Leave route admission to the consumer rather
+        // than manufacturing an empty device payload that looks executable.
         return Ok(None);
     };
-    // S5-U5b: `[device] steps` applies only to a RepeatingStep training
-    // program. A declared count on a SingleRun program is a contradiction
-    // — fail closed, never a silently dropped count.
+    // A step count on a single-run program would be silently lost in the image unless
+    // rejected here, after the constructor has determined the program lifetime.
     if prepared.device_steps.is_some()
         && program.lifetime != radix_mir::device_program::DeviceProgramLifetime::RepeatingStep
     {
@@ -153,12 +173,17 @@ fn device_section_builder(
     Ok(Some(section))
 }
 
-/// Resolve the `[device] inputs` map for `program`: fail closed on a declared
-/// input buffer with no value. The TWO exemptions (S3-A5 + S5-U1): the
-/// companion's reverse-AD upstream seed — a synthetic 1-element input whose
-/// source param carries no source name — is provisioned with 1.0; and a
-/// DECOMPOSED kernel's data-flow input that another kernel produces (a forward
-/// intermediate) needs no external value.
+/// Copy and complete the manifest input map for a constructed device program.
+///
+/// Output-buffer names are treated as internally produced, regardless of kernel order.
+/// The upstream-seed heuristic provisions missing scalar inputs with `1.0` when the owning
+/// MIR function has any anonymous parameter. Other missing inputs are rejected only for
+/// functions admitted by the storage-buffer signature check; missing functions and failed
+/// signatures are skipped. Shape, length, and element-range validation do not occur here.
+///
+/// # Errors
+/// Returns `package_device_input_missing`, naming the first checked external buffer
+/// without a manifest value. The caller's input map is not mutated on success or failure.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 fn resolve_device_inputs(
     prepared: &radix::program::mir::PreparedPackageMir<'_>,
@@ -238,14 +263,16 @@ fn resolve_device_inputs(
             }
         }
     }
+    // Delay synthetic insertion until all checked kernels have passed, so their supplied
+    // input map remains the basis for every missing-input decision in this pass.
     for (name, values) in upstream_seeds {
         device_inputs.insert(name, values);
     }
     Ok(device_inputs)
 }
 
-/// Without `device-runtime` (DDPP1-U2, C2 feature isolation) no package
-/// carries a device payload: the builder is the constant `Ok(None)`.
+/// Preserve the package-MIR seam without device support: always return `Ok(None)`.
+/// No device image is built, configuration inspected, or tool invoked in this build.
 #[cfg(all(feature = "runner", not(feature = "device-runtime")))]
 fn device_section_builder(
     _prepared: &radix::program::mir::PreparedPackageMir<'_>,
@@ -255,11 +282,21 @@ fn device_section_builder(
     Ok(None)
 }
 
-/// Public package-MIR callback for external backend harnesses: forward to the
-/// moved compiler driver with the faber seams.
+/// Prepare a source package and lend validated MIR to an external-target consumer.
+///
+/// `input` is a file or package directory accepted by discovery. Reads/analyzes the package,
+/// plans its entry with an empty runtime argument vector, links reachable definitions, and
+/// validates before calling `run` once. The external-target route keeps the caller's analysis
+/// target and can leave library calls provider-backed, unlike interpreted linking.
+///
+/// The callback borrows the full lowering result with matching arenas and side tables;
+/// return owned data in `R`, not references into that scoped result. This adapter does not
+/// run the program, build its device section, or write an image. Callback results are returned
+/// unchanged inside `Ok`, including a nested `Result` if the caller chooses one.
 ///
 /// # Errors
-/// Diagnostics when the input or persisted artifact is invalid.
+/// Returns diagnostics for discovery, analysis/qualification, entry/CLI planning, import
+/// linking, lowering, validation, or device-manifest projection. No callback runs on failure.
 #[cfg(feature = "runner")]
 pub fn with_lowered_package_mir<R>(
     config: &Config,
@@ -269,7 +306,9 @@ pub fn with_lowered_package_mir<R>(
     radix::program::mir::with_lowered_package_mir(config, input, &faber_mir_seams(), run)
 }
 
-/// The interpreted-consumer probe used by faber's package consumers.
+/// Prepare and lend MIR using interpreted target policy and linked library bodies.
+/// Unlike the external-target adapter, resolves the effective executed target through the
+/// product seam. Supplies an empty argument vector; preparation diagnostics bypass `run`.
 #[cfg(feature = "runner")]
 pub(crate) fn with_interpreted_lowered_package_mir<R>(
     config: &Config,
@@ -284,7 +323,9 @@ pub(crate) fn with_interpreted_lowered_package_mir<R>(
     )
 }
 
-/// The CLI-surface-aware interpreted probe used by `check --lower`.
+/// Prepare interpreted MIR for `check --lower` without binding runtime arguments.
+/// The check-specific CLI plan permits inspection of a root entry whose operands will
+/// only be available at execution. Returns diagnostics rather than invoking `run` on failure.
 #[cfg(feature = "runner")]
 pub(crate) fn with_check_lowered_package_mir<R>(
     config: &Config,
@@ -294,11 +335,20 @@ pub(crate) fn with_check_lowered_package_mir<R>(
     radix::program::mir::with_check_lowered_package_mir(config, input, &faber_mir_seams(), run)
 }
 
-/// Link an already-analyzed package test scope once, then lend its validated
-/// MIR and original test-function identity map to the runner consumer.
+/// Link analyzed test roots into validated MIR and lend their remapped function identities.
+///
+/// Consumes `package`; its roots and local-import graph must correspond to `scope`'s
+/// remapping anchor and original `(module path, definition)` identities. No executable
+/// package entry is required. Interpreted linking includes library bodies, then remaps
+/// functions/types/symbols into one program. The identity map translates original test
+/// functions into IDs meaningful only in that returned program.
+///
+/// Calls `run` once after validation; borrowed program/context/map data cannot escape in
+/// `R`. Does not execute tests or open a device, and wraps the callback result unchanged.
 ///
 /// # Errors
-/// Diagnostics when the input or persisted artifact is invalid.
+/// Returns existing package errors or diagnostics for execution-target qualification,
+/// scoping, linking, lowering, validation, or missing remapped test functions.
 #[cfg(feature = "runner")]
 pub fn with_linked_test_package_mir<R>(
     package: radix::program::analyze::AnalyzedProgram,
@@ -318,7 +368,8 @@ pub fn with_linked_test_package_mir<R>(
     )
 }
 
-/// Diagnostic constructors used by the faber seam bodies.
+/// Construct a package-MIR diagnostic at `path` with a stable machine-readable issue.
+/// Adds context only; rendering and exit-status policy belong to the command consumer.
 #[cfg(feature = "runner")]
 pub(crate) fn mir_issue_diag(
     path: &Path,
@@ -328,21 +379,23 @@ pub(crate) fn mir_issue_diag(
     mir_diag(path, message).with_arg("issue", issue)
 }
 
-/// The in-process device run (gpu-reset C2-U6b): lower the package to MIR,
-/// open a [`DeviceSession`](radix_device_core::session::DeviceSession) through
-/// the faber device seam, build the per-kernel device image, and run `main` on
-/// the MIR runner under `RunnerKernelPolicy::Dispatch` through a
-/// [`SessionKernelDispatcher`](super::device::SessionKernelDispatcher). No child
-/// process is spawned and no `[device]` table is required (D1). A call to a
-/// kernel that did not lower fails closed at the call, naming the function
-/// (D3). An unavailable explicit device fails closed before anything lowers
-/// onto it; there is no fallback.
+/// Admit a device, prepare a source package, and execute its entry through kernel dispatch.
 ///
-/// Returns the discovery receipt line reported to stderr.
+/// `selection` is an already-resolved request; `registry` supplies its available runtimes.
+/// This function does not apply manifest/CLI precedence. Admission happens before lowering,
+/// and a rejected request never substitutes reference execution. No `[device]` table is
+/// required. Host arguments are bound into a revalidated entry; normal host effects and
+/// kernel calls then execute in-process. Image construction can still invoke backend tools.
+///
+/// Returns the discovery receipt printed to stderr. Applies an integer entry return as
+/// the host exit status (truncated to `i32`), or the planned CLI exit code if no integer
+/// was returned. A host that exits or unwinds may prevent a success value from returning.
+/// This convenience wrapper discards run measurements, including partial failure receipts.
 ///
 /// # Errors
-/// Structured diagnostics: device admission (`E_DEVICE_UNAVAILABLE`,
-/// `E_DEVICE_NONE_ADMITTED`, ...), image construction, or the runner's error.
+/// Returns structured admission, package/argument preparation, image, missing-entry/context,
+/// timing-overflow, or runner diagnostics. Kernels omitted from an otherwise usable image
+/// remain named refusals when execution reaches them; there is no reference retry.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn run_package_on_device_session<H: radix_mir_runner::Host + ?Sized>(
     config: &Config,
@@ -359,17 +412,18 @@ pub fn run_package_on_device_session<H: radix_mir_runner::Host + ?Sized>(
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceGpuTiming {
-    /// Every launch carried a measured GPU duration.
+    /// At least one launch was timed, and none lacked a measured GPU duration.
     PerLaunch,
     /// Some launches carried a measured GPU duration and some did not.
     Partial,
-    /// No launch carried a measured GPU duration.
+    /// No launch was timed, including runs with no launches at all.
     Unavailable,
 }
 
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 impl DeviceGpuTiming {
-    /// The spelling a stats artifact prints.
+    /// Stable stats-artifact spelling: `per-launch`, `partial`, or `unavailable`.
+    /// This reports availability, not the measured duration or its precision.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -383,7 +437,8 @@ impl DeviceGpuTiming {
 /// One device run's phase receipt: the wall time of each phase the run
 /// passes (admission, preparation, image build, module compile, execution),
 /// the session runtime counters, the host-side transfer traffic and the host
-/// clock spent encoding launches.
+/// clock spent encoding launches. Captured before exit handling and dispatcher teardown;
+/// a failure receipt, when retained, covers only work observed before that failure.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceRunReceipt {
@@ -398,10 +453,10 @@ pub struct DeviceRunReceipt {
     /// nanoseconds.
     pub module_compile_ns: u64,
     /// The session window: host interpretation of the entry plus device
-    /// execution, in nanoseconds. Not GPU time; the dispatcher's
-    /// [`RuntimeStats::gpu_busy_ns`] is the device-only figure.
+    /// execution, in nanoseconds. Not GPU time; `runtime.gpu_busy_ns` is the
+    /// runtime's device-duration counter when measurements are available.
     pub execution_ns: u64,
-    /// The session's runtime counters.
+    /// Snapshot of session runtime counters at the end of the observed execution window.
     pub runtime: radix_device_core::runtime::RuntimeStats,
     /// Host-to-device buffer writes (first uploads and re-uploads).
     pub uploads: u64,
@@ -435,16 +490,16 @@ pub struct DeviceRunReceipt {
 /// counts the syncs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpanAvoidable {
-    /// The launched entry.
+    /// Kernel entry name as carried by the dispatcher; not a source definition ID.
     pub entry: String,
-    /// The sync kind the class describes (`own-write-gather`,
-    /// `partials-all-gather`, `first-broadcast`).
+    /// Stable sync-kind label, such as `own-write-gather` or `first-broadcast`.
     pub kind: &'static str,
-    /// The class: `unbounded-read`, `fusable-with-previous` or
-    /// `first-fallback`.
+    /// Stable planner classification, for example `unbounded-read`, `fusable-with-previous`,
+    /// or `layout-conflict`. This is an explanation, not a synchronization counter.
     pub avoidable: &'static str,
-    /// The class's data: the missing read set, the entry a reduction would
-    /// fuse into, or the fallback reason.
+    /// Optional class-specific context such as a read set, predecessor, fallback reason,
+    /// forcing binding, conflicting entries, or next reader. Current classifiers always
+    /// provide `Some`; consumers should tolerate `None` as no additional detail.
     pub detail: Option<String>,
 }
 
@@ -454,10 +509,12 @@ pub struct SpanAvoidable {
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[derive(Debug)]
 pub struct DeviceSessionRun {
+    /// Discovery receipt rendered at admission and printed by the public session routes.
     pub receipt: String,
     /// Host rows only. Kernel dispatches run on the device, so their time is
-    /// reported by [`device`](Self::device) rather than as host runner rows
-    /// (gpu-reset C2-U6c, D4).
+    /// reported in `device` rather than as host runner rows. `None` means no host summary
+    /// was retained (not requested, or trace-only execution). It is not a zero-cost guarantee:
+    /// the dispatcher route meters execution internally even when the summary is discarded.
     pub stats: Option<radix_mir_runner::RunnerStats>,
     /// The inner phase clocks used to report cold-start stages separately.
     pub phases: DeviceRunPhases,
@@ -470,12 +527,16 @@ pub struct DeviceSessionRun {
 /// A failed in-process device run: the diagnostics, and, when the program had
 /// started executing, what the run measured up to the failure (the discovery
 /// receipt, the host meter when requested, the phase clocks and the device
-/// counters). `run` is `None` for a failure before launch (admission,
-/// preparation, image build), where nothing ran to measure.
+/// counters). Only failures reported inside a completed runner outcome retain those
+/// measurements; failures returned directly during admission, preparation, image build,
+/// runner setup, or timing conversion carry diagnostics without a run receipt.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[derive(Debug)]
 pub struct DeviceSessionFailure {
+    /// Structured cause diagnostics, attributed to the package input where available.
     pub diagnostics: Vec<Diagnostic>,
+    /// Partial measured run for an error in the runner outcome; `None` when no snapshot
+    /// was captured. Absence alone does not prove that execution performed no effects.
     pub run: Option<DeviceSessionRun>,
 }
 
@@ -489,13 +550,15 @@ impl From<Vec<Diagnostic>> for DeviceSessionFailure {
     }
 }
 
-/// [`run_package_on_device_session`] with the opt-in host meter
-/// (`collect_stats`). Program arguments on `host` bind into the entry record
-/// and the package's declared CLI exit code is applied on success, as on the
-/// other package routes.
+/// Run a device session with default shape and optionally return its host runner summary.
+///
+/// Has the admission, argument binding, execution, receipt, and host-exit behavior of
+/// `run_package_on_device_session`. `collect_stats` controls retention of host rows, not
+/// device phase/counter collection. False returns `stats == None` on success.
 ///
 /// # Errors
-/// As [`run_package_on_device_session`], plus argument-binding failures.
+/// Returns the same diagnostics as `run_package_on_device_session`. This wrapper discards
+/// partial measurements on failure; use `run_package_on_device_session_shaped` to retain them.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn run_package_on_device_session_with_stats<H: radix_mir_runner::Host + ?Sized>(
     config: &Config,
@@ -517,13 +580,21 @@ pub fn run_package_on_device_session_with_stats<H: radix_mir_runner::Host + ?Siz
     .map_err(|failure| failure.diagnostics)
 }
 
-/// [`run_package_on_device_session_with_stats`] over a device shape:
-/// `--partitions N` on an explicit Metal selection spans the GPU (rule 18).
-/// A failure also carries what a run that had started executing measured
-/// before it failed ([`DeviceSessionFailure::run`]).
+/// Run an explicit session with caller-supplied CPU worker/partition admission settings.
+///
+/// Admits `selection` against `registry` before spending work on package preparation.
+/// `shape` is forwarded to admission; GPU spanning is determined by the registered runtime,
+/// not by changing a CPU shape. The admitted class and partition count choose the matching
+/// image backend. Preparation timing begins after admission and includes CLI binding.
+///
+/// Host effects, discovery output, exit handling, and stats retention match
+/// `run_package_on_device_session_with_stats`. A successful return contains phase and
+/// transfer snapshots even when `collect_stats` is false.
 ///
 /// # Errors
-/// As [`run_package_on_device_session_with_stats`].
+/// Returns admission, preparation, image, or runner diagnostics in `DeviceSessionFailure`.
+/// Runtime outcome errors retain a partial run; earlier/direct errors have `run == None`.
+/// An elapsed phase that cannot fit `u64` nanoseconds is a diagnostic, not a wrapped counter.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn run_package_on_device_session_shaped<H: radix_mir_runner::Host + ?Sized>(
     config: &Config,
@@ -566,24 +637,24 @@ pub fn run_package_on_device_session_shaped<H: radix_mir_runner::Host + ?Sized>(
         .map_err(|failure| failure.into_session_failure(receipt))
 }
 
-/// [`run_package_on_device_session_with_stats`] for the `auto` selection: the
-/// package is prepared once, and the lowered unit that answers "does it declare
-/// a kernel" ([`lowered_declares_kernels`]) is the unit the device run
-/// executes. `Ok(None)` means the package declares no kernel (nothing was
-/// admitted or run; the CPU route runs it), exactly as
-/// [`package_declares_kernels`] answers. Admission happens only once a kernel
-/// is declared, so an `auto` run still fails closed with
-/// `E_DEVICE_NONE_ADMITTED` and never picks the CPU for a kernel package.
+/// Prepare a package and run on an automatically admitted device only if it declares kernels.
 ///
-/// A failure of the bound preparation itself (for example program arguments
-/// that do not bind) carries no kernel answer; it falls back to the
-/// stand-alone question so the outcome is the one the two-pass route gave.
-/// A failure of the device run itself is returned as is, carrying what the run
-/// measured before it failed ([`DeviceSessionFailure::run`]); the package is
-/// never run again.
+/// On normal preparation, inspects and executes the same lowering result. A compute-shader
+/// function triggers admission, even if subsequent device emission cannot support it; a
+/// kernel-free package returns `Ok(None)` without opening a device or running the entry.
+/// The caller must then execute its reference route. Stats, host effects, and exit handling
+/// otherwise match `run_package_on_device_session_shaped`.
+///
+/// If bound preparation fails, a separate host-form `package_declares_kernels` probe decides
+/// whether to retry the explicit auto route. A true answer retries preparation after
+/// admission; false or a failed probe returns `Ok(None)` for the caller's reference path.
+/// An error after the device run is selected is returned, never executed again here.
 ///
 /// # Errors
-/// As [`run_package_on_device_session_with_stats`].
+/// Returns admission, preparation-retry, image, or runner diagnostics. Admission cannot
+/// silently select reference execution for a known kernel package. Partial runner-outcome
+/// measurements follow `DeviceSessionFailure`; a suppressed preparation/probe error is not
+/// itself an `Err` from this adapter.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn run_package_on_device_session_if_kernels<H: radix_mir_runner::Host + ?Sized>(
     config: &Config,
@@ -670,21 +741,26 @@ fn run_declared_kernels_on_device_session<H: radix_mir_runner::Host + ?Sized>(
     .map_err(|failure| failure.into_session_failure(receipt))
 }
 
-/// An admitted, opened device session: the discovery receipt has been
-/// reported to stderr, and the session waits for the lowered unit to dispatch.
+/// Open session plus the image-backend choice derived from its discovery receipt.
+/// The silent opener does not print the receipt; `admit_device_session` adds that effect.
+/// Consumed when the image dispatcher takes ownership of the session.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub(crate) struct AdmittedDeviceSession {
+    /// Owned admitted session; not interchangeable with another backend's compiled image.
     session: radix_device_core::session::DeviceSession,
+    /// Includes spanning posture selected from the admitted partition count.
     backend: super::device::DeviceImageBackend,
+    /// Rendered discovery text, retained for success and partial-failure reporting.
     pub(crate) receipt: String,
     /// Time spent opening and admitting the session, in nanoseconds.
     admit_ns: u64,
-    /// Whether the run captures its kernel calls (the C3 comparator).
+    /// Capture kernel calls for comparison; traced execution suppresses host exit handling.
     pub(crate) trace_kernels: bool,
 }
 
 /// Open the selected device, report the discovery receipt to stderr, and pick the
-/// per-kernel image backend.
+/// per-kernel image backend. Fails with diagnostics if the registry cannot admit/open
+/// the request or admission timing overflows; prints nothing on those failures.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub(crate) fn admit_device_session(
     input: &Path,
@@ -697,8 +773,9 @@ pub(crate) fn admit_device_session(
     Ok(admitted)
 }
 
-/// [`admit_device_session`] without reporting the discovery receipt: a proba
-/// route opens one session per case and keeps its report clean.
+/// Open/admit and time a device session without reporting its discovery receipt.
+/// Test cases need isolated sessions without interleaving device text into test reports.
+/// Requires a device program for admission; an empty admitted result is a diagnostic.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 fn open_device_session(
     input: &Path,
@@ -724,14 +801,12 @@ fn open_device_session(
         })?;
     let receipt = discovery_receipt(&opened);
     let backend = match receipt.class {
-        // A Metal device spanning several partitions takes the lane-range
-        // image (rule 18).
+        // Spanning runtimes launch lane ranges, so their image must retain that ABI.
         DeviceClass::Backend(DeviceBackend::Metal) if receipt.partitions > 1 => {
             DeviceImageBackend::MetalSpanned
         }
         DeviceClass::Backend(DeviceBackend::Metal) => DeviceImageBackend::Metal,
-        // A CUDA device spanning several partitions takes the lane-range
-        // image too (rule 18).
+        // CUDA spanning uses the same lane-range image distinction as Metal spanning.
         DeviceClass::Backend(DeviceBackend::Cuda) if receipt.partitions > 1 => {
             DeviceImageBackend::CudaSpanned
         }
@@ -756,7 +831,9 @@ fn open_device_session(
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[derive(Debug)]
 pub struct DeviceRunPhases {
+    /// Admission wall time, excluded from preparation.
     admit_ns: u64,
+    /// Package preparation and argument-binding wall time after admission or route start.
     prepare_ns: u64,
     /// Host time spent building the per-kernel device image, in nanoseconds.
     pub image_build_ns: u64,
@@ -764,20 +841,23 @@ pub struct DeviceRunPhases {
     /// nanoseconds.
     pub image_emission_ns: u64,
     /// Host time of the image build spent compiling the emitted NVVM module to
-    /// PTX, in nanoseconds (0 for the Metal backend).
+    /// PTX, in nanoseconds. Zero when that build performs no PTX compilation.
     pub image_ptx_compile_ns: u64,
     /// Host time spent compiling device modules, in nanoseconds.
     pub module_compile_ns: u64,
     /// Wall time spent executing the entry, in nanoseconds.
     pub execution_ns: u64,
+    /// Captured while the dispatcher is alive so teardown cannot discard the counters.
     dispatcher: super::device::DispatcherReceipt,
-    /// The kernel calls the run captured, when it was a traced run.
+    /// Captured kernel calls; `None` means tracing was not enabled for this run.
     pub kernel_trace: Option<radix_mir_runner::kernel_trace::KernelTrace>,
 }
 
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 impl DeviceRunPhases {
-    /// The public phase receipt for this run.
+    /// Clone a public counter snapshot without consuming these detailed phase clocks.
+    /// Timing availability follows timed/untimed launch counts; zero timed launches is
+    /// unavailable even if no launch occurred, rather than vacuously fully timed.
     fn into_receipt(&self) -> DeviceRunReceipt {
         let runtime = self.dispatcher.runtime.clone();
         let gpu_timing = if runtime.timed_launch_count == 0 {
@@ -829,7 +909,13 @@ struct SessionDispatcher {
 
 /// Build the device image from the lowered unit and the kernel dispatcher
 /// that launches it through the admitted session. A unit with no kernel that
-/// lowers to the device fails closed (`E_DEVICE_NONE_ADMITTED`).
+/// lowers to the device fails closed (`E_DEVICE_NONE_ADMITTED`). `lowered` supplies image
+/// metadata; `validated` may be its argument-bound clone, but must preserve function, type,
+/// symbol, and resource identities. Requires an interner in the validation context.
+///
+/// Image generation may invoke backend tools; CPU images are installed in the shared lane
+/// engine before compilation. The result owns the session through its dispatcher. Omitted
+/// or refused functions are registered as named call-time errors, not reference fallbacks.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 fn session_dispatcher(
     input: &Path,
@@ -841,8 +927,9 @@ fn session_dispatcher(
     use super::host_factory::host_error_diagnostic;
     use std::time::Instant;
 
-    /// The row layout of every record (fixed-layout genus) element type the
-    /// kernel units bind as a tensor resource.
+    /// Resolve each distinct struct element layout used by kernel resources.
+    /// Unresolvable layouts are omitted, leaving later dispatch to refuse unsupported
+    /// record types instead of inventing a byte layout. IDs belong to `validation`.
     fn record_layouts(
         units: &[radix_mir::KernelUnit],
         validation: &radix_mir::MirValidationContext<'_>,
@@ -963,9 +1050,8 @@ fn session_dispatcher(
         image.kernels.into_iter().map(|(_, unit)| unit).collect();
     let dispatcher_start = Instant::now();
     let fused_entries = fusions.iter().map(|fused| fused.entry.clone()).collect();
-    // gpu-reset Q02: a tensor of fixed-layout records binds as typed row
-    // bytes; each record element type the kernels name gets its row layout
-    // from the layout law (a type with no layout stays unsupported by name).
+    // Record tensors need typed row layouts, not scalar-byte guesses. Resolve them
+    // against the same type/validation tables that the dispatcher will use.
     let records = record_layouts(&units, validated.validation());
     let dispatcher = SessionKernelDispatcher::with_fused_entries_and_records(
         session,
@@ -1033,6 +1119,16 @@ fn session_dispatcher(
 
 /// Build the device image from the lowered unit and run the argument-bound
 /// entry on the MIR runner under kernel dispatch through the admitted session.
+///
+/// `validated` must be an identity-preserving bound form of `lowered`; `prepare_ns` is the
+/// caller's already-measured preparation duration. On success snapshots counters before
+/// host exit handling. Integer entry returns override `exit_code`; `None` means no planned
+/// fallback exit. Traced runs return the trace with no stats summary and do not apply exit.
+///
+/// # Errors
+/// Returns setup/runner/timing diagnostics. Only errors inside a returned runner outcome
+/// retain stats/phases; direct runner errors return no partial snapshot. Host callbacks can
+/// terminate or unwind, so returning a receipt is conditional on those callbacks returning.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub(crate) fn run_admitted_device_session<H: radix_mir_runner::Host + ?Sized>(
     input: &Path,
@@ -1149,11 +1245,13 @@ pub(crate) fn run_admitted_device_session<H: radix_mir_runner::Host + ?Sized>(
     Ok((collect_stats.then_some(outcome.stats), phases))
 }
 
-/// A failed [`run_admitted_device_session`]: the diagnostics, and the host
+/// A failed `run_admitted_device_session`: the diagnostics, and the host
 /// meter and phase clocks of a run that failed after it started executing.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub(crate) struct DeviceRunFailure {
+    /// Cause diagnostics, including stable device issue and runner exit-status arguments.
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// Captured outcome-error measurements; absent for failures before snapshot creation.
     partial: Option<(Option<radix_mir_runner::RunnerStats>, DeviceRunPhases)>,
 }
 
@@ -1169,6 +1267,7 @@ impl From<Vec<Diagnostic>> for DeviceRunFailure {
 
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 impl DeviceRunFailure {
+    /// Pair any captured phases with their admission text without inventing an empty run.
     fn into_session_failure(self, receipt: String) -> DeviceSessionFailure {
         DeviceSessionFailure {
             diagnostics: self.diagnostics,
@@ -1181,6 +1280,7 @@ impl DeviceRunFailure {
 
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 impl DeviceSessionRun {
+    /// Derive the public receipt from the same phase snapshot retained for detailed output.
     fn new(
         receipt: String,
         stats: Option<radix_mir_runner::RunnerStats>,
@@ -1195,22 +1295,20 @@ impl DeviceSessionRun {
     }
 }
 
-/// Whether the package lowers at least one `@ kernel` function: the `auto`
-/// selection routes a package that declares kernels through the device
-/// session (admitting a GPU or failing closed with `E_DEVICE_NONE_ADMITTED`),
-/// and a package without kernels runs on the CPU route unchanged.
+/// Probe source-package MIR for at least one compute-shader function without execution.
 ///
-/// The question is answered from the HOST form (the sequential oracle), not
-/// the device form: a kernel whose device form refuses to lower still
-/// declares a kernel, and answering through the same failing lowering
-/// misclassified such packages as kernel-free, so the `cpu`/`auto` fallback
-/// paths silently ran the reference route with no diagnostic. The host form
-/// carries the same `shader_stage` and lowers every package the front end
-/// accepts (it is the form the reference route itself runs), so the answer
-/// stands even when the device form refuses.
+/// Clones `config` with host-kernel lowering and uses interpreted linking, preserving shader
+/// stage metadata while avoiding device-form refusals. This separates kernel declaration
+/// from device emission support: true does not prove any kernel can run on the requested
+/// device. A kernel-free or empty lowered program is false.
+///
+/// Reads and prepares the package, with an empty runtime argument vector, but opens no
+/// session, prints no discovery receipt, and does not execute the entry. Host-form lowering
+/// can itself fail; successful front-end analysis is not a guarantee that this probe succeeds.
 ///
 /// # Errors
-/// Structured diagnostics when the package does not lower in the host form.
+/// Returns discovery, analysis, CLI/entry planning, linking, lowering/validation, or
+/// device-manifest diagnostics from the interpreted preparation path.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn package_declares_kernels(config: &Config, input: &Path) -> Result<bool, Vec<Diagnostic>> {
     let host_form = config.clone().with_host_kernels();
@@ -1231,8 +1329,12 @@ fn lowered_declares_kernels(lowered: &radix::module::mir::LoweredMirUnit<'_>) ->
 }
 
 /// The registry of the `--device cpu` route: one CPU runtime over the
-/// process-wide lane engine ([`super::device::CpuLaneEngine`]). The worker
-/// budget is shared by all logical partitions. `auto` never uses this registry.
+/// process-wide lane engine. Registers a runtime without opening a session or executing
+/// kernels. `workers == None` chooses half the available cores, at least one; the total
+/// budget is shared across logical partitions, not multiplied by their count.
+///
+/// The normal `auto` route uses the system registry instead. Callers constructing this
+/// registry explicitly are responsible for choosing a matching CPU admission request.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn cpu_device_registry(
     workers: Option<std::num::NonZeroU32>,
@@ -1250,17 +1352,23 @@ pub fn cpu_device_registry(
     registry
 }
 
-/// Run `input` on the CPU device (gpu-reset rule 16.9): several worker
-/// threads behind one logical device, through the same device session as
-/// Metal and CUDA. `cpu.workers` is `--threads N`; absent, half the available
-/// cores, at least one. `cpu.partitions` is `--partitions N`: the logical
-/// device spans that many logical partitions sharing the worker pool (rule 18).
-/// `Ok(None)` means the package declares no kernel: nothing ran,
-/// and the reference route runs it, exactly as
-/// [`run_package_on_device_session_if_kernels`] answers for `auto`.
+/// Run a kernel-declaring package through a CPU session and shared worker budget.
+///
+/// Resolves missing `cpu.workers` to half the available cores, at least one, and constructs
+/// a CPU-only registry. `cpu.partitions` shares those workers across logical partitions;
+/// it does not promise affinity or separate core sets. Prepares and binds arguments before
+/// deciding whether to admit. `collect_stats`, host effects, receipts, and exit handling
+/// otherwise follow `run_package_on_device_session_shaped`.
+///
+/// Returns `Ok(None)` without execution for a kernel-free result. If preparation fails,
+/// probes the host form: a known kernel package returns the original diagnostics; false
+/// or a failed probe returns `Ok(None)` so the caller can report/run its reference route.
+/// A device execution error is never retried as reference execution here.
 ///
 /// # Errors
-/// As [`run_package_on_device_session_with_stats`].
+/// Returns preparation errors for a package known to declare kernels, or CPU admission,
+/// image, and runner errors. Runtime outcome failures can retain partial measurements in
+/// `DeviceSessionFailure`; setup/direct failures do not.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn run_package_on_cpu_device_session<H: radix_mir_runner::Host + ?Sized>(
     config: &Config,
@@ -1314,14 +1422,16 @@ pub fn run_package_on_cpu_device_session<H: radix_mir_runner::Host + ?Sized>(
 }
 
 /// The shape of the `--device cpu` logical device: the total worker count
-/// (`--threads N`; `None` takes the route default) and the number of virtual
-/// partitions sharing the workers (`--partitions N`, default one).
-/// Other devices take the default shape.
+/// (`--threads N`) and virtual partitions sharing that budget (`--partitions N`).
+/// `Default` leaves worker resolution to the route and requests one partition. This is
+/// CPU admission configuration, not a command to construct a spanning GPU registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CpuDeviceShape {
-    /// Total CPU workers across every partition.
+    /// Total CPU workers across every partition; `None` selects the route default,
+    /// normally half the available cores, at least one.
     pub workers: Option<std::num::NonZeroU32>,
-    /// Virtual partitions of the one logical CPU device.
+    /// Nonzero virtual partition count for one logical CPU device; defaults to one.
+    /// Does not multiply `workers` or establish independent memory ownership.
     pub partitions: std::num::NonZeroU32,
 }
 
@@ -1335,26 +1445,29 @@ impl Default for CpuDeviceShape {
 }
 
 /// The CPU device's default worker count: half the available cores, at
-/// least one.
+/// least one. Failed core discovery is treated as one core; very large counts saturate
+/// to `u32::MAX`. The `max(1)` construction makes the returned option always `Some`.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 fn default_cpu_workers() -> Option<std::num::NonZeroU32> {
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     std::num::NonZeroU32::new(u32::try_from(cores / 2).unwrap_or(u32::MAX).max(1))
 }
 
-/// Register the system device runtimes this machine provides: Metal on
-/// macOS when a Metal device opens, and CUDA wherever the CUDA driver
-/// library (`libcuda`, loaded at run time) is present. A machine without a
-/// driver registers no CUDA runtime, so `--device cuda` fails closed with
-/// `E_DEVICE_UNAVAILABLE`; with a driver but no usable device, admission fails
-/// closed with `E_DEVICE_NONE_ADMITTED`. CUDA discovery (`cuInit`) runs only
-/// when a device is opened, so a run without kernels does not pay for it.
+/// Construct the ordinary system GPU registry: unspanned Metal and one CUDA partition.
+///
+/// Registers CUDA only when the driver-library probe succeeds. On macOS, registers Metal
+/// only if the first enumerated device opens. Empty registries and ignored Metal open
+/// failures are allowed here; selection/admission returns the eventual diagnostics.
+/// This probes system resources but executes no package, opens no run session, prints no
+/// receipt, and adds no CPU runtime. Registration alone does not prove device availability.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn system_device_registry() -> radix_device_core::registry::DeviceRegistry {
     system_device_registry_spanning(MetalSpan::Unspanned, 1)
 }
 
-/// How logical Metal partitions share the physical device's memory.
+/// Metal runtime-registration posture for one physical device.
+/// Controls allocation/queue sharing; admission chooses the eventual logical partitions.
+/// On non-macOS hosts this value has no Metal registration effect.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetalSpan {
@@ -1366,12 +1479,18 @@ pub enum MetalSpan {
     PrivateCopies,
 }
 
-/// Register CUDA for `cuda_partitions` partitions: one is the plain runtime,
-/// more span that many physical devices (the lowest healthy ordinals, each
-/// with its own memory; fewer devices than partitions fails closed at open).
-/// Register Metal with the requested partition-memory model. Shared mode
-/// uses one allocation owner and queue; Replicate and First execute once.
-/// Private copies keep separate stores and queues for transport tests.
+/// Construct a GPU registry with explicit Metal memory-sharing and CUDA partition policy.
+///
+/// Forwards `cuda_partitions` to the CUDA runtime factory when its library probe succeeds;
+/// a multi-device request is admitted later, not guaranteed here. On macOS, tries only the
+/// first enumerated Metal device. `Shared` wraps one opened runtime; `PrivateCopies` uses
+/// a factory that reopens the same physical device for independent stores and queues.
+/// Failed initial Metal opens or private-wrapper construction omit Metal without a
+/// diagnostic. These setup probes can access drivers, but do not run package code.
+///
+/// Returns a possibly empty registry with no CPU runtime. The caller must perform
+/// selection/admission and handle its errors; this function does not validate the package
+/// or print discovery output. Partition availability and budgets are admission obligations.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn system_device_registry_spanning(
     metal_span: MetalSpan,
