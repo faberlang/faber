@@ -40,9 +40,9 @@ radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 # surface directly (mirroring faber's own direct radix-types dependency).
 radix-types = { path = "../radix-types" }
 # RP5: `build_package_fhir` computes content hashes through the workspace
-# handroll sha256 surface (same helper faber used before the move). Pulled
-# only under `hir-fhir` like faber's own dependency posture.
-handroll = { path = "../handroll", optional = true }
+# handroll sha256 surface (same helper faber used before the move). The package
+# file-interface snapshotter also uses handroll's hash set in every build.
+handroll = { path = "../handroll" }
 # RP5: the moved mir test-support summaries decode FMIR images (postcard wire
 # format); faber's package test suite consumes the summaries as a dependent.
 postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
@@ -57,8 +57,8 @@ default = ["full-targets"]
 full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "runner"]
 package-mir = ["radix-module/mir-core", "radix-module/runner", "dep:radix-mir-fmir", "dep:radix-mir", "dep:radix-mir-lower", "dep:radix-mir-runner"]
 hir-faber = ["radix-module/hir-faber"]
-hir-c = ["radix-module/hir-c", "dep:handroll"]
-hir-fhir = ["radix-module/hir-fhir", "dep:handroll", "dep:radix-mir-lower"]
+hir-c = ["radix-module/hir-c"]
+hir-fhir = ["radix-module/hir-fhir", "dep:radix-mir-lower"]
 mir-fmir = ["package-mir", "radix-module/mir-fmir"]
 mir-clif = ["package-mir", "radix-module/mir-clif", "dep:radix-mir-clif"]
 runner = ["package-mir", "radix-module/runner"]
