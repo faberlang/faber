@@ -284,7 +284,7 @@ pub enum AstMutability {
     /// Immutable binding (`fixum`/`sit` according to declaration context).
     Immutable, // fixum
     /// Reassignable binding (`varia`).
-    Mutable,   // varia
+    Mutable, // varia
 }
 
 /// Callable posture in the morphology-driven async/stream surface.
@@ -1906,15 +1906,15 @@ pub enum BinOp {
     Mod,
     // Glyph products (tensor-glyphs family; multiplicative precedence)
     /// Inner product (`·`), including matrix/vector overloads.
-    Dot,           // · inner product (dot / matvec / matmul)
+    Dot, // · inner product (dot / matvec / matmul)
     /// Cross product (`×`).
-    Cross,         // × cross product (3-vectors)
+    Cross, // × cross product (3-vectors)
     /// Outer/Kronecker product (`⊗`).
     TensorProduct, // ⊗ outer / Kronecker product
     /// Elementwise product (`⊙`).
-    Hadamard,      // ⊙ Hadamard / elementwise product
+    Hadamard, // ⊙ Hadamard / elementwise product
     /// Elementwise division (`⊘`).
-    HadamardDiv,   // ⊘ Hadamard / elementwise divide
+    HadamardDiv, // ⊘ Hadamard / elementwise divide
     // Comparison
     /// Value equality.
     Eq,
@@ -1989,21 +1989,21 @@ pub struct UnaryExpr {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnOp {
     /// Numeric negation (`-`); integer literals remain unsigned magnitudes.
-    Neg,           // -
+    Neg, // -
     /// Logical negation (`non`).
-    Not,           // non
+    Not, // non
     /// Bitwise complement (`¬`).
-    BitNot,        // ¬
+    BitNot, // ¬
     /// Round downward (`⌊x⌋`).
-    Floor,         // ⌊x⌋
+    Floor, // ⌊x⌋
     /// Round upward (`⌈x⌉`).
-    Ceil,          // ⌈x⌉
+    Ceil, // ⌈x⌉
     /// Round to nearest, with ties to the even neighbor (`⌊x⌉`).
-    Nearest,       // ⌊x⌉ (ties to the even neighbour)
+    Nearest, // ⌊x⌉ (ties to the even neighbour)
     /// Square root (`√`).
-    RadicalSqrt,   // √ x
+    RadicalSqrt, // √ x
     /// Cube root (`∛`).
-    RadicalCbrt,   // ∛ x
+    RadicalCbrt, // ∛ x
     /// Fourth root (`∜`).
     RadicalFourth, // ∜ x
 }
