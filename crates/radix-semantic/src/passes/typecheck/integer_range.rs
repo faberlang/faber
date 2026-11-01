@@ -44,7 +44,7 @@ const FOLD_CEILING_BITS: u64 = 1 << 20;
 /// exact value (ruling 17). The fold runs on `i128` while both operands fit
 /// it and on the shared bignum otherwise, so it never gives up on size; it
 /// gives up only on a zero divisor, a negative shift count and the
-/// [`FOLD_CEILING_BITS`] ceiling.
+/// `FOLD_CEILING_BITS` ceiling.
 #[must_use]
 pub fn const_int_exact(expr: &HirExpression) -> Option<Magnus> {
     match &expr.kind {
