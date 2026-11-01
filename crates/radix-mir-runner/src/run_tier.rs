@@ -112,7 +112,7 @@ impl Host for RunTierTrapHost<'_> {
 /// are classified as script outcomes instead of opaque Rust panics. This is the
 /// runner **run** tier, not stdout verification.
 ///
-/// The execution is bounded ([`RUN_TIER_STEP_BUDGET`], [`RUN_TIER_WALL_CLOCK`]):
+/// The execution is bounded (`RUN_TIER_STEP_BUDGET`, `RUN_TIER_WALL_CLOCK`):
 /// the tier is a fast in-process classifier, and the unbounded
 /// program-execution path is reserved for `faber run`.
 #[must_use]
