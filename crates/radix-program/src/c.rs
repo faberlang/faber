@@ -67,6 +67,10 @@ pub struct CPackageBuild {
     pub units: Vec<CPackageUnit>,
     /// The entry unit's translation unit (`main.c`).
     pub entry_path: PathBuf,
+    /// Non-error diagnostics of the package analysis (warnings, notes) under
+    /// the caller's warn policy: the product prints them on a successful
+    /// build instead of dropping them.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// Analyze the package at `input`, then build its C unit set.
@@ -78,7 +82,12 @@ pub fn build_package_c(
     options: &CPackageOptions,
     seams: &crate::analyze::AnalysisSeams,
 ) -> Result<CPackageBuild, Vec<Diagnostic>> {
-    let package = analyze_package(config, input, seams)?;
+    let mut package = analyze_package(config, input, seams)?;
+    // The C lane answers the same warn policy every package lane answers at
+    // its compile boundary (`finalize_package_compile_result`): a warning
+    // the policy denies is an error before any unit is planned, and the
+    // surviving warnings travel with the build for the product to print.
+    radix_module::apply_warn_policy(&mut package.diagnostics, &config.warn_policy);
     build_package_c_from_graph(&package, options)
 }
 
@@ -99,6 +108,7 @@ pub fn build_package_c_from_graph(
     plan_or_reject(package, radix_module::codegen::Target::HirC)
         .map_err(|diagnostic| vec![diagnostic])?;
     let plans = unit_plans(package)?;
+    reject_unit_file_collisions(package, &plans)?;
 
     // Package-wide arena decision: translation units must agree on the arena
     // parameter, so every unit emits once and re-emits when any allocates.
@@ -135,6 +145,21 @@ struct UnitPlan {
 
 type Plans = BTreeMap<ModuleId, UnitPlan>;
 
+/// The interned namespace symbol a shadowed binding spells, when the binding
+/// is a HIR-local (a parameter or local) whose name is an import alias:
+/// the recovery the typechecker performs with `binding_names`, done here
+/// from the HIR's own name catalog so the C lane resolves the call the way
+/// semantic already did.
+fn namespace_symbol_by_spelling(
+    unit: &AnalyzedProgramNode,
+    binding: radix_module::hir::DefId,
+) -> Option<radix_module::lexer::Symbol> {
+    let catalog =
+        radix_codegen_shared::names::NameCatalog::new(&unit.analysis.hir, &unit.analysis.interner);
+    let spelling = catalog.resolve_def(binding).ok()?;
+    unit.analysis.interner.lookup(spelling)
+}
+
 /// Resolve every unit's namespace call uses through that unit's resolver:
 /// each fact names the exporting unit's C symbol, and each exporter learns
 /// which of its functions define with external linkage.
@@ -155,20 +180,36 @@ fn unit_plans(package: &AnalyzedProgram) -> Result<Plans, Vec<Diagnostic>> {
             module_bindings: FxHashSet::default(),
         };
         for (binding, member) in namespace_function_uses(&unit.analysis.hir) {
-            let Some(symbol) = unit.analysis.resolver.get_symbol(binding) else {
-                continue;
-            };
-            if symbol.kind != radix_module::semantic::SymbolKind::Module {
+            // The binding is the import itself when the resolver knows it;
+            // a parameter or local that shadows the import alias is a
+            // HIR-local binding, recovered by its source spelling exactly as
+            // the typechecker recovers it (`path_namespace_name`), so the
+            // call keeps the namespace resolution semantic gave it.
+            let resolved = unit.analysis.resolver.get_symbol(binding);
+            if let Some(symbol) = resolved
+                && symbol.kind != radix_module::semantic::SymbolKind::Module
+            {
                 continue;
             }
+            let Some(namespace) = resolved
+                .map(|symbol| symbol.name)
+                .or_else(|| namespace_symbol_by_spelling(unit, binding))
+            else {
+                continue;
+            };
             let Some(signature) = unit
                 .analysis
                 .resolver
-                .namespace_file_function_canonical(symbol.name, member)
+                .namespace_file_function_canonical(namespace, member)
             else {
                 // A member that is not a function export (constant, class, …)
-                // refuses where it is read, not here.
-                plan.module_bindings.insert(binding);
+                // refuses where it is read, not here. A shadowed binding is
+                // a value first: a member its namesake interface does not
+                // export is the value's own method call, which emission
+                // types from the receiver, so it refuses nowhere.
+                if resolved.is_some() {
+                    plan.module_bindings.insert(binding);
+                }
                 continue;
             };
             // The export's home module: package emission links only local
@@ -176,7 +217,7 @@ fn unit_plans(package: &AnalyzedProgram) -> Result<Plans, Vec<Diagnostic>> {
             let identity = unit
                 .analysis
                 .resolver
-                .namespace_file_identity(symbol.name)
+                .namespace_file_identity(namespace)
                 .filter(|identity| identity.provider == "package");
             let Some(identity) = identity else {
                 plan.module_bindings.insert(binding);
@@ -332,7 +373,43 @@ fn write_unit_set(
         output_dir: options.output_dir.clone(),
         units,
         entry_path,
+        diagnostics: package
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| !diagnostic.is_error())
+            .cloned()
+            .collect(),
     })
+}
+
+/// Two units whose module keys spell one C file name refuse by name: the
+/// second write would silently replace the first unit's translation unit
+/// (`src/a_b.fab` and `src/a/b.fab` both key `a_b`), and the link would
+/// consume a unit set the package does not describe.
+fn reject_unit_file_collisions(
+    package: &AnalyzedProgram,
+    plans: &Plans,
+) -> Result<(), Vec<Diagnostic>> {
+    let mut owners: BTreeMap<&str, &Path> = BTreeMap::new();
+    for (id, plan) in plans {
+        let unit_path = &package.nodes[id].path;
+        if let Some(first) = owners.get(plan.file.as_str()) {
+            return Err(vec![
+                crate::package_diagnostic_error(format!(
+                    "the units {} and {} both write the C unit {}",
+                    first.display(),
+                    unit_path.display(),
+                    plan.file
+                ))
+                .with_file(unit_path.display().to_string())
+                .with_arg("issue", "package_c_unit_file_collision")
+                .with_arg("unit_file", plan.file.clone())
+                .with_arg("other_unit", first.display().to_string()),
+            ]);
+        }
+        owners.insert(plan.file.as_str(), unit_path);
+    }
+    Ok(())
 }
 
 /// Delete `.c` files a previous build of this package wrote that the current
