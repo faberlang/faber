@@ -1,6 +1,6 @@
 //! HIR-to-MIR lowering for one semantically analyzed module.
 //!
-//! [`lower_analyzed_unit`] reads a coherent `AnalyzedModuleApplicationView`: HIR, resolver,
+//! `lower_analyzed_unit` reads a coherent `AnalyzedModuleApplicationView`: HIR, resolver,
 //! type/symbol arenas, shape obligations, imports, and device/CLI/display facts from one analysis.
 //! Required expression and callable types must already exist; this is not a typechecker. Types and
 //! symbols synthesized here extend owned clones, leaving the analyzed input unchanged.
@@ -10,7 +10,7 @@
 //! statement, place, aggregate, and runtime-call lowering. `FunctionBuilder` tracks each body's
 //! storage and control-flow frontier; unfinished blocks become `Unreachable` on extraction.
 //!
-//! Success returns [`LoweredMirUnit`]: a [`ValidatedMir`] program/context plus templates and side
+//! Success returns `LoweredMirUnit`: a `ValidatedMir` program/context plus templates and side
 //! tables that package linking must preserve. Function IDs are program-local; block/local/temp IDs
 //! are function-local; semantic IDs and symbols require their matching arenas. Validation
 //! establishes MIR well-formedness, not support by every target or correctness of runtime effects.
@@ -678,6 +678,30 @@ pub struct MirLoweringOptions {
     /// Parameter-order omission/default metadata keyed by package-linked synthetic callee
     /// definition.
     pub imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
+    /// Whether the range-walk increment guard may materialize the default
+    /// `numerus` carrier's edges as `i64::MAX`/`i64::MIN` constants.
+    ///
+    /// The exact i64-edge corpus walk needs the guard on every native
+    /// backend (they trap a numerus `+` whose result does not fit), so the
+    /// default guards. A target whose scalar cannot hold an `i64` constant —
+    /// BASIC's floats carry a 32-bit mantissa — omits it: a float add cannot
+    /// trap, and the edge constant would be refused at emit time. A sized
+    /// `numerus` width always guards at its own edges, which fit its own
+    /// carrier; an `inf` binder never guards (its walk is exact past the
+    /// 64-bit edges).
+    pub range_guard_i64_edges: RangeGuardI64Edges,
+}
+
+/// Whether the default `numerus` (i64) range walk carries the carrier-edge
+/// increment guard; see [`MirLoweringOptions::range_guard_i64_edges`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RangeGuardI64Edges {
+    /// Guard the default `numerus` walk at the `i64` carrier edges.
+    #[default]
+    Guard,
+    /// Lower the default `numerus` walk unguarded, for targets whose scalar
+    /// cannot hold an `i64` constant (BASIC's 32-bit float mantissa).
+    Omit,
 }
 
 /// One named CLI record initializer field, interpreted in the lowering arenas and function storage.
@@ -2035,6 +2059,7 @@ impl<'a> MirLowerer<'a> {
         context.tensor_edge_policies = Arc::new(self.unit.tensor_edge_policies.clone());
         context.pending_tensor_limes = Arc::clone(&self.pending_tensor_limes);
         context.kernel_lowering = self.options.kernel_lowering;
+        context.range_guard_i64_edges = self.options.range_guard_i64_edges == RangeGuardI64Edges::Guard;
         context
     }
 
@@ -2688,6 +2713,10 @@ pub struct FunctionBuilderContext<'a> {
     cli_adapter_active: bool,
     /// How kernels lower for this lowering call (see [`KernelLowering`]).
     kernel_lowering: KernelLowering,
+    /// Whether the range-walk increment guard may materialize the default
+    /// `numerus` carrier's `i64` edge constants (see
+    /// [`MirLoweringOptions::range_guard_i64_edges`]).
+    range_guard_i64_edges: bool,
 }
 
 impl<'a> FunctionBuilderContext<'a> {
@@ -2770,6 +2799,7 @@ impl<'a> FunctionBuilderContext<'a> {
             cli_record_fields_by_type: Arc::new(FxHashMap::default()),
             cli_adapter_active: false,
             kernel_lowering: KernelLowering::Device,
+            range_guard_i64_edges: true,
         }
     }
 }

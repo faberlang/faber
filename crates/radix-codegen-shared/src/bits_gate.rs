@@ -1,15 +1,16 @@
-//! Fail-closed gate for the raw-bits types `b8 b16 b32 b64`.
+//! Raw-bits admission and conversion-shape checks before target emission.
 //!
-//! A `bN` is exactly N bits: no arithmetic, no width above its own, bit
-//! operations at the type's width (operator ruling 2026-10-10, need).
-//! The Faber source emitter (which prints the marker), the MIR runner (which
-//! executes it) and the Phase 3 emitters named in [`target_admits_bits`]
-//! implement the type. Every other emitter would read the
-//! width as "not an integer" or print a plain integer carrier, which is a wrong
-//! program, not a missing one. This gate rejects any module whose type table
-//! names a `bN` before an emitter runs, naming the type and the target, so no
-//! backend can miscompile it silently. A target that gains a `bN` carrier is
-//! added to [`target_admits_bits`].
+//! The type gate reads the type arena's authored-bits marker, not every seeded
+//! carrier. Conversion probes read source and destination IDs in that same arena,
+//! peeling aliases and one access marker; they recognize unbounded arrays only.
+//! They return diagnostic labels, not converted values or a proof of type legality.
+//!
+//! Rejection helpers construct `CodegenError` values without emitting diagnostics
+//! or performing I/O. The caller chooses when to apply conversion refusals and
+//! must diagnose missing source types elsewhere: `None` is deliberately ignored.
+//! The target allowlist is policy, not a check that a backend is compiled in.
+//! See `radix-module` codegen dispatch for type admission and the consuming emitter
+//! for conversion lowering.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -18,15 +19,11 @@ use radix_types::{BitsWidth, Primitive, Type, TypeId, TypeTable};
 
 const ISSUE: &str = "bits_type_unsupported_on_target";
 
-/// Targets that carry `bN` faithfully. The Faber re-emitter keeps the authored
-/// marker; the MIR runner executes the type and does not reach codegen. The
-/// Phase 3 emitters carry it as an unsigned carrier: Rust and Go as u8..u64,
-/// Swift as UInt8..UInt64, TypeScript as `number` (b8, b16, b32) and `bigint`
-/// (b64), the MIR sexp target as a non-negative exact Racket integer kept
-/// inside its N bits, the MIR wasm target as i32 (b8..b32) and i64 (b64) kept
-/// zero-extended in N bits, the MIR llvm target as iN, and the MIR clif target
-/// as an `i64` holding the zero-extended pattern, and the C emitter as
-/// `uint8_t`..`uint64_t`.
+/// Target identities exempt from the authored-bits rejection.
+///
+/// This is independent of feature availability and does not inspect lowering.
+/// C uses unsigned fixed-width carriers; the Faber path preserves source form,
+/// and the interpreter route does not use HIR source emission.
 fn target_admits_bits(target: Target) -> bool {
     matches!(
         target,
@@ -45,10 +42,16 @@ fn target_admits_bits(target: Target) -> bool {
     )
 }
 
+/// Reject an authored raw-bits marker on a target outside the admission list.
+///
+/// A seeded byte-list carrier alone does not cause rejection. If several widths
+/// were authored, the diagnostic names the narrowest recorded width. Success
+/// proves only this policy check, not backend availability or conversion support.
+///
 /// # Errors
 ///
-/// Returns a [`CodegenError`] (`bits_type_unsupported_on_target`) when the
-/// module's type table names a raw-bits type and `target` has no carrier for it.
+/// Returns [`CodegenError`] with issue `bits_type_unsupported_on_target`, the
+/// marker, and the target's debug spelling when an authored width is refused.
 pub fn reject_bits_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
     if target_admits_bits(target) {
         return Ok(());
@@ -70,8 +73,10 @@ pub fn reject_bits_type(types: &TypeTable, target: Target) -> Result<(), Codegen
 
 const LIST_DECODE_ISSUE: &str = "bits_conversion_unsupported_on_target";
 
-/// The bit width a list element type carries, `None` for a number with no
-/// fixed width (`numerus`, `inf`) or a non-number.
+/// Return `(is_raw_bits, fixed_width_in_bits)` after peeling the element type.
+///
+/// An unknown width is `None`, including unsized numeric and nonnumeric types;
+/// the boolean distinguishes raw-bit carriers from equally wide numeric ones.
 fn element_bits(types: &TypeTable, ty: TypeId) -> (bool, Option<u32>) {
     use radix_types::NumericWidth as W;
     let ty = types.peel_access_marker(ty).1;
@@ -91,6 +96,7 @@ fn element_bits(types: &TypeTable, ty: TypeId) -> (bool, Option<u32>) {
     }
 }
 
+/// Diagnostic spelling for a peeled element type; not a source serializer.
 fn element_label(types: &TypeTable, ty: TypeId) -> String {
     let ty = types.peel_access_marker(ty).1;
     match types.get(ty) {
@@ -101,11 +107,12 @@ fn element_label(types: &TypeTable, ty: TypeId) -> String {
     }
 }
 
-/// The `(from, to)` list spellings of a conversion between two lists whose
-/// element bit width differs and at least one of which is a raw-bits `bN`, or
-/// `None` for any other pair. Such a conversion carries a `via Le|Be` clause
-/// and decodes or encodes through the byte stream; the
-/// same-width list conversion has no clause and is not matched.
+/// Label two unbounded list types needing a raw-bits width-change check.
+///
+/// Both IDs must belong to `types`. At least one peeled element must be raw
+/// bits. Equal known widths return `None`; an unknown width on the other side
+/// still matches. Non-array pairs and numeric-only pairs also return `None`.
+/// This probe does not inspect an endian hint or validate conversion legality.
 #[must_use]
 pub fn list_width_change(
     types: &TypeTable,
@@ -132,11 +139,12 @@ pub fn list_width_change(
     ))
 }
 
-/// Refuse a list conversion that carries an endian hint and changes the
-/// element bit width, naming the conversion and the `backend` (the target's
-/// Debug name). Emitters other than the runner and the Faber re-emitter have
-/// no byte-stream decode: they would print a per-element numeric cast, which
-/// is a wrong program, not a missing one.
+/// Refuse a hinted raw-bits list width change recognized by [`list_width_change`].
+///
+/// Byte-stream regrouping cannot be replaced with a per-element numeric cast.
+/// Callers with a suitable lowering omit this refusal; this function has no
+/// target allowlist. `backend` is copied verbatim into the diagnostic. A missing
+/// source type or absent endian hint returns success, leaving typing to analysis.
 ///
 /// # Errors
 ///
@@ -172,12 +180,13 @@ pub fn reject_list_width_decode(
     })
 }
 
-/// The `(from, to)` spellings of a conversion between a list of raw-bits
-/// `bN` elements and text (`string`), in either direction, or `None` for any
-/// other pair. `lista<b8> ↦ string` is a UTF-8 decode, `lista<b16>` UTF-16 and
-/// `lista<b32>` UTF-32 (each failable), and `string ↦ lista<bN>` is the encode
-///; no emitter other than the runner and the Faber re-emitter
-/// implements either direction.
+/// Label a conversion between an unbounded raw-bits list and text, either way.
+///
+/// IDs must belong to `types`; aliases and one access marker are peeled on
+/// each side and on list elements. Returns `None` for every other pair. Any raw
+/// bits width matches, including `b64`: this is a refusal probe, not a guarantee
+/// that the width has a text encoding. Returned labels use `list<...>` and
+/// `string` for diagnostics, independently of reader locale.
 #[must_use]
 pub fn list_text_conversion(
     types: &TypeTable,
@@ -195,11 +204,11 @@ pub fn list_text_conversion(
     (from_list != to_list).then_some((from, to))
 }
 
-/// True for the 8-bit pair of [`list_text_conversion`]: `lista<b8> ↦ string`
-/// (the UTF-8 decode) and `string ↦ lista<b8>` (the UTF-8 encode). The word
-/// `octeti` (en `bytes`) is `lista<b8>` (need, ruling B9), so this is
-/// the pair its text conversions take; an emitter that implements it narrows
-/// its refusal to the 16- and 32-bit pairs.
+/// Recognize exactly the unbounded `lista<b8>`/text pair in either direction.
+///
+/// Uses the same arena and peeling rules as [`list_text_conversion`]. An emitter
+/// with UTF-8 support can exempt this pair while refusing other raw-bits widths;
+/// this predicate itself neither validates nor performs UTF-8 conversion.
 #[must_use]
 pub fn is_byte_text_conversion(types: &TypeTable, source: TypeId, target: TypeId) -> bool {
     let bytes = |ty: TypeId| match types.get(types.peel_access_marker(ty).1) {
@@ -218,10 +227,11 @@ pub fn is_byte_text_conversion(types: &TypeTable, source: TypeId, target: TypeId
     (bytes(source) && text(target)) || (text(source) && bytes(target))
 }
 
-/// Refuse a `lista<bN>` to text or text to `lista<bN>` conversion, naming the
-/// conversion and the `backend` (the target's Debug name). Without this the
-/// emitters print a stringify, a cast or an opaque handle re-tag, which is a
-/// wrong program, not a missing one.
+/// Refuse a pair recognized by [`list_text_conversion`] for the named backend.
+///
+/// Stringification and carrier casts are not text encoding or decoding. Callers
+/// choose which pairs their backend implements before applying this refusal.
+/// `backend` is used verbatim; `source == None` returns success without a check.
 ///
 /// # Errors
 ///

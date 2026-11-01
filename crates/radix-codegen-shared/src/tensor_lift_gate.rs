@@ -1,27 +1,21 @@
-//! Fail-closed gate for the K4 tensor lift on HIR-backed targets.
+//! Target admission for shaped elementwise HIR operations before source emission.
 //!
-//! The elementwise lift of scalar operators over tensors (`a + 1.0`, `a > b`,
-//! `non m`, `m ✓ a ✗ b`, `t vel 0`, `a ⤒ b`, mixed-width tensor pairs) lowers
-//! to one MIR runtime call whose reference executor is the MIR runner. The
-//! HIR emitters have no lift of their own: left alone they would print the
-//! scalar operator between tensor values, which is a wrong program, not a
-//! missing one. This gate rejects those expressions before any HIR emitter
-//! runs, naming the operator and the target, so no backend can miscompile
-//! them silently. Tensor `+ -` against a tensor of the same element type and
-//! the `⊙ ⊘` products keep their emitters.
+//! Reads analyzed HIR with its matching type arena and interner, classifies tensor/vector/matrix
+//! forms, and returns the first unsupported operation as `CodegenError`. Types and symbols must
+//! belong to these companion arenas, aliases must be acyclic, and operand typing must already
+//! be valid. Missing expression types are not repaired or rejected as missing facts here.
 //!
-//! `≡ ≢` between two tensors compare whole values and are one `bivalens`, not a
-//! lift; they are gated under `tensor_equality_unsupported_on_target` because
-//! only the MIR runner executes them.
+//! Scalar operator syntax on a shaped carrier can otherwise silently emit the wrong computation.
+//! Same-element tensor `+ -` and Hadamard products are retained; other tensor lifts and register
+//! forms follow the classifiers below. Faber re-emission bypasses all checks. Rust bypasses the
+//! local shaped and list-lift checks but still runs list-window admission. TypeScript has selected
+//! tensor exemptions, including whole-tensor equality, but no general register exemption.
 //!
-//! The register forms are gated the same way under their own issues,
-//! `vector_lift_unsupported_on_target` and `matrix_lift_unsupported_on_target`:
-//! `+ - * / % ÷` between a register and a scalar, unary `-` and `non`, `÷`, the
-//! comparisons `< > ≤ ≥ ≅ ≇` and `et`/`aut` between two registers or against a
-//! scalar, `⤒ ⤓` against a scalar or a register peer, and the `✓ ✗` select over
-//! a register mask. Their per-lane unrolling happens in MIR, so only the
-//! MIR-backed targets execute them; register with register `+ -`, `≡ ≢` and the
-//! `⊙ ⊘` products keep their emitters.
+//! List-lift admission (except on Rust) and then list-window admission run before this module's
+//! shaped-expression walk, so their errors take precedence. Success is not full target validation
+//! or proof of a MIR execution route. No HIR or side tables are changed; diagnostics are returned,
+//! and there is no I/O. `lista_lift_gate` and `list_window_gate` own the delegated checks; selected
+//! leaf emitters or HIR-to-MIR lowering own the actual operations.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -50,16 +44,31 @@ enum Operands {
 /// Which container a lifted form operates on.
 #[derive(Clone, Copy)]
 enum Family {
+    /// Elementwise tensor form, distinct from a whole-value equality result.
     Tensor,
     /// `≡ ≢` between two tensors: one whole-value verdict.
     TensorEquality,
+    /// Fixed-width vector register form.
     Vector,
+    /// Fixed-shape matrix register form.
     Matrix,
 }
 
+/// Reject shaped operations outside this gate's target-specific source-emission subset.
+///
+/// Supply analyzed HIR and the same run's `types` and `interner`; this is not a typechecker.
+/// The first local match is in HIR visitor order, not source-span order. `Ok(())` means the
+/// delegated checks and the local scan accepted, or Faber re-emission bypassed them entirely.
+///
 /// # Errors
 ///
-/// Returns a [`CodegenError`] naming the first lifted tensor expression.
+/// Propagates list-lift or list-window errors before scanning shaped operations. Local errors
+/// carry `issue`, `op` and the debug-form target name. Issues distinguish tensor lifts,
+/// whole-tensor equality, vector lifts and matrix lifts; only the first witness is retained.
+///
+/// # Panics
+///
+/// Panics if a consulted type ID or symbol is not in its supplied arena.
 pub fn reject_tensor_lift(
     hir: &HirModule,
     types: &TypeTable,
@@ -70,6 +79,7 @@ pub fn reject_tensor_lift(
         types: &'a TypeTable,
         interner: &'a Interner,
         target: Target,
+        // Keep a classified witness, not a borrowed expression, for one structured rejection.
         found: Option<(Family, String, Operands)>,
     }
     impl HirVisitor for Gate<'_> {
@@ -97,8 +107,8 @@ pub fn reject_tensor_lift(
     if matches!(target, Target::HirFaber) {
         return Ok(());
     }
-    // The elementwise list forms only the MIR runner executes fail closed too.
-    // The Rust emitter lifts the list forms itself.
+    // Delegation order is observable: a list rejection wins over a later shaped witness.
+    // Rust has its own list lift emission, but still needs the separate window policy.
     if !matches!(target, Target::HirRust) {
         crate::lista_lift_gate::reject_lista_lift(hir, types, target)?;
     }
@@ -160,7 +170,7 @@ pub fn reject_tensor_lift(
     }
 }
 
-/// The type with its aliases peeled (no access-marker peel).
+/// Follow aliases only; valid IDs and an acyclic alias chain are required.
 fn peel_aliases(types: &TypeTable, mut ty: TypeId) -> TypeId {
     while let Type::Alias(_, inner) = types.get(ty) {
         ty = *inner;
@@ -168,12 +178,12 @@ fn peel_aliases(types: &TypeTable, mut ty: TypeId) -> TypeId {
     ty
 }
 
-/// The type with its access marker and aliases peeled.
+/// Follow aliases and at most one access-marker reference through `TypeTable`'s shared rule.
 fn peeled(types: &TypeTable, ty: TypeId) -> TypeId {
     peel_aliases(types, types.peel_access_marker(ty).1)
 }
 
-/// The tensor of a type, aliases and access markers peeled.
+/// Return a tensor's element ID after peeling; `None` means missing type or another carrier.
 fn tensor_element(types: &TypeTable, ty: Option<TypeId>) -> Option<TypeId> {
     match types.get(peeled(types, ty?)) {
         Type::Tensor(element, _) => Some(*element),
@@ -181,7 +191,7 @@ fn tensor_element(types: &TypeTable, ty: Option<TypeId>) -> Option<TypeId> {
     }
 }
 
-/// The register family of a type, aliases and access markers peeled.
+/// Classify a peeled vector or matrix; `None` includes both absent and non-register types.
 fn register_family(types: &TypeTable, ty: Option<TypeId>) -> Option<Family> {
     match types.get(peeled(types, ty?)) {
         Type::Vector(..) => Some(Family::Vector),
@@ -190,8 +200,10 @@ fn register_family(types: &TypeTable, ty: Option<TypeId>) -> Option<Family> {
     }
 }
 
-/// The family and label of a register form lifted over a scalar or a peer,
-/// when `expr` is one.
+/// Classify register forms without consulting target policy; `None` leaves the form ungated.
+///
+/// "Scalar" here means neither a recognized tensor nor register, relying on upstream typing to
+/// exclude invalid operands. Pair classification checks carrier family, not lane count or type.
 fn register_form(
     types: &TypeTable,
     interner: &Interner,
@@ -282,7 +294,10 @@ fn is_nullable_tensor(types: &TypeTable, ty: Option<TypeId>) -> bool {
         .is_some_and(|element| matches!(types.get(peel_aliases(types, element)), Type::Option(_)))
 }
 
-/// The label of a lifted form, when `expr` is one.
+/// Apply tensor target exemptions, then classify remaining lifts.
+///
+/// `None` means no local rejection, including explicit exemptions. The caller separately filters
+/// every result on Rust, so the narrower Rust cases here are not its complete admission policy.
 fn lifted_form(
     types: &TypeTable,
     interner: &Interner,
@@ -301,8 +316,7 @@ fn lifted_form(
         }
         // `≡ ≢` between two tensors compare whole values: one verdict, gated
         // under its own issue. The TypeScript emitter compares shape then
-        // elements itself and the Rust runtime has `Tensor::aequalis`, so those
-        // targets are exempt from this family only.
+        // elements itself. Rust is also exempt here and, in the caller, from every local family.
         HirExpressionKind::Binary(
             op @ (HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::NotEq | HirBinOp::StrictNotEq),
             lhs,
@@ -381,7 +395,10 @@ fn lifted_form(
     }
 }
 
-/// The label of a lift whose TypeScript exemption does not apply.
+/// Recognize tensor syntax after target exemptions, relying on upstream operand validity.
+///
+/// The extrema-method case requires both the receiver and first argument to be tensors; this
+/// helper does not independently classify a tensor/scalar extremum as a rejection.
 fn plain_lift_label(
     types: &TypeTable,
     interner: &Interner,
@@ -421,6 +438,11 @@ fn plain_lift_label(
     }
 }
 
+/// Return a gated tensor binary spelling, or `None` for retained/non-tensor forms.
+///
+/// `left` and `right` are tensor element IDs, not operand types: `None` also represents an
+/// operand with no type. Retained two-tensor forms compare elements with semantic equality;
+/// no shape compatibility is checked here.
 fn binary_label(
     types: &TypeTable,
     op: HirBinOp,
