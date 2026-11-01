@@ -4,7 +4,8 @@
 //! block's tail, an `si`'s then and else tails, and every `discerne` arm
 //! body. Typecheck (where a decimal store rounds) and codegen (where an
 //! exact decimal stays exact) both ask this enumerator, so the two decisions
-//! cannot drift apart.
+//! cannot drift apart. Today's callers are the typecheck store decision in
+//! `radix-semantic` and the exact-decimal helper in `radix-codegen-shared`.
 
 use crate::{HirExpression, HirExpressionKind};
 
@@ -20,8 +21,16 @@ mod tests;
 /// body. Every other expression yields nothing. The enumeration is one level
 /// deep: a tail that is itself branching is returned as that tail, and the
 /// caller recurses.
+///
+/// Order is significant and stable: `si` yields the then tail before the
+/// else tail, `discerne` yields arm bodies in authored order, and a block
+/// yields at most its single tail. The walk is pure: the returned references
+/// borrow from `expr`, and nothing is mutated or diagnosed.
 #[must_use]
 pub fn branch_tails(expr: &HirExpression) -> Vec<&HirExpression> {
+    // The match must stay exhaustive over the value-carrying branch forms: a
+    // new form that yields a value from a branch belongs here, so the
+    // analysis and codegen decisions keep sharing one enumeration.
     match &expr.kind {
         HirExpressionKind::Block(block) => block.expr.as_deref().into_iter().collect(),
         HirExpressionKind::Si {

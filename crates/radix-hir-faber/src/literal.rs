@@ -1,22 +1,16 @@
-//! Literal and object-field spelling for the canonical Faber backend.
+//! Literal payloads and object-field punctuation for HIR-to-Faber source emission.
 //!
-//! Literal emission is shared by expressions, patterns, object literals, and
-//! conversion entries. Keeping these rules in one module prevents subtle drift
-//! between JSON `{"key": value}`, genus `field = value`, regex literals, and
-//! pattern literals.
+//! Expression and pattern writers supply HIR literals, the module's interner and name table,
+//! and an output keyword surface; these helpers append text to a `CodeWriter`. Genus fields
+//! use `=`, JSON-style fields use `:`, and compile-time JSON keeps JSON keywords rather than
+//! localizing them. Expression grouping belongs to `expr`, not this module.
 //!
-//! INVARIANTS
-//! ==========
-//! - JSON valor / tabula ascribes use `"key": value` (colon) spellings.
-//! - Genus struct construction uses `field = value` (equals) spellings.
-//! - Block `textus` literals that cannot round-trip as `"..."` re-emit as `«…»`.
-//! - Fractus float literals keep a decimal point when whole (`7.0`, not `7`).
-//!
-//! LIMITS
-//! ======
-//! Block-string detection is payload-heuristic (newlines / embedded `"`) until
-//! HIR carries an explicit delimiter kind. Quoted text is written from interned
-//! payloads without full escape reconstruction.
+//! Interned strings retain source escapes, not decoded runtime text. Quoting does not rebuild
+//! escapes or validate payloads; text delimiters are chosen by a backslash-aware scan, since
+//! HIR does not retain their authored kind. Authored float text is preferred to an `f64`
+//! re-spelling to avoid changing decimal precision. These helpers return no diagnostics and
+//! perform no I/O, including for `insere`: they print its path without reading the file.
+//! Module-level rejection and final error handling live in `module::FaberCodegen::generate`.
 
 use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
@@ -34,6 +28,7 @@ enum ObjectFieldStyle {
 }
 
 impl ObjectFieldStyle {
+    /// Keep separator spacing centralized so genus and JSON field forms cannot drift.
     fn value_separator(self) -> &'static str {
         match self {
             Self::Genus => " = ",
@@ -66,7 +61,11 @@ fn textus_needs_guillemets(text: &str) -> bool {
 }
 
 impl super::FaberCodegen<'_> {
-    /// Write one genus/struct field (`field = value`).
+    /// Append one genus/struct field using `=` for an explicit value.
+    ///
+    /// Identifier and string keys are printed bare; computed keys keep brackets and spread
+    /// keys delegate to the expression writer. `value == None` omits the separator and value.
+    /// Symbols and expression IDs must belong to this generator's analyzed module.
     pub(super) fn write_genus_field(
         &self,
         field: &HirObjectField,
@@ -77,7 +76,10 @@ impl super::FaberCodegen<'_> {
         self.write_object_field(field, ObjectFieldStyle::Genus, names, surface, writer);
     }
 
-    /// Write one JSON valor / tabula field (`"key": value`).
+    /// Append one JSON-style valor/tabula field, quoting named keys and using `:` for values.
+    ///
+    /// Computed keys retain brackets; spread keys have no separate value slot. A missing value
+    /// prints only the key, without validating whether that field shape is legal here.
     pub(super) fn write_json_field(
         &self,
         field: &HirObjectField,
@@ -88,6 +90,10 @@ impl super::FaberCodegen<'_> {
         self.write_object_field(field, ObjectFieldStyle::Json, names, surface, writer);
     }
 
+    /// Share key handling while keeping the enclosing constructor's separator policy explicit.
+    ///
+    /// Spread owns its expression in the key and ignores `field.value`; other keys delegate
+    /// the optional value slot. No key escaping or field-shape validation is performed here.
     fn write_object_field(
         &self,
         field: &HirObjectField,
@@ -122,7 +128,7 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Write the explicit value of an object field, if the field has one.
+    /// Append a separator only with an explicit value, preserving key-only shorthand fields.
     fn write_object_field_value(
         &self,
         field: &HirObjectField,
@@ -137,7 +143,12 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Write a lowered literal using source-level Faber keywords and sigils.
+    /// Append one HIR literal using source-level Faber keywords and sigils.
+    ///
+    /// Payload symbols must resolve in this generator's interner. Non-NaN `FloatText` keeps
+    /// its authored digits; NaN uses the output surface's keyword. Regex flags are ignored:
+    /// ordinary source lowering supplies `None` in that HIR slot. This is spelling, not
+    /// literal validation, and malformed hand-built payloads are not diagnosed here.
     pub(super) fn write_literal(
         &self,
         lit: &HirLiteral,
@@ -148,8 +159,8 @@ impl super::FaberCodegen<'_> {
             HirLiteral::Int(value) => writer.write(&value.to_string()),
             // The exact value as canonical decimal digits.
             HirLiteral::BigInt(digits) => writer.write(digits),
-            // D8.9: the authored digit text is what typing reads for decimal
-            // widths, so re-emit it verbatim; an f64 re-spelling could round
+            // Authored digit text is what typing reads for decimal widths,
+            // so re-emit it verbatim; an f64 re-spelling could round
             // a `decimal` literal or rewrite `1e-5` as `0.00001`.
             HirLiteral::FloatText { value, text } if !value.is_nan() => {
                 writer.write(self.interner.resolve(*text));
@@ -190,8 +201,8 @@ impl super::FaberCodegen<'_> {
 
     /// Write the raw body of an inline regex literal (`/…/`).
     ///
-    /// Ruling d381ae56: the HIR pattern is the raw slash-literal body, so a
-    /// `/` whose preceding backslash run is even is written as `\/`, while
+    /// The HIR pattern is the raw slash-literal body, so a `/` whose preceding
+    /// backslash run is even is written as `\/`, while
     /// `\/` already in the pattern stays unchanged and `\\` counts as an
     /// escaped backslash rather than escaping a following `/`.
     fn write_regex_body(&self, pattern: Symbol, writer: &mut CodeWriter) {
@@ -215,7 +226,10 @@ impl super::FaberCodegen<'_> {
         writer.write(&body);
     }
 
-    /// Emit a `textus` literal, preferring guillemets when `"..."` would break.
+    /// Append raw interned text, preferring guillemets when `"..."` cannot contain it.
+    ///
+    /// Neither branch decodes or repairs escapes. The caller must supply a payload valid
+    /// for the chosen delimiter; `write_raw` keeps multiline content free of writer indentation.
     pub(super) fn write_textus_literal(&self, sym: Symbol, writer: &mut CodeWriter) {
         let text = self.interner.resolve(sym);
         if textus_needs_guillemets(text) {
@@ -227,7 +241,10 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Emit a build-time embed (`insere "path"`, D8.10) as authored.
+    /// Append an authored build-time embed (`insere "path"`), without opening the path.
+    ///
+    /// `path` is source text in this generator's interner; text-literal delimiter selection
+    /// is shared with ordinary string literals.
     pub(super) fn write_insere(
         &self,
         path: Symbol,
@@ -239,7 +256,11 @@ impl super::FaberCodegen<'_> {
         self.write_textus_literal(path, writer);
     }
 
-    /// Format a fractus literal so whole values keep their decimal point (`7.0`).
+    /// Return a locale-independent float spelling, retaining a decimal point for whole values.
+    ///
+    /// Finite values use Rust's `f64` display with `.0` added when no point or exponent exists.
+    /// Infinities use `∞`/`-∞`; NaN returns Latin `nonnumerus`. The literal writer handles NaN
+    /// separately to localize it. No authored decimal precision can be recovered from an `f64`.
     pub(super) fn format_float_literal(&self, value: f64) -> String {
         if value.is_nan() {
             return "nonnumerus".to_owned();
@@ -260,15 +281,21 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Quote interned source text without adding or normalizing escapes.
+    /// Append double-quoted interned source text without adding or normalizing escapes.
+    ///
+    /// `sym` must belong to this generator's interner and already be safe inside quotes.
+    /// Unlike `write_textus_literal`, this helper never switches delimiters.
     pub(super) fn write_quoted_symbol(&self, sym: Symbol, writer: &mut CodeWriter) {
         writer.write("\"");
         writer.write(self.interner.resolve(sym));
         writer.write("\"");
     }
 
-    /// Round-trip a compile-time JSON valor literal back to bare `{ ... }` JSON
-    /// syntax. See `docs/factory/inline-json-valor/contract.md`.
+    /// Recursively print a compile-time JSON tree, retaining member and element order.
+    ///
+    /// Empty objects and arrays have no inner spaces. Strings retain raw source escapes;
+    /// booleans and null always use JSON's English spellings, independent of the Faber locale.
+    /// Float values use the shared formatter, not an authored digit-text witness.
     fn write_json_valor(&self, value: &radix_syntax::JsonValue, writer: &mut CodeWriter) {
         use radix_syntax::JsonValue;
         match value {
@@ -306,14 +333,19 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Quote caller-provided text without adding or normalizing escapes.
+    /// Append caller-provided text between double quotes without reconstructing escapes.
+    ///
+    /// The caller must supply source-safe text; this does not validate quotes or line breaks.
     pub(super) fn write_quoted_text(&self, text: &str, writer: &mut CodeWriter) {
         writer.write("\"");
         writer.write(text);
         writer.write("\"");
     }
 
-    /// Quote a symbol after resolving it through the backend name policy.
+    /// Append a symbol's source spelling between double quotes, without escape reconstruction.
+    ///
+    /// The symbol must belong to this generator's interner and already be quote-safe.
+    /// `symbol_to_string` preserves the interned spelling; it does not sanitize identifiers.
     pub(super) fn write_symbol_literal(&self, symbol: Symbol, writer: &mut CodeWriter) {
         writer.write("\"");
         writer.write(&self.symbol_to_string(symbol));

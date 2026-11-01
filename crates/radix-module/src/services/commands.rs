@@ -1,11 +1,26 @@
-//! Clap-free command request types shared by Faber and the developer CLI.
+//! Parser-independent command requests exchanged with product dispatch.
+//!
+//! These owned values record user intent for checking, emission, verification,
+//! and building. They contain paths, targets, warning policy, and separate code
+//! and diagnostic locale selections; they do not load packs, validate paths or
+//! target capabilities, analyze source, print, or exit. Product dispatch in
+//! `faber` chooses file/package routes and applies the supported options.
+//!
+//! The structs deliberately have no constructors enforcing cross-field rules.
+//! A target identity is not proof that its backend or command route is available;
+//! consumers must check capabilities and reject unsupported combinations. Empty
+//! input vectors and `-` denote stdin on single-source routes, not package input.
+//! Optional fields request overrides; absence leaves the consuming route's
+//! default policy in control, rather than implying a globally fixed default.
 
 use std::path::PathBuf;
 
-/// Diagnostic reporting style for command paths that support expanded records.
+/// Diagnostic reporting style requested from a command's renderer.
+///
+/// This choice does not change severity, warning policy, or reader locale.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum DiagnosticMode {
-    /// Preserve the command's existing human terminal output.
+    /// Use the command's normal human-readable output; the default reporting request.
     #[default]
     Normal,
 
@@ -13,7 +28,10 @@ pub enum DiagnosticMode {
     Diagnostics,
 }
 
-/// Process-independent check command contract used by command dispatch.
+/// Request semantic checking, with package routing and post-analysis warning policy.
+///
+/// The carrier does not execute the request. Consumers must combine service
+/// success with any errors introduced by `deny_warnings` or `deny_codes`.
 #[derive(Debug)]
 pub struct CheckCommand {
     /// Compile-time admission policy for device functions.
@@ -22,7 +40,8 @@ pub struct CheckCommand {
     /// Input file path, `-`, or empty for stdin.
     pub input: Vec<String>,
 
-    /// Whether the caller requested package mode.
+    /// Explicit request for package routing. False still permits automatic
+    /// path-based package discovery; true does not make stdin a valid package.
     pub package: bool,
 
     /// Whether selected unresolved/import-driven semantic errors become warnings.
@@ -31,74 +50,101 @@ pub struct CheckCommand {
     /// Promote all warning diagnostics to errors.
     pub deny_warnings: bool,
 
-    /// Promote diagnostics matching these catalog codes to errors.
+    /// Catalog codes whose diagnostics should be promoted to errors.
+    /// An empty vector requests no code-specific promotion.
     pub deny_codes: Vec<String>,
 
     /// Reporting style for normalized diagnostics.
     pub diagnostic_mode: DiagnosticMode,
 
-    /// Optional TOML reader pack used to render normalized diagnostics.
+    /// Requested path to a TOML pack for diagnostic rendering, not tokenization.
+    /// `None` requests no path override; loading/support belongs to dispatch.
     pub diagnostics_locale_pack: Option<PathBuf>,
 
-    /// Product-facing code locale selected by callers that resolve packs outside `radix`.
+    /// Requested reader-locale identifier, resolved by product policy rather
+    /// than this carrier. `None` leaves source/package/default selection intact.
     pub locale: Option<String>,
 
-    /// Project-wide diagnostic message locale; independent of code locale.
+    /// Requested diagnostic-message locale identifier, independent of the
+    /// reader locale. `None` leaves message-locale selection to the consumer.
     pub diagnostics_locale: Option<String>,
 }
 
-/// Process-independent emit command contract used by command dispatch.
+/// Request an emitted artifact or reflection data without requesting execution.
+///
+/// The output family is selected by `target`; it is not restricted to source
+/// text. Dispatch must check target availability and support for output-mode,
+/// reflection, and sidecar options before treating the request as actionable.
 #[derive(Debug)]
 pub struct EmitCommand {
-    /// Input file path, `-`, or empty for stdin.
+    /// Input arguments; single-source routes use the first path, `-`, or an
+    /// empty vector for stdin. Single-source adapters ignore later entries.
     pub input: Vec<String>,
 
-    /// Whether the caller requested package mode.
+    /// Explicit request for package routing. False still permits automatic
+    /// path-based package discovery; true does not make stdin a valid package.
     pub package: bool,
 
-    /// Backend target for emitted source.
+    /// Target identity for the requested artifact; availability is checked downstream.
     pub target: crate::codegen::Target,
 
-    /// Whether to print reflection JSON instead of generated source.
+    /// Request reflection JSON instead of the ordinary artifact. Targets
+    /// without reflection data must be rejected by the consuming route.
     pub reflection: bool,
 
-    /// Optional path for the NVVM kernel descriptor JSON sidecar (`llvm-text` target only).
+    /// Requested NVVM kernel descriptor JSON sidecar path (`llvm-text` only).
+    /// `None` requests no sidecar; this carrier does not enforce target pairing.
     #[cfg(feature = "mir-llvm")]
     pub cuda_descriptor: Option<PathBuf>,
 
-    /// Optional output path for binary targets (`wasm`). When set, writes bytes instead of stdout.
+    /// Destination override for artifact output, including text or reflection
+    /// on routes that support it. `None` leaves normal stdout/output policy in
+    /// place; binary serialization and writing belong to product postprocessing.
     pub output: Option<PathBuf>,
 
     /// Reporting style for normalized diagnostics.
     pub diagnostic_mode: DiagnosticMode,
 
-    /// Optional TOML reader pack used to render normalized diagnostics.
+    /// Requested path to a TOML pack for diagnostic rendering, not tokenization.
+    /// `None` requests no path override; loading/support belongs to dispatch.
     pub diagnostics_locale_pack: Option<PathBuf>,
 
-    /// Product-facing code locale selected by callers that resolve packs outside `radix`.
+    /// Requested reader-locale identifier, resolved by product policy rather
+    /// than this carrier. `None` leaves source/package/default selection intact.
     pub locale: Option<String>,
 
-    /// Project-wide diagnostic message locale; independent of code locale.
+    /// Requested diagnostic-message locale identifier, independent of the
+    /// reader locale. `None` leaves message-locale selection to the consumer.
     pub diagnostics_locale: Option<String>,
 
     /// Output mode controlling access modifiers and entry-point emission.
     pub output_mode: crate::codegen::OutputMode,
 
-    /// Explicit Swift module name for library-mode output.
+    /// Explicit Swift library module-name override. `None` leaves the emitter's
+    /// default naming policy; other target behavior is consumer-specific.
     pub module_name: Option<String>,
 }
 
-/// Process-independent verify command contract used by command dispatch.
+/// Request source verification and aspect coverage reporting.
+///
+/// This is not a request to execute a program or invoke a target compiler;
+/// package handling is the dispatcher's responsibility.
 #[derive(Debug)]
 pub struct VerifyCommand {
-    /// Input file path, `-`, or empty for stdin.
+    /// Input arguments; single-source routes use the first path, `-`, or an
+    /// empty vector for stdin. Single-source adapters ignore later entries.
     pub input: Vec<String>,
 
-    /// Whether the caller requested package mode.
+    /// Explicit request for package routing. False still permits automatic
+    /// path-based package discovery; true does not make stdin a valid package.
     pub package: bool,
 }
 
-/// Process-independent build command contract used by command dispatch.
+/// Request a product build from a file or package path.
+///
+/// Product dispatch owns source loading, package/manifest policy, generated
+/// artifacts, and any external tool invocations. This value alone neither
+/// proves target support nor creates the output directory.
 #[derive(Debug)]
 pub struct BuildCommand {
     /// Compile-time admission policy for device functions.
@@ -107,32 +153,39 @@ pub struct BuildCommand {
     /// Input file or package path.
     pub input: String,
 
-    /// Directory where generated source should be written.
+    /// Destination directory for build artifacts. Target-specific assembly may
+    /// place generated source and further build products beneath it.
     pub out_dir: PathBuf,
 
-    /// Whether the caller requested package mode.
+    /// Explicit request for package routing. False still permits automatic
+    /// path-based package discovery; true does not make stdin a valid package.
     pub package: bool,
 
     /// Whether to request a release build profile when applicable.
     pub release: bool,
 
-    /// Backend target for generated source.
+    /// Requested build target, subject to manifest selection when
+    /// `target_explicit` is false and to downstream capability checks.
     pub target: crate::codegen::Target,
 
     /// Whether the target came from an explicit CLI/config selection rather
-    /// than a command default.
+    /// than a command default. The product build route uses this to decide
+    /// whether a manifest build target may replace `target`.
     pub target_explicit: bool,
 
     /// Promote all warning diagnostics to errors.
     pub deny_warnings: bool,
 
-    /// Promote diagnostics matching these catalog codes to errors.
+    /// Catalog codes whose diagnostics should be promoted to errors.
+    /// An empty vector requests no code-specific promotion.
     pub deny_codes: Vec<String>,
 
-    /// Product-facing code locale selected by callers that resolve packs outside `radix`.
+    /// Requested reader-locale identifier, resolved by product policy rather
+    /// than this carrier. `None` leaves source/package/default selection intact.
     pub locale: Option<String>,
 
-    /// Project-wide diagnostic message locale; independent of code locale.
+    /// Requested diagnostic-message locale identifier, independent of the
+    /// reader locale. `None` leaves message-locale selection to the consumer.
     pub diagnostics_locale: Option<String>,
 
     /// Reporting style for source diagnostics.

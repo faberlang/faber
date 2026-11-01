@@ -1,31 +1,53 @@
-//! What a program uses from the Faber C runtime (`runtime/c/faber.h`).
+//! Runtime dependency and allocation discovery for generated C.
 //!
-//! The runtime is header-only: every function is `static inline`, so a
-//! program that includes it carries no warning for what it does not use, and
-//! the emitter writes no runtime text of its own. What it still tracks is
-//! whether the program needs the header at all, and whether anything it uses
-//! allocates, since only then does every function take the arena.
+//! Emitters request facilities in a pass-local `Support`; duplicates collapse and leaf headers
+//! have deterministic order. The result is include text plus an allocation flag, not runtime
+//! definitions: `runtime/c/faber.h` supplies header-only helpers. No headers are read or written.
+//!
+//! The allocation classification drives the second emission pass and hidden arena ABI in
+//! `CCodegen`. It is a conservative facility-level decision, not control-flow or reachability
+//! analysis. A forced package arena also requires the header even without local helper requests.
+//! Callers must request every facility their text names; this module neither validates generated
+//! calls nor diagnoses missing requests. `lib.rs` assembles the includes after all helper bodies.
 
 use crate::ty::Elem;
 use std::collections::BTreeSet;
 
-/// One runtime facility the emitted program calls or names.
+/// One runtime facility named by emitted declarations or expressions.
+///
+/// Rows select header inclusion and allocation requirements; they do not selectively emit runtime
+/// definitions. Leaf prefixes must come from the declared route table, not arbitrary source text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Helper {
+    /// Exact-integer and shared carrier declarations, without allocation.
     Types,
+    /// Trap and error-channel support, without arena allocation.
     Trap,
+    /// Text carrier declarations; does not itself request text construction.
     Text,
+    /// Arena allocation, including direct `faber_alloc` calls.
     Arena,
+    /// Text concatenation producing arena-owned text.
     Concat,
+    /// Stored integer formatting producing arena-owned text.
     IntText,
+    /// Exact-intermediate integer formatting producing arena-owned text.
     ExactText,
+    /// Joining shown text fragments into arena-owned text.
     Join,
+    /// Quoting text for aggregate display into arena-owned text.
     Quoted,
+    /// A concrete element family and operation; allocation depends on the operation.
     List(Elem, ListOp),
+    /// Checked exact integer addition.
     Add,
+    /// Checked exact integer subtraction.
     Sub,
+    /// Checked exact integer multiplication.
     Mul,
+    /// Checked exact integer division.
     Div,
+    /// Checked exact integer remainder.
     Rem,
     /// Bitwise `∧ ∨ ⊻ ¬` and the shifts, all exact and range-checked.
     Bitwise,
@@ -33,14 +55,21 @@ pub(crate) enum Helper {
     IntMethod,
     /// `≈` / `≉` tolerance equality (`approx_int`, `approx_f64`).
     Approx,
+    /// Range checking an integer value without treating it as an authored store.
     FitI64,
+    /// The signed 64-bit integer store boundary.
     StoreI64,
     /// `faber_store_<w>` / `faber_fit_<w>` for the sized integers.
     SizedStore,
+    /// Signed 64-bit addition fast path with an overflow flag.
     AddO,
+    /// Signed 64-bit subtraction fast path with an overflow flag.
     SubO,
+    /// Signed 64-bit multiplication fast path with an overflow flag.
     MulO,
+    /// Signed 64-bit division fast path.
     FdivI64,
+    /// Signed 64-bit remainder fast path.
     FmodI64,
     /// Float arithmetic, rounding and printing (no allocation).
     Float,
@@ -67,25 +96,38 @@ pub(crate) enum Helper {
     /// `faber_try_ascii_pack`: the fixed-width radix digits, which allocate
     /// their result text.
     AsciiPack,
-    /// A declaring leaf header (`runtime/c/<prefix>.h`), written once after
-    /// `faber.h` for each prefix a route of the program dispatches to.
+    /// A declared leaf prefix whose `<prefix>.h` is included once after `faber.h`.
+    /// This row alone does not request allocation; route emission separately requests `Arena`.
     LeafHeader(&'static str),
 }
 
-/// One operation of a list family (`faber_list_<elem>_<op>`).
+/// One requirement within a concrete list family (`faber_list_<elem>_<op>`).
+///
+/// `New`, `Of`, `Push`, and `Show` count as allocating even if a particular runtime call would
+/// reuse storage. Struct naming, indexing, and replacement do not require allocation by themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ListOp {
+    /// The list storage declaration, without constructing a list.
     Struct,
+    /// Construction of an empty list in the arena.
     New,
+    /// Construction or copying of element storage in the arena.
     Of,
+    /// Insertion that can grow arena-backed list storage.
     Push,
+    /// Reading an element with runtime bounds checking.
     At,
+    /// Replacing an existing element with runtime bounds checking.
     Set,
+    /// List display producing arena-owned text.
     Show,
 }
 
 impl Helper {
-    /// True when the facility allocates in the arena it is handed.
+    /// Whether requesting this facility requires an arena-capable emission pass.
+    ///
+    /// This is intentionally about possible allocation, not whether a particular call allocates.
+    /// A new facility needs an explicit ABI decision here as well as a runtime implementation.
     fn allocates(self) -> bool {
         match self {
             Helper::Arena
@@ -131,47 +173,55 @@ impl Helper {
     }
 }
 
-/// The runtime facilities the emitted program uses, filled while emitting.
+/// Pass-local accumulator of runtime requirements, initially empty and non-allocating.
+///
+/// Requests are monotone: no facility is removed during a pass. Standard-name requests can require
+/// `faber.h` without a helper row; concrete rows additionally participate in allocation discovery.
 #[derive(Default)]
 pub(crate) struct Support {
     /// The program uses something the header declares: a runtime function,
     /// or a standard name it includes (`int64_t`, `printf`, `bool`).
     used: bool,
+    /// Deduplicated facility rows; sorted iteration keeps emitted leaf includes deterministic.
     helpers: BTreeSet<Helper>,
 }
 
 impl Support {
-    /// The program declares or prints a 64-bit integer.
+    /// Require `faber.h` for integer types and macros, without marking allocation.
     pub(crate) fn need_ints(&mut self) {
         self.used = true;
     }
 
-    /// The program prints through `printf`.
+    /// Require the standard declarations included by `faber.h`, for example `printf`.
     pub(crate) fn need_stdio(&mut self) {
         self.used = true;
     }
 
-    /// The program declares a `bool`.
+    /// Require `faber.h` for `bool`, without marking allocation.
     pub(crate) fn need_bool(&mut self) {
         self.used = true;
     }
 
-    /// The program calls `helper`.
+    /// Record a facility and require the runtime header; repeated requests are harmless.
+    /// The caller is responsible for matching the row to the generated code's actual needs.
     pub(crate) fn need(&mut self, helper: Helper) {
         self.used = true;
         self.helpers.insert(helper);
     }
 
-    /// The program allocates, so every function carries the arena.
+    /// Whether any requested facility may allocate and therefore requires the hidden arena ABI.
+    /// Empty requirements and standard-header-only requests return `false`. A separately forced
+    /// package ABI is not recorded here and does not change this discovery result.
     pub(crate) fn uses_arena(&self) -> bool {
         self.helpers.iter().any(|helper| helper.allocates())
     }
 
-    /// The include line, under a note on how to build the program; empty when
-    /// the program needs nothing from the runtime. A package-wide arena
-    /// decision forces the header even on a unit that uses nothing else:
-    /// `faber_arena` and its helpers live there, and every signature the
-    /// decision threads the arena through names the type.
+    /// Build runtime include directives and an include-path note without reading any files.
+    ///
+    /// Returns empty text only when no facility was requested and `arena` is false. A forced
+    /// package arena requires `faber.h` for signatures even in a locally non-allocating module.
+    /// Declared leaf headers follow it once per prefix in sorted order. This does not supply
+    /// header contents, test header availability, or invoke a compiler.
     pub(crate) fn text(&self, arena: bool) -> String {
         if !self.used && !arena {
             return String::new();

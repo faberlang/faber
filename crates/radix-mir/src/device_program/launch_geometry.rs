@@ -1,10 +1,16 @@
 //! Runtime-shape launch geometry and scratch layout for supported device kernel plans.
 //!
-//! Static `KernelLaunchPlan` facts are not enough when tensor extents vary per call. This module
-//! reads a `KernelUnit` and one axis vector per resource, in that resource vector's order, and
-//! returns target-neutral grid/block dimensions, ordered launch stages, or a scan scratch layout.
-//! No MIR/type arena is consulted or mutated, no scratch is allocated, and no work is submitted.
-//! The host dispatcher owns binding, allocation, empty-reduction fallback, and stage sequencing.
+//! `KernelLaunchPlan` is derived at compile time from the static signature
+//! plan. A runtime-extent tensor has no static shape, so a launch must derive
+//! its geometry from the shapes of the actual call arguments.
+//! `geometry_for_call` is that pure derivation. It owns no geometry rule of
+//! its own: the generic one-dimensional workgroup policy is
+//! [`generic_1d_workgroup`] (with its [`GENERIC_1D_MAX_ELEMENTS`] bound), the
+//! per-axis grid is the shared `ceil(dispatch / workgroup)` rule, and a matmul
+//! plan launches its tile grid verbatim (the rule
+//! [`collection_op_workgroup_count`](crate::abi::collection_op_workgroup_count)
+//! applies to matmul bodies). A missing fact fails closed with a
+//! `GeometryError`; no plan is special-cased and nothing is guessed.
 //!
 //! Single-launch coverage is deliberately bounded: elementwise, gather, and unbatched row softmax
 //! use output element counts; lane grids use their named source; transpose uses the first read

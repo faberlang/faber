@@ -967,7 +967,7 @@ impl FunctionLower<'_, '_> {
         // A block no edge reaches never runs: it is closed with a trap
         // instead of being lowered, so dead code cannot decline the program.
         // A recovery region (a side-effecting `⊥` fallback) has no edge in the
-        // graph: the failing conversion branches to it.
+        // graph until its conversion fails; lowering adds that conditional edge.
         let successors_of = |id: MirBlockId| -> Vec<MirBlockId> {
             function
                 .blocks
@@ -4998,6 +4998,7 @@ impl FunctionLower<'_, '_> {
                 return Err(Decline::new("conversion without destination"));
             }
             self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
+            self.sermo_recovery_branch(handle, conversion)?;
             if crossing {
                 self.sermo_fault_crossing(handle)?;
             }
@@ -5007,36 +5008,28 @@ impl FunctionLower<'_, '_> {
         let (value, rep) = match reply {
             Reply::Drain => {
                 self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
+                self.sermo_recovery_branch(handle, conversion)?;
                 if crossing {
                     self.sermo_fault_crossing(handle)?;
                 }
                 return self.define_result(destination, None, Rep::Unit);
             }
             Reply::Int => {
-                let fallback = match &conversion.recovery {
-                    Some(recovery) => self.scalar(recovery)?.0,
-                    None => self.builder.ins().iconst(types::I64, 0),
-                };
+                let fallback = self.sermo_fallback(conversion, types::I64)?;
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_I64, &[handle, fallback])?,
                     Rep::Int,
                 )
             }
             Reply::Float => {
-                let fallback = match &conversion.recovery {
-                    Some(recovery) => self.scalar(recovery)?.0,
-                    None => self.builder.ins().f64const(0.0),
-                };
+                let fallback = self.sermo_fallback(conversion, types::F64)?;
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_F64, &[handle, fallback])?,
                     Rep::Float,
                 )
             }
             Reply::Bool => {
-                let fallback = match &conversion.recovery {
-                    Some(recovery) => self.scalar(recovery)?.0,
-                    None => self.builder.ins().iconst(types::I8, 0),
-                };
+                let fallback = self.sermo_fallback(conversion, types::I8)?;
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_I8, &[handle, fallback])?,
                     Rep::Bool,
@@ -5073,13 +5066,11 @@ impl FunctionLower<'_, '_> {
                 )
             }
             Reply::Instant => {
-                let fallback = match &conversion.recovery {
-                    Some(recovery) => self.scalar(recovery)?.0,
-                    None => self.builder.ins().iconst(types::I64, 0),
-                };
+                let fallback = self.sermo_fallback(conversion, types::I64)?;
                 let epoch = self
                     .call_runtime(&abi::SERMO_MATERIALIZE_I64, &[handle, fallback])?
                     .ok_or_else(|| Decline::new("sermo materialize result"))?;
+                self.sermo_recovery_branch(handle, conversion)?;
                 if crossing {
                     self.sermo_fault_crossing(handle)?;
                 }
@@ -5096,6 +5087,7 @@ impl FunctionLower<'_, '_> {
                 return self.define_result(destination, Some(instant), Rep::Ins);
             }
         };
+        self.sermo_recovery_branch(handle, conversion)?;
         if crossing {
             self.sermo_fault_crossing(handle)?;
         }
@@ -5119,15 +5111,47 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    fn sermo_recovery_block(&self, conversion: &MirConversion) -> Option<Block> {
+        let MirOperand::Temp(id) = conversion.recovery.as_ref()? else {
+            return None;
+        };
+        let region = self.recovery_regions.get(id)?;
+        self.blocks.get(region).copied()
+    }
+
+    /// On a failed materialization, branch into its detached recovery region.
+    /// The recovery tail assigns the conversion result and joins the success
+    /// path, so the success edge continues in the current MIR block.
+    fn sermo_recovery_branch(&mut self, handle: Value, conversion: &MirConversion) -> Lowered<()> {
+        let Some(recovery) = self.sermo_recovery_block(conversion) else {
+            return Ok(());
+        };
+        let failed = self
+            .call_runtime(&abi::SERMO_FAILED, &[handle])?
+            .ok_or_else(|| Decline::new("sermo recovery state"))?;
+        let next = self.builder.create_block();
+        self.builder.ins().brif(failed, recovery, &[], next, &[]);
+        self.builder.switch_to_block(next);
+        Ok(())
+    }
+
     /// The `⊥`-recovery operand of a materializing conversation, lowered to
     /// an `i64` pointer carrier (the text, list or box handle), or the null
     /// default when the conversion has none. A conversion without recovery
     /// crosses its fault, so the null default is dead there — the runtime
     /// records the fault and the crossing never uses the value.
     fn sermo_fallback(&mut self, conversion: &MirConversion, default: ClType) -> Lowered<Value> {
+        let zero = |this: &mut Self| {
+            if default == types::F64 {
+                this.builder.ins().f64const(0.0)
+            } else {
+                this.builder.ins().iconst(default, 0)
+            }
+        };
         Ok(match &conversion.recovery {
+            Some(_) if self.sermo_recovery_block(conversion).is_some() => zero(self),
             Some(recovery) => self.scalar(recovery)?.0,
-            None => self.builder.ins().iconst(default, 0),
+            None => zero(self),
         })
     }
 

@@ -1,33 +1,32 @@
-//! Parsed-syntax target policy checks for the driver frontend.
+//! Syntax-level target refusals applied by the module driver before semantic analysis.
 //!
-//! These checks run after parsing and before semantic lowering/codegen. They
-//! keep backend-specific impossibilities visible as source diagnostics instead
-//! of late generator errors, while leaving package discovery and backend
-//! emission policy outside this module.
+//! Inputs are the parsed `Program` (possibly the driver's filtered recovered tree) and its source
+//! name. The Go collector currently rejects async-stream declarations in functions, class methods,
+//! and interface methods; the Rust traversal currently adds no refusals. These are narrow policy
+//! scans, not proofs that a backend exists or accepts the rest of the program. Type legality,
+//! package discovery, and emitter-specific subset checks remain with their owning phases.
+//!
+//! Walkers borrow syntax without rewriting it or resolving names. They append analysis-phase
+//! `TARGET001` errors carrying an `issue`, source file, and original byte span; empty output means
+//! only that this scan found no refusal. The driver stops on these errors before CLI/semantic
+//! analysis. No collector reads files, invokes tools, or reports diagnostics outside its result.
+
 use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
 #[allow(clippy::wildcard_imports)]
-// syntax is a pure re-export barrel from radix-syntax
+// Syntax identities are shared with the parser through the radix-syntax re-exports.
 use crate::syntax::*;
 
-/// Go async-stream posture policy (`go_target_async_stream_unsupported`).
+/// Refusal text for Go async-stream declarations.
 ///
-/// DEFINED POLICY (U3, codex-gap Stage 3): `fient` async streams are
-/// **fail-closed** on Go. Go's type-level contract is already spelled
-/// (`<-chan T` for `AsyncCursor`/`Promissum` in `radix-hir-go/src/types.rs`)
-/// and sync `fiunt` generators materialize to `[]T`, but producing `fient`
-/// streams (channel emission in generator bodies, `async_main`/`await` entry
-/// lowering, provider shims for `norma:solum`/`norma:tempus` routes) is not
-/// yet implemented in the Go emitter — generator bodies live in `decl.rs`
-/// (`write_generator_block`) and are out of scope for the provider/async
-/// carrier unit. Every `fient` declaration surface (free function, class
-/// method, interface method) rejects with this diagnostic so callers never
-/// see late Go compile failures. The `itera/cursor-iteratio.fab` compile-fail
-/// row and the `ad/async-*` provider rows stay gated under this policy until
-/// the channel carrier lands; the retention decision is recorded in the
-/// codex-gap Stage 3 delivery (U3).
+/// Async-stream production is not admitted on this route, even for bodyless signatures. Rejecting
+/// the declaration before semantic lowering avoids promising a callable whose stream production
+/// cannot be emitted. The check applies to free functions, class methods, and interface methods;
+/// it does not reject synchronous generators merely because they yield values.
 const GO_ASYNC_STREAM_UNSUPPORTED_MESSAGE: &str = "fient async streams are not supported for Go targets yet";
+/// Stable catalog issue attached to every Go async-stream refusal.
 const GO_ASYNC_STREAM_UNSUPPORTED_ISSUE: &str = "go_target_async_stream_unsupported";
 
+/// Append one source-attributed refusal without stopping the scan of sibling declarations.
 fn reject_go_async_stream_posture(file: &str, span: crate::lexer::Span, diagnostics: &mut Vec<Diagnostic>) {
     diagnostics.push(target_exception_diagnostic(
         file,
@@ -37,6 +36,10 @@ fn reject_go_async_stream_posture(file: &str, span: crate::lexer::Span, diagnost
     ));
 }
 
+/// Traverse one parsed program under the Rust syntax-policy surface.
+///
+/// Currently returns an empty vector for every tree: no Rust refusal is installed in these
+/// walkers. The source name is carried for future diagnostics; no semantic checks or I/O occur.
 #[must_use]
 pub(super) fn collect_rust_unsupported_errors(program: &Program, file: &str) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
@@ -46,6 +49,11 @@ pub(super) fn collect_rust_unsupported_errors(program: &Program, file: &str) -> 
     diagnostics
 }
 
+/// Collect Go async-stream declaration errors in statement traversal order.
+///
+/// `file` labels diagnostics rather than naming a file to open. The interner is unused because the
+/// policy depends on parsed callable posture, not identifier spelling. Returns all discovered
+/// refusals, or an empty vector if none were visited; it neither mutates syntax nor typechecks it.
 #[must_use]
 pub(super) fn collect_go_unsupported_errors(
     program: &Program,
@@ -61,6 +69,8 @@ pub(super) fn collect_go_unsupported_errors(
     diagnostics
 }
 
+/// Inspect declaration posture and descend through executable statement bodies and expressions.
+/// Interface methods need checking even though they have no implementation body to visit.
 fn scan_go_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     match &stmt.kind {
         StmtKind::Block(block) => scan_go_block(block, file, diagnostics),
@@ -225,6 +235,7 @@ fn scan_go_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     }
 }
 
+/// Include setup, cases, and nested test groups so test-only declarations obey the same policy.
 fn scan_go_probandum(test: &ProbandumDecl, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     for setup in &test.body.setup {
         scan_go_block(&setup.body, file, diagnostics);
@@ -237,12 +248,14 @@ fn scan_go_probandum(test: &ProbandumDecl, file: &str, diagnostics: &mut Vec<Dia
     }
 }
 
+/// Preserve statement order when collecting multiple independent refusals.
 fn scan_go_block(block: &BlockStmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     for stmt in &block.statements {
         scan_go_stmt(stmt, file, diagnostics);
     }
 }
 
+/// Cover both block and single-statement bodies; neither form hides nested declarations.
 fn scan_go_if_body(body: &IfBody, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     match body {
         IfBody::Block(block) => scan_go_block(block, file, diagnostics),
@@ -250,6 +263,7 @@ fn scan_go_if_body(body: &IfBody, file: &str, diagnostics: &mut Vec<Diagnostic>)
     }
 }
 
+/// Include chained conditions, alternate bodies, and attached catch blocks in the same scan.
 fn scan_go_else(clause: &SecusClause, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     match clause {
         SecusClause::Sin { stmt, .. } => {
@@ -277,6 +291,8 @@ fn scan_go_else(clause: &SecusClause, file: &str, diagnostics: &mut Vec<Diagnost
     }
 }
 
+/// Reach statement-bearing expressions, including closures and capture boundaries.
+/// This is a policy-specific traversal, not general expression/type validation.
 fn scan_go_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     match &expr.kind {
         ExprKind::Binary(binary) => {
@@ -411,7 +427,7 @@ fn scan_go_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
             }
         }
         ExprKind::Praefixum(praefixum) => scan_go_block(&praefixum.body, file, diagnostics),
-        // UT: the capture boundary's body is ordinary scanned source.
+        // Capture does not hide declarations in its body from target admission checks.
         ExprKind::Trap(trap) => scan_go_block(&trap.body, file, diagnostics),
         ExprKind::CallDefault(call_default) => {
             scan_go_expr(&call_default.call, file, diagnostics);
@@ -449,7 +465,7 @@ fn scan_go_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
             scan_go_expr(&copy.value, file, diagnostics);
         }
         // `⇜` sink-into: walk the subexpressions only; semantic lowering fails
-        // closed until the sinking lowering lands.
+        // closed for unsupported sinking forms.
         ExprKind::SinkInto(sink) => {
             scan_go_expr(&sink.sink, file, diagnostics);
             scan_go_expr(&sink.item, file, diagnostics);
@@ -468,6 +484,8 @@ fn scan_go_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     }
 }
 
+/// Retain the Rust statement traversal even though no Rust refusal is currently installed.
+/// It mirrors the executable surfaces where a future syntax policy would need to look.
 fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     match &stmt.kind {
         StmtKind::Block(block) => scan_rust_block(block, file, diagnostics),
@@ -614,6 +632,7 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     }
 }
 
+/// Keep Rust test setup, case bodies, and nested groups inside the traversal surface.
 fn scan_rust_probandum(test: &ProbandumDecl, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     for setup in &test.body.setup {
         scan_rust_block(&setup.body, file, diagnostics);
@@ -626,12 +645,14 @@ fn scan_rust_probandum(test: &ProbandumDecl, file: &str, diagnostics: &mut Vec<D
     }
 }
 
+/// Visit statements in source order without rewriting or semantically analyzing them.
 fn scan_rust_block(block: &BlockStmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     for stmt in &block.statements {
         scan_rust_stmt(stmt, file, diagnostics);
     }
 }
 
+/// Handle block and single-statement bodies uniformly for Rust policy traversal.
 fn scan_rust_if_body(body: &IfBody, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     match body {
         IfBody::Block(block) => scan_rust_block(block, file, diagnostics),
@@ -639,6 +660,7 @@ fn scan_rust_if_body(body: &IfBody, file: &str, diagnostics: &mut Vec<Diagnostic
     }
 }
 
+/// Follow alternate branches and catches rather than treating an else chain as a leaf.
 fn scan_rust_else(clause: &SecusClause, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     match clause {
         SecusClause::Sin { stmt, .. } => {
@@ -666,6 +688,7 @@ fn scan_rust_else(clause: &SecusClause, file: &str, diagnostics: &mut Vec<Diagno
     }
 }
 
+/// Follow expression children and nested bodies; currently no expression emits a Rust refusal.
 fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     match &expr.kind {
         ExprKind::Binary(binary) => {
@@ -798,7 +821,7 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
             }
         }
         ExprKind::Praefixum(praefixum) => scan_rust_block(&praefixum.body, file, diagnostics),
-        // UT: the capture boundary's body is ordinary scanned source.
+        // Capture does not hide declarations in its body from target admission checks.
         ExprKind::Trap(trap) => scan_rust_block(&trap.body, file, diagnostics),
         ExprKind::CallDefault(call_default) => {
             scan_rust_expr(&call_default.call, file, diagnostics);
@@ -836,7 +859,7 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
             scan_rust_expr(&copy.value, file, diagnostics);
         }
         // `⇜` sink-into: walk the subexpressions only; semantic lowering fails
-        // closed until the sinking lowering lands.
+        // closed for unsupported sinking forms.
         ExprKind::SinkInto(sink) => {
             scan_rust_expr(&sink.sink, file, diagnostics);
             scan_rust_expr(&sink.item, file, diagnostics);
@@ -855,6 +878,8 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     }
 }
 
+/// Build an analysis error with a stable issue argument, leaving localization and reporting to
+/// callers.
 fn target_exception_diagnostic(file: &str, span: crate::lexer::Span, message: &str, issue: &str) -> Diagnostic {
     Diagnostic::error(message)
         .with_phase(DiagnosticPhase::Analysis)

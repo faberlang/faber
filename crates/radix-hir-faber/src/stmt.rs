@@ -1,22 +1,20 @@
-//! Statement and block emission for the canonical Faber backend.
+//! Statement, block-content, and conditional-arm emission for HIR-to-Faber source output.
 //!
-//! This module reconstructs grammar-valid Faber statements from HIR, placing
-//! authored comments from the presentation sidecar at their render slots.
-//! Layout is normalized rather than reproduced verbatim. Helpers here recognize
-//! HIR shapes that came from compact Faber syntax and rebuild the canonical
-//! form only when the shape is unambiguous and no comment slot is lost.
+//! `module`, `decl`, `expr`, and `pattern` supply analyzed blocks and statements together
+//! with the module name table, output keyword surface, and installed presentation facts.
+//! These helpers append normalized source to a shared writer; they neither analyze HIR nor
+//! execute it. Symbols, type sites, and trivia owners must belong to the generator's arenas.
 //!
-//! INVARIANTS
-//! ==========
-//! - Blocks preserve statement order and optional tail expressions.
-//! - Compact branch output is used only when a block is equivalent to returning
-//!   one expression.
-//! - `si`/`sin`/`secus` chains are reconstructed from nested conditional HIR
-//!   without changing branch semantics.
-//! - Expression-level constructs such as `fac`/`dum` loops and `discerne` arms
-//!   reuse the same block helpers and presentation-trivia slots.
-//! - Catch blocks, `ad` bodies, and control statements are emitted as canonical
-//!   Faber syntax accepted by the parser.
+//! Block-content writers preserve statement order and print a tail at most once; their callers
+//! own braces, indentation, and structural-end trivia. Compact-form gates inspect shape and,
+//! where implemented, attached trivia because compact syntax has no comment slots. Authored
+//! guards and destructuring also require presentation witnesses from their callers/context.
+//! Runtime-provided locals are omitted from statement runs, not reconstructed as user bindings.
+//!
+//! Most helpers are infallible text writers or shape probes returning `None`/`false` on refusal.
+//! Type-rendering failures are deferred to `module::FaberCodegen::generate`, which discards
+//! buffered output on error. There is no filesystem access, process launch, or diagnostic I/O;
+//! expression precedence and literal spelling remain owned by `ops`, `expr`, and `literal`.
 
 use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
@@ -29,7 +27,8 @@ use radix_lexer::{Symbol, TokenKind};
 
 impl super::FaberCodegen<'_> {
     /// Print ` omnia` or ` machina` after `fac` when the synthesized `fac … dum` loop block
-    /// carries the authored marker.
+    /// carries the authored marker. Non-loop breakable kinds and absent markers write nothing;
+    /// the caller owns `fac` and the following body punctuation.
     pub(super) fn write_fac_omnia_marker(
         &self,
         loop_block: &HirBlock,
@@ -46,8 +45,11 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Recognize the normalized HIR shape for a `fac ... dum` loop
-    /// (see [`HirBlock::fac_dum_parts`]).
+    /// Borrow the body statements and condition of a recognized `fac ... dum` loop.
+    ///
+    /// Delegates to [`HirBlock::fac_dum_parts`] and excludes its synthesized trailing break
+    /// test. `None` means the structural shape does not match; this does not inspect trivia
+    /// or prove authored origin, so callers must supply the intended normalized loop block.
     pub(super) fn as_fac_loop<'a>(
         &self,
         block: &'a HirBlock,
@@ -55,14 +57,13 @@ impl super::FaberCodegen<'_> {
         block.fac_dum_parts().map(|(body, _, cond)| (body, cond))
     }
 
-    /// Return the expression represented by a single-expression return block.
+    /// Return an eligible compact-return value: either a sole tail or a sole `redde value`.
     ///
-    /// This is the gate for compact `ergo redde` and `c ✓ a ✗ b`
-    /// output. Blocks with additional statements or mixed tail forms stay in
-    /// brace form to avoid changing control-flow meaning. The shape check is
-    /// trivia-free; [`FaberCodegen::ergo_return_expr`] and
-    /// [`FaberCodegen::check_ballot_branches`] additionally require that
-    /// the candidate blocks carry no attached trivia.
+    /// A block with no statements returns its optional tail; otherwise only one valued
+    /// `redde` statement with no tail qualifies. Empty blocks, bare returns, and mixed or
+    /// multiple-statement forms return `None`. This checks shape only; `ergo_return_expr`
+    /// also checks attached trivia. Value-conditional emission uses the stricter
+    /// `tail_expression` probe so an explicit return is never discarded.
     pub(super) fn return_expr<'a>(&self, block: &'a HirBlock) -> Option<&'a HirExpression> {
         if block.statements.is_empty() {
             return block.expr.as_deref();
@@ -78,7 +79,7 @@ impl super::FaberCodegen<'_> {
 
     /// Return the bare tail expression of a block, if any.
     ///
-    /// Unlike [`FaberCodegen::return_expr`], a `redde` statement is not
+    /// Unlike `return_expr`, a `redde` statement is not
     /// eligible. The compact `c ✓ a ✗ b` expression form has no
     /// statement slot, so a branch whose value is an explicit `redde` must stay
     /// in the statement chain (`ergo redde`): compressing it into a bare
@@ -103,6 +104,8 @@ impl super::FaberCodegen<'_> {
         self.return_expr(block)
     }
 
+    /// Append a statement's indexed leading comments, or nothing when no comment run exists.
+    /// Statement IDs must refer to the installed presentation; newline-only runs are not indexed.
     pub(super) fn write_statement_trivia(&self, stmt: &HirStatement, writer: &mut CodeWriter) {
         if let Some(trivia) = self.trivia.for_hir(stmt.id) {
             crate::trivia::write_leading_trivia(trivia, self.interner, writer);
@@ -123,7 +126,9 @@ impl super::FaberCodegen<'_> {
     ///
     /// HIR nests `else if` as an else block whose tail expression is another
     /// conditional. The canonical Faber backend flattens that shape back into a
-    /// `sin` chain when there are no extra statements to preserve.
+    /// `sin` chain when there are no extra statements to preserve. Returns `None` for
+    /// missing/non-conditional tails or a then-arm handler. This is a structural probe only;
+    /// it does not check trivia on the wrapper block or its conditional tail.
     pub(super) fn as_sin_branch<'a>(
         &self,
         block: &'a HirBlock,
@@ -152,7 +157,9 @@ impl super::FaberCodegen<'_> {
     /// nested conditional else-tail, and any else-block that does not fit that
     /// exact shape remains a terminal `secus` block. An optional `cape` handler
     /// is written before the `sin`/`secus` chain — cape belongs to the then-block,
-    /// not after else.
+    /// not after else. `None` means no handler or no else branch, respectively. This writes
+    /// neither leading statement trivia nor a final newline; callers own both. Chain probes
+    /// inspect shape, not authored origin or wrapper-block trivia.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn write_si_chain(
         &self,
@@ -229,7 +236,7 @@ impl super::FaberCodegen<'_> {
     /// Detect an else-block that is a `sin` arm, with or without its own
     /// arm-attached `cape` handler.
     ///
-    /// Unlike [`FaberCodegen::as_sin_branch`] (the compact `c ✓ a ✗ b`
+    /// Unlike `as_sin_branch` (the compact `c ✓ a ✗ b`
     /// gate, which has no handler slot), the statement chain can carry a
     /// per-arm `cape`, so a nested conditional with `then_catch` still
     /// flattens to `sin cond { … } cape err { … }`.
@@ -267,7 +274,8 @@ impl super::FaberCodegen<'_> {
     /// arm block never carries a tail expression, which separates it from a
     /// `fac` statement (whose `Handled` body wraps a tail `Block`/`Loop`)
     /// and from an authored `secus { fac { … } cape … }` (a statement, not a
-    /// tail).
+    /// tail). `None` means one of these structural checks failed; the wrapper's trivia is
+    /// not part of the probe.
     fn as_secus_arm_catch<'a>(&self, block: &'a HirBlock) -> Option<(&'a HirBlock, &'a HirCape)> {
         if !block.statements.is_empty() {
             return None;
@@ -287,8 +295,10 @@ impl super::FaberCodegen<'_> {
     /// Requires the then-block to be exactly one `iace` statement with no tail
     /// and no authored trivia (compact guards have no comment slot). The
     /// negated condition marks `requirit`; the plain condition marks `reice`.
-    /// Returns `false` when the shape is not a guard, leaving the caller to
-    /// emit the ordinary conditional.
+    /// The caller must separately check the guard presentation witness, absence of an else,
+    /// and absence of a then handler. Returns `false` without writing when the shape/trivia
+    /// gate fails, leaving ordinary conditional emission to the caller; `true` writes the
+    /// guard without a final newline. The shape alone is not proof of authored guard syntax.
     pub(super) fn write_guard_stmt(
         &self,
         cond: &HirExpression,
@@ -327,13 +337,12 @@ impl super::FaberCodegen<'_> {
     }
 
     /// Try to write a conditional expression as the value conditional
-    /// `c ✓ a ✗ b` (D4.5). The glyphs are the same in every reader locale.
+    /// `c ✓ a ✗ b`. The glyphs are the same in every reader locale.
     ///
-    /// Returns `false` when either branch needs block syntax or the else
-    /// branch continues an `si`/`sin` chain. The conditional is one level only
-    /// (D4.6), so a chain stays in the ordinary conditional form, which
-    /// preserves grammar validity without pretending arbitrary blocks are
-    /// expressions.
+    /// Returns `false` without writing when either branch lacks a trivia-free bare tail,
+    /// the else is absent, or the else continues a conditional chain. On success, writes
+    /// the condition and two values with precedence-aware grouping and no trailing newline.
+    /// The caller must ensure the conditional has no arm handler: this form has no handler slot.
     pub(super) fn write_check_ballot(
         &self,
         cond: &HirExpression,
@@ -358,10 +367,11 @@ impl super::FaberCodegen<'_> {
 
     /// Return both branch values when a conditional fits `c ✓ a ✗ b`.
     ///
-    /// Each branch must be a bare tail expression with no attached trivia on
-    /// its statements or structural end; comment-bearing branches stay braced.
+    /// Each branch must be a bare tail expression with no indexed trivia on its immediate
+    /// statements, tail owner, or structural end; comment-bearing branches stay braced.
+    /// Returns `None` for an absent else, an ineligible branch, or a continuing else-if chain.
     /// A branch whose value is an explicit `redde` statement would lose its
-    /// return in the expression form (see [`FaberCodegen::tail_expression`]),
+    /// return in the expression form (see `tail_expression`),
     /// and an else branch that is itself a `sin` conditional would nest.
     pub(super) fn check_ballot_branches<'a>(
         &self,
@@ -381,6 +391,11 @@ impl super::FaberCodegen<'_> {
         ))
     }
 
+    /// Append a branch as compact `ergo redde` when eligible, otherwise as a braced block.
+    ///
+    /// The compact gate requires one return/tail expression and no indexed block trivia.
+    /// Braced output owns indentation and structural-end trivia; neither form adds a final
+    /// newline after its last token. The enclosing chain owns the branch keyword and handlers.
     pub(super) fn write_si_branch_body(
         &self,
         block: &HirBlock,
@@ -408,6 +423,11 @@ impl super::FaberCodegen<'_> {
 
     /// Write a `cape` handler body, using `binding_name` when HIR carries it
     /// outside the block's leading local (structured `fac`/`cape` forms).
+    ///
+    /// With `None`, the first local's name is used when present, otherwise `_` is emitted.
+    /// Only a leading `runtime_provided` local is skipped: an authored first local remains
+    /// in the handler body. Writes the binder and braces, tail, and block-end trivia, but not
+    /// the `cape` keyword or a final newline. The caller must have emitted the handler keyword.
     pub(super) fn write_cape_block_named(
         &self,
         block: &HirBlock,
@@ -460,8 +480,10 @@ impl super::FaberCodegen<'_> {
 
     /// Emit a block's statements followed by its tail expression, if present.
     ///
-    /// Tail expressions stay as expression statements because this backend
-    /// emits normalized source text, not lowered target-language control flow.
+    /// Tail expressions stay as expression statements because this backend emits normalized
+    /// source text, not lowered target-language control flow. An absent tail writes nothing
+    /// after the statements. Each rendered statement/tail ends with a newline. Callers own
+    /// braces, indentation, and structural-end trivia; this helper writes only the contents.
     pub(super) fn write_block(
         &self,
         block: &HirBlock,
@@ -474,6 +496,14 @@ impl super::FaberCodegen<'_> {
 
     /// Emit a block starting at statement `start` (a loop binder may already
     /// own the leading destructuring run), followed by its tail expression.
+    ///
+    /// `start == block.statements.len()` prints only a present tail and its leading trivia.
+    /// No braces, indentation scope, or structural-end trivia are added here.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `start` exceeds the number of statements; callers must supply a valid
+    /// slice boundary, including when a preceding loop binder consumed a lowered run.
     pub(super) fn write_block_from(
         &self,
         block: &HirBlock,
@@ -494,6 +524,12 @@ impl super::FaberCodegen<'_> {
 
     /// Emit a statement run, re-sugaring authored destructuring expansions
     /// back to their pattern declaration.
+    ///
+    /// Only intact ID runs recorded in presentation are folded; the first statement owns
+    /// leading trivia for the recovered declaration. Other statements retain order and use
+    /// `write_stmt`, except runtime-provided locals, which are omitted with their trivia.
+    /// Empty input writes nothing. This is the run-level entry point: direct `write_stmt`
+    /// calls do not perform either destructuring recovery or runtime-local suppression.
     pub(super) fn write_stmts(
         &self,
         stmts: &[HirStatement],
@@ -529,7 +565,12 @@ impl super::FaberCodegen<'_> {
 
     /// The authored destructuring binding whose lowered run starts `stmts`,
     /// with the subject expression the pattern reads. `None` when the run is
-    /// not intact (emission then falls back to the expanded locals).
+    /// not intact or no subject can be recovered (emission then falls back to expanded
+    /// statements). Requires a nonempty recorded `stmt_ids` list, as installed by `module`.
+    /// Exact ID order is checked across the whole run; only the first statement's expression
+    /// shape is inspected. Other field/binding consistency is trusted from the witness.
+    /// A hoisted run uses the first local's initializer directly; an unhoisted local unwraps
+    /// its place projection, while an unhoisted expression statement is itself the subject.
     pub(super) fn destructure_run<'s>(
         &'s self,
         stmts: &'s [HirStatement],
@@ -553,7 +594,11 @@ impl super::FaberCodegen<'_> {
         Some((binding, subject))
     }
 
-    /// Write `[a, _, rest r]` or `{x, y ut z, rest r}`.
+    /// Append an authored array/object destructuring pattern with localized alias/rest words.
+    ///
+    /// Element/field order is retained; absent array elements become `_`, absent aliases keep
+    /// the original field name, and an absent rest adds nothing. Empty collections still
+    /// write their delimiters. Symbols must belong to this generator's interner.
     pub(super) fn write_destructure_pattern(
         &self,
         pattern: &radix_hir::HirDestructurePattern,
@@ -602,6 +647,12 @@ impl super::FaberCodegen<'_> {
         writer.write(close);
     }
 
+    /// Append one statement's leading trivia and normalized source, ending with a newline.
+    ///
+    /// Uses installed witnesses for discard bindings and awaits, and site-aware rendering for
+    /// declaration types. Missing return values emit only their return keyword(s). This does
+    /// not filter runtime-provided locals or fold a destructuring run; use `write_stmts` for
+    /// those policies. Type-form errors are deferred to module generation, not returned here.
     pub(super) fn write_stmt(
         &self,
         stmt: &HirStatement,
@@ -711,7 +762,13 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Emit a type-first local declaration.
+    /// Emit a local declaration using semantic facts plus authored type/assignment witnesses.
+    ///
+    /// Size declarations have their own head and assignment glyph. Ordinary declarations
+    /// distinguish compile-time, runtime, awaited, and reference bindings; no semantic type
+    /// falls back to an authored type form or `_`. An absent initializer writes no assignment.
+    /// Exclusive access markers may move from the type spelling to the value side, while
+    /// conversion-assignment initializers omit the synthetic repeated binding target.
     fn write_local_stmt(
         &self,
         local: &HirLocal,
@@ -782,10 +839,9 @@ impl super::FaberCodegen<'_> {
             // the inferred type would change the authored surface and fail
             // output re-validation.
             let mut rendered = self.render_type_at(&site, ty, names, surface);
-            // Value-side marker: an exclusive `copy`/`own` binding re-emits as
-            // `T b ← copy a` / `T b ← own a` (operator ruling 2026-10-08), so
-            // the mode word leaves the type and is written before the
-            // initializer.
+            // Exclusive `copy`/`own` bindings put the mode on the value side:
+            // keeping it on both the type and initializer would duplicate the marker.
+            // Conversion assignment owns its own value spelling and is excluded.
             if local
                 .init
                 .as_ref()
@@ -853,7 +909,10 @@ impl super::FaberCodegen<'_> {
     }
 }
 
-/// Declaration keyword for an authored destructuring binding.
+/// Borrow the declaration keyword selected by a destructuring witness's await/mutable flags.
+///
+/// No type or compile-time posture is inferred here. All four flag combinations have a
+/// spelling; `surface` owns localization and the returned borrow. This writes no text.
 pub(super) fn destructure_keyword<'s>(
     binding: &radix_hir::HirDestructureBinding,
     surface: &'s impl KeywordSurface,
@@ -869,6 +928,10 @@ pub(super) fn destructure_keyword<'s>(
 /// Recover the place subject from the first expanded local of an un-hoisted
 /// destructuring run: the receiver of its index, field, or `omissa` read, or
 /// the whole initializer for a whole-value rest.
+///
+/// Tuple expansions use their first element's index receiver; empty tuples or a different
+/// first-element shape return `None`. Method names and remaining tuple elements are not
+/// checked, so this is valid only for the lowered destructuring shapes supplied by callers.
 fn destructure_place(init: &HirExpression) -> Option<&HirExpression> {
     match &init.kind {
         HirExpressionKind::Index(subject, _)

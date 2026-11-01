@@ -5,16 +5,67 @@
 //! ABI synthesis, decomposition, resource wiring, and device-program validation; `boundary_abi`
 //! owns cross-boundary value checks. Neither emitted text nor source naming decides membership.
 //!
-//! Inputs must describe the same MIR snapshot: a `ValidatedMir`, its symbol interner, explicit
-//! function metadata, and, for records, caller-supplied `DeviceLegalityFacts`. The metadata-free
-//! wrappers supply an empty carrier, which admits no compute entries. Outputs use program-local
-//! function IDs; block IDs and statement positions remain scoped to their host function. Region
-//! numbers are one-based positions in boundary-call order, not durable cross-build identities.
+//! Given one analyzed and validated MIR program, this surface partitions the
+//! package into the **host side** (ordinary functions that become the native
+//! executable) and the **device side** (explicit device kernels — functions
+//! whose `shader_stage` is `MirKernelShaderStage::Compute`, the `@ nucleum`
+//! entry surface), and derives one **typed, target-neutral
+//! [`DeviceProgram`]** for the device side from typed facts only (NGAB0
+//! §Partition/§Abi: identity/type/lifetime facts are never reconstructed from
+//! emitted LLVM/MSL/PTX text or naming conventions).
 //!
-//! Derivation returns the first typed construction, boundary-ABI, or supplied-legality failure.
-//! It allocates owned views without mutating the input, reporting diagnostics, writing files, or
-//! launching work. Legality facts are checked, not discovered here. `boundary_abi` consumes these
-//! records to build host-device call descriptors; serialization and execution live elsewhere.
+//! # What is derived and why it is typed
+//!
+//! - **Device kernels**: the functions a package declares as device
+//!   computation. Identity is the MIR function id plus the logical entry name
+//!   (the function's source name) — a carried fact, never a text-derived
+//!   symbol.
+//! - **Resources**: one typed storage-buffer slot per ABI kernel resource
+//!   (`MirKernelResource` → `DeviceResource` via the shared ABI synthesis
+//!   `MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry`).
+//!   Every slot carries its element type, element count, binding indices,
+//!   role, and access as typed facts.
+//! - **Launches**: the ordered launch sequence over the device kernels.
+//! - **Lifetimes**: program lifetime [`DeviceProgramLifetime::SingleRun`];
+//!   per-buffer lifetime `PerProgram` (one-shot boundary call, host copies
+//!   in/out around the single run).
+//! - **Observations**: an explicit `ResultBuffer` row for each output-role
+//!   buffer, read back at `ObservationCadence::EndOfRun`.
+//! - **Boundary calls**: the declared cross-boundary calls — one host
+//!   function invokes one prepared submission region containing one or more
+//!   kernels ([`BoundaryCall`], NGAB0-R1 granularity). This is the NGAB0
+//!   §Partition "one host call → one prepared region" surface, derived from
+//!   MIR call statements (typed), never from emitted text. Every boundary
+//!   call passes the versioned call-ABI gate
+//!   ([`validate_boundary_abi`](crate::boundary_abi::validate_boundary_abi));
+//!   invalid cross-boundary values fail at compile time with typed
+//!   diagnostics (NGAB1-U2).
+//!
+//! The derived program is validated through the shared schema
+//! ([`DeviceProgram::validate`]) before it is returned — a derived program
+//! that violates the schema rules fails closed with the shared typed error
+//! instead of reaching a consumer.
+//!
+//! # Shared hot-path serialization list (NGAB1-U3)
+//!
+//! The NGAB1 phase respects the accepted serialization list — **one named
+//! owner per revision**, no parallel fork:
+//!
+//! | Surface | Named owner | Revision ratchet |
+//! | --- | --- | --- |
+//! | `DeviceProgram` (shared schema) | `radix-mir::device_program` — the single-writer schema authority | schema `validate` gates the derived program |
+//! | FMIR wire (`WireDeviceProgram`) | `radix-mir-fmir::schema::wire` — the field-for-field wire mirror | `WIRE_DEVICE_PROGRAM_VERSION` |
+//! | Materializer | `faber::package::device` — the constructor + host descriptor consumer | `DEVICE_RUN_PLAN_VERSION` (seam-asserted == wire) |
+//!
+//! This surface is a **producer** of the shared `DeviceProgram`: it composes
+//! the schema from typed facts and hands the result to the shared validation
+//! gate. It never forks the schema, the wire, or the materializer, and it
+//! never parses emitted MSL/PTX text for identity/lifetime/mutation/
+//! observation facts. The versioned call-ABI ratchet
+//! (`HOST_CALL_ABI_VERSION`) rides the accepted wire version; the faber wire
+//! seam asserts `HOST_CALL_ABI_VERSION == DEVICE_RUN_PLAN_VERSION`, so one
+//! revision moves the schema, its wire mirror, the materializer, and the ABI
+//! ratchet in lockstep under their named owners.
 
 use crate::boundary_abi::{
     BoundaryAbiError, BoundaryCall, derive_boundary_calls, validate_boundary_abi,
@@ -158,14 +209,36 @@ impl HostPartition {
     }
 }
 
-/// Derive a host/device view with an empty function-metadata carrier.
+/// Derive the host/device partition of a validated MIR program.
 ///
-/// This delegates to [`derive_host_partition_with_metadata`]. Compute-stage markers alone do not
-/// admit entries: without metadata the current constructor selects no device kernels, including
-/// named source kernels. The result still lists every input function on the host side. Use the
-/// metadata-aware entry point when lowering has supplied launchability facts.
+/// The device side is every function whose `shader_stage` is
+/// `MirKernelShaderStage::Compute` (the `@ nucleum` entry surface); the host
+/// side is every other function. A package with no compute kernels yields an
+/// empty partition (`has_device() == false`) — no device payload.
 ///
-/// `interner` must resolve the symbols belonging to `validated`.
+/// Source-less synthetic kernel closures are invisible to this entry point:
+/// callers that lower kernel closures pass their explicit metadata carrier
+/// through [`derive_host_partition_with_metadata`].
+///
+/// The typed [`DeviceProgram`] is composed from the shared ABI synthesis, the
+/// shared plan pass, and the shared schema — never from emitted text:
+///
+/// - per kernel: `MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry`
+///   (typed storage-buffer slots), `kernel_plan_for_function` (the typed
+///   `MirCollectionOp → CollectionKernelPlan` bridge; a body with no recipe
+///   op resolves to `CollectionKernelPlan::Elementwise`), and
+///   `KernelLaunchPlan::from_signature_and_function` (the shared
+///   workgroup/dispatch/launch derivation);
+/// - resources: `DeviceResource::from_kernel_resource` maps each ABI
+///   storage-buffer resource onto a typed device-program slot (role from
+///   `BufferRole::from_abi_role`, element type/count carried from the
+///   resource);
+/// - observations: one `ResultBuffer` per declared observation-point
+///   buffer, produced by its kernel's launch at
+///   `ObservationCadence::PerStep` (a single-run program's per-execution
+///   readback);
+/// - the composed program passes [`DeviceProgram::validate`] or derivation
+///   fails closed.
 ///
 /// # Errors
 ///

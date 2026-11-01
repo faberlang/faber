@@ -1,15 +1,17 @@
-//! Structure inventory of a parsed source document.
+//! Parsed-source structure guard for Faber re-emission in `faber_format::compile`.
 //!
-//! WHY: the canonical Faber re-emitter prints from HIR, and HIR keeps no
-//! representation for some surface constructs (test-suite hooks, top-level
-//! statements beside `main`). A construct the emitter cannot carry vanishes
-//! from the output and the meaning fingerprint never sees it. Comparing this
-//! inventory of the source against the inventory of the emitted text turns a
-//! silent drop into a refusal.
+//! HIR fingerprints cannot detect surface constructs that never enter HIR, such as suite hooks.
+//! This inventory counts each top-level statement kind and recursively counts test-suite members.
+//! It deliberately does not descend into executable bodies; analyzed meaning checks own those.
+//! Re-emission compares source and output inventories and refuses losses instead of silently
+//! dropping constructs. This is a count-based guard, not proof of semantic equivalence or order.
 //!
-//! The inventory counts top-level statement kinds and the members of every
-//! test suite. Statements inside function, method, closure, and test bodies are
-//! not counted: the HIR meaning fingerprint owns them.
+//! `parse_inventory` accepts raw text and a reader session, using the driver's peeling/locale
+//! rules. Parse or lex errors return diagnostics with no partial inventory; locale lookup may
+//! read pack files or invoke a configured loader. Counting an existing AST performs no I/O and
+//! requires its matching interner. Ordered map keys give deterministic loss-report ordering.
+//! Each inventory's spans index its own peeled body; loss reports use the source inventory's
+//! first spans rather than positions in the emitted output.
 
 use super::{ParsedSourceBody, Session, parse_frontend_source};
 use crate::diagnostics::{Diagnostic, Span};
@@ -20,6 +22,7 @@ use std::collections::BTreeMap;
 /// One counted construct: how many times it appears and where it first does.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct InventoryEntry {
+    /// Number of occurrences sharing the same suite/construct key; always positive.
     pub count: usize,
     /// Span of the first occurrence, relative to the peeled body.
     pub first_span: Span,
@@ -28,16 +31,23 @@ pub(crate) struct InventoryEntry {
 /// Counted constructs keyed by `(suite path, construct)`.
 ///
 /// The suite path is empty for a top-level construct and `/outer/inner` for a
-/// member of a nested suite.
+/// member of a nested suite. Construct labels distinguish top-level kinds, hook kind/`all`
+/// posture, test names, and nested-suite names. Empty maps mean no counted constructs; they
+/// say nothing about semantic analysis. Identical suite paths aggregate into the same keys.
 pub(crate) type Inventory = BTreeMap<(String, String), InventoryEntry>;
 
 /// A construct whose count dropped between source and output.
 #[derive(Debug, Clone)]
 pub(crate) struct LostConstruct {
+    /// Source suite path, or empty for a top-level statement kind.
     pub suite: String,
+    /// Stable inventory label for the missing kind, hook, or named member.
     pub construct: String,
+    /// Original occurrence count, strictly greater than `output_count`.
     pub source_count: usize,
+    /// Emitted occurrence count; zero also represents a key absent from the output map.
     pub output_count: usize,
+    /// First source occurrence in peeled-body byte coordinates, for the refusal diagnostic.
     pub first_span: Span,
 }
 
@@ -60,6 +70,9 @@ pub(crate) fn parse_inventory(session: &Session, name: &str, source: &str) -> Re
 }
 
 /// Count the top-level statements and test-suite members of `program`.
+///
+/// `interner` must own the AST's symbols. Traversal preserves first-occurrence source spans
+/// but the resulting counts intentionally forget statement order and executable body content.
 pub(crate) fn inventory(program: &Program, interner: &Interner) -> Inventory {
     let mut inv = Inventory::new();
     for stmt in &program.statements {
@@ -74,7 +87,8 @@ pub(crate) fn inventory(program: &Program, interner: &Interner) -> Inventory {
 /// Report every construct the output carries fewer times than the source.
 ///
 /// One-sided on purpose: a construct the emitter adds is a meaning question
-/// the HIR fingerprint already owns.
+/// the HIR fingerprint already owns. Returns one record per decreased key, in map order,
+/// with the source's first span. An empty result means no count decreased, not equivalence.
 pub(crate) fn lost(source: &Inventory, output: &Inventory) -> Vec<LostConstruct> {
     source
         .iter()
@@ -93,6 +107,8 @@ pub(crate) fn lost(source: &Inventory, output: &Inventory) -> Vec<LostConstruct>
         .collect()
 }
 
+/// Extend the suite path before counting hooks, named tests, and child-suite declarations.
+/// Bodies stay opaque so this guard remains independent of HIR meaning fingerprinting.
 fn count_suite(inv: &mut Inventory, parent: &str, decl: &ProbandumDecl, interner: &Interner) {
     let here = format!("{parent}/{}", interner.resolve(decl.name));
     for hook in &decl.body.setup {
@@ -112,6 +128,7 @@ fn count_suite(inv: &mut Inventory, parent: &str, decl: &ProbandumDecl, interner
     }
 }
 
+/// Preserve the first span when repeated constructs increment an existing key.
 fn bump(inv: &mut Inventory, suite: &str, construct: String, span: Span) {
     inv.entry((suite.to_owned(), construct))
         .and_modify(|entry| entry.count += 1)

@@ -1,12 +1,20 @@
-//! Genera (goal unit C5): a `class` is a C struct allocated in the arena and
-//! always handled by pointer, so every bind aliases (semantics R1).
+//! C representation and operations for module-local classes and shared genus metadata.
 //!
-//! Every genus gets a forward `typedef` before any struct body, so genera may
-//! name each other in any order. Members are `m_<name>`: a Faber field may be
-//! a C keyword (`default`, `static`). Methods are functions named
-//! `g_<Genus>_<method>` that take the receiver after the arena; `self` lowers
-//! to a path to the genus's own definition, which the method body binds to
-//! `faber_self`.
+//! Analyzed struct declarations become records keyed by their HIR `DefId`, with classified field
+//! types, source spellings, and collision-checked C names. `items` collects every genus before
+//! signatures and bodies; `enumeration` populates the same records for tagged values and owns their
+//! tag-specific emission. Type classification itself lives in `ty`, not here.
+//!
+//! Instances are pointers, so ordinary bindings alias existing objects. Forward typedefs precede
+//! all bodies, allowing mutually referring pointer fields; member prefixes avoid C keywords.
+//! Methods are ordinary functions with the receiver after the optional arena parameter, and
+//! `items` binds the genus definition ID to `faber_self` in a method body.
+//!
+//! Construction, field stores, type-level constants, display, and copy helpers return C text and
+//! update pass-local runtime requirements or helper worklists. Callers supply coherent symbols,
+//! types, and collected definitions; missing records and unsupported forms return `CodegenError`.
+//! This is in-memory emission only: allocation and hooks described here run in the generated
+//! program. `lib.rs` drains helper requests and places declarations before their consumers.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -20,12 +28,16 @@ use radix_hir::{DefId, HirExpression, HirStruct};
 use radix_lexer::Symbol;
 use std::fmt::Write as _;
 
-/// A genus the program declares.
+/// Collected C representation of one module-local class or enumeration.
+///
+/// Stored under its declaration `DefId` in `Emitter::genera`. Fields retain declaration order;
+/// enumeration records instead flatten variant payloads, with tag-specific metadata in `shape`.
 pub(crate) struct Genus {
     /// The C type name, `g_<Name>`.
     pub(crate) c_name: String,
-    /// The source name, as the runner shows it.
+    /// Source type spelling used in generated display text.
     pub(crate) name: String,
+    /// Instance fields, or all flattened variant payload fields; empty is a valid representation.
     pub(crate) fields: Vec<Field>,
     /// Type-level constants (`const T X = e`), by source name. They belong to
     /// the type and are read through it (`Color.RUBER`), never from an
@@ -33,6 +45,7 @@ pub(crate) struct Genus {
     pub(crate) consts: Vec<(String, ClassConst)>,
     /// Method source names and their definitions.
     pub(crate) methods: Vec<(String, DefId)>,
+    /// Whether ordinary class layout or enumeration-specific layout must be emitted.
     pub(crate) shape: Shape,
 }
 
@@ -40,47 +53,59 @@ pub(crate) struct Genus {
 #[derive(Clone)]
 pub(crate) struct ClassConst {
     pub(crate) def_id: DefId,
+    /// Claimed file-scope name, separate from instance members.
     pub(crate) c_name: String,
+    /// Required storage class; emission rejects an initializer of a different value class.
     pub(crate) ty: Ty,
+    /// Cloned analyzed initializer, evaluated by emission after all signatures are known.
     pub(crate) value: HirExpression,
 }
 
-/// What kind of declaration a [`Genus`] record stands for.
+/// Layout and operation discriminator for a collected `Genus` record.
 #[derive(Clone)]
 pub(crate) enum Shape {
     /// A `class`: fields and methods.
     Class,
-    /// An `ordo` (`ordo`) or a tagged union: variants with a tag each.
+    /// An enumeration or tagged union; variant order supplies the stored numeric tag.
+    /// The `variants` field retains declaration order, including payload-less variants.
     Enum { variants: Vec<Variant> },
 }
 
 /// One variant of an enumeration.
 #[derive(Clone)]
 pub(crate) struct Variant {
+    /// Variant definition in the same HIR identity space as the parent enumeration.
     pub(crate) def_id: DefId,
+    /// Source spelling for display and payload field lookup.
     pub(crate) name: String,
-    /// The variant's position in its declaration.
+    /// Zero-based position, not an authored `ordo` conversion discriminant.
     pub(crate) tag: i64,
-    /// The static object a payload-less value points at.
+    /// Claimed static-object name, emitted only when `fields` is empty.
     pub(crate) static_name: String,
+    /// This variant's payload fields in declaration order; empty means a unit variant.
     pub(crate) fields: Vec<Field>,
 }
 
 /// One instance field.
 #[derive(Clone)]
 pub(crate) struct Field {
+    /// Source field spelling used for lookup and display, not a C identifier.
     pub(crate) name: String,
+    /// Claimed C member spelling unique within the containing struct.
     pub(crate) c_name: String,
+    /// C storage class, already wrapped as optional when `sponte` requires it.
     pub(crate) ty: Ty,
-    /// The compile-time default (`= value`) a construction falls back to.
+    /// Analyzed default used when an ordinary construction omits this field.
+    /// `None` requires either optional absence or an explicit value; a copy base bypasses defaults.
     pub(crate) default: Option<HirExpression>,
-    /// An `optional` field: its class is the optional of the declared type
-    /// and a construction that omits it leaves none.
+    /// Whether omission without a default yields none. This is distinct from an explicitly
+    /// optional type: only the field's optional marker grants this omission behavior.
     pub(crate) sponte: bool,
 }
 
 impl Emitter<'_> {
-    /// The element's C spelling, using the program's collected genus names.
+    /// Spell list element storage, using a `faber_elem_<genus>` alias for genus pointers.
+    /// Returns an unsupported error if a genus has not been collected; records no helper needs.
     pub(crate) fn elem_c_type(&self, elem: Elem) -> Result<String, CodegenError> {
         Ok(match elem {
             Elem::Int => "int64_t".to_owned(),
@@ -101,7 +126,8 @@ impl Emitter<'_> {
         })
     }
 
-    /// The family suffix, including the collected C name for a genus.
+    /// Spell a runtime list-family suffix, retaining raw-bits and width distinctions.
+    /// Genus suffixes use their claimed C names; an uncollected genus is an error.
     pub(crate) fn elem_suffix(&self, elem: Elem) -> Result<String, CodegenError> {
         Ok(match elem {
             Elem::Int => "i64".to_owned(),
@@ -120,12 +146,17 @@ impl Emitter<'_> {
         })
     }
 
-    /// The pointer type of a family whose spelling may depend on a genus.
+    /// Spell a pointer to list-family storage; sets share this representation.
+    /// Propagates missing-genus errors from suffix lookup without requesting the family.
     pub(crate) fn elem_list_c_pointer(&self, elem: Elem) -> Result<String, CodegenError> {
         Ok(format!("faber_list_{} *", self.elem_suffix(elem)?))
     }
 
-    /// The C spelling of a class.
+    /// Spell a classified storage type without declaring it or requesting runtime support.
+    ///
+    /// Pointer optionals reuse payload pointers and `NULL`; scalar optionals use runtime structs.
+    /// Function values use the selected arena ABI. Returns an unsupported error for a missing
+    /// genus, invalid function signature, or storage class without an implemented C spelling.
     pub(crate) fn c_type(&self, ty: Ty) -> Result<String, CodegenError> {
         if let Ty::List(elem) | Ty::Set(elem) = ty {
             return self.elem_list_c_pointer(elem);
@@ -151,9 +182,11 @@ impl Emitter<'_> {
         }
     }
 
-    /// `ret (*)(faber_arena *, params…)`: a function value is a C function
-    /// pointer. Every generated function takes the hidden arena first when the
-    /// program allocates, so the pointer type carries it too.
+    /// Spell a function pointer using a `Type::Func` ID from this pass's type arena.
+    ///
+    /// The hidden arena, when enabled, must match direct-call signatures. Returns an unsupported
+    /// error if the ID does not name a function or any parameter/result cannot be classified.
+    /// The classifier is expected to have rejected unsupported effects before this point.
     fn func_c_type(&self, id: u32) -> Result<String, CodegenError> {
         let radix_types::Type::Func(sig) = self.types.get(radix_types::TypeId(id)) else {
             return Err(unsupported("function value without a signature"));
@@ -174,10 +207,11 @@ impl Emitter<'_> {
         Ok(format!("{ret_text} (*)({})", slots.join(", ")))
     }
 
-    /// The declaration of `name` with class `ty`. An immutable binding is
-    /// `const` at the top: `const int64_t x`, `const char *const s`,
-    /// `g_Point *const p` (the pointer is fixed; a genus's fields stay
-    /// writable, as Faber's are).
+    /// Format a declarator for a caller-supplied valid C name, without initializer or semicolon.
+    ///
+    /// Immutable scalar bindings gain `const`; immutable pointer bindings fix the pointer, not
+    /// the pointed-to object's fields. Function-pointer declarators insert the name inside `(*)`
+    /// and currently ignore `mutable`. Propagates storage-spelling errors and requests no helpers.
     pub(crate) fn declare(
         &self,
         ty: Ty,
@@ -199,8 +233,13 @@ impl Emitter<'_> {
         })
     }
 
-    /// Record a genus: its C name, its fields, and its method names. Method
-    /// signatures are recorded with the functions.
+    /// Collect a class layout under its module-local definition ID before writing any bodies.
+    ///
+    /// Claims file-scope and member names, separates type-level constants, and wraps fields with
+    /// an optional marker. Method IDs are retained here; `items` collects their signatures later.
+    /// Rejects generics, non-ignorable annotations, constants without values, unsupported field
+    /// types, and optional markers without a supported optional representation. On error the
+    /// pass may have claimed names or requirements; the caller must abort rather than retry it.
     pub(crate) fn collect_genus(
         &mut self,
         def_id: DefId,
@@ -223,9 +262,8 @@ impl Emitter<'_> {
                 return Err(unsupported("field annotation"));
             }
             if field.is_static() {
-                // A type-level constant: `const T X = e`, read through the
-                // type name. It is never an instance member; its value is a
-                // folded compile-time fact.
+                // Type-level constants need separate file-scope storage, not a slot in every
+                // instance. Defer their initializer emission until method signatures are known.
                 let Some(init) = &field.init else {
                     return Err(unsupported("class constant without a value"));
                 };
@@ -295,7 +333,12 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// The forward `typedef`s and the struct bodies of every genus.
+    /// Emit forward typedefs, required genus-list family aliases, and struct bodies in `order`.
+    ///
+    /// Supply collected definition IDs in declaration order without duplicates; absent IDs are
+    /// silently skipped. Pointer aliases must precede bodies for mutually referring genera.
+    /// Empty classes receive a dummy byte because C forbids empty structs. Enumeration bodies
+    /// come from `enumeration`; unsupported field spellings propagate as errors.
     pub(crate) fn genus_declarations(&mut self, order: &[DefId]) -> Result<String, CodegenError> {
         let mut out = String::new();
         for def_id in order {
@@ -346,15 +389,23 @@ impl Emitter<'_> {
         Ok(out)
     }
 
+    /// Borrow a collected layout, returning a named error instead of inventing an external type.
     fn genus(&self, def_id: DefId) -> Result<&Genus, CodegenError> {
         self.genera
             .get(&def_id)
             .ok_or_else(|| unsupported("genus outside the program"))
     }
 
-    /// `{ x = 1, y = 2 }`: one arena allocation, then the given fields in
-    /// literal order and every omitted field's default, as statements of one
-    /// statement expression, so evaluation is left to right.
+    /// Build an arena object as one C statement expression whose result is the object pointer.
+    ///
+    /// Explicit fields execute in `given` order. Without `base`, omitted fields use defaults or
+    /// optional none in declaration order. With `base`, it is evaluated after explicit fields
+    /// and omitted fields are shallow-copied from it; defaults are bypassed. A `creo` hook, if
+    /// collected, runs after all fields are assigned. Records allocation and any hook call.
+    ///
+    /// Callers provide a class definition and semantically checked, nonduplicate field names.
+    /// Rejects unknown fields, required omissions, incompatible stores, or an unavailable hook
+    /// signature. This method does not recheck duplicate fields or the base expression's class.
     pub(crate) fn construct(
         &mut self,
         def_id: DefId,
@@ -423,8 +474,8 @@ impl Emitter<'_> {
                 .ok();
             }
         }
-        // The `creo` hook runs once on the finished object, after every field
-        // is set (the runner's construction does the same).
+        // The hook must observe a complete object, never partially initialized fields.
+        // Recording it as a call also keeps its generated definition from being marked unused.
         let hook = self
             .genus(def_id)?
             .methods
@@ -446,8 +497,11 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Genus(def_id)).with_effect(effect))
     }
 
-    /// An object literal typed as a genus: `{ x = 1, y = 2 }` lowers to a type
-    /// ascription carrying its entries.
+    /// Adapt a genus-typed object literal to `construct` without changing field order.
+    ///
+    /// Only identifier keys with explicit values and spread bases are accepted; shorthand and
+    /// computed keys are rejected. Analyzed input must enforce any spread-count restriction:
+    /// this adapter retains only the last spread as the base, after gathering explicit entries.
     pub(crate) fn construct_entries(
         &mut self,
         def_id: DefId,
@@ -471,8 +525,11 @@ impl Emitter<'_> {
         self.construct(def_id, &given, base)
     }
 
-    /// A value stored into a field of class `ty`; an unwrapped exact value
-    /// narrows like any unwrapped store.
+    /// Emit and settle a field initializer to the required storage class.
+    ///
+    /// Applies the same checked narrowing/optional wrapping as other stores, then requires the
+    /// matching value class and records its runtime needs. Propagates expression/store errors;
+    /// mismatches are rejected rather than emitted as implicit C conversions.
     pub(crate) fn field_value(
         &mut self,
         value: &HirExpression,
@@ -487,7 +544,9 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
-    /// The field `name` of the genus `base` holds.
+    /// Resolve an instance field from an already classified genus operand.
+    /// Returns cloned metadata, or an unsupported error for a non-genus, missing layout, or
+    /// undeclared field. `name` belongs to this module's interner; no operand is evaluated here.
     pub(crate) fn field_of(&self, base: &Operand, name: Symbol) -> Result<Field, CodegenError> {
         let Value::Genus(def_id) = base.value else {
             return Err(unsupported("field access on a value that is not a genus"));
@@ -501,15 +560,16 @@ impl Emitter<'_> {
             .ok_or_else(|| unsupported("field the genus does not declare"))
     }
 
-    /// `p.x`.
+    /// Emit a member read, checking type-level constants before evaluating an instance base.
+    /// A `Path` to a type can name a collected constant; otherwise delegates to instance lookup.
+    /// Propagates expression, missing-layout, and missing-field errors.
     pub(crate) fn field_read(
         &mut self,
         base: &HirExpression,
         name: Symbol,
     ) -> Result<Operand, CodegenError> {
-        // `Type.NAME` names a type-level constant, not an instance field: the
-        // base is the genus path, not a value. The runner reads the folded
-        // fact through the type.
+        // A type-level constant has its own storage. Resolve it before interpreting the genus
+        // path as an instance, which would try to read storage that a type name does not own.
         if let radix_hir::HirExpressionKind::Path(def_id) = &base.kind {
             let field_name = self.names.resolve_symbol(name).to_owned();
             if let Some((c_name, ty)) = self.class_const(*def_id, &field_name) {
@@ -520,7 +580,8 @@ impl Emitter<'_> {
         self.field_from(&base, name)
     }
 
-    /// The C name and class of a genus's type-level constant, by source name.
+    /// Look up type-level constant storage by exact source spelling.
+    /// `None` means either the genus or the named constant was not collected; no error is emitted.
     fn class_const(&self, def_id: DefId, name: &str) -> Option<(String, Ty)> {
         let genus = self.genera.get(&def_id)?;
         genus
@@ -530,9 +591,14 @@ impl Emitter<'_> {
             .map(|(_, konst)| (konst.c_name.clone(), konst.ty))
     }
 
-    /// One type-level constant of a genus, as its file-scope declaration and
-    /// optional `main` initializer.
-    pub(crate) fn class_constant(
+    /// Emit a genus's constants as `(file_scope_declarations, entry_initializers)`.
+    ///
+    /// All method signatures must already be collected. Literal/folded C initializers are
+    /// placed directly in statics; other expressions become mutable statics assigned before the
+    /// entry body. Unread constants are marked unused to avoid host warning failures. Missing
+    /// genus metadata produces two empty strings. Expression failures and value-class mismatches
+    /// return errors; allocation and type requirements accumulate in this pass.
+    pub(crate) fn class_constants(
         &mut self,
         genus_id: DefId,
         constant_id: DefId,
@@ -573,7 +639,9 @@ impl Emitter<'_> {
         }
     }
 
-    /// The field `name` of an already evaluated genus value.
+    /// Build an instance field read from an existing operand, preserving its effect flag.
+    /// The operand's text is embedded once. Lookup errors propagate; effectful bases invalidate
+    /// the narrow arithmetic fast path because fallback evaluation must not repeat a call.
     pub(crate) fn field_from(
         &mut self,
         base: &Operand,
@@ -582,14 +650,18 @@ impl Emitter<'_> {
         let field = self.field_of(base, name)?;
         let text = format!("({})->{}", base.text, field.c_name);
         let mut operand = Self::cell_read(&text, field.ty).with_effect(base.effect);
-        // A read behind a call is not a pure 64-bit fast-path leaf (C4).
+        // A fallback must not repeat a receiver call just to retry arithmetic at wider precision.
         if base.effect {
             operand.narrow = None;
         }
         Ok(operand)
     }
 
-    /// `p.x ← value` as a statement line.
+    /// Emit a checked field assignment statement, including its terminating semicolon.
+    ///
+    /// Both expressions and the destination field must be supported. Refuses when both base and
+    /// value carry effects because this path does not sequence them and C leaves their relative
+    /// evaluation order unspecified. Other lookup and store errors propagate.
     pub(crate) fn field_write(
         &mut self,
         base: &HirExpression,
@@ -599,7 +671,8 @@ impl Emitter<'_> {
         let base = self.expr(base)?;
         let field = self.field_of(&base, name)?;
         let value = self.field_value(value, field.ty)?;
-        // Which side Faber evaluates first is not pinned for this target yet.
+        // This emission path has no temporary-based sequencing for two effectful operands;
+        // accepting both would expose C's unspecified assignment-operand evaluation order.
         if base.effect && value.effect {
             return Err(unsupported("field assignment with calls on both sides"));
         }
@@ -609,30 +682,27 @@ impl Emitter<'_> {
         ))
     }
 
-    /// Access-control annotations (`@ private`, `@ internal`) and the
-    /// export-surface markers (`@ public`, `@ publica`) have no runtime
-    /// effect — the runner enforces nothing at run time, and the export
-    /// surface only decides what an importer may name — so the target
-    /// ignores them; every other annotation can change meaning and is
-    /// rejected. The en and la spellings both appear, because a braced
-    /// record keeps its authored family name.
+    /// Whether an annotation is ignorable for the active emission route.
+    ///
+    /// Access-control family names in English and Latin are always accepted. Public/export
+    /// markers are accepted only in package mode, where the caller supplies export facts.
+    /// Every other family returns `false`; arguments are not inspected here. Authored family
+    /// spellings survive in some HIR annotations, so both locale spellings are matched.
     pub(crate) fn ignorable_annotation(&self, annotation: &radix_hir::HirAnnotation) -> bool {
         match self.names.resolve_symbol(annotation.family) {
-            // Access control has no runtime effect: the runner enforces
-            // nothing at run time, so a `private` item and an unmarked one
-            // emit the same text.
+            // These visibility families require no C representation. Admission here does not
+            // replace the caller's semantic access checks.
             "private" | "internal" | "privata" | "interna" => true,
-            // The export surface marks what an importer may name. Only
-            // package emission carries that surface (as the assembly's
-            // export facts), so only package emission ignores the marker;
-            // standalone emission keeps the integration-branch refusal.
+            // Ignoring export markers is sound only on the route that supplies the resolved
+            // export surface. Standalone emission has no corresponding package facts.
             "public" | "publica" => self.package_mode,
             _ => false,
         }
     }
 
-    /// A method call on a genus value: the method's function with the
-    /// receiver after the arena.
+    /// Resolve and invoke an instance method, passing the receiver after the optional arena.
+    /// Requires a genus operand and a collected source-name/method-ID pair. Missing metadata and
+    /// method names return unsupported errors; argument and signature checks belong to `invoke`.
     pub(crate) fn genus_method(
         &mut self,
         receiver: Operand,
@@ -655,14 +725,17 @@ impl Emitter<'_> {
         self.invoke(method_def, Some(receiver), args)
     }
 
-    /// Ask for the show function of a genus; it is written after the body.
+    /// Enqueue a display helper once per definition, preserving first-request order.
+    /// Nested fields may grow the same queue while helpers are being written.
     fn need_show(&mut self, def_id: DefId) {
         if !self.shows.contains(&def_id) {
             self.shows.push(def_id);
         }
     }
 
-    /// How `print` and a template hole show a genus.
+    /// Request and name the display helper used by printing and template holes.
+    /// `text` must be an expression for a value of the collected genus. Payload-less enums omit
+    /// the arena argument; other genus helpers take it. A missing genus is an error.
     pub(crate) fn show_genus(&mut self, text: &str, def_id: DefId) -> Result<String, CodegenError> {
         self.need_show(def_id);
         let genus = self.genus(def_id)?;
@@ -674,8 +747,12 @@ impl Emitter<'_> {
         Ok(format!("{}_show({arena}{text})", genus.c_name))
     }
 
-    /// The prototypes and definitions of every show function asked for,
-    /// including the ones a nested genus field asks for while being written.
+    /// Emit `(prototypes, definitions)` for requested display helpers and nested requests.
+    ///
+    /// Requests are deduplicated by `need_show`, so recursive type references terminate this
+    /// emission worklist; this does not establish cycle-safe display at run time. Empty requests
+    /// yield empty strings. Enumeration formatting is delegated; unsupported field display or
+    /// missing metadata returns an error. Generated literals and runtime needs join pass state.
     pub(crate) fn show_functions(&mut self) -> Result<(String, String), CodegenError> {
         let mut prototypes = String::new();
         let mut definitions = String::new();
@@ -734,11 +811,13 @@ impl Emitter<'_> {
         Ok((prototypes, definitions))
     }
 
-    /// Deep-copy functions for the genera a `copy` asked for (R7). The body
-    /// allocates a fresh object and copies every field: a list a fresh array,
-    /// a genus a recursive clone, a scalar / text (immutable) / scalar
-    /// optional by assignment. Nested clones join the worklist as they are
-    /// named, so one call emits the whole closure.
+    /// Emit `(prototypes, definitions)` for requested genus copy helpers.
+    ///
+    /// Each helper allocates an object and copies the recorded fields through `copy_field`.
+    /// Nested genus requests extend the worklist and duplicate definition IDs are emitted once;
+    /// no requests yield empty strings. This worklist deduplication is not run-time object-graph
+    /// memoization: pointer cycles are not tracked by the generated functions. Missing genus
+    /// metadata and unsupported field copies return errors; support requirements accumulate.
     pub(crate) fn copy_functions(&mut self) -> Result<(String, String), CodegenError> {
         let mut prototypes = String::new();
         let mut definitions = String::new();
@@ -779,7 +858,12 @@ impl Emitter<'_> {
         Ok((prototypes, definitions))
     }
 
-    /// One field's deep copy, read from `read`.
+    /// Build a field-copy expression for already addressable source text.
+    ///
+    /// Scalar lists get fresh storage; genera request recursive helpers; supported pointer
+    /// optionals guard `NULL`. Scalar and immutable text representations copy by assignment.
+    /// Lists of genera and optional maps are rejected. Other classes currently reuse `read`
+    /// unchanged, so this helper is not a general guarantee of independent aggregate storage.
     fn copy_field(&mut self, read: &str, ty: Ty) -> Result<String, CodegenError> {
         Ok(match ty {
             Ty::List(elem) => {
@@ -825,14 +909,17 @@ impl Emitter<'_> {
         })
     }
 
-    /// `g_<Name>_copy(faber_a, read)`, requesting the clone.
+    /// Name a genus clone call and append its definition ID to the copy worklist.
+    /// Requires collected metadata; duplicate requests are filtered when definitions are emitted.
     fn genus_copy_call(&mut self, def_id: DefId, read: &str) -> Result<String, CodegenError> {
         let c_name = self.genus(def_id)?.c_name.clone();
         self.copies.push(def_id);
         Ok(format!("{c_name}_copy(faber_a, {read})"))
     }
 
-    /// One field as a genus shows it: text quoted, like a list element.
+    /// Format one field for aggregate display, quoting text rather than printing it bare.
+    /// `read` must be valid C expression text of class `ty`. Records quoting/display requirements
+    /// and propagates unsupported display errors from the ordinary value formatter.
     pub(crate) fn show_field(&mut self, read: &str, ty: Ty) -> Result<String, CodegenError> {
         if ty == Ty::Text {
             self.support.need(Helper::Quoted);

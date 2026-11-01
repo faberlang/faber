@@ -1,10 +1,24 @@
-//! Static runtime-cost classification over MIR conversions.
+//! Static conversion-cost estimates and per-site annotations over validated MIR.
 //!
-//! This module owns the v1 cost-class vocabulary, the revisable cost-basis
-//! table, the pure conversion classifier, and the site walker over
-//! [`ValidatedMir`]. Size amplification, loop membership, and F/U buckets
-//! are walker-applied. Per-function roll-up *rendering* belongs to `faber
-//! cost`; [`cost_rollups`] produces the data.
+//! Owns the relative logarithmic cost vocabulary, revisable family-to-tag table, conversion
+//! classifier, site collection, and per-function summaries. The classifier reads conversion flavor
+//! and semantic types; the walker additionally reads the program and matching type table through
+//! [`ValidatedMir`]. It traces constant-fed bindings, amplifies classes for known element counts,
+//! and marks loop blocks. Reporting, source-file resolution, and rendering belong to `faber cost`.
+//!
+//! These are static estimates, not timings or a whole-program cost model. Calibration against
+//! measured target runtimes is not verified here. Local function calls and most intrinsics have no
+//! site here. Definition calls, provider calls, and unmatched conversions are explicitly uncosted
+//! rather than treated as free. Foldable tags describe this walker's trace, not proof that a later
+//! optimization has removed a conversion. Hotness is a CFG property, not measured frequency. Entry
+//! for loop discovery is the validated MIR entry block `bb0`.
+//!
+//! Inputs must retain coherent function, type, index, and symbol identities. Bare conversion APIs
+//! assume valid type IDs and terminating alias chains; the walker uses validated input instead of
+//! returning diagnostics. All analysis is read-only, with owned result vectors and no I/O or
+//! program execution. [`cost_sites`] preserves traversal order; [`cost_rollups`] groups its
+//! caller's chosen sites without adding omitted functions. Core MIR validation lives in
+//! `crate::validate`.
 
 use crate::figura::i64s_from_literal_index;
 use crate::read_analysis::{
@@ -23,20 +37,25 @@ use radix_lexer::{Span, Symbol};
 use radix_types::{Primitive, Type, TypeTable};
 use std::collections::BTreeMap;
 
-/// Logarithmic cost class. `C0 = 1`, `C1 = 10`, `C2 = 100`, `C3 = 1000`.
+/// A relative cost expressed as a base-ten exponent, not elapsed time or bytes.
 ///
-/// Higher classes exist only through size amplification, which is class
-/// **addition** (`+ round(log10(element_count))`), never multiplication.
+/// `C0` through `C3` denote 1, 10, 100, and 1000 relative cost units. Any `u8` exponent is
+/// representable through [`Self::from_log10`]; amplification adds an exponent and saturates at
+/// `u8::MAX`. Ordering compares exponents, including classes beyond the initial table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CostClass(u8);
 
 impl CostClass {
+    /// Baseline class: one relative cost unit (exponent zero).
     pub const C0: Self = Self(0);
+    /// Ten relative cost units (exponent one).
     pub const C1: Self = Self(1);
+    /// One hundred relative cost units (exponent two).
     pub const C2: Self = Self(2);
+    /// One thousand relative cost units (exponent three).
     pub const C3: Self = Self(3);
 
-    /// Construct a class from its log10 exponent (`0` → `C0`).
+    /// Construct any representable exponent (`0` means `C0`); no cost-basis lookup is performed.
     #[must_use]
     pub const fn from_log10(log10: u8) -> Self {
         Self(log10)
@@ -54,7 +73,11 @@ impl CostClass {
         10u64.saturating_pow(u32::from(self.0))
     }
 
-    /// Walker-applied size amplification: add `round(log10(element_count))`.
+    /// Add `round(log10(element_count))` to the exponent, saturating at `u8::MAX`.
+    ///
+    /// Counts zero and one leave the class unchanged. Rounding uses an integer comparison against
+    /// the half-decade threshold, so no floating-point computation or platform rounding is
+    /// involved.
     #[must_use]
     pub fn amplify(self, element_count: u64) -> Self {
         Self(self.0.saturating_add(round_log10(element_count)))
@@ -64,15 +87,19 @@ impl CostClass {
 /// Site tag: foldable, uncosted, or a C-class. Every site gets exactly one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CostTag {
-    /// Constant-operand conversio — foldable, costed zero, reported separately.
+    /// Constant-fed conversion according to the operand trace; counted separately at zero cost.
+    /// This does not guarantee that the conversion has actually been folded by an optimizer.
     F,
-    /// Package/runtime call or conversion without intrinsic cost data.
+    /// Definition/provider call or conversion without intrinsic cost data; unknown is not free.
     U,
+    /// A relative cost class, including any size amplification already applied by the walker.
     Class(CostClass),
 }
 
 impl CostTag {
-    /// Walker-applied size amplification. Side buckets (`F`, `U`) stay put.
+    /// Amplify only a class tag using [`CostClass::amplify`]; `F` and `U` remain unchanged.
+    ///
+    /// Counts zero and one do not change any tag. No constant-trace or cost-basis lookup occurs.
     #[must_use]
     pub fn amplify(self, element_count: u64) -> Self {
         match self {
@@ -85,23 +112,36 @@ impl CostTag {
 /// Conversion family keyed by the cost-basis table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CostFamily {
+    /// Cast/proven conversion flavors, or a runtime conversion between numeric scalar types.
     Cast,
+    /// Byte-sequence to integer conversion; type classification does not check window width.
     OctetiWindowUnpack,
+    /// Text-to-integer parsing, including bounded text and sized integer types.
     TextusToNumerus,
+    /// Integer-to-text formatting; floating-point sources do not match this row.
     NumerusToTextus,
+    /// Dynamic `valor` to a struct; checked before the broader JSON/record family.
     GenusRecordExtraction,
+    /// Array/list to tensor or tensor to array/list, independent of element type and shape.
     ListTensor,
+    /// Byte-sequence to vector or vector to byte-sequence conversion.
     RegisterWindow,
+    /// Conversion between two vector types.
     RegisterBridge,
+    /// Array/list to vector or vector to array/list conversion.
     RegisterLista,
+    /// Text-to-regular-expression conversion.
     TextusToRegex,
+    /// Dynamic `valor` to JSON, or JSON to a struct.
     ValorJson,
+    /// Operand-trace override used by the walker, never returned by the type-pair classifier.
     ConstantOperand,
+    /// Unmatched conversion or definition/provider call without intrinsic cost information.
     UnknownExtern,
 }
 
 impl CostFamily {
-    /// v1 families in table order.
+    /// All families in cost-basis table order; includes walker-only and uncosted families.
     pub const ALL: [Self; 13] = [
         Self::Cast,
         Self::OctetiWindowUnpack,
@@ -119,77 +159,83 @@ impl CostFamily {
     ];
 }
 
-/// One revisable cost-basis entry. Pass logic looks up this table; it does not
-/// hard-code class numbers beside family predicates.
+/// One revisable cost-basis entry. Pass logic looks up this table; it does not hard-code class
+/// numbers beside family predicates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CostBasisRow {
+    /// Conversion or call category for lookup; each current family has one row.
     pub family: CostFamily,
+    /// Intrinsic tag before operand tracing, size amplification, or hotness annotation.
     pub tag: CostTag,
 }
 
-/// Initial cost basis (operator-revisitable). One table, not scattered arms.
+/// Initial relative estimates, centralized so a family can be reweighted without changing matching.
+///
+/// These entries are not target-specific measurements. Each current family occurs once;
+/// [`basis_tag`] uses the first matching row and returns [`CostTag::U`] if a family has no row.
 pub const COST_BASIS: &[CostBasisRow] = &[
-    // Register op: `∷` / width / int↔float scalar. No allocation, no scan.
+    // Model casts as baseline register work, without allocation or scanning in the estimate.
     CostBasisRow {
         family: CostFamily::Cast,
         tag: CostTag::Class(CostClass::C0),
     },
-    // Fixed 2/4/8-byte `octeti` window unpack into `W via Be/Le`.
+    // Model byte-window unpacking as fixed register work; the classifier does not inspect width.
     CostBasisRow {
         family: CostFamily::OctetiWindowUnpack,
         tag: CostTag::Class(CostClass::C0),
     },
-    // Bounded text parse (`textus ↦ numerus`, including Hex/Bin/Oct).
+    // Text parsing receives one decade above register work; input text length is not measured.
     CostBasisRow {
         family: CostFamily::TextusToNumerus,
         tag: CostTag::Class(CostClass::C1),
     },
-    // Bounded text format (`numerus ↦ textus`).
+    // Give integer formatting the same baseline as integer parsing.
     CostBasisRow {
         family: CostFamily::NumerusToTextus,
         tag: CostTag::Class(CostClass::C1),
     },
-    // Shallow per-field copy (`struct_defaults` / valor → genus).
+    // Model record extraction as a shallow per-field copy, without counting individual fields.
     CostBasisRow {
         family: CostFamily::GenusRecordExtraction,
         tag: CostTag::Class(CostClass::C1),
     },
-    // Allocate + elementwise copy. Walker adds `+log10(N)` when shape is static.
+    // Account for allocation and elementwise copying; the walker adds rounded log10 of a known
+    // size.
     CostBasisRow {
         family: CostFamily::ListTensor,
         tag: CostTag::Class(CostClass::C2),
     },
-    // Register window: `octeti<N> ↦ vector<T, N/width>` in, `vector<T, size N> ↦ octeti<N>` out.
+    // Model byte/vector windows as register work rather than allocated collection copies.
     CostBasisRow {
         family: CostFamily::RegisterWindow,
         tag: CostTag::Class(CostClass::C0),
     },
-    // Register op: `vector<T, size N> ↦ vector<U, size N>` element bridge. No allocation.
+    // Model vector element bridging as register work; vector width is not amplified by the walker.
     CostBasisRow {
         family: CostFamily::RegisterBridge,
         tag: CostTag::Class(CostClass::C0),
     },
-    // Allocate + elementwise copy (`vector<T, size N> ↦ lista<T>`, `lista<T, magnitudo N> ↦ vector<T, size N>`).
+    // List/vector bridging carries the same allocation/copy baseline as list/tensor conversion.
     CostBasisRow {
         family: CostFamily::RegisterLista,
         tag: CostTag::Class(CostClass::C2),
     },
-    // Allocation-heavy compile of a bounded pattern (`textus ↦ regex`).
+    // Regular-expression compilation gets an allocation-heavy baseline, not a pattern-length model.
     CostBasisRow {
         family: CostFamily::TextusToRegex,
         tag: CostTag::Class(CostClass::C2),
     },
-    // Full-tree walk + transform (`valor ↦ json` / `json ↦` genus).
+    // Model JSON conversion as a full-tree walk and transformation, without measuring tree size.
     CostBasisRow {
         family: CostFamily::ValorJson,
         tag: CostTag::Class(CostClass::C3),
     },
-    // Operand traceable to a constant / literal-fed local. Walker-applied.
+    // Keep constant-fed sites visible in their own bucket rather than silently dropping them.
     CostBasisRow {
         family: CostFamily::ConstantOperand,
         tag: CostTag::F,
     },
-    // Extern dispatch without intrinsic cost data. Never silently free.
+    // Missing intrinsic data must remain unknown, never silently become zero cost.
     CostBasisRow {
         family: CostFamily::UnknownExtern,
         tag: CostTag::U,
@@ -205,19 +251,32 @@ pub fn basis_tag(family: CostFamily) -> CostTag {
         .map_or(CostTag::U, |row| row.tag)
 }
 
-/// Intrinsic tag of a conversion from flavor + type pair.
+/// Return the intrinsic estimate for a conversion's flavor and alias-resolved semantic types.
 ///
-/// Does not trace operands (`F` is [`foldable_tag`]) and does not apply size
-/// amplification ([`amplify_class`] / [`CostClass::amplify`]).
+/// Does not validate conversion legality, inspect operands, or apply size amplification. Constant
+/// tracing belongs to [`cost_sites`]; direct callers can apply [`amplify_class`] separately.
+/// Unmatched type pairs return [`CostTag::U`]. Layout IDs and conversion parameters are ignored.
+///
+/// # Panics
+///
+/// Panics if a consulted semantic type ID or alias target is outside `types`. The caller must also
+/// supply acyclic alias chains; alias resolution has no cycle detection.
 #[must_use]
 pub fn classify_conversion(conversion: &MirConversion, types: &TypeTable) -> CostTag {
     basis_tag(conversion_family(conversion, types))
 }
 
-/// Family of a conversion from `flavor`, `source_ty`, and `target_ty`.
+/// Classify a conversion by flavor first, then by its alias-resolved source and target types.
 ///
-/// Never returns [`CostFamily::ConstantOperand`] — that row is operand-trace
-/// and belongs to the walker via [`foldable_tag`].
+/// `Cast` and `Proven` flavors match [`CostFamily::Cast`] without consulting types. Other flavors
+/// use ordered type predicates, ignoring layout, conversion parameters, and recovery facts. No
+/// match yields [`CostFamily::UnknownExtern`], not a legality error. Never returns
+/// [`CostFamily::ConstantOperand`]; operand tracing is separate from type classification.
+///
+/// # Panics
+///
+/// Panics if a consulted semantic type ID or alias target is outside `types`. Alias chains must
+/// terminate; this function does not detect cycles.
 #[must_use]
 pub fn conversion_family(conversion: &MirConversion, types: &TypeTable) -> CostFamily {
     if matches!(
@@ -264,26 +323,29 @@ pub fn conversion_family(conversion: &MirConversion, types: &TypeTable) -> CostF
     CostFamily::UnknownExtern
 }
 
-/// `F` tag from the [`CostFamily::ConstantOperand`] basis row. Walker applies
-/// this when the operand traces to `MirOperand::Constant` / a literal-fed local.
+/// `F` tag from the [`CostFamily::ConstantOperand`] basis row. Walker applies this when its operand
+/// trace identifies a constant-fed binding, not only a direct literal.
 #[must_use]
 pub fn foldable_tag() -> CostTag {
     basis_tag(CostFamily::ConstantOperand)
 }
 
-/// `U` tag from the [`CostFamily::UnknownExtern`] basis row. Walker applies
-/// this for package or runtime calls without intrinsic cost data.
+/// `U` tag from the [`CostFamily::UnknownExtern`] basis row. Walker applies this for
+/// definition/provider calls without intrinsic cost data.
 #[must_use]
 pub fn uncosted_tag() -> CostTag {
     basis_tag(CostFamily::UnknownExtern)
 }
 
-/// Walker-applied size amplification: `intrinsic + round(log10(element_count))`.
+/// Add a rounded base-ten size exponent to `intrinsic`, with saturating class arithmetic.
+///
+/// Counts zero and one do not amplify. See [`CostClass::amplify`] for the rounding contract.
 #[must_use]
 pub fn amplify_class(intrinsic: CostClass, element_count: u64) -> CostClass {
     intrinsic.amplify(element_count)
 }
 
+/// Resolve semantic aliases only; IDs must belong to this table and alias chains must terminate.
 fn type_kind(types: &TypeTable, ty: MirType) -> &Type {
     let mut id = ty.semantic_id();
     loop {
@@ -294,6 +356,9 @@ fn type_kind(types: &TypeTable, ty: MirType) -> &Type {
     }
 }
 
+// These predicates consume already alias-resolved types. They deliberately classify broad families,
+// not conversion legality: widths, element types, bounds, and conversion parameters are not
+// checked.
 fn is_textus(ty: &Type) -> bool {
     matches!(
         ty,
@@ -370,6 +435,7 @@ fn round_log10(element_count: u64) -> u8 {
     let floor = u8::try_from(element_count.ilog10()).unwrap_or(u8::MAX);
     let pow = u128::from(10u64.saturating_pow(u32::from(floor)));
     let n = u128::from(element_count);
+    // Squaring compares n with 10^floor * sqrt(10) exactly, avoiding floating-point log rounding.
     let rounds_up = n.saturating_mul(n) >= pow.saturating_mul(pow).saturating_mul(10);
     floor.saturating_add(u8::from(rounds_up))
 }
@@ -379,51 +445,76 @@ fn round_log10(element_count: u64) -> u8 {
 pub enum CostSiteKind {
     /// `MirIntrinsic::Convert` runtime call.
     Convert,
-    /// Package `Call`/`TryCall` to a `Definition` callee, or a `Provider`
-    /// runtime call — no intrinsic cost data.
+    /// `Call`/`TryCall` to a `Definition` callee, or a `Provider` runtime call. These are uncosted
+    /// even when a local body shares the definition identity.
     ExternCall,
 }
 
-/// One cost site in a [`ValidatedMir`] program.
+/// One conversion or uncosted call site copied from a [`ValidatedMir`] program.
 ///
-/// **Span decider (U2):** `Span` is a byte range with no file id. MIR does
-/// not carry a multi-file def→path map; diagnostics attach `file` separately
-/// via `Diagnostic::with_source_context`. v1 records `function` + optional
-/// `source` [`DefId`] + the statement/terminator span. `faber cost` renders the
-/// path through that existing diagnostics context, not a new package-relative
-/// span type.
+/// IDs remain scoped to that program and its companion arenas. `span` is only a byte range, not a
+/// file identity: consumers need a separate source map/context to render a path. `source` and
+/// `name` are optional function metadata, not substitutes for that mapping. Full multi-file path
+/// resolution is not established by this record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CostSite {
+    /// Containing function ID in the analyzed MIR program.
     pub function: MirFunctionId,
+    /// Source definition of the containing function; `None` for a source-less function.
     pub source: Option<DefId>,
+    /// Containing function name in the matching interner; `None` when unnamed.
     pub name: Option<Symbol>,
+    /// Containing block ID, local to `function`.
     pub block: MirBlockId,
+    /// Statement or terminator byte range; carries no source-file identity.
     pub span: Span,
+    /// Whether this records a conversion or an uncosted definition/provider call.
     pub kind: CostSiteKind,
+    /// Type/flavor family before any constant-fed override; extern sites use `UnknownExtern`.
     pub family: CostFamily,
+    /// Final classification after constant tracing and available size amplification.
     pub tag: CostTag,
+    /// Whether the block is in the loop-member set found from DFS back edges reachable from `bb0`.
     pub hot: bool,
+    /// Literal tensor extent product or bounded-array capacity, source preferred over target.
+    /// `None` means no supported static count (also used for extern calls); zero is retained.
+    /// Products saturate at `u64::MAX`; this is a type bound, not necessarily live list length.
     pub element_count: Option<u64>,
 }
 
-/// Per-function roll-up: dominant class plus per-class histogram.
+/// Per-function maximum cost class and histogram over the supplied sites, not an execution total.
 ///
-/// Rendering (human/JSON) is U3's concern; this is the data.
+/// Foldable and uncosted sites are separate counters and do not contribute a class. Hotness is
+/// counted independently, so a hot site is also included in exactly one tag bucket. Rendering and
+/// any filtering before aggregation belong to the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CostFunctionRollup {
+    /// Function whose supplied sites were summarized.
     pub function: MirFunctionId,
+    /// Largest class seen, not the most frequent; `None` when all sites are `F` or `U`.
     pub dominant: Option<CostClass>,
+    /// Nonempty class buckets and site counts in ascending exponent order; empty with no classes.
     pub class_histogram: Vec<(CostClass, usize)>,
+    /// Number of supplied sites tagged `F`.
     pub foldable: usize,
+    /// Number of supplied sites tagged `U`; unknown cost is not folded into a numeric estimate.
     pub uncosted: usize,
+    /// Number of supplied loop-member sites, regardless of tag.
     pub hot: usize,
 }
 
-/// Enumerate conversion sites and uncosted extern calls over `validated`.
+/// Enumerate conversion statements and uncosted definition/provider calls in validated MIR.
 ///
-/// Convert sites get an intrinsic class from [`classify_conversion`], then
-/// F (constant/literal-fed operand), size amplification, and a loop-member
-/// hot tag. Package `Definition` calls and `Provider` runtime calls are U.
+/// Results follow function order, then block order, then statement order, with a block's `TryCall`
+/// site last. All stored blocks are scanned, not only reachable ones. Local `Function`, closure,
+/// and value callees and other intrinsics produce no site. Empty input or no matching operations
+/// yields an empty vector; functions without sites get no placeholder.
+///
+/// For each conversion, preserve the type/flavor family, then choose `F` when the first argument
+/// traces as constant-fed, otherwise amplify the intrinsic tag using a supported static count.
+/// Hotness is independent of tag and uses DFS back edges from `bb0` plus predecessor walks, not
+/// trip counts or profiling. This heuristic is not a dominator-based loop proof. No MIR or
+/// validation metadata is modified.
 #[must_use]
 pub fn cost_sites(validated: &ValidatedMir<'_>) -> Vec<CostSite> {
     let types = validated.validation().types.as_table();
@@ -453,7 +544,11 @@ pub fn cost_sites(validated: &ValidatedMir<'_>) -> Vec<CostSite> {
     sites
 }
 
-/// Group [`cost_sites`] by function into dominant class + histogram.
+/// Group supplied sites by function, preserving first occurrence order of functions.
+///
+/// Classes are maximized, not summed; histogram buckets are ascending. Empty input returns an empty
+/// vector, and functions absent from `sites` receive no row. Duplicate sites count twice. Callers
+/// may filter first, but must not mix function-ID namespaces from independent programs.
 #[must_use]
 pub fn cost_rollups(sites: &[CostSite]) -> Vec<CostFunctionRollup> {
     let mut order = Vec::new();
@@ -478,6 +573,7 @@ pub fn cost_rollups(sites: &[CostSite]) -> Vec<CostFunctionRollup> {
         .collect()
 }
 
+/// Keep class buckets separate from `F`/`U`; unknown or foldable costs cannot dominate a class.
 fn rollup_function(function: MirFunctionId, sites: &[&CostSite]) -> CostFunctionRollup {
     let mut counts: BTreeMap<u8, usize> = BTreeMap::new();
     let mut foldable = 0;
@@ -508,6 +604,7 @@ fn rollup_function(function: MirFunctionId, sites: &[&CostSite]) -> CostFunction
     }
 }
 
+/// Borrowed site context shared by statement and terminator adapters; no source-map lookup occurs.
 #[derive(Clone, Copy)]
 struct SiteLoc<'a> {
     function: &'a MirFunction,
@@ -515,6 +612,7 @@ struct SiteLoc<'a> {
     hot: bool,
 }
 
+/// Record only conversions, providers, and definition calls; all other statement costs are omitted.
 fn site_from_statement(
     loc: SiteLoc<'_>,
     statement: &MirStatement,
@@ -543,6 +641,7 @@ fn site_from_statement(
     }
 }
 
+/// Only definition `TryCall` terminators have a site; normal/error edges do not add separate costs.
 fn site_from_terminator(
     loc: SiteLoc<'_>,
     terminator: &MirTerminatorKind,
@@ -554,6 +653,7 @@ fn site_from_terminator(
     is_extern_callee(callee).then(|| extern_site(loc, span))
 }
 
+/// Preserve the intrinsic family even when operand tracing replaces the tag with `F`.
 fn convert_site(
     loc: SiteLoc<'_>,
     span: Span,
@@ -588,6 +688,7 @@ fn convert_site(
     }
 }
 
+/// Represent missing intrinsic cost explicitly as `U`, with no static element count.
 fn extern_site(loc: SiteLoc<'_>, span: Span) -> CostSite {
     CostSite {
         function: loc.function.id,
@@ -603,17 +704,21 @@ fn extern_site(loc: SiteLoc<'_>, span: Span) -> CostSite {
     }
 }
 
+/// Definition identity is the external-cost boundary here, not the emitted name or call effects.
 fn is_extern_callee(callee: &MirCallee) -> bool {
     matches!(callee, MirCallee::Definition { .. })
 }
 
+/// Prefer a supported source extent, falling back to target only when no source count is available.
 fn conversion_element_count(conversion: &MirConversion, types: &TypeTable) -> Option<u64> {
     static_element_count(conversion.source_ty, types)
         .or_else(|| static_element_count(conversion.target_ty, types))
 }
 
-/// Literal tensor/list element count — same index facts [`crate::static_shape_fold`]
-/// reads via [`i64s_from_literal_index`].
+/// Read literal tensor dimensions or bounded-array capacity using shared index resolution.
+///
+/// Unsupported shapes and negative dimensions yield `None`; overflow saturates rather than making
+/// an oversized aggregate appear cheap. Vectors and unbounded/ranged arrays have no count here.
 fn static_element_count(ty: MirType, types: &TypeTable) -> Option<u64> {
     let shape = match type_kind(types, ty) {
         Type::Tensor(_, shape) => *shape,
@@ -628,12 +733,18 @@ fn static_element_count(ty: MirType, types: &TypeTable) -> Option<u64> {
     Some(product)
 }
 
+/// Function-wide constant-fed local/temp sets and assignment-value IDs used by operand tracing.
 struct Foldable {
     locals: FxHashSet<MirLocalId>,
     temps: FxHashSet<MirTempId>,
     values: FxHashSet<MirValueId>,
 }
 
+/// Iterate stored statements until membership stabilizes, without CFG order or dominance analysis.
+///
+/// Parameters start tainted. A non-foldable write permanently taints its destination local or whole
+/// temp, so a later literal write cannot restore it. Value IDs are accumulated separately. This is
+/// a limited trace for tagging, not constant evaluation or proof that a conversion is eliminated.
 fn foldable_bindings(function: &MirFunction) -> Foldable {
     let params: FxHashSet<MirLocalId> = function.params.iter().map(|param| param.local).collect();
     let mut foldable = Foldable {
@@ -662,6 +773,10 @@ fn foldable_bindings(function: &MirFunction) -> Foldable {
     foldable
 }
 
+/// Accumulate a foldable assignment-value ID, then update the destination binding classification.
+///
+/// Local destinations are identified by base even when projected; temp destinations are tracked
+/// only when unprojected. The returned change flag covers foldable-set membership, not new taints.
 fn absorb_statement(
     function: &MirFunction,
     statement: &MirStatement,
@@ -688,6 +803,10 @@ fn absorb_statement(
     changed
 }
 
+/// Trace operand assignments, constant-fed aggregate fields, and the first argument of conversions.
+///
+/// Ordinary calls and other runtime intrinsics are not evaluated, even if their inputs are
+/// constant.
 fn statement_source_foldable(
     function: &MirFunction,
     statement: &MirStatement,
@@ -709,6 +828,7 @@ fn statement_source_foldable(
     }
 }
 
+/// Never admit parameters; any non-foldable source permanently excludes this local from the set.
 fn consider_local(
     id: MirLocalId,
     src_foldable: bool,
@@ -723,6 +843,7 @@ fn consider_local(
     !tainted_locals.contains(&id) && foldable.locals.insert(id)
 }
 
+/// Track whole temps only; a non-foldable write taints the slot and removes current membership.
 fn consider_temp_place(
     place: &MirPlace,
     src_foldable: bool,
@@ -742,6 +863,8 @@ fn consider_temp_place(
     foldable.temps.remove(&id)
 }
 
+/// Follow operand copies only; arithmetic, closures, extents, and options are not
+/// constant-evaluated.
 fn value_is_foldable(value: &MirValue, function: &MirFunction, foldable: &Foldable) -> bool {
     match &value.kind {
         MirValueKind::Operand(operand) => operand_is_foldable(operand, function, foldable),
@@ -753,6 +876,7 @@ fn value_is_foldable(value: &MirValue, function: &MirFunction, foldable: &Foldab
     }
 }
 
+/// Require every stored operand, including spreads and keyed keys; an empty aggregate qualifies.
 fn aggregate_operands_foldable(
     aggregate: &MirAggregate,
     function: &MirFunction,
@@ -773,6 +897,8 @@ fn aggregate_operands_foldable(
     }
 }
 
+/// Recognize constants and recorded bindings; bare temps can also follow the shared local-copy
+/// trace.
 fn operand_is_foldable(operand: &MirOperand, function: &MirFunction, foldable: &Foldable) -> bool {
     match operand {
         MirOperand::Constant(_) => true,
@@ -786,6 +912,9 @@ fn operand_is_foldable(operand: &MirOperand, function: &MirFunction, foldable: &
     }
 }
 
+/// Use a local base's membership even for projections; temp places must be unprojected.
+///
+/// Projection/index operands are not independently checked by this helper.
 fn place_operand_foldable(operand: &MirOperand, foldable: &Foldable) -> bool {
     if let Some(local) = operand_local(operand) {
         return foldable.locals.contains(&local);
@@ -799,6 +928,7 @@ fn place_operand_foldable(operand: &MirOperand, foldable: &Foldable) -> bool {
     matches!(place.base, MirPlaceBase::Temp(temp) if foldable.temps.contains(&temp))
 }
 
+/// Build CFG adjacency once, then union predecessor walks for DFS back edges reachable from `bb0`.
 fn loop_member_blocks(function: &MirFunction) -> FxHashSet<MirBlockId> {
     if function.blocks.is_empty() {
         return FxHashSet::default();
@@ -819,6 +949,7 @@ fn loop_member_blocks(function: &MirFunction) -> FxHashSet<MirBlockId> {
     members
 }
 
+/// DFS lifecycle: unvisited, on the active stack, or fully explored.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DfsColor {
     White,
@@ -826,6 +957,7 @@ enum DfsColor {
     Black,
 }
 
+/// Use an explicit DFS stack to report edges to gray ancestors without recursive stack growth.
 fn dfs_back_edges(
     entry: MirBlockId,
     successors: &FxHashMap<MirBlockId, Vec<MirBlockId>>,
@@ -854,6 +986,10 @@ fn dfs_back_edges(
     back_edges
 }
 
+/// Include the head and walk backwards from the tail, stopping at blocks already in the shared set.
+///
+/// A self-edge contributes only its head. No dominance test is performed before the predecessor
+/// walk.
 fn collect_natural_loop(
     tail: MirBlockId,
     head: MirBlockId,

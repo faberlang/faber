@@ -1,8 +1,10 @@
 //! Retained line comments and line breaks at syntax boundaries.
 //!
-//! The parser copies lexer trivia into ordered lists on statements and
-//! declarations, or into block/program end trivia before `}` or EOF. An empty
-//! list means no trivia was retained at that boundary, not an absent AST node.
+//! The parser copies lexer trivia into `leading_trivia` lists on statements
+//! and declarations, or into `end_trivia` lists held by programs, executable
+//! blocks, and class/schema declaration bodies before their consuming `}` or
+//! EOF. An empty list means no trivia was retained at that boundary, not an
+//! absent AST node.
 //! This module defines payloads only; attachment and completeness checks belong
 //! to `radix-parser`, and conversion to HIR presentation belongs to
 //! `radix-semantic` lowering in `lower/mod.rs`.
@@ -29,7 +31,9 @@ pub enum Trivia {
 /// A single `#` line comment, with payload and source extent kept separately.
 ///
 /// The lexer removes the marker and trims trailing whitespace from the interned
-/// text. Use the span and original source when the exact token bytes matter.
+/// text. `#` is the only comment form and only opens a logical line: a mid-line
+/// `#` after code is a lexical error, so every retained comment is line-leading
+/// trivia. Use the span and original source when the exact token bytes matter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentLine {
     /// Payload after `#`, without the line break, resolved by the lexer interner.

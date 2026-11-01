@@ -12,11 +12,8 @@
 
 use super::types::{BufferId, BufferIdentity, BufferVersion, LaunchId};
 
-/// Owned buffer/version access view derived by `DeviceProgram::buffer_registry`.
-///
-/// For a validated program, each ID has one consistent identity and one row per version. This
-/// type is publicly constructible and carries no validation proof; lookups and edge enumeration
-/// use its rows as supplied. An empty registry represents no referenced buffers.
+/// The derived registry of every buffer, version, and data-flow edge in a
+/// device program (see `DeviceProgram::buffer_registry`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BufferRegistry {
     /// Buffer rows in first-reference order when derived from a program.
@@ -42,8 +39,12 @@ impl BufferRegistry {
     /// writer can pair with an earlier reader, and repeated accesses can produce repeated pairs.
     /// The constructor filters these candidates before creating semantic dependencies.
     ///
-    /// Order follows buffer rows, version rows, writers, then readers. Without a writer or a
-    /// distinct reader a version contributes no pairs; an empty registry returns an empty vector.
+    /// This is the generalized `InterKernelBufferIdentity` concept: the WGSL
+    /// descriptor maps positional output (kernel, binding) pairs to input
+    /// pairs; here an edge is a declared buffer identity + content version,
+    /// attributed to the launching that produce and consume it. Self-edges
+    /// (a launch that both writes and reads the same version) are excluded —
+    /// they are intra-kernel access, not inter-kernel flow.
     #[must_use]
     pub fn data_flow_pairs(&self) -> Vec<DataFlowPair> {
         let mut pairs = Vec::new();

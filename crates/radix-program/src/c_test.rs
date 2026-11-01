@@ -344,6 +344,35 @@ fn two_units_spelling_one_c_file_name_refuse_by_name() {
     );
 }
 
+#[test]
+fn case_only_unit_file_collisions_refuse_portable_builds() {
+    let dir = temp_dir("case-insensitive-unit-file-collision");
+    write_units(
+        &dir,
+        &[
+            (
+                "a_b.fab",
+                "@ public\nfn first() → int {\n    return 11\n}\n",
+            ),
+            (
+                "a/B.fab",
+                "@ public\nfn second() → int {\n    return 22\n}\n",
+            ),
+            (
+                "main.fab",
+                "import from \"./a_b\" flat\nimport from \"./a/B\" nested\n\nmain {\n    print flat.first()\n    print nested.second()\n}\n",
+            ),
+        ],
+    );
+    let diagnostics = build_units(&dir, &Config::default().with_target(Target::HirC))
+        .expect_err("case-only generated file names must refuse before writing");
+    assert_eq!(
+        issue_of(&diagnostics),
+        "package_c_unit_file_collision",
+        "{diagnostics:#?}"
+    );
+}
+
 /// A5: the C package lane answers the warn policy like every package lane —
 /// a warning the policy denies refuses the build.
 #[test]

@@ -1,37 +1,31 @@
-//! Named-field `MessagePack` codec for the FHIR unit artifact (FPF-2).
+//! Named-field MessagePack encoding and validation for FHIR packages.
 //!
-//! Implements the field spec in
-//! `faber/docs/factory/fhir-package-format/spec.md` (FPF-1, faber `0a305c4`)
-//! for the unit schema v6:
+//! The live package entry points take and return [`FhirPackage`]. In memory each module holds
+//! postcard unit bytes; on this wire it holds a nested named unit map instead. Private DTOs bridge
+//! those forms and turn function-fact and GPU-builtin tuple rows into named records. The standalone
+//! MessagePack unit helpers remain internal to this private module; the public unit codec is
+//! [`crate::encode`] / [`crate::decode()`]. Envelope metadata and shared table checks live in
+//! [`crate::package`]; compiler reconstruction lives in `radix-module/src/hir/package.rs`.
 //!
-//! - **§1.1 named fields** — every struct is a `MessagePack` map keyed by the
-//!   serde field names of the defining type; never a compact array.
-//! - **§1.2 versioning** — `schema_version` is a named `uint` field read
-//!   first; mismatch fails closed before the payload is interpreted.
-//! - **§1.3 no float-opcode facts** — the codec emits float opcodes only for
-//!   genuine `f32`/`f64` values; widths, indices, and dtype/shape ids are
-//!   `uint`/`int` per the Rust field type.
-//! - **§1.4 enums** — `{ "tag": <variant name>, ...payload }`; struct-variant
-//!   payload fields are inlined next to `"tag"`, newtype/tuple payloads ride
-//!   under the `"value"` key.
-//! - **§1.5 options** — bare payload for `Some`, `nil` for `None`.
-//! - **§1.6 scalar types** — `uint`/`int` matching the Rust width, `bool`,
-//!   `str`, `bin` for byte payloads.
-//! - **§2 rows 10/13** — the `(DefId, …)` tuple families (`function_facts`
-//!   entries, `gpu_builtins`) are carried as named maps `{ def_id, facts }`
-//!   and `{ def_id, builtin }` per the spec's `MessagePack` type rules.
+//! The serializer writes structs as field-name maps, tuples/sequences as arrays, and enum variants
+//! as maps with a string `tag`. Struct-variant fields are inline; other payloads use `value`.
+//! Options use the bare payload or `nil`. Signed and unsigned integers retain separate opcode
+//! families, floats use float opcodes, and `i128` uses application extension type 1. Byte
+//! serializers use `bin`; an ordinary `Vec<u8>` is still a sequence unless its serde implementation
+//! requests bytes. Multi-byte scalars are big-endian. Supplied collection order is preserved, not
+//! canonicalized.
 //!
-//! Postcard envelope bytes are the retired legacy v1 wire: they fail closed
-//! with the named legacy error
-//! ([`crate::package::FhirPackageError::LegacyPostcardPackage`]) — there is
-//! no fallback decode. The legacy postcard envelope codec itself stays in
-//! [`crate::package`] pinned to v1 for migration reads only.
+//! Decoding first rejects recognized legacy prefixes, then parses one complete owned value tree.
+//! Version and unit-shape gates run before typed deserialization, not before parsing/allocation.
+//! Integrity, source-hash agreement, and package table checks follow. IDs remain unit-local with
+//! their companion tables. No compiler analysis, source reads, dependency acquisition, diagnostic
+//! emission, filesystem writes, or external processes occur here.
 //!
-//! The codec is hand-rolled (no `rmp`/`rmp-serde` dependency): a generic
-//! serde `Serializer` over `MessagePack` bytes and a generic `Deserializer`
-//! over a parsed [`Value`] tree, so the whole directly-serde'd `HirModule`
-//! tree maps without per-type code. Multi-byte scalars are big-endian per
-//! the `MessagePack` specification.
+//! Failures return [`MsgpackError`] without partial output. Nesting is bounded and declared lengths
+//! do not trigger full-sized upfront container allocations, but there is no total memory or element
+//! budget. Serde visitors determine unknown/duplicate field handling; this is not a blanket
+//! strict-key validator. Package encoding validates embedded postcard units, not all envelope
+//! invariants. Platform stack safety at the nesting bound is not verified.
 
 use serde::de::{DeserializeSeed, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor};
 use serde::ser::{
@@ -61,65 +55,66 @@ use std::collections::BTreeMap;
 
 /// Maximum nesting depth accepted when parsing a `MessagePack` document.
 ///
-/// Fail-closed guard against stack exhaustion on hostile input; real unit
-/// artifacts nest far below this.
+/// `read_value` rejects depths greater than this bound, with the root at depth zero. This bounds
+/// parser recursion, not total document size or a verified platform stack allowance.
 const MAX_DEPTH: usize = 1024;
 
 /// `MessagePack` extension type id of a signed 128-bit integer.
 ///
-/// `MessagePack` integers stop at 64 bits, so a Rust `i128` rides the one
-/// project-owned application extension (type ids 0..=127 are application
-/// owned): `fixext 16` (marker `0xd8`), this type id, then the value as 16
-/// bytes of big-endian two's complement. Every `i128` field is written this
-/// way, whatever its magnitude, so the wire form is a function of the Rust
-/// type alone (spec §1.6) and a value never reads back as a narrower `int`.
-/// Any other extension type fails closed.
+/// `MessagePack` integers stop at 64 bits, so a Rust `i128` rides the one project-owned application
+/// extension (type ids 0..=127 are application owned): `fixext 16` (marker `0xd8`), this type id,
+/// then the value as 16 bytes of big-endian two's complement. Every `i128` field is written this
+/// way, whatever its magnitude, so the wire form is a function of the Rust type alone, and a value
+/// never reads back as a narrower `int`. Any other extension type fails closed.
 const I128_EXT_TYPE: u8 = 1;
 
 // ---------------------------------------------------------------------------
 // Error type
 // ---------------------------------------------------------------------------
 
-/// Structured error for the FHIR `MessagePack` unit codec (fail-closed, F7).
+/// Serialization, syntax, compatibility, and integrity failures for the MessagePack codecs.
+///
+/// Decoding returns the first failure and no partial artifact. `Invalid` and `InvalidPackage`
+/// expose their wrapped errors through `std::error::Error::source`; textual encode/decode details
+/// do not. Error display wording mentions units in some shared cases even when decoding a package.
 #[derive(Debug)]
 pub enum MsgpackError {
-    /// Serialization failed (unsupported data shape or oversized length).
+    /// Serialization failed, a declared length was unsupported/oversized, or embedded postcard unit
+    /// conversion failed. Carries detail text rather than a structured unit error.
     Encode(String),
     /// The payload ended before a complete `MessagePack` value was read.
     Truncated,
-    /// The payload is not a spec-conformant `MessagePack` unit value
-    /// (bad marker, non-UTF-8 string, wrong shape, missing named field).
+    /// Invalid syntax or typed shape: unsupported marker/extension, invalid UTF-8, trailing bytes,
+    /// excessive nesting, wrong value kind, missing fields, or a serde visitor rejection.
     Decode(String),
-    /// The unit value carries a schema version this codec does not support
-    /// (F3 ratchet: refuse forward and backward).
+    /// Standalone unit schema version differs from this reader's accepted version.
     UnsupportedSchemaVersion {
-        /// Version encoded in the unit value.
+        /// Rejected input version; values above `u32::MAX` are reported as `u32::MAX`.
         found: u32,
         /// Version this codec accepts.
         expected: u32,
     },
-    /// The unit value carries a wire-shape hash that differs from this
-    /// codec's own derived hash: a serialized type changed without a
-    /// `SCHEMA_VERSION` bump (fail-closed, mirrors the postcard gate).
+    /// A standalone unit's shape hash differs from this reader's derived hash, even though its
+    /// schema version was accepted. Mirrors the postcard unit header gate.
     UnsupportedWireShape {
         /// Shape hash encoded in the unit value.
         found: u64,
         /// Shape hash of this codec's type definitions.
         expected: u64,
     },
-    /// The decoded artifact failed the referential-integrity gate (U2.3).
+    /// A standalone unit failed the artifact referential-integrity validator.
     Invalid(HirArtifactError),
-    /// The package value carries a package schema version this codec does
-    /// not support (fail-closed, mirrors `FhirPackageError`).
+    /// The package value carries a package schema version this codec does not support (fail-closed,
+    /// mirrors `FhirPackageError`).
     UnsupportedPackageSchemaVersion {
-        /// Version encoded in the package value.
+        /// Rejected envelope version; values above `u32::MAX` are reported as `u32::MAX`.
         found: u32,
         /// Version this codec accepts.
         expected: u32,
     },
-    /// The package value failed a package-level gate: embedded-unit version
-    /// manifest, unit validation, source-hash consistency, or the
-    /// module/dependency/link-table checks shared with the postcard path.
+    /// The package value failed a package-level gate: embedded-unit version manifest, unit
+    /// validation, source-hash consistency, or the module/dependency/link-table checks shared with
+    /// the postcard path.
     InvalidPackage(crate::package::FhirPackageError),
 }
 
@@ -180,14 +175,17 @@ impl serde::de::Error for MsgpackError {
 // Owned `MessagePack` value tree
 // ---------------------------------------------------------------------------
 
-/// Owned, self-describing `MessagePack` value (decode intermediate).
+/// Owned syntax tree between byte parsing and typed serde decoding.
+///
+/// Map entries retain input order and duplicate keys; validation is deferred to field lookup and
+/// serde visitors. Strings and byte buffers are owned, so returned artifacts do not borrow input.
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
     Nil,
     Bool(bool),
     Uint(u64),
     Int(i64),
-    /// The project `i128` extension ([`I128_EXT_TYPE`]); never a plain `int`.
+    /// The project `i128` extension (`I128_EXT_TYPE`); never a plain `int`.
     Int128(i128),
     F32(f32),
     F64(f64),
@@ -216,8 +214,8 @@ impl Value {
 // Writer primitives (big-endian, minimal-width per the `MessagePack` spec)
 // ---------------------------------------------------------------------------
 
+/// Emit the smallest unsigned opcode that holds `n`, including positive fixint.
 fn write_uint(out: &mut Vec<u8>, n: u64) {
-    // Minimal-width uint encoding; each marker carries exactly its own width.
     let bytes = n.to_be_bytes();
     if n <= 0x7f {
         out.push(bytes[7]);
@@ -236,7 +234,8 @@ fn write_uint(out: &mut Vec<u8>, n: u64) {
     }
 }
 
-/// Signed opcodes only: the Rust signedness of a field is a wire fact (§1.6).
+/// Emit signed opcodes even for nonnegative values so field signedness survives encoding. Negative
+/// fixint is used only for -32 through -1; nonnegative signed values start with int8.
 fn write_int(out: &mut Vec<u8>, n: i64) {
     if (-32..0).contains(&n) {
         // Negative fixint 0xe0..=0xff is the low byte of -32..=-1 itself.
@@ -256,18 +255,20 @@ fn write_int(out: &mut Vec<u8>, n: i64) {
     }
 }
 
-/// Signed 128-bit integer as the [`I128_EXT_TYPE`] `fixext 16` value.
+/// Signed 128-bit integer as the `I128_EXT_TYPE` `fixext 16` value.
 fn write_i128(out: &mut Vec<u8>, n: i128) {
     out.push(0xd8);
     out.push(I128_EXT_TYPE);
     out.extend_from_slice(&n.to_be_bytes());
 }
 
+/// Preserve the source float width and IEEE bit pattern rather than choosing an integer opcode.
 fn write_f32(out: &mut Vec<u8>, n: f32) {
     out.push(0xca);
     out.extend_from_slice(&n.to_be_bytes());
 }
 
+/// Preserve all 64 float bits, including non-finite payloads; no finite-value policy is applied.
 fn write_f64(out: &mut Vec<u8>, n: f64) {
     out.push(0xcb);
     out.extend_from_slice(&n.to_be_bytes());
@@ -284,6 +285,7 @@ fn len_u16_be(len: u32) -> [u8; 2] {
     [bytes[2], bytes[3]]
 }
 
+/// Prefix a UTF-8 string by byte length, rejecting lengths outside MessagePack's `u32` range.
 fn write_str(out: &mut Vec<u8>, s: &str) -> Result<(), MsgpackError> {
     let len = u32::try_from(s.len())
         .map_err(|_| MsgpackError::Encode("string length exceeds msgpack u32".to_string()))?;
@@ -303,6 +305,8 @@ fn write_str(out: &mut Vec<u8>, s: &str) -> Result<(), MsgpackError> {
     Ok(())
 }
 
+/// Encode an explicit serde byte payload as `bin`, not as an integer array; reject oversized
+/// lengths.
 fn write_bin(out: &mut Vec<u8>, b: &[u8]) -> Result<(), MsgpackError> {
     let len = u32::try_from(b.len())
         .map_err(|_| MsgpackError::Encode("byte length exceeds msgpack u32".to_string()))?;
@@ -320,6 +324,7 @@ fn write_bin(out: &mut Vec<u8>, b: &[u8]) -> Result<(), MsgpackError> {
     Ok(())
 }
 
+/// Prefix a known element count with the smallest array header; reject counts above `u32::MAX`.
 fn write_array_len(out: &mut Vec<u8>, len: usize) -> Result<(), MsgpackError> {
     let len = u32::try_from(len)
         .map_err(|_| MsgpackError::Encode("array length exceeds msgpack u32".to_string()))?;
@@ -335,6 +340,7 @@ fn write_array_len(out: &mut Vec<u8>, len: usize) -> Result<(), MsgpackError> {
     Ok(())
 }
 
+/// Prefix a known pair count with the smallest map header; callers supply exactly that many pairs.
 fn write_map_len(out: &mut Vec<u8>, len: usize) -> Result<(), MsgpackError> {
     let len = u32::try_from(len)
         .map_err(|_| MsgpackError::Encode("map length exceeds msgpack u32".to_string()))?;
@@ -350,7 +356,7 @@ fn write_map_len(out: &mut Vec<u8>, len: usize) -> Result<(), MsgpackError> {
     Ok(())
 }
 
-/// Serializes a [`Value`] tree back to bytes (test seam for wire-shape pins).
+/// Serializes a `Value` tree back to bytes (test seam for wire-shape pins).
 #[cfg(test)]
 fn write_value(out: &mut Vec<u8>, value: &Value) -> Result<(), MsgpackError> {
     match value {
@@ -384,12 +390,14 @@ fn write_value(out: &mut Vec<u8>, value: &Value) -> Result<(), MsgpackError> {
 // Reader primitives
 // ---------------------------------------------------------------------------
 
+/// Advance only after a marker byte is available; an exhausted input is `Truncated`.
 fn read_u8(bytes: &[u8], pos: &mut usize) -> Result<u8, MsgpackError> {
     let b = *bytes.get(*pos).ok_or(MsgpackError::Truncated)?;
     *pos += 1;
     Ok(b)
 }
 
+/// Read a fixed-width scalar body with checked end arithmetic, advancing only on success.
 fn read_exact<const N: usize>(bytes: &[u8], pos: &mut usize) -> Result<[u8; N], MsgpackError> {
     let end = pos
         .checked_add(N)
@@ -401,6 +409,8 @@ fn read_exact<const N: usize>(bytes: &[u8], pos: &mut usize) -> Result<[u8; N], 
     Ok(buf)
 }
 
+/// Decode a marker-selected unsigned width into `usize`, checking host representability. Also used
+/// for unsigned scalar bodies, not just collection lengths.
 fn read_len(bytes: &[u8], pos: &mut usize, marker: u8) -> Result<usize, MsgpackError> {
     // Byte widths: bin8/uint8/str8 → 1; bin16/uint16/str16/array16/map16 → 2;
     // bin32/uint32/str32/array32/map32 → 4; uint64 → 8.
@@ -418,6 +428,9 @@ fn read_len(bytes: &[u8], pos: &mut usize, marker: u8) -> Result<usize, MsgpackE
     usize::try_from(len).map_err(|_| MsgpackError::Decode("length exceeds usize".to_string()))
 }
 
+/// Parse one supported value at the cursor, enforcing the recursive depth bound. Containers
+/// preserve input order; unsupported extension families and markers fail rather than being skipped.
+/// Cursor state on failure is not rolled back, so callers abandon the parse.
 fn read_value(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<Value, MsgpackError> {
     if depth > MAX_DEPTH {
         return Err(MsgpackError::Decode("nesting depth exceeded".to_string()));
@@ -478,8 +491,7 @@ fn read_value(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<Value, Msgp
     }
 }
 
-/// Borrows the next `len` bytes and advances `pos`; a short tail is a
-/// truncation error.
+/// Borrows the next `len` bytes and advances `pos`; a short tail is a truncation error.
 fn read_body<'b>(bytes: &'b [u8], pos: &mut usize, len: usize) -> Result<&'b [u8], MsgpackError> {
     let body = bytes
         .get(*pos..pos.saturating_add(len))
@@ -488,6 +500,7 @@ fn read_body<'b>(bytes: &'b [u8], pos: &mut usize, len: usize) -> Result<&'b [u8
     Ok(body)
 }
 
+/// Require valid UTF-8 for `str`; opaque bytes must use the separate `bin` representation.
 fn read_str(bytes: &[u8], pos: &mut usize, len: usize) -> Result<Value, MsgpackError> {
     let body = read_body(bytes, pos, len)?;
     let s = std::str::from_utf8(body)
@@ -495,6 +508,9 @@ fn read_str(bytes: &[u8], pos: &mut usize, len: usize) -> Result<Value, MsgpackE
     Ok(Value::Str(s.to_string()))
 }
 
+/// Build an ordered array while allocating initially for at most 1024 elements. A hostile declared
+/// count must not cause a huge allocation before any elements are read; successful elements can
+/// still grow the vector without a total size budget.
 fn read_array(
     bytes: &[u8],
     pos: &mut usize,
@@ -508,6 +524,8 @@ fn read_array(
     Ok(Value::Array(items))
 }
 
+/// Build ordered key/value pairs with bounded initial reservation, retaining duplicate keys.
+/// Generic serde maps can have non-string keys; named struct/enum constraints are applied later.
 fn read_map(
     bytes: &[u8],
     pos: &mut usize,
@@ -527,11 +545,14 @@ fn read_map(
 // Generic serde Serializer over `MessagePack` bytes
 // ---------------------------------------------------------------------------
 
+/// Serde adapter that appends to one buffer; it trusts serde's declared compound lengths. Private
+/// entry points discard the buffer on error rather than exposing a partially written value.
 struct Serializer<'a> {
     out: &'a mut Vec<u8>,
 }
 
 impl Serializer<'_> {
+    /// Reborrow the shared output buffer for a child without adding a wrapper value.
     fn elem<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), MsgpackError> {
         value.serialize(Serializer {
             out: &mut *self.out,
@@ -539,13 +560,14 @@ impl Serializer<'_> {
     }
 }
 
-/// Drives element/field serialization into the same output buffer for every
-/// serde compound kind (seq, tuple, map, struct, struct variant).
+/// Drives element/field serialization into the same output buffer for every serde compound kind
+/// (seq, tuple, map, struct, struct variant).
 struct Compound<'a> {
     out: &'a mut Vec<u8>,
 }
 
 impl Compound<'_> {
+    /// Reborrow the shared output buffer for a child without adding a wrapper value.
     fn elem<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), MsgpackError> {
         value.serialize(Serializer {
             out: &mut *self.out,
@@ -744,7 +766,8 @@ impl<'a> serde::Serializer for Serializer<'a> {
         variant_name: &'static str,
         len: usize,
     ) -> Result<Compound<'a>, MsgpackError> {
-        // "tag" plus the inlined struct-variant payload fields (§1.4).
+        // The tag shares the payload map, so its extra pair must be included in the header.
+        // Checked addition keeps an invalid serde field count from wrapping into a shorter map.
         write_map_len(
             &mut *self.out,
             len.checked_add(1).ok_or_else(|| {
@@ -852,6 +875,7 @@ impl SerializeStructVariant for Compound<'_> {
 // ---------------------------------------------------------------------------
 
 impl Value {
+    /// Accept either integer opcode family when its value fits `i64`; do not coerce floats/i128.
     fn as_i64(&self) -> Option<i64> {
         match self {
             Value::Int(n) => Some(*n),
@@ -860,6 +884,8 @@ impl Value {
         }
     }
 
+    /// Accept unsigned or nonnegative signed integer values, but never floats or the i128
+    /// extension.
     fn as_u64(&self) -> Option<u64> {
         match self {
             Value::Uint(n) => Some(*n),
@@ -868,6 +894,7 @@ impl Value {
         }
     }
 
+    /// Refuse positional struct/enum encodings while retaining map entry order for the visitor.
     fn expect_map(self, expected: &str) -> Result<Vec<(Value, Value)>, MsgpackError> {
         match self {
             Value::Map(entries) => Ok(entries),
@@ -878,6 +905,7 @@ impl Value {
     }
 }
 
+/// Owned sequence cursor; exhaustion reports `None`, and tuple length is checked before visiting.
 struct SeqDeserializer {
     iter: std::vec::IntoIter<Value>,
 }
@@ -898,6 +926,9 @@ impl<'de> SeqAccess<'de> for SeqDeserializer {
     }
 }
 
+/// Split each owned pair into serde's key-then-value protocol. `pending_value == None` means no
+/// unread value is staged; requesting one then is an error. Visitors must consume each staged value
+/// before asking for the next key.
 struct MapDeserializer {
     iter: std::vec::IntoIter<(Value, Value)>,
     pending_value: Option<Value>,
@@ -929,6 +960,7 @@ impl<'de> MapAccess<'de> for MapDeserializer {
     }
 }
 
+/// Variant name removed from `tag`, with the remaining map left for payload interpretation.
 struct EnumDeserializer {
     tag: String,
     entries: Vec<(Value, Value)>,
@@ -951,11 +983,15 @@ impl<'de> EnumAccess<'de> for EnumDeserializer {
     }
 }
 
+/// Interpret remaining enum entries according to the variant kind chosen by serde. Unit variants
+/// require no entries; struct variants visit the whole remaining map.
 struct VariantDeserializer {
     entries: Vec<(Value, Value)>,
 }
 
 impl VariantDeserializer {
+    /// Extract the first `value` payload for a tuple/newtype variant; extra entries are not
+    /// checked.
     fn take_value(self) -> Result<Value, MsgpackError> {
         self.entries
             .into_iter()
@@ -1005,6 +1041,9 @@ impl<'de> VariantAccess<'de> for VariantDeserializer {
     }
 }
 
+// Typed decoding does not coerce integers to floats. Integer opcode signedness is accepted when
+// representable, and serde's primitive visitors enforce narrower widths. Only the extension can
+// decode as i128. Unknown-field and duplicate-field policy otherwise belongs to each serde visitor.
 impl<'de> Deserializer<'de> for Value {
     type Error = MsgpackError;
 
@@ -1272,33 +1311,34 @@ impl<'de> Deserializer<'de> for Value {
 }
 
 // ---------------------------------------------------------------------------
-// Unit artifact DTO (spec §2 rows 10/13 tuple-family conversions)
+// Unit artifact DTO (named records for tuple-based side tables)
 // ---------------------------------------------------------------------------
 
-/// Spec §2 row 13: one `gpu_builtins` entry as a named map on the wire.
+/// Replace one `(DefId, GpuBuiltinWire)` row with stable field names on the MessagePack wire.
 #[derive(Serialize, Deserialize)]
 struct GpuBuiltinEntryDto {
     def_id: DefId,
     builtin: GpuBuiltinWire,
 }
 
-/// Spec §2 row 10: one `function_facts.entries` element as a named map.
+/// Replace one `(DefId, FunctionFactWire)` row with a named definition/facts record.
 #[derive(Serialize, Deserialize)]
 struct FunctionFactEntryDto {
     def_id: DefId,
     facts: FunctionFactWire,
 }
 
-/// Spec §2 row 10: the function-fact table with tuple entries widened to
-/// named maps.
+/// Function facts with named rows; `entry == None` retains the absence of entry-block facts.
 #[derive(Serialize, Deserialize)]
 struct FunctionFactTableDto {
     entries: Vec<FunctionFactEntryDto>,
     entry: Option<FunctionFactWire>,
 }
 
-/// Unit-value wire shape: the unit's named keys in declaration order
-/// (`schema_version` first, §1.2), with the two tuple families converted.
+/// Mirror of the artifact's fields with the two tuple-based side tables converted to named rows.
+/// Field declaration order determines writer order; header gates look keys up by name. Keep this
+/// mirror and both conversion directions aligned with `HirArtifact`; the shape hash traces that
+/// artifact, not this DTO, so it does not independently detect DTO-only drift.
 #[derive(Serialize, Deserialize)]
 struct HirArtifactDto {
     schema_version: u32,
@@ -1329,9 +1369,8 @@ struct HirArtifactDto {
 }
 
 impl From<HirArtifact> for HirArtifactDto {
-    /// Consuming form: the package encode path has just decoded the unit
-    /// and needs the DTO once, so every field moves instead of cloning the
-    /// largest object in the compiler.
+    /// Consuming form: the package encode path has just decoded the unit and needs the DTO once, so
+    /// its HIR and companion tables move rather than being cloned.
     fn from(artifact: HirArtifact) -> Self {
         Self {
             schema_version: artifact.schema_version,
@@ -1376,6 +1415,8 @@ impl From<HirArtifact> for HirArtifactDto {
 }
 
 impl From<&HirArtifact> for HirArtifactDto {
+    /// Preserve the caller's artifact for standalone unit encoding, cloning the owned DTO fields.
+    /// Tuple conversion preserves row order and definition identities without reanalysis.
     fn from(artifact: &HirArtifact) -> Self {
         Self {
             schema_version: artifact.schema_version,
@@ -1426,6 +1467,7 @@ impl From<&HirArtifact> for HirArtifactDto {
 }
 
 impl From<HirArtifactDto> for HirArtifact {
+    /// Restore tuple side tables without remapping IDs; callers still owe the integrity checks.
     fn from(dto: HirArtifactDto) -> Self {
         Self {
             schema_version: dto.schema_version,
@@ -1470,14 +1512,12 @@ impl From<HirArtifactDto> for HirArtifact {
 }
 
 // ---------------------------------------------------------------------------
-// Package DTO (FPF-3): envelope with nested named unit values (OQ-3)
+// Package DTO: envelope with nested named unit values
 // ---------------------------------------------------------------------------
 
-/// One module record on the package wire. Identical to
-/// [`FhirPackageModule`] except `unit`, which is the embedded unit's
-/// **nested named value** (a [`HirArtifactDto`] map, spec §1.1), not opaque
-/// nested bytes — the whole package is one `MessagePack` document (OQ-3
-/// ruling, confirmed at FPF-3 dispatch).
+/// Package-wire module metadata with a nested unit map instead of postcard bytes. This keeps the
+/// entire package inspectable as one MessagePack document, while `FhirPackageModule` can continue
+/// to use the public postcard unit codec as its in-memory interchange form.
 #[derive(Serialize, Deserialize)]
 struct FhirPackageModuleDto {
     path: String,
@@ -1491,9 +1531,8 @@ struct FhirPackageModuleDto {
     unit: HirArtifactDto,
 }
 
-/// Package wire shape: the envelope's named keys in declaration order
-/// (`package_schema_version` first, the version prefix gate), modules
-/// carrying nested named unit values.
+/// Package wire shape: the envelope's named keys in declaration order (`package_schema_version`
+/// first, the version prefix gate), modules carrying nested named unit values.
 #[derive(Serialize, Deserialize)]
 struct FhirPackageDto {
     package_schema_version: u32,
@@ -1505,9 +1544,10 @@ struct FhirPackageDto {
 }
 
 impl FhirPackageDto {
-    /// Decodes each module's postcard unit bytes and embeds it as a nested
-    /// named value. Fail-closed: a module whose unit bytes do not decode
-    /// through the unit codec's own gates cannot be embedded.
+    /// Decodes each module's postcard unit bytes and embeds it as a nested named value.
+    /// Fail-closed: a module whose unit bytes do not decode through the unit codec's own gates
+    /// cannot be embedded. Envelope versions, manifest copies, source hashes, and record order are
+    /// copied unchecked; this is not package validation.
     fn from_package(pkg: &FhirPackage) -> Result<Self, MsgpackError> {
         let mut modules = Vec::with_capacity(pkg.modules.len());
         for module in &pkg.modules {
@@ -1539,9 +1579,9 @@ impl FhirPackageDto {
         })
     }
 
-    /// Rehydrates the wire [`FhirPackage`]: per-unit gates first (referential
-    /// integrity, source-hash consistency, postcard re-encode of the unit
-    /// bytes), then the package-level checks shared with the postcard path.
+    /// Restore postcard unit storage after parsed-tree version/shape gates have already passed.
+    /// Check each artifact's integrity and hash agreement before re-encoding; then apply shared
+    /// module, dependency, and link checks. No partial package escapes a later failure.
     fn into_package(self) -> Result<FhirPackage, MsgpackError> {
         use crate::package::DecodedFhirPackageModule;
 
@@ -1613,7 +1653,8 @@ impl FhirPackageDto {
     }
 }
 
-/// Reads a named field from a map value.
+/// Borrow the first matching string-keyed field, or report it missing. Duplicate rejection is not
+/// done here; typed struct deserialization follows the header gates.
 fn named_field<'a>(entries: &'a [(Value, Value)], key: &str) -> Result<&'a Value, MsgpackError> {
     entries
         .iter()
@@ -1622,13 +1663,13 @@ fn named_field<'a>(entries: &'a [(Value, Value)], key: &str) -> Result<&'a Value
         .ok_or_else(|| MsgpackError::Decode(format!("value must carry {key} as a named field")))
 }
 
-/// Version gates read from the parsed package value **before** payload
-/// interpretation (§1.2, fail-closed):
+/// Version gates read from the parsed package value **before** payload deserialization (the
+/// complete untyped tree has already been parsed):
 ///
 /// 1. `package_schema_version` must equal [`PACKAGE_SCHEMA_VERSION`];
-/// 2. every module's `unit_schema_version` manifest copy and its nested
-///    unit's own `schema_version` must equal [`SCHEMA_VERSION`], with
-///    module attribution.
+/// 2. every module's `unit_schema_version` manifest copy and its nested unit's own `schema_version`
+///    must equal [`SCHEMA_VERSION`], with module attribution; each nested unit must also carry the
+///    current shape hash.
 fn gate_package_versions(value: &Value) -> Result<(), MsgpackError> {
     let Value::Map(entries) = value else {
         return Err(MsgpackError::Decode(
@@ -1659,9 +1700,10 @@ fn gate_package_versions(value: &Value) -> Result<(), MsgpackError> {
     Ok(())
 }
 
-/// Gates one module record: the `unit_schema_version` manifest copy and the
-/// nested unit's own `schema_version`, both read before payload
-/// interpretation, with module attribution.
+/// Gates one module record: the `unit_schema_version` manifest copy and the nested unit's own
+/// `schema_version`, both read before payload deserialization, with module attribution. Then check
+/// the nested shape hash. Version values outside `u32` remain mismatches, with `u32::MAX` used only
+/// in the reported error.
 fn gate_module_versions(module: &Value) -> Result<(), MsgpackError> {
     let module_entries = match module {
         Value::Map(entries) => entries,
@@ -1729,23 +1771,18 @@ fn gate_module_versions(module: &Value) -> Result<(), MsgpackError> {
 }
 
 // ---------------------------------------------------------------------------
-// Legacy postcard rejection (FPF-5)
+// Legacy postcard rejection
 // ---------------------------------------------------------------------------
 
-/// Detects the retired postcard envelope prefix (OQ-1 version ratchet).
+/// Recognize an integer-shaped prefix with trailing payload as legacy, without decoding it.
 ///
-/// A schema-v2+ package value is a top-level `MessagePack` **map**; the retired
-/// postcard envelope begins with its `u32 package_schema_version` varint — a
-/// bare uint followed by the rest of the document. A varint prefix can never
-/// be a v2+ map value, so this shape is unambiguously legacy (no magic bytes
-/// needed). Returns the legacy version number when the payload has that
-/// shape.
+/// Real version-1 postcard envelopes start with byte 1, whereas live packages start with a map.
+/// This is a rejection classifier, not a general postcard varint parser: it also recognizes
+/// MessagePack unsigned width markers and does not validate the following envelope bytes. Returns
+/// `None` for map markers, incomplete/bare integers, and values outside `u32`.
 fn legacy_postcard_version(bytes: &[u8]) -> Option<u32> {
-    // The first marker byte decides: a v2+ package is a top-level map
-    // (`0x80..=0x8f`, `0xde`, `0xdf`), a legacy envelope is a bare uint
-    // (the version varint) followed by the rest of the document, and
-    // everything else is neither. Walking the document to learn this costs
-    // a full parse plus a discarded DOM per load.
+    // Live maps cannot match these integer prefixes. Decide without a full tree parse that
+    // would allocate an intermediate value only to discard it on the known legacy path.
     let (&marker, rest) = bytes.split_first()?;
     let (width, value) = match marker {
         0x00..=0x7f => (0usize, u64::from(marker)),
@@ -1775,17 +1812,15 @@ fn legacy_postcard_version(bytes: &[u8]) -> Option<u32> {
 // Public codec entry points
 // ---------------------------------------------------------------------------
 
-/// Serializes a [`HirArtifact`] to a spec-conformant named-field `MessagePack`
-/// unit value (FPF-2). Postcard remains the live wire; this codec is additive.
+/// Serialize a standalone artifact as a named-field MessagePack value, without validation.
+///
+/// This internal alternative does not replace the public postcard unit codec. It clones the
+/// artifact into a DTO and preserves its versions, shape hash, IDs, and row order as supplied. No
+/// I/O occurs; success does not establish that a decoder will accept the artifact.
 ///
 /// # Errors
 ///
-/// Returns [`MsgpackError::Encode`] if serialization fails (unsupported data
-/// shape or a length exceeding `MessagePack`'s `u32` range); a valid artifact
-/// is expected to succeed.
-//
-// FPF-5 owns the unit-codec switch; the unit codec is consumed by the test
-// suite only until then (the package codec is the reachable entry point).
+/// Returns [`MsgpackError::Encode`] for unsupported data shapes or lengths above `u32::MAX`.
 #[allow(dead_code)]
 pub fn encode_msgpack(artifact: &HirArtifact) -> Result<Vec<u8>, MsgpackError> {
     let dto = HirArtifactDto::from(artifact);
@@ -1794,37 +1829,25 @@ pub fn encode_msgpack(artifact: &HirArtifact) -> Result<Vec<u8>, MsgpackError> {
     Ok(out)
 }
 
-/// Deserializes and validates a [`HirArtifact`] from a `MessagePack` unit
-/// value, mirroring the postcard [`crate::decode::decode`] gates.
+/// Parse and validate a standalone named-field MessagePack artifact into owned portable data.
 ///
-/// # Version gate (§1.2, F3)
-///
-/// The named `schema_version` field is read from the parsed value before the
-/// payload is deserialized; any mismatch fails closed with
-/// [`MsgpackError::UnsupportedSchemaVersion`]. There is no compatibility
-/// decoder.
-///
-/// # Fail-closed (F7)
-///
-/// Malformed or truncated `MessagePack` input returns a structured
-/// [`MsgpackError`]; the referential-integrity gate (U2.3) then validates
-/// every arena index before the artifact is returned.
+/// Reject trailing bytes, gate the parsed map's `schema_version` and `shape_hash`, deserialize the
+/// DTO, then run the same referential-integrity validator as [`crate::decode()`]. No arena
+/// reconstruction or semantic analysis occurs. Header key order is not an input requirement;
+/// version gates occur after the complete untyped tree has been allocated.
 ///
 /// # Errors
 ///
-/// Returns [`MsgpackError::Truncated`] on short input,
-/// [`MsgpackError::Decode`] on malformed or non-conformant values,
-/// [`MsgpackError::UnsupportedSchemaVersion`] on a version mismatch, and
-/// [`MsgpackError::Invalid`] when the referential-integrity gate rejects the
-/// decoded artifact.
-//
-// FPF-5 owns the unit-codec switch; the unit codec is consumed by the test
-// suite only until then (the package codec is the reachable entry point).
+/// Returns [`MsgpackError::Truncated`] for missing bytes, [`MsgpackError::Decode`] for syntax,
+/// depth, or typed-shape failures, [`MsgpackError::UnsupportedSchemaVersion`] or
+/// [`MsgpackError::UnsupportedWireShape`] for header mismatches, and [`MsgpackError::Invalid`] for
+/// artifact integrity failures. No partial artifact is returned.
 #[allow(dead_code)]
 pub fn decode_msgpack(bytes: &[u8]) -> Result<HirArtifact, MsgpackError> {
     let value = Value::from_bytes(bytes)?;
 
-    // §1.2: the version is a named field read first; it gates the payload.
+    // Check compatibility before serde interprets the current payload layout; map key order
+    // need not match the writer's order for this lookup.
     let Value::Map(version_entries) = &value else {
         return Err(MsgpackError::Decode(
             "the unit value must be a map of named fields".to_string(),
@@ -1846,7 +1869,7 @@ pub fn decode_msgpack(bytes: &[u8]) -> Result<HirArtifact, MsgpackError> {
         });
     }
 
-    // The derived wire-shape hash is the second named header field.
+    // A matching version alone cannot detect an unversioned change to reachable artifact types.
     let found_shape = version_entries
         .iter()
         .find(|(key, _)| matches!(key, Value::Str(k) if k == "shape_hash"))
@@ -1863,10 +1886,10 @@ pub fn decode_msgpack(bytes: &[u8]) -> Result<HirArtifact, MsgpackError> {
         });
     }
 
-    // Payload interpretation begins only after the version gate accepts.
+    // Both header checks precede typed deserialization, preserving compatibility errors.
     let dto = HirArtifactDto::deserialize(value)?;
 
-    // U2.3: referential-integrity gate, mirroring the postcard decode path.
+    // Sharing the validator keeps this codec from admitting references the postcard path refuses.
     let artifact = HirArtifact::from(dto);
     let type_count = artifact.types.type_count();
     let interner_len = artifact.interner.len();
@@ -1876,18 +1899,22 @@ pub fn decode_msgpack(bytes: &[u8]) -> Result<HirArtifact, MsgpackError> {
     Ok(artifact)
 }
 
-/// Serializes a [`FhirPackage`] to a spec-conformant named-field `MessagePack`
-/// package value (FPF-3): the envelope's named keys with each embedded unit
-/// carried as a **nested named value** (OQ-3), not opaque nested bytes.
-/// This is the live `.fhirpkg` wire since the FPF-5 switch (package schema
-/// v2).
+/// Serialize a package to the live named-field MessagePack envelope.
+///
+/// Each module's postcard unit bytes are decoded through [`crate::decode()`] and moved into a
+/// nested named unit map, not a binary blob. Unit-local IDs and tables retain their identities. The
+/// supplied envelope metadata, version, manifest copies, and record order are preserved unchecked:
+/// the caller must stamp [`PACKAGE_SCHEMA_VERSION`] and provide a coherent, canonically ordered
+/// package. A successful encode alone does not imply successful package decode.
+///
+/// Output is deterministic for a fixed input value. This function allocates the DTO and output
+/// bytes but performs no I/O, frontend passes, or dependency resolution.
 ///
 /// # Errors
 ///
-/// Returns [`MsgpackError::Encode`] if serialization fails or a module's
-/// postcard unit bytes fail the unit decode gates (a package whose units
-/// cannot be embedded cannot be encoded); a valid package is expected to
-/// succeed.
+/// Returns [`MsgpackError::Encode`] if an embedded postcard unit fails decoding/version/shape/
+/// integrity gates, serialization fails, or a length cannot fit MessagePack's `u32` range.
+/// Embedded-unit failures retain the module path in detail text, not as `InvalidPackage`.
 pub fn encode_package_msgpack(pkg: &FhirPackage) -> Result<Vec<u8>, MsgpackError> {
     let dto = FhirPackageDto::from_package(pkg)?;
     let mut out = Vec::new();
@@ -1895,41 +1922,38 @@ pub fn encode_package_msgpack(pkg: &FhirPackage) -> Result<Vec<u8>, MsgpackError
     Ok(out)
 }
 
-/// Deserializes and validates a [`FhirPackage`] from a `MessagePack` package
-/// value (the live `.fhirpkg` wire since the FPF-5 switch, package schema
-/// v2), mirroring the gates of the retired postcard envelope codec:
+/// Decode the live MessagePack envelope, validate it, and restore postcard unit-byte storage.
 ///
-/// 0. legacy postcard rejection: bytes with the retired v1 postcard varint
-///    prefix fail closed with
-///    [`crate::package::FhirPackageError::LegacyPostcardPackage`] — no
-///    fallback decode;
-/// 1. `package_schema_version` prefix gate (read before payload
-///    interpretation; mismatch fails closed, no compatibility decoder);
-/// 2. per-module `unit_schema_version` manifest gate and each nested unit's
-///    own `schema_version` gate, with module attribution;
-/// 3. full DTO deserialize, then per-unit referential-integrity validation
-///    and source-hash consistency;
-/// 4. package-level checks (sorted/unique module table and dependencies,
-///    entry presence/flag consistency, link-table targets).
+/// Checks run in this order, stopping at the first error without returning partial output:
 ///
-/// The returned package's unit bytes are deterministically re-encoded
-/// postcard (the in-memory unit representation), so structural equality
-/// against the pre-encode package is the round-trip proof.
+/// 1. reject recognized legacy integer prefixes without attempting a postcard fallback;
+/// 2. parse one complete owned tree, rejecting trailing bytes, unsupported markers, and excess
+///    depth;
+/// 3. require [`PACKAGE_SCHEMA_VERSION`], then each module's manifest and nested [`SCHEMA_VERSION`]
+///    and current nested wire-shape hash, with module attribution;
+/// 4. deserialize the DTO, validate each unit's referential integrity and matching source-hash
+///    strings, then deterministically encode that unit through [`crate::encode`];
+/// 5. require strict module/dependency/local-binding order, unique keys, one flagged entry matching
+///    `entry_path`, and local-link targets present in the module table.
+///
+/// Header gates precede typed deserialization, not tree parsing/allocation. The returned
+/// [`FhirPackage`] still needs compiler arena reconstruction before use as analyzed modules. Path
+/// normalization, export/library resolution, frontmatter parsing, dependency acquisition, and
+/// source-byte verification are outside these checks. No files are read or written and no tools or
+/// compiler frontend phases run. Input record order is preserved rather than repaired.
 ///
 /// # Errors
 ///
-/// Returns [`MsgpackError::InvalidPackage`] holding
-/// [`crate::package::FhirPackageError::LegacyPostcardPackage`] on legacy
-/// postcard bytes, [`MsgpackError::Truncated`] on short input,
-/// [`MsgpackError::Decode`] on malformed or non-conformant values,
-/// [`MsgpackError::UnsupportedPackageSchemaVersion`] on an envelope version
-/// mismatch, and [`MsgpackError::InvalidPackage`] for every package-level
-/// gate failure (unit version manifest, unit validation, hash consistency,
-/// module/dependency/link-table checks).
+/// Returns [`MsgpackError::InvalidPackage`] containing [`FhirPackageError::LegacyPostcardPackage`]
+/// for recognized legacy prefixes, [`MsgpackError::Truncated`] for short input, and
+/// [`MsgpackError::Decode`] for syntax, depth, missing/wrong fields, or serde visitor failures.
+/// Envelope-version mismatches use [`MsgpackError::UnsupportedPackageSchemaVersion`]; module
+/// version/shape, unit integrity, source-hash, and table failures use
+/// [`MsgpackError::InvalidPackage`] with the appropriate [`FhirPackageError`]. Postcard unit
+/// re-encoding failures use [`MsgpackError::Encode`] even though this is a decode operation.
 pub fn decode_package_msgpack(bytes: &[u8]) -> Result<FhirPackage, MsgpackError> {
-    // FPF-5 legacy gate (OQ-1 version ratchet): retired postcard envelope
-    // bytes fail closed with the named legacy error before any payload
-    // interpretation — never a fallback postcard decode.
+    // Distinguish recognized old envelopes before parsing so callers get a rebuild instruction,
+    // not a misleading trailing-byte or typed-layout error. Never try a fallback decoder.
     if let Some(found) = legacy_postcard_version(bytes) {
         return Err(MsgpackError::InvalidPackage(
             crate::package::FhirPackageError::LegacyPostcardPackage {
@@ -1941,10 +1965,11 @@ pub fn decode_package_msgpack(bytes: &[u8]) -> Result<FhirPackage, MsgpackError>
 
     let value = Value::from_bytes(bytes)?;
 
-    // §1.2: both version gates run before payload interpretation.
+    // Compatibility gates must precede typed DTO decoding; otherwise incompatible field layouts
+    // could be reported as ordinary missing-field or enum errors.
     gate_package_versions(&value)?;
 
-    // Payload interpretation begins only after the version gates accept.
+    // Header checks precede typed deserialization, preserving module-attributed failures.
     let dto = FhirPackageDto::deserialize(value)?;
 
     dto.into_package()
