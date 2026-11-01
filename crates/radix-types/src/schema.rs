@@ -1,69 +1,66 @@
-//! Relational schema metadata model (census-types S2-U2).
+//! Relational schema headings shared by semantic resolution and later metadata consumers.
 //!
-//! A `schema` declaration names a type-namespace identity and carries stable
-//! ordered per-column relational metadata — the D4 five-field list
-//! (docs/design/relational-views.md §2.4.1;
-//! stage0/decision-source-column-mapping.md §1.1): public name, source
-//! name/alias, Faber type, required/nullability (via `T ∪ nihil` in the type
-//! position), and canonical order.
+//! Resolution builds these rows in declaration order and stores definitions on the resolver;
+//! HIR and schema compatibility checks carry the same model. This module owns data only,
+//! not name resolution, provider admission, database DDL, methods, or runtime layout.
 //!
-//! The model is deliberately relational, not a genus field list (D1 lock 1 —
-//! the stop-and-reuse-`genus` trigger binds: no methods, no inheritance, no
-//! nested columns, no DDL authority attach to the schema). Schema names are
-//! type-level identities: they resolve in the type namespace and are never
-//! runtime values (zero MIR/backend lowering).
+//! Symbols require the originating interner and column types require the matching type arena.
+//! Resolution diagnoses duplicate public/source names and derives `required` from
+//! an outer optional type. Recovery rows can still contain duplicates or `Type::Error`, so a
+//! constructed or deserialized definition is not proof of successful analysis. Consumers of a
+//! valid heading expect zero-based contiguous order indices matching vector order.
 //!
-//! The metadata is built at semantic resolution time
-//! (`crates/radix/src/semantic/passes/resolve.rs`) and stored on the
-//! resolver; this module owns the pure data shape so later stages
-//! (subset/compatibility checks, HIR items, providers) consume one stable
-//! model.
+//! These containers perform no semantic validation or direct I/O. Subset checks are exposed
+//! as `crate::schema_subset`; source-column admission is separate. See `resolve_schema_decls`
+//! in `radix-semantic`'s `passes/resolve.rs` for metadata construction and recovery.
 
 use crate::types::TypeId;
 use radix_lexer::Symbol as LexSymbol;
 use serde::{Deserialize, Serialize};
 
-/// Ordered per-column relational metadata for one schema column (D4 five-field
-/// list; stage0/decision-source-column-mapping.md §1.1).
+/// One declared column's visible identity, source mapping, type, nullability, and position.
+///
+/// All symbols and type IDs belong to the same analysis as the containing schema. Fields are
+/// public for transport; this type does not enforce uniqueness or consistency itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaColumnDef {
-    /// Public name — the schema-facing visible name; result rows are keyed by
-    /// it (field 1).
+    /// Schema-visible column name and the matching key used by subset checks.
+    /// Valid headings have no duplicate visible names.
     pub name: LexSymbol,
 
-    /// Source name / alias — the provider column identity the renderer
-    /// selects and renames from, after alias resolution (field 2). A column
-    /// without an explicit `publicName : sourceName` alias row carries the
-    /// identity mapping (source == public name).
+    /// Provider-facing source name after resolving an authored column alias.
+    /// Equals `name` when no source alias was written. Resolution diagnoses duplicate
+    /// source names within one heading; subset checks do not compare this field.
     pub source: LexSymbol,
 
     /// Faber type — the typed column contract (`T` or `T ∪ nihil`), interned
     /// in the shared `TypeTable` (field 3).
     pub ty: TypeId,
 
-    /// Required / nullability — `true` when the column is required
-    /// (non-`NULL`, must exist); `false` when the type position writes
-    /// `T ∪ nihil` (field 4).
+    /// Whether the declared column excludes null values.
+    /// Resolution sets this to `false` only for an outer `Type::Option`; it does not
+    /// peel aliases for this test. Both required and optional columns must be present
+    /// by public name for a subset proof: optionality is not permission to omit a column.
     pub required: bool,
 
-    /// Canonical order index (0-based) — fixed column order is explicit
-    /// relational metadata (field 5).
+    /// Zero-based declaration position, normally equal to the index in `columns`.
+    /// Subset checks traverse the vector rather than sorting or validating this field.
     pub order: usize,
 }
 
-/// Relational schema definition: schema name + ordered per-column metadata.
+/// Named, ordered relational heading containing only the application's declared columns.
 ///
-/// A schema is a partial application-owned relational heading
-/// (docs/design/relational-views.md §2.1): it names exactly the columns the
-/// application needs, and extra source columns stay invisible. The definition
-/// is self-contained (name + ordered metadata) so consumers such as the
-/// subset/compatibility checks and HIR items do not need the resolver.
+/// Extra columns in a source relation are not represented and do not invalidate this heading.
+/// An empty vector declares no columns, not an unknown or complete source relation. The
+/// metadata can travel without the resolver, but its symbols and types still need their
+/// originating interner and `TypeTable`. Declaration identity is carried separately as a `DefId`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaDef {
-    /// Schema name (type-namespace identity; never a runtime value).
+    /// Declared name in the type namespace; not a runtime value or a standalone `DefId`.
     pub name: LexSymbol,
 
-    /// Ordered per-column metadata in canonical column order.
+    /// Columns in declaration order, with unique public and source names after valid resolution.
+    /// Empty is permitted by this data model; no hidden or inferred columns are supplied.
     pub columns: Vec<SchemaColumnDef>,
 }
 

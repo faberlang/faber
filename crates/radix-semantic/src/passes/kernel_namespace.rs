@@ -9,8 +9,8 @@
 //! the manifest.
 //!
 //! Boundary: runs inside [`crate::analyze_with_cli`] after `collect` and
-//! before `resolve`. Input is the parsed [`Program`] plus its [`Interner`];
-//! output is structured [`SemanticError`]s, accumulated without early exit,
+//! before `resolve`. Input is the parsed `Program` plus its `Interner`;
+//! output is structured `SemanticError`s, accumulated without early exit,
 //! which the caller folds into the shared diagnostic list. The program is
 //! only read; no resolver state is touched.
 //!

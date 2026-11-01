@@ -1,28 +1,65 @@
 //! Parse exempla `.fab` files into [`crate::explain::Entry`] values.
+//!
+//! An exemplum is a corpus `.fab` file whose `+++` frontmatter documents one
+//! or more terms: the frontmatter supplies the structured fields (kind,
+//! category, summary, syntax, aliases, related, grammar) and the body supplies
+//! the prose header and the Faber example. This module defines that schema
+//! and turns one file into one entry; which file explains which term is
+//! decided by `crate::reference`, and indexing and lookup live in
+//! `crate::explain`.
+//!
+//! Every failure is an [`ExplainError`] whose message is prefixed with the
+//! exemplum's path (or `legacy-redirects.toml:<term>` for derived redirect
+//! entries): a corpus error is a build error, and nothing here recovers or
+//! defaults a malformed exemplum. Nothing is read from disk — the caller
+//! hands over a path label and the source text.
 
 use crate::explain::{Entry, ExplainError, Kind};
 use radix::module::driver::split_frontmatter;
 use serde::Deserialize;
 
+/// The documented keys of an exemplum's frontmatter. Every field's effect
+/// is described below; unknown keys are not rejected here (a corpus file may
+/// carry keys for other tools) but they never reach the entry.
 #[derive(Debug, Default, Deserialize)]
 struct ExemplaFrontmatter {
+    /// The exemplum's own primary term; its aliases bind only to it (see
+    /// [`entry_from_exempla`]).
     term: Option<String>,
+    /// Reference-kind spelling, resolved by `parse_exempla_kind`.
     kind: Option<String>,
+    /// Topic bucket shown in listings.
     category: Option<String>,
+    /// Whether this term is current syntax; absent means `true`.
     canonical: Option<bool>,
+    /// Replacement term for a non-canonical entry.
     canonical_term: Option<String>,
+    /// Reader locale the example source is written in; `en` (the default)
+    /// needs no marker.
     locale: Option<String>,
+    /// One-sentence summary; normalized to end with a period.
     summary: Option<String>,
+    /// Compact syntax-contract line.
     syntax: Option<String>,
+    /// Grammar production ids the exemplum exercises.
     #[serde(default)]
     grammar: Vec<String>,
+    /// Alternate queries that resolve to the primary term.
     #[serde(default)]
     aliases: Vec<String>,
+    /// Cross-reference terms.
     #[serde(default)]
     related: Vec<String>,
 }
 
 /// Parse one exempla file into an explain registry entry.
+///
+/// `term_override` is the term being explained, taken from the exemplum's
+/// `explains` list: one file may explain several terms, and the entry's term
+/// is the table's, not necessarily the frontmatter's own `term`. The
+/// frontmatter's aliases are kept only when its `term` equals the override —
+/// aliases belong to the file's primary term and must not attach to every
+/// term the file happens to mention.
 ///
 /// # Errors
 ///
@@ -62,10 +99,15 @@ pub fn entry_from_exempla(
         .syntax
         .ok_or_else(|| ExplainError::new(format!("{path_label}: frontmatter missing syntax")))?;
 
+    // "en" is the default reader locale, so only a different locale needs a
+    // marker on the extracted example.
     let source_locale = fm.locale.filter(|locale| locale != "en");
     let (comment_header, fab_source) = split_header_and_source(split.body);
     let body = build_entry_body(&comment_header, &fab_source, source_locale.as_deref());
 
+    // Aliases are authored against the exemplum's own `term`; when the
+    // override names a different term of the same file, the aliases would
+    // point at the wrong entry.
     let aliases = if fm.term.as_deref() == Some(term_override) {
         fm.aliases
     } else {
@@ -127,6 +169,9 @@ pub fn legacy_entry_from_redirect(
     Ok(entry)
 }
 
+/// Assemble the entry body: the prose from the comment header, then the
+/// example source as a fenced `fab` block. Either part may be absent; the
+/// entry validator later refuses a body that is empty or has no example.
 fn build_entry_body(comment_header: &str, fab_source: &str, locale: Option<&str>) -> String {
     let mut body = String::new();
     let prose = comment_header_to_prose(comment_header);
@@ -165,6 +210,9 @@ fn push_fab_block(body: &mut String, code: &str) {
     body.push_str("```\n");
 }
 
+/// The body of a redirect entry: one guidance line plus the canonical entry's
+/// first example (or its whole body when it has no fenced example), so asking
+/// about an old spelling still teaches the current one.
 fn legacy_body(redirect_term: &str, canonical: &str, canonical_entry: &Entry) -> String {
     let mut body =
         format!("`{redirect_term}` is not canonical Faber source. Use `{canonical}`.\n\n");
@@ -176,6 +224,10 @@ fn legacy_body(redirect_term: &str, canonical: &str, canonical_entry: &Entry) ->
     body
 }
 
+/// Split an exemplum body into its leading prose header (blank and `#`
+/// comment lines) and the Faber source that follows. Everything after the
+/// first non-comment, non-blank line is source, including any comment lines
+/// that appear later.
 fn split_header_and_source(body: &str) -> (String, String) {
     let mut header_lines = Vec::new();
     let mut source_lines = Vec::new();
@@ -194,6 +246,8 @@ fn split_header_and_source(body: &str) -> (String, String) {
     (header_lines.join("\n"), source_lines.join("\n"))
 }
 
+/// Unwrap the header's `#` comment markers into plain prose lines, dropping
+/// blank lines and any non-comment text.
 fn comment_header_to_prose(header: &str) -> String {
     let mut lines = Vec::new();
     for line in header.lines() {
@@ -212,6 +266,9 @@ fn comment_header_to_prose(header: &str) -> String {
     lines.join("\n")
 }
 
+/// The trimmed code inside the first fenced `fab` block of `body`, or `None`
+/// when there is none. Used both to extract examples and to check that an
+/// entry carries one.
 fn first_fab_block(body: &str) -> Option<&str> {
     let start = body.find("```fab")?;
     let code_start = body[start..].find('\n')? + start + 1;
@@ -219,6 +276,8 @@ fn first_fab_block(body: &str) -> Option<&str> {
     Some(body[code_start..code_end].trim())
 }
 
+/// Ensure the summary reads as one sentence ending in a period, whatever the
+/// corpus author wrote.
 fn normalize_summary(summary: &str) -> String {
     let summary = summary.trim().to_owned();
     if summary.ends_with('.') {
@@ -228,6 +287,10 @@ fn normalize_summary(summary: &str) -> String {
     }
 }
 
+/// Resolve the frontmatter `kind` spelling to a [`Kind`]. Some spellings map
+/// onto the same kind (`operator-group` is an operator; `existing-home` a
+/// type; `conversio` a conversion) — corpus synonyms, not distinct kinds —
+/// and anything unknown is an error naming the file.
 fn parse_exempla_kind(path_label: &str, value: &str) -> Result<Kind, ExplainError> {
     match value {
         "keyword" => Ok(Kind::Keyword),
@@ -245,6 +308,9 @@ fn parse_exempla_kind(path_label: &str, value: &str) -> Result<Kind, ExplainErro
     }
 }
 
+/// The minimum every corpus entry must carry: a syntax line, a summary, and
+/// a body containing at least one fenced `fab` example — so each explain
+/// output teaches both the shape and a working example.
 fn validate_exempla_entry(path_label: &str, entry: &Entry) -> Result<(), ExplainError> {
     if entry.syntax.trim().is_empty() {
         return Err(ExplainError::new(format!(

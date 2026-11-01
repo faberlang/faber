@@ -9,7 +9,7 @@
 use crate::MirFunctionId;
 
 /// A request to fuse the whole-grid `max`/`min` reduction `reducer` into the
-/// epilogue of the lane kernel `producer` .
+/// epilogue of the lane kernel `producer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReduceFusionRequest {
     /// The lane kernel the reduction's source is written by.
@@ -28,9 +28,10 @@ pub struct FusedReduceEntry {
     pub producer: MirFunctionId,
     /// The reduction it absorbed.
     pub reducer: MirFunctionId,
-    /// The producer's own (unfused) entry.
+    /// The producer's own (unfused) entry name.
     pub producer_entry: String,
-    /// The fused entry: the producer's arguments, then the scratch binding.
+    /// The fused kernel's entry name. A launch of it takes the producer's
+    /// arguments, then the scratch binding.
     pub entry: String,
     /// The binding of the fused entry's scratch buffer
     /// ([`FUSION_SCRATCH_BYTES`] bytes, zeroed, left zeroed by every launch);
@@ -57,6 +58,10 @@ pub struct ReduceFusionRefusal {
     pub reason: String,
 }
 
-/// Bytes of the scratch buffer a fused entry binds: the key word and the
-/// ticket word.
+/// Bytes of the scratch buffer a fused entry binds: two `u32` words. Word 0
+/// carries the encoded best-candidate key of the whole-grid reduction and
+/// word 1 the ticket counting the lanes a group covered; the group whose
+/// ticket add completes resets both words, so every launch leaves the
+/// scratch zeroed for the next one. The fused-epilogue emitter owns the
+/// mechanism.
 pub const FUSION_SCRATCH_BYTES: u64 = 8;

@@ -138,10 +138,22 @@ impl MirKernelReflection {
 
     /// Replace the workgroup and derive collection-operation-aware workgroup counts.
     ///
-    /// `function` must describe this reflection's kernel, and `effective` must be the workgroup
-    /// selected for emission. Matrix multiplication dispatch sizes already count output tiles, so
-    /// they are copied directly; dividing them again would leave tiles uncomputed. All other
-    /// bodies use componentwise `ceil(dispatch_size / effective)`.
+    /// `from_signature` reflects the signature default: `workgroup_count` is
+    /// the naive `ceil(dispatch_size / workgroup)`. Fused-grid collection-op
+    /// kernels override `@workgroup_size` via the effective workgroup (the
+    /// caller's emitter policy — a target's tiled matmul tile or its
+    /// signature workgroup, …). This is the single shared correction every
+    /// reflection-producing consumer applies so the launch plan, chain
+    /// descriptor, and reflection JSON report the same dispatch contract:
+    /// - **matmul**: `dispatch_size` is the tile grid
+    ///   `(ceil(N/8), ceil(M/8), 1)` — one workgroup per output tile — so the
+    ///   workgroup count is `dispatch_size` verbatim, identical to the
+    ///   chain-descriptor path. Dividing by the tile would under-launch: a
+    ///   16×16 matmul would dispatch one (8,8) workgroup instead of four,
+    ///   silently leaving 3 of 4 output tiles zero (PRP-004).
+    /// - **everything else** (reduction, elementwise, non-collection):
+    ///   `dispatch_size` carries thread coverage, so the count is
+    ///   `ceil(dispatch_size / effective)`.
     ///
     /// The stored `dispatch_size` is unchanged. Zero workgroup components are stored as supplied
     /// but treated as one for division; this infallible method does not validate launch legality.
@@ -333,16 +345,14 @@ impl MirKernelReflection {
 
     /// Combine a vertex/fragment pair into owned host render-pipeline metadata.
     ///
-    /// Requires a vertex entry with at least one vertex input, a fragment entry, and a nonempty
-    /// `color_targets` slice in host target order. Varying locations must match in both directions,
-    /// including format and interpolation. Empty varying lists are compatible. The result clones
-    /// both resource lists, records interface counts, defaults to triangle-list topology, and has
-    /// no depth/stencil state. Builders on [`MirGraphicsPipelineReflection`] can override these
-    /// defaults.
+    /// | Field | Default | Builder |
+    /// |---|---|---|
+    /// | `primitive_topology` | `TriangleList` | `with_topology` |
+    /// | `depth_stencil` | `None` | `with_depth_stencil` + `with_stencil` |
     ///
-    /// `vertex_count` is copied without restriction, including zero. This method does not recheck
-    /// duplicate interface locations, validate resources, or compare fragment output locations and
-    /// formats with `color_targets`; callers must establish those facts separately.
+    /// `color_target_formats` is set from the caller-supplied `color_targets`
+    /// slice directly — pass multiple targets for MRT; there is no single-target
+    /// default.
     ///
     /// # Errors
     ///

@@ -1,9 +1,22 @@
-//! Static explicit expansion on the device path.
+//! Static axis mapping and tensor-shape witness folding for explicit device expansion.
 //!
-//! `expanded(t.shape())` uses `t` as a typed shape witness after specialization.
-//! The list is not device data. The witnessed call keeps two operands, but the
-//! second contributes only its shape; the first contributes the values. Array
-//! witnesses with live or unresolved contents remain unsupported on devices.
+//! `TensorExpansion` maps a concrete source shape into a concrete result shape without
+//! reordering source axes. Extra target axes repeat source values, and singleton source
+//! axes may stretch. The mapping is consumed by validation and kernel planning; it does not
+//! allocate tensor storage or perform the expansion itself.
+//!
+//! After specialization, `expanded(t.shape())` can use `t` as a typed shape witness rather
+//! than passing a runtime shape list. The call still has two operands: values come from the
+//! first and only shape facts come from the second. Type queries require the matching
+//! validation arena; slot queries additionally require the owning function's declarations.
+//!
+//! The internal fold precedes general static-shape folding in `static_shape_fold`. It clones
+//! a single-block function, rewrites recognized shape operands, and removes only consumed
+//! shape producers that become unread. Multi-block functions are returned unchanged; an
+//! incompatible recognized witness returns `ShapeFoldError`. Unrecognized or escaping lists
+//! are left for later device admission to judge. Semantic inputs are unchanged, although
+//! element-type comparison can populate the type table's equality memo. No diagnostics or I/O
+//! occur here.
 
 use crate::literal_indexed_access::MirSlot;
 use crate::static_shape_fold::{ShapeFoldError, ShapeFoldKind};
@@ -13,12 +26,19 @@ use crate::{
 };
 use handroll::{FxHashMap, FxHashSet};
 
-/// Source-axis mapping for a concrete, explicitly requested tensor expansion.
+/// Owned source-to-result axis mapping for a concrete explicit expansion.
+///
+/// Use `new` to establish positive extents, increasing target-axis assignments, and `u32`
+/// flat-index bounds. The public fields permit manual construction but do not enforce these
+/// invariants; `index_terms` relies on them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TensorExpansion {
+    /// Source extents in axis order; an empty shape is a rank-zero, one-element value.
     pub source_shape: Vec<u64>,
+    /// Expanded extents in axis order; their product fits `u32` for constructor results.
     pub result_shape: Vec<u64>,
-    /// Target axis selected for each source axis. Singleton axes read zero.
+    /// One target-axis index per source axis, strictly increasing in constructor results.
+    /// Non-singleton extents match exactly; singleton source coordinates always read zero.
     pub source_axes: Vec<usize>,
 }
 
@@ -36,13 +56,22 @@ fn singleton_stretch(source_dim: u64, target_dim: u64) -> Option<usize> {
 }
 
 impl TensorExpansion {
-    /// Exact matches win over singleton stretches; ties choose rightmost axes,
-    /// as in the semantic checker and MIR runner's `expanded_view`.
+    /// Find an order-preserving axis embedding, minimizing singleton stretches.
+    ///
+    /// Equal-cost embeddings choose the rightmost feasible target axis for each source axis
+    /// in order. Extra target axes require no source axis. Empty source/target slices are
+    /// allowed when an embedding exists; each empty shape has element count one.
+    ///
+    /// Returns `None` for a source rank larger than the target rank, zero extents, no compatible
+    /// embedding, or any dimension/product that cannot fit the device's `u32` flat index.
+    /// Neither shape is modified; successful results own copies of both.
     #[must_use]
     pub fn new(source: &[u64], target: &[u64]) -> Option<Self> {
         if source.len() > target.len() || source.contains(&0) || target.contains(&0) {
             return None;
         }
+        // A suffix cost table avoids a greedy exact match stealing an axis required by a
+        // later non-singleton source dimension. The sentinel means no suffix embedding.
         let impossible = usize::MAX;
         let mut costs = vec![vec![impossible; target.len() + 1]; source.len() + 1];
         costs[source.len()].fill(0);
@@ -65,6 +94,8 @@ impl TensorExpansion {
         if remaining == impossible {
             return None;
         }
+        // Recover an optimal embedding from right to left among candidate target axes,
+        // preserving the documented tie-break without sacrificing the optimal suffix.
         let mut source_axes = Vec::with_capacity(source.len());
         let mut first_target = 0;
         for source_axis in 0..source.len() {
@@ -91,8 +122,15 @@ impl TensorExpansion {
         })
     }
 
-    /// Resolve only the typed tensor-witness form. Ordinary shape lists must
-    /// first be proven and folded; equal element counts are not shape proof.
+    /// Resolve a two-argument `TensorExpand` call in typed tensor-witness form.
+    ///
+    /// Both operands must name unprojected locals or temporaries declared in `function`.
+    /// Ordinary shape lists must first be proven and folded: equal element counts are not
+    /// shape proof. Returns `None` for another intrinsic, wrong arity, unsupported operands,
+    /// missing slot types, or any failure of `for_types`. No diagnostic is emitted.
+    ///
+    /// # Panics
+    /// Panics if a resolved type or shape index ID is outside `validation`'s arenas.
     #[must_use]
     pub fn for_call(
         function: &MirFunction,
@@ -113,7 +151,18 @@ impl TensorExpansion {
         Self::for_types(source_ty, witness_ty, call.return_ty, validation)
     }
 
-    /// Validate the tensor-witness form without depending on a function's slot table.
+    /// Resolve expansion using semantic types without consulting function slots.
+    ///
+    /// Source and result must be direct tensor types with equal element types. All three
+    /// shapes must be literal tensor shapes; witness and result dimensions must be identical.
+    /// The witness element type is deliberately irrelevant because it supplies no values.
+    /// Returns `None` for failed type/shape checks or an embedding rejected by `new`; layout
+    /// hints are not consulted and aliases around the tensor types are not unwrapped here.
+    /// Comparing source/result elements may populate the type table's equality memo without
+    /// changing any semantic type rows.
+    ///
+    /// # Panics
+    /// Panics if a supplied type or referenced shape index is outside the validation arenas.
     #[must_use]
     pub fn for_types(
         source_ty: crate::MirType,
@@ -143,8 +192,16 @@ impl TensorExpansion {
         Self::new(&source, &target)
     }
 
-    /// Per-source-axis row-major index terms: `(target axis, target stride,
-    /// target extent, source stride)`. Singleton source axes contribute zero.
+    /// Return row-major source-index terms in source-axis order, omitting singleton axes.
+    ///
+    /// Each tuple is `(target axis, target stride, target extent, source stride)`. For a flat
+    /// target index `i`, its source-index contribution is
+    /// `(i / target_stride % target_extent) * source_stride`. Summing terms gives the source
+    /// flat index; an empty term list always selects source element zero.
+    ///
+    /// # Panics
+    /// May panic on malformed manually constructed mappings, including out-of-range axis
+    /// indices or overflow in shape products. Values returned by `new` satisfy these bounds.
     #[must_use]
     pub fn index_terms(&self) -> Vec<(usize, u64, u64, u64)> {
         self.source_axes
@@ -163,9 +220,19 @@ impl TensorExpansion {
     }
 }
 
-/// Replace a proven `TensorShape` list operand by its static tensor witness.
-/// Only shape producers rendered unread by this replacement are removed.
-/// Shared/escaping shape lists stay live and fail closed at device admission.
+/// Clone a function, replacing recognized `TensorShape` list operands with tensor witnesses.
+///
+/// Only single-block functions are analyzed. A shape slot must have exactly one unprojected
+/// statement destination and be produced by `TensorShape` or forwarded from an earlier
+/// recognized slot. This is a straight-line syntactic proof, not general alias/dominance
+/// analysis. The input must already be well-formed MIR with coherent type facts.
+/// Only consumed shape producers/copies rendered unread by replacement are removed;
+/// shared/escaping shape lists stay live for later device admission.
+///
+/// # Errors
+/// Returns `ShapeFoldError` with `NotDeviceMaterializable` if a recognized expansion's tensor
+/// witness does not prove an exact, static, compatible target shape. Unsupported producers
+/// and multi-block functions are left unchanged rather than diagnosed here.
 pub(crate) fn fold_expansion_witnesses(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -175,6 +242,8 @@ pub(crate) fn fold_expansion_witnesses(
     if function.blocks.len() != 1 {
         return Ok(function.clone());
     }
+    // Counting first prevents a later whole-slot write to the same shape-list slot from
+    // invalidating an earlier witness recorded during the forward scan.
     let mut definitions = FxHashMap::<MirSlot, usize>::default();
     for statement in function.blocks.iter().flat_map(|b| &b.statements) {
         if let Some(slot) = crate::read_analysis::statement_destination_place(statement)
@@ -248,7 +317,9 @@ pub(crate) fn fold_expansion_witnesses(
             ancestor = forwarded_shapes.get(&slot).copied();
         }
     }
-    // Remove only the now-dead witness graph, including temp-to-local copies.
+    // Restrict deletion to the consumed witness ancestry: unrelated shape computations may
+    // still matter. Recompute reads to a fixed point because deleting a forwarding copy can
+    // make its producer dead only on the next iteration.
     loop {
         let prior = folded.blocks[0].statements.len();
         let reads = folded.blocks[0]
