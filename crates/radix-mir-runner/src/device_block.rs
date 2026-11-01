@@ -211,6 +211,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     ///
     /// Returns `RunnerError` for an ownerless fault, dispatcher borrow/poll failure, or failed
     /// handler-binding store. Fatal read failures already propagate from operand evaluation.
+    #[inline]
     pub(crate) fn deliver_at_host_read(
         &mut self,
         span: Span,

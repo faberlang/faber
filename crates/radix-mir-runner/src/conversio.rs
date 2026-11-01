@@ -32,7 +32,6 @@ use radix_mir::{MirConversion, MirNamedOperand, MirOperand, MirStructFieldDefaul
 use radix_runtime_contract::instans::{Instans, InstansPraecisio};
 use radix_types::{
     BitsWidth, FloatPolicy, InstansPrecision, NumericWidth, Primitive, Type, TypeId, TypeTable,
-    effective_width,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -85,7 +84,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         ty: TypeId,
         span: Span,
     ) -> Result<Value, RunnerError> {
-        let Some(width) = effective_width(self.types, ty).filter(|width| width.is_decimal()) else {
+        // PERF: the prepared width cache answers the common non-decimal case
+        // with one dense read; the live walk ran on every expression.
+        let Some(width) = self
+            .prepared
+            .width_facts
+            .effective(self.types, ty)
+            .filter(|width| width.is_decimal())
+        else {
             return Ok(value);
         };
         // Rounding here would lose precision before the destination slot applies its policy.

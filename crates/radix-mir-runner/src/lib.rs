@@ -53,6 +53,7 @@ mod eligibility;
 #[cfg(test)]
 mod eligibility_test;
 mod exact_int;
+mod fast_plan;
 mod filum_grid;
 #[cfg(test)]
 #[path = "filum_grid_test.rs"]
@@ -121,15 +122,16 @@ pub use stats::{FunctionStats, IntrinsicStats, RunnerStats};
 /// Runtime carriers and display context defined in [`value`].
 pub use value::{FieldOrder, MapKey, Value};
 
+use fast_plan::{FastBlock, FastOp, FastOpKind, FastOperand, PlanSlot};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::{
-    MirBinOp, MirBlock, MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirFunction,
-    MirFunctionId, MirFunctionIndex, MirKernelShaderStage, MirLocalId, MirOperand, MirParamMode,
-    MirPlace, MirPlaceBase, MirProgram, MirProjection, MirStatementKind, MirTempId,
-    MirTerminatorKind, MirType, MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind,
-    ValidatedMir,
+    MirAggregateFields, MirAggregateItem, MirBinOp, MirBlock, MirBlockId, MirCallee,
+    MirCollectionOp, MirConstant, MirFunction, MirFunctionId, MirFunctionIndex,
+    MirKernelShaderStage, MirLocalId, MirOperand, MirParamMode, MirPlace, MirPlaceBase, MirProgram,
+    MirProjection, MirStatement, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp,
+    MirValidationContext, MirValue, MirValueId, MirValueKind, ValidatedMir,
 };
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_runtime_contract::trap::text as trap_text;
@@ -140,7 +142,7 @@ use std::rc::Rc;
 use std::time::Instant;
 use value::{
     GradientStorage, add_values, compare_values, decimal_numeric_binop, decimal_scale_factor,
-    effective_width, int_bitwise_binop, modular_word_bitnot, modular_word_bitwise_binop,
+    int_bitwise_binop, modular_word_bitnot, modular_word_bitwise_binop,
     modular_word_compare_values, modular_word_neg, modular_word_numeric_binop,
     modular_zero_divisor, numeric_binop, round_float, values_equal,
 };
@@ -541,6 +543,9 @@ struct PlaceAlias {
 struct Frame {
     eligibility: eligibility::EligibilityPermission,
     function: MirFunctionId,
+    /// PERF: the function's prepared slot table, shared by refcount so
+    /// operand/store paths read layout facts without hashing the function id.
+    slots: Rc<FunctionSlots>,
     /// Slot-indexed by `MirLocalId` (dense per function; `None` = never
     /// written). Gaps in sparse ID layouts also remain `None`; vectors avoid hashing on each read.
     locals: Vec<Option<Value>>,
@@ -638,6 +643,7 @@ impl Frame {
 /// Write one slot of a frame's slot-indexed storage. An id outside the
 /// function's declared layout is an internal error (validation guarantees the
 /// layout covers every written id).
+#[inline]
 pub(crate) fn write_slot(
     slots: &mut [Option<Value>],
     index: usize,
@@ -669,6 +675,11 @@ pub(crate) struct FunctionSlots {
     temps: Vec<Option<TypeId>>,
     /// Parameter local IDs in declaration order; initial frames seed these cells with unit.
     param_locals: Vec<MirLocalId>,
+    /// PERF: per local slot, whether this id is a parameter with no declared
+    /// local. `operand_static_type` reads those as untyped (the pre-table
+    /// lookup walked declared locals only), so the dense flag replaces the
+    /// per-read `param_locals` scan plus `function.locals` search.
+    param_only: Vec<bool>,
     /// `(local, mode)` of every parameter in declaration order, shared so a
     /// call reads it with a refcount bump instead of rebuilding a `Vec`.
     params: Rc<[(MirLocalId, MirParamMode)]>,
@@ -681,22 +692,46 @@ pub(crate) struct FunctionSlots {
 }
 
 impl FunctionSlots {
+    /// PERF: all-empty layout for a function id the index missed.
+    fn empty() -> Self {
+        Self {
+            locals: Vec::new(),
+            temps: Vec::new(),
+            param_locals: Vec::new(),
+            param_only: Vec::new(),
+            params: Rc::from(vec![]),
+            f32_locals: Vec::new(),
+            f32_temps: Vec::new(),
+        }
+    }
+
     /// Declared local type; `None` means an out-of-range ID or an undeclared hole.
+    #[inline]
     pub(crate) fn local_ty(&self, id: MirLocalId) -> Option<TypeId> {
         self.locals.get(id.0 as usize).copied().flatten()
     }
 
     /// Declared temp type; `None` means an out-of-range ID or an undeclared hole.
+    #[inline]
     pub(crate) fn temp_ty(&self, id: MirTempId) -> Option<TypeId> {
         self.temps.get(id.0 as usize).copied().flatten()
     }
 
+    /// PERF: whether `id` is a parameter with no declared local, which
+    /// `operand_static_type` reads as untyped; unknown IDs are not flagged.
+    #[inline]
+    fn local_param_only(&self, id: MirLocalId) -> bool {
+        self.param_only.get(id.0 as usize).copied().unwrap_or(false)
+    }
+
     /// Whether a local store must narrow a float carrier; unknown IDs are not flagged.
+    #[inline]
     fn local_is_f32(&self, id: MirLocalId) -> bool {
         self.f32_locals.get(id.0 as usize).copied().unwrap_or(false)
     }
 
     /// Whether a temp store must narrow a float carrier; unknown IDs are not flagged.
+    #[inline]
     fn temp_is_f32(&self, id: MirTempId) -> bool {
         self.f32_temps.get(id.0 as usize).copied().unwrap_or(false)
     }
@@ -730,7 +765,7 @@ fn slot_table_len(ids: impl Iterator<Item = u32>) -> usize {
 fn index_slot_types(
     program: &MirProgram,
     types: &TypeTable,
-) -> FxHashMap<MirFunctionId, FunctionSlots> {
+) -> FxHashMap<MirFunctionId, Rc<FunctionSlots>> {
     let mut table = FxHashMap::default();
     for function in &program.functions {
         let mut locals = vec![
@@ -746,12 +781,19 @@ fn index_slot_types(
         // Params first: a declared local wins the slot, matching the
         // locals-then-params lookup order this table replaces.
         let mut param_locals = Vec::with_capacity(function.params.len());
+        let mut param_only = vec![false; locals.len()];
         for param in &function.params {
             locals[param.local.0 as usize] = Some(param.ty.semantic_id());
             param_locals.push(param.local);
+            param_only[param.local.0 as usize] = true;
         }
         for local in &function.locals {
             locals[local.id.0 as usize] = Some(local.ty.semantic_id());
+            // A declared local answers the static-type lookup even when the
+            // slot is also a parameter.
+            if let Some(flag) = param_only.get_mut(local.id.0 as usize) {
+                *flag = false;
+            }
         }
         let mut temps = vec![None; slot_table_len(function.temps.iter().map(|temp| temp.id.0))];
         for temp in &function.temps {
@@ -761,10 +803,11 @@ fn index_slot_types(
         let f32_temps = f32_slot_flags(types, &temps);
         table.insert(
             function.id,
-            FunctionSlots {
+            Rc::new(FunctionSlots {
                 locals,
                 temps,
                 param_locals,
+                param_only,
                 params: function
                     .params
                     .iter()
@@ -772,7 +815,7 @@ fn index_slot_types(
                     .collect(),
                 f32_locals,
                 f32_temps,
-            },
+            }),
         );
     }
     table
@@ -834,15 +877,17 @@ pub struct RunnerPrepared {
     /// Source definition to function lookup, avoiding name resolution during calls.
     def_to_function: FxHashMap<DefId, MirFunctionId>,
     /// One owned clone per block; each loop visit only increments its reference count.
-    block_cache: FxHashMap<(MirFunctionId, MirBlockId), Rc<MirBlock>>,
+    block_cache: FxHashMap<(MirFunctionId, MirBlockId), Rc<CachedBlock>>,
     /// Value-id static types per function (`MirStatementKind::Assign`), for
     /// display-width resolution at diagnostics.
     value_types: FxHashMap<(MirFunctionId, MirValueId), MirType>,
     /// Functions whose body reads a `MirOperand::Value`; only their frames
     /// record `Assign` results.
     value_reading_functions: FxHashSet<MirFunctionId>,
-    /// Declared local/temp slot types per function (O(1) id lookups).
-    slot_types: FxHashMap<MirFunctionId, FunctionSlots>,
+    /// Declared local/temp slot types per function (O(1) id lookups). PERF:
+    /// shared per frame, so operand and store paths read `frame.slots` without
+    /// hashing the function id on every operation.
+    slot_types: FxHashMap<MirFunctionId, Rc<FunctionSlots>>,
     /// Declared non-f64 float widths of struct fields, for width-aware display.
     field_float_widths: value::FieldFloatWidths,
     /// Struct and variant fields holding a `littera`, so display quotes them
@@ -853,6 +898,96 @@ pub struct RunnerPrepared {
     /// Struct and variant fields whose declared type holds a tuple, so display
     /// prints them as `iuncta [..]` at their element widths.
     field_tuple_parts: value::FieldTupleParts,
+    /// PERF: width facts resolved once per semantic `TypeId`, indexed densely.
+    /// `eval_binop`/`eval_value` ask for the effective, modular, or bits width
+    /// of static types on every operation; the live `TypeTable` walk (alias
+    /// chasing plus arena indexing) dominated arithmetic-heavy runs.
+    width_facts: WidthFacts,
+}
+
+/// PERF: per-`TypeId` width facts, resolved once against the immutable type
+/// table a program runs with. `TypeId` is a dense index into that table, so
+/// each fact is one `Vec` read instead of a recursive `TypeTable` walk.
+struct WidthFacts {
+    /// The runner's `effective_width` (policy floats included), or `None`.
+    effective: Vec<Option<NumericWidth>>,
+    /// Alias-peeled modular-word width; `None` for every non-word type.
+    modular: Vec<Option<NumericWidth>>,
+    /// Direct `Type::Bits` width; `None` for other types (including aliases).
+    bits: Vec<Option<radix_types::BitsWidth>>,
+}
+
+impl WidthFacts {
+    fn build(types: &TypeTable) -> Self {
+        let count = types.type_count();
+        let mut effective = Vec::with_capacity(count);
+        let mut modular = Vec::with_capacity(count);
+        let mut bits = Vec::with_capacity(count);
+        for index in 0..count {
+            let ty = TypeId(index as u32);
+            effective.push(value::effective_width(types, ty));
+            modular.push(modular_word_aliased(types, ty));
+            bits.push(match types.get(ty) {
+                Type::Bits(width) => Some(*width),
+                _ => None,
+            });
+        }
+        Self {
+            effective,
+            modular,
+            bits,
+        }
+    }
+
+    /// Cached [`value::effective_width`]; an out-of-range id falls back to the
+    /// live walk (a `TypeId` foreign to the prepared table).
+    #[inline]
+    fn effective(&self, types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
+        match self.effective.get(ty.0 as usize) {
+            Some(fact) => *fact,
+            None => value::effective_width(types, ty),
+        }
+    }
+
+    /// Cached alias-peeled modular-word width, as `operand_modular_word_width` reads.
+    #[inline]
+    fn modular(&self, types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
+        match self.modular.get(ty.0 as usize) {
+            Some(fact) => *fact,
+            None => modular_word_aliased(types, ty),
+        }
+    }
+
+    /// Cached direct bits width, as `bits_width` reads.
+    #[inline]
+    fn bits(&self, types: &TypeTable, ty: TypeId) -> Option<radix_types::BitsWidth> {
+        match self.bits.get(ty.0 as usize) {
+            Some(fact) => *fact,
+            None => match types.get(ty) {
+                Type::Bits(width) => Some(*width),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// PERF: alias-following `wrapping<W>` probe over the live table (the
+/// `WidthFacts` builder and the out-of-range fallback). Aliases are well
+/// founded by construction; a non-word leaf returns `None`.
+fn modular_word_aliased(types: &TypeTable, mut ty: TypeId) -> Option<NumericWidth> {
+    loop {
+        match types.get(ty) {
+            Type::ModularWord(width) => return Some(*width),
+            Type::Alias(_, inner) => ty = *inner,
+            _ => return None,
+        }
+    }
+}
+
+/// A cached block plus its pre-decoded scalar prefix.
+pub(crate) struct CachedBlock {
+    mir: MirBlock,
+    fast: Option<Box<FastBlock>>,
 }
 
 impl RunnerPrepared {
@@ -871,12 +1006,26 @@ impl RunnerPrepared {
     ) -> Self {
         let mut def_to_function = FxHashMap::default();
         let mut block_cache = FxHashMap::default();
+        let slot_types = index_slot_types(program, types);
+        let width_facts = WidthFacts::build(types);
         for function in &program.functions {
             if let Some(def_id) = function.source {
                 def_to_function.insert(def_id, function.id);
             }
+            let slots = slot_types
+                .get(&function.id)
+                .map(std::rc::Rc::clone)
+                .unwrap_or_else(|| Rc::new(FunctionSlots::empty()));
             for block in &function.blocks {
-                block_cache.insert((function.id, block.id), Rc::new(block.clone()));
+                let fast =
+                    fast_plan::decode_fast_block(function, block, &slots, types, &width_facts);
+                block_cache.insert(
+                    (function.id, block.id),
+                    Rc::new(CachedBlock {
+                        mir: block.clone(),
+                        fast,
+                    }),
+                );
             }
         }
         Self {
@@ -885,11 +1034,12 @@ impl RunnerPrepared {
             block_cache,
             value_types: index_value_types(program),
             value_reading_functions: index_value_reading_functions(program),
-            slot_types: index_slot_types(program, types),
+            slot_types,
             field_float_widths: index_field_float_widths(context, types),
             field_char_set: index_field_char_set(context, types),
             field_bits_widths: index_field_bits_widths(context, types),
             field_tuple_parts: index_field_tuple_parts(context, types),
+            width_facts,
         }
     }
 }
@@ -903,6 +1053,7 @@ enum PreparedRef<'a> {
 impl std::ops::Deref for PreparedRef<'_> {
     type Target = RunnerPrepared;
 
+    #[inline]
     fn deref(&self) -> &RunnerPrepared {
         match self {
             Self::Owned(prepared) => prepared,
@@ -924,6 +1075,9 @@ pub(crate) struct Runner<'a, H: Host + ?Sized> {
     interner: &'a Interner,
     host: &'a mut H,
     frames: Vec<Frame>,
+    /// PERF: fallback layout for a function id the slot index missed, shared
+    /// by every such frame instead of rebuilding an empty table per call.
+    empty_slots: Rc<FunctionSlots>,
     /// Emptied slot buffers of returned frames, reused by the next call.
     slot_pool: Vec<Vec<Option<Value>>>,
     /// Optional diagnostic meter. `None` is the unmetered fast path: no
@@ -1033,6 +1187,7 @@ impl<'a, H: Host + ?Sized> Runner<'a, H> {
             interner,
             host,
             frames: Vec::new(),
+            empty_slots: Rc::new(FunctionSlots::empty()),
             slot_pool: Vec::new(),
             stats: None,
             errors: Vec::new(),
@@ -2237,7 +2392,17 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         mut locals: Vec<Option<Value>>,
         mut temps: Vec<Option<Value>>,
     ) -> Frame {
-        if let Some(slots) = self.prepared.slot_types.get(&function_id) {
+        // PERF: the frame keeps the shared slot table, so later operand and
+        // store paths skip the per-function hash lookup. An id missing from
+        // the index (index and program are incoherent) degrades to the shared
+        // empty layout, as the former `if let Some(slots)` did.
+        let slots = self
+            .prepared
+            .slot_types
+            .get(&function_id)
+            .cloned()
+            .unwrap_or_else(|| Rc::clone(&self.empty_slots));
+        if Rc::strong_count(&slots) > 1 {
             locals.resize(slots.locals.len(), None);
             for param in slots.param_locals.iter().copied() {
                 if let Some(slot) = locals.get_mut(param.0 as usize) {
@@ -2254,6 +2419,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         Frame {
             eligibility: eligibility::EligibilityPermission::new(inherited),
             function: function_id,
+            slots,
             locals,
             aliases: FxHashMap::default(),
             mut_writebacks: Vec::new(),
@@ -2527,10 +2693,56 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             let mut frame_returned = false;
             let mut suspended = false;
             let mut try_call_shape_failure = None;
-            for (index, statement) in block_data.statements.iter().enumerate().skip(resume_at) {
-                let shape_guard_for_try_call = index + 1 == block_data.statements.len()
-                    && shape_guard_precedes_try_call(statement, &block_data.terminator.kind);
-                let fill_result_dropped = fill_result_is_dropped(statement, &block_data, index);
+            // PERF: pre-decoded scalar prefix. Runs only when nothing the
+            // generic loop does around each statement can trigger (no
+            // dispatcher to poll, no statistics, no generator resume, no
+            // mutable-reference aliases); the remainder of the block then
+            // continues through the generic loop below.
+            // PERF: the pre-decoded plan runs statement-by-statement beside
+            // the generic executor; it is consulted only when nothing around a
+            // statement can trigger (no dispatcher to poll, no statistics, no
+            // generator resume, no mutable-reference aliases).
+            // PERF: the plan runs beside the generic executor whenever no
+            // dispatcher/statistics surround statements; alias chains resolve
+            // through the same base readers and writers the generic path uses.
+            let planned = resume_at == 0
+                && self.kernel_dispatcher.is_none()
+                && self.stats.is_none()
+                && block_data.fast.is_some();
+            // PERF: index loop over the statements; the iterator chain
+            // (`enumerate().skip()`) paid a nested `next` call per statement.
+            let mut index = resume_at;
+            let statement_count = block_data.mir.statements.len();
+            while index < statement_count {
+                if planned
+                    && let Some(fast) = block_data.fast.as_deref()
+                    && let Some(slot) = fast.plan.get(index)
+                {
+                    match slot {
+                        PlanSlot::Consumed => {
+                            index += 1;
+                            continue;
+                        }
+                        PlanSlot::Op(op) => {
+                            let Some(statement) = block_data.mir.statements.get(index) else {
+                                break;
+                            };
+                            if let Err(error) = self.run_fast_op(statement, op) {
+                                self.fail(error);
+                                break;
+                            }
+                            index += 1;
+                            continue;
+                        }
+                        PlanSlot::Generic => {}
+                    }
+                }
+                let Some(statement) = block_data.mir.statements.get(index) else {
+                    break;
+                };
+                let shape_guard_for_try_call = index + 1 == statement_count
+                    && shape_guard_precedes_try_call(statement, &block_data.mir.terminator.kind);
+                let fill_result_dropped = fill_result_is_dropped(statement, &block_data.mir, index);
                 let result = self.execute_statement_inner(
                     statement,
                     shape_guard_for_try_call,
@@ -2563,6 +2775,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         break;
                     }
                 }
+                index += 1;
             }
             if !self.errors.is_empty() || suspended {
                 break;
@@ -2571,7 +2784,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 continue;
             }
 
-            let terminator = &block_data.terminator;
+            let terminator = &block_data.mir.terminator;
             match &terminator.kind {
                 MirTerminatorKind::Return(operand) => {
                     let value = match operand {
@@ -2758,7 +2971,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         &self,
         function_id: MirFunctionId,
         block_id: MirBlockId,
-    ) -> Result<Rc<MirBlock>, RunnerError> {
+    ) -> Result<Rc<CachedBlock>, RunnerError> {
         self.prepared
             .block_cache
             .get(&(function_id, block_id))
@@ -2796,6 +3009,184 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// The two flags are block-context facts, not intrinsic capabilities: they select routing of
     /// a final shape guard and the mutating posture of a dropped tensor fill. A `FrameReturned`
     /// result means no destination write or subsequent statement may use the original frame.
+    /// PERF: execute a block's pre-decoded scalar assignment prefix. Reads
+    /// and writes go through the same slot discipline and error texts as the
+    /// generic `Assign` arm, arithmetic goes through the same helpers
+    /// (`add_values`, `numeric_binop`, `compare_values`, `values_equal`), and
+    /// the type-ladder decisions were proven at decode time. Only reachable
+    /// when the frame takes no mutable-reference aliases and no dispatcher or
+    /// statistics collector is installed.
+    fn run_fast_op(&mut self, statement: &MirStatement, op: &FastOp) -> Result<(), RunnerError> {
+        let frame_index = self
+            .frames
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| RunnerError::internal(Span::default(), "no active frame"))?;
+        let records_values = self.frames[frame_index].records_values;
+        {
+            let computed: Option<Value> = match &op.kind {
+                FastOpKind::Move { operand } => {
+                    Some(self.read_fast_operand(frame_index, *operand, op.span)?)
+                }
+                FastOpKind::Binop {
+                    op: binop,
+                    width,
+                    lhs,
+                    rhs,
+                    result_float_width,
+                } => {
+                    let lhs = self.read_fast_operand(frame_index, *lhs, op.span)?;
+                    let rhs = self.read_fast_operand(frame_index, *rhs, op.span)?;
+                    let binop = *binop;
+                    let width = *width;
+                    let computed = match binop {
+                        MirBinOp::Add => add_values(lhs, rhs, width, op.span)?,
+                        MirBinOp::Sub => {
+                            numeric_binop(lhs, rhs, binop, |a, b| a - b, width, op.span)?
+                        }
+                        MirBinOp::Mul => {
+                            numeric_binop(lhs, rhs, binop, |a, b| a * b, width, op.span)?
+                        }
+                        MirBinOp::Div => {
+                            numeric_binop(lhs, rhs, binop, |a, b| a / b, width, op.span)?
+                        }
+                        MirBinOp::Mod => numeric_binop(
+                            lhs,
+                            rhs,
+                            binop,
+                            exact_int::float_floor_rem,
+                            width,
+                            op.span,
+                        )?,
+                        MirBinOp::Eq => Value::Bool(values_equal(&lhs, &rhs)),
+                        MirBinOp::NotEq => Value::Bool(!values_equal(&lhs, &rhs)),
+                        MirBinOp::Lt | MirBinOp::Gt | MirBinOp::LtEq | MirBinOp::GtEq => {
+                            compare_values(lhs, rhs, binop, op.span)?
+                        }
+                        _ => {
+                            return Err(RunnerError::internal(
+                                op.span,
+                                "fast op decoded an unsupported operator",
+                            ));
+                        }
+                    };
+                    // `apply_declared_float_width`: float results round at the
+                    // declared width (decode resolved it; other widths never round).
+                    Some(match (computed, result_float_width) {
+                        (Value::Float(value), Some(width)) => {
+                            Value::Float(round_float(value, *width))
+                        }
+                        (computed, _) => computed,
+                    })
+                }
+                FastOpKind::TensorGet {
+                    tensor,
+                    coords,
+                    checked,
+                } => {
+                    let receiver = self.read_fast_operand(frame_index, *tensor, op.span)?;
+                    let Value::Tensor(cell) = receiver else {
+                        // Decode restricted the receiver's declared type to a
+                        // tensor, so a foreign carrier is the intrinsic's
+                        // mismatch error.
+                        return Err(RunnerError::internal(
+                            op.span,
+                            format!("tensor receiver type mismatch: {receiver:?}"),
+                        ));
+                    };
+                    // Materialize the coordinates with the intrinsic's cell
+                    // validation; the stack buffer avoids the index-list
+                    // allocation the construct statement paid.
+                    let mut cells = Vec::with_capacity(coords.len());
+                    for coord in coords.iter() {
+                        cells.push(self.read_fast_operand(frame_index, *coord, op.span)?);
+                    }
+                    Some(self.tensor_get_at_cells(&cell, &cells, *checked, op.span)?)
+                }
+                FastOpKind::IdentityConvert { operand } => {
+                    let value = self.read_fast_operand(frame_index, *operand, op.span)?;
+                    match value {
+                        Value::Float(value) => Some(Value::Float(value)),
+                        // The decode proved the shape, so a non-float carrier
+                        // is a runtime surprise the generic conversion still
+                        // owns (an optional miss, a wrong-carrier bug); the
+                        // statement writes its own destination.
+                        other => {
+                            self.execute_fallback_statement(statement, other)?;
+                            None
+                        }
+                    }
+                }
+            };
+            // A fallback-owned statement stored its result itself.
+            let Some(computed) = computed else {
+                return Ok(());
+            };
+            if records_values && let Some(value_id) = op.value_id {
+                let frame = &mut self.frames[frame_index];
+                frame.values.insert(value_id, computed.clone());
+            }
+            let base = if op.dest_local {
+                MirPlaceBase::Local(MirLocalId(op.dest))
+            } else {
+                MirPlaceBase::Temp(MirTempId(op.dest))
+            };
+            self.write_base_place(frame_index, &base, computed, op.span)?;
+        }
+        Ok(())
+    }
+
+    /// Run a fast op's original statement after a runtime surprise; the
+    /// statement's own destination receives the converted value. `carried` is
+    /// the surprising operand, dropped here (the statement re-evaluates it).
+    fn execute_fallback_statement(
+        &mut self,
+        statement: &MirStatement,
+        carried: Value,
+    ) -> Result<(), RunnerError> {
+        drop(carried);
+        match self.execute_statement_inner(statement, false, false)? {
+            StatementOutcome::Continue => Ok(()),
+            StatementOutcome::FrameReturned => Err(RunnerError::internal_with_issue(
+                statement.span,
+                "fast fallback left the frame",
+                RUNNER_RECOVERY_FRAME_RETURNED,
+            )),
+        }
+    }
+
+    /// PERF: read one pre-decoded operand with the generic path's error
+    /// texts. Aliases are excluded by the fast-path gate, so a local read is
+    /// a slot clone.
+    fn read_fast_operand(
+        &self,
+        frame_index: usize,
+        operand: FastOperand,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        match operand {
+            FastOperand::Temp(id) => self
+                .frames
+                .get(frame_index)
+                .and_then(|frame| frame.temps.get(id as usize))
+                .and_then(|slot| slot.as_ref())
+                .cloned()
+                .ok_or_else(|| RunnerError::internal(span, format!("uninitialized temp t{id}"))),
+            FastOperand::Local(id) => {
+                // Locals can alias mutable-reference parameters; the base
+                // reader resolves the alias chain exactly as the generic
+                // operand path does.
+                self.read_base_place(frame_index, &MirPlaceBase::Local(MirLocalId(id)), span)
+            }
+            FastOperand::Int(value) => Ok(Value::Int(value)),
+            FastOperand::UInt(value) => Ok(Value::UInt(value)),
+            FastOperand::Float(value) => Ok(Value::Float(value)),
+            FastOperand::Bool(value) => Ok(Value::Bool(value)),
+            FastOperand::Nil => Ok(Value::Nil),
+            FastOperand::Unit => Ok(Value::Unit),
+        }
+    }
+
     fn execute_statement_inner(
         &mut self,
         statement: &radix_mir::MirStatement,
@@ -3098,16 +3489,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             return Err(RunnerError::internal(span, "no active frame"));
         };
         let error_place_ty = match &error_place.base {
-            MirPlaceBase::Local(id) => self
-                .prepared
-                .slot_types
-                .get(&frame.function)
-                .and_then(|slots| slots.local_ty(*id)),
-            MirPlaceBase::Temp(id) => self
-                .prepared
-                .slot_types
-                .get(&frame.function)
-                .and_then(|slots| slots.temp_ty(*id)),
+            MirPlaceBase::Local(id) => frame.slots.local_ty(*id),
+            MirPlaceBase::Temp(id) => frame.slots.temp_ty(*id),
         };
         Ok(error_place_ty.is_some_and(|ty| {
             matches!(
@@ -3521,6 +3904,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Read a constant or a current-frame storage/value slot. Cloning a carrier is not a deep
     /// copy of container storage; uninitialized slots and failed projections return errors.
+    #[inline]
     fn eval_operand(&mut self, operand: &MirOperand, span: Span) -> Result<Value, RunnerError> {
         match operand {
             MirOperand::Constant(constant) => self.eval_constant(constant, span),
@@ -3577,26 +3961,18 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// projections retain the collection type for wrapper-aware display helpers; unsupported
     /// projections and constants have no answer. This is not general MIR type inference.
     fn operand_static_type(&self, operand: &MirOperand) -> Option<TypeId> {
-        let function = || {
-            self.program
-                .indexed_function(&self.prepared.function_index, self.frames.last()?.function)
-        };
-        // WHY: the prepared slot table answers temps and non-parameter locals
-        // in O(1); a linear scan per operand dominated device-form lane runs.
-        // A parameter local keeps the declared-locals-only lookup, which the
-        // table (params fill unset local slots) does not reproduce.
-        let slots = || self.prepared.slot_types.get(&self.frames.last()?.function);
+        // PERF: the frame's shared slot table answers temps and locals without
+        // hashing the function id per read; a parameter local with no declared
+        // local stays untyped, exactly as the declared-locals-only lookup this
+        // replaced (`param_only` carries that fact densely).
+        let frame = self.frames.last()?;
         let ty = match operand {
-            MirOperand::Temp(id) => slots()?.temp_ty(*id)?,
+            MirOperand::Temp(id) => frame.slots.temp_ty(*id)?,
             MirOperand::Place(place) => {
                 let base = match place.base {
-                    MirPlaceBase::Temp(id) => slots()?.temp_ty(id),
-                    MirPlaceBase::Local(id) if slots()?.param_locals.contains(&id) => function()?
-                        .locals
-                        .iter()
-                        .find(|l| l.id == id)
-                        .map(|l| l.ty.semantic_id()),
-                    MirPlaceBase::Local(id) => slots()?.local_ty(id),
+                    MirPlaceBase::Temp(id) => frame.slots.temp_ty(id),
+                    MirPlaceBase::Local(id) if frame.slots.local_param_only(id) => None,
+                    MirPlaceBase::Local(id) => frame.slots.local_ty(id),
                 }?;
                 let mut ty = base;
                 for projection in &place.projections {
@@ -3635,7 +4011,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             MirOperand::Value(id) => self
                 .prepared
                 .value_types
-                .get(&(self.frames.last()?.function, *id))
+                .get(&(frame.function, *id))
                 .map(|ty| ty.semantic_id())?,
             MirOperand::Constant(_) => return None,
         };
@@ -3655,7 +4031,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let Value::Float(v) = value else {
             return value;
         };
-        match effective_width(self.types, ty) {
+        match self.prepared.width_facts.effective(self.types, ty) {
             Some(width) if width.is_float() => Value::Float(round_float(v, width)),
             _ => Value::Float(v),
         }
@@ -3712,7 +4088,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let mut current = entry;
         loop {
             let block = self.block_snapshot(function_id, current)?;
-            for statement in &block.statements {
+            for statement in &block.mir.statements {
                 // WHY: a region statement that fails through the alternate exit
                 // has already popped this frame; the rest of the region must
                 // not run against the caller's frame.
@@ -3727,7 +4103,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     ));
                 }
             }
-            let next = match &block.terminator.kind {
+            let next = match &block.mir.terminator.kind {
                 MirTerminatorKind::Goto(target) => {
                     (!main_reachable.contains(target)).then_some(*target)
                 }
@@ -4030,6 +4406,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Read a place in the active frame, following aliases and projections; no active frame is an
     /// internal error. The returned carrier may retain shared storage with its source.
+    #[inline]
     fn read_place(&mut self, place: &MirPlace, span: Span) -> Result<Value, RunnerError> {
         let frame = self
             .frames
@@ -4041,6 +4418,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// [`Self::read_place`] against an explicit frame: write-backs and other
     /// cross-frame helpers resolve places in the caller, not the top frame.
+    #[inline]
     fn read_place_at(
         &mut self,
         frame_index: usize,
@@ -4048,14 +4426,22 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let mut value = self.read_base_place(frame_index, &place.base, span)?;
-        for projection in &place.projections {
+        // PERF: index loop; the projection iterator paid a `next` call per step.
+        let projections = &place.projections;
+        let mut index = 0;
+        while index < projections.len() {
+            let Some(projection) = projections.get(index) else {
+                break;
+            };
             value = self.project(value, projection, span)?;
+            index += 1;
         }
         Ok(value)
     }
 
     /// Store into the active frame, rebuilding projected parents as needed. Aliases, register
     /// copying, and bare-f32 narrowing are applied at the eventual base store.
+    #[inline]
     fn write_place(
         &mut self,
         place: &MirPlace,
@@ -4081,24 +4467,55 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         value: Value,
         span: Span,
     ) -> Result<(), RunnerError> {
-        if place.projections.is_empty() {
-            return self.write_base_place(frame_index, &place.base, value, span);
-        }
+        self.write_projections_at(frame_index, &place.base, &place.projections, value, span)
+    }
 
-        let parent = MirPlace {
-            base: place.base.clone(),
-            projections: place.projections[..place.projections.len() - 1].to_vec(),
+    /// PERF: the projected-write walk recurses on projection slices instead of
+    /// rebuilding a parent `MirPlace` (one `Vec` clone) per nesting level.
+    fn write_projections_at(
+        &mut self,
+        frame_index: usize,
+        base: &MirPlaceBase,
+        projections: &[MirProjection],
+        value: Value,
+        span: Span,
+    ) -> Result<(), RunnerError> {
+        let Some(last) = projections.len().checked_sub(1) else {
+            return self.write_base_place(frame_index, base, value, span);
         };
-        // `is_empty()` returned above, so the last projection is present.
-        let last = &place.projections[place.projections.len() - 1];
-        let mut current = self.read_place_at(frame_index, &parent, span)?;
-        current = self.project_write(current, last, value, span)?;
-        self.write_place_at(frame_index, &parent, current, span)
+        // `last` came from `len - 1`, so both slices are in range.
+        let parent = &projections[..last];
+        let projection = &projections[last];
+        let mut current = self.read_projections_at(frame_index, base, parent, span)?;
+        current = self.project_write(current, projection, value, span)?;
+        self.write_projections_at(frame_index, base, parent, current, span)
+    }
+
+    /// `read_place_at` split so the projected-write walk can read a parent
+    /// prefix without rebuilding a `MirPlace`.
+    fn read_projections_at(
+        &mut self,
+        frame_index: usize,
+        base: &MirPlaceBase,
+        projections: &[MirProjection],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let mut value = self.read_base_place(frame_index, base, span)?;
+        let mut index = 0;
+        while index < projections.len() {
+            let Some(projection) = projections.get(index) else {
+                break;
+            };
+            value = self.project(value, projection, span)?;
+            index += 1;
+        }
+        Ok(value)
     }
 
     /// Follow caller aliases to the owning base, then narrow floats/copy register-class storage
     /// before replacing a declared slot. This is not the general implicit integer-policy check;
     /// conversion/store metadata drives that work in `store.rs`.
+    #[inline]
     fn write_base_place(
         &mut self,
         frame_index: usize,
@@ -4106,7 +4523,14 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         value: Value,
         span: Span,
     ) -> Result<(), RunnerError> {
-        if let MirPlaceBase::Local(id) = base {
+        // PERF: most frames take no mutable-reference parameters; skip the
+        // alias hash lookup entirely when the table is empty.
+        if let MirPlaceBase::Local(id) = base
+            && self
+                .frames
+                .get(frame_index)
+                .is_some_and(|frame| !frame.aliases.is_empty())
+        {
             let alias = self
                 .frames
                 .get(frame_index)
@@ -4123,14 +4547,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         // A value has no width until it is stored: a float stored into a bare
         // `f32` cell rounds to the nearest binary32 (ties to even).
         let narrows_to_f32 = matches!(value, Value::Float(_))
-            && self
-                .prepared
-                .slot_types
-                .get(&frame.function)
-                .is_some_and(|slots| match base {
-                    MirPlaceBase::Local(id) => slots.local_is_f32(*id),
-                    MirPlaceBase::Temp(id) => slots.temp_is_f32(*id),
-                });
+            && match base {
+                MirPlaceBase::Local(id) => frame.slots.local_is_f32(*id),
+                MirPlaceBase::Temp(id) => frame.slots.temp_is_f32(*id),
+            };
         let value = match value {
             Value::Float(v) if narrows_to_f32 => Value::Float(f64::from(v as f32)),
             other => other,
@@ -4380,6 +4800,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Read a specific frame's local, recursively following parameter aliases. An absent frame,
     /// ID hole, or unwritten slot is an error; a present unit value is an initialized slot.
+    #[inline]
     fn read_local_at(
         &self,
         frame_index: usize,
@@ -4403,6 +4824,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     }
 
     /// Read an unprojected caller/current-frame base; locals can alias, temporaries cannot.
+    #[inline]
     fn read_base_place(
         &self,
         frame_index: usize,
@@ -4424,6 +4846,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     }
 
     /// Clone an initialized temporary in the active frame; absent/unwritten IDs are errors.
+    #[inline]
     fn read_temp(&self, id: MirTempId, span: Span) -> Result<Value, RunnerError> {
         self.frames
             .last()
@@ -4435,6 +4858,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Retrieve a cached computed value. Validation restricts legal value-ID reads to their
     /// defining block; this lookup is not a dominance or initialization analysis.
+    #[inline]
     fn read_value(&self, id: MirValueId, span: Span) -> Result<Value, RunnerError> {
         self.frames
             .last()
@@ -4446,16 +4870,16 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// Resolve the semantic numeric result width used by arithmetic dispatch. Nonnumeric or
     /// unrecognized widths fall back to `i64`; float store fidelity is handled separately.
     fn resolve_int_width(&self, ty: radix_mir::MirType) -> NumericWidth {
-        effective_width(self.types, ty.semantic_id()).unwrap_or(NumericWidth::I64)
+        self.prepared
+            .width_facts
+            .effective(self.types, ty.semantic_id())
+            .unwrap_or(NumericWidth::I64)
     }
 
     /// Raw-bits width of a direct bits type, or `None` for other types (including aliases).
     /// Bit operations on these carriers act at exactly that width.
     fn bits_width(&self, ty: radix_mir::MirType) -> Option<radix_types::BitsWidth> {
-        match self.types.get(ty.semantic_id()) {
-            Type::Bits(width) => Some(*width),
-            _ => None,
-        }
+        self.prepared.width_facts.bits(self.types, ty.semantic_id())
     }
 
     /// Width of a direct modular-word result type; `None` selects non-modular result dispatch.
@@ -4471,14 +4895,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// intermediate can lose its word result type even though the other
     /// multiplication operand remains a `wrapping<W>` value.
     fn operand_modular_word_width(&self, operand: &MirOperand) -> Option<NumericWidth> {
-        let mut ty = self.operand_static_type(operand)?;
-        loop {
-            match self.types.get(ty) {
-                Type::ModularWord(width) => return Some(*width),
-                Type::Alias(_, inner) => ty = *inner,
-                _ => return None,
-            }
-        }
+        let ty = self.operand_static_type(operand)?;
+        self.prepared.width_facts.modular(self.types, ty)
     }
 
     /// Whether an operand's *static* type is a `wrapping<W>` word, following
@@ -4486,16 +4904,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// arithmetic on such operands a plain integer result, so the result type
     /// alone cannot decide whether `/` is modular.
     fn operand_is_modular_word(&self, operand: &MirOperand) -> bool {
-        let Some(mut ty) = self.operand_static_type(operand) else {
+        let Some(ty) = self.operand_static_type(operand) else {
             return false;
         };
-        loop {
-            match self.types.get(ty) {
-                Type::ModularWord(_) => return true,
-                Type::Alias(_, inner) => ty = *inner,
-                _ => return false,
-            }
-        }
+        self.prepared.width_facts.modular(self.types, ty).is_some()
     }
 
     /// Dispatch unary scalar operations and the supported tensor lifts. Exact integers and
@@ -4793,12 +5205,21 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             return value::bits_binop(&left, &right, op, bits, span);
         }
         let modular = self.modular_word_width(result_ty);
+        // PERF: the modular-origin probes (two operand type resolutions each)
+        // only feed the wrapping-word Mul product and the Div/Mod zero-divisor
+        // check, and a modular word operand cannot appear under a float or
+        // decimal result width (the checker keeps families apart). Skip them
+        // everywhere their result is never read.
+        let modular_probe = matches!(op, MirBinOp::Mul | MirBinOp::Div | MirBinOp::Mod)
+            && !width.is_float()
+            && !width.is_decimal();
         // Range-based typing can erase the `wrapping<u64>` result type from a
-        // bitwise intermediate. When that value feeds multiplication, keep
-        // the word's modular product instead of trapping before the wrapping
+        // bitwise intermediate. When that value feeds multiplication, keep the
+        // word's modular product instead of trapping before the wrapping
         // destination store.
         if modular.is_none()
             && op == MirBinOp::Mul
+            && modular_probe
             && let Some(NumericWidth::U64) = self
                 .operand_modular_word_width(lhs)
                 .or_else(|| self.operand_modular_word_width(rhs))
@@ -4828,7 +5249,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         // the checked `numerus` dispatch below reports its own division issue.
         // A nonzero divisor runs the exact integer math and reduces at the
         // store, exactly as any other wrapping intermediate does.
-        let modular_origin = self.operand_is_modular_word(lhs) || self.operand_is_modular_word(rhs);
+        let modular_origin = modular_probe
+            && (self.operand_is_modular_word(lhs) || self.operand_is_modular_word(rhs));
         if let Some(error) = modular_zero_divisor(op, &right, modular_origin, span) {
             return Err(error);
         }

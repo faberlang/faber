@@ -466,8 +466,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// the runtime value alone cannot retain the semantic type.
     pub(crate) fn operand_plain_type(&self, operand: &radix_mir::MirOperand) -> Option<TypeId> {
         use radix_mir::{MirOperand, MirPlaceBase};
-        let function_id = self.frames.last()?.function;
-        let slots = self.prepared.slot_types.get(&function_id)?;
+        let frame = self.frames.last()?;
+        let slots = &frame.slots;
         let ty = match operand {
             MirOperand::Temp(id) => slots.temp_ty(*id),
             MirOperand::Place(place) if place.projections.is_empty() => match place.base {
@@ -477,7 +477,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirOperand::Value(id) => self
                 .prepared
                 .value_types
-                .get(&(function_id, *id))
+                .get(&(frame.function, *id))
                 .map(|ty| ty.semantic_id()),
             _ => None,
         }?;

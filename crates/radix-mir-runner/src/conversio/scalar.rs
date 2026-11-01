@@ -923,7 +923,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         // it must use the same width-specific exact rounding as the bignum representation.
         let inf_source = matches!(value, Value::Magnus(_))
             || (matches!(value, Value::Int(_) | Value::UInt(_))
-                && effective_width(self.types, source_ty) == Some(NumericWidth::Inf));
+                && self.prepared.width_facts.effective(self.types, source_ty)
+                    == Some(NumericWidth::Inf));
         if inf_source && let Some(big) = crate::inf::to_magnus(&value) {
             return Ok(Value::Float(crate::inf::to_float(&big, width)));
         }
@@ -1874,7 +1875,7 @@ enum DecimalTextError {
 
 /// Resolve effective numeric width and retain only decimal widths; `None` is not a decimal source.
 fn decimal_source_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
-    effective_width(types, ty).filter(|width| width.is_decimal())
+    radix_types::effective_width(types, ty).filter(|width| width.is_decimal())
 }
 
 /// Preserve the parse-versus-range distinction in recoverable runner conversion messages.
