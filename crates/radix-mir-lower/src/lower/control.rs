@@ -559,7 +559,12 @@ impl FunctionBuilder<'_> {
             carrier,
             resource_depth,
         });
-        self.lower_block_to_destination(body, MirPlace::temp(success_temp), MirType::semantic(success_ty), span)?;
+        self.lower_block_to_destination_in_resource_scope(
+            body,
+            MirPlace::temp(success_temp),
+            MirType::semantic(success_ty),
+            span,
+        )?;
         let Some(trap) = self.traps.pop() else {
             self.errors.push(MirError::validation(
                 span,
@@ -662,7 +667,6 @@ impl FunctionBuilder<'_> {
         payload_ty: MirType,
         span: Span,
     ) {
-        self.emit_inner_resource_scope_releases(trap.resource_depth, span);
         match &trap.carrier {
             TrapCarrier::Tagged { ty, thrown_variant, returned_variant: _ } => {
                 let thrown_fields = self.variant_payload(*thrown_variant, vec![payload], span);
@@ -674,6 +678,10 @@ impl FunctionBuilder<'_> {
                 self.assign(trap.destination.clone(), payload, payload_ty, span);
             }
         }
+        // Store first: lowering may have allocated `payload` in one of the scopes
+        // released on this edge. The destination must own its value before its
+        // source storage is cleared.
+        self.emit_inner_resource_scope_releases(trap.resource_depth, span);
     }
 
     /// Join a call block's success value with a lazily evaluated failure default.
@@ -717,7 +725,7 @@ impl FunctionBuilder<'_> {
             carrier: TrapCarrier::RawError,
             resource_depth,
         });
-        self.lower_block_to_destination(body, destination.clone(), ty, span);
+        self.lower_block_to_destination_in_resource_scope(body, destination.clone(), ty, span);
         let error_paths = self.traps.pop().is_some_and(|trap| {
             self.drop_inner_resource_scopes(trap.resource_depth);
             trap.error_paths
@@ -2817,6 +2825,26 @@ impl FunctionBuilder<'_> {
         self.blocks.truncate(blocks_mark);
         self.current = saved_current;
         term_body
+    }
+
+    /// Lower a block into a destination while giving its temporaries and locals a lexical
+    /// resource scope. Normal fallthrough releases the scope after the destination store;
+    /// sealed trap/handler edges retain its records until their edge-specific cleanup runs.
+    /// The caller rebalances the retained records after finishing the capture context.
+    fn lower_block_to_destination_in_resource_scope(
+        &mut self,
+        block: &HirBlock,
+        destination: MirPlace,
+        ty: MirType,
+        span: Span,
+    ) -> Option<()> {
+        let resource_depth = self.resource_scope_depth();
+        self.begin_resource_scope();
+        let lowered = self.lower_block_to_destination(block, destination, ty, span);
+        if self.current_is_open() {
+            self.release_inner_resource_scopes(resource_depth, span);
+        }
+        lowered
     }
 
     /// Lower a block into a destination place, preserving early terminators.
@@ -5653,7 +5681,7 @@ impl FunctionBuilder<'_> {
         let resource_depth = context.resource_depth;
         let target_len = self.breakables.len();
         // Break releases scopes opened inside its target, not scopes retained by the loop.
-        self.release_inner_resource_scopes(resource_depth, span);
+        self.emit_inner_resource_scope_releases(resource_depth, span);
         self.emit_device_exits_to(target_len, span);
         self.emit_eligibility_exits_to(target_len, span);
         self.terminate_current(MirTerminatorKind::Goto(target), span);
@@ -5679,7 +5707,7 @@ impl FunctionBuilder<'_> {
             loop_index -= 1;
         }
         let resource_depth = self.breakables[loop_index].resource_depth;
-        self.release_inner_resource_scopes(resource_depth, span);
+        self.emit_inner_resource_scope_releases(resource_depth, span);
         self.emit_device_exits_to(loop_index + 1, span);
         self.emit_eligibility_exits_to(loop_index + 1, span);
         self.terminate_current(MirTerminatorKind::Goto(perge_target), span);

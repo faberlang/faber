@@ -3213,6 +3213,16 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     call.intrinsic,
                     radix_mir::MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage)
                 ) {
+                    // This storage-cleanup fast path bypasses generic runtime-call dispatch;
+                    // keep its effects visible in execution statistics as well.
+                    let intrinsic_name = self
+                        .stats
+                        .as_ref()
+                        .map(|_| stats::intrinsic_name(&call.intrinsic));
+                    let intrinsic_started = self
+                        .stats
+                        .as_ref()
+                        .map(|_| stats::StatsCollector::begin_intrinsic());
                     let base = match call.args.first() {
                         Some(MirOperand::Place(place)) if place.projections.is_empty() => {
                             place.base.clone()
@@ -3226,6 +3236,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         }
                     };
                     self.release_storage_slot(base, statement.span)?;
+                    if let (Some(name), Some(started)) = (intrinsic_name, intrinsic_started)
+                        && let Some(stats) = self.stats.as_mut()
+                    {
+                        stats.record_intrinsic(name, started);
+                    }
                     if let Some(destination) = destination {
                         self.write_place(destination, Value::Unit, statement.span)?;
                     }
