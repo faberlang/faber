@@ -4,7 +4,7 @@
 //! and observation facts from the semantic program survive to the device
 //! program AND the ABI — at the MIR surface: a validated MIR program whose
 //! kernel ABI carries the semantic facts is derived through
-//! [`derive_host_partition`] into a typed [`DeviceProgram`] plus the
+//! [`derive_host_partition`] into a typed `DeviceProgram` plus the
 //! versioned boundary surface, and every fact is asserted to survive with
 //! its exact typed value — never dropped, never re-derived from text.
 //!
@@ -12,7 +12,7 @@
 //! function `run_scale` calling one device kernel `scale_kernel` through one
 //! prepared submission region (NGAB0-R1). The kernel's ABI resources are
 //! synthesized by the shared
-//! [`MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry`]
+//! `MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry`
 //! synthesis — the same typed path the emitters and the faber materializer
 //! consume — and the assertions compare the derived program against those
 //! *carried semantic facts* directly (the independent synthesis is the source
@@ -240,7 +240,7 @@ fn unique_kernel_entry_name_is_k_followed_by_function_id() {
     );
 }
 
-/// Resource identity + mutation rules survive: the derived [`DeviceProgram`]
+/// Resource identity + mutation rules survive: the derived `DeviceProgram`
 /// carries every storage-buffer resource of the kernel's semantic ABI —
 /// binding, access (the mutation rule fact, verbatim), element type, element
 /// count, and the mapped program role — with exact typed values. Nothing is
