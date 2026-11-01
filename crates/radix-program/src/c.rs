@@ -390,10 +390,13 @@ fn reject_unit_file_collisions(
     package: &AnalyzedProgram,
     plans: &Plans,
 ) -> Result<(), Vec<Diagnostic>> {
-    let mut owners: BTreeMap<&str, &Path> = BTreeMap::new();
+    let mut owners: BTreeMap<String, &Path> = BTreeMap::new();
     for (id, plan) in plans {
         let unit_path = &package.nodes[id].path;
-        if let Some(first) = owners.get(plan.file.as_str()) {
+        // Generated file names are ASCII, but host filesystems differ on case
+        // sensitivity. Refuse names that would alias on a case-insensitive host.
+        let collision_key = plan.file.to_ascii_lowercase();
+        if let Some(first) = owners.get(&collision_key) {
             return Err(vec![
                 crate::package_diagnostic_error(format!(
                     "the units {} and {} both write the C unit {}",
@@ -407,7 +410,7 @@ fn reject_unit_file_collisions(
                 .with_arg("other_unit", first.display().to_string()),
             ]);
         }
-        owners.insert(plan.file.as_str(), unit_path);
+        owners.insert(collision_key, unit_path);
     }
     Ok(())
 }
