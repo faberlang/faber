@@ -41,17 +41,6 @@ fn reader_locale_example_root(locale: &str) -> PathBuf {
         .join(locale)
 }
 
-/// Library home holding Norma: the in-tree `lib/` (`lib/norma/src`).
-fn norma_library_home() -> PathBuf {
-    let home = repo_root().join("lib");
-    assert!(
-        home.join("norma/src").exists(),
-        "could not find lib/norma/src under {}",
-        repo_root().display()
-    );
-    home
-}
-
 fn run_faber(args: &[&str]) -> (String, String, bool) {
     let (stdout, stderr, status) = run_faber_status(args);
     (stdout, stderr, status.success())
@@ -195,35 +184,6 @@ fn run_faber_status_with_env(
     }
     let status = child.wait().expect("wait");
     (stdout, stderr, status)
-}
-
-fn run_faber_with_env(args: &[&str], envs: &[(&str, &Path)]) -> (String, String, bool) {
-    let (stdout, stderr, status) = run_faber_status_with_env(args, envs);
-    (stdout, stderr, status.success())
-}
-
-fn run_executable(path: &Path, args: &[&str]) -> (String, String, bool) {
-    let mut child = Command::new(path)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn executable");
-
-    let mut stdout = String::new();
-    child
-        .stdout
-        .take()
-        .expect("stdout")
-        .read_to_string(&mut stdout)
-        .expect("read stdout");
-
-    let mut stderr = String::new();
-    if let Some(mut err) = child.stderr.take() {
-        let _ = err.read_to_string(&mut stderr);
-    }
-    let status = child.wait().expect("wait");
-    (stdout, stderr, status.success())
 }
 
 fn write_numeric_package(label: &str) -> TempDir {
