@@ -1,8 +1,8 @@
 //! Package and build-layout discovery for Faber source packages.
 //!
 //! Discovery resolves a package entrypoint (from `faber.toml` or a legacy path
-//! input) into a [`PackageSpec`] and derives the generated-Cargo
-//! [`BuildLayout`]. Inputs must be absolute: the ambient-CWD absolutization
+//! input) into a `PackageSpec` and derives the generated-Cargo
+//! `BuildLayout`. Inputs must be absolute: the ambient-CWD absolutization
 //! seam stays faber-side (`RP2b`, CTO memo) and is applied before these
 //! entry points are called.
 
@@ -503,7 +503,7 @@ fn resolve_path_templates(
 /// is the package root itself, so it short-circuits the member-path machinery
 /// (a bare `CurDir` normalizes to an empty path, which `resolve_package_member`
 /// correctly rejects as naming nothing). All other values are rejected earlier
-/// by [`validate_compiler_manifest`].
+/// by `validate_compiler_manifest`.
 /// # Errors
 /// Returns an error when the input or persisted artifact is invalid.
 pub fn resolve_source_root(
