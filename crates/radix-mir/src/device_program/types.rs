@@ -479,7 +479,7 @@ pub struct LaunchId(pub u32);
 /// edges, not the dependency graph itself — the generalized form of the
 /// WGSL chain descriptor's `chain`. Adjacency in the vector imposes no
 /// semantic order between launches: only the carried producer-consumer edges
-/// ([`BufferRegistry`] data-flow pairs, [`DeviceSemantics`] dependencies)
+/// (`BufferRegistry` data-flow pairs, `DeviceSemantics` dependencies)
 /// decide what must wait for what, and independent launches may execute in
 /// any order or concurrently. A kernel may be launched multiple times
 /// (a repeated per-step launch or a re-launch after a shape change); the
@@ -604,7 +604,7 @@ pub enum DeviceProgramLifetime {
 /// - `results`: the explicit multi-output result buffers.
 ///
 /// Buffer identities, versions, and the producer/consumer data-flow edges are
-/// derived as a [`BufferRegistry`] (see [`DeviceProgram::buffer_registry`]);
+/// derived as a `BufferRegistry` (see [`DeviceProgram::buffer_registry`]);
 /// [`DeviceProgram::validate`] enforces the consistency rules, including the
 /// shape-changing contract (a new shape is a new version; no in-place
 /// reinterpretation).
