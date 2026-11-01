@@ -69,7 +69,7 @@ pub struct DependencyCycleWitness {
     pub reader: CycleCallSite,
 }
 
-/// Device-program validation failure (see [`DeviceProgram::validate`]).
+/// Device-program validation failure (see `DeviceProgram::validate`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceProgramError {
     /// The program contains no kernel declarations.
