@@ -1,4 +1,19 @@
-//! Run one `praefixum` body on the MIR runner (DECISIONS D8.5).
+//! Bounded MIR execution for one analyzed `praefixum` initializer.
+//!
+//! `praefixum` supplies a semantically admitted site in dependency order. This adapter builds a
+//! synthetic zero-argument function, filters unrelated functions and pending initializers from
+//! a temporary HIR view, and lowers through the analyzed application view to validated MIR.
+//! The local path restores the original items and entry after a returned result. The package
+//! path instead supplies already-linked validated MIR to `run_linked_function`.
+//!
+//! Execution uses a buffered host and a fixed basic-block visit budget, not a wall-clock limit
+//! or a purity sandbox. The adapter itself launches no toolchain; unchecked code can still
+//! reach native host effects through the runner. The adapter temporarily replaces
+//! the process-wide panic hook to suppress abort output and catches unwinding from execution;
+//! callers must coordinate hook changes if other threads use the process concurrently.
+//! Lowering, missing results, traps, raised values, and budget exhaustion become site-local
+//! semantic errors. Value-to-HIR conversion and initializer replacement live in
+//! `praefixum_literal` and `praefixum`, not in this execution layer.
 
 use super::evaluation::{PRAEFIXUM_STEP_BUDGET, invalid, with_initializer_mut};
 use crate::driver::AnalyzedModule;
@@ -12,12 +27,20 @@ use radix_mir_runner::{BufferHost, EvaluationFailure, RunnerError, Value, evalua
 use radix_syntax::CallablePosture;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// Definition id of the synthetic evaluation function. It exists only while
-/// one body is lowered and run, and sits between the HIR-synthetic band and
-/// the closure-lift band, so it never meets a real definition.
+/// Temporary definition identity reserved for the synthetic evaluation function.
+///
+/// The scratch HIR must not contain another definition with this ID. MIR lookup uses the
+/// function's `source` identity rather than assuming its position or MIR function ID.
 pub(super) const EVALUATION_DEF_ID: DefId = DefId(0x3FFF_FF00);
 
-/// Evaluate the `praefixum` body of the static `def_id`.
+/// Evaluate one module-local site without replacing its initializer.
+///
+/// Restores the original item vector and entry on both success and returned error; interning
+/// the synthetic name persists. This is not an unwind guard for panics outside execution.
+///
+/// # Errors
+///
+/// Returns a site-local error for a missing/non-block initializer or a lowering/runner failure.
 pub(super) fn run_site(unit: &mut AnalyzedModule, def_id: DefId, span: Span) -> Result<Value, SemanticError> {
     let items = evaluation_items(unit, def_id, span)?;
     let saved_items = std::mem::replace(&mut unit.hir.items, items);
@@ -32,7 +55,12 @@ pub(super) fn run_site(unit: &mut AnalyzedModule, def_id: DefId, span: Span) -> 
 /// synthetic function (`EVALUATION_DEF_ID`), the functions it reaches, and
 /// every declaration. The caller installs them in place of `unit.hir.items`
 /// and drops the entry; `unit` itself is not changed except for interning the
-/// synthetic function's name.
+/// synthetic function's name. Dependencies must already be evaluated; the filtered view is
+/// unsuitable for ordinary whole-module emission.
+///
+/// # Errors
+///
+/// Returns `praefixum_unsupported` if the site is absent or is not a block-form initializer.
 pub(super) fn evaluation_items(
     unit: &mut AnalyzedModule,
     def_id: DefId,
@@ -95,6 +123,10 @@ fn holds_praefixum(function: &HirFunction) -> bool {
 
 /// The body as a zero-argument synchronous function returning the declared
 /// type, with its HIR id.
+///
+/// Clones the block rather than moving it out of the real module. The new HIR ID requires
+/// headroom above the live maximum; the definition uses `EVALUATION_DEF_ID` separately.
+/// Missing site or non-block `praefixum` shape returns `praefixum_unsupported`.
 fn evaluation_function(
     unit: &mut AnalyzedModule,
     def_id: DefId,
@@ -133,6 +165,8 @@ fn evaluation_function(
     ))
 }
 
+/// Lower the temporary application view, locate the synthetic source identity, and execute it.
+/// Only the first lowering error is retained as detail; the public failure stays site-local.
 fn lower_and_run(unit: &AnalyzedModule, span: Span) -> Result<Value, SemanticError> {
     let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).map_err(|errors| {
         let detail = errors
@@ -155,14 +189,31 @@ fn lower_and_run(unit: &AnalyzedModule, span: Span) -> Result<Value, SemanticErr
 }
 
 /// Run the lowered function `function_id` of `validated` under the step
-/// budget and map every way it can fail to a `praefixum` issue. A `mori`
-/// panic is trapped quietly. The shared tail of the local path and of the
-/// package layer's linked evaluation.
+/// budget and map execution failures to a `praefixum` issue. A `mori` unwind is trapped quietly.
+/// This is the shared execution tail of local and package-linked evaluation.
+///
+/// `function_id` belongs to the validated program and should name a zero-argument initializer;
+/// the runner starts without arguments and requires interner context in the token. The returned
+/// value retains that context's symbols and definition identities; it is not yet a HIR literal.
+/// Unit results are rejected. Raised values use the carried display context, falling back to
+/// `"error"` if display is unavailable. Buffered output is not forwarded to the caller.
+///
+/// The process-wide panic hook is suppressed during execution and restored before classifying
+/// its result. Coordinate calls and other hook users externally: no hook lock is held here.
+/// Execution unwinds are converted to errors, including unexpected panics; aborting panics
+/// cannot be caught. Purity is an upstream obligation, not something this adapter checks.
+///
+/// # Panics
+///
+/// Changing the panic hook from an already panicking thread panics. Panics outside the
+/// `evaluate_function` call, such as during raised-value rendering, are not trapped here.
 ///
 /// # Errors
 ///
-/// `praefixum_failed`, `praefixum_step_limit`, `praefixum_no_result`, or
-/// `praefixum_unsupported`, each on `span`.
+/// Returns `praefixum_failed` for raised values or trapped unwinds, `praefixum_step_limit`
+/// for budget exhaustion, `praefixum_no_result` for absent/unit results, or
+/// `praefixum_unsupported` for runner diagnostics such as missing context/function or an
+/// unsupported operation. Each error uses `span`; only the first runner diagnostic is detail.
 pub fn run_linked_function(
     validated: &ValidatedMir<'_>,
     function_id: MirFunctionId,
@@ -212,6 +263,8 @@ pub fn run_linked_function(
     }
 }
 
+/// Retain the first runtime diagnostic as unsupported-operation detail.
+/// An empty error list still fails closed, but has no detail argument.
 fn runner_failure(errors: &[RunnerError], span: Span) -> SemanticError {
     let Some(error) = errors.first() else {
         return invalid("praefixum_unsupported", span);

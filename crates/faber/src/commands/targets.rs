@@ -95,9 +95,13 @@ const FABER_CAPABILITY_ROWS: &[(&str, &str, &str)] = &[(
 
 /// Whether a device choice or explicit `run --target` spelling reaches this target.
 ///
-/// This is grammar/route metadata, not a feature or host-capability check. The ordinary JIT and
-/// interpreter engines are not emit rows; built FMIR/FHIR artifacts and Rust package output do
-/// not become `faber run` inputs merely because they have build support.
+/// A plain `faber run` compiles through the clif-jit lane by default and
+/// falls back to the interpreter on a compile-time decline; the targets it
+/// reaches are the device routes selected by `--device`
+/// ([`DeviceChoice::run_target_spelling`], the same match that maps a device
+/// choice to its route) and the compiled targets `--target` builds and runs
+/// (`RunTarget`). A built FMIR image, a FHIR envelope, a native host
+/// executable and a Rust package are build outputs, never `faber run` inputs.
 fn faber_run_reaches(target: Target) -> bool {
     let name = target.to_string();
     DeviceChoice::value_variants()
