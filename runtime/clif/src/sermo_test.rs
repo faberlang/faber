@@ -283,6 +283,36 @@ fn the_echo_route_opens_and_answers_the_opener_as_one_item() {
 }
 
 #[test]
+fn echo_answers_the_complete_opener_list() {
+    let mut conversation = Conversation::open("runtime:echo")
+        .with_opener(&[Opener::Str("first".to_owned()), Opener::Int(2)]);
+    assert_eq!(
+        conversation.reply(),
+        Ok(Reply::List(vec![
+            Reply::Str("first".to_owned()),
+            Reply::Int(2),
+        ])),
+        "echo returns the complete opener, not only its first argument"
+    );
+}
+
+#[test]
+fn echo_preserves_a_single_item_list_opener() {
+    let handle = open("runtime:echo");
+    let list = boxed_list(&[(crate::TAG_TEXT, text_handle(b"single"))]);
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), handle, list) };
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let opened = slot(&mut table, handle).expect("the handle names a slot");
+    assert_eq!(
+        opened.conversation.reply(),
+        Ok(Reply::List(vec![Reply::Str("single".to_owned())])),
+        "flattening for leaf arguments must not change the echoed opener shape"
+    );
+}
+
+#[test]
 fn echo_keeps_the_opener_shapes_across_the_reply() {
     assert_eq!(
         Conversation::open("runtime:echo")

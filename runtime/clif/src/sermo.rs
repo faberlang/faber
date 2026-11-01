@@ -155,6 +155,9 @@ impl Fault {
 pub struct Conversation {
     route: String,
     opener: Vec<Arg>,
+    /// A valor opener may itself be a list; the leaf arguments have its outer
+    /// layer flattened, but the echo builtin must return that complete value.
+    echo_list: bool,
     served: Option<Result<Reply, Fault>>,
 }
 
@@ -165,6 +168,7 @@ impl Conversation {
         Self {
             route: route.to_owned(),
             opener: Vec::new(),
+            echo_list: false,
             served: None,
         }
     }
@@ -173,6 +177,7 @@ impl Conversation {
     #[must_use]
     pub fn with_opener(mut self, opener: &[Opener]) -> Self {
         self.opener = opener.iter().map(valor_to_arg).collect();
+        self.echo_list = opener.len() > 1;
         self.served = None;
         self
     }
@@ -194,6 +199,7 @@ impl Conversation {
     #[must_use]
     pub fn with_arguments(mut self, arguments: Vec<Arg>) -> Self {
         self.opener = arguments;
+        self.echo_list = false;
         self.served = None;
         self
     }
@@ -354,6 +360,9 @@ impl Conversation {
     /// do.
     fn open_builtin(&self) -> Option<Reply> {
         if self.route == ECHO_ROUTE {
+            if self.echo_list {
+                return Some(Reply::List(self.opener.iter().map(echo_reply).collect()));
+            }
             return Some(self.opener.first().map_or(Reply::Unit, echo_reply));
         }
         None
@@ -407,8 +416,9 @@ fn reopen(slot: &mut Slot, opener: &[Opener]) {
 }
 
 /// Reopen a slot on explicit leaf arguments (the decoded valor payload).
-fn reopen_arguments(slot: &mut Slot, arguments: Vec<Arg>) {
+fn reopen_arguments(slot: &mut Slot, arguments: Vec<Arg>, echo_list: bool) {
     slot.conversation = Conversation::open(slot.conversation.route()).with_arguments(arguments);
+    slot.conversation.echo_list = echo_list;
     slot.fault = None;
 }
 
@@ -606,11 +616,11 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
     let Some(open) = slot(&mut table, handle) else {
         return;
     };
-    let arguments = match unsafe { boxed.as_ref() } {
-        Some(present) => opener_arguments(present),
-        None => vec![Arg::Nil],
+    let (arguments, echo_list) = match unsafe { boxed.as_ref() } {
+        Some(present) => (opener_arguments(present), present.tag == super::TAG_LIST),
+        None => (vec![Arg::Nil], false),
     };
-    reopen_arguments(open, arguments);
+    reopen_arguments(open, arguments, echo_list);
 }
 
 /// Materialize conversation `handle` as a `numerus`, or reply `fallback`.
