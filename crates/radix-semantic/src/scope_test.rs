@@ -979,6 +979,8 @@ fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
         file_interfaces: vec![(
             namespace,
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: vec![
                     (
                         base,
@@ -1428,6 +1430,8 @@ fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
         snapshot.file_interfaces.push((
             LexSymbol(2),
             FileInterfaceSnapshot {
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
                 exports: Vec::new(),
                 unavailable: Vec::new(),
                 const_values: Vec::new(),
@@ -1485,6 +1489,8 @@ fn ordinary_eligibility_contract_survives_resolver_snapshot() {
     snapshot.file_interfaces.push((
         LexSymbol(2),
         FileInterfaceSnapshot {
+            const_members: Vec::new(),
+            canonical_exports: Vec::new(),
             exports: Vec::new(),
             unavailable: Vec::new(),
             const_values: Vec::new(),
