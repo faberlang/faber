@@ -504,6 +504,8 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_to_float(
     if narrow == 0 {
         float
     } else {
+        // The runner's round-to-odd narrowing to `f32` is the semantic op.
+        #[allow(clippy::cast_possible_truncation)]
         f64::from(float as f32)
     }
 }

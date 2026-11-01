@@ -2,20 +2,20 @@
 //!
 //! `radix-module` can prove a comptime body pure only inside its own module;
 //! `radix_semantic::passes::praefixum::function_effect` asks an
-//! [`ImportedEffects`] about every place a body reaches into an import.
-//! [`PackageImportEffects`] answers from the analyzed nodes of a package: it
+//! `ImportedEffects` about every place a body reaches into an import.
+//! `PackageImportEffects` answers from the analyzed nodes of a package: it
 //! resolves an import namespace to a sibling module through the package's
-//! [`ModuleGraph`] or to a library module through the importing node's
+//! `ModuleGraph` or to a library module through the importing node's
 //! expanded library bindings, the member to a top-level function or constant
 //! of that module, and judges a function by running `function_effect` over
 //! the module's own HIR with a resolver for that module's own imports.
 //!
-//! Library bodies ride a caller-supplied [`LibraryBodies`] table rather than
+//! Library bodies ride a caller-supplied `LibraryBodies` table rather than
 //! the [`crate::library::LibraryInterfaceCache`]: the deferral hook runs the
 //! MIR callback with the cache mutably borrowed, so the resolver owns the
 //! analyzed library modules it may walk.
 //!
-//! The answer for anything not resolved is [`ImportedCallee::Unavailable`]: an
+//! The answer for anything not resolved is `ImportedCallee::Unavailable`: an
 //! unknown or unexported member, a bodyless library function, a method whose
 //! receiver no sibling import exports or that has no such method there, a
 //! selective import, a library with no supplied body. A wrong `Pure` would be an unsound

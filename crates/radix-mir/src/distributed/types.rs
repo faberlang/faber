@@ -1,8 +1,12 @@
-//! Logical plan classes of the distributed execution model (MD2-D1).
+//! Logical plan classes of the distributed execution model.
 //!
-//! This module is the **shared seam** the MD2 downstream units consume
-//! (MD2-V1/H1/W1): the four plan classes per the naming contract §3 (CTO
-//! `06ac0f04`):
+//! This module owns the shared vocabulary of the logical distributed plan:
+//! the plan and its four parts (declared placement, partitions, graph,
+//! version), the per-device partition of a semantic program, the upper
+//! execution graph over launch/transfer/collective/barrier operations, and
+//! the declared placement records. The single-device semantic leaf
+//! (`crate::device_program::DeviceProgram`) is never edited here; plans
+//! reference it by stable id only.
 //!
 //! ```text
 //! DistributedExecutionPlan { declared_placement, partitions, graph, version }
@@ -11,29 +15,30 @@
 //! LogicalPlacement / PlacementConstraint / PlacementObjective
 //! ```
 //!
-//! Contract anchors (md0-naming-contract.md §3, md0-transport.md §7/§8,
-//! md2-delivery.md §MD2-D1):
+//! Standing facts of the vocabulary:
 //!
 //! - The plan is **portable and target-neutral** — it never references a
-//!   `PhysicalDeviceId` (radix-mir does not depend on the public faber crate, FC18).
+//!   physical device id. `radix-mir` deliberately does not depend on the
+//!   crate that owns physical device identity.
 //! - [`DeviceProgramPartition`] references the semantic program by **stable
 //!   id** — launch/buffer ids, the program's own kernel index space, and
 //!   `(buffer, version, producing launch)` result triples — never by name,
-//!   order, or binding position (A3).
-//! - `Collective::Broadcast` is the **only admitted collective** (v1
-//!   admissible set). AllReduce/AllGather/AllToAll/ReduceScatter are declared
-//!   unsupported; the closed enum has no variant for them, so no plan can
-//!   name one.
+//!   order, or binding position.
+//! - [`CollectiveKind::Broadcast`] is the **only admitted collective**.
+//!   AllReduce/AllGather/AllToAll/ReduceScatter are unsupported; the closed
+//!   enum has no variant for them, so no plan can name one.
 //! - Transfers carry byte count, direction (H2D/D2H/BIDI), dtype/layout, the
-//!   `host-staged` path label (T2 §7 — silent host staging forbidden), the
-//!   producer/consumer generations of the moved value, and a completion
-//!   boundary. The completion boundary is an [`ExecutionCommitBoundary`] —
-//!   **never "execution generation"** (naming contract §3; `ValueGeneration`
-//!   is taken).
+//!   `host-staged` path label (every transfer is labeled, so a plan can
+//!   never relabel a copy to hide its cost), the producer/consumer content
+//!   versions of the moved value, and a completion boundary. The completion
+//!   boundary is an [`ExecutionCommitBoundary`] — a barrier/launch set,
+//!   never a value-generation number ([`crate::device_semantics::ValueGeneration`]
+//!   already names content versions).
 //! - The logical placement records are keyed by [`SemanticValueId`] and
-//!   declare one owner or an explicit coherent replication contract per
-//!   MD-A5; MD2 carries declared constraints and objectives, never a policy
-//!   engine (the ranking engine is MD5's).
+//!   declare one owner or an explicit coherent replication contract. The
+//!   constraints and objectives carried here are declared facts, not a
+//!   policy engine: the fail-before-launch gate rejects, and any ranking of
+//!   gate-passing plans belongs to a planner that consumes this vocabulary.
 
 use crate::MirType;
 use crate::device_program::{BufferId, LaunchId};
@@ -43,9 +48,9 @@ use std::fmt;
 
 /// Program-unique identity of one logical partition.
 ///
-/// An **ordinal locator only** — never a physical identity (naming contract
-/// §1). The logical plan never references a `PhysicalDeviceId`; virtual
-/// partitions on the CS fixtures are a distinct fixture identity class.
+/// An **ordinal locator only** — never a physical identity. The logical plan
+/// never references a physical device; which partition lands on which device
+/// is a run-time concern outside this vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PartitionId(pub u32);
 
@@ -57,8 +62,8 @@ impl fmt::Display for PartitionId {
 
 /// Version of the logical distributed plan shape.
 ///
-/// The plan carries its own version so a stale plan version vs the declared
-/// placement can fail before launch (MD2-V1 stale-version check).
+/// The plan carries its own version so the fail-before-launch validation
+/// gate can reject a stale or unknown plan shape before launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct PlanVersion(pub u32);
 
@@ -71,12 +76,12 @@ impl fmt::Display for PlanVersion {
 /// The first logical-plan shape version.
 pub const LOGICAL_PLAN_VERSION: u32 = 1;
 
-/// Declared placement contract of one semantic value (MD-A5).
+/// Declared placement contract of one semantic value.
 ///
 /// One declared owner, or an **explicit coherent replication contract**: every
 /// replica partition holds a complete copy under a generation-tracked
-/// contract. A replica without a contract is an un-owned copy and is rejected
-/// (md0-transport §4.1 ownership gate).
+/// contract. A copy that is neither owned nor covered by a replication
+/// contract is an un-owned copy; the plan validation gate rejects it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlacementContract {
     /// Exactly one declared owner partition (sharded / resident — one owner).
@@ -97,32 +102,32 @@ pub enum PlacementContract {
 
 /// One declared placement fact consumed by the deterministic derivation.
 ///
-/// Keyed by the stable [`SemanticValueId`] (F1), carrying the F1
-/// value→buffer binding and the value's declared byte contract so the pure
-/// derivation can resolve the fact against the program's buffer universe —
-/// the single-device leaf alone carries no value table. The plan-level
-/// [`LogicalPlacement`] record is the fact minus the derivation-only
-/// binding/byte fields.
+/// Keyed by the stable [`SemanticValueId`], carrying the value→buffer binding
+/// and the value's declared byte contract so the pure derivation can resolve
+/// the fact against the program's buffer universe — the single-device leaf
+/// alone carries no value table. The plan-level [`LogicalPlacement`] record
+/// is the fact minus the derivation-only binding/byte fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlacementFact {
-    /// The semantic value this fact declares for (F1 stable key).
+    /// The semantic value this fact declares for (stable key).
     pub value: SemanticValueId,
-    /// The device buffer holding the value (F1 binding; derivation input).
+    /// The device buffer holding the value (the value→buffer binding; a
+    /// derivation input, dropped from the plan-level record).
     pub buffer: BufferId,
     /// The declared ownership or explicit replication contract.
     pub contract: PlacementContract,
     /// The declared byte count of the value's content — the byte/shape
-    /// contract the cross-device completeness gate checks (exit-gate bullet
-    /// 2). The derivation copies it onto every transfer of the value; it
-    /// never invents a byte count.
+    /// contract the cross-device completeness gate checks. The derivation
+    /// copies it onto every transfer of the value; it never invents a byte
+    /// count.
     pub byte_count: u64,
 }
 
-/// Plan-level record of one declared value placement (MD-A5).
+/// Plan-level record of one declared value placement.
 ///
 /// Keyed by [`SemanticValueId`]: one declared owner or an explicit coherent
 /// replication contract. Derived from the declared [`PlacementFact`]s — never
-/// hand-authored (MD2-D1).
+/// hand-authored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogicalPlacement {
     /// The semantic value this placement declares for.
@@ -144,13 +149,13 @@ impl LogicalPlacement {
 
 /// A declared hard placement constraint.
 ///
-/// MD2 carries **declared** constraints; it never invents a policy engine
-/// (the planner/objective ranking is MD5's). Constraints are plan facts, not
-/// enforcement — enforcement is the validation gate's and MD3's.
+/// Constraints are declared plan facts, not enforcement: the
+/// fail-before-launch validation gate checks them, and ranking plans that
+/// pass the gate is a downstream planner's concern. The variant set is
+/// closed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlacementConstraint {
-    /// Declared memory budget of one partition in bytes (CS-1: 160 MiB per
-    /// virtual partition — `md0-mode-fixtures.md` §3).
+    /// Declared memory budget of one partition in bytes.
     PartitionBudgetBytes {
         /// The constrained partition.
         partition: PartitionId,
@@ -169,9 +174,9 @@ pub enum PlacementConstraint {
 
 /// A declared placement objective.
 ///
-/// MD5's planner ranks gate-passing plans by objectives; MD2 carries the
-/// **declared** objectives only (md0-cost-contract §1 — gates reject, then
-/// objectives rank). The objective set here is closed and frozen.
+/// Objectives rank gate-passing plans; this vocabulary carries the declared
+/// ones only — the gate rejects first, then a planner ranks. The objective
+/// set is closed: a plan cannot name an objective that does not exist here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PlacementObjective {
     /// Declared objective: minimize cross-partition transfer bytes.
@@ -195,7 +200,7 @@ pub struct DeclaredPlacement {
 ///
 /// A result row is identified by the observed buffer/version triple and the
 /// producing launch — the program's own result identity — never by position
-/// in `DeviceProgram::results` (A3).
+/// in `DeviceProgram::results`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ResultRef {
     /// The observed buffer.
@@ -206,10 +211,10 @@ pub struct ResultRef {
     pub produced_by: LaunchId,
 }
 
-/// A logical per-device leaf of one semantic program (MD2-D1).
+/// A logical per-device leaf of one semantic program.
 ///
 /// References a subset of the program's kernels/launches/buffers/results by
-/// **stable id** — never by name, order, or binding position (A3):
+/// **stable id** — never by name, order, or binding position:
 ///
 /// - kernels by the program's own kernel reference (index into
 ///   `DeviceProgram::kernels` — the same index space `LaunchUnit` uses);
@@ -247,11 +252,11 @@ impl fmt::Display for TransferId {
     }
 }
 
-/// Direction of a host-staged transfer (T1 §2.2 measurement vocabulary).
+/// Direction of a host-staged transfer.
 ///
 /// `H2D` / `D2H` are the host-boundary half-moves; `BIDI` is the combined
 /// device-to-device host-staged copy (concurrent H2D ∥ D2H — the way every
-/// cross-partition move on this host traverses the admitted path).
+/// cross-partition move on a host-staged transport traverses the path).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TransferDirection {
     /// Host → device (copy in to the destination partition).
@@ -274,16 +279,16 @@ impl TransferDirection {
     }
 }
 
-/// Transport path label of a transfer (T2 §7 — silent host staging
-/// forbidden).
+/// Transport path label of a transfer.
 ///
-/// `host-staged` is the only admitted path on the acceptance host; peer paths
-/// become admissible only per a measured directed pair (T2 §6 fallback rule)
-/// — never assumed. Every transfer is labeled with its path; a plan can
-/// never relabel a copy to hide cost.
+/// The label makes the cost of a move explicit: a plan can never relabel a
+/// copy to hide that it is host-staged. `HostStaged` is the only admitted
+/// path in this vocabulary — admitting another path means adding a variant,
+/// which touches every encoder and validator at once, so it is a deliberate
+/// decision rather than a silent default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TransportPath {
-    /// Pinned host memory ↔ device over `PCIe` — the admitted path (T2 §1).
+    /// Pinned host memory ↔ device over `PCIe` — the admitted path.
     HostStaged,
 }
 
@@ -307,13 +312,13 @@ impl fmt::Display for BarrierId {
     }
 }
 
-/// The declared completion boundary of a value (naming contract §3).
+/// The declared completion boundary of a value.
 ///
-/// References the barrier/launch set that commits a value — **never called
-/// "execution generation"**: `ValueGeneration` is the taken F2 name, and this
-/// is a boundary declaration over barrier/launch ids, not a generation
-/// number. MD3 owns the `ExecutionTransaction` mechanics; MD2 carries the
-/// declaration.
+/// References the barrier/launch set that commits a value. Deliberately not
+/// a generation number: [`crate::device_semantics::ValueGeneration`] already
+/// names content versions, and this is a boundary declaration over
+/// barrier/launch ids. The executor owns the transaction mechanics; the plan
+/// carries only the declaration.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExecutionCommitBoundary {
     /// Barriers whose completion commits the value.
@@ -322,12 +327,12 @@ pub struct ExecutionCommitBoundary {
     pub launches: Vec<LaunchId>,
 }
 
-/// One cross-partition value transfer (host-staged; T2 §7).
+/// One cross-partition value transfer (host-staged).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferOperation {
     /// Stable transfer identity within the graph.
     pub id: TransferId,
-    /// The semantic value whose bytes move (F1 key).
+    /// The semantic value whose bytes move (stable key).
     pub value: SemanticValueId,
     /// Source partition (the value's owner for a read move; the producing
     /// partition for a write-back move).
@@ -363,17 +368,17 @@ impl fmt::Display for CollectiveId {
     }
 }
 
-/// Admissible collective kind (v1 set — the admissible-set discriminant).
+/// Admitted collective kind.
 ///
-/// `Broadcast` is the **only** admitted collective in v1. `AllReduce`,
-/// `AllGather`, `AllToAll`, and `ReduceScatter` are **declared unsupported** and
-/// fail before launch (md2-delivery §P1; T2 §3/§8). The enum is closed — it
-/// has no variant for any other kind, so no plan can name one and the graph
-/// API rejects any other kind at the type boundary.
+/// `Broadcast` is the **only** admitted collective. `AllReduce`,
+/// `AllGather`, `AllToAll`, and `ReduceScatter` are **declared unsupported**
+/// and fail before launch. The enum is closed — it has no variant for any
+/// other kind, so no plan can name one and the graph API rejects any other
+/// kind at the type boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CollectiveKind {
-    /// Owner partition → all consumers, composed at MD3 from labeled
-    /// host-staged transfers + local kernels — no collective library.
+    /// Owner partition → all consumers, composed by the executor from
+    /// labeled host-staged transfers + local kernels — no collective library.
     Broadcast,
 }
 
@@ -394,8 +399,8 @@ pub struct CollectiveOperation {
     pub id: CollectiveId,
     /// The semantic value the collective moves.
     pub value: SemanticValueId,
-    /// The admissible-kind discriminant (v1 = [`CollectiveKind::Broadcast`]
-    /// only).
+    /// The admitted-kind discriminant (currently
+    /// [`CollectiveKind::Broadcast`] only).
     pub kind: CollectiveKind,
     /// Source partition (the owner / primary replica).
     pub source: PartitionId,
@@ -408,9 +413,9 @@ pub struct CollectiveOperation {
 impl CollectiveOperation {
     /// Construct a broadcast — the only admitted collective.
     ///
-    /// The admissible set is closed: there is no constructor for any other
-    /// kind, so an unsupported collective cannot be named by a plan
-    /// (fail-before-launch at the type boundary).
+    /// The admitted set is closed: there is no constructor for any other
+    /// kind, so an unsupported collective cannot be named by a plan — it is
+    /// rejected at the type boundary, before launch.
     #[must_use]
     pub fn broadcast(
         id: CollectiveId,
@@ -453,9 +458,9 @@ pub struct BarrierOperation {
 pub enum ExecutionOperation {
     /// A launch of the semantic program on one partition.
     Launch(LaunchOperation),
-    /// A host-staged cross-partition transfer (T2 §7).
+    /// A host-staged cross-partition transfer.
     Transfer(TransferOperation),
-    /// A collective (v1 admissible set: [`CollectiveKind::Broadcast`] only).
+    /// A collective ([`CollectiveKind::Broadcast`] is the only admitted kind).
     Collective(CollectiveOperation),
     /// A barrier synchronizing its participant partitions.
     Barrier(BarrierOperation),
@@ -463,16 +468,18 @@ pub enum ExecutionOperation {
 
 /// The upper execution graph of a distributed plan.
 ///
-/// Launches, transfers, collectives, and barriers all participate — it is
-/// **not** a "`CommunicationGraph`" (naming contract §3). Operations are
-/// stored in deterministic plan order (launches in program order, then
-/// transfers, collectives, and barriers in the derivation's fixed order).
+/// Launches, transfers, collectives, and barriers all participate — it is a
+/// graph over all four operation kinds, not a communication-only view.
+/// Operations are stored in deterministic plan order (launches in program
+/// order, then transfers, collectives, and barriers in the derivation's
+/// fixed order).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DistributedExecutionGraph {
     /// Operations in deterministic plan order.
     pub operations: Vec<ExecutionOperation>,
     /// The declared commit boundary of the plan — the barrier/launch set
-    /// that commits the plan's results (never "execution generation").
+    /// that commits the plan's results (a boundary set, never a generation
+    /// number).
     pub commit_boundary: ExecutionCommitBoundary,
 }
 
@@ -526,17 +533,13 @@ impl DistributedExecutionGraph {
     }
 }
 
-/// A portable, target-neutral distributed execution plan (naming contract
-/// §3, CTO `06ac0f04`).
-///
-/// ```text
-/// DistributedExecutionPlan { declared_placement, partitions, graph, version }
-/// ```
+/// A portable, target-neutral distributed execution plan.
 ///
 /// The plan is **portable and target-neutral** — it never references a
-/// `PhysicalDeviceId` (FC18). This is the logical plan the FMIR distributed
-/// section mirrors (MD2-W1) and the hash substrate for
-/// `logical_distributed_plan_hash` (MD2-H1).
+/// physical device id. This is the logical plan the FMIR distributed
+/// section mirrors on the wire, and the substrate that
+/// `logical_distributed_plan_hash` (in `radix-mir-fmir`) digests via
+/// [`crate::distributed::encode_logical_plan`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistributedExecutionPlan {
     /// The declared logical placement (facts + constraints + objectives).
@@ -545,7 +548,8 @@ pub struct DistributedExecutionPlan {
     pub partitions: Vec<DeviceProgramPartition>,
     /// The derived upper execution graph.
     pub graph: DistributedExecutionGraph,
-    /// The plan shape version (stale-version checks, MD2-V1).
+    /// The plan shape version (stale or unknown versions are rejected by
+    /// the validation gate before launch).
     pub version: PlanVersion,
 }
 

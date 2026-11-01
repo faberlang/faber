@@ -74,13 +74,15 @@ fn supported_leaves_wasm_is_stdio_only() {
 }
 
 #[test]
-fn supported_leaves_clif_is_clock_only() {
-    assert_eq!(Target::MirClif.supported_leaves(), &[Leaf::Clock]);
-    assert!(Target::MirClif.supports_leaf(Leaf::Clock));
+fn supported_leaves_clif_is_fs_stdio_process_and_clock() {
+    assert_eq!(
+        Target::MirClif.supported_leaves(),
+        &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock]
+    );
+    for leaf in [Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock] {
+        assert!(Target::MirClif.supports_leaf(leaf), "clif serves {leaf:?}");
+    }
     for leaf in [
-        Leaf::Fs,
-        Leaf::Stdio,
-        Leaf::Process,
         Leaf::Entropy,
         Leaf::Tcp,
         Leaf::Http,
