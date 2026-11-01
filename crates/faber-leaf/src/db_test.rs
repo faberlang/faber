@@ -224,6 +224,81 @@ fn query_requires_readonly_sql_and_reports_prepare_and_bind_stages() {
 }
 
 #[test]
+fn user_sql_rejects_extra_statements_without_running_them() {
+    let _guard = handle_table_guard();
+    let path = temp_database("multiple-statements");
+    let handle = open(&path);
+    execute(handle, "CREATE TABLE item (id INTEGER)", Vec::new()).unwrap();
+
+    for error in [
+        execute(
+            handle,
+            "INSERT INTO item VALUES (1); INSERT INTO item VALUES (2)",
+            Vec::new(),
+        )
+        .unwrap_err(),
+        query(handle, "SELECT 1; SELECT 2", Vec::new()).unwrap_err(),
+    ] {
+        let fault = error.database_fault().expect("database fault");
+        assert_eq!(fault.kind, "Prepare");
+        assert!(
+            fault
+                .message
+                .as_deref()
+                .is_some_and(|message| message.contains("Multiple statements")),
+            "expected a named multiple-statement error, got {fault:?}"
+        );
+    }
+
+    query(
+        handle,
+        "SELECT COUNT(*) AS count FROM item; -- trailing comment\n",
+        Vec::new(),
+    )
+    .unwrap();
+    let count = next(handle).unwrap();
+    let Reply::List(cells) = map_value(&count, "row") else {
+        panic!("expected count row");
+    };
+    assert_eq!(map_value(&cells[0], "value"), &Reply::Int(0));
+    close(handle).unwrap();
+    cleanup(&path);
+}
+
+#[test]
+fn query_rows_must_match_metadata_published_before_a_schema_change() {
+    let _guard = handle_table_guard();
+    let path = temp_database("schema-change");
+    let reader = open(&path);
+    let writer = open(&path);
+    execute(reader, "CREATE TABLE item (id INTEGER)", Vec::new()).unwrap();
+    execute(reader, "INSERT INTO item VALUES (1)", Vec::new()).unwrap();
+
+    query(reader, "SELECT * FROM item", Vec::new()).unwrap();
+    execute(writer, "ALTER TABLE item ADD COLUMN extra TEXT", Vec::new()).unwrap();
+    let error = next(reader).unwrap_err();
+    let fault = error.database_fault().expect("database fault");
+    assert_eq!(fault.kind, "Admission");
+    assert_eq!(fault.row, Some(0));
+    assert!(
+        fault
+            .expected
+            .as_deref()
+            .is_some_and(|value| value.contains("1 columns"))
+    );
+    assert!(
+        fault
+            .observed
+            .as_deref()
+            .is_some_and(|value| value.contains("2 columns"))
+    );
+
+    close(reader).unwrap();
+    close(writer).unwrap();
+    cleanup(&path);
+}
+
+#[test]
 fn active_query_rejects_writes_and_close_invalidates_the_handle() {
     let _guard = handle_table_guard();
     let path = temp_database("busy");
