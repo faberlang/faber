@@ -1,40 +1,25 @@
-//! Post-HIR companion signature attachment for call-site typecheck.
+//! Attach backward-companion call signatures after HIR lowering and before typechecking.
 //!
-//! This pass runs after HIR lowering and before typecheck. For each backward
-//! companion registered in `RadixLaneMetadata`, it builds the typed `FuncSig`
-//! from the primal HIR function and returns a `CompanionSignatures` map for
-//! typecheck to register directly in its `functions` table.
+//! Reads primal HIR functions and `RadixLaneMetadata` from the same analysis. Each metadata entry
+//! whose primal is a top-level HIR function contributes a `FuncSig`, keyed by its existing
+//! companion `DefId`; missing primals are skipped. Lane eligibility and annotation errors belong to
+//! `radix_lane::collect`, not this pass.
 //!
-//! The companion signature is the Stage 0 / reverse-AD ABI built by
-//! `transform_reverse_ad`, read from the one shared description in
-//! `radix_types::companion_abi` so both phases cannot drift:
+//! `radix_types::BackwardCompanionAbi` supplies the common ABI: all primal parameters, a vacuum
+//! residual bundle, and the primal return type as upstream cotangent; the result is a tuple with
+//! one slot per differentiable tensor parameter. An absent HIR return type selects the empty tuple
+//! here, distinct from the residual's vacuum primitive. The shared ABI predicate, rather than a
+//! second local tensor test, determines the gradient slots.
 //!
-//! ```text
-//! companion(all_primal_params..., residual_bundle: (), upstream: R)
-//!   -> (grad_T1, grad_T2, ...)
-//! ```
+//! The returned map feeds typecheck's function table. Resolver symbols, when present, also receive
+//! an interned function type; the type arena may grow, but HIR and companion identities do not
+//! change. Keeping signatures separate from bodyless HIR stubs avoids sending generated companions
+//! through ordinary item lowering before their bodies exist. Body generation is a later transform,
+//! not proof supplied by this map.
 //!
-//! Every primal parameter is forwarded (tensor and non-tensor alike); the
-//! result tuple carries one gradient slot per tensor-typed parameter.
-//!
-//! HIR stubs are intentionally NOT injected here. Bodyless HIR function items
-//! with tuple return types poison MIR lowering (the LLVM codegen cannot emit
-//! a default return for physical aggregates). Instead, signatures are passed
-//! to typecheck's `collect_items` via `CompanionSignatures` for direct
-//! insertion into the call-site type validation table.
-//!
-//! The resolver symbol's `ty` is still set here so diagnostics and other
-//! symbol-level queries see the full function type.
-//!
-//! INVARIANTS
-//! ==========
-//! - Companion `DefId` identity is stable: this pass reads the pre-established
-//!   companion `DefId` from `RadixBackward` and never allocates a new one.
-//! - Only functions with both `@ radix lane "air"` and `@ radix backward "name"`
-//!   receive a companion signature.
-//! - The gradient-slot filter is the shared `companion_abi::differentiates`,
-//!   the same predicate the reverse-AD transform applies when it lays out the
-//!   result tuple.
+//! This pass emits no diagnostics, reads no files, and runs no tools. Missing resolver symbols do
+//! not prevent a signature from being returned; callers must retain coherent HIR, metadata, and
+//! arenas rather than treating this pass as an identity validator.
 
 use crate::{FuncSig, ParamType, RadixLaneMetadata, Resolver, SemanticParamMode, Type, TypeTable};
 use handroll::FxHashMap;
@@ -42,22 +27,29 @@ use radix_hir::{DefId, HirItemKind, HirTypeParam};
 use radix_lexer::Interner;
 use radix_types::BackwardCompanionAbi;
 
-/// Companion signatures ready for typecheck's `collect_items` registration.
+/// Generated-companion signatures consumed by typecheck's `collect_items` registration.
+///
+/// This side table makes calls checkable without adding HIR items. It does not assert that the
+/// companion body has been generated, and its type IDs require the arena used during attachment.
 #[derive(Debug, Clone, Default)]
 pub struct CompanionSignatures {
-    /// Companion `DefId` → typed signature.
+    /// Existing companion definition IDs mapped to their call signatures.
+    /// Empty means no metadata entry had a matching top-level primal HIR function.
     pub functions: FxHashMap<DefId, FuncSig>,
 }
 
-/// Build companion `FuncSig`s from primal HIR functions and attach typed
-/// signatures to resolver symbols.
+/// Build call signatures for metadata-backed companions and type their resolver symbols.
 ///
-/// Returns a `CompanionSignatures` map for typecheck to register directly in
-/// its `functions` table, bypassing HIR stub injection.
+/// Supply HIR after lowering, before call-site typechecking, with metadata, resolver, and types
+/// from that analysis. Existing companion IDs are reused, never allocated here. Primal type
+/// parameters are retained; every generated parameter is required and owned, and companions have
+/// neither an error channel nor async/generator posture. `selected_params` metadata does not filter
+/// this ABI.
 ///
-/// # Panics
-///
-/// Panics if a primal HIR function is not found for a backward companion entry.
+/// Missing primal functions are skipped without a diagnostic. A missing companion resolver symbol
+/// is left absent while its signature still enters the returned map. The type table interns tuple
+/// and function types; HIR is borrowed unchanged. `_interner` is currently unused. There is no
+/// explicit panic or fallible result for missing entries; arena IDs must still be valid.
 pub fn attach_signatures(
     hir: &radix_hir::HirModule,
     radix_lanes: &RadixLaneMetadata,
@@ -93,10 +85,10 @@ pub fn attach_signatures(
             types,
         );
 
-        // Build gradient tuple return type: (grad_T1, grad_T2, ...)
+        // Use a tuple result at every arity, including zero or one; callers share this ABI.
         let gradient_tuple_ty = types.tuple(abi.gradient_slots.clone());
 
-        // -- Build companion FuncSig --
+        // Generated calls use owned ABI values rather than preserving authored parameter modes.
         let mut sig_params: Vec<ParamType> = abi
             .primal_params
             .iter()
@@ -108,7 +100,7 @@ pub fn attach_signatures(
             })
             .collect();
 
-        // Residual: empty tuple, owned.
+        // The shared ABI supplies a vacuum residual, not an independently chosen tuple type.
         sig_params.push(ParamType {
             ty: abi.residual,
             mode: SemanticParamMode::Owned,
@@ -116,7 +108,7 @@ pub fn attach_signatures(
             sponte: false,
         });
 
-        // Upstream: primal return type, owned.
+        // The upstream cotangent uses the primal result type, with an empty-tuple default.
         sig_params.push(ParamType {
             ty: abi.upstream,
             mode: SemanticParamMode::Owned,
@@ -133,7 +125,7 @@ pub fn attach_signatures(
             is_generator: false,
         };
 
-        // Attach the typed signature to the resolver symbol.
+        // Symbol queries and typecheck's separate function table must observe the same signature.
         let func_type_id = types.intern(Type::Func(sig.clone()));
         if let Some(symbol) = resolver.get_symbol_mut(companion_def_id) {
             symbol.ty = Some(func_type_id);

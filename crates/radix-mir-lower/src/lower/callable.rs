@@ -624,6 +624,7 @@ impl FunctionBuilder<'_> {
             cli_record_fields_by_type: Arc::clone(&context.cli_record_fields_by_type),
             cli_adapter_active: context.cli_adapter_active,
             kernel_lowering: context.kernel_lowering,
+            range_guard_i64_edges: context.range_guard_i64_edges,
         }
     }
 

@@ -1,10 +1,26 @@
-//! Fail-before-launch validation of a distributed execution plan.
+//! Structural validation of target-neutral distributed execution plans.
 //!
-//! [`DistributedExecutionPlan::validate`] is a pure evaluation: it never
-//! mutates the plan or allocates execution resources. A violating plan is
-//! rejected fail-closed with a typed [`ValidateError`] that names the class
-//! and the exact failing fact. The [`CollectiveKind`] match is exhaustive,
-//! so a new kind fails to compile until this module admits it.
+//! [`DistributedExecutionPlan::validate`] borrows the placements, partition records, and execution
+//! graph defined in `distributed::types`. Construction lives in `distributed::derive` and
+//! `distributed::synthesize`; this module rejects inconsistent declarations rather than repairing
+//! or scheduling them. It is separate from core MIR validation in `crate::validate`.
+//!
+//! The plan is the entire input: no `DeviceProgram`, semantic value table, type arena, or physical
+//! device inventory is consulted. Partition and operation references are interpreted within that
+//! plan. Producers must preserve their correspondence with the underlying program; actual buffer
+//! accesses and device feasibility are not verified here.
+//!
+//! Checks run in a fixed order: version, topology, placements and launch sharing, communication
+//! completeness and agreement, transfer cycles, then collective admission. The first failure is a
+//! typed [`ValidateError`]; nothing is logged and no partial result is returned. Success means only
+//! these logical checks passed, not that execution resources exist or that every plan field was
+//! validated. In particular, the graph-wide commit boundary, kernel/buffer/result references,
+//! operation-ID uniqueness, and transfer element types/layouts are not checked here.
+//!
+//! Validation allocates temporary vectors but neither mutates the plan nor allocates device
+//! resources, reads files, or launches work. There is no owned proof token: consumers must reject
+//! errors before execution and revalidate after edits. The exhaustive [`CollectiveKind`] match
+//! forces each added kind to receive an explicit admission policy.
 
 use std::fmt;
 
@@ -18,20 +34,23 @@ use crate::distributed::types::{
 
 // DIAGNOSTICS
 
-/// Fail-closed check class named by [`ValidateError::class`].
+/// Coarse failure category returned by [`ValidateError::class`].
+///
+/// Use the error variant and its fields for the failing fact; a category alone is not a complete
+/// diagnostic. `Display` supplies a lowercase, hyphenated label, also used to prefix error text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidateKind {
-    /// Cross-device completeness — a field of the value contract is missing.
+    /// Missing or inconsistent generation, byte-count, producer/consumer, or boundary facts.
     Completeness,
-    /// The value-move graph contains a cycle.
+    /// A transfer is a self-move or one value's transfer dependency graph contains a cycle.
     Cycle,
     /// A value has no declared owner / coherent replication contract.
     MissingOwner,
-    /// Replica or placement sets disagree.
+    /// Placement, launch sharing, byte-count, or repeated-transfer declarations conflict.
     ConflictingReplicas,
-    /// A collective outside the v1 admissible set / form.
+    /// A collective violates the supported broadcast form.
     UnsupportedCollective,
-    /// Declared topology is inconsistent with the plan's partition set.
+    /// Partition references, partition uniqueness, budgets, or required ownership are invalid.
     TopologyMismatch,
     /// The plan shape version is stale or unknown.
     StaleVersion,
@@ -51,10 +70,14 @@ impl fmt::Display for ValidateKind {
     }
 }
 
-/// Identity of the operation a completeness fact belongs to.
+/// Plan-local identity of a value-moving operation named by a diagnostic.
+///
+/// Transfer and collective IDs have separate namespaces; the tag disambiguates equal numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpRef {
+    /// A transfer ID from the plan's execution operations.
     Transfer(TransferId),
+    /// A collective ID from the plan's execution operations.
     Collective(CollectiveId),
 }
 
@@ -67,10 +90,15 @@ impl fmt::Display for OpRef {
     }
 }
 
-/// A boundary reference that must resolve to the plan's own graph.
+/// A transfer completion reference that failed resolution within the plan.
+///
+/// Barriers resolve against graph operations; launches resolve against partition launch lists,
+/// not against graph launch operations or an external device program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundaryRef {
+    /// A barrier ID absent from the execution graph's barrier operations.
     Barrier(BarrierId),
+    /// A launch ID absent from every partition's launch list.
     Launch(LaunchId),
 }
 
@@ -86,11 +114,17 @@ impl fmt::Display for BoundaryRef {
 /// The construct that names a partition in a topology check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopologyRef {
+    /// The plan-level owner, primary, or replica declaration for this semantic value ID.
     Placement(SemanticValueId),
+    /// A hard placement constraint; the diagnostic does not retain its list position.
     Constraint,
+    /// A graph launch operation's assigned partition, identified by launch ID.
     Launch(LaunchId),
+    /// A transfer's source or destination, identified by transfer ID.
     Transfer(TransferId),
+    /// A collective's source or participant, identified by collective ID.
     Collective(CollectiveId),
+    /// A barrier's participant, identified by barrier ID.
     Barrier(BarrierId),
 }
 
@@ -107,7 +141,10 @@ impl fmt::Display for TopologyRef {
     }
 }
 
-/// Why a collective is outside the v1 admissible form.
+/// Reason a broadcast fails admission after its placement and byte count have been checked.
+///
+/// The validator checks source membership, participant-list length, then owner/primary origin,
+/// reporting only the first violation. It does not check participant uniqueness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollectiveViolation {
     /// The broadcast source is not a participant.
@@ -115,9 +152,9 @@ pub enum CollectiveViolation {
         /// The offending source partition.
         source: PartitionId,
     },
-    /// A broadcast needs the owner plus at least one consumer.
+    /// The participant list has fewer than two entries (counted without deduplication).
     TooFewParticipants {
-        /// The declared participant count.
+        /// The declared participant-list length, not the number of distinct partitions.
         count: u64,
     },
     /// The source is not the declared owner / primary replica.
@@ -129,7 +166,11 @@ pub enum CollectiveViolation {
     },
 }
 
-/// A heap-free fingerprint of a placement contract (for conflict facts).
+/// Compact placement summary retained when a value is declared more than once.
+///
+/// This is not a hash or a complete contract identity: replicated contracts retain only the
+/// primary and list length, so different replica sets can have equal fingerprints. Consult the
+/// original plan to recover their membership; constructing this diagnostic does not clone it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContractFingerprint {
     /// One owner.
@@ -141,16 +182,18 @@ pub enum ContractFingerprint {
     Replicated {
         /// The primary replica.
         primary: PartitionId,
-        /// Replica count (the set is re-scanned for the conflict).
+        /// Replica-list length; replica identities are not retained in the diagnostic.
         replica_count: u64,
     },
 }
 
 /// Typed diagnostic of the fail-before-launch gate.
 ///
-/// Every variant names the **violated class** ([`ValidateError::class`]) and
-/// carries the **exact failing fact** — ids and counts by value, so the
-/// diagnostic is heap-free and trivially cloneable.
+/// Each variant carries plan-local IDs and counts for the first rejected declaration.
+/// [`Self::class`] groups failures for callers; `Display` prefixes readable detail with that class.
+/// Matching the variant preserves more information than matching text. Payloads are copied by
+/// value without heap allocation; contract fingerprints deliberately omit replica membership.
+/// No source span or external program reference is attached.
 #[allow(clippy::enum_variant_names)] // variant prefixes ARE the diagnostic vocabulary (the violated class)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidateError {
@@ -185,7 +228,8 @@ pub enum ValidateError {
         value: SemanticValueId,
         /// The partition the constraint requires.
         required_partition: PartitionId,
-        /// The declared owner (None when the value has no placement).
+        /// The first declared owner or primary replica; `None` means the value has no placement.
+        /// This check precedes duplicate-placement rejection.
         actual_owner: Option<PartitionId>,
     },
 
@@ -211,7 +255,7 @@ pub enum ValidateError {
         primary: PartitionId,
     },
 
-    /// The same value is declared twice with disagreeing contracts.
+    /// The same value has two plan-level placement records, even if their contracts are equal.
     ConflictingContracts {
         /// The doubly-declared value.
         value: SemanticValueId,
@@ -227,23 +271,25 @@ pub enum ValidateError {
         /// The repeated partition.
         partition: PartitionId,
     },
-    /// A partition-level placement disagrees with the plan-level record.
+    /// A partition placement is undeclared, unequal to the plan contract, or on a non-holder.
     PartitionContractMismatch {
         /// The disputed value.
         value: SemanticValueId,
         /// The partition carrying the disagreeing placement.
         partition: PartitionId,
     },
-    /// A launch is placed on two partitions.
+    /// A launch repeats within one partition list or appears on two partitions.
     SharedLaunch {
         /// The shared launch.
         launch: LaunchId,
         /// The first partition.
         first: PartitionId,
-        /// The second partition.
+        /// The second partition; equal to `first` for a duplicate within one list.
         second: PartitionId,
     },
-    /// Operations of one value disagree on the byte/shape contract.
+    /// A value's transfer/collective operations declare different byte counts.
+    ///
+    /// This compares counts only, not element types, layouts, or actual shapes.
     ConflictingByteContract {
         /// The value with the conflicting contracts.
         value: SemanticValueId,
@@ -254,7 +300,9 @@ pub enum ValidateError {
         /// The operation carrying the second contract.
         second: OpRef,
     },
-    /// Two transfers declare the identical move of one value.
+    /// Two transfers of one value share source, destination, and both generation numbers.
+    ///
+    /// Byte counts have already been compared; other transfer metadata is not part of this test.
     RepeatedMove {
         /// The value moved twice.
         value: SemanticValueId,
@@ -264,15 +312,15 @@ pub enum ValidateError {
         duplicate: TransferId,
     },
 
-    /// A transfer lacks a generation (zero or absent).
+    /// At least one transfer generation is zero, the sentinel for an absent generation.
     AbsentGeneration {
         /// The moved value.
         value: SemanticValueId,
         /// The operation.
         reference: OpRef,
-        /// The producer generation.
+        /// The producer generation; zero if missing.
         producer_generation: u32,
-        /// The consumer generation.
+        /// The consumer generation; zero if missing.
         consumer_generation: u32,
     },
     /// The consumer reads a generation older than the producer wrote.
@@ -286,7 +334,7 @@ pub enum ValidateError {
         /// The consumer generation.
         consumer_generation: u32,
     },
-    /// A transfer/collective lacks a byte/shape contract.
+    /// A transfer or collective has byte count zero, treated as an absent byte contract.
     AbsentByteContract {
         /// The moved value.
         value: SemanticValueId,
@@ -295,7 +343,9 @@ pub enum ValidateError {
         /// The declared byte count (zero).
         byte_count: u64,
     },
-    /// A transfer names no producing launch.
+    /// A transfer has a barrier-only boundary with no launch entry.
+    ///
+    /// An entirely empty boundary instead yields `AbsentCompletionBoundary`.
     AbsentProducer {
         /// The moved value.
         value: SemanticValueId,
@@ -341,11 +391,11 @@ pub enum ValidateError {
         value: SemanticValueId,
         /// The transfer whose outgoing edge closes the cycle.
         first: TransferId,
-        /// The transfer closing back onto `first`.
+        /// The active ancestor targeted by that edge, not necessarily a direct predecessor.
         second: TransferId,
     },
 
-    /// A collective is outside the v1 admissible set / form.
+    /// A collective violates the supported broadcast form after basic completeness checks.
     UnadmittedCollective {
         /// The moved value.
         value: SemanticValueId,
@@ -357,7 +407,11 @@ pub enum ValidateError {
 }
 
 impl ValidateError {
-    /// The violated check class of this diagnostic.
+    /// Return the coarse category for this variant without inspecting or resolving its IDs.
+    ///
+    /// Categories group related failures, not just missing fields: for example, a missing declared
+    /// placement is `MissingOwner`, while a required-owner mismatch is `TopologyMismatch`.
+    /// This is infallible even for a diagnostic constructed independently of a plan.
     #[must_use]
     pub fn class(&self) -> ValidateKind {
         match self {
@@ -388,6 +442,10 @@ impl ValidateError {
     }
 }
 
+/// Render the category prefix and stored failure details without resolving plan references.
+///
+/// Replicated contract conflicts use the fingerprints' debug form, not the omitted replica lists.
+/// Formatting failures come from the supplied formatter; no compiler diagnostic is emitted.
 impl fmt::Display for ValidateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -596,20 +654,40 @@ impl fmt::Display for ValidateError {
 // GATE
 
 impl DistributedExecutionPlan {
-    /// Run the fail-before-launch validation gate.
+    /// Check the plan's logical consistency without changing it or launching device work.
     ///
-    /// Pure evaluation: does not mutate the plan or allocate execution
-    /// resources. A plan returning `Ok` passed every check.
+    /// No sorting or validation token is required. References resolve only within this plan;
+    /// callers must separately establish correspondence with their `DeviceProgram` and semantic
+    /// value/type tables. Producers must keep operation IDs unique so diagnostic references and
+    /// duplicate-move lookups are unambiguous; this gate does not enforce that invariant.
+    ///
+    /// Temporary host vectors are allocated, but no execution resources or I/O are involved.
+    /// An empty plan with the current version passes if it has no invalid constraints or
+    /// declarations; this method does not require useful work to exist.
+    ///
+    /// `Ok(())` establishes the checks described by this module: declared topology, placement and
+    /// launch-list consistency, transfer/collective byte agreement and completeness, acyclic
+    /// generation-sensitive transfers, and owner-originated broadcasts. It does not validate the
+    /// graph-wide commit boundary, correspondence between graph launches and partition launch
+    /// lists, operation-ID uniqueness, physical capacity, or type/layout correctness. Partition
+    /// budgets are checked for nonzero declarations, not against resource use; objectives are
+    /// carried without evaluation. Passing does not create a proof token or protect later edits.
     ///
     /// # Errors
     ///
-    /// Returns the first [`ValidateError`], naming the violated class and
-    /// the exact failing fact.
+    /// Returns the first [`ValidateError`] in fixed check order: version, topology, placement and
+    /// launch sharing, completeness, mover agreement, cycles, then collective admission. Within a
+    /// check, storage order selects the first failure. Failure leaves the plan unchanged and emits
+    /// no diagnostic itself; callers must stop before launch rather than use a rejected plan.
     pub fn validate(&self) -> Result<(), ValidateError> {
         validate_plan(self)
     }
 }
 
+/// Coordinate checks so later passes can rely on earlier placement and completeness results.
+///
+/// Linear scans preserve storage-order diagnostics without requiring canonical/sorted input.
+/// Several passes compare all pairs; this is a logical gate, not an indexed scheduling analysis.
 fn validate_plan(plan: &DistributedExecutionPlan) -> Result<(), ValidateError> {
     if plan.version.0 != LOGICAL_PLAN_VERSION {
         return Err(ValidateError::StaleVersion {
@@ -622,6 +700,8 @@ fn validate_plan(plan: &DistributedExecutionPlan) -> Result<(), ValidateError> {
     let launches = launch_universe(plan);
     let barriers = barrier_universe(plan);
 
+    // Membership checks must precede copy-holder and movement reasoning: a numeric partition
+    // reference is meaningful only inside this plan's unique partition namespace.
     check_duplicate_partitions(plan)?;
     check_placement_topology(plan, &partitions)?;
     check_constraint_topology(plan, &partitions)?;
@@ -631,6 +711,8 @@ fn validate_plan(plan: &DistributedExecutionPlan) -> Result<(), ValidateError> {
     check_partition_placements(plan)?;
     check_shared_launches(plan)?;
 
+    // Completeness makes zero generations/bytes explicit errors before agreement and cycle
+    // checks could treat those absent facts as meaningful contracts.
     check_completeness(plan, &launches, &barriers)?;
     check_mover_agreement(plan)?;
 
@@ -648,7 +730,9 @@ fn partition_ids(plan: &DistributedExecutionPlan) -> Vec<PartitionId> {
         .collect()
 }
 
-/// Every launch id placed on a partition (deduplicated).
+/// Every launch ID placed on a partition, deduplicated in first-occurrence order.
+///
+/// A completion reference can resolve here without a corresponding graph launch operation.
 fn launch_universe(plan: &DistributedExecutionPlan) -> Vec<LaunchId> {
     let mut ids: Vec<LaunchId> = Vec::new();
     for partition in &plan.partitions {
@@ -661,7 +745,7 @@ fn launch_universe(plan: &DistributedExecutionPlan) -> Vec<LaunchId> {
     ids
 }
 
-/// Every barrier id in the graph, in plan order.
+/// Every barrier ID in graph order; duplicate IDs are not rejected or removed.
 fn barrier_universe(plan: &DistributedExecutionPlan) -> Vec<BarrierId> {
     let mut ids: Vec<BarrierId> = Vec::new();
     for operation in &plan.graph.operations {
@@ -672,7 +756,9 @@ fn barrier_universe(plan: &DistributedExecutionPlan) -> Vec<BarrierId> {
     ids
 }
 
-/// The declared plan-level placement of a semantic value.
+/// The first plan-level placement of a value, or `None` when undeclared.
+///
+/// Constraint checks use this before the separate pass that rejects duplicate declarations.
 fn placement_for(
     plan: &DistributedExecutionPlan,
     value: SemanticValueId,
@@ -683,7 +769,7 @@ fn placement_for(
         .find(|placement| placement.value == value)
 }
 
-/// The declared owner / primary replica of a value.
+/// The first declared owner/primary of a value, or `None` when it has no placement.
 fn declared_owner(plan: &DistributedExecutionPlan, value: SemanticValueId) -> Option<PartitionId> {
     placement_for(plan, value).map(|placement| match &placement.contract {
         PlacementContract::Owned { owner } => *owner,
@@ -712,6 +798,7 @@ fn contract_fingerprint(contract: &PlacementContract) -> ContractFingerprint {
 
 // TOPOLOGY
 
+/// Require a unique partition namespace before any membership-based topology checks.
 fn check_duplicate_partitions(plan: &DistributedExecutionPlan) -> Result<(), ValidateError> {
     for (index, partition) in plan.partitions.iter().enumerate() {
         if plan.partitions[index + 1..]
@@ -726,6 +813,9 @@ fn check_duplicate_partitions(plan: &DistributedExecutionPlan) -> Result<(), Val
     Ok(())
 }
 
+/// Resolve only plan-level owner, primary, and replica partition references.
+///
+/// Replica-set coherence is checked later, after all referenced partitions are known to exist.
 fn check_placement_topology(
     plan: &DistributedExecutionPlan,
     partitions: &[PartitionId],
@@ -761,6 +851,9 @@ fn check_placement_topology(
     Ok(())
 }
 
+/// Resolve constraint partitions, reject zero budgets, and compare required owners/primaries.
+///
+/// Budgets are declarations here, not accounting limits; no buffer sizes are available to sum.
 fn check_constraint_topology(
     plan: &DistributedExecutionPlan,
     partitions: &[PartitionId],
@@ -804,6 +897,7 @@ fn check_constraint_topology(
     Ok(())
 }
 
+/// Check the partition references carried by graph operations, not their operation identities.
 fn check_operation_topology(
     plan: &DistributedExecutionPlan,
     partitions: &[PartitionId],
@@ -865,6 +959,9 @@ fn check_operation_topology(
 
 // PLACEMENT
 
+/// Require one placement per value and a nonempty, duplicate-free replica list containing primary.
+///
+/// Duplicate value declarations fail even when equal, avoiding an ambiguous authoritative record.
 fn check_declared_placements(plan: &DistributedExecutionPlan) -> Result<(), ValidateError> {
     for (index, placement) in plan.declared_placement.placements.iter().enumerate() {
         let later = &plan.declared_placement.placements[index + 1..];
@@ -904,6 +1001,10 @@ fn check_declared_placements(plan: &DistributedExecutionPlan) -> Result<(), Vali
     Ok(())
 }
 
+/// Check each supplied partition placement against the full plan contract and copy-holder set.
+///
+/// Equality includes replica vector order. This is a one-way check: missing per-partition records
+/// and repeated equal records within a partition are not rejected here.
 fn check_partition_placements(plan: &DistributedExecutionPlan) -> Result<(), ValidateError> {
     for partition in &plan.partitions {
         for placement in &partition.placements {
@@ -925,6 +1026,9 @@ fn check_partition_placements(plan: &DistributedExecutionPlan) -> Result<(), Val
     Ok(())
 }
 
+/// Reject repeated launch IDs within a partition and sharing across partition launch lists.
+///
+/// This does not compare those lists with graph launch operations or an external launch universe.
 fn check_shared_launches(plan: &DistributedExecutionPlan) -> Result<(), ValidateError> {
     for (index, partition) in plan.partitions.iter().enumerate() {
         for (position, launch) in partition.launches.iter().enumerate() {
@@ -955,6 +1059,7 @@ fn check_shared_launches(plan: &DistributedExecutionPlan) -> Result<(), Validate
 
 // COMPLETENESS
 
+/// Check communication declarations; launches and barriers have no value contract to check here.
 fn check_completeness(
     plan: &DistributedExecutionPlan,
     launches: &[LaunchId],
@@ -974,6 +1079,7 @@ fn check_completeness(
     Ok(())
 }
 
+/// Require a declared value placement and positive byte count before collective admission.
 fn check_collective_completeness(
     plan: &DistributedExecutionPlan,
     collective: &CollectiveOperation,
@@ -995,6 +1101,10 @@ fn check_collective_completeness(
     Ok(())
 }
 
+/// Require a placement, ordered nonzero generations, bytes, a consumer, and resolvable boundary.
+///
+/// Launch IDs come from partition lists and barrier IDs from graph operations. Resolution proves
+/// membership only, not that a named launch writes this value or runs on the transfer's source.
 fn check_transfer_completeness(
     plan: &DistributedExecutionPlan,
     transfer: &TransferOperation,
@@ -1051,6 +1161,8 @@ fn check_transfer_completeness(
         });
     }
 
+    // A write-back to a declared holder is useful even if that partition runs no launches.
+    // Otherwise the destination needs at least one launch; actual value reads are not inspected.
     let destination_runs_launches = plan
         .partitions
         .iter()
@@ -1086,6 +1198,10 @@ fn check_transfer_completeness(
 
 // MOVE AGREEMENT
 
+/// Compare every pair of movers for one value, including transfer/collective pairs.
+///
+/// Byte counts must agree across generations. Only transfer pairs are tested for repeated moves;
+/// duplicate collectives and equality of element types/layouts are outside this pass.
 fn check_mover_agreement(plan: &DistributedExecutionPlan) -> Result<(), ValidateError> {
     for (index, operation) in plan.graph.operations.iter().enumerate() {
         let Some((value, byte_count, reference)) = mover(operation) else {
@@ -1120,7 +1236,7 @@ fn check_mover_agreement(plan: &DistributedExecutionPlan) -> Result<(), Validate
     Ok(())
 }
 
-/// The (value, byte count, reference) of a value-moving operation.
+/// Extract value, declared bytes, and tagged identity; launches and barriers return `None`.
 fn mover(operation: &ExecutionOperation) -> Option<(SemanticValueId, u64, OpRef)> {
     match operation {
         ExecutionOperation::Transfer(transfer) => Some((
@@ -1137,7 +1253,10 @@ fn mover(operation: &ExecutionOperation) -> Option<(SemanticValueId, u64, OpRef)
     }
 }
 
-/// Whether two transfers declare the identical move of one value.
+/// Compare endpoints and generations of the first transfers found under these IDs.
+///
+/// The caller has already matched values and byte counts. Missing IDs return `false`; other
+/// transfer metadata, including completion boundaries, is not compared.
 fn identical_move(plan: &DistributedExecutionPlan, first: TransferId, second: TransferId) -> bool {
     let first_transfer = find_transfer(plan, first);
     let second_transfer = find_transfer(plan, second);
@@ -1152,6 +1271,9 @@ fn identical_move(plan: &DistributedExecutionPlan, first: TransferId, second: Tr
     }
 }
 
+/// Find the first transfer with this ID in graph order, or `None` if absent.
+///
+/// Operation-ID uniqueness is assumed by this lookup, not enforced by the gate.
 fn find_transfer(plan: &DistributedExecutionPlan, id: TransferId) -> Option<&TransferOperation> {
     plan.graph
         .operations
@@ -1164,6 +1286,11 @@ fn find_transfer(plan: &DistributedExecutionPlan, id: TransferId) -> Option<&Tra
 
 // CYCLES
 
+/// Reject self-transfers, then search each value's transfer dependency graph independently.
+///
+/// Graph storage order is not execution order: dependencies come from endpoints and generations,
+/// so sorting transfers or inspecting adjacent operations would miss cycles. Collectives do not
+/// participate in this cycle relation.
 fn check_cycles(plan: &DistributedExecutionPlan) -> Result<(), ValidateError> {
     let transfers: Vec<&TransferOperation> = plan
         .graph
@@ -1212,7 +1339,8 @@ fn check_cycles(plan: &DistributedExecutionPlan) -> Result<(), ValidateError> {
 /// Edge `producer → consumer` when `consumer.source == producer.destination`
 /// and `consumer.producer_generation <= producer.consumer_generation` (the
 /// copy lands where the consumer reads it, at an overlapping generation).
-/// Returns the back-edge pair `(node, successor)` that closes the cycle.
+/// All transfers must belong to the same value. Returns the first back-edge pair
+/// `(active node, active ancestor)`, or `None` if no cycle exists under this relation.
 fn directed_cycle(transfers: &[&TransferOperation]) -> Option<(TransferId, TransferId)> {
     let mut colors = vec![0u8; transfers.len()];
     for start in 0..transfers.len() {
@@ -1226,6 +1354,11 @@ fn directed_cycle(transfers: &[&TransferOperation]) -> Option<(TransferId, Trans
     None
 }
 
+/// Depth-first search with colors 0 = unseen, 1 = active, 2 = fully explored.
+///
+/// `node` and each color index refer to the same transfer slice. Only an edge to an active node
+/// closes a cycle; an already explored successor is harmless. Recursion depth can grow with the
+/// number of transfers for one value; no explicit depth limit is imposed.
 fn visit(
     node: usize,
     transfers: &[&TransferOperation],
@@ -1247,7 +1380,10 @@ fn visit(
     None
 }
 
-/// Edge predicate: the producer's delivery feeds the consumer's read.
+/// Potential dependency: delivery reaches the next source with overlapping generation ranges.
+///
+/// A next producer generation beyond the delivered consumer generation breaks this relation,
+/// allowing partition reuse at separated generations. The caller groups transfers by value first.
 fn feeds(producer: &TransferOperation, consumer: &TransferOperation) -> bool {
     consumer.source == producer.destination
         && consumer.producer_generation <= producer.consumer_generation
@@ -1255,6 +1391,9 @@ fn feeds(producer: &TransferOperation, consumer: &TransferOperation) -> bool {
 
 // COLLECTIVES
 
+/// Admit broadcasts from the declared owner/primary with source membership and list length >= 2.
+///
+/// Placement existence and positive bytes are guaranteed by the earlier completeness pass.
 fn check_collectives(plan: &DistributedExecutionPlan) -> Result<(), ValidateError> {
     for operation in &plan.graph.operations {
         let ExecutionOperation::Collective(collective) = operation else {

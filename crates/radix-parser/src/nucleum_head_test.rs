@@ -138,6 +138,31 @@ fn kernel_head_parses_a_bodyless_nondum_declaration() {
 }
 
 #[test]
+fn func_decl_records_which_head_was_authored() {
+    // The head flag is presentation data for the emitter: the keyword form
+    // records it, the annotation form does not, and kernel semantics stay on
+    // the synthesized marker either way.
+    let head = |source: &str| {
+        let result = single_stmt(source);
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Func(func) = &program.statements[0].kind else {
+            panic!("expected a function declaration");
+        };
+        (func.kernel_head, program.statements[0].annotations.len())
+    };
+    assert_eq!(head("nucleum k(f32 x) → f32 { redde x }\n"), (true, 1));
+    assert_eq!(
+        head("nucleum k(f32 x) laxus → f32 { redde x }\n"),
+        (true, 1)
+    );
+    assert_eq!(
+        head("@ nucleum\nfunctio k(f32 x) → f32 { redde x }\n"),
+        (false, 1)
+    );
+    assert_eq!(head("functio k(f32 x) → f32 { redde x }\n"), (false, 0));
+}
+
+#[test]
 fn both_heads_on_one_declaration_are_refused_by_name() {
     assert_parse_error_issue_la(
         "@ nucleum\nnucleum k(f32 x) → f32 { redde x }\n",

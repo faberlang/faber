@@ -1,14 +1,17 @@
-//! Build-time file embeds: `const T X = embed "path"` / la `fixum T X = insere
-//! "path"` (DECISIONS D8.10).
+//! Driver-supplied contents and rejection reasons for build-time file embeds.
 //!
-//! Reading a neighbouring file at build time is a compile-time intrinsic, not
-//! I/O. The driver owns the file system: before semantic analysis it resolves
-//! every authored `insere` path package-relative and records the outcome here,
-//! keyed by the authored path spelling. Typecheck types each embed from its
-//! slot, then the `insere_fold` pass folds it to a literal of that type:
-//! `textus` requires valid UTF-8, `octeti` takes the raw bytes. Diagnostics
-//! stay in the semantic catalog (SEM061) so every rejection has one stable
-//! identity.
+//! `radix-module` resolves authored `insere` paths before analysis and supplies
+//! `InsereFiles` through pass configuration. That driver owns file access,
+//! package-root discovery, path containment, and build-input tracking; this
+//! module stores its answers without normalizing paths or reading files.
+//!
+//! Keys are exact authored path spellings for one source module. Missing keys
+//! fail closed as `NoSourceRoot`, including analysis without driver context.
+//! Typechecking determines the embed's expected type; `passes/insere_fold.rs`
+//! consumes these answers, validates UTF-8 for text, and replaces embeds with
+//! literals or recovery errors. The helpers here encode literal payloads, not
+//! complete source tokens. They emit no diagnostics or runtime I/O; the fold
+//! pass reports embed failures through SEM061 and stable issue identities.
 
 use std::collections::BTreeMap;
 
@@ -21,15 +24,17 @@ pub enum InsereRejection {
     EscapesPackage,
     /// No file exists at the resolved path.
     Missing,
-    /// The file exists but could not be read (a directory, permissions, …).
+    /// The path could not be resolved or read (for example, a directory or
+    /// insufficient permissions).
     Unreadable,
-    /// The source has no file location (stdin, in-memory analysis), so there
-    /// is no package root to resolve against.
+    /// No usable source-file root was supplied (for example, stdin or in-memory
+    /// analysis). Also used by `InsereFiles::get` for an omitted table entry.
     NoSourceRoot,
 }
 
 impl InsereRejection {
-    /// Stable diagnostic issue identity for this rejection.
+    /// Stable SEM061 issue argument for this rejection, independent of locale.
+    /// This returns a key only; it does not construct or emit a diagnostic.
     #[must_use]
     pub const fn issue(self) -> &'static str {
         match self {
@@ -42,21 +47,29 @@ impl InsereRejection {
     }
 }
 
-/// The driver's answer for one authored embed path.
+/// Owned driver answer for one authored embed path.
+/// Byte contents have not yet been validated against the expected semantic type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InsereSource {
+    /// Successfully read raw contents; empty bytes represent a valid empty file.
     Bytes(Vec<u8>),
+    /// Resolution or reading failed; no partial contents are supplied.
     Rejected(InsereRejection),
 }
 
-/// Embedded files for one analysis unit, keyed by authored path spelling.
+/// Embed answers for one source module, keyed by exact authored path spelling.
+///
+/// The table does not verify path policy or provenance of supplied bytes.
+/// Repeated uses of the same spelling share one answer; an empty table rejects
+/// every lookup through the `NoSourceRoot` fallback.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InsereFiles {
     entries: BTreeMap<String, InsereSource>,
 }
 
 impl InsereFiles {
-    /// An empty table (no driver file context).
+    /// Create an empty table without accessing the filesystem.
+    /// Until populated, every lookup returns `Rejected(NoSourceRoot)`.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -64,13 +77,17 @@ impl InsereFiles {
         }
     }
 
-    /// Record the resolution for one authored path.
+    /// Record an answer under an exact authored spelling, replacing any prior one.
+    /// The caller owns path validation; no normalization or filesystem access occurs.
     pub fn insert(&mut self, path: impl Into<String>, source: InsereSource) {
         self.entries.insert(path.into(), source);
     }
 
-    /// The resolution for an authored path. An unresolved path means the
-    /// analysis ran without a driver file context.
+    /// Borrow an answer by exact authored spelling, without normalizing it.
+    ///
+    /// Missing entries borrow a static `Rejected(NoSourceRoot)` sentinel, not
+    /// `None`. This is also used if a supplied table omitted this particular
+    /// path; it does not prove that the entire analysis lacked driver context.
     #[must_use]
     pub fn get(&self, path: &str) -> &InsereSource {
         const UNRESOLVED: InsereSource = InsereSource::Rejected(InsereRejection::NoSourceRoot);
@@ -80,9 +97,12 @@ impl InsereFiles {
 
 /// Render embedded UTF-8 text as a `textus` literal payload.
 ///
-/// The interner keeps a text literal's source escapes verbatim and every
-/// backend decodes them (see `radix_codegen_shared::unescape_faber_text`), so
-/// embedded text is escaped into that same form rather than stored raw.
+/// Returns contents without surrounding quotes or a literal prefix, suitable
+/// for interning as a HIR string literal. The interner stores source escapes,
+/// so raw embedded text must use that representation as well. Backslash, quote,
+/// newline, carriage return, tab, and NUL are escaped; other Unicode scalars
+/// are retained. Empty input produces an empty payload. This performs no UTF-8
+/// validation because `text` is already a Rust string.
 #[must_use]
 pub fn textus_literal_payload(text: &str) -> String {
     let mut payload = String::with_capacity(text.len());
@@ -100,7 +120,11 @@ pub fn textus_literal_payload(text: &str) -> String {
     payload
 }
 
-/// Render embedded bytes as an `octeti` literal payload (contiguous hex).
+/// Encode bytes as a lowercase, contiguous hexadecimal literal payload.
+///
+/// Returns exactly two digits per byte, including leading zeroes, with no
+/// prefix, quotes, separators, or UTF-8 interpretation. Empty input produces
+/// an empty payload, suitable for interning as a HIR byte literal.
 #[must_use]
 pub fn octeti_literal_payload(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
