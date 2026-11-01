@@ -9,14 +9,14 @@
 //! | Status | Name | Meaning |
 //! | --- | --- | --- |
 //! | 0 | success | the command did what was asked (warnings alone are success) |
-//! | 1 | [`FAILURE`] | a failure with no known class |
-//! | 64 | [`USAGE`] | bad command-line arguments |
-//! | 65 | [`DATA_ERROR`] | the source has error diagnostics |
-//! | 66 | [`NO_INPUT`] | an input file or path is missing or unreadable, or stdin cannot be read |
-//! | 69 | [`UNAVAILABLE`] | a feature, runner or target this binary was not built with |
-//! | 70 | [`SOFTWARE`] | an internal serialization or render failure |
-//! | 73 | [`CANT_CREATE`] | an output file or directory cannot be written |
-//! | 78 | [`CONFIG`] | a bad `faber.toml` manifest key, or a locale pack that fails to load |
+//! | 1 | `FAILURE` | a failure with no known class |
+//! | 64 | `USAGE` | bad command-line arguments |
+//! | 65 | `DATA_ERROR` | the source has error diagnostics |
+//! | 66 | `NO_INPUT` | an input file or path is missing or unreadable, or stdin cannot be read |
+//! | 69 | `UNAVAILABLE` | a feature, runner or target this binary was not built with |
+//! | 70 | `SOFTWARE` | an internal serialization or render failure |
+//! | 73 | `CANT_CREATE` | an output file or directory cannot be written |
+//! | 78 | `CONFIG` | a bad `faber.toml` manifest key, or a locale pack that fails to load |
 //!
 //! A status that reports an outcome rather than a failure keeps its documented meaning: `faber
 //! test` exits 1 when a case fails, `faber format --check` exits 1 on drift, and `faber update
