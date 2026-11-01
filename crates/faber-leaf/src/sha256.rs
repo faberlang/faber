@@ -1,11 +1,14 @@
-//! FIPS 180-4 SHA-256, streaming.
+//! Allocation-free incremental SHA-256 compression and finalization.
 //!
-//! No caller yet: `lib.rs` declares the module and nothing uses it, so the
-//! `#[allow(dead_code)]` markers below stay until the fs leaf's
-//! `solum:digere` reads a file through this engine in fixed blocks. The
-//! engine keeps at most one 64-byte block buffered and allocates nothing per
-//! update, so a file of any size is hashed without loading it whole. Content
-//! hash, not a secret: no side-channel hardening is attempted.
+//! Arbitrary byte slices enter `Sha256::update`; consuming `finalize` returns 32 digest bytes in
+//! network byte order, and `hex` optionally allocates their lowercase textual representation.
+//! The state retains only a partial 64-byte block. Length accounting wraps modulo 2^64 bits;
+//! messages outside the SHA-256 length domain are not rejected.
+//!
+//! There is currently no production caller: `lib.rs` registers this private module, while
+//! `sha256_test.rs` exercises vectors and chunk boundaries. File reading and route dispatch belong
+//! to `fs.rs`, not this engine. Hashing does no I/O and returns no errors; it provides a content
+//! digest, not authentication or a side-channel-hardened secret-processing primitive.
 
 #[cfg(test)]
 #[path = "sha256_test.rs"]
@@ -96,18 +99,25 @@ const INITIAL_STATE: [u32; 8] = [
     0x5be0_cd19,
 ];
 
-/// Incremental SHA-256 hasher.
+/// Incremental hash state with fewer than `BLOCK_BYTES` pending bytes after every update.
+///
+/// Construct with `new`, feed any number of slices, then consume with `finalize`. No message
+/// bytes outside the pending block are retained, and no update allocates.
 #[allow(dead_code)]
 pub(crate) struct Sha256 {
+    /// Chaining words after all complete blocks, before final padding.
     state: [u32; 8],
+    /// Only the prefix of length `buffered` belongs to the pending message.
     buffer: [u8; BLOCK_BYTES],
+    /// Pending prefix length; always less than one block between public operations.
     buffered: usize,
+    /// Message byte count modulo 2^64, excluding final padding.
     total_bytes: u64,
 }
 
 #[allow(dead_code)]
 impl Sha256 {
-    /// A fresh hasher in the FIPS 180-4 initial state.
+    /// Create the FIPS 180-4 initial state with no pending bytes; finalizing it hashes empty input.
     pub(crate) fn new() -> Self {
         Self {
             state: INITIAL_STATE,
@@ -117,8 +127,11 @@ impl Sha256 {
         }
     }
 
-    /// Feed `data` into the running digest. Any chunking is accepted; a
-    /// partial block is buffered until it fills.
+    /// Extend the digest with `data` without allocation or I/O.
+    ///
+    /// Any chunking, including empty slices, gives the same digest as their concatenation.
+    /// Complete blocks are compressed immediately and at most 63 bytes remain buffered. Length
+    /// overflow wraps rather than returning an error.
     pub(crate) fn update(&mut self, data: &[u8]) {
         self.total_bytes = self
             .total_bytes
@@ -144,14 +157,18 @@ impl Sha256 {
         }
     }
 
-    /// Finalize the digest, consuming the hasher. Standard padding: `0x80`,
-    /// zeroes, then the big-endian bit length in the final 8 bytes.
+    /// Consume the state and return the 32-byte digest in big-endian word order.
+    ///
+    /// Appends `0x80`, zero padding, and the original bit length modulo 2^64. This allocates
+    /// nothing and cannot be followed by another update because ownership has been consumed.
     pub(crate) fn finalize(mut self) -> [u8; 32] {
         // The length field is the message length in bits, mod 2^64 (§5.1.2).
         let bit_len = self.total_bytes.wrapping_mul(8);
         // `buffered` is always below BLOCK_BYTES: `update` flushes a full block.
         self.buffer[self.buffered] = 0x80;
         self.buffered += 1;
+        // The final eight bytes belong to the length, so padding that reaches them needs its
+        // own block rather than displacing any message or length bytes.
         if self.buffered > 56 {
             self.buffer[self.buffered..].fill(0);
             compress(&mut self.state, &self.buffer);
@@ -169,7 +186,7 @@ impl Sha256 {
     }
 }
 
-/// Render a digest as 64 lowercase hex characters.
+/// Allocate exactly 64 lowercase hexadecimal characters, including leading zeroes, with no prefix.
 #[allow(dead_code)]
 pub(crate) fn hex(digest: &[u8; 32]) -> String {
     const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
@@ -184,6 +201,8 @@ pub(crate) fn hex(digest: &[u8; 32]) -> String {
 /// One FIPS 180-4 compression over a single 64-byte block.
 #[allow(clippy::many_single_char_names)] // FIPS 180-4 working-variable names (a–h)
 fn compress(state: &mut [u32; 8], block: &[u8; BLOCK_BYTES]) {
+    // SHA-256 defines arithmetic modulo 2^32; explicit wrapping keeps debug and release builds
+    // equivalent. The first sixteen schedule words are big-endian message words (§6.2.2).
     // Message schedule W[0..64] (§6.2.2 step 1).
     let mut w = [0_u32; 64];
     let (words, _tail) = block.as_chunks::<4>();
