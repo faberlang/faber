@@ -6,7 +6,7 @@
 //! back to each operand's original shape. This module provides the shared
 //! read-only query that computes which axes need sum-reduction.
 //!
-//! The algorithm mirrors [`super::IndexUnifier::unify_broadcast`] trailing
+//! The algorithm mirrors `super::IndexUnifier::unify_broadcast` trailing
 //! alignment: left-pad the shorter shape with literal `1` dims, then mark
 //! every axis where the operand has literal `1` and the result does not.
 
