@@ -8,8 +8,10 @@
 //! producing root-level dash-joined file names and skipping native-lowered Norma modules.
 //!
 //! The result contains text and paths, not written or typechecked JavaScript. Missing entry or
-//! emission failure returns diagnostics without a partial file plan. Provider lookup may read
-//! library sources; neither route writes the project or launches tools. `ts_build` combines the
+//! emission failure returns diagnostics without a partial file plan. Existing package diagnostics
+//! are not copied into these results: callers must admit the analyzed package before emission.
+//! Provider lookup may read library sources; neither route writes the project or launches tools.
+//! `ts_build` combines the
 //! plans and owns disk output and host-tool execution; `ts_package` owns the separate folded
 //! single-stream emission route.
 
@@ -27,6 +29,7 @@ pub(crate) const TS_TARGET: Target = Target::HirTypeScript;
 /// TypeScript text.
 pub(crate) struct TsProjectFile {
     /// Destination under the generated `src/` directory, including the `.ts` extension.
+    /// Writers trust this path; it must be relative and must not escape that directory.
     pub path: PathBuf,
     /// Emitted ES-module source; not yet checked by the host TypeScript compiler.
     pub code: String,
@@ -50,6 +53,8 @@ pub(crate) struct TsProjectFiles {
 /// corresponding compiled files. The entry uses application mode; other units use library
 /// mode with their last module segment (or source stem) as the namespace name. Unreachable
 /// local nodes are included after entry-reachable nodes, in stable map traversal order.
+/// Source paths must share a usable lexical directory prefix. Paths are not canonicalized or
+/// checked for safe output destinations; the strip-prefix fallback retains the original path.
 ///
 /// # Errors
 /// Returns one diagnostic when the package has no entry, dispatch fails, or dispatch returns
@@ -91,6 +96,8 @@ pub(crate) fn generate_ts_project_files(
             .unwrap_or("main")
             .to_owned();
         let module_name = unit.module_segments.last().cloned().unwrap_or(stem);
+        // Only the entry owns application startup. Siblings must expose declarations without
+        // introducing a second application entry into the generated Node project.
         let mode = if is_entry {
             radix::module::codegen::OutputMode::Application
         } else {
@@ -204,6 +211,8 @@ pub(crate) fn generate_ts_library_files(
             {
                 continue;
             }
+            // Provider plus full module path, not the dash-joined name, is the deduplication key.
+            // Different identities that flatten to the same destination are not rejected here.
             if !seen.insert((package_name.to_owned(), segments.join("/"))) {
                 continue;
             }

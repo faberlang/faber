@@ -105,6 +105,8 @@ pub(crate) fn generate_package_ts_result(package: &AnalyzedProgram, input: &Path
         return failure(diagnostics);
     };
 
+    // Entry code is the merge head, not another sibling: including it in both positions
+    // would duplicate declarations and executable entry code in the folded stream.
     let modules = ordered_module_units(package, &generated);
     let internal_specifiers = internal_import_specifiers(package);
     match radix::module::codegen::ts::merge_package_modules(
@@ -128,8 +130,11 @@ pub(crate) fn generate_package_ts_result(package: &AnalyzedProgram, input: &Path
     }
 }
 
-/// Import specifiers in the package that name another unit of the same package
-/// (`./` or `../` relative paths). The fold drops those import lines.
+/// Collect relative import spellings that the fold should remove from the combined stream.
+///
+/// Classification is syntactic (`./` or `../`), not a graph-membership check. The caller relies
+/// on package analysis having resolved those imports as local units. Both the authored path
+/// and that path with `.js` appended are included; external provider specifiers are retained.
 fn internal_import_specifiers(package: &AnalyzedProgram) -> BTreeSet<String> {
     let mut specifiers = BTreeSet::new();
     for unit in package.nodes.values() {
@@ -155,7 +160,8 @@ fn internal_import_specifiers(package: &AnalyzedProgram) -> BTreeSet<String> {
 /// never-visited node in map order as a stable fallback. The entry unit is
 /// omitted because it is the fold head. Cycles terminate through the visited set but are not
 /// rejected here, so dependency-first order is guaranteed only for acyclic edges. Missing
-/// graph nodes or generated entries are skipped rather than diagnosed by this helper.
+/// graph nodes or generated entries are skipped rather than diagnosed by this helper. File
+/// labels flatten module segments with underscores; they identify merge inputs, not disk paths.
 fn ordered_module_units(
     package: &AnalyzedProgram,
     generated: &[(&AnalyzedProgramNode, String)],

@@ -1,20 +1,20 @@
 //! The compiled TypeScript runtime vendored into a built Node project.
 //!
-//! The runtime ships inside `faber` as TypeScript sources (see
-//! `super::embedded_runtime`). Node refuses to strip types from `.ts` under
-//! `node_modules`, so the sources are compiled once per embedded-runtime
-//! digest with `tsc` into a cache directory, and each built project gets a
-//! plain copy under `node_modules/@faber/runtime`: `.js`, `.d.ts` and a Node
-//! package manifest. Never a symlink, never `.ts`, never a checkout path.
+//! The runtime ships inside `faber` as TypeScript sources via `embedded_runtime`. `tsc`
+//! compiles these to a cache keyed by the embedded-runtime digest. Normal project installation
+//! copies `.js`, `.d.ts`, and a synthesized Node package manifest under
+//! `node_modules/@faber/runtime`, so execution does not depend on Node stripping types, a cache
+//! symlink, or the original checkout.
 //!
-//! A cache directory counts as usable only once its completion marker exists:
-//! the compile writes into a private staging directory and renames it into
-//! place, so an interrupted `tsc` run is never mistaken for a finished one,
-//! and a concurrent build that won the rename is reused, not fought over.
-//! Failures are package diagnostics (`PKG001`) with the issue
-//! `package_ts_runtime_failed`. The only tool spawned is `tsc`, resolved from
-//! `PATH` through `super::ts_recipe`; writing and running the projects that
-//! consume the runtime belongs to `super::ts_build`.
+//! A cache directory counts as usable only when its completion marker is a file. Compilation
+//! writes into a per-call staging directory, writes the marker last, then publishes by rename;
+//! a completed concurrent winner can be reused. Reuse does not rehash files or check the installed
+//! `tsc` version, and an unmarked destination is not repaired in place. There is no fsync-based
+//! crash-durability guarantee. Project installation is a separate, non-atomic recursive copy.
+//!
+//! Compile/copy failures return `PKG001` with `package_ts_runtime_failed`; missing `tsc` retains
+//! the recipe lookup's `package_ts_tool_missing` issue. The only process spawned is `tsc`, resolved
+//! through `ts_recipe`. `ts_build` owns the projects that consume this cache and their execution.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -32,6 +32,7 @@ const COMPLETE_MARKER: &str = ".faber-ts-runtime-complete";
 /// The TypeScript runtime sources inside a repository-shaped embedded root:
 /// `<root>/runtime/typescript`, holding `recipe.toml`, `tsconfig.json`, the
 /// `.ts` sources, and the source `package.json` the compiled manifest reads.
+/// This is lexical path construction: no existence checks, materialization, or I/O occurs.
 pub(crate) fn sources_dir(runtime_root: &Path) -> PathBuf {
     runtime_root.join("runtime").join("typescript")
 }
@@ -48,12 +49,19 @@ fn runtime_error(message: impl Into<String>) -> Diagnostic {
 /// The cache lives beside `runtime_root`, named after it with
 /// `faber-runtime` replaced by `faber-ts-runtime`, so every embedded-runtime
 /// digest compiles into its own directory. A later call that finds the
-/// completion marker returns without spawning `tsc` again.
+/// completion marker returns without spawning `tsc` again. The caller must supply the
+/// digest-named root produced by `embedded_runtime` to get distinct source/compiled trees; an
+/// arbitrary root name without `faber-runtime` would map back to that same directory.
+///
+/// Compilation captures stdout/stderr and removes failed staging output best-effort. A marker
+/// is the only reuse check: success does not independently validate emitted JavaScript or
+/// declarations. Cache entries persist after the call and are not keyed by compiler version.
 ///
 /// # Errors
 ///
-/// A package diagnostic when `tsc` is missing or fails, or when the compiled
-/// directory cannot be placed.
+/// Returns the tool lookup diagnostic when `tsc` is missing; runtime diagnostics cover
+/// process launch/nonzero status, manifest/marker writes, and failure to publish the directory.
+/// A rename failure is accepted only if a completed destination is already present.
 pub(crate) fn compiled_runtime(runtime_root: &Path) -> Result<PathBuf, Diagnostic> {
     // Unique per call within the process: concurrent callers (parallel
     // tests, threads) must not write into or discard one another's staging.
@@ -83,8 +91,8 @@ pub(crate) fn compiled_runtime(runtime_root: &Path) -> Result<PathBuf, Diagnosti
         fs::remove_dir_all(&staging).ok();
         return Err(error);
     }
-    // The rename publishes the whole compile at once. Losing it means a
-    // concurrent build already published the same digest, which is success.
+    // A rename failure alone does not prove a race. Reuse only a marked destination;
+    // otherwise report publication failure rather than exposing partial or stale output.
     if fs::rename(&staging, &compiled).is_err() {
         fs::remove_dir_all(&staging).ok();
         if !compiled.join(COMPLETE_MARKER).is_file() {
@@ -100,6 +108,10 @@ pub(crate) fn compiled_runtime(runtime_root: &Path) -> Result<PathBuf, Diagnosti
 /// Compile the embedded sources into `staging` and finish it as a cache
 /// directory: `tsc` output, a synthesized `package.json`, and the completion
 /// marker written last.
+///
+/// The source root must contain the runtime tsconfig and its inputs. This routine does not
+/// clean up partial output; the caller owns staging removal on failure. Source package metadata
+/// is optional: unreadable, malformed, or missing name/version values use built-in defaults.
 fn compile_into(runtime_root: &Path, staging: &Path) -> Result<(), Diagnostic> {
     let sources = sources_dir(runtime_root);
     let tsc = require_tool(&["tsc".to_owned()])?;
@@ -152,12 +164,14 @@ fn compile_into(runtime_root: &Path, staging: &Path) -> Result<(), Diagnostic> {
 /// Copy the compiled runtime into `<project>/node_modules/@faber/runtime`,
 /// replacing any earlier copy. The copy is plain files (never a symlink into
 /// a cache), so the built project stands on its own with no `faber`-owned
-/// path in it.
+/// path in it. The caller must provide a complete compiled tree; this function does not
+/// check its marker, file set, or contents. Returns the installed package directory.
 ///
 /// # Errors
 ///
 /// A package diagnostic when the earlier copy cannot be removed or the tree
-/// cannot be copied.
+/// cannot be copied. Replacement is destructive and not atomic; failure can leave a partial
+/// destination and does not restore the previous runtime.
 pub(crate) fn install_runtime(compiled: &Path, project: &Path) -> Result<PathBuf, Diagnostic> {
     let destination = project.join("node_modules/@faber/runtime");
     if destination.exists() {
@@ -176,6 +190,10 @@ pub(crate) fn install_runtime(compiled: &Path, project: &Path) -> Result<PathBuf
 
 /// Recursively copy `from` to `to`, skipping the completion marker: it is
 /// cache state, not part of the package a project receives.
+///
+/// Assumes a trusted acyclic runtime tree. Files are copied rather than linked, and file copies
+/// may follow source symlinks; this is not a symlink or containment validator. Stops at the first
+/// I/O error, leaving prior copies in place.
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
