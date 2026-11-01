@@ -4373,6 +4373,22 @@ help = "ติดตั้ง opt ของ LLVM ไว้ข้าง llvm-as �
 message = "clang ลิงก์ {path} ไม่สำเร็จ: {detail}"
 help = "ตรวจสอบว่า clang ทำงานได้และอาร์ไคฟ์รันไทม์ตรงกับคอมไพเลอร์นี้; รายละเอียดคือผลลัพธ์ของ clang เอง"
 
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "การบิลด์แพ็กเกจ C ต้องการคอมไพเลอร์ C (`cc`, `gcc` หรือ `clang`) บน PATH แต่ไม่พบตัวใดเลย"
+help = "ติดตั้ง GCC หรือ Clang หรือตรวจว่า `cc`, `gcc`, `clang` ตัวใดตัวหนึ่งอยู่บน PATH แล้วบิลด์ใหม่"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "เตรียม C runtime แบบฝังไม่สำเร็จ: {detail}"
+help = "ไบนารี faber นี้ฝัง C runtime header ไว้; รายงานความล้มเหลวนี้ว่าเป็นข้อบกพร่องของการแพ็กเกจ"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "{step} ด้วย '{compiler}' ล้มเหลว: {detail}"
+help = "คอมไพเลอร์ C ปฏิเสธหน่วยที่ส่งออก; รายละเอียดคือผลลัพธ์ของคอมไพเลอร์เอง"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "{step} ด้วย '{compiler}' ล้มเหลว: {detail}"
+help = "คอมไพเลอร์ C เชื่อมโยงไบนารีไม่สำเร็จ; รายละเอียดคือผลลัพธ์ของตัวเชื่อมโยงเอง"
+
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]

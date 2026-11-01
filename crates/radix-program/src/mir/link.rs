@@ -973,7 +973,7 @@ fn companion_resolves(
         return false;
     }
     function.params.iter().any(|param| {
-        radix_module::semantic::tensor_type_directed::is_tensor_type(param.ty, &analysis.types)
+        radix_module::semantic::companion_abi::differentiates(param.ty, &analysis.types)
     })
 }
 

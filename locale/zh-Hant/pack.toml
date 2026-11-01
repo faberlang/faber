@@ -4358,6 +4358,22 @@ help = "請將 LLVM 的 opt 安裝在 llvm-as 旁或 PATH 中，然後重新建�
 message = "clang 連結 {path} 失敗：{detail}"
 help = "請確認 clang 可正常運作且執行階段封存檔與本編譯器相符；詳情為 clang 自身的輸出"
 
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "建置 C 套件需要 PATH 上有 C 編譯器（`cc`、`gcc` 或 `clang`），但未找到任何一個"
+help = "請安裝 GCC 或 Clang，或確保 `cc`、`gcc`、`clang` 之一位於 PATH 上，然後重新建置"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "無法具現化內嵌的 C 執行階段：{detail}"
+help = "本 faber 二進位檔內嵌了 C 執行階段標頭；請將此失敗視為封裝缺陷回報"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "以 '{compiler}' 進行{step}失敗：{detail}"
+help = "C 編譯器拒絕了產生的編譯單元；詳情為編譯器自身的輸出"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "以 '{compiler}' 進行{step}失敗：{detail}"
+help = "C 編譯器無法連結二進位檔；詳情為連結器自身的輸出"
+
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
