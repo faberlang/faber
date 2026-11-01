@@ -399,7 +399,7 @@ pub struct DeviceRunReceipt {
     pub module_compile_ns: u64,
     /// The session window: host interpretation of the entry plus device
     /// execution, in nanoseconds. Not GPU time; the dispatcher's
-    /// [`RuntimeStats::gpu_busy_ns`] is the device-only figure.
+    /// `RuntimeStats::gpu_busy_ns` is the device-only figure.
     pub execution_ns: u64,
     /// The session's runtime counters.
     pub runtime: radix_device_core::runtime::RuntimeStats,
@@ -568,7 +568,7 @@ pub fn run_package_on_device_session_shaped<H: radix_mir_runner::Host + ?Sized>(
 
 /// [`run_package_on_device_session_with_stats`] for the `auto` selection: the
 /// package is prepared once, and the lowered unit that answers "does it declare
-/// a kernel" ([`lowered_declares_kernels`]) is the unit the device run
+/// a kernel" (`lowered_declares_kernels`) is the unit the device run
 /// executes. `Ok(None)` means the package declares no kernel (nothing was
 /// admitted or run; the CPU route runs it), exactly as
 /// [`package_declares_kernels`] answers. Admission happens only once a kernel
@@ -1231,7 +1231,7 @@ fn lowered_declares_kernels(lowered: &radix::module::mir::LoweredMirUnit<'_>) ->
 }
 
 /// The registry of the `--device cpu` route: one CPU runtime over the
-/// process-wide lane engine ([`super::device::CpuLaneEngine`]). The worker
+/// process-wide lane engine (`super::device::CpuLaneEngine`). The worker
 /// budget is shared by all logical partitions. `auto` never uses this registry.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn cpu_device_registry(
