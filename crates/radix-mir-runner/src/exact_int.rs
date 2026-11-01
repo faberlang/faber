@@ -1,21 +1,22 @@
-//! Exact integer arithmetic for the runner (d11-6 rulings 9, 10, 14, 17, 19b).
+//! Exact bounded-integer evaluation and mixed numeric ordering for the MIR interpreter.
 //!
-//! An integer expression computes the exact mathematical result. Every value,
-//! operands and intermediates alike, lies in the single 64-bit range
-//! `[-2^63, 2^64 - 1]` (ruling 17a): a value outside it traps. The width of a
-//! trapping expression's type is not a second range check here — the store
-//! into a slot applies the slot's policy.
+//! Arithmetic entry points accept evaluated runner `Value`s, a MIR operator/result width, and a
+//! source span. Bounded `Int`/`UInt` operands are widened to `i128`, then results are admitted only
+//! in `[-2^63, 2^64 - 1]`. The width chooses the read carrier, not a second narrow range check;
+//! slot conversion and policy enforcement belong to the store path in `value.rs` and `lib.rs`.
+//! An `Inf` width or a `Magnus` operand delegates to `inf.rs` before bounded arithmetic, including
+//! that module's resource-ceiling failures.
 //!
-//! The one exception is the unbounded `inf` result kind (inf-delivery rulings
-//! 35, 36): an expression whose result width is `inf`, or any operand that is
-//! already a `Magnus`, computes on the bignum and never traps on size (only on
-//! the runner ceilings, `crate::inf`). Each entry point below routes there
-//! first.
+//! Division floors, remainder follows the divisor's sign, and nonnegative shift counts are not
+//! masked. Signed bit operations use the infinite two's-complement interpretation embedded in
+//! `i128`. Float and decimal comparisons avoid rounding an integer to binary64; decimal comparison
+//! requires its positive power-of-ten scale from `decimal.rs`.
 //!
-//! Division floors and `%` takes the divisor's sign (ruling 14). `¬x` is
-//! `-x - 1`, and shifts are `x * 2^n` and `floor(x / 2^n)` with no count
-//! masking; a negative count is an error (rulings 9, 10). `& | ^` are defined
-//! on infinite two's-complement integers (ruling 19b), which `i128` embeds.
+//! `None` on the arithmetic dispatch APIs means an operand is outside the integer family, allowing
+//! the caller to try another numeric path; `Some(Err(_))` means an applicable operation trapped.
+//! NaN ordering also returns `None`, as documented on the comparison helpers. Failures carry
+//! `RunnerError` and the supplied span; this module performs no I/O and emits no diagnostics itself.
+//! Low-level floor helpers have stricter arithmetic preconditions than the dispatch APIs.
 
 use super::RunnerError;
 use crate::inf;
@@ -24,20 +25,22 @@ use radix_lexer::Span;
 use radix_mir::MirBinOp;
 use radix_types::NumericWidth;
 
-/// Smallest value an exact integer may hold.
+/// Inclusive lower bound of bounded exact evaluation; unbounded `Magnus` values are exempt.
 pub(crate) const EXACT_MIN: i128 = i64::MIN as i128;
-/// Largest value an exact integer may hold.
+/// Inclusive upper bound shared by bounded signed and unsigned expression results.
 pub(crate) const EXACT_MAX: i128 = u64::MAX as i128;
 
+// Reuse the runtime trap text so interpreter overflow agrees with other execution paths.
 const OVERFLOW: &str = radix_runtime_contract::trap::text::NUMERUS_OVERFLOW;
 const DIVISION: &str = "numerus division failed";
 const NEGATIVE_SHIFT: &str = "negative shift count";
 
-/// 2^127 as an `f64`: a float at or past it is beyond every exact integer, and
-/// above every decimal magnitude that fits the 128-bit carrier.
+/// Magnitude guard at `2^127`, beyond bounded integer carriers and the positive `i128` endpoint.
+/// This also bounds float-to-integer casts in decimal comparison; the negative `i128` endpoint
+/// itself is not strictly inside the guarded interval.
 const F64_EXACT_LIMIT: f64 = 170_141_183_460_469_231_731_687_303_715_884_105_728.0;
 
-/// The exact value of an integer carrier.
+/// Widen a bounded `Int` or `UInt` without loss; `None` includes `Magnus`, floats, and decimals.
 pub(crate) fn int_value(value: &Value) -> Option<i128> {
     match value {
         Value::Int(v) => Some(i128::from(*v)),
@@ -46,8 +49,11 @@ pub(crate) fn int_value(value: &Value) -> Option<i128> {
     }
 }
 
-/// The carrier of an exact value: negative values are `Int`, a `u64`-typed
-/// result is always `UInt`, and anything else is `Int` unless it does not fit.
+/// Choose a bounded runner carrier, or `None` outside [`EXACT_MIN`] through [`EXACT_MAX`].
+///
+/// Negative values always use `Int`, even with `U64` width. Nonnegative `U64` results use `UInt`;
+/// other widths prefer `Int` and use `UInt` above `i64::MAX`. Narrow widths do not constrain the
+/// mathematical value here, and `Inf` does not bypass this helper's bounded range check.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // value is in 0..=u64::MAX here
 pub(crate) fn exact_carrier(value: i128, width: NumericWidth) -> Option<Value> {
     if !(EXACT_MIN..=EXACT_MAX).contains(&value) {
@@ -59,6 +65,12 @@ pub(crate) fn exact_carrier(value: i128, width: NumericWidth) -> Option<Value> {
     })
 }
 
+/// Divide toward negative infinity rather than Rust's truncation toward zero.
+///
+/// # Panics
+///
+/// Panics for a zero divisor or `i128::MIN / -1`. Bounded runner carriers cannot reach the latter;
+/// wider callers must establish that the quotient is representable.
 pub(crate) fn floor_div(a: i128, b: i128) -> i128 {
     let quotient = a / b;
     if a % b != 0 && ((a < 0) != (b < 0)) {
@@ -68,12 +80,22 @@ pub(crate) fn floor_div(a: i128, b: i128) -> i128 {
     }
 }
 
+/// Compute the divisor-signed remainder as `a - b * floor_div(a, b)`.
+///
+/// Callers must ensure the quotient, product, and subtraction fit `i128`. Bounded runner operands
+/// satisfy the intermediate-size requirement; arbitrary decimal intermediates need more care.
+///
+/// # Panics
+///
+/// Panics for a zero divisor or an unrepresentable quotient; intermediate overflow also panics
+/// when overflow checks are enabled. Use [`floor_rem_checked`] when the product could overflow.
 pub(crate) fn floor_rem(a: i128, b: i128) -> i128 {
     a - b * floor_div(a, b)
 }
 
 /// Floor remainder without the `b * floor_div` product: safe for any `i128`
-/// operands (`MIN % -1` is `0`). `b` must be nonzero.
+/// operands (`MIN % -1` is `0`). Callers must supply nonzero `b`; this is not validated, and a zero
+/// divisor currently produces the fallback zero rather than an error.
 pub(crate) fn floor_rem_checked(a: i128, b: i128) -> i128 {
     let r = a.checked_rem(b).unwrap_or(0);
     if r != 0 && ((r < 0) != (b < 0)) {
@@ -83,9 +105,11 @@ pub(crate) fn floor_rem_checked(a: i128, b: i128) -> i128 {
     }
 }
 
-/// Float `%` (F9 ruling 29): `fmod`, then the divisor once when the signs
-/// disagree (Python's definition). An exact multiple is a zero with the
-/// divisor's sign; NaN and infinity classes are `fmod`'s.
+/// Apply Rust's float remainder, then add the divisor once when the remainder signs disagree.
+///
+/// A zero remainder receives the divisor's sign. This helper does not reject zero or infinite
+/// divisors, NaNs, or non-finite dividends; it returns the result of the remainder and correction
+/// operations, not a `RunnerError`. Callers that require a trap must check inputs separately.
 pub(crate) fn float_floor_rem(a: f64, b: f64) -> f64 {
     let r = a % b;
     if r == 0.0 {
@@ -97,7 +121,9 @@ pub(crate) fn float_floor_rem(a: f64, b: f64) -> f64 {
     }
 }
 
-/// `2^count` times `value`, or `None` past the exact range.
+/// Multiply by `2^count` for nonnegative counts; `None` for an overflowing intermediate or a
+/// nonzero operand shifted by more than 64. Final bounded-range admission happens separately.
+/// Zero remains zero for any count; the caller rejects negative counts before reaching this.
 fn shift_left(value: i128, count: i128) -> Option<i128> {
     if value == 0 {
         return Some(0);
@@ -108,6 +134,8 @@ fn shift_left(value: i128, count: i128) -> Option<i128> {
     value.checked_mul(1i128 << count)
 }
 
+/// Arithmetic right shift for a nonnegative count, saturating to the sign extension at 127 bits.
+/// Avoids Rust's oversized-shift behavior while retaining floor division by powers of two.
 fn shift_right(value: i128, count: i128) -> i128 {
     if count >= 127 {
         if value < 0 { -1 } else { 0 }
@@ -116,8 +144,10 @@ fn shift_right(value: i128, count: i128) -> i128 {
     }
 }
 
-/// One exact integer operation over exact operands. `None` means the exact
-/// result is outside the 64-bit range.
+/// Evaluate bounded operands in the wider intermediate domain, before final range admission.
+/// `Ok(None)` means the intermediate cannot be represented or a nonzero left shift is too large;
+/// `Ok(Some(_))` can still lie outside the bounded exact range. Zero division, negative shifts,
+/// and non-integer operators return `RunnerError`. Inputs must originate as bounded carriers.
 fn exact_op(op: MirBinOp, a: i128, b: i128, span: Span) -> Result<Option<i128>, RunnerError> {
     let division = || RunnerError::internal(span, DIVISION);
     let value = match op {
@@ -142,8 +172,15 @@ fn exact_op(op: MirBinOp, a: i128, b: i128, span: Span) -> Result<Option<i128>, 
 
 /// Execute one exact integer binary operation on two integer carriers.
 ///
-/// `None` when either operand is not an integer carrier, so the caller can
-/// fall through to the float and decimal paths.
+/// `None` when either operand is not an integer carrier, so the caller can try float/decimal
+/// handling. `Inf` width or either `Magnus` operand selects bignum evaluation, whose result may
+/// canonicalize back to a small carrier. Otherwise success proves bounded exact-range admission,
+/// not that a narrow destination slot can store the result.
+///
+/// # Errors
+///
+/// An applicable operation returns `Some(Err(_))` for bounded overflow, division by zero, a negative
+/// shift, an invalid operator, or a delegated bignum resource failure. Errors use `span`.
 pub(crate) fn exact_int_binop(
     left: &Value,
     right: &Value,
@@ -169,7 +206,12 @@ pub(crate) fn exact_int_binop(
     }))
 }
 
-/// Exact unary `-`.
+/// Negate an integer, delegating `Inf` width or `Magnus` input to bignum evaluation.
+/// `None` means a non-integer carrier; successful bounded results use [`exact_carrier`].
+///
+/// # Errors
+///
+/// Returns `Some(Err(_))` when the bounded negation lies outside the exact range.
 pub(crate) fn exact_neg(
     value: &Value,
     width: NumericWidth,
@@ -182,7 +224,12 @@ pub(crate) fn exact_neg(
     Some(exact_carrier(-a, width).ok_or_else(|| RunnerError::internal(span, OVERFLOW)))
 }
 
-/// Exact `¬x`, that is `-x - 1`.
+/// Compute infinite two's-complement complement as `-x - 1`.
+/// `None` means a non-integer carrier; `Inf` width or `Magnus` input delegates to bignums.
+///
+/// # Errors
+///
+/// Returns `Some(Err(_))` if the bounded result lies outside the exact range.
 pub(crate) fn exact_bitnot(
     value: &Value,
     width: NumericWidth,
@@ -195,9 +242,12 @@ pub(crate) fn exact_bitnot(
     Some(exact_carrier(-a - 1, width).ok_or_else(|| RunnerError::internal(span, OVERFLOW)))
 }
 
-/// Exact three-way comparison of an integer with a float (ruling 22): the
-/// integer is never rounded to the float's width, so `2^53 + 1 > 2^53 as f64`.
-/// `None` when the float is NaN.
+/// Compare a bounded runner integer with binary64 without first rounding the integer.
+///
+/// The `i128` input is a widened bounded carrier, not an arbitrary full-range `i128`; in particular
+/// the magnitude guard assumes it is strictly greater than `-2^127`. `None` means NaN. Infinities
+/// sort outside all admitted integers, and fractional parts break ties with the float's integral
+/// part, preserving distinctions above binary64's exact-integer precision.
 pub(crate) fn cmp_int_float(int: i128, float: f64) -> Option<std::cmp::Ordering> {
     use std::cmp::Ordering;
     if float.is_nan() {
@@ -228,12 +278,12 @@ pub(crate) fn cmp_int_float(int: i128, float: f64) -> Option<std::cmp::Ordering>
     }
 }
 
-/// Exact three-way comparison of two numeric carriers of different families
-/// (integer or float); `None` for a NaN operand or non-numeric carriers.
+/// Compare bounded integers, bignums, and floats without lossy integer-to-float coercion.
+/// `None` means a NaN or an unsupported carrier, including decimals; callers handle decimal
+/// scaling separately. Equal-family pairs are supported as well as mixed pairs.
 pub(crate) fn cmp_numeric(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
     match (left, right) {
-        // `inf` beyond the 64-bit carriers (ruling 37): exact against every
-        // integer, decimal-free float or other `inf`.
+        // Route bignums before bounded extraction, which intentionally does not accept Magnus.
         (Value::Magnus(a), Value::Float(b)) => inf::cmp_magnus_float(a, *b),
         (Value::Float(a), Value::Magnus(b)) => {
             inf::cmp_magnus_float(b, *a).map(std::cmp::Ordering::reverse)
@@ -250,9 +300,21 @@ pub(crate) fn cmp_numeric(left: &Value, right: &Value) -> Option<std::cmp::Order
     }
 }
 
-/// Exact three-way comparison of a decimal (`scaled / scale`, `scale` a power
-/// of ten within the 128-bit carrier) with a float (ruling 22). `None` when
-/// the float is NaN.
+/// Compare decimal `scaled / scale` with binary64 without converting the decimal to float.
+///
+/// `scale` must be a positive power of ten fitting `i128`; floor-remainder intermediates must also
+/// fit `i128` as required by [`floor_rem`]. Callers obtain the scale from `decimal::pow10`.
+/// `None` means NaN. Matching integral parts are resolved by an exact binary-fraction comparison,
+/// using a two-word product only when bit-length bounds show it is necessary. The magnitude guard
+/// treats all floats at or below `-2^127` as strictly smaller, so exact endpoint equality with
+/// `scaled == i128::MIN` and `scale == 1` is not represented. Caller enforcement of the intermediate
+/// range precondition for full-range decimal values is not verified; see `lib.rs`'s
+/// `decimal_comparison` and [`floor_rem`].
+///
+/// # Panics
+///
+/// A zero scale panics in division; overflowing floor-remainder intermediates can panic with
+/// overflow checks enabled. Scale validity is an input invariant, not checked here.
 pub(crate) fn cmp_scaled_float(
     scaled: i128,
     scale: i128,
