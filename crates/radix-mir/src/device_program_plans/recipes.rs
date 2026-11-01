@@ -39,16 +39,16 @@ pub(crate) fn is_elementwise_collection_op(op: MirCollectionOp) -> bool {
 }
 
 /// Whether a collection op is a recipe-bearing op — the closed recipe-op
-/// set the plan pass resolves a single [`CollectionKernelPlan`] for under
+/// set the plan pass resolves a single `CollectionKernelPlan` for under
 /// its dispatch contract (S5-U1: reduction, matmul, and the new transpose;
 /// S6-P1: the transformer recipes `TensorSumAxis` / `TensorSoftmax` /
 /// `TensorLayerNorm`).
 ///
 /// This is the shared boundary predicate for the single-plan scan
-/// ([`kernel_plan_for_function`]) and the decomposition slice
+/// (`kernel_plan_for_function`) and the decomposition slice
 /// ([`crate::kernel_decomposition::decompose_kernel_function`]): every op
 /// outside it is either an elementwise transform
-/// ([`is_elementwise_collection_op`]) or unplannable (a typed diagnostic).
+/// (`is_elementwise_collection_op`) or unplannable (a typed diagnostic).
 #[must_use]
 pub fn is_recipe_op(op: MirCollectionOp) -> bool {
     matches!(
@@ -79,7 +79,7 @@ pub fn is_recipe_op(op: MirCollectionOp) -> bool {
 
 /// Whether a collection op is one of the S6-P1 transformer recipes — the
 /// recipe ops resolved from the function's typed facts by
-/// [`CollectionKernelPlan::from_transformer_op`] (no `CollectionOpContract`
+/// `CollectionKernelPlan::from_transformer_op` (no `CollectionOpContract`
 /// variant exists for them, so the plan reads the trailing const operands
 /// and the operand tensor dims directly).
 #[must_use]
