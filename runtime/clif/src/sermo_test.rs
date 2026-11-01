@@ -203,6 +203,30 @@ fn wrong_reply_shape_faults_and_crosses_kind_and_path_raw() {
 }
 
 #[test]
+fn leaf_fault_and_recovery_keep_the_same_failure_facts() {
+    const ROUTE: &str = "tempus:dormiet";
+    let expected = faber_leaf::serve(ROUTE, &[Arg::Int(-1)])
+        .expect("clock route")
+        .expect_err("negative duration faults");
+
+    for fallback in [0, 37] {
+        let handle = open(ROUTE);
+        __faber_clif_v1_sermo_set_opener_i64(crate::test_arena_ptr(), handle, -1);
+        assert_eq!(
+            __faber_clif_v1_sermo_materialize_i64(crate::test_arena_ptr(), handle, fallback),
+            fallback,
+            "a failure answers the selected fallback"
+        );
+        assert_eq!(
+            __faber_clif_v1_sermo_failed(crate::test_arena_ptr(), handle),
+            1,
+            "answering a recovery does not turn the leaf fault into success"
+        );
+        assert_fault_exports_match_leaf(handle, &expected);
+    }
+}
+
+#[test]
 fn no_fault_reports_an_empty_kind_and_path() {
     const ROUTE: &str = "tempus:nunc";
 
