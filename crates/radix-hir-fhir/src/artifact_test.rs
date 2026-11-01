@@ -235,3 +235,27 @@ fn capability_provenance_round_trips_through_postcard() {
     let deserialized: HirArtifact = postcard::from_bytes(&bytes).expect("deserialize");
     assert_eq!(original, deserialized);
 }
+
+#[test]
+fn eligibility_markers_round_trip_without_fault_deferral() {
+    use radix_hir::{HirBlock, HirBreakableKind, HirItemKind};
+    for kind in [HirBreakableKind::FacIdonea, HirBreakableKind::FacIdoneaLoop] {
+        assert!(kind.is_eligibility_region());
+        assert!(!kind.defers_faults());
+        assert!(!kind.is_device_region());
+        assert_eq!(kind.is_scope(), kind == HirBreakableKind::FacIdonea);
+        let mut artifact = stub_artifact();
+        let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+            panic!("function")
+        };
+        let mut body = HirBlock::simple(Vec::new(), None, Span::default());
+        body.breakable = Some(kind);
+        function.body = Some(body);
+        let encoded = crate::decode::encode(&artifact).expect("encode");
+        let decoded = crate::decode::decode(&encoded).expect("decode");
+        assert_eq!(artifact, decoded);
+    }
+    assert!(SCHEMA_VERSION >= 62);
+    assert!(radix_hir::HirBreakableKind::FacOmnia.defers_faults());
+    assert!(radix_hir::HirBreakableKind::FacMachina.defers_faults());
+}

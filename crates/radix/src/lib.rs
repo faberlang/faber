@@ -26,9 +26,9 @@ pub mod module {
     #[cfg(feature = "mir-clif")]
     pub use radix_module::{ClifEngine, ClifJitOutput, ClifRuntimeTable};
     pub use radix_module::{
-        CompileResult, Compiler, Config, Diagnostic, FaberOutput, GoOutput, HaskellOutput, Output,
-        PythonOutput, RustOutput, Session, SwiftOutput, Target, TypeScriptOutput, WarnPolicy,
-        apply_warn_policy, is_known_diagnostic_code,
+        CompileResult, Compiler, Config, DeviceMode, Diagnostic, FaberOutput, GoOutput,
+        HaskellOutput, Output, PythonOutput, RustOutput, Session, SwiftOutput, Target,
+        TypeScriptOutput, WarnPolicy, apply_warn_policy, is_known_diagnostic_code,
     };
     pub use radix_module::{
         abi, aspect, builtins, cli_descriptor, codegen, diagnostics, driver, file_interface, hir,

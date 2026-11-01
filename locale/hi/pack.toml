@@ -102,6 +102,7 @@ lege = "पढ़ो"
 lineam = "पंक्ति"
 omnia = "सभी"
 machina = "उपकरण"
+idonea = "योग्य"
 scriptum = "लिखित"
 sparge = "फैलाओ"
 ut = "रूपमें"
@@ -4479,6 +4480,10 @@ help = "कारण देखें और चुने गए device द्व
 [diagnostics.INFO001.issues.avoidable_sync]
 message = "कर्नेल `{kernel}`: {partitions} विभाजनों के पार इसका {kind} टाला जा सकता है: {avoidable} ({reason})"
 help = "ऑडिट कारण का अनुसरण करके निर्भरता खोजें। विभाजित पठन और लेखन को lane-local रखें और जहाँ संभव हो, मेल खाते buffer layouts का उपयोग करें।"
+
+[diagnostics.INFO001.issues.device_eligibility]
+message = "फलन `{function}` (परिभाषा {function_id}): डिवाइस पात्रता {status}; कारण [{reasons}]; निर्भरताएँ [{dependencies}]"
+help = "पात्रता संग्रहीत प्रमाण का वर्णन करती है, संकलन मोड़ से स्वतंत्र। प्रमाणित फलन डिवाइस पर तभी चलता है जब चुना गया मोड और सक्रिय दायरा अनुमति दें।"
 
 [diagnostics.SEM008.issues.region_facts_not_built]
 message = "उधार-क्षेत्र तथ्य अभी '{construct}' के लिए नहीं बनते; उधार परीक्षक सन्निकटन के बजाय बंद रहता है"

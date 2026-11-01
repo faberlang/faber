@@ -16,13 +16,7 @@
       "outcome": "known-fail",
       "phase": "build",
       "diagnostic_contains": "clif-subset",
-      "reason": "The clif package builder declines this case before any code is generated: the transcendental functions (sin, cos, tan, exp, ln, log10, sqrt) read the IEEE bit fields of their argument through an explicit `b64 \\u21a6 u64` conversion, and the clif lowering carries integers in a signed i64 local, so the MIR capability classifier refuses that conversion by name (`clif-subset`, shape `b64 to u64 conversion`). Re-measure this row when the clif lane carries unsigned u64 values."
-    },
-    "python": {
-      "outcome": "known-fail",
-      "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `pure/math-ops` proof is never lowered. Re-measure this row when the python package assembly lands."
+      "reason": "The clif package builder declines this case before any code is generated: the MIR capability classifier reports the `clif-subset` issue, so the math-ops proof is never lowered. The proof reaches the transcendental bodies of `norma:math` (sin, cos, tan, exp, ln, log10, sqrt), whose IEEE-754 helpers read the raw `b64` pattern as `u64` (`bits`), and the clif subset does not lower the b64-to-u64 conversion; re-measure this row when that shape joins the subset."
     }
   }
 }

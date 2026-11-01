@@ -834,8 +834,12 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("map tag result"))?;
         let zero = self.builder.ins().iconst(types::I8, 0);
         let failed = self.builder.ins().icmp(IntCC::Equal, is_map, zero);
+        // A nihil box is not a map, so the failed flag already decides the
+        // outcome; the payload read answers a dead zero for it instead of
+        // trapping under the nil — the failed path never observes it.
+        let none = self.builder.ins().iconst(types::I64, 0);
         let bits = self
-            .call_runtime(&abi::OPT_BITS, &[value])?
+            .call_runtime(&abi::OPT_BITS_OR, &[value, none])?
             .ok_or_else(|| Decline::new("map payload result"))?;
         let map = self.element_value(bits, Rep::Map);
         let converted = self.finish_conversion(

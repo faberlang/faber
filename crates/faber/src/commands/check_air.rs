@@ -148,7 +148,11 @@ pub const AIR_REPORT_HEADER: &str =
 /// (lex/parse/CLI errors) — the plain check pipeline already reported those,
 /// and a report over a broken module would be noise.
 #[must_use]
-pub fn advisory_rows(name: &str, source: &str) -> Option<Vec<AirRow>> {
+pub fn advisory_rows(
+    name: &str,
+    source: &str,
+    device_mode: radix::module::driver::DeviceMode,
+) -> Option<Vec<AirRow>> {
     // The source's own `+++ locale = "…" +++` declaration wins; a source with
     // no declared locale reads the no-locale default (`en`). A pack that fails
     // to load yields no report.
@@ -176,7 +180,8 @@ pub fn advisory_rows(name: &str, source: &str) -> Option<Vec<AirRow>> {
     if !cli_analysis.errors.is_empty() {
         return None;
     }
-    let config = PassConfig::for_target(radix::module::codegen::Target::HirRust);
+    let mut config = PassConfig::for_target(radix::module::codegen::Target::HirRust);
+    config.infer_kernel_helpers = device_mode == radix::module::driver::DeviceMode::Eligible;
     let result = radix::module::semantic::analyze_with_cli(
         &program,
         &config,

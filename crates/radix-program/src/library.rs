@@ -758,6 +758,7 @@ impl LibraryInterfaceCache {
             entries: BTreeMap::new(),
             analysis_config: Config::default()
                 .with_target(config.target)
+                .with_device_mode(config.device_mode)
                 .with_bodyless_functions(),
             locale_loader: None,
             analyzing: BTreeSet::new(),
@@ -772,11 +773,12 @@ impl LibraryInterfaceCache {
     }
 
     /// True when `other` would cache byte-identical analysis results: the same
-    /// analysis target (the only [`Config`] field `with_config` forwards) and
+    /// analysis target, compilation mode, and
     /// the same reader-locale loader. A cache carried from one pipeline stage
     /// into the next is reusable only under this equality.
     pub(crate) fn analyzes_like(&self, other: &Self) -> bool {
         self.analysis_config.target == other.analysis_config.target
+            && self.analysis_config.device_mode == other.analysis_config.device_mode
             && match (self.locale_loader, other.locale_loader) {
                 (Some(left), Some(right)) => std::ptr::fn_addr_eq(left, right),
                 (None, None) => true,

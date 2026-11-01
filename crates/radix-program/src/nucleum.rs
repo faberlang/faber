@@ -109,6 +109,7 @@ pub fn target_symbol_exports(program: &AnalyzedProgram) -> Vec<String> {
 pub fn attach_canonical_mir(
     metadata: &mut NucleumProgramMetadata,
     nodes: &mut std::collections::BTreeMap<crate::analyze::ModuleId, AnalyzedProgramNode>,
+    device_mode: radix_types::DeviceMode,
 ) -> Result<(), Vec<Diagnostic>> {
     let fragment_paths = metadata
         .items
@@ -126,7 +127,10 @@ pub fn attach_canonical_mir(
         }
         let lowered = radix_mir_lower::lower::lower_analyzed_unit(
             node.analysis.application_view(),
-            radix_mir_lower::lower::MirLoweringOptions::default(),
+            radix_mir_lower::lower::MirLoweringOptions {
+                infer_kernel_helpers: device_mode == radix_types::DeviceMode::Eligible,
+                ..Default::default()
+            },
         )
         .map_err(|errors| {
             errors
@@ -139,10 +143,11 @@ pub fn attach_canonical_mir(
                 })
                 .collect::<Vec<_>>()
         })?;
-        metadata.attach_canonical_mir(lowered.validated.program(), &relative);
+        metadata.attach_canonical_mir(lowered.validated.program(), &relative, device_mode);
     }
     metadata
         .require_canonical_mir()
+        .and_then(|()| metadata.require_compilation_mode(device_mode))
         .map_err(|error| vec![nucleum_diagnostic(Path::new("nucleum-fragments"), &error)])
 }
 

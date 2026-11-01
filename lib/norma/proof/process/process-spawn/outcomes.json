@@ -27,8 +27,8 @@
     "python": {
       "outcome": "known-fail",
       "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `process/process-spawn` proof is never lowered. Re-measure this row when the python package assembly lands."
+      "diagnostic_contains": "the process leaf is not supported on the python target (route `processus:genera`)",
+      "reason": "The python target has no port of the process leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     }
   }
 }

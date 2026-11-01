@@ -943,6 +943,10 @@ impl MirVisitor for ClifCapability<'_> {
                 MirIntrinsic::FormatString { .. }
                     | MirIntrinsic::FormatValue { .. }
                     | MirIntrinsic::CursorStream(_)
+                    // The eligibility scope marker is runner-only bookkeeping
+                    // over ordinary `do` control flow; like the device
+                    // fault-delivery markers it is erased on this target.
+                    | MirIntrinsic::EligibilityScope(_)
                     | MirIntrinsic::Assert
                     | MirIntrinsic::Panic
                     | MirIntrinsic::Cede
@@ -1006,6 +1010,7 @@ pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) ->
     use radix_mir::{MirConstant, MirOperand, MirStatementKind};
 
     let mut routes: Vec<String> = Vec::new();
+    let mut seen: FxHashSet<String> = FxHashSet::default();
     for function in &validated.program().functions {
         for block in &function.blocks {
             for statement in &block.statements {
@@ -1021,7 +1026,7 @@ pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) ->
                 };
                 let route =
                     radix_lexer::textus_literal::decode_textus_literal(interner.resolve(*symbol));
-                if !routes.contains(&route) {
+                if seen.insert(route.clone()) {
                     routes.push(route);
                 }
             }

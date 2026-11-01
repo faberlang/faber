@@ -270,7 +270,8 @@ fn the_echo_route_opens_and_answers_the_opener_as_one_item() {
 
     // A textus materialization reads the opener back (the conversio
     // contract): the echoed item is the opener itself.
-    let echoed = __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), handle);
+    let echoed =
+        __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), handle, std::ptr::null());
     assert_eq!(
         unsafe { super::super::text_bytes(echoed) },
         b"salve".as_slice()
@@ -456,7 +457,8 @@ fn a_list_of_strings_opener_crosses_positionally() {
         ]
     );
 
-    let joined = __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), handle);
+    let joined =
+        __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), handle, std::ptr::null());
     assert_eq!(
         unsafe { super::super::text_bytes(joined) },
         b"alpha/beta".as_slice(),
@@ -517,7 +519,8 @@ fn a_value_reply_drains_as_unit() {
 fn text_bool_and_strs_materialize_through_the_exports() {
     let cwd = open("processus:sedes");
     assert!(cwd > 0, "open returned {cwd}");
-    let text = __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), cwd);
+    let text =
+        __faber_clif_v1_sermo_materialize_text(crate::test_arena_ptr(), cwd, std::ptr::null());
     assert!(
         !unsafe { super::super::text_bytes(text) }.is_empty(),
         "the working directory is a non-empty text"
@@ -559,7 +562,11 @@ fn text_bool_and_strs_materialize_through_the_exports() {
             ),
         )
     };
-    let list = __faber_clif_v1_sermo_materialize_strs(crate::test_arena_ptr(), lines);
+    let list = __faber_clif_v1_sermo_materialize_strs(
+        crate::test_arena_ptr(),
+        lines,
+        std::ptr::null_mut(),
+    );
     assert_eq!(
         unsafe { crate::__faber_clif_v1_list_len(crate::test_arena_ptr(), list) },
         2,
@@ -583,7 +590,11 @@ fn a_byte_reply_materializes_as_b8_elements() {
             ),
         )
     };
-    let list = __faber_clif_v1_sermo_materialize_bytes(crate::test_arena_ptr(), handle);
+    let list = __faber_clif_v1_sermo_materialize_bytes(
+        crate::test_arena_ptr(),
+        handle,
+        std::ptr::null_mut(),
+    );
     // SAFETY: `list` is the live list the export just built.
     unsafe {
         assert_eq!(
@@ -614,7 +625,11 @@ fn a_map_reply_materializes_as_open_data() {
         (crate::TAG_TEXT, text_handle(b"exit 7")),
     ]);
     unsafe { __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), handle, list) };
-    let boxed = __faber_clif_v1_sermo_materialize_valor(crate::test_arena_ptr(), handle);
+    let boxed = __faber_clif_v1_sermo_materialize_valor(
+        crate::test_arena_ptr(),
+        handle,
+        std::ptr::null_mut(),
+    );
     let present = unsafe { boxed.as_ref() }.expect("a capture reply is open data");
     assert_eq!(present.tag, crate::TAG_MAP);
     let status = unsafe {
@@ -700,7 +715,11 @@ fn a_nil_single_value_materializes_the_none_valor() {
             .conversation
             .served = Some(Ok(Reply::Nil));
     }
-    let boxed = __faber_clif_v1_sermo_materialize_valor(crate::test_arena_ptr(), handle);
+    let boxed = __faber_clif_v1_sermo_materialize_valor(
+        crate::test_arena_ptr(),
+        handle,
+        std::ptr::null_mut(),
+    );
     assert!(boxed.is_null(), "a nil single value is the none valor");
     assert_eq!(
         __faber_clif_v1_sermo_failed(crate::test_arena_ptr(), handle),
@@ -754,7 +773,11 @@ fn a_db_null_column_and_the_row_end_cross_as_nihil() {
     let row_call = open("db:next");
     assert!(row_call > 0, "open returned {row_call}");
     __faber_clif_v1_sermo_set_opener_i64(crate::test_arena_ptr(), row_call, handle);
-    let boxed = __faber_clif_v1_sermo_materialize_valor(crate::test_arena_ptr(), row_call);
+    let boxed = __faber_clif_v1_sermo_materialize_valor(
+        crate::test_arena_ptr(),
+        row_call,
+        std::ptr::null_mut(),
+    );
     // SAFETY: `boxed` is the live valor box the export just built.
     let present = unsafe { boxed.as_ref() }.expect("a row reply is open data");
     assert_eq!(present.tag, crate::TAG_MAP);
@@ -821,7 +844,11 @@ fn a_db_null_column_and_the_row_end_cross_as_nihil() {
     let end_call = open("db:next");
     assert!(end_call > 0, "open returned {end_call}");
     __faber_clif_v1_sermo_set_opener_i64(crate::test_arena_ptr(), end_call, handle);
-    let boxed = __faber_clif_v1_sermo_materialize_valor(crate::test_arena_ptr(), end_call);
+    let boxed = __faber_clif_v1_sermo_materialize_valor(
+        crate::test_arena_ptr(),
+        end_call,
+        std::ptr::null_mut(),
+    );
     // SAFETY: `boxed` is the live valor box the export just built.
     let present = unsafe { boxed.as_ref() }.expect("the row end is open data");
     assert_eq!(present.tag, crate::TAG_MAP);

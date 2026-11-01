@@ -88,10 +88,6 @@ pub mod nucleum;
 pub mod paths;
 /// Import-effect queries over analyzed package/library bodies for compile-time evaluation.
 pub mod praefixum_imports;
-#[cfg(feature = "hir-python")]
-/// Python module-set assembly with filenames/imports derived from analyzed identities.
-pub mod python;
-/// Apply target qualification and supported deferred evaluation to neutral analyzed packages.
 pub mod qualify;
 /// Package-wide route-provider collection and duplicate-provider diagnostics.
 pub mod route_table;
