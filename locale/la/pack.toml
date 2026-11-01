@@ -5736,6 +5736,10 @@ help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scrip
 message = "Experimentum EVM recusat {shape} ({reason})"
 help = "Utere tantum parte scalari evm_entry; hoc experimentum nec fasciculos nec exsecutionem sustinet."
 
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "initiatio constantium scopi C circulum dependentiae habet: {cycle}"
+help = "circulum solve, ut unumquodque constans post ea quae legit initietur"
+
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "native resource leases are not implemented for this target"
 help = "execute resource scopes with the runner or generated Rust"

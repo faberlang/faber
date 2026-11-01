@@ -577,30 +577,38 @@ impl Emitter<'_> {
             {
                 self.support
                     .need(Helper::List(Elem::Sized(width), ListOp::Of));
+                let mut value = value;
+                let prelude = self.bind(&mut value)?;
+                let call = format!(
+                    "faber_list_{}_of(faber_a, ({})->len, ({})->items)",
+                    self.elem_suffix(Elem::Sized(width))?,
+                    value.text,
+                    value.text
+                );
                 Operand::new(
-                    format!(
-                        "faber_list_{}_of(faber_a, ({})->len, ({})->items)",
-                        self.elem_suffix(Elem::Sized(width))?,
-                        value.text,
-                        value.text
-                    ),
+                    crate::expr::wrap(&prelude, &call),
                     Value::List(Elem::Sized(width)),
                 )
+                .with_effect(true)
             }
             (Value::List(Elem::Sized(width)), Ty::List(Elem::Bits(bits)))
                 if crate::ty::int_width_of_bits(bits) == width =>
             {
                 self.support
                     .need(Helper::List(Elem::Bits(bits), ListOp::Of));
+                let mut value = value;
+                let prelude = self.bind(&mut value)?;
+                let call = format!(
+                    "faber_list_{}_of(faber_a, ({})->len, ({})->items)",
+                    self.elem_suffix(Elem::Bits(bits))?,
+                    value.text,
+                    value.text
+                );
                 Operand::new(
-                    format!(
-                        "faber_list_{}_of(faber_a, ({})->len, ({})->items)",
-                        self.elem_suffix(Elem::Bits(bits))?,
-                        value.text,
-                        value.text
-                    ),
+                    crate::expr::wrap(&prelude, &call),
                     Value::List(Elem::Bits(bits)),
                 )
+                .with_effect(true)
             }
             // `tabula ↦ lista<T>`: the target element class picks the keys
             // (`T` is the key class) or the values (`T` is the value class).
