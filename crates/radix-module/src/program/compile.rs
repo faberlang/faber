@@ -3,7 +3,7 @@
 //! Path-based entries pair caller-supplied raw source with its filesystem origin, resolve reader
 //! policy, and discover imports before entering [`crate::driver::compile`] or
 //! [`crate::driver::analyze_source`]. Discovery produces visibility surfaces, portable
-//! [`FileInterface`] snapshots, default import names, package identities, and carried provider
+//! `FileInterface` snapshots, default import names, package identities, and carried provider
 //! analyses. The returned session shares the caller's memo cells but can have a module-specific
 //! reader pack. Keep these inputs together: binding-keyed tables must agree with the default-name
 //! rewrite, and each analyzed provider's HIR, types, symbols, and resolver belong to that provider.
