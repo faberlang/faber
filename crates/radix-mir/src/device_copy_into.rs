@@ -1,24 +1,19 @@
-//! Device lowering of the `⇇` copy-into statement.
+//! Rewrite device tensor copy-into calls into output-buffer forwarding assignments.
 //!
-//! On the host, `target ⇇ value` is one [`MirCollectionOp::TensorCopyInto`]:
-//! the runner copies the value through the target's strides into its existing
-//! storage. A device kernel's `mut` tensor parameter has no separate host
-//! storage to preserve: it IS the output buffer the recipe bodies already
-//! write their result into. So on a device function the copy lowers exactly
-//! as the retired whole-tensor `output ← value` did: one forwarding
-//! [`MirStatementKind::Assign`] of the source operand into the target place.
-//! A recipe result (matmul, rope, softmax, ...) then rebinds to the output
-//! buffer (fusion, no extra copy), a view source (`input.transpose()`) is
-//! written through its recipe directly, and a plain parameter source becomes
-//! an elementwise copy body.
+//! Host `TensorCopyInto` preserves existing destination storage and copies through its strides.
+//! Device recipe planning instead uses a forwarding assignment to associate a result with an output
+//! buffer. This pass only constructs that MIR form; fusion and elementwise copy bodies belong to
+//! downstream planning and emission, not to this rewrite.
 //!
-//! INVARIANTS
-//! ==========
-//! - Static size equality is guaranteed by the semantic copy-into rules; no
-//!   device runtime check is introduced here (entry checks stay out of
-//!   kernels).
-//! - A copy-into whose destination is not an unprojected local place is left
-//!   untouched, so the device gate still rejects it by name.
+//! `radix-mir-lower` calls this during device-form lowering, before helper composition and final
+//! validation. The caller must select device bodies and establish tensor type/size compatibility;
+//! this module has no role context or type arena and performs no runtime shape checks. It accepts
+//! only an unprojected local destination with a known parameter or local type. Other forms remain
+//! unchanged for later validation or the shared device gate to reject.
+//!
+//! Replacements preserve statement positions, source spans, and operand evaluation order, with
+//! fresh value IDs above the function's existing assignments. The pass mutates only the supplied
+//! function, emits no diagnostics, and performs no file access or tool execution.
 
 use crate::local_ty::local_ty;
 use crate::{
@@ -26,12 +21,24 @@ use crate::{
     MirStatement, MirStatementKind, MirValue, MirValueId, MirValueKind,
 };
 
-/// Rewrite every device-lowerable `TensorCopyInto(dest, src)` in `function`
-/// into the forwarding assign `dest = src`. Returns the number of rewritten
-/// statements.
+/// Replace eligible `TensorCopyInto(dest, src)` runtime calls with forwarding `dest = src`.
 ///
-/// Call only on functions with a device role; host functions keep the
-/// storage-preserving copy.
+/// Returns the replacement count; zero means no matching, resolvable destination. Eligibility
+/// requires exactly two operands, a place destination rooted at an unprojected local, and a type
+/// found in parameters or locals (parameters take precedence). The new value has that destination
+/// type. The source operand and statement span are preserved; all other statements are untouched.
+///
+/// Call only for device functions whose tensor sizes and types have already been checked. This
+/// function does not check a device role, parameter mode, tensor type, or the runtime call's result
+/// destination. Host bodies must retain the storage-preserving intrinsic. Validate the resulting
+/// program before handing it to a consumer that requires `ValidatedMir`.
+///
+/// # Panics
+///
+/// Value-ID arithmetic uses unchecked `u32` additions. With overflow checks enabled, an existing
+/// maximum ID of `u32::MAX` or exhaustion while reserving replacements panics. Callers must leave
+/// enough ID space for every replacement and its next-ID increment; wrapping is not a supported
+/// allocation policy when overflow checks are disabled.
 pub fn lower_device_copy_into(function: &mut MirFunction) -> usize {
     let mut next_value = next_value_id(function);
     let mut rewrites = Vec::new();
@@ -42,6 +49,8 @@ pub fn lower_device_copy_into(function: &mut MirFunction) -> usize {
             }
         }
     }
+    // Collect first so destination types come from an immutable view of the complete function;
+    // replacing in place afterward preserves ordering and never invalidates stored indices.
     let count = rewrites.len();
     for (block_index, statement_index, assign) in rewrites {
         function.blocks[block_index].statements[statement_index] = assign;
@@ -49,6 +58,9 @@ pub fn lower_device_copy_into(function: &mut MirFunction) -> usize {
     count
 }
 
+/// Build a replacement without mutating the function; `None` leaves the original call intact.
+/// Refuse projected and temporary destinations rather than treating a partial storage update as
+/// whole-buffer forwarding. A successful match reserves one ID from the caller's counter.
 fn forwarding_assign(
     function: &MirFunction,
     statement: &MirStatement,
@@ -92,7 +104,8 @@ fn forwarding_assign(
     })
 }
 
-/// One past the largest value id the function defines.
+/// Start above all assignment-defined value IDs, or at zero when there are none. Scanning the full
+/// function avoids collisions across blocks; this is not a checked allocator.
 fn next_value_id(function: &MirFunction) -> u32 {
     function
         .blocks

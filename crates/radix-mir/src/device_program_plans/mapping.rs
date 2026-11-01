@@ -1,4 +1,32 @@
-//! Typed `MirCollectionOp -> CollectionKernelPlan` mapping.
+//! Whole-function kernel-plan resolution: the typed op scan that decides the
+//! single [`CollectionKernelPlan`] a kernel function carries.
+//!
+//! Ownership: re-derive a kernel's plan from the function body's typed
+//! facts — the complete collection-op set, the ABI dispatch contract, the
+//! matmul operand shapes, a declared distributed-sum declaration, the scan
+//! node — and map one op under its resolved contract onto the closed recipe
+//! set. The op classification lives in `recipes.rs`; the same scan for a
+//! decomposition subchain lives in `subchain_resolution.rs`; the closed
+//! recipe constructors live in `crate::kernel_plan`.
+//!
+//! Boundary: input is a validated MIR kernel function, its ABI
+//! [`MirKernelSignature`], and the [`MirValidationContext`] arenas; output
+//! is `Some(plan)` for a recipe-bearing body, `None` for a body whose plan
+//! the caller derives elsewhere (elementwise-only, lane-form,
+//! single-lane), or a typed [`PlanMappingError`].
+//!
+//! Invariants: one kernel carries at most one recipe, and the plan is
+//! decided by the body's complete op set — never by the first matching
+//! statement. A recipe op with no resolvable contract, plan, or shapes is
+//! an error, never a silent [`CollectionKernelPlan::Elementwise`] floor:
+//! elementwise is a decision this scan itself makes, and only for a body
+//! with no recipe op.
+//!
+//! Failure policy: fail closed, diagnostics only. Nothing here reads files,
+//! launches tools, or mutates the function, signature, or arenas. A body
+//! that mixes distinct recipes is an error at this level; the decomposition
+//! pass (`crate::kernel_decomposition::decompose_kernel_function`) is the
+//! path that splits it into single-recipe subchain kernels.
 
 use super::{
     PlanMappingError, is_contract_recipe_op, is_elementwise_collection_op, is_recipe_op,
@@ -19,19 +47,17 @@ use crate::{
 // PLAN MAPPING
 // ---------------------------------------------------------------------------
 
-/// The typed `MirCollectionOp → CollectionKernelPlan` mapping (council TB5).
-///
-/// Maps a collection intrinsic plus the resolved dispatch contract onto the
-/// closed recipe set through the shared plan pass
+/// The typed `MirCollectionOp` → `CollectionKernelPlan` mapping for one op
+/// under its resolved dispatch contract, through the shared plan pass
 /// ([`CollectionKernelPlan::from_contract`]).
 ///
-/// **Fail-closed (N3.2):** an op that has no recipe under the resolved
-/// contract is a [`PlanMappingError`], never a silent
+/// Fail-closed: an op that has no recipe under the resolved contract is a
+/// [`PlanMappingError`], never a silent
 /// [`CollectionKernelPlan::Elementwise`] floor. Elementwise kernels are
 /// decided by the function-level scan ([`kernel_plan_for_function`]) from
 /// the body's complete op set; this op-level mapping admits recipe ops only
-/// — an elementwise op under a recipe contract is a dispatch/op mismatch and
-/// fails closed here too.
+/// — an elementwise op under a recipe contract is a dispatch/op mismatch
+/// and fails closed here too.
 ///
 /// The caller must already hold the resolved [`CollectionOpContract`] (the
 /// sibling of the plan pass; `abi::collection_op_contract`) and, for a
@@ -69,9 +95,10 @@ pub fn plan_for_collection_op(
 /// carries, or `None` for a kernel whose op set is elementwise-only (no
 /// recipe).
 ///
-/// The emitters use this to cross-check a [`DeviceProgram`] kernel's **carried**
-/// plan against the MIR function it was built from: a carried recipe that
-/// disagrees with the function's typed op facts fails closed (A3) instead of
+/// The emitters use this to cross-check a
+/// [`crate::device_program::DeviceProgram`] kernel's **carried** plan
+/// against the MIR function it was built from: a carried recipe that
+/// disagrees with the function's typed op facts fails closed instead of
 /// emitting a body that contradicts the declared plan.
 ///
 /// # Errors
@@ -82,7 +109,7 @@ pub fn plan_for_collection_op(
 /// collection op that is neither recipe-plannable nor a known elementwise
 /// transform: **never a silent `Elementwise`.**
 ///
-/// `TensorTranspose` is a recipe op (S5-U1); the S6-P1 transformer recipes
+/// `TensorTranspose` is a contract recipe; the transformer recipes
 /// (`TensorSumAxis` / `TensorSoftmax` / `TensorLayerNorm`) resolve through
 /// [`CollectionKernelPlan::from_transformer_op`] (no `CollectionOpContract`
 /// variant exists for them). A body whose complete op set MIXES distinct
@@ -103,8 +130,14 @@ pub fn kernel_plan_for_function(
     )
 }
 
-/// Re-derive a kernel plan against an explicit lane-owned storage-buffer
-/// capacity. The default wrapper keeps the conservative shared minimum.
+/// Re-derive a kernel plan against an explicit per-target storage-buffer
+/// capacity instead of the shared default. A kernel whose storage-buffer
+/// binding count exceeds the selected [`StorageBufferLimitRecord`] capacity
+/// cannot be emitted as one kernel, so the whole-function plan is refused
+/// with a typed diagnostic and the callers fall through to the
+/// decomposition path, which splits the body into budget-fitting kernels —
+/// never a silent elementwise floor. The default wrapper keeps the
+/// conservative shared minimum (the minimum across admitted lanes).
 ///
 /// # Errors
 /// Returns [`PlanMappingError`] when the signature exceeds the selected lane
@@ -115,6 +148,10 @@ pub fn kernel_plan_for_function_with_limit(
     validation: &MirValidationContext<'_>,
     limit: StorageBufferLimitRecord,
 ) -> Result<Option<CollectionKernelPlan>, PlanMappingError> {
+    // Static expansion is a typed barrier: every `TensorExpand` statement
+    // must resolve an exact compatible static tensor witness before any
+    // recipe is considered. A body whose expansion has no witness has no
+    // kernel plan at all — never a guessed shape.
     for statement in function.blocks.iter().flat_map(|block| &block.statements) {
         if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind
             && call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorExpand)
@@ -126,12 +163,13 @@ pub fn kernel_plan_for_function_with_limit(
             ));
         }
     }
-    // A kernel whose storage-buffer binding count exceeds the per-lane
+    // A kernel whose storage-buffer binding count exceeds the selected
     // `StorageBufferLimitRecord` capacity cannot be emitted as ONE kernel
-    // (the shared default is the minimum across admitted lanes). The whole-function plan is refused
-    // with a typed diagnostic so the callers (faber, both emitters) fall
-    // through to the decomposition path, which splits the body into
-    // budget-fitting kernels — never a silent Elementwise floor.
+    // (the shared default is the minimum across admitted lanes). The
+    // whole-function plan is refused with a typed diagnostic so the callers
+    // (faber, both emitters) fall through to the decomposition path, which
+    // splits the body into budget-fitting kernels — never a silent
+    // Elementwise floor.
     let buffer_count = signature
         .resources()
         .filter(|resource| resource.kind == MirKernelResourceKind::StorageBuffer)
@@ -157,8 +195,8 @@ pub fn kernel_plan_for_function_with_limit(
     {
         return Ok(None);
     }
-    // SFR-5 declared-recipe scan: a `FilumSum` declaration is the author-
-    // stated recipe. The collection-op statement scan never sees it (the
+    // Declared-recipe scan: a `FilumSum` declaration is the author-stated
+    // recipe. The collection-op statement scan never sees it (the
     // declaration is not a collection op), so it resolves ahead of the op
     // scan; the source length `K` comes from the kernel signature's source
     // buffer — never guessed from the body. A second declared or recognized
@@ -167,7 +205,7 @@ pub fn kernel_plan_for_function_with_limit(
     // The declared recipe resolves BEFORE the single-lane classification:
     // `FilumReduce` is not a `MirCollectionOp`, so `is_single_lane_form`
     // cannot see it, and a sequential single-lane early return here would
-    // swallow the recipe (SFR-5).
+    // swallow the recipe.
     let filum_declarations = filum_sum_declarations(function);
     if !filum_declarations.is_empty() {
         if filum_declarations.len() > 1 {
@@ -225,7 +263,7 @@ pub fn kernel_plan_for_function_with_limit(
         )));
     }
     // Scan ALL statements: the kernel body's plan is decided by its complete
-    // collection-op set, never by the first matching statement (N3.2).
+    // collection-op set, never by the first matching statement.
     let ops = crate::collection_ops::collection_ops_for_function(function);
     if ops.is_empty() {
         return Ok(None);
@@ -258,6 +296,11 @@ pub fn kernel_plan_for_function_with_limit(
     )
 }
 
+/// Fold the body's (deduplicated) collection-op set into the single recipe
+/// the kernel carries. Each recipe op must resolve to a plan; two distinct
+/// recipe ops must resolve to the SAME plan or the body is refused (one
+/// kernel, one recipe). Elementwise transforms contribute nothing; any
+/// other op is unplannable.
 fn resolve_recipe_for_ops(
     ops: Vec<MirCollectionOp>,
     signature: &MirKernelSignature,
@@ -269,17 +312,17 @@ fn resolve_recipe_for_ops(
 ) -> Result<Option<CollectionKernelPlan>, PlanMappingError> {
     let mut recipe: Option<CollectionKernelPlan> = None;
     for op in ops {
-        // PGC-R5: a DEAD stability-max reduction is not a recipe — the
-        // same dead skip the contract resolver applies (the `_stability_max`
-        // idiom of the causal-softmax entries; the emitters' dead skips are
-        // the precedent).
+        // A DEAD stability-max reduction is not a recipe — the same dead
+        // skip the contract resolver applies (the `_stability_max` idiom of
+        // the causal-softmax entries; the emitters' dead skips are the
+        // precedent).
         if stability_max_dead
             && matches!(op, MirCollectionOp::TensorMax | MirCollectionOp::TensorMin)
         {
             continue;
         }
         if is_transformer_recipe_op(op) {
-            // S6-P1: the transformer recipes have no `CollectionOpContract`
+            // The transformer recipes have no `CollectionOpContract`
             // variant; the plan pass resolves them from the function's typed
             // facts (axis/epsilon from the trailing const operands, dims
             // from the operand tensor types) and cross-checks the signature's
@@ -328,12 +371,12 @@ fn resolve_recipe_for_ops(
     Ok(recipe)
 }
 
-/// The body's LIVE recipe statements in scan order (the F2 census) —
-/// statement level, never deduplicated by op kind the way the op scan is.
-/// A recipe statement whose destination is never read is dead (the same
-/// dead filter `collection_ops_with_read_context` applies), and a PGC-R5
-/// dead stability-max `TensorMax`/`TensorMin` is not a recipe (the same
-/// skip the op scan applies).
+/// The body's LIVE recipe statements in scan order — statement level,
+/// never deduplicated by op kind the way the op scan is. A recipe statement
+/// whose destination is never read is dead (the same dead filter
+/// `collection_ops_with_read_context` applies), and a dead stability-max
+/// `TensorMax`/`TensorMin` is not a recipe (the same skip the op scan
+/// applies).
 fn live_recipe_statements(
     function: &MirFunction,
     stability_max_dead: bool,
@@ -367,9 +410,9 @@ fn live_recipe_statements(
     recipes
 }
 
-/// The kernel body's `FilumSum` declarations (SFR-5): each entry is the
-/// declaration facts plus the source local its lone tensor argument reads.
-/// The caller admits exactly one per kernel (one recipe per kernel).
+/// The kernel body's `FilumSum` declarations: each entry is the declaration
+/// facts plus the source local its lone tensor argument reads. The caller
+/// admits exactly one per kernel (one recipe per kernel).
 fn filum_sum_declarations(function: &MirFunction) -> Vec<(crate::MirFilumReduceOp, MirLocalId)> {
     let aliases = crate::abi::ParameterAliases::new(function);
     let mut declarations = Vec::new();
@@ -409,6 +452,9 @@ fn filum_sum_declarations(function: &MirFunction) -> Vec<(crate::MirFilumReduceO
     declarations
 }
 
+/// Record `plan` as the kernel's recipe, refusing a second distinct recipe:
+/// one kernel carries one plan, so two DIFFERENT plans for one body means
+/// the body must be decomposed — never first-wins.
 fn adopt_recipe(
     recipe: &mut Option<CollectionKernelPlan>,
     op: MirCollectionOp,

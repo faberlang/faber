@@ -1,18 +1,23 @@
-//! Sequential-counter bounds of a kernel body (the device side of the
-//! checker's `apud` proof).
+//! Must-dataflow bounds for sequential counter coordinates used by `lane_index.rs`.
 //!
-//! A sequential tensor iteration (`for from t at [i] let v`, no `thread lane`)
-//! lowers to a counter loop: `c = 0`, a header `if c < e { body; c = c + 1 }`
-//! with `e` the iterated tensor's extent. The checker proves `t[i]` in range
-//! there, so the device must not guard it. A local `c` is such a COUNTER when
-//! every write of it is a non-negative integer literal or `c + 1`, so it never
-//! goes below zero. A must-dataflow over the CFG then records, at each point,
-//! the bounds `b` for which `c < b` is known: the true edge of a branch on a
-//! `c < b` compare (computed in the same block, `b` a loop-invariant symbolic
-//! value) adds the bound, and any write of `c` drops its bounds. A counter is
-//! BOUNDED by `b` when `c < b` holds at every read of `c` except the header
-//! compare and the increment itself, so every value read from it (directly or
-//! through a single-definition copy) lies in `[0, b)`.
+//! Reads that module's function and single-definition symbolic evaluator; returns a map from
+//! function-local storage keys to bounds shared by all reachable, non-bookkeeping reads. It does
+//! not change MIR, validate source loops, emit diagnostics, or perform I/O. The parent uses these
+//! facts to suppress a coordinate guard only when the requested tensor extent is in the map.
+//!
+//! Candidates are non-parameter locals with at least one nonnegative literal write and no writes
+//! except such literals or recognized `c + 1` steps, including a step copied through a single-write
+//! temporary. This recognizes lowered sequential iteration, not arbitrary induction arithmetic.
+//! Initialization and integer execution semantics remain upstream obligations; the write scan is
+//! not a definite-assignment or overflow proof.
+//!
+//! A same-block `c < bound` comparison adds a fact only on its branch's true edge. Counter writes
+//! kill prior bounds and pending comparisons, joins intersect facts, and the first MIR block is the
+//! entry. Comparison and increment statements are excluded from the final read intersection: the
+//! loop must be allowed to test its terminating value without that value being in the body. Block
+//! positions index the result vector; branch targets are resolved by block ID, not position. An
+//! unresolved target disables counter facts entirely. Empty output also covers unsupported
+//! candidates, absent bounds, and counters with no relevant reachable reads; it is not an error.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,15 +29,15 @@ use crate::{
 
 use super::{BaseKey, LaneIndexProof, Sym, operand_key};
 
-/// The known `(counter, bound)` facts at a point; `None` is "not reached yet"
-/// (the top of the must lattice).
+/// The known `(counter, bound)` facts at a point; `None` is "not reached yet" (the top of the must
+/// lattice).
 type Facts = Option<BTreeSet<(BaseKey, Sym)>>;
 
 /// A statement position `(block index, statement index)`.
 type Position = (usize, usize);
 
-/// Every key a statement reads (operands, place bases and index operands; the
-/// projection-free destination of an assignment is not a read).
+/// Every key a statement reads (operands, place bases and index operands; the projection-free
+/// destination of an assignment is not a read).
 #[derive(Default)]
 struct Reads(BTreeSet<BaseKey>);
 
@@ -61,13 +66,16 @@ impl MirVisitor for Reads {
     }
 }
 
+/// Deduplicate storage reads before intersecting bounds, independent of operand occurrence count.
 fn statement_reads(statement: &MirStatement) -> BTreeSet<BaseKey> {
     let mut reads = Reads::default();
     reads.visit_stmt(statement);
     reads.0
 }
 
-/// The key a statement writes, if any.
+/// Written storage base, including projected destinations; `None` for a call without a result.
+///
+/// Treating a projected write as a base write prevents it from preserving a counter candidate.
 fn statement_write(statement: &MirStatement) -> Option<BaseKey> {
     match &statement.kind {
         MirStatementKind::Assign { place, .. } => Some(BaseKey::of(&place.base)),
@@ -91,8 +99,11 @@ fn is_step(kind: &MirValueKind, counter: BaseKey) -> bool {
         if (names(lhs, counter) && one(rhs)) || (one(lhs) && names(rhs, counter)))
 }
 
-/// The bounded counters of the proof's function: each counter with the set of
-/// bounds `b` for which every read of it lies in `[0, b)`.
+/// Intersect the bounds present at every reachable read other than recognized tests and steps.
+///
+/// The parent supplies coherent MIR and symbolic definitions. Each returned key has at least one
+/// relevant read and at least one common bound. Unsupported candidates and invalid CFG targets
+/// produce no entries, leaving the parent to request runtime guards instead.
 pub(super) fn bounded_counters(proof: &LaneIndexProof<'_>) -> BTreeMap<BaseKey, BTreeSet<Sym>> {
     let function = proof.function;
     let Some(counters) = counters(proof) else {
@@ -102,10 +113,14 @@ pub(super) fn bounded_counters(proof: &LaneIndexProof<'_>) -> BTreeMap<BaseKey, 
         return BTreeMap::new();
     }
     let compares = compares(proof, &counters);
+    // Tests and increments are loop mechanics, not coordinates consumed by the body. Including the
+    // final failed test would erase the bound that holds on every body iteration.
     let mut excluded: BTreeSet<Position> = counters.values().flatten().copied().collect();
     excluded.extend(compares.values().map(|(_, _, position)| *position));
     let entries = fixpoint(function, &counters, &compares);
 
+    // None here means no relevant read has been seen, unlike Some(empty), which has lost every
+    // common bound. Counters that are never consumed must not acquire a vacuous proof.
     let mut bounds: BTreeMap<BaseKey, Option<BTreeSet<Sym>>> =
         counters.keys().map(|key| (*key, None)).collect();
     let mut note = |key: &BaseKey, facts: &BTreeSet<(BaseKey, Sym)>| {
@@ -132,6 +147,7 @@ pub(super) fn bounded_counters(proof: &LaneIndexProof<'_>) -> BTreeMap<BaseKey, 
                     note(&key, &facts);
                 }
             }
+            // Observe reads before applying the write kill: c = f(c) consumes the old value.
             step(
                 statement,
                 (index, position),
@@ -153,18 +169,18 @@ pub(super) fn bounded_counters(proof: &LaneIndexProof<'_>) -> BTreeMap<BaseKey, 
         .collect()
 }
 
-/// The counter candidates: projection-free non-parameter locals whose every
-/// write is a non-negative literal or a `+ 1` step, with at least one literal.
-/// Each maps to the positions of its step statements (reads of the counter
-/// there are the step itself, not a use). `None` when the CFG has a block id
-/// that does not resolve.
+/// The counter candidates: projection-free non-parameter locals whose every write is a non-negative
+/// literal or a `+ 1` step, with at least one literal. Each maps to the positions of its step
+/// statements (reads of the counter there are the step itself, not a use). `None` when the CFG has
+/// a block id that does not resolve.
 fn counters(proof: &LaneIndexProof<'_>) -> Option<BTreeMap<BaseKey, Vec<Position>>> {
     let function = proof.function;
     let params: BTreeSet<u32> = function.params.iter().map(|param| param.local.0).collect();
     let mut steps: BTreeMap<BaseKey, Vec<Position>> = BTreeMap::new();
     let mut inits: BTreeSet<BaseKey> = BTreeSet::new();
     let mut disqualified: BTreeSet<BaseKey> = BTreeSet::new();
-    // The single-definition temps holding `c + 1`, by temp key.
+    // Lowering may materialize c + 1 in a temp before assigning c. Record that expression's
+    // position so its counter read, not the later copy, is excluded from body-use checks.
     let mut step_temps: BTreeMap<BaseKey, (BaseKey, Position)> = BTreeMap::new();
     for (index, block) in function.blocks.iter().enumerate() {
         for (position, statement) in block.statements.iter().enumerate() {
@@ -232,6 +248,7 @@ fn counters(proof: &LaneIndexProof<'_>) -> Option<BTreeMap<BaseKey, Vec<Position
             disqualified.insert(BaseKey::of(&error_place.base));
         }
     }
+    // A missing edge must not make a reachable use look unreachable in the fixed point.
     for block in &function.blocks {
         for target in successors(&block.terminator.kind) {
             function.block_by_id(target)?;
@@ -246,9 +263,11 @@ fn counters(proof: &LaneIndexProof<'_>) -> Option<BTreeMap<BaseKey, Vec<Position
     )
 }
 
-/// The single-definition `c < b` compares on a counter, by the compare's
-/// key: the counter, the bound and the compare's position. `b` must evaluate
-/// to a symbolic value (literals, tensor extents and their products).
+/// Recognize single-definition `c < bound` assignments keyed by their result storage.
+///
+/// Each entry retains the counter, symbolic bound, and statement position. The parent's evaluator
+/// must resolve the bound to a non-opaque expression; it need not be a literal. A later branch can
+/// consume this fact only if the comparison remains pending in that same block.
 fn compares(
     proof: &LaneIndexProof<'_>,
     counters: &BTreeMap<BaseKey, Vec<Position>>,
@@ -284,9 +303,8 @@ fn compares(
     found
 }
 
-/// One statement's effect on the facts: a write of a counter drops its bounds
-/// (and its pending compares); a compare becomes pending for the block's
-/// branch.
+/// One statement's effect on the facts: a write of a counter drops its bounds (and its pending
+/// compares); a compare becomes pending for the block's branch.
 fn step(
     statement: &MirStatement,
     position: Position,
@@ -309,6 +327,7 @@ fn step(
     }
 }
 
+/// Enumerate explicit CFG targets; return-like and unreachable terminators have no successors.
 fn successors(kind: &MirTerminatorKind) -> Vec<crate::MirBlockId> {
     match kind {
         MirTerminatorKind::Goto(target) => vec![*target],
@@ -334,7 +353,11 @@ fn successors(kind: &MirTerminatorKind) -> Vec<crate::MirBlockId> {
     }
 }
 
-/// The facts at each block's entry, by block position.
+/// Compute entry facts to a fixed point, with `None` for blocks not reached from the first block.
+///
+/// This is a must analysis: a fact survives a join only when every propagated predecessor has it.
+/// Candidates have already checked that target IDs resolve. Comparisons are block-local pending
+/// values, so an unrelated boolean or a comparison from another block cannot add a bound.
 fn fixpoint(
     function: &MirFunction,
     counters: &BTreeMap<BaseKey, Vec<Position>>,
@@ -376,6 +399,8 @@ fn fixpoint(
                 else_block,
             } = &block.terminator.kind
             {
+                // Only the true edge establishes a strict upper bound; the false edge says nothing
+                // useful to this analysis's positive-fact domain.
                 let mut then_facts = facts.clone();
                 if let Some(fact) = operand_key(condition).and_then(|key| pending.get(&key)) {
                     then_facts.insert(fact.clone());
