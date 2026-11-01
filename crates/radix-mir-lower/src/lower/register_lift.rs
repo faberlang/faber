@@ -1,24 +1,27 @@
-//! Operators lifted over a register `vector` or `matrix` (gpu-reset rule 15.1, K4).
+//! Lane-wise register arithmetic, comparisons, logic, extrema, and masked selection.
 //!
-//! The typechecker admits `+ - * / % ÷` between a register and a scalar (either
-//! side), unary `-`, `÷`, `⤒`, `⤓`, the comparisons `< > ≤ ≥ ≅ ≇` and `et`/`aut`
-//! between two registers of one shape (the last two over bool registers, with
-//! `non` and the `✓ ✗` select over a bool mask). The
-//! scalar operator is applied per lane by one rule, [`LaneOp`], so a register
-//! gets no second arithmetic model:
+//! Binary/unary lowering in `lower.rs`, method dispatch in `runtime.rs`, and expression-valued
+//! conditionals in `control.rs` call these builders with analyzed HIR and its matching type arena.
+//! Analysis must already establish operator legality, boolean masks, compatible element types, and
+//! matching register kinds/shapes; local operand classification is not a second typechecker.
+//! Tensor lifting lives in `tensor_lift.rs`; register-register addition/subtraction and glyph
+//! products keep their separate dispatch paths in `runtime.rs`.
 //!
-//! - a `vector` lowers to one deferred [`MirVectorOp`], which
-//!   `radix_mir::vector_expand` unrolls into per-lane scalar statements once
-//!   the width is a literal, so every backend sees plain scalar arithmetic and
-//!   a vector construct, never a vector operator;
-//! - a `matrix` has a literal shape at lowering (the CPU register subset), so
-//!   its cells are unrolled here with the same [`LaneOp`] and a matrix
-//!   construct.
+//! Vectors emit deferred `MirVectorOp` calls with lane-readable operands. The enclosing lowerer
+//! expands those calls through `radix_mir::vector_expand` once widths are concrete, before
+//! executable MIR validation. Matrices require literal dimensions no larger than four here and emit
+//! row-major scalar cells immediately. Binary cells share `radix_mir::lane_op::LaneOp` with vector
+//! expansion; checked integer-result lanes use the shared store conversion rather than a separate
+//! arithmetic model. Results occupy fresh storage; operand expressions can still have their own
+//! effects.
 //!
-//! The result is a new register; neither operand is touched. Register with
-//! register `+ -` keeps its `addita`/`subtrahe` route and `⊙ ⊘` their glyph
-//! route; both now store each lane under the element type through the same
-//! checked-lane flag.
+//! Dispatch methods returning nested options distinguish not applicable (`None`), success
+//! (`Some(Some(value))`), and applicable but failed (`Some(None)`). Failures can record
+//! `MirError`s, but missing assumed metadata sometimes returns `None` without a diagnostic.
+//! Emission is not transactional: callers must abandon a failed lowering, not try another route
+//! after an inner failure. These routines mutate the current function builder, including its
+//! diagnostics and matrix-select blocks; no runtime call is executed and no files or processes are
+//! accessed.
 
 use super::runtime::matrix_cell_operand;
 #[allow(clippy::wildcard_imports)]
@@ -26,9 +29,11 @@ use super::runtime::matrix_cell_operand;
 use super::*;
 use radix_mir::lane_op::{LaneSink, lane_conversion, stored_lane};
 
-/// Whether an operator takes two registers of one kind and shape (`÷` and the
-/// comparison and logic lanes); `+ -` keep their `addita` route and `⊙ ⊘` their
-/// glyph route.
+/// Whether a mapped binary operator uses the same-kind register/register route here.
+///
+/// True division, comparisons, and boolean logic pair registers. Other mapped arithmetic still
+/// supports register/scalar lifts, but register/register forms must continue through normal
+/// dispatch.
 fn pairs_registers(lane: MirLaneOp) -> bool {
     matches!(
         lane,
@@ -44,39 +49,57 @@ fn pairs_registers(lane: MirLaneOp) -> bool {
     )
 }
 
-/// What an operand is to the register lift.
+/// Type-family classification used to select a register-lowering route.
+///
+/// This records neither element type nor shape equality; callers retain those analyzed facts.
 #[derive(PartialEq, Eq)]
 pub(super) enum LiftOperand {
+    /// A register vector after peeling aliases and one access marker.
     Vector,
+    /// A register matrix after peeling aliases and one access marker.
     Matrix,
+    /// A `numerus`, `fractus`, or `bivalens` primitive, or any `SizedNumeric` type.
     Scalar,
+    /// A missing expression type or any type outside the recognized families.
     Other,
 }
 
-/// One side of a matrix lane operator: a matrix read cell by cell, or a scalar
-/// read as it is.
+/// An already-lowered operand reused across the cells of a matrix result.
+///
+/// Storage belongs to the current function; scalar operands must remain usable wherever cells are
+/// emitted. Construction does not recheck element compatibility or matrix dimensions.
 pub(super) enum LaneSource {
+    /// Matrix storage read through `MatrixCell` projections at each requested row and column.
     Cells(MirPlace),
+    /// One readable operand broadcast to every cell, without reevaluating its HIR expression.
     Scalar(MirOperand),
 }
 
-/// A matrix lane's statements, written through the lowerer.
+/// Adapter that emits the shared scalar lane rules into a function builder.
+///
+/// `LaneSink` operations allocate typed result temporaries and append assignments or runtime calls
+/// at the builder's current CFG frontier; they do not execute arithmetic during compilation.
 pub(super) struct MatrixLanes<'a, 'b> {
+    /// Builder receiving lane statements; its current block must permit emission.
     pub(super) builder: &'a mut FunctionBuilder<'b>,
+    /// Source span attached to every generated lane statement and runtime call.
     pub(super) span: Span,
 }
 
 impl LaneSink for MatrixLanes<'_, '_> {
+    /// Emit a scalar binary computation without introducing a separate register arithmetic rule.
     fn lane_binary(&mut self, op: MirBinOp, lhs: MirOperand, rhs: MirOperand, ty: MirType) -> MirOperand {
         self.builder
             .assign_temp(MirValueKind::Binary { op, lhs, rhs }, ty, self.span)
     }
 
+    /// Materialize a cell operand when a shared lane rule needs a typed value rather than a place.
     fn lane_read(&mut self, operand: MirOperand, ty: MirType) -> MirOperand {
         self.builder
             .assign_temp(MirValueKind::Operand(operand), ty, self.span)
     }
 
+    /// Preserve the checked-store site on a lane conversion; `None` means ordinary conversion.
     fn lane_convert(
         &mut self,
         value: MirOperand,
@@ -92,6 +115,7 @@ impl LaneSink for MatrixLanes<'_, '_> {
         )
     }
 
+    /// Emit a scalar runtime intrinsic with a fresh destination under the shared source span.
     fn lane_call(&mut self, intrinsic: MirIntrinsic, args: Vec<MirOperand>, ty: MirType) -> MirOperand {
         self.builder
             .runtime_call_value(intrinsic, args, ty, self.span)
@@ -99,6 +123,11 @@ impl LaneSink for MatrixLanes<'_, '_> {
 }
 
 impl FunctionBuilder<'_> {
+    /// Classify an analyzed operand after peeling aliases and one access-marker wrapper.
+    ///
+    /// Missing types and unrecognized carriers return `LiftOperand::Other` without diagnostics.
+    /// Nullable carriers are not unwrapped. This does not check whether a particular operator is
+    /// legal for the element type or whether two register shapes match.
     pub(super) fn lift_operand(&self, expr: &HirExpression) -> LiftOperand {
         let Some(ty) = expr.ty else {
             return LiftOperand::Other;
@@ -114,8 +143,10 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// The type of one lane of an operand: the element of a register, the type
-    /// of a scalar.
+    /// Get a register's element type or, for any other carrier, its access-peeled semantic type.
+    ///
+    /// A missing expression type returns `None` without a diagnostic. Callers establish that a
+    /// non-register carrier really is a scalar admissible for their lane operation.
     fn lift_lane_ty(&self, expr: &HirExpression) -> Option<MirType> {
         let ty = expr.ty?;
         let payload = self.types.peel_access_marker(ty).1;
@@ -125,10 +156,19 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    /// Lower a binary operator over a register to a deferred vector op (a
-    /// `vector`) or unrolled cells (a `matrix`), or `None` when the pair is
-    /// not a register lift (the caller keeps resolving). `Some(None)` means a
-    /// diagnostic was recorded.
+    /// Try binary register lifting before the caller's scalar and register-product fallbacks.
+    ///
+    /// Mapped operators accept register/scalar operands on either side. Only `pairs_registers`
+    /// operators take two vectors or two matrices here; mixed register kinds never match. Operand
+    /// legality, boolean element types, and same-shape pairing must already be checked in HIR.
+    /// Vector calls defer lane expansion; matrices immediately emit scalar cells and an aggregate.
+    ///
+    /// # Errors
+    ///
+    /// Outer `None` means an unmapped operator or unmatched operand pair, so the caller may
+    /// continue dispatch. `Some(None)` means a recognized lift failed and must not fall through;
+    /// errors can include missing result/operand metadata or unsupported matrix shape. Some missing
+    /// assumed types return failure without recording another diagnostic.
     pub(super) fn lower_register_lift_binary(
         &mut self,
         op: HirBinOp,
@@ -166,8 +206,17 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Lower the `⤒`/`⤓` method twin over a register receiver: a scalar or a
-    /// same-shape register peer. `None` when the receiver is not a register.
+    /// Try lane-wise `maximus`/`minimus` method lowering on a register receiver.
+    ///
+    /// `method_name` is the resolved method spelling. The caller supplies exactly one argument and
+    /// an analyzed result expression. The peer may be a scalar or the same register kind; analysis
+    /// must establish shape equality and compatible element types. Other names or pairs return
+    /// outer `None`, permitting ordinary method dispatch.
+    ///
+    /// # Errors
+    ///
+    /// `Some(None)` stops dispatch after an applicable lift fails to lower operands, types, or
+    /// matrix shape; it does not guarantee that a new diagnostic was recorded.
     pub(super) fn lower_register_extremum(
         &mut self,
         receiver: &HirExpression,
@@ -194,8 +243,15 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Lower unary `-` over a register to one deferred [`MirVectorOp::Negate`]
-    /// (a `vector`) or negated cells (a `matrix`).
+    /// Try unary register negation as deferred vector work or immediate matrix cells.
+    ///
+    /// The operand and result types must already describe legal negation with matching shape.
+    /// Integer lane-store checking follows the result expression via `register_lanes_are_checked`.
+    ///
+    /// # Errors
+    ///
+    /// Outer `None` means a non-register operand. `Some(None)` means a recognized register failed
+    /// operand, result-type, or matrix-shape lowering; the caller must not use a scalar fallback.
     pub(super) fn lower_register_negate(
         &mut self,
         operand: &HirExpression,
@@ -214,8 +270,15 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Lower `non` over a bool register to one deferred [`MirVectorOp::Not`]
-    /// (a `vector`) or negated cells (a `matrix`).
+    /// Try lane-wise `non` as deferred vector work or immediate matrix cells.
+    ///
+    /// Analysis must establish a boolean register operand and a compatible boolean result; only the
+    /// register family is tested here, not its element type.
+    ///
+    /// # Errors
+    ///
+    /// Outer `None` means a non-register operand. `Some(None)` means an applicable lift failed
+    /// during operand, result-type, or matrix-shape lowering and must stop dispatch.
     pub(super) fn lower_register_not(
         &mut self,
         operand: &HirExpression,
@@ -233,11 +296,12 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Whether the lanes of a lifted register expression are integer slots
-    /// whose store traps: each lane is exact and stored under the element type
-    /// at the operation (ruling 19(g)). Float lanes follow IEEE, and a device
-    /// function keeps its own checked device arithmetic, so neither takes the
-    /// node.
+    /// Whether this result register needs a checked integer element-store conversion per lane.
+    ///
+    /// Host vectors/matrices delegate their element type to `is_integer_store_slot`; bounded
+    /// integer slots are checked, while unbounded integers, floats, and booleans are not. Device
+    /// lowering returns `false` so its arithmetic path retains responsibility for checks. Missing
+    /// expression types and non-register results also return `false` without a diagnostic.
     pub(super) fn register_lanes_are_checked(&self, expr: &HirExpression) -> bool {
         if self.is_device_lowering() {
             return false;
@@ -252,9 +316,11 @@ impl FunctionBuilder<'_> {
         self.is_integer_store_slot(MirType::semantic(*element))
     }
 
-    /// `vector op scalar` / `scalar op vector` as one deferred
-    /// [`MirVectorOp::ElementwiseScalar`]; `operands` is `(vector, scalar)`
-    /// whichever side the scalar was written.
+    /// Emit `ElementwiseScalar` with arguments in `(vector, scalar)` storage order.
+    ///
+    /// `scalar_first` preserves source operand order both during HIR lowering and in the deferred
+    /// noncommutative lane operation. It does not change the runtime call's canonical argument
+    /// order.
     fn lower_vector_lift(
         &mut self,
         op: MirLaneOp,
@@ -278,8 +344,9 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// `vector op vector` lane by lane as one deferred
-    /// [`MirVectorOp::Elementwise`].
+    /// Lower the left vector before the right and emit deferred same-shape `Elementwise` work.
+    ///
+    /// Shape and element legality come from analysis; this helper does not compare vector widths.
     fn lower_vector_pair(
         &mut self,
         op: MirLaneOp,
@@ -297,6 +364,12 @@ impl FunctionBuilder<'_> {
         )
     }
 
+    /// Emit a deferred vector intrinsic after making each operand readable by the vector expander.
+    ///
+    /// Projected places, values, and constants are copied into typed temps; plain places and temps
+    /// pass through. Operand order is already canonical for `op`. The source HIR type labels each
+    /// materialization, falling back to the result type if absent. The result type itself is
+    /// required through `expr_ty`, which diagnoses absence and returns `None`.
     fn vector_lift_call(
         &mut self,
         op: MirVectorOp,
@@ -312,13 +385,20 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::VectorOp(op), args, result_ty, expr.span))
     }
 
-    /// The element and literal shape of a matrix result, within the 4x4 CPU
-    /// register subset; records a diagnostic and returns `None` otherwise.
+    /// Get the result matrix's element and literal row/column counts for immediate unrolling.
+    ///
+    /// A missing HIR result type returns `None` silently; other shape failures follow
+    /// `matrix_shape_of`.
     fn matrix_lift_shape(&mut self, expr: &HirExpression) -> Option<(TypeId, u8, u8)> {
         self.matrix_shape_of(expr.ty?, expr.span)
     }
 
-    /// [`Self::matrix_lift_shape`] for a matrix type.
+    /// Resolve a matrix type after peeling aliases/access and require literal dimensions at most
+    /// four.
+    ///
+    /// Non-matrix types return `None` silently. Nonliteral shapes and either dimension above four
+    /// record an unsupported diagnostic. This adds no lower-bound check on dimensions; callers rely
+    /// on analyzed shape validity. The tuple is `(element type, rows, columns)` in this type arena.
     fn matrix_shape_of(&mut self, ty: TypeId, span: Span) -> Option<(TypeId, u8, u8)> {
         let payload = self.types.peel_access_marker(ty).1;
         let Type::Matrix(element, shape) = self.normalized_type(payload).clone() else {
@@ -339,16 +419,27 @@ impl FunctionBuilder<'_> {
         Some((element, rows, columns))
     }
 
-    /// Whether an expression-valued `si` is a select over a bool vector or
-    /// matrix mask.
+    /// Whether a condition belongs to a register family rather than scalar conditional lowering.
+    ///
+    /// This is only a family test: boolean elements and branch compatibility must already be
+    /// checked. Missing or non-register types return `false` without diagnostics.
     pub(super) fn is_register_select(&self, cond: &HirExpression) -> bool {
         matches!(self.lift_operand(cond), LiftOperand::Vector | LiftOperand::Matrix)
     }
 
-    /// Lower the `✓ ✗` select over a bool register mask: the mask and both
-    /// branch values are evaluated, then each lane takes the branch its mask
-    /// lane selects. A `vector` is one deferred [`MirVectorOp::Select`]; a
-    /// `matrix` has a literal shape, so each cell branches here.
+    /// Write an eager lane-wise select into an existing destination of analyzed result type `ty`.
+    ///
+    /// The caller must supply a boolean vector/matrix mask, two statement-free blocks with tail
+    /// expressions, and scalar or same-kind/same-shape branches. Semantic `check_tensor_select`
+    /// establishes those facts; this helper only checks that both tails exist. It lowers mask, then
+    /// value, and else value before selection, so branch-expression effects are eager. Vectors
+    /// defer to `MirVectorOp::Select`; matrices emit per-cell branches and leave the builder at the
+    /// last join. The final result is assigned to `destination` after selection completes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` on missing branch values (with a diagnostic), operand/type failure, or an
+    /// unsupported matrix result shape. Branch statements are not traversed, even on malformed HIR.
     pub(super) fn lower_register_select(
         &mut self,
         cond: &HirExpression,
@@ -381,9 +472,11 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
-    /// `mask ✓ then ✗ else` over a bool matrix: for each cell a branch picks
-    /// the then cell (or the shared scalar) or the else cell, into a new
-    /// matrix.
+    /// Build an eager matrix select in row-major cell order, broadcasting scalar branches.
+    ///
+    /// Resolves result shape, then lowers mask/then/else sources before creating any cell branch.
+    /// Each cell writes one shared result temp along both edges and joins before the next cell.
+    /// Analysis must supply a matrix mask and compatible sources; a non-matrix mask returns `None`.
     fn lower_matrix_select(
         &mut self,
         cond: &HirExpression,
@@ -406,6 +499,8 @@ impl FunctionBuilder<'_> {
         let mut fields = Vec::with_capacity(usize::from(rows) * usize::from(columns));
         for row in 0..rows {
             for column in 0..columns {
+                // Both edges write a temp because the aggregate is constructed after all cell
+                // joins; block-local value IDs cannot carry a selected value across those edges.
                 let result = self.push_temp(element, span);
                 let result_place = MirPlace::temp(result);
                 let condition =
@@ -429,8 +524,11 @@ impl FunctionBuilder<'_> {
         Some(self.construct_temp(MirAggregateKind::Matrix, MirAggregateFields::Ordered(fields), ty, span))
     }
 
-    /// Lower one operand of a matrix lift: a matrix as a place its cells can
-    /// be read from, a scalar as its value.
+    /// Lower a HIR source once and retain matrix storage or a broadcast operand for repeated reads.
+    ///
+    /// Matrices use `value_base_place`, preserving an existing place or temp and materializing
+    /// other values. Every non-matrix is treated as scalar here; the caller must establish its
+    /// legality. Missing matrix type metadata or failed expression lowering returns `None`.
     fn matrix_lift_source(&mut self, operand: &HirExpression) -> Option<LaneSource> {
         let value = self.lower_expr_value(operand)?;
         if self.lift_operand(operand) == LiftOperand::Matrix {
@@ -440,8 +538,11 @@ impl FunctionBuilder<'_> {
         Some(LaneSource::Scalar(value))
     }
 
-    /// `matrix op scalar`, `scalar op matrix`, or `matrix op matrix` cell by
-    /// cell, as a new matrix.
+    /// Build a fresh matrix for a binary lane operation over matrices and/or broadcast scalars.
+    ///
+    /// The result's literal dimensions bound unrolling. Sources lower left to right, then `LaneOp`
+    /// receives their element/scalar types and the result element's checked-store policy. Operand
+    /// shape compatibility is assumed; no source dimensions are compared here.
     fn lower_matrix_lift(
         &mut self,
         op: MirLaneOp,
@@ -464,8 +565,11 @@ impl FunctionBuilder<'_> {
         Some(self.matrix_lane_cells(&lane_op, (rows, columns), (&lhs_source, &rhs_source), result_ty, expr.span))
     }
 
-    /// A unary operator over a matrix (`-`, or `non` over a bool matrix): each
-    /// cell transformed and stored under the element type, as a new matrix.
+    /// Build a new row-major matrix for negation or boolean `non` over a matrix source.
+    ///
+    /// Each scalar unary result is passed through `stored_lane` under the result element type;
+    /// integer results therefore retain the same checked-store policy as binary lane operations.
+    /// Returns `None` for a failed shape/source/type lookup or a non-matrix source.
     fn lower_matrix_unary(&mut self, op: MirUnOp, operand: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
         let (element, rows, columns) = self.matrix_lift_shape(expr)?;
         let source = self.matrix_lift_source(operand)?;
@@ -492,9 +596,18 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// One matrix aggregate whose cell `(r, c)` is `lane_op` over the two
-    /// sources' cell `(r, c)` (a scalar source reads the same value every
-    /// time). Row-major, as the register layout is.
+    /// Apply the shared binary lane rule to two sources and construct one row-major matrix temp.
+    ///
+    /// The caller supplies compatible source storage, `(rows, columns)`, and `matrix_ty` in the
+    /// same type arena as `lane_op`. Dimensions and result type must agree, and all requested
+    /// source cells must exist; this helper validates neither those facts nor the four-element axis
+    /// limit. A scalar source reuses one operand for every cell. A zero dimension emits an empty
+    /// aggregate.
+    ///
+    /// Statements and calls are appended at the current builder frontier. `lane_op.apply` owns
+    /// scalar arithmetic/conversions and checked stores; this routine only enumerates and assembles
+    /// cells. It returns the fresh aggregate operand, leaving final validation to the enclosing
+    /// phase.
     pub(super) fn matrix_lane_cells(
         &mut self,
         lane_op: &LaneOp<'_>,

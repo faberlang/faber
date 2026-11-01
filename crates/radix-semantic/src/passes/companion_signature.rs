@@ -5,13 +5,17 @@
 //! from the primal HIR function and returns a `CompanionSignatures` map for
 //! typecheck to register directly in its `functions` table.
 //!
-//! The companion signature matches the Stage 0 / reverse-AD ABI built by
-//! `transform_reverse_ad`:
+//! The companion signature is the Stage 0 / reverse-AD ABI built by
+//! `transform_reverse_ad`, read from the one shared description in
+//! `radix_types::companion_abi` so both phases cannot drift:
 //!
 //! ```text
-//! companion(selected_tensor_params..., residual_bundle: (), upstream: R)
+//! companion(all_primal_params..., residual_bundle: (), upstream: R)
 //!   -> (grad_T1, grad_T2, ...)
 //! ```
+//!
+//! Every primal parameter is forwarded (tensor and non-tensor alike); the
+//! result tuple carries one gradient slot per tensor-typed parameter.
 //!
 //! HIR stubs are intentionally NOT injected here. Bodyless HIR function items
 //! with tuple return types poison MIR lowering (the LLVM codegen cannot emit
@@ -28,17 +32,15 @@
 //!   companion `DefId` from `RadixBackward` and never allocates a new one.
 //! - Only functions with both `@ radix lane "air"` and `@ radix backward "name"`
 //!   receive a companion signature.
-//! - Selected tensor params use the same filter as the reverse-AD transform:
-//!   `is_tensor_type`.
+//! - The gradient-slot filter is the shared `companion_abi::differentiates`,
+//!   the same predicate the reverse-AD transform applies when it lays out the
+//!   result tuple.
 
-use crate::tensor_type_directed::is_tensor_type;
-use crate::{
-    FuncSig, ParamType, Primitive, RadixLaneMetadata, Resolver, SemanticParamMode, Type, TypeId,
-    TypeTable,
-};
+use crate::{FuncSig, ParamType, RadixLaneMetadata, Resolver, SemanticParamMode, Type, TypeTable};
 use handroll::FxHashMap;
 use radix_hir::{DefId, HirItemKind, HirTypeParam};
 use radix_lexer::Interner;
+use radix_types::BackwardCompanionAbi;
 
 /// Companion signatures ready for typecheck's `collect_items` registration.
 #[derive(Debug, Clone, Default)]
@@ -82,26 +84,24 @@ pub fn attach_signatures(
             continue;
         };
 
-        // Filter tensor-typed params (same filter as reverse-AD transform).
-        let selected_params: Vec<&radix_hir::HirParam> = primal
-            .params
-            .iter()
-            .filter(|p| is_tensor_type(p.ty, types))
-            .collect();
-
-        let residual_ty = types.primitive(Primitive::Vacuum);
-
-        let upstream_ty = primal.ret_ty.unwrap_or_else(|| types.unit());
+        // One ABI description for the semantic signature and the generated
+        // companion: all primal params forward, tensor params take slots.
+        let ret = primal.ret_ty.unwrap_or_else(|| types.unit());
+        let abi = BackwardCompanionAbi::describe(
+            &primal.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
+            ret,
+            types,
+        );
 
         // Build gradient tuple return type: (grad_T1, grad_T2, ...)
-        let grad_types: Vec<TypeId> = selected_params.iter().map(|p| p.ty).collect();
-        let gradient_tuple_ty = types.tuple(grad_types);
+        let gradient_tuple_ty = types.tuple(abi.gradient_slots.clone());
 
         // -- Build companion FuncSig --
-        let mut sig_params: Vec<ParamType> = selected_params
+        let mut sig_params: Vec<ParamType> = abi
+            .primal_params
             .iter()
-            .map(|p| ParamType {
-                ty: p.ty,
+            .map(|ty| ParamType {
+                ty: *ty,
                 mode: SemanticParamMode::Owned,
                 optional: false,
                 sponte: false,
@@ -110,7 +110,7 @@ pub fn attach_signatures(
 
         // Residual: empty tuple, owned.
         sig_params.push(ParamType {
-            ty: residual_ty,
+            ty: abi.residual,
             mode: SemanticParamMode::Owned,
             optional: false,
             sponte: false,
@@ -118,7 +118,7 @@ pub fn attach_signatures(
 
         // Upstream: primal return type, owned.
         sig_params.push(ParamType {
-            ty: upstream_ty,
+            ty: abi.upstream,
             mode: SemanticParamMode::Owned,
             optional: false,
             sponte: false,

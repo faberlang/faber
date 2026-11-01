@@ -91,7 +91,9 @@ pub(crate) fn insert_session(
     let owner_state = Arc::clone(&state);
     let join = thread::Builder::new()
         .name(format!("faber-db-session-{handle}"))
-        .spawn(move || super::session::run_session(handle, owner_state, connection, path, receiver))
+        .spawn(move || {
+            super::session::run_session(handle, &owner_state, connection, &path, &receiver);
+        })
         .map_err(|error| {
             super::fault::fault_error(super::DbFault::transport(
                 super::ROUTE_OPEN,
