@@ -1,13 +1,14 @@
-//! Fail-closed gates for ranged store policies, `saturating|trapping|wrapping<W, lo‥hi>`,
-//! and list length ranges, `list<T, size lo‥hi>`.
+//! Target admission for ranged integer stores and ranged list lengths.
 //!
-//! A range is a refinement a store applies inside the explicit width (need
-//! d5d00916). It is built on the MIR runner and the Rust target; every other
-//! emitter reads the cell as its bare width, which would silently drop the
-//! range and change what a store does. This gate rejects any module whose type
-//! table names a ranged integer before an emitter runs, naming the type and the
-//! target. A target that gains the store lowering is added to
-//! `Target::lowers_ranged_int`.
+//! These gates read the complete analyzed `TypeTable`, including unused entries, and return the
+//! first rejection as `CodegenError`. They do not inspect HIR uses or prove range bounds. Type
+//! construction and semantic analysis own valid arena references and range well-formedness;
+//! `Target::lowers_ranged_int` and `Target::lowers_ranged_list` own the admission policy.
+//!
+//! Admission prevents a source emitter from silently treating a refinement as its bare integer
+//! width or plain list. `radix-module` codegen dispatch calls the gates before selecting a leaf;
+//! the combined value-type gate also covers bits and ledgers. No types are changed, diagnostics
+//! are returned rather than emitted, and no files or processes are touched.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -16,7 +17,9 @@ use radix_types::{Type, TypeTable};
 
 const ISSUE: &str = "ranged_policy_target_unsupported";
 
-/// The first ranged integer the type table names, as `(policy word, width marker)`.
+/// Find the lowest arena-indexed `RangedInt`, returning only its diagnostic policy and width.
+///
+/// `None` means no such entry exists; concrete lower and upper bounds are not rendered.
 fn first_ranged_int(types: &TypeTable) -> Option<(&'static str, &'static str)> {
     (0..types.type_count()).find_map(|index| {
         #[expect(
@@ -31,6 +34,11 @@ fn first_ranged_int(types: &TypeTable) -> Option<(&'static str, &'static str)> {
     })
 }
 
+/// Reject a ranged integer entry unless the target admits ranged stores.
+///
+/// Scans the whole table, not just reachable definitions. `Ok(())` means the target is admitted
+/// or no `RangedInt` entry exists; it does not certify that a particular store can be emitted.
+///
 /// # Errors
 ///
 /// Returns a [`CodegenError`] (`ranged_policy_target_unsupported`) when the
@@ -59,7 +67,9 @@ pub fn reject_ranged_int_type(types: &TypeTable, target: Target) -> Result<(), C
 
 const LIST_ISSUE: &str = "ranged_list_target_unsupported";
 
-/// Whether the type table names a list length range.
+/// Detect a `RangedArray` anywhere in the arena, without following HIR reachability.
+///
+/// A wrapper need not be traversed: its underlying ranged type is itself an arena entry.
 fn names_ranged_list(types: &TypeTable) -> bool {
     (0..types.type_count()).any(|index| {
         #[expect(
@@ -71,9 +81,10 @@ fn names_ranged_list(types: &TypeTable) -> bool {
     })
 }
 
-/// A list length range is applied by the Faber source emitter, the MIR runner
-/// and the Rust target; every other emitter would read the
-/// cell as a plain list and silently drop the range.
+/// Reject a ranged list entry unless the target admits list-length refinements.
+///
+/// `Ok(())` means `Target::lowers_ranged_list` admits the target or the complete arena has no
+/// `RangedArray`. It does not validate lengths or inspect operations that build or resize lists.
 ///
 /// # Errors
 ///
@@ -97,10 +108,11 @@ pub fn reject_ranged_list_type(types: &TypeTable, target: Target) -> Result<(), 
     })
 }
 
-/// The value-type gates a CLI product path runs together before any emitter:
-/// raw bits, ledgers and ranged store policies have no carrier on those
-/// targets, so each fails closed by name instead of reaching the emitter's
-/// anonymous unsupported-type error.
+/// Run the shared bits, ledger, ranged integer and ranged list admission checks in that order.
+///
+/// CLI emission adapters use this sequence to report a named unsupported value type before a
+/// leaf's generic type rejection. It stops at the first error; success covers only these four
+/// checks, not all target capabilities. Each check reads the same unmodified type arena.
 ///
 /// # Errors
 ///
