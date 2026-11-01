@@ -1,26 +1,21 @@
-//! Pre-resolve companion name registration for `@ radix backward` functions.
+//! Register generated backward-companion names between declaration collection and resolution.
 //!
-//! This pass runs after [`collect`](super::collect::collect) (which registers
-//! top-level declaration names) and before [`resolve`](super::resolve::resolve)
-//! (which resolves identifier references). Its sole job is to register the
-//! names of generated backward companion functions in the resolver so source
-//! code that calls the companion by name does not receive `SEM001
-//! unknown_identifier`.
+//! Reads top-level functions in a parsed `Program`, using the same interner and resolver as
+//! `passes::collect` and `passes::resolve`. Functions with a parsed backward annotation and an AIR
+//! lane receive untyped function symbols and a `CompanionPredeclarations` side table. No HIR or
+//! companion bodies are produced here: `radix_lane::collect` validates annotations and reuses these
+//! identities, and `companion_signature` attaches types after HIR lowering.
 //!
-//! The companion bodies are generated much later (MIR reverse-AD transform,
-//! Stages A–D), but name registration must happen before resolve so the call
-//! site can bind. Post-resolve `radix_lane::collect` consumes the pre-allocated
-//! `DefId`s idempotently — it only allocates a new identity when one was not
-//! pre-registered.
+//! Companion IDs use the high-bit namespace (`0x8000_0000 | index`) shared with
+//! `RadixLaneMetadata`; they are local semantic identities, not persistent source IDs. The primal
+//! must already be visible in the resolver's current scope; an absent primal is silently skipped.
+//! Annotation-parser findings are discarded here so the later metadata collection owns those
+//! diagnostics.
 //!
-//! INVARIANTS
-//! ==========
-//! - Companion `DefId`s use the `0x8000_0000` high-bit scheme shared with
-//!   `RadixLaneMetadata::allocate_companion_def_id`.
-//! - Only functions that carry **both** `@ radix lane "air"` and
-//!   `@ radix backward "name"` are pre-registered.
-//! - This pass does **not** emit diagnostics for malformed `@ radix`
-//!   annotations — `radix_lane::collect` owns all error reporting for those.
+//! Name collisions return structured errors with a synthetic/default span. Registration continues
+//! after a collision, and successful resolver insertions are not rolled back on error. Apart from
+//! resolver mutation and the returned data, this pass has no effects: it does not read files or run
+//! tools.
 
 use crate::radix_lane;
 use crate::{Resolver, SemanticError, SemanticErrorKind, Symbol, SymbolKind};
@@ -29,25 +24,38 @@ use radix_hir::DefId;
 use radix_lexer::{Interner, Span, Symbol as LexSymbol};
 use radix_syntax::{Annotation, Program, StmtKind};
 
-/// Pre-allocated backward companion identities ready for consumption by
-/// [`radix_lane::collect`].
+/// Pre-resolve companion identities to pass unchanged to `radix_lane::collect`.
+///
+/// Symbols belong to the parsed program's interner and IDs to its resolver. The default value has
+/// no registered names; the counter field alone cannot distinguish an empty batch from index zero.
 #[derive(Debug, Clone, Default)]
 pub struct CompanionPredeclarations {
-    /// Companion name → pre-allocated `DefId`.
+    /// Successfully registered companion names mapped to their synthetic function identities.
+    /// An empty map means no companion name was registered, not that annotations were validated.
     pub by_name: FxHashMap<LexSymbol, DefId>,
-    /// Highest companion index allocated so `radix_lane::collect` can seed its
-    /// counter past ours.
+    /// Highest attempted allocation index, before the high-bit tag, or zero for an empty batch.
+    /// The consumer seeds its next index with this value plus one; failed name insertions still
+    /// consume an index. This is not a count of entries in `by_name`.
     pub max_companion_index: u32,
 }
 
-/// Pre-register backward companion names in the resolver before the resolve
-/// pass binds identifier references.
+/// Make backward companions visible to identifier resolution without creating function bodies.
+///
+/// Call after declaration collection, in the scope holding the program's top-level functions, and
+/// before resolution. `program`, `resolver`, and `interner` must describe the same analysis. Only
+/// top-level function statements are considered; statement and declaration annotations are
+/// combined. Successful symbols have `ty: None`, are immutable, and carry a default span because
+/// there is no source declaration for the generated function. The returned table preserves their
+/// identities for metadata collection. This is a one-shot registration pass, not an idempotent
+/// update.
 ///
 /// # Errors
 ///
-/// Returns an error list when registering a companion name collides with an
-/// already-defined symbol in the same scope. Malformed `@ radix` annotations
-/// are ignored — `radix_lane::collect` owns all annotation-level diagnostics.
+/// Returns `DefinitionDuplicate` findings with issue `companion_name_collision` for names already
+/// defined in the current scope. Earlier successful insertions remain in `resolver`, but no partial
+/// table is returned. Annotation-parser findings are ignored here; `radix_lane::collect` reports
+/// them. A parsed lane/backward pair may therefore be registered before later validation rejects
+/// it.
 pub fn predeclare(
     program: &Program,
     resolver: &mut Resolver,
@@ -62,7 +70,8 @@ pub fn predeclare(
             continue;
         };
 
-        // Collect annotations from both the statement and the function decl.
+        // Both AST attachment sites contribute to the same directive set used by metadata
+        // collection.
         let annotations: Vec<&Annotation> = stmt
             .annotations
             .iter()
@@ -78,7 +87,7 @@ pub fn predeclare(
         let backward =
             radix_lane::collect_backward_from_annotations(&annotations, interner, &mut throwaway);
 
-        // Only pre-register when both annotations are present and valid.
+        // Only a parsed backward directive paired with the AIR lane has a generated name to bind.
         let Some(backward) = backward else { continue };
         if lane != Some(radix_lane::RadixLane::Air) {
             continue;
@@ -91,7 +100,7 @@ pub fn predeclare(
             continue;
         };
 
-        // Allocate companion DefId with the stable 0x8000_0000 high-bit scheme.
+        // Reserve the same ID namespace as later metadata allocation, even if insertion fails.
         let companion_def_id = DefId(next_companion_id | 0x8000_0000);
         next_companion_id = next_companion_id.wrapping_add(1);
 

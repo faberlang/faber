@@ -1,7 +1,15 @@
-//! Read-only `faber doctor` — resolved library home and availability.
+//! Report resolved library-home provenance and provider availability for `faber doctor`.
 //!
-//! Prints structured `key=value` lines. Does not mutate the environment, does
-//! not attempt fixes, and does not parse `cista.toml`.
+//! Home selection and provider identity/root rules belong to `faber_cli::library`; this module
+//! assembles a sorted snapshot and renders `key=value` lines. It always includes known providers,
+//! adding valid provider-named directories found under the selected home. Availability is a
+//! structural classification, not proof that the provider compiles or its bindings are valid.
+//!
+//! Inspection does not repair providers, alter environment variables, or parse `cista.toml`.
+//! Ambient home resolution may materialize the embedded runtime cache; a Faber provider's source
+//! root is obtained through package discovery. Directory-entry errors and discovery failures are
+//! tolerated as missing rows/roots rather than diagnostics. The CLI prints the snapshot even when
+//! libraries are absent and does not choose a failure exit status for their absence.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -14,22 +22,37 @@ use faber_cli::library::{
 /// One library row doctor emits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DoctorLibraryRow {
+    /// Provider segment used as the `library.<name>` key component.
     pub name: String,
+    /// Specifier-derived identity key; independent of the checkout's manifest contents.
     pub identity: &'static str,
+    /// Structural availability key from `library_availability`, not a compilation result.
     pub availability: &'static str,
+    /// Selected interface source root, or `None` if no rule applies or discovery fails.
     pub root: Option<PathBuf>,
 }
 
-/// Structured doctor snapshot. Tests assert keys/values, not prose.
+/// Owned snapshot of one library home and its provider rows.
+///
+/// Home/provenance are paired by `doctor_report`; the explicit constructor preserves its arguments.
+/// Libraries are ordered lexicographically by provider name, including known missing providers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DoctorReport {
+    /// Current directory, with `.` as the ambient constructor's fallback if lookup fails.
     pub cwd: PathBuf,
+    /// Selected provider-parent directory, or `None` if neither configured nor embedded home
+    /// resolves.
     pub library_home: Option<PathBuf>,
+    /// Selection provenance, or `None` when no source was supplied/resolved.
     pub library_home_source: Option<LibraryHomeSource>,
+    /// Sorted, name-deduplicated provider snapshots; not restricted to providers used by a package.
     pub libraries: Vec<DoctorLibraryRow>,
 }
 
-/// Build the current doctor snapshot from ambient home resolution.
+/// Resolve ambient home policy, then inspect providers without treating absence as an error.
+///
+/// Reads the current directory and library-home setting. Resolving an embedded fallback can write
+/// its runtime cache; this function itself does not configure the home or modify provider files.
 pub(crate) fn doctor_report() -> DoctorReport {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     match resolved_library_home() {
@@ -38,6 +61,12 @@ pub(crate) fn doctor_report() -> DoctorReport {
     }
 }
 
+/// Inspect an explicit home while preserving the supplied display directory and provenance.
+///
+/// `None` home produces known-provider rows marked not found. The caller should pair an existing
+/// home with its provenance; this helper does not enforce that relationship. Unreadable directory
+/// entries, non-UTF-8 names, invalid provider segments, and unknown unrecognized checkouts are
+/// skipped. Known names remain even when absent. No error or diagnostic is returned.
 pub(crate) fn doctor_report_for(
     cwd: PathBuf,
     library_home: Option<PathBuf>,
@@ -79,6 +108,7 @@ pub(crate) fn doctor_report_for(
     }
 }
 
+/// Keep identity, availability, and root selection independent: none implies the other succeeded.
 fn library_row(library_home: Option<&Path>, name: &str) -> DoctorLibraryRow {
     let identity = specifier_identity(name).as_key();
     let Some(home) = library_home else {
@@ -104,12 +134,17 @@ fn library_row(library_home: Option<&Path>, name: &str) -> DoctorLibraryRow {
     }
 }
 
+/// Ask package discovery for the source root; a manifest merely being present does not prove it
+/// valid.
 fn interface_root_for_faber_checkout(provider_repo: &Path) -> Option<PathBuf> {
     let spec = faber_cli::package::discover_package(provider_repo).ok()?;
     Some(spec.source_root)
 }
 
-/// Render `key=value` lines. Empty optional values are omitted for `root`.
+/// Render a snapshot in row order as newline-terminated, unescaped `key=value` lines.
+///
+/// An absent home prints an empty `library_home` value; absent provenance prints `unset`.
+/// Missing row roots omit the entire root key. Does not perform I/O or recheck paths.
 pub(crate) fn render_doctor_report(report: &DoctorReport) -> String {
     let mut out = String::new();
     out.push_str(&format!("cwd={}\n", report.cwd.display()));
@@ -135,6 +170,7 @@ pub(crate) fn render_doctor_report(report: &DoctorReport) -> String {
     out
 }
 
+/// Print the ambient snapshot to stdout; missing libraries are information, not command failure.
 pub(super) fn cmd_doctor() {
     let report = doctor_report();
     print!("{}", render_doctor_report(&report));

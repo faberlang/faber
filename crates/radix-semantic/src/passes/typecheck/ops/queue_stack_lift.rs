@@ -1,10 +1,20 @@
-//! Queue and stack product glyphs (the 2026-10-04 aggregate operator rulings,
-//! C5 rider).
+//! Elementwise glyphs over queues and stacks.
+//!
+//! Ownership: the `⊙ ⊘` glyph pairing over two queues or two stacks, and the
+//! result-type constructor both this module and the queue/stack arithmetic in
+//! `ops.rs` share. The `+ -` pairing and the scalar broadcast for queues and
+//! stacks live in `ops.rs` (`check_queue_stack_arithmetic_bin`); the list
+//! counterpart of everything here lives in `lista_lift.rs`.
 //!
 //! Two queues or two stacks pair by position under `+ -` and under the glyph
 //! forms `⊙ ⊘`. `*` and `/` between two of them are errors that name `⊙` and
 //! `⊘`, exactly as for a list; a scalar still broadcasts on `* / %`. The glyph
 //! forms lower to the same collection runtime ops as the list glyphs.
+//!
+//! Failure policy: every refusal is a named glyph diagnostic and yields the
+//! checker error type. `check_queue_stack_hadamard` returns `None` when
+//! neither operand is a queue or stack, handing the pair to the caller's own
+//! glyph rule.
 
 use super::{
     GLYPH_ELEMENT_TYPE_MISMATCH, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, GLYPH_OPERANDS_UNSUPPORTED,
@@ -21,7 +31,8 @@ pub(super) const ISSUE_QUEUE_STACK_DIVIDE_REQUIRES_GLYPH: &str =
 
 impl TypeChecker<'_> {
     /// `⊙` and `⊘` over two queues or two stacks of one kind: the result keeps
-    /// the kind, the shared element type and the smaller bounded capacity.
+    /// the kind, the shared element type and the smaller bounded capacity
+    /// (two different non-literal capacities are refused rather than guessed).
     /// `None` means neither operand is a queue or stack, so the caller reports
     /// the glyph's own operand diagnostic.
     pub(super) fn check_queue_stack_hadamard(
@@ -61,7 +72,8 @@ impl TypeChecker<'_> {
         Some(self.queue_stack_result(left.kind, left.element, capacity))
     }
 
-    /// The queue or stack type an elementwise result takes.
+    /// The queue or stack type an elementwise result takes: bounded when a
+    /// capacity is known, unbounded when neither operand was bounded.
     pub(super) fn queue_stack_result(
         &mut self,
         kind: QueueStackArithmeticKind,
