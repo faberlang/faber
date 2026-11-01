@@ -586,13 +586,13 @@ pub struct CorpusArgs {
     pub filter: Option<String>,
 
     /// Run every case in these domains (comma list; adds to the other selectors).
-    /// The suite's corpus.toml [domains] table defines them; a suite without one
+    /// The suite's corpus.toml `domains` table defines them; a suite without one
     /// rejects this flag
     #[arg(long, value_name = "DOMAIN,...", value_delimiter = ',')]
     pub domain: Vec<String>,
 
     /// Run every case in these categories (comma list; adds to the other
-    /// selectors). A suite without a [domains] table rejects this flag
+    /// selectors). A suite without a `domains` table rejects this flag
     #[arg(long, value_name = "CATEGORY,...", value_delimiter = ',')]
     pub category: Vec<String>,
 
