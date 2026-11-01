@@ -1,21 +1,7 @@
 //! CLI dispatch and shared command-boundary policy for the `faber` binary.
 //!
-//! `run` parses process arguments into `crate::cli::Command`; `dispatch` installs library lookup
-//! policy before handing ownership of those arguments to a handler. Command-specific output,
-//! execution, and scaffolding live in sibling modules. Package discovery/build orchestration lives
-//! in `faber_cli::package`; compiler phases and their coherent HIR/MIR arenas and side tables stay
-//! in `radix`, not in this dispatcher.
-//!
-//! This module rejects incompatible input shapes and unavailable routes before delegation, adapts
-//! single-source compiler services to standard streams, and serializes advisory AIR rows.
-//! HIR inspection stops at lowering, whereas MIR inspection consumes analyzed source;
-//! neither dump executes the program. Successful checking respects its warning policy but does not
-//! certify host linking or execution. Target-refusal checks discard compiler artifacts.
-//!
-//! Handlers read files or stdin, configure process-wide library resolution, and may delegate file
-//! writes, external processes, or program execution. Usage, I/O, configuration, and source failures
-//! use `faber_cli::exit_status`, usually terminating rather than returning an error.
-//! These entry points are process-oriented, not an embeddable compilation API.
+//! Package and radix-delegated commands are dispatched here; Faber-specific
+//! handlers live in [`init`], [`explain`], `run`, and `test`.
 
 mod archive;
 mod check_air;
