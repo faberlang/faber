@@ -1,9 +1,9 @@
 //! Generator-side declarations for the versioned CLIF runtime ABI.
 //!
-//! The private lowering translates [`RuntimeSymbol`] descriptors to Cranelift imports;
+//! The private lowering translates `RuntimeSymbol` descriptors to Cranelift imports;
 //! `runtime/clif` owns the implementations and allocation. Descriptors list only explicit
 //! parameters: lowering prepends the current arena pointer to every runtime call except
-//! [`MAIN`], which creates the root arena before invoking the generated program entry.
+//! `MAIN`, which creates the root arena before invoking the generated program entry.
 //! A descriptor's `ret: None` means no ABI return value, not a nullable result or proof that
 //! the function never returns. Trapping operations are identified in their own comments.
 //!
@@ -15,7 +15,7 @@
 //! Null represents an absent optional only where the individual declaration says so.
 //!
 //! This module only constructs constants; it performs no calls, validation, allocation or I/O.
-//! [`RUNTIME_SYMBOLS`] is the catalogue checked by `tests/abi_symbols.rs` against runtime
+//! `RUNTIME_SYMBOLS` is the catalogue checked by `tests/abi_symbols.rs` against runtime
 //! export names. That source-level test does not check signatures or prevent constructing a
 //! separate descriptor. Keep signatures, tags and the runtime implementations in agreement;
 //! the object linker and JIT symbol resolver cannot establish that agreement for callers.
