@@ -1,29 +1,52 @@
-//! Compiler-owned tensor type-directed construction and reshape.
+//! Recognition of statically complete tensor types for construction and reshape checks.
 //!
-//! Static spellings carry the complete result tensor in an explicit type
-//! argument; dynamic receiver methods carry runtime shape values as arguments.
+//! Given a type ID and its arena, this module exposes the tensor payload and concrete shape
+//! without changing HIR or resolving inference. Aliases and at most one access marker are peeled;
+//! IDs must be valid in the supplied table, with acyclic type/index references.
+//! Unavailable, invalid, or unrepresentable dimensions return `None`, not diagnostics.
+//!
+//! `passes::typecheck::tensor_type_directed` and `passes::typecheck::intrinsics` own argument
+//! validation and diagnostic emission. Runtime-shape receiver operations are distinct from
+//! the static type-argument forms recognized here. These helpers do no I/O or construction
+//! of tensor values; the returned IDs still borrow their meaning from the caller's arena.
 
 use super::{Type, TypeId, TypeTable, i64s_from_literal_index};
 
-/// Resolved complete tensor type with a literal static shape.
+/// Tensor payload with dimensions evaluated to nonnegative `i64` values.
+///
+/// `complete_tensor_type` constructs coherent rows; public fields do not enforce coherence
+/// if callers assemble a row themselves. Completeness concerns the shape, not whether the
+/// element type is inferred or legal for a particular operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompleteTensorType {
+    /// Element type in the input type table; no element admissibility check is implied.
     pub elem: TypeId,
+    /// Original tensor shape index in that table, before dimension evaluation.
     pub shape: super::index::IndexId,
+    /// Evaluated extents in axis order. An empty vector is a rank-zero tuple shape;
+    /// zero extents are retained, and no total element-count/product check is performed.
     pub dims: Vec<i64>,
 }
 
+/// Explanation when an operation requires a tensor type with fully concrete dimensions.
 pub const TENSOR_TYPE_ARG_INCOMPLETE_MSG: &str = "tensor type argument must be a complete tensor type such as tf32[2, 2] or tensor<numerus, [4]>";
+/// Migration explanation for the removed module-level `structa_forma` spelling.
 pub const TENSOR_STRUCTA_FORMA_OLD_FORM_MSG: &str =
     "tensor.structa_forma was removed; use tensor.structa<CompleteTensorType>(data)";
+/// Explanation directing type arguments from receiver `creata` to module construction.
 pub const TENSOR_RECEIVER_CREATA_TYPE_ARGS_MSG: &str = "tensor receiver creata does not accept type arguments; use tensor.creata<CompleteTensorType>(fill)";
+/// Migration explanation for retired receiver `structa` calls.
 pub const TENSOR_STRUCTA_RENAMED_MSG: &str =
     "tensor receiver method structa is retired; use the data ↦ tensor conversion";
+/// Explanation when static reshape would change the tensor's element type.
 pub const TENSOR_FORMA_TYPE_ARG_ELEMENT_MSG: &str =
     "formata target element type must match the receiver element type";
+/// Explanation separating static `formata` type arguments from runtime `forma` values.
 pub const TENSOR_FORMA_VALUE_ARGS_MSG: &str =
     "formata does not accept value arguments; use grid.forma(shape) for runtime reshape";
 
+/// Borrow the carrier after alias and single access-marker peeling, without inference
+/// substitution. Any alias exposed by normalization is followed before returning the payload.
 fn normalized_type(ty: TypeId, types: &TypeTable) -> &Type {
     // Peel aliases and the declared access marker (`ref`/`mut`/`own`/`copy`)
     // so a copy-marked tensor local still normalizes to its tensor payload.
@@ -34,7 +57,15 @@ fn normalized_type(ty: TypeId, types: &TypeTable) -> &Type {
     }
 }
 
-/// Extract element type and literal static dimensions from a complete tensor type.
+/// Extract a tensor payload whose shape can be evaluated into `i64` extents.
+///
+/// Accepts literal dimensions and fully concrete affine/exact-division terms, including a
+/// scalar shape as one axis and an empty tuple as rank zero. Returns `None` for non-tensors,
+/// symbolic/runtime/inference/unspecified dimensions, invalid arithmetic, or values above
+/// `i64::MAX`. It neither substitutes inferred types nor validates the element type.
+///
+/// # Panics
+/// Panics on out-of-range type or index IDs. References must belong to `types` and be acyclic.
 #[must_use]
 pub fn complete_tensor_type(ty: TypeId, types: &TypeTable) -> Option<CompleteTensorType> {
     let Type::Tensor(elem, shape) = normalized_type(ty, types) else {
@@ -48,7 +79,11 @@ pub fn complete_tensor_type(ty: TypeId, types: &TypeTable) -> Option<CompleteTen
     })
 }
 
-/// Whether `ty` is a tensor type (complete or not).
+/// Recognize a tensor through aliases and at most one access-marker wrapper.
+///
+/// Returns `true` even for a symbolic, inferred, or unspecified shape, without resolving a
+/// type inference hole to a tensor. `ty` and its referenced types must be valid and acyclic
+/// in `types`; out-of-range IDs panic through arena lookup.
 #[must_use]
 pub fn is_tensor_type(ty: TypeId, types: &TypeTable) -> bool {
     matches!(normalized_type(ty, types), Type::Tensor(_, _))
