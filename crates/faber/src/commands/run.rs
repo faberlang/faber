@@ -366,6 +366,7 @@ fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::D
         path,
         args.locale.as_deref(),
         args.diagnostics_locale.as_deref(),
+        args.device_mode.to_compiler(),
         args.safe,
     )
     .unwrap_or_else(|error| fail(error.message.clone()));
