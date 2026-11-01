@@ -102,7 +102,7 @@ pub struct FileInterfaceSnapshot {
     /// canonical const lookups) resolve through this map.
     pub canonical_exports: Vec<(Symbol, Symbol)>,
     /// Stable provider/package/module identity of the exported library
-    /// module (schema v64), when the exporter recorded one. A loaded unit
+    /// module (schema v65), when the exporter recorded one. A loaded unit
     /// needs it to tell a library module — whose members a backend may spell
     /// natively (the Go console write shims) — from a local sibling module
     /// that happens to export the same names.
@@ -780,14 +780,19 @@ pub struct FunctionProvenanceTableWire {
 /// them a loaded unit misclassifies a selectively imported constant as a type
 /// member and cannot resolve a canonical library member name at all;
 /// schema-v62 artifacts fail closed because the snapshot struct gained fields.
-/// Version 64 adds `FileInterfaceSnapshot::identity`, the stable library
+/// Version 64 adds `kernel_head_defs` to the presentation: the definitions
+/// authored with the keyword kernel declaration head, which Faber re-emission
+/// preserves instead of re-spelling every kernel as the `@ nucleum` annotation
+/// line; schema-v63 artifacts fail closed because the presentation struct
+/// gained a field.
+/// Version 65 adds `FileInterfaceSnapshot::identity`, the stable library
 /// identity of the exported module. A loaded unit carried none, so a backend
 /// that spells library members natively (the Go console write shims, which
 /// install only when both the import path and the interface identity name
 /// `norma:console`) refused a selectively imported `print`/`write_partial` the
-/// direct unit emits; schema-v63 artifacts fail closed because the snapshot
+/// direct unit emits; schema-v64 artifacts fail closed because the snapshot
 /// struct gained a field.
-pub const SCHEMA_VERSION: u32 = 64;
+pub const SCHEMA_VERSION: u32 = 65;
 
 /// Portable boundary where a retained runtime shape equality is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

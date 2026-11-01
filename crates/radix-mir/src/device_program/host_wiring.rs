@@ -28,6 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::error::CycleHostCall;
 use super::loop_carry::{CallSite, call_order};
 use crate::visit::{MirVisitor, walk_callee, walk_operand, walk_stmt, walk_value};
 use crate::{
@@ -35,6 +36,7 @@ use crate::{
     MirPlaceBase, MirProgram, MirStatement, MirStatementKind, MirTempId, MirValue, MirValueKind,
 };
 use radix_hir::DefId;
+use radix_lexer::Span;
 
 /// The storage a host value lives in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -115,6 +117,18 @@ pub(super) struct HostWiring {
     before: BTreeSet<(MirFunctionId, MirFunctionId)>,
     /// `(a, b)`: some host function can run a call of `b` after a call of `a`.
     reaches: BTreeSet<(MirFunctionId, MirFunctionId)>,
+    /// The first host call of each directly-called kernel, in program order
+    /// (the witness fact a dependency-cycle diagnostic points at).
+    first_calls: BTreeMap<MirFunctionId, FirstHostCall>,
+}
+
+/// One recorded host call of a kernel: the host function and the call
+/// statement's span. The entry-function flag is filled in by the caller that
+/// knows the package entry (see [`HostWiring::first_call`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FirstHostCall {
+    pub(super) host: MirFunctionId,
+    pub(super) span: Span,
 }
 
 impl HostWiring {
@@ -196,6 +210,23 @@ impl HostWiring {
             && !self.opaque.contains(&second)
             && self.before.contains(&(first, second))
             && self.reaches.contains(&(first, second))
+    }
+
+    /// The first host call of `kernel` in program order, with the
+    /// entry-function provenance flag for `entry` (the package's entry
+    /// function, when one exists). `None` when no direct host `Call` reaches
+    /// the kernel.
+    #[must_use]
+    pub(super) fn first_call(
+        &self,
+        kernel: MirFunctionId,
+        entry: Option<MirFunctionId>,
+    ) -> Option<CycleHostCall> {
+        self.first_calls.get(&kernel).map(|call| CycleHostCall {
+            host: call.host,
+            span: call.span,
+            in_entry_function: entry == Some(call.host),
+        })
     }
 
     fn known(&self, slot: Slot) -> Option<&SlotSites> {
@@ -406,6 +437,15 @@ impl MirVisitor for Collector<'_> {
             walk_stmt(self, stmt);
             return;
         };
+        if let Some(host) = self.function {
+            self.wiring
+                .first_calls
+                .entry(kernel)
+                .or_insert(FirstHostCall {
+                    host,
+                    span: stmt.span,
+                });
+        }
         for (position, arg) in args.iter().enumerate() {
             let slot = Slot::param(kernel, u32::try_from(position).unwrap_or(u32::MAX));
             let identity = self.operand_identity(arg);

@@ -89,6 +89,7 @@ pub(super) enum SyntheticHelperKey {
         params: Vec<MirType>,
         target: TypeId,
         conversion_params: Vec<Symbol>,
+        struct_defaults: Vec<(DefId, Vec<(Symbol, MirType)>)>,
         return_ty: MirType,
         error_ty: MirType,
     },
@@ -157,6 +158,7 @@ struct HandledConversio<'a> {
     target: TypeId,
     params: &'a [Symbol],
     return_ty: MirType,
+    struct_defaults: Vec<MirStructFieldDefaults>,
     handler: HandlerContext,
     span: Span,
 }
@@ -4636,16 +4638,17 @@ impl FunctionBuilder<'_> {
             && implicit.is_none()
             && let Some(handler) = self.handlers.last().cloned()
         {
-            return Some(self.lower_handled_conversio(HandledConversio {
+            return self.lower_handled_conversio(HandledConversio {
                 source,
                 shape,
                 source_ty: conversion_source_ty,
                 target,
                 params,
                 return_ty: ty,
+                struct_defaults,
                 handler,
                 span: expr.span,
-            }));
+            });
         }
         // A bare failable `sermo ↦ T` materialization failure crosses as the
         // leaf's `{kind, path}` record (`valor`). When the declared `⇥ E`
@@ -4663,11 +4666,13 @@ impl FunctionBuilder<'_> {
             let param_tys: Vec<MirType> = std::iter::once(conversion_source_ty)
                 .chain(shape.as_ref().map(|(_, ty)| *ty))
                 .collect();
+            let value_ty = MirType::semantic(self.types.primitive(Primitive::Valor));
+            let (helper, default_args) =
+                self.push_conversio_helper(&param_tys, target, params, ty, value_ty, &struct_defaults, expr.span)?;
             let args: Vec<MirOperand> = std::iter::once(source)
                 .chain(shape.map(|(operand, _)| operand))
+                .chain(default_args)
                 .collect();
-            let value_ty = MirType::semantic(self.types.primitive(Primitive::Valor));
-            let helper = self.push_conversio_helper(&param_tys, target, params, ty, value_ty, expr.span);
             return self.lower_failable_call(MirCallee::Function(helper), args, ty, value_ty, Some(row), expr.span);
         }
         let result = self.runtime_call_value(
@@ -4973,7 +4978,10 @@ impl FunctionBuilder<'_> {
         target: TypeId,
         span: Span,
     ) -> Option<Vec<MirStructFieldDefaults>> {
-        if !matches!(self.types.get(source), Type::Primitive(Primitive::Valor)) {
+        if !matches!(
+            self.normalized_type(source),
+            Type::Primitive(Primitive::Valor | Primitive::Json)
+        ) {
             return Some(Vec::new());
         }
         let mut seen = FxHashSet::default();
@@ -4989,13 +4997,26 @@ impl FunctionBuilder<'_> {
         defaults: &mut Vec<MirStructFieldDefaults>,
         span: Span,
     ) -> Option<()> {
+        let ty = match self.types.get(ty) {
+            Type::Alias(_, inner) | Type::Ref(_, inner) => *inner,
+            _ => ty,
+        };
         match self.types.get(ty).clone() {
             Type::Struct(def_id) => self.collect_struct_defaults(def_id, seen, defaults, span),
             Type::Array(inner)
-            | Type::Map(_, inner)
+            | Type::Queue(inner)
+            | Type::Stack(inner)
             | Type::Set(inner)
             | Type::Tensor(inner, _)
             | Type::Option(inner) => self.collect_type_struct_defaults(inner, seen, defaults, span),
+            Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. }
+            | Type::BoundedQueue { element, .. }
+            | Type::BoundedStack { element, .. } => self.collect_type_struct_defaults(element, seen, defaults, span),
+            Type::Map(_, value) | Type::Ledger(_, value) => {
+                self.collect_type_struct_defaults(value, seen, defaults, span)
+            }
+            Type::Applied(base, _) => self.collect_type_struct_defaults(base, seen, defaults, span),
             _ => Some(()),
         }
     }
@@ -5010,18 +5031,44 @@ impl FunctionBuilder<'_> {
         if !seen.insert(def_id) {
             return Some(());
         }
-        let fields = self.materialize_struct_fields(def_id, &[], &aggregate::StructFieldFill::Construction, span)?;
+        // Only a declared default travels with the conversion. A bare
+        // optional's nil is not a default: absence already decodes to nil
+        // through the optional metadata, and on a failable conversion edge
+        // the defaults become call arguments that must carry the field's
+        // type, which an untyped nil cannot.
+        let mut fields = Vec::new();
+        if let Some(field_defs) = self.context.structs.get(&def_id).cloned() {
+            for field in field_defs {
+                if let Some(init) = &field.init {
+                    let value = self.lower_expr_value(init)?;
+                    fields.push(MirNamedOperand { name: field.name, value });
+                }
+            }
+        } else if let Some(imported) = self.context.imported_struct_defaults.get(&def_id).cloned() {
+            for (name, init) in imported {
+                let value = self.lower_expr_value(&init)?;
+                fields.push(MirNamedOperand { name, value });
+            }
+        }
         if !fields.is_empty() {
             defaults.push(MirStructFieldDefaults { def_id, fields });
         }
-        let field_defs = self
+        let field_types = self
             .context
             .structs
             .get(&def_id)
-            .cloned()
+            .map(|fields| fields.iter().map(|field| field.ty).collect::<Vec<_>>())
+            .or_else(|| {
+                self.context.struct_field_types.get(&def_id).map(|fields| {
+                    fields
+                        .values()
+                        .map(|ty| ty.semantic_id())
+                        .collect::<Vec<_>>()
+                })
+            })
             .unwrap_or_default();
-        for field in field_defs {
-            self.collect_type_struct_defaults(field.ty, seen, defaults, span)?;
+        for field_ty in field_types {
+            self.collect_type_struct_defaults(field_ty, seen, defaults, span)?;
         }
         Some(())
     }
@@ -5554,15 +5601,25 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    fn lower_handled_conversio(&mut self, request: HandledConversio<'_>) -> MirOperand {
-        let HandledConversio { source, shape, source_ty, target, params, return_ty, handler, span } = request;
+    fn lower_handled_conversio(&mut self, request: HandledConversio<'_>) -> Option<MirOperand> {
+        let HandledConversio { source, shape, source_ty, target, params, return_ty, struct_defaults, handler, span } =
+            request;
         let param_tys: Vec<MirType> = std::iter::once(source_ty)
             .chain(shape.as_ref().map(|(_, ty)| *ty))
             .collect();
         let args: Vec<MirOperand> = std::iter::once(source)
             .chain(shape.map(|(operand, _)| operand))
             .collect();
-        let callee = self.push_conversio_helper(&param_tys, target, params, return_ty, handler.error_ty, span);
+        let (callee, default_args) = self.push_conversio_helper(
+            &param_tys,
+            target,
+            params,
+            return_ty,
+            handler.error_ty,
+            &struct_defaults,
+            span,
+        )?;
+        let args: Vec<MirOperand> = args.into_iter().chain(default_args).collect();
         let ok_block = self.fresh_block(span);
         if self.is_vacuum(return_ty) {
             self.terminate_current(
@@ -5577,7 +5634,7 @@ impl FunctionBuilder<'_> {
                 span,
             );
             self.switch_to(ok_block);
-            return MirOperand::Constant(MirConstant::Unit);
+            return Some(MirOperand::Constant(MirConstant::Unit));
         }
 
         let destination = self.push_temp(return_ty, span);
@@ -5593,12 +5650,13 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.switch_to(ok_block);
-        MirOperand::Temp(destination)
+        Some(MirOperand::Temp(destination))
     }
 
     /// A synthetic function that runs one `Convert` and returns its result.
     /// `param_tys` is the source type, then the shape type when the target
-    /// has run-time extents; each is a parameter of the helper.
+    /// has run-time extents; default values follow as additional helper
+    /// parameters so the conversion's field-default metadata stays in scope.
     fn push_conversio_helper(
         &mut self,
         param_tys: &[MirType],
@@ -5606,17 +5664,49 @@ impl FunctionBuilder<'_> {
         params: &[Symbol],
         return_ty: MirType,
         error_ty: MirType,
+        struct_defaults: &[MirStructFieldDefaults],
         span: Span,
-    ) -> MirFunctionId {
+    ) -> Option<(MirFunctionId, Vec<MirOperand>)> {
+        let mut default_signature = Vec::with_capacity(struct_defaults.len());
+        let mut default_param_tys = Vec::new();
+        for defaults in struct_defaults {
+            let mut fields = Vec::with_capacity(defaults.fields.len());
+            for field in &defaults.fields {
+                let Some(ty) = self
+                    .context
+                    .struct_field_types
+                    .get(&defaults.def_id)
+                    .and_then(|fields| fields.get(&field.name))
+                    .copied()
+                else {
+                    self.errors
+                        .push(MirError::unsupported(span, "conversion default without field type metadata"));
+                    return None;
+                };
+                fields.push((field.name, ty));
+                default_param_tys.push(ty);
+            }
+            default_signature.push((defaults.def_id, fields));
+        }
+        let helper_param_tys: Vec<MirType> = param_tys
+            .iter()
+            .copied()
+            .chain(default_param_tys.iter().copied())
+            .collect();
+        let default_args: Vec<MirOperand> = struct_defaults
+            .iter()
+            .flat_map(|defaults| defaults.fields.iter().map(|field| field.value.clone()))
+            .collect();
         let key = SyntheticHelperKey::Conversio {
-            params: param_tys.to_vec(),
+            params: helper_param_tys.clone(),
             target,
             conversion_params: params.to_vec(),
+            struct_defaults: default_signature.clone(),
             return_ty,
             error_ty,
         };
         if let Some(&id) = self.synthetic_helpers.get(&key) {
-            return id;
+            return Some((id, default_args));
         }
         #[expect(
             clippy::cast_possible_truncation,
@@ -5631,8 +5721,8 @@ impl FunctionBuilder<'_> {
             self.device_role,
             None,
         );
-        let mut args = Vec::with_capacity(param_tys.len());
-        for ty in param_tys {
+        let mut nested_args = Vec::with_capacity(helper_param_tys.len());
+        for ty in &helper_param_tys {
             let param = nested.next_local_id();
             nested
                 .params
@@ -5640,9 +5730,27 @@ impl FunctionBuilder<'_> {
             nested
                 .locals
                 .push(MirLocalDecl { id: param, name: None, ty: *ty, mutable: false, span });
-            args.push(MirOperand::Place(MirPlace::local(param)));
+            nested_args.push(MirOperand::Place(MirPlace::local(param)));
         }
         let source_ty = param_tys[0];
+        let mut default_param_index = param_tys.len();
+        let nested_defaults = struct_defaults
+            .iter()
+            .zip(&default_signature)
+            .map(|(defaults, (def_id, fields))| {
+                let remapped_fields = defaults
+                    .fields
+                    .iter()
+                    .zip(fields)
+                    .map(|(_, (name, _))| {
+                        let value = nested_args[default_param_index].clone();
+                        default_param_index += 1;
+                        MirNamedOperand { name: *name, value }
+                    })
+                    .collect();
+                MirStructFieldDefaults { def_id: *def_id, fields: remapped_fields }
+            })
+            .collect();
 
         let entry = nested.fresh_block(span);
         nested.switch_to(entry);
@@ -5656,9 +5764,9 @@ impl FunctionBuilder<'_> {
                 target_ty: MirType::semantic(target),
                 params: params.to_vec(),
                 recovery: None,
-                struct_defaults: Vec::new(),
+                struct_defaults: nested_defaults,
             }),
-            args,
+            nested_args[..param_tys.len()].to_vec(),
             return_ty,
             span,
         );
@@ -5681,7 +5789,7 @@ impl FunctionBuilder<'_> {
             span,
         });
         self.synthetic_helpers.insert(key, id);
-        id
+        Some((id, default_args))
     }
 
     /// The tensor type of a checked `ponde` / `accipe` receiver, under any
