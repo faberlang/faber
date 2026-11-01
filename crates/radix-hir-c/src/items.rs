@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-//! File-scope items: functions and constants.
-=======
 //! Declaration collection and file-scope C emission for functions and constants.
->>>>>>> github/peer/main
 //!
 //! Receives analyzed HIR through one `Emitter` with its matching type arena and name catalog.
 //! Collection first records class/enum layouts, then all callable signatures, then constants and
@@ -103,7 +99,6 @@ pub(crate) struct FunctionText {
     exported: bool,
 }
 
-<<<<<<< HEAD
 /// A constant and its source location in HIR, retained while initialization
 /// dependencies are ordered.
 #[derive(Clone, Copy)]
@@ -146,12 +141,10 @@ impl HirVisitor for ConstantDependencies<'_> {
 }
 
 /// The file-scope text, in the order the translation unit needs it.
-=======
 /// File-scope fragments retained until entry emission finishes discovering calls and helpers.
 ///
 /// Empty strings/vectors mean no declarations of that category, not failure. Function linkage is
 /// applied only when rendering final prototypes and definitions from the complete called set.
->>>>>>> github/peer/main
 #[derive(Default)]
 pub(crate) struct Items {
     /// Genus declarations, filled by `program` after body emission discovers list-family needs.
@@ -160,14 +153,9 @@ pub(crate) struct Items {
     pub(crate) genus_order: Vec<DefId>,
     /// Module and class constant storage declarations, preceding function text.
     pub(crate) constants: String,
-<<<<<<< HEAD
     /// Assignments to module and class constants that cannot be initialized
     /// at file scope (they allocate in the arena `main` owns); they run before
     /// the entry block, in dependency order.
-=======
-    /// Assignments for constants that cannot initialize at C file scope, in collection order.
-    /// Run before the entry body with its arena; rejected when emitting a module without `main`.
->>>>>>> github/peer/main
     pub(crate) initializers: String,
     /// Bodies and unnamed prototypes in collected function/method order.
     functions: Vec<FunctionText>,
@@ -444,7 +432,6 @@ impl Emitter<'_> {
         Ok(items)
     }
 
-<<<<<<< HEAD
     fn constant_nodes<'a>(&self, hir: &'a HirModule) -> Vec<ConstantNode<'a>> {
         let mut nodes = Vec::new();
         for item in &hir.items {
@@ -482,16 +469,10 @@ impl Emitter<'_> {
         nodes
     }
 
-    /// What an `import` item means in the emission underway. Package emission
-    /// carries a relative local import as the facts the assembly resolved, so
-    /// the item itself is silent (`None`); every other import refuses by name
-    /// exactly as the single-file route always has.
-=======
     /// Admit only untargeted relative imports in package mode.
     /// `None` means the declaration needs no emitted text because the caller supplies its call
     /// facts; it does not prove that every member was resolved. All other imports return a named
     /// rejection. Paths are checked textually for `./` or `../`, not opened or normalized.
->>>>>>> github/peer/main
     fn import_rejection(&self, import: &radix_hir::HirImport) -> Option<CodegenError> {
         if self.package_mode && import.target.is_none() {
             let path = self.names.resolve_symbol(import.path);
