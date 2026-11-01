@@ -6074,19 +6074,28 @@ impl FunctionBuilder<'_> {
     }
 
     /// Inclusive edges of a range counter's integer carrier, at the counter's
-    /// own width. A sized signed `numerus` width guards at its own edges so a
-    /// device kernel coordinate (an `i32` carrier) never materializes a
-    /// constant its width cannot represent; the unbounded integer, plain
-    /// `numerus`, and every width whose range does not fit the `i64`
-    /// constant carrier widen to the `i64` edges.
-    fn range_carrier_edges(&self, ty: MirType) -> (i64, i64) {
+    /// own width, when the guard can spell them as `i64` constants.
+    ///
+    /// A sized `numerus` width whose range fits the `i64` constant carrier
+    /// guards at its own edges, so a device kernel coordinate (an `i32`
+    /// carrier) never materializes a constant its width cannot represent.
+    /// The default carrier (bare `numerus`, the `i64` walk) guards at the
+    /// `i64` edges — the exact i64-edge corpus walk — unless this lowering
+    /// runs for a target whose scalar cannot hold an `i64` constant (BASIC's
+    /// 32-bit float mantissa), which walks unguarded: a float add cannot
+    /// trap, and the edge constant would be refused at emit time. Every
+    /// other carrier — the unbounded `inf` binder (its walk is exact past
+    /// the 64-bit edges, so no edge guards it), `u64` (its top edge does not
+    /// fit the `i64` constant carrier), and non-integer carriers — returns
+    /// `None` and walks unguarded.
+    fn range_carrier_edges(&self, ty: MirType) -> Option<(i64, i64)> {
         let (_, carrier) = self.types.peel_access_marker(ty.semantic_id());
         match self.types.get(carrier) {
             Type::SizedNumeric(Primitive::Numerus, width) => width
                 .integer_range()
-                .and_then(|(min, max)| Some((i64::try_from(min).ok()?, i64::try_from(max).ok()?)))
-                .unwrap_or((i64::MIN, i64::MAX)),
-            _ => (i64::MIN, i64::MAX),
+                .and_then(|(min, max)| Some((i64::try_from(min).ok()?, i64::try_from(max).ok()?))),
+            Type::Primitive(Primitive::Numerus) if self.context.range_guard_i64_edges => Some((i64::MIN, i64::MAX)),
+            _ => None,
         }
     }
 
@@ -6097,10 +6106,15 @@ impl FunctionBuilder<'_> {
     /// increment the counter sits inside the bound. Adding the stride can
     /// still leave the carrier at an edge bound (past-the-end inclusive
     /// steps at the carrier's top edge) and every native backend traps that
-    /// add even though the walk is about to exit. Split the advance by stride
-    /// sign and test the carrier headroom first — `max - step` with a
-    /// positive stride and `min - step` with a negative one never
-    /// overflow, at the counter's own width — so the add runs only in range.
+    /// add even though the walk is about to exit — when the carrier's edges
+    /// are spellable constants (see [`Self::range_carrier_edges`]). Split
+    /// the advance by stride sign and test the carrier headroom first —
+    /// `max - step` with a positive stride and `min - step` with a negative
+    /// one never overflow, at the counter's own width — so the add runs only
+    /// in range. A carrier with no spellable edges (an `inf` binder, `u64`,
+    /// a target without `i64` constants) advances by the plain add: its
+    /// walk is exact (or approximate by target policy) and the admission
+    /// bound ends it.
     /// A candidate past the carrier
     /// edge is also past the bound (the bound lives in the same carrier), so
     /// the walk leaves through `exit` without storing an out-of-carrier
@@ -6119,10 +6133,26 @@ impl FunctionBuilder<'_> {
         index_ty: MirType,
         span: Span,
     ) {
+        let Some((carrier_min, carrier_max)) = self.range_carrier_edges(index_ty) else {
+            // No edge the guard can spell (an `inf` binder, `u64`, or a
+            // target without `i64` constants): the advance is a plain add.
+            // An exact carrier traps past its own edge exactly as the
+            // unguarded walk always did; the admission bound still ends the
+            // walk for every bound the carrier holds.
+            let next = self.binary_temp(
+                MirBinOp::Add,
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Place(MirPlace::local(step)),
+                index_ty,
+                span,
+            );
+            self.assign(MirPlace::local(index), next, index_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
+            return;
+        };
         let ascending_id = self.fresh_block(span);
         let descending_id = self.fresh_block(span);
         let advance_id = self.fresh_block(span);
-        let (carrier_min, carrier_max) = self.range_carrier_edges(index_ty);
 
         let step_is_positive = self.binary_temp(
             MirBinOp::Gt,

@@ -1,12 +1,21 @@
-//! A kernel calling an imported non-kernel function.
+//! Check imported namespace calls in package kernels before HIR call rewriting.
 //!
-//! Single-module analysis checks a kernel's calls against its own module
-//! (`nucleum_host_call`). A call through an import names a function of another
-//! unit, whose device role the importing module does not carry, so it passes
-//! that check. A host function behind the import cannot run on a device: the
-//! `reference` route would run it as a host call, and a device backend can
-//! only refuse. The package link knows the callee's role, so the same named
-//! diagnostic is raised here, before any backend sees the call.
+//! Single-module analysis diagnoses same-module host calls; linked imports also need the
+//! callee's original declaration checked. Package linking supplies synthetic targets and source
+//! identities, allowing this pass to consult local analyzed HIR or cached library analysis.
+//! A plain host callee produces `SEM008` with issue `nucleum_host_call`, independently of the
+//! later runner/device selection. Kernels and `nucleum_fragment` functions are not host callees.
+//!
+//! `driver` invokes this after link discovery and before specialization or namespace rewriting,
+//! while the original call shapes still identify import bindings. Only top-level kernel bodies
+//! and namespace calls recognized by `NamespaceCallCollector` are covered; unresolved source
+//! identities, non-function targets, and unavailable library analyses are skipped. Success is
+//! therefore not a complete device-call validation proof. Linking, semantic analysis, lowering,
+//! and backend admission own their other rejection checks.
+//!
+//! No HIR is mutated. Library lookup can fill the cache and read library sources; diagnostic
+//! construction may read caller source for context, falling back to a span if unavailable.
+//! Collected host-call diagnostics are returned together, not emitted or executed here.
 
 use super::air_specialize::NamespaceCallCollector;
 use super::{
@@ -16,8 +25,22 @@ use super::{
 use radix_module::hir::visit::HirVisitor;
 use radix_module::hir::{HirFunction, HirModule};
 
-/// Raise `SEM008 nucleum_host_call` for every call, inside a kernel of the
-/// package, to an imported function that is not a kernel or a fragment.
+/// Reject recognized imported namespace calls from package kernels to recoverable host functions.
+///
+/// Requires coherent analyzed nodes and the `PackageMirLinks` from the same graph, before HIR
+/// namespace-call rewriting. Synthetic source IDs must identify the same original definitions
+/// used by the link table. Local target names are resolved with their own node's interner;
+/// library targets use cached analysis, which may read files and mutate `library_cache`.
+///
+/// Only top-level functions marked `is_kernel` with bodies are scanned. Calls absent from the
+/// collector/link source map and failed library-analysis lookups are ignored rather than diagnosed
+/// here; `Ok(())` means no host call was established within this pass's coverage.
+///
+/// # Errors
+/// Returns all discovered host-call diagnostics, each at the importing unit's call span with
+/// code `SEM008`, issue `nucleum_host_call`, `callee`, and reason `not_a_kernel`. No definition
+/// span is attached, and library-analysis errors are not forwarded by this pass. Diagnostic
+/// construction may read caller source to translate body-relative spans into source context.
 pub(super) fn check_kernel_import_calls(
     package: &AnalyzedProgram,
     links: &PackageMirLinks,
@@ -44,6 +67,8 @@ pub(super) fn check_kernel_import_calls(
             };
             collector.visit_block(body);
             for call in collector.calls {
+                // The caller sees a synthetic package identity, but device role belongs to the
+                // original declaration. Reverse the source map before inspecting another arena.
                 let Some((target_path, target_def)) =
                     links.sources.iter().find_map(|((path, def), synthetic)| {
                         (*synthetic == call.old_target).then(|| (path.clone(), *def))
@@ -51,6 +76,8 @@ pub(super) fn check_kernel_import_calls(
                 else {
                     continue;
                 };
+                // Package-owned bodies are authoritative even for self-imported library paths.
+                // A cache failure supplies no role evidence, so this pass leaves that call alone.
                 let callee =
                     if let Some(node) = package.node_by_path(&target_path).map(|(_, node)| node) {
                         host_function(&node.analysis.hir, target_def)
@@ -81,9 +108,10 @@ pub(super) fn check_kernel_import_calls(
     }
 }
 
-/// The name of function `def` when it is a plain host function: not a kernel
-/// and not a nucleum fragment. Anything else (a type, a constant, a kernel,
-/// a fragment) is not a host call.
+/// Return the top-level declaration's name only when `def` denotes a plain host function.
+/// `def` must use this HIR module's definition space, and a returned symbol belongs to its
+/// companion interner. `None` covers absent definitions, non-functions, kernels, and fragments;
+/// it does not prove an unresolved call safe for a device.
 fn host_function(hir: &HirModule, def: DefId) -> Option<radix_module::lexer::Symbol> {
     hir.items.iter().find_map(|item| {
         if item.def_id != def {
@@ -96,10 +124,14 @@ fn host_function(hir: &HirModule, def: DefId) -> Option<radix_module::lexer::Sym
     })
 }
 
+/// Fragments compose into device bodies without being launch kernels, so neither role is host.
 fn is_host(function: &HirFunction) -> bool {
     !function.is_kernel && !function.nucleum_fragment
 }
 
+/// Reuse MIR-lowering diagnostic transport, then restore the semantic code and named arguments
+/// used for same-module kernel-call rejection. The importing call is the primary location;
+/// diagnostic transport may read its source for context. No cross-file definition span is supplied.
 fn host_call_diagnostic(
     path: &std::path::Path,
     span: radix_module::lexer::Span,

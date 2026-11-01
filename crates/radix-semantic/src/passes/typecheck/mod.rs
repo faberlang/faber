@@ -404,6 +404,11 @@ pub(crate) struct TypeChecker<'a> {
     /// Path that shadows an imported namespace must recover the name here.
     pub binding_names: FxHashMap<DefId, Symbol>,
 
+    /// Locals initialized directly from a module binding. `check_path` gives
+    /// namespaces an `ignotum` type to keep qualified member lookup moving, so
+    /// their identity must be kept separately to refuse calls through aliases.
+    pub namespace_aliases: FxHashSet<DefId>,
+
     /// Immutable (`const`/`fixum`) local bindings. `const` is deep: nothing
     /// reachable through such a name may be modified, so a
     /// mutating receiver rooted in one is rejected.
@@ -943,6 +948,7 @@ impl<'a> TypeChecker<'a> {
             scopes: Vec::new(),
             binding_shadow: FxHashMap::default(),
             binding_names: FxHashMap::default(),
+            namespace_aliases: FxHashSet::default(),
             const_locals: FxHashSet::default(),
             read_only_param_roots: FxHashSet::default(),
             functions: FxHashMap::default(),

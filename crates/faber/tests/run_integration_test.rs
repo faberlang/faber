@@ -3051,11 +3051,10 @@ main {
 }
 "#;
 
-/// The default device route over a kernel program is host-dependent: a host
-/// with an admitted device (Metal) runs the kernel and must print exactly the
-/// CPU device's result; a host without one refuses with exit 1 and prints no
-/// result. It never prints a different result.
-#[cfg(feature = "device-runtime")]
+/// The default route for a kernel program is host- and build-dependent: when
+/// it runs, it must print exactly the reference result; when it refuses, it
+/// must print no kernel result. It never produces a different result.
+#[cfg(feature = "runner")]
 fn assert_default_route_matches_cpu_or_refuses(stdout: &str, stderr: &str, code: Option<i32>) {
     match code {
         Some(0) => {
@@ -3076,15 +3075,14 @@ fn assert_default_route_matches_cpu_or_refuses(stdout: &str, stderr: &str, code:
     }
 }
 
-#[cfg(feature = "device-runtime")]
+#[cfg(feature = "runner")]
 #[test]
 fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_reference_route() {
     let file = write_single_file("run-kernel-cpu-device", KERNEL_SOURCE);
     let path = file.to_str().expect("utf8 source path");
 
-    // Default route: `auto` over a kernel package takes the device session and
-    // never the CPU: a host with an admitted device runs the kernel there (the
-    // same result), a host without one refuses.
+    // The default route may use an admitted device, or refuse when this host
+    // cannot serve the device path; it never substitutes a different result.
     let (stdout, stderr, status) = run_faber_status(&["run", path]);
     assert_default_route_matches_cpu_or_refuses(&stdout, &stderr, status.code());
     let (stdout, stderr, status) = run_faber_status(&["run", "--device", "auto", path]);
@@ -3099,7 +3097,7 @@ fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_re
     assert_eq!(stdout, "2.0\n");
 }
 
-#[cfg(feature = "device-runtime")]
+#[cfg(feature = "runner")]
 #[test]
 fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_with_stats() {
     let package = write_basic_package("run-kernel-package-cpu-device", KERNEL_SOURCE);
@@ -3145,8 +3143,8 @@ fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_wit
         "a manifest `reference` device must run the kernel:\n{stderr}"
     );
     assert_eq!(stdout, "2.0\n");
-    // `--device auto` overrides the manifest's `reference`: the device route, so
-    // it matches the reference result or refuses, never a different result.
+    // `--device auto` overrides the manifest's `reference`; like the default
+    // route it either produces the reference result or refuses.
     let (stdout, stderr, status) = run_faber_status(&["run", "--device", "auto", path]);
     assert_default_route_matches_cpu_or_refuses(&stdout, &stderr, status.code());
 }

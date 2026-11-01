@@ -1,17 +1,22 @@
-//! Native `clif` product build (goal `radix-mir-clif`, unit C4b).
+//! Native executable linking for the Cranelift object-output route.
 //!
-//! The compiler emits one relocatable object for the host triple
-//! ([`radix::module::Output::ClifObject`]); this module writes it and links
-//! it, through the system C linker, against the `runtime/clif` archive. The
-//! link line carries the platform dead-strip flag: without it the same
-//! inputs measured 13 MB and pulled the TLS stack into every program.
+//! The compiler lowers analyzed HIR through validated MIR and emits a relocatable
+//! host object. This module accepts those bytes, writes an object file, selects a
+//! matching runtime archive, and invokes the system C linker driver. It does not
+//! lower MIR or validate object contents. `cmd` chooses paths, reports returned
+//! diagnostics, and decides whether to run the resulting executable.
 //!
-//! The archive comes from the checkout's `runtime/clif` crate, built once
-//! with cargo. A release binary (the `prebuilt-clif-runtime` feature) instead
-//! embeds the prebuilt archive for its target triple, materializes it under
-//! the cache directory on first use and never needs a checkout or cargo. A
-//! missing checkout, cargo or linker fails closed with a named issue; there
-//! is no fallback route.
+//! A matching embedded archive is staged without Cargo. Otherwise the runtime
+//! is built from the checkout recorded at compiler build time; debug/release
+//! selects that Cargo profile, not a different embedded archive. Archives are
+//! copied into a triple-and-content-addressed cache before linking, avoiding
+//! races with Cargo replacing its live static library. Dead stripping keeps
+//! unused runtime dependencies out of small executables.
+//!
+//! Host triples are limited by `host_target_triple`; no cross-compilation route
+//! is provided. Filesystem, runtime build, and linker failures return named
+//! diagnostics without fallback or process exit. Object files, executables, Cargo
+//! artifacts, and cached archives are not removed here, including on link failure.
 
 use radix::module::diagnostics::Diagnostic;
 use std::fs;
@@ -26,21 +31,27 @@ const LINKER: &str = "cc";
 const ARCHIVE_NAME: &str = "libfaber_rt_clif.a";
 
 // The embedded prebuilt archive: `Some((triple, bytes))` only in a build
-// with the `prebuilt-clif-runtime` feature (the release build), else `None`.
+// with the `prebuilt-clif-runtime` feature, else `None`. Profile alone does
+// not select it; `ensure_runtime_archive` also checks the host triple.
 include!(concat!(env!("OUT_DIR"), "/clif_runtime_prebuilt.rs"));
 
+/// Construct a product diagnostic with a stable runtime/linker issue fact.
 fn issue(message: impl Into<String>, issue: &str) -> Diagnostic {
     crate::package_diagnostic_error(message).with_arg("issue", issue)
 }
 
-/// The own checkout's root, two levels above this crate's manifest directory.
+/// Locate the build-time checkout, not the caller's current working directory.
+/// If canonicalization fails, retain the compile-time manifest-relative spelling;
+/// `ensure_runtime_archive` reports a missing runtime manifest before launching Cargo.
 fn checkout_root() -> PathBuf {
     let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     fs::canonicalize(&own).unwrap_or(own)
 }
 
 /// Platform arguments after the object and archive: dead-strip plus the
-/// system libraries a Rust staticlib needs.
+/// system libraries used by this native route. macOS uses its dead-strip flag;
+/// the other branch uses GNU-style section collection plus math, dl, and pthread.
+/// These flags do not establish support beyond the host-triple allowlist.
 fn platform_link_args() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {
         &["-Wl,-dead_strip"]
@@ -67,10 +78,13 @@ fn host_clif_target_triple() -> Result<String, Diagnostic> {
 
 /// Build (or reuse) the `runtime/clif` archive and return its path.
 ///
-/// A release binary carries the archive prebuilt for its triple: no Rust
-/// toolchain and no checkout are involved. A dev checkout (no prebuilt
-/// archive, or an archive embedded for a different triple) builds it with
-/// cargo from `runtime/clif`.
+/// A matching embedded archive needs neither a Rust toolchain nor a checkout.
+/// Without one, build the archive with Cargo from the build-time checkout's
+/// `runtime/clif`, using `--locked`. `release` affects only this Cargo build.
+/// Both paths stage archive bytes in the shared cache before returning a path.
+/// Cargo output is captured; failure includes stderr in the returned diagnostic.
+/// Missing/unsupported host runtime, build, read, and cache-write failures all
+/// use `clif_runtime_archive_unavailable`.
 fn ensure_runtime_archive(release: bool) -> Result<PathBuf, Diagnostic> {
     if let Some((triple, bytes)) = PREBUILT_CLIF_RUNTIME
         && host_clif_target_triple().is_ok_and(|host| host == triple)
@@ -128,7 +142,7 @@ fn ensure_runtime_archive(release: bool) -> Result<PathBuf, Diagnostic> {
     // directory, and a rebuild replaces `target/<profile>/libfaber_rt_clif.a`
     // (unlink, then rename) — a sibling's linker that opens the live path in
     // that window dies with `ld: library ... not found`. The staged copy is
-    // immutable once written, exactly like the embedded release archive.
+    // independent of Cargo's live output, as with an embedded archive.
     let read_archive = |missing_ok: bool| -> Result<Option<Vec<u8>>, Diagnostic> {
         match fs::read(&archive) {
             Ok(bytes) => Ok(Some(bytes)),
@@ -161,13 +175,25 @@ fn ensure_runtime_archive(release: bool) -> Result<PathBuf, Diagnostic> {
     stage_runtime_archive(&super::embedded_runtime::cache_dir(), &triple, &bytes)
 }
 
-/// Write `object` under `out_dir` and link it into an executable named after
-/// `stem`. Returns the executable path.
+/// Write a host object under `out_dir` and link an executable named `stem`.
+///
+/// `object` must be compiler-produced relocatable bytes for this host and its
+/// runtime ABI; these bytes are not inspected before linking. The caller must
+/// supply a nonempty file stem without path separators and coordinate concurrent
+/// use of the same output names. The directory is created as needed, and existing
+/// `{stem}.o` and executable outputs may be overwritten. Success returns the path
+/// chosen for the executable; it does not execute it or test its behavior.
+///
+/// `release` selects the runtime Cargo profile only when an embedded archive is
+/// not usable. The linker runs with captured output and no timeout. Neither the
+/// object nor failed-link output is cleaned up by this function.
 ///
 /// # Errors
 ///
-/// `clif_runtime_archive_unavailable` when the runtime archive cannot be
-/// built; `clif_link_failed` when the linker is missing or rejects the link.
+/// Returns `clif_runtime_archive_unavailable` for unsupported hosts or failure to
+/// locate/build/read/stage the runtime; `clif_link_failed` for output creation,
+/// linker spawn, or unsuccessful linking. Output-creation errors additionally
+/// carry the shared cannot-create exit classification.
 pub fn link_executable(
     object: &[u8],
     out_dir: &Path,
@@ -223,11 +249,14 @@ pub fn link_executable(
 }
 
 /// Materialize a runtime archive under `cache`, content addressed by its
-/// digest, and return its path. A cache entry whose bytes no longer match the
-/// given ones is rewritten, so a damaged or stale entry never links. Both the
-/// embedded release archive and a freshly cargo-built dev archive stage here:
-/// the digest-named copy is immutable once written, so a concurrent rebuild of
-/// the live cargo output cannot pull the archive out from under a linker.
+/// digest, and return its path. An existing entry is reused only after a byte
+/// comparison; a damaged entry is replaced. Both embedded and Cargo-built bytes
+/// use this path, insulating linkers from replacement of the live Cargo archive.
+/// `triple` is a caller-selected host tag, not inferred from the bytes.
+///
+/// Staging writes use a process/sequence-specific sibling and rename whole content
+/// into place. No fsync is performed, and a failed rename can leave the staging
+/// file behind. Cache I/O failures use `clif_runtime_archive_unavailable`.
 fn stage_runtime_archive(cache: &Path, triple: &str, bytes: &[u8]) -> Result<PathBuf, Diagnostic> {
     static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
     let digest = handroll::sha256_hex(bytes);
