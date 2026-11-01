@@ -9,8 +9,8 @@
     "clif": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "clif-subset",
-      "reason": "The clif package builder declines this case before any code is generated: the MIR capability classifier reports the `clif-subset` issue, so the `norma:http` loopback is never lowered. The clif lane carries no `http:*` port for this family yet; re-measure this row when that port lands."
+      "diagnostic_contains": "leaf_unsupported_on_target",
+      "reason": "The clif target declares only the fs, stdio, process and clock leaves, so its leaf gate refuses this proof's first http route (`http:listen`) by name before any code is generated; the http leaf has no port in the `runtime/clif` conversation runtime. Re-measure this row when a http leaf port lands."
     },
     "go": {
       "outcome": "known-fail",

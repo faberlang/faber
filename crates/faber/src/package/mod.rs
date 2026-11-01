@@ -34,6 +34,8 @@ mod binding_manifest;
 #[cfg(feature = "hir-rust")]
 mod binding_probe;
 mod build_recipe;
+#[cfg(feature = "hir-c")]
+mod c_build;
 #[cfg(feature = "hir-rust")]
 mod cargo;
 #[cfg(feature = "mir-clif")]

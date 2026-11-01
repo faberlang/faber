@@ -11,6 +11,13 @@
 //! ==========
 //! - Output uses canonical Faber declaration forms, including type-first
 //!   parameters and fields.
+//! - Kernel declarations re-emit the declaration head the author wrote: the
+//!   keyword head (`kernel name(..) [mode] ..`) for functions recorded in the
+//!   presentation's `kernel_head_defs`, the `@ nucleum` annotation line for
+//!   every other kernel (operator ruling 2026-10-30). The explicit
+//!   normalization (`with_kernel_head_normalization`) re-emits the keyword
+//!   head for every kernel instead. The nucleum marker itself — not this
+//!   choice — remains the kernel's semantic record.
 //! - Synthetic test functions are rendered as `proba` declarations, not as
 //!   ordinary `functio` declarations.
 //! - Imports are normalized to the canonical `importa ex ... <visibility> ...`
@@ -22,9 +29,9 @@ use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    DefId, HirAnnotation, HirAvailability, HirBlock, HirConst, HirEnum, HirExpressionKind,
-    HirFunction, HirFunctionModifierKind, HirImport, HirInterface, HirItem, HirItemKind,
-    HirOwnerRef, HirParam, HirStatementKind, HirStruct, HirTestModifier, HirTypeParam,
+    DefId, HirAnnotation, HirAnnotationValue, HirAvailability, HirBlock, HirConst, HirEnum,
+    HirExpressionKind, HirFunction, HirFunctionModifierKind, HirImport, HirInterface, HirItem,
+    HirItemKind, HirOwnerRef, HirParam, HirStatementKind, HirStruct, HirTestModifier, HirTypeParam,
     HirTypeParamConstraint, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Interner, Symbol, TokenKind};
@@ -39,9 +46,31 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        self.write_hir_annotations(&item.annotations, names, surface, Some(item.def_id), writer);
+        // Function items write their annotation run inside the match arm: the
+        // kernel declaration head can carry the nucleum marker instead of an
+        // annotation line, so the run the function emits is chosen there.
+        // Every other item kind writes its annotations here.
+        if !matches!(item.kind, HirItemKind::Function(_)) {
+            self.write_hir_annotations(
+                &item.annotations,
+                names,
+                surface,
+                Some(item.def_id),
+                writer,
+            );
+        }
         match &item.kind {
             HirItemKind::Function(func) => {
+                let skip_kernel_marker =
+                    self.emits_kernel_head(&item.annotations, Some(item.def_id));
+                self.write_function_annotations(
+                    &item.annotations,
+                    skip_kernel_marker,
+                    names,
+                    surface,
+                    Some(item.def_id),
+                    writer,
+                );
                 self.generate_function(
                     func,
                     &item.annotations,
@@ -261,7 +290,15 @@ impl super::FaberCodegen<'_> {
             return;
         }
 
-        writer.write(surface.contextual_keyword("functio"));
+        // A kernel authored with the keyword declaration head (operator
+        // ruling 2026-10-30) re-emits that head; its nucleum marker was
+        // already left out of the annotation run by the caller.
+        let kernel_head = self.emits_kernel_head(annotations, owner);
+        if kernel_head {
+            writer.write(surface.contextual_keyword("nucleum"));
+        } else {
+            writer.write(surface.contextual_keyword("functio"));
+        }
         writer.write(" ");
         writer.write(&self.symbol_to_string(func.name));
         self.write_generic_params(&func.type_params, names, surface, writer);
@@ -277,6 +314,12 @@ impl super::FaberCodegen<'_> {
             writer.write(&self.symbol_to_string(cli_args.name));
         }
         self.write_function_modifier_bindings(func, surface, writer);
+        if kernel_head {
+            // The keyword head's mode word owns the slot between the modifier
+            // run and the posture: `kernel name(..) [mode]`, the exact shape
+            // the parser's kernel mode slot reads back.
+            self.write_kernel_head_mode(annotations, surface, writer);
+        }
         if !has_legacy_posture_annotation(annotations, self.interner) {
             self.write_callable_posture(func.posture, surface, writer);
         }
@@ -290,6 +333,51 @@ impl super::FaberCodegen<'_> {
     /// Each binds a runtime-provided local at the head of the body; the body
     /// writer skips those locals, so the authored modifier is written here, in
     /// the order the locals were lowered (which is the authored order).
+    /// Whether this function re-emits the keyword kernel declaration head
+    /// (`kernel name(..) [mode] ..`) instead of the `@ nucleum` annotation
+    /// line: the head the author wrote (presentation `kernel_head_defs`), or
+    /// the explicit normalization opt-in, which flips every kernel carrying
+    /// the marker. Only a function whose annotation run carries the marker
+    /// can take the keyword head; the marker is the semantic authority either
+    /// way, and hand-built HIR without the presentation fact re-emits the
+    /// annotation form it looks like.
+    fn emits_kernel_head(&self, annotations: &[HirAnnotation], owner: Option<DefId>) -> bool {
+        if !annotations.iter().any(|a| self.is_nucleum_annotation(a)) {
+            return false;
+        }
+        self.kernel_head_normalization
+            || owner.is_some_and(|def_id| self.kernel_head_defs.contains(&def_id))
+    }
+
+    /// The keyword head's mode word (`relaxed` / `unsafe` / `fragment`, in
+    /// the active surface), from the same nucleum marker the annotation form
+    /// would re-emit. The default tier writes no word.
+    fn write_kernel_head_mode(
+        &self,
+        annotations: &[HirAnnotation],
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        let Some(marker) = annotations.iter().find(|a| self.is_nucleum_annotation(a)) else {
+            return;
+        };
+        // The fragment modifier wins the slot exactly as it wins the role at
+        // lowering (`nucleum_role_bits`); the parser refuses a tier beside it.
+        let is_fragment = marker.fields.iter().any(|field| {
+            self.interner.resolve(field.name) == "fragment"
+                && matches!(field.value, HirAnnotationValue::Bool(true))
+        });
+        let identity = if is_fragment {
+            Some("fragment")
+        } else {
+            marker.kernel_tier(self.interner).identity()
+        };
+        if let Some(identity) = identity {
+            writer.write(" ");
+            writer.write(surface.contextual_keyword(identity));
+        }
+    }
+
     fn write_function_modifier_bindings(
         &self,
         func: &HirFunction,
@@ -455,8 +543,11 @@ impl super::FaberCodegen<'_> {
                     writer.newline();
                 }
                 self.write_member_trivia(method.def_id, !method.annotations.is_empty(), writer);
-                self.write_hir_annotations(
+                let skip_kernel_marker =
+                    self.emits_kernel_head(&method.annotations, Some(method.def_id));
+                self.write_function_annotations(
                     &method.annotations,
+                    skip_kernel_marker,
                     names,
                     surface,
                     Some(method.def_id),

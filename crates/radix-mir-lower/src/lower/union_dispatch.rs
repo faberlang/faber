@@ -1,32 +1,47 @@
-//! Per-member dispatch through a `∪` of nominal members (D9.2).
+//! Type-test dispatch for nominal-union members and collected interface implementors.
 //!
-//! Semantic admits a method call, field read, or field write on a union
-//! receiver only in the overlap: every member declares the name with exactly
-//! the same signature / type. MIR has no union-level method or field, so the
-//! access lowers to a runtime type-test chain over the members. Each arm
-//! narrows the receiver into a member-typed temp and runs that member's own
-//! method or field projection; the last member takes the fall-through arm so
-//! the CFG stays total without a runner-unsupported `Unreachable`.
+//! MIR has member-specific methods and field projections, not union-level ones. This module
+//! consumes analyzed receiver types plus `context.rs` method-target and interface-implementor maps,
+//! and emits narrowing temporaries and explicit CFG arms. `runtime.rs` calls the method path;
+//! `place.rs` and assignment lowering in `lower.rs` call the union field paths. Semantic checking
+//! owns common member signatures/types; this file does not recompute the overlap.
 //!
-//! Writes narrow, store the field on the member temp, and write the member
-//! back into the union place, so the update holds under both value and
-//! shared-reference runner representations.
+//! The member set must be nonempty and cover the receiver's possible runtime types. All but the
+//! last member are tested; the last is the default arm, relying on that coverage instead of adding
+//! an unreachable mismatch edge. Interface dispatch uses the collected implementor set, including
+//! registered imports, not dynamic implementor discovery. Receiver/argument evaluation precedes
+//! dispatch, and non-vacuum arm results share a temporary that remains readable at the join.
+//!
+//! Field writes update the narrowed value and then write it back to the receiver place, preserving
+//! stores when narrowing copies a value. Entry points return nested options so callers distinguish
+//! an unhandled receiver from a selected route that failed. Failures may retain partial MIR and
+//! diagnostics; there is no rollback. All effects here are construction of MIR and builder state,
+//! with no I/O or method execution. `lower.rs` later assembles and validates the resulting CFG.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
 use super::*;
 use radix_hir::HirCallArg;
 
-/// One union member the dispatch chain can narrow to.
+/// A dispatch alternative pairing its semantic receiver type with its nominal method owner.
+///
+/// Both IDs belong to the builder's analyzed context; the type may retain generic arguments while
+/// the definition identifies the struct used to look up a method target.
 #[derive(Clone, Copy)]
 struct DispatchMember {
+    /// Type assigned to the narrowed receiver temporary and used by its runtime type test.
     ty: TypeId,
+    /// Struct definition whose member method implements this alternative.
     def_id: DefId,
 }
 
 impl FunctionBuilder<'_> {
-    /// Nominal members of a union receiver type, or `None` when the receiver
-    /// is not a `∪` whose every member is a `genus`.
+    /// Collect an ordered union of at least two receivers recognized as nominal structs.
+    ///
+    /// Peels receiver access markers and normalizes aliases at the union boundary. Member
+    /// recognition uses `method_receiver_struct_def`, including supported generic applications.
+    /// `None` means non-union, a degenerate member list, or an unrecognized member; no diagnostics
+    /// are recorded. A successful list retains union order and is never empty.
     fn nominal_union_dispatch_members(&self, ty: TypeId) -> Option<Vec<DispatchMember>> {
         let payload = self.method_receiver_payload_id(ty);
         let Type::Union(members) = self.normalized_type(payload) else {
@@ -44,10 +59,12 @@ impl FunctionBuilder<'_> {
             .collect()
     }
 
-    /// Implementing `genus` members for a method call through a contract-typed
-    /// receiver (`Bumpable b`), or `None` when the receiver is not a contract
-    /// with at least one local implementor. The chain is the same type-test
-    /// dispatch a union uses, over the closed set of `implet` declarers.
+    /// Read the collected nominal implementors of an interface receiver, preserving map order.
+    ///
+    /// Access markers, aliases at the receiver boundary, and an applied interface base are handled
+    /// before lookup. `None` means non-interface input or a missing map entry. Existing entries are
+    /// copied without an emptiness check; `context.rs` populates them by adding implementors, and
+    /// callers rely on that construction rule. Registered imported implementors participate too.
     fn interface_dispatch_members(&self, ty: TypeId) -> Option<Vec<DispatchMember>> {
         let mut payload = self.normalized_type(self.method_receiver_payload_id(ty));
         if let Type::Applied(base, _) = payload {
@@ -65,11 +82,20 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// Run `arm` once per member inside a type-test chain over `receiver`.
+    /// Construct a type-test chain, invoking `arm` once per member during MIR construction.
     ///
-    /// `arm` receives the member-narrowed temp place and returns the arm's
-    /// value; when `result_ty` is non-vacuum the value is stored into a shared
-    /// result temp returned as the expression operand.
+    /// Members must be nonempty, ordered consistently with caller-owned targets, and exhaustive
+    /// for `receiver_place`. The last member has no runtime test. Each callback receives a narrowed
+    /// temporary and must produce an operand assignable to `result_ty` on its open path. Runtime
+    /// execution chooses only one arm; the callback itself runs for every constructed alternative.
+    /// Non-vacuum results use one shared temporary; vacuum returns a unit constant. The join is
+    /// selected only when an arm reaches it, otherwise it is sealed unreachable.
+    ///
+    /// `None` propagates callback failure without rolling back blocks or assignments.
+    ///
+    /// # Panics
+    /// With overflow checks enabled, an empty member list panics when computing the last index;
+    /// emptiness is a caller invariant, not a diagnosed unsupported case.
     fn lower_union_dispatch(
         &mut self,
         receiver_place: &MirPlace,
@@ -78,12 +104,15 @@ impl FunctionBuilder<'_> {
         span: Span,
         mut arm: impl FnMut(&mut Self, MirPlace, DispatchMember) -> Option<MirOperand>,
     ) -> Option<MirOperand> {
+        // A place, rather than a block-local value ID, carries each arm's result through the join.
         let destination = (!self.is_vacuum(result_ty)).then(|| MirPlace::temp(self.push_temp(result_ty, span)));
         let join_id = self.fresh_block(span);
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
         let last = members.len() - 1;
         let mut reaches_join = false;
         for (index, member) in members.iter().copied().enumerate() {
+            // Exhaustive analyzed membership makes the final alternative the default. Testing it
+            // again would require a mismatch path for a value the caller promises cannot occur.
             let else_id = if index < last {
                 let condition = self.runtime_call_value(
                     MirIntrinsic::TypeCheck(MirTypeCheckOp { positive: true, ty: MirType::semantic(member.ty) }),
@@ -122,13 +151,30 @@ impl FunctionBuilder<'_> {
         Some(destination.map_or(MirOperand::Constant(MirConstant::Unit), MirOperand::Place))
     }
 
-    /// Materialize a union receiver expression as a place the chain can test.
+    /// Evaluate a receiver once and give the dispatch chain an addressable operand.
+    ///
+    /// Existing places/temporaries are retained; other operands are materialized at `receiver_ty`.
+    /// The caller supplies its analyzed type. `None` means child lowering failed; its MIR/errors
+    /// remain on the builder. This is for reads/calls, not assignment-target resolution.
     fn union_receiver_place(&mut self, receiver: &HirExpression, receiver_ty: TypeId) -> Option<MirPlace> {
         let value = self.lower_expr_value(receiver)?;
         Some(self.materialize_operand_place(value, MirType::semantic(receiver_ty), receiver.span))
     }
 
-    /// `receiver.method(args)` on a nominal union: call each member's method.
+    /// Dispatch a method call through a nominal union or collected interface implementor set.
+    ///
+    /// All method targets must exist before the receiver and arguments are evaluated. The receiver
+    /// is lowered once, then call arguments once in their normal order; each arm reuses those
+    /// operands with its narrowed receiver prepended. `conversion` is an optional analyzed error
+    /// conversion passed to each definition call for propagation to a declared error channel;
+    /// `None` leaves conversion selection to the ordinary call-lowering machinery.
+    ///
+    /// # Errors
+    /// Outer `None` means this route could not select members/targets (including absent receiver
+    /// type), so the caller may try other routes. `Some(None)` means the route was selected but
+    /// receiver, argument, result-type, or arm lowering failed; do not retry another route.
+    /// `Some(Some(value))` is the shared result, or unit for vacuum. Child errors and partial MIR
+    /// are retained; lookup failures before selection do not themselves add a diagnostic.
     pub(super) fn lower_union_method_call(
         &mut self,
         receiver: &HirExpression,
@@ -160,6 +206,7 @@ impl FunctionBuilder<'_> {
         let Some(result_ty) = self.expr_ty(expr) else {
             return Some(None);
         };
+        // Target order must track member order because the callback consumes one target per arm.
         let mut next_target = targets.into_iter();
         Some(
             self.lower_union_dispatch(&receiver_place, &members, result_ty, expr.span, |builder, narrowed, _| {
@@ -172,7 +219,16 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// `object.field` read on a nominal union: project each member's field.
+    /// Read a common field by narrowing a nominal union receiver in each dispatch arm.
+    ///
+    /// The caller supplies the analyzed field expression/result type; common field existence and
+    /// type agreement are not checked here. The receiver is evaluated once and the selected field
+    /// is copied to the chain's result temporary.
+    ///
+    /// # Errors
+    /// Outer `None` requests another route for an absent receiver type or unrecognized union.
+    /// `Some(None)` is failure after selection; successful `Some(Some(value))` reads the joined
+    /// result. Child diagnostics and partial construction remain.
     pub(super) fn lower_union_field_read(
         &mut self,
         object: &HirExpression,
@@ -195,8 +251,17 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// `object.field ← value` on a nominal union: store the field on the live
-    /// member and write the member back into the union place.
+    /// Write a common field through a nominal union and copy the modified member back.
+    ///
+    /// The analyzed LHS must be a field projection with member-compatible type and writable object.
+    /// Assignment-place resolution precedes one RHS evaluation; all arms reuse that operand. The
+    /// place helper rejects decoded tensor-record targets needing deferred writebacks, since this
+    /// path cannot flush them. The explicit union writeback preserves value-copy representations.
+    ///
+    /// # Errors
+    /// Outer `None` means non-field input, absent receiver type, or an unrecognized nominal union.
+    /// `Some(None)` means selected-route failure with partial MIR/errors retained. Success returns
+    /// `Some(Some(Unit))`, an effect-only result rather than the stored field value.
     pub(super) fn lower_union_field_assign(
         &mut self,
         lhs: &HirExpression,
@@ -227,6 +292,7 @@ impl FunctionBuilder<'_> {
                 let mut field = narrowed.clone();
                 field.projections.push(MirProjection::Field(name));
                 builder.assign(field, value.clone(), field_ty, span);
+                // Narrowing may copy the member; storing just its field need not mutate the union.
                 builder.assign(writeback.clone(), MirOperand::Place(narrowed), union_ty, span);
                 Some(MirOperand::Constant(MirConstant::Unit))
             }),

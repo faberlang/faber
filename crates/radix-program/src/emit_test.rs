@@ -415,6 +415,9 @@ entry = "main.fab"
     );
 }
 
+// The sweep needs the dispatch-completing stand-ins above, which exist only
+// where the Go / TypeScript seam fields do.
+#[cfg(any(feature = "hir-go", feature = "hir-ts"))]
 #[test]
 fn no_target_reports_package_target_assembly_pending() {
     // The pending branch is gone: every non-Rust target either dispatches to

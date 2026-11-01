@@ -425,6 +425,7 @@ fn dispatch(command: Command) {
             stdout: args.stdout,
             write: args.write,
             stdin: args.stdin,
+            normalize_kernel_heads: args.normalize_kernel_heads,
         }),
         Command::Format(args) => cmd_format(&format::FormatCommand {
             diagnostic_mode: diagnostic_mode(args.no_diagnostics),
@@ -434,6 +435,7 @@ fn dispatch(command: Command) {
             write: args.write,
             stdin: args.stdin,
             width: args.width.and_then(std::num::NonZeroU32::new),
+            normalize_kernel_heads: args.normalize_kernel_heads,
         }),
         Command::FieldModifierCodemod(args) => {
             cmd_field_modifier_codemod(&field_modifier_codemod::FieldModifierCodemodCommand {
@@ -551,12 +553,14 @@ fn cmd_check(args: crate::cli::CheckArgs) {
 ///
 /// Runs the same compilation `faber build --target T` and `faber emit --target
 /// T` run for this input shape and reports its diagnostics, writing nothing:
-/// the emitted artifact is discarded. Package-shaped inputs take the same
-/// package route `faber emit` takes (the router both build and emit share);
-/// everything else compiles through the single-file lane emit takes, its
-/// package-analysis retry included. Any error diagnostic exits the way a
-/// refused build exits, so a check that prints `ok` cannot be refused later
-/// by a build for the same target.
+/// the emitted artifact is discarded. Package-shaped inputs take the package
+/// route `faber emit` takes (the shared routing predicate — `faber build
+/// --target c` is the one command that widens it, so a check of the same file
+/// mirrors emit's single-file route and refusal); everything else compiles
+/// through the single-file lane emit takes, its package-analysis retry
+/// included. Any error diagnostic exits the way a refused build exits, so a
+/// check that prints `ok` cannot be refused later by a build for the same
+/// target.
 pub(crate) fn check_target_refusals(
     target: radix::module::codegen::Target,
     command: &CheckCommand,
