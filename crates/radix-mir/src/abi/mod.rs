@@ -45,8 +45,9 @@ pub use d64_fault::{D64_FAULT_TEXT, d64_fault_site, is_d64_type};
 pub use error::*;
 /// Guard selection, fault-site forms, and transfer-slice analysis; owned by `lane_index.rs`.
 pub use lane_index::{
-    IndexGuard, LaneIndexProof, LaneWriteMap, LaneWriteSelector, UnprovenIndex,
-    UnprovenVectorIndex, lane_write_maps, unproven_indexes, unproven_vector_indexes,
+    IndexGuard, LaneIndexProof, LaneReadMap, LaneWriteMap, LaneWriteSelector, UnprovenIndex,
+    UnprovenVectorIndex, lane_identity_sum, lane_read_maps, lane_write_maps, unproven_indexes,
+    unproven_vector_indexes,
 };
 /// Host launch/graphics descriptions and descriptor projections; owned by `launch.rs`.
 pub use launch::*;

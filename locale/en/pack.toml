@@ -6205,6 +6205,58 @@ help = "write an integer or a string after '='"
 [diagnostics.PKG001]
 message = "package build failed"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "cluster configuration is invalid: {detail}"
+help = "Check worker identities, device classes, partition counts and resource budgets."
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host does not support the host {arch}-{os}"
 help = "llvm-host builds natively on aarch64 or x86_64 macOS and Linux only; build on a supported host or choose another target"
