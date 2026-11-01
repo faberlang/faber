@@ -83,14 +83,14 @@
 //!   [`MirKernelSignature`](crate::abi::MirKernelSignature) per device function
 //!   (the `storage_buffer_kernel` family in `abi.rs`), the typed
 //!   `MirCollectionOp → CollectionKernelPlan` mapping (council TB5,
-//!   [`CollectionKernelPlan::from_contract`] in `kernel_plan.rs`, which already
+//!   `CollectionKernelPlan::from_contract` in `kernel_plan.rs`, which already
 //!   consumes [`CollectionOpContract`](crate::abi::CollectionOpContract),
 //!   the typed op, and matmul shapes), and
 //!   [`MirDeviceRole`](crate::device::MirDeviceRole) /
 //!   [`MirDeviceContext`](crate::device::MirDeviceContext) (which functions are
 //!   device-resident, and — via `classify_device_safe` keying on
-//!   [`MirTensorStorageLayout::DeviceHandle`] /
-//!   [`MirTensorLocusLayout::Device`] — which tensors are device-resident).
+//!   `MirTensorStorageLayout::DeviceHandle` /
+//!   `MirTensorLocusLayout::Device` — which tensors are device-resident).
 //! - A1/A4: `to_mir.rs` remains the single CPU materialization (untouched);
 //!   typed collection calls remain valid compiler input; differentiation math
 //!   stays in `radix-air`. A constructor that folds typed facts cannot fork
