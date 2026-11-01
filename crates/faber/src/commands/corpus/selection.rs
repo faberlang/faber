@@ -6,6 +6,11 @@
 //! selected. A suite carries its own partition in `corpus.toml` `[domains]`:
 //! each domain lists its categories, and each category belongs to exactly one
 //! domain, so the domains together select exactly the suite.
+//!
+//! Selection neither runs nor judges anything: every failure here is a
+//! selector error reported to the caller, which turns both kinds into a usage
+//! exit. The `[domains]` table itself is validated by `DomainTable` when the
+//! suite loads (see `corpus.rs`), before any case reaches a lane.
 
 use super::Case;
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,16 +48,26 @@ impl DomainTable {
         }))
     }
 
+    /// The table's domain names, in table order, for tests.
     #[cfg(test)]
     pub(super) fn domain_names(&self) -> Vec<String> {
         self.domains.keys().cloned().collect()
     }
 
+    /// Whether the table knows this category. The suite loader uses it to
+    /// check the `product_categories` mapping against the partition.
     pub(super) fn has_category(&self, category: &str) -> bool {
         self.category_domain.contains_key(category)
     }
 
     /// Check every case's tags against the table and fill each case's domain.
+    ///
+    /// With no table, a case that declares a category or domain is an error:
+    /// the tags only mean something to select against. With a table, every
+    /// case must declare a category the table knows, and a case that also
+    /// writes a domain must write the one its category belongs to. On success
+    /// each case's `domain` field is filled from the table, so `select` never
+    /// has to consult the table again.
     pub(super) fn tag_cases(table: Option<&Self>, cases: &mut [Case]) -> Result<(), String> {
         for case in cases {
             let Some(table) = table else {
@@ -89,15 +104,23 @@ impl DomainTable {
     }
 }
 
+/// The selector arguments of one `faber corpus` invocation, in the shape the
+/// command hands them down. All lists are optional and unordered; `is_empty`
+/// decides whether selection applies at all.
 #[derive(Default)]
 pub(super) struct Selectors {
+    /// `--domain` values.
     pub domains: Vec<String>,
+    /// `--category` values.
     pub categories: Vec<String>,
+    /// `--case` values, naming case ids exactly.
     pub cases: Vec<String>,
+    /// `--filter`, matched as a substring of the case id.
     pub filter: Option<String>,
 }
 
 impl Selectors {
+    /// True when no selector was given: selection keeps every case.
     pub(super) fn is_empty(&self) -> bool {
         self.domains.is_empty()
             && self.categories.is_empty()
@@ -115,6 +138,13 @@ pub(super) enum SelectionError {
 
 /// Select the union of the named domains, categories, case ids and filter
 /// substring, keeping suite order.
+///
+/// Every selector name is validated before any case is dropped: an unknown
+/// domain, category or case id is a usage error, so a misspelled selector can
+/// never read as an empty suite. Selectors that are all valid but together
+/// match no case are the distinct `Empty` error. Both kinds exit as usage in
+/// the caller; domain and category selectors additionally require a suite
+/// whose `corpus.toml` defines `[domains]`.
 pub(super) fn select(
     cases: Vec<Case>,
     table: Option<&DomainTable>,
