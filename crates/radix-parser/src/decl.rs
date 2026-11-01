@@ -1144,6 +1144,7 @@ impl Parser {
                 body,
                 annotations: Vec::new(),
                 leading_trivia: Vec::new(),
+                kernel_head,
             },
             kernel_mode,
         ))
