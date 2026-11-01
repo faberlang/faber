@@ -5,7 +5,7 @@
 //!
 //! This crate is the authority; the runtime copy is expected to become a
 //! generated or committed artifact. Pure functions only: no I/O, no locale
-//! lookup (the caller supplies [`DisplayTokens`] for the words that vary by
+//! lookup (the caller supplies `DisplayTokens` for the words that vary by
 //! locale).
 
 use crate::display_tokens::DisplayTokens;

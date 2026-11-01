@@ -12,7 +12,7 @@
 //!
 //! Unlike the runtime original, this copy carries no `Valor` coupling: the
 //! runner extracts instans values from concrete `Value` via
-//! [`Instans::from_rfc3339`] and [`Instans::from_epoch_integer`]. Other
+//! `Instans::from_rfc3339` and `Instans::from_epoch_integer`. Other
 //! targets port these rules rather than linking this crate: see
 //! `radix-hir-python/src/instans.rs` and `radix-mir-sexp/src/instans.rs`.
 //!

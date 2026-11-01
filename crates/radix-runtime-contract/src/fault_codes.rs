@@ -6,7 +6,7 @@
 //! translated. The number exists for surfaces that cannot carry a name: exit
 //! classes, wire records, and cross-process reporting.
 //!
-//! KEEP IN SYNC: `runtime/c/faber.h` repeats [`FAULT_CODES`] as a static table
+//! KEEP IN SYNC: `runtime/c/faber.h` repeats `FAULT_CODES` as a static table
 //! (verified by `c_runtime_carries_every_registered_fault_code`).
 
 /// One registered fault variant and the code that identifies it forever.

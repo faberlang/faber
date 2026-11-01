@@ -5,7 +5,7 @@
 //! `true`/`false`/`none`/`tuple` and Latin code prints
 //! `verum`/`falsum`/`nihil`/`iuncta`. This crate has no locale-pack
 //! dependency; `radix-module` builds a value from a pack row set
-//! (`display_tokens_from_pack`), falling back to [`DisplayTokens::latin`]
+//! (`display_tokens_from_pack`), falling back to `DisplayTokens::latin`
 //! for a missing row.
 
 /// The four output tokens of one locale.

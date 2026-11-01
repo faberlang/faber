@@ -9,8 +9,8 @@
 //! time — so any drift changes what the same program prints depending on
 //! how it was run.
 //!
-//! The shape helpers ([`tensor_dim_non_negative`],
-//! [`tensor_shape_element_count`], [`tensor_flat_offset`]) are the one
+//! The shape helpers (`tensor_dim_non_negative`,
+//! `tensor_shape_element_count`, `tensor_flat_offset`) are the one
 //! shared implementation of the shape math: a dimension-sign check, a
 //! checked element-count product, and a row-major flat offset for a
 //! contiguous shape (the runtime's strided views build on the same shape

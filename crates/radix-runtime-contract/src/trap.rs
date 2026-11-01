@@ -15,10 +15,10 @@
 //! ## The trap line
 //!
 //! A Faber-raised failure prints exactly one line on stderr, `error: <text>`
-//! (see [`trap_line`]), then exits with its class from [`TRAP_TABLE`]. The
+//! (see `trap_line`), then exits with its class from `TRAP_TABLE`. The
 //! explicit program abort (`mori`, a failed `adfirma`, an unhandled failable
 //! call in `main`) keeps its own `abort: <text>` line and exits with the class
-//! its reason selects (see [`abort_exit_class`]). Output written before the
+//! its reason selects (see `abort_exit_class`). Output written before the
 //! failure is kept.
 //!
 //! When per-issue codes land the trap line becomes `error[F####]: <text>`.
@@ -34,7 +34,7 @@
 //!
 //! ## The trap text
 //!
-//! The words of a Faber-raised failure are defined once, in [`text`]. The
+//! The words of a Faber-raised failure are defined once, in `text`. The
 //! runner, the clif lowering and the clif runtime all take their message from
 //! there, so the same trap reads the same on every route.
 //!
