@@ -2948,6 +2948,35 @@ fn run_accepts_a_fitting_constant_argument_for_a_narrow_parameter() {
 }
 
 #[test]
+fn run_loop_exits_with_resource_scopes_preserves_outer_conversation() {
+    let file = write_single_file(
+        "loop-resource-cleanup",
+        r#"+++
+locale = "la"
++++
+incipit {
+    sit sermo keeper ← ad 'runtime:echo' ("outer")
+    itera ab 0 ‥ 2 sit i {
+        sit sermo iteration ← ad 'runtime:echo' ("inner")
+        si i ≡ 0 {
+            perge
+        }
+        rumpe
+    }
+    nota keeper ↦ textus
+}
+"#,
+    );
+
+    let (stdout, stderr, status) =
+        run_faber_status(&["run", file.to_str().expect("utf8 source path")]);
+    assert!(
+        status.success(),
+        "resource loop exits must run successfully:\n{stderr}"
+    );
+    assert_eq!(stdout, "outer\n");
+}
+#[test]
 fn run_panic_prints_abort_reason_to_stderr_and_exits_seventy() {
     // `faber run` surfaces a runner abort the way the runner's own
     // `StdioHost::abort` does: `abort: <message>` on stderr, exit 70 (the
