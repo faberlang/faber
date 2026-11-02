@@ -669,6 +669,36 @@ fn text_bool_and_strs_materialize_through_the_exports() {
 }
 
 #[test]
+fn console_dimensions_reply_uses_the_shared_headered_aggregate_shape() {
+    let handle = open("consolum:metire");
+    assert!(handle > 0, "open returned {handle}");
+    let boxed = __faber_clif_v1_sermo_materialize_valor(
+        crate::test_arena_ptr(),
+        handle,
+        std::ptr::null_mut(),
+    );
+    let value = unsafe { boxed.as_ref() }.expect("the dimensions are an aggregate value");
+    assert_eq!(value.tag, crate::TAG_LIST);
+    let dimensions = super::list_elements(value.bits);
+    assert_eq!(dimensions.len(), 2, "the reply is [columns, rows]");
+    for (index, &(tag, bits)) in dimensions.iter().enumerate() {
+        let dimension = unsafe { (bits as *const crate::Present).as_ref() }
+            .expect("each scalar list element is present");
+        assert_eq!(tag, crate::TAG_OPT, "dimension {index} is boxed");
+        assert_eq!(
+            dimension.tag,
+            crate::TAG_INT,
+            "dimension {index} is numerus"
+        );
+        assert!(dimension.bits >= 0, "dimension {index} is nonnegative");
+    }
+    assert_eq!(
+        __faber_clif_v1_sermo_failed(crate::test_arena_ptr(), handle),
+        0
+    );
+}
+
+#[test]
 fn a_byte_reply_materializes_as_b8_elements() {
     let (_temp, path) = temp_path("bytes");
     std::fs::write(&path, [0xde, 0xad, 0xbe, 0xef]).expect("write the byte fixture");
@@ -1000,6 +1030,24 @@ fn the_fault_record_carries_kind_and_path() {
     let record = __faber_clif_v1_sermo_fault_record(crate::test_arena_ptr(), handle);
     let present = unsafe { record.as_ref() }.expect("the fault is a boxed record");
     assert_eq!(present.tag, crate::TAG_MAP);
+    let fault_map = present.bits as *mut crate::Map;
+    assert_eq!(
+        unsafe { crate::__faber_clif_v1_map_len(crate::test_arena_ptr(), fault_map) },
+        2,
+        "the shared fault record contains only kind and path"
+    );
+    assert_eq!(
+        unsafe {
+            crate::__faber_clif_v1_map_has(
+                crate::test_arena_ptr(),
+                fault_map,
+                crate::TAG_TEXT,
+                text_handle(b"message"),
+            )
+        },
+        0,
+        "no platform message crosses in the fault record"
+    );
     let kind = unsafe {
         crate::__faber_clif_v1_map_get(
             crate::test_arena_ptr(),
