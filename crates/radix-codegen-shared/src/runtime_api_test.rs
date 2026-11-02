@@ -741,8 +741,11 @@ fn the_go_sermo_rows_spell_as_the_flat_rt_names() {
         (&SERMO_READ_AS, "rt.SermoReadAs"),
         (&SERMO_READ_AS_RESULT, "rt.SermoReadAsResult"),
         (&SERMO_DRAIN_RESULT, "rt.SermoDrainResult"),
+        (&SERMO_READ_ALL, "rt.SermoReadAll"),
+        (&SERMO_READ_LINE, "rt.SermoReadLine"),
     ] {
         assert_eq!(spell_any(Target::HirGo, row), spelled);
+        assert!(TABLE.contains(row));
         match row.name {
             "Sermo" | "Meus" | "Tuus" | "Scrinium" | "Status" => {
                 assert_eq!(row.targets, &[Target::HirGo, Target::HirTypeScript]);
