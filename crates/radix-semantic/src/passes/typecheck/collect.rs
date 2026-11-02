@@ -697,7 +697,7 @@ impl TypeChecker<'_> {
     /// namespace and trust sets before target checking, allowing later interop
     /// checks to admit unchecked member use. A conflicting build target appends
     /// the import-target diagnostic without undoing those entries.
-    /// FHIR analysis defers target binding to the artifact consumer; without an
+    /// Common checking and FHIR analysis defer target binding; without an
     /// interner, the mismatch check is also skipped. No imported module is loaded
     /// or executed here; `import_target.rs` owns target-spelling comparison.
     fn collect_target_import(&mut self, import: &radix_hir::HirImport, span: radix_lexer::Span) {
@@ -705,9 +705,8 @@ impl TypeChecker<'_> {
             self.import_receivers.insert(import_item.def_id);
             self.trusted_imports.insert(import_item.def_id);
         }
-        // A FHIR artifact is written for no build target, so analysis for it
-        // never binds the program; the consumer's qualification does.
-        if self.target == radix_target::Target::HirFhir {
+        // Neither common checking nor artifact production selects a build target.
+        if !self.check_backend || self.target == radix_target::Target::HirFhir {
             return;
         }
         let Some(interner) = self.interner else {

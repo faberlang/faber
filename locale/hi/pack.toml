@@ -2013,10 +2013,6 @@ help = "अभिव्यक्ति का प्रकार अपेक्
 message = "intervallum clamp ऑपरेंड का प्रकार मेल नहीं खाता"
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
 
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra के लिए intervallum रेंज आवश्यक है"
-help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "इंडेक्स आकार असंगत हैं"
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"

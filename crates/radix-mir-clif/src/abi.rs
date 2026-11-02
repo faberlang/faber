@@ -969,6 +969,12 @@ pub const DEC_BINARY: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr, I32],
     ret: Some(Ptr),
 };
+/// Exact sum of a decimal list, as a decimal handle.
+pub const LIST_SUM_DEC: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_sum_dec",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
 /// `-value` over a decimal.
 pub const DEC_NEG: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dec_neg",
@@ -1470,6 +1476,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DEC_STORED,
     DEC_INT,
     DEC_BINARY,
+    LIST_SUM_DEC,
     DEC_NEG,
     DEC_COMPARE,
     DEC_STORE,

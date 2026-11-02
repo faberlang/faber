@@ -749,6 +749,9 @@ mod proba_runner_test;
 #[path = "../package_test.rs"]
 mod tests;
 
+#[cfg(all(test, feature = "hir-go"))]
+mod go_struct_error_test;
+
 #[cfg(test)]
 #[path = "../package_text_contract_test.rs"]
 mod text_contract_tests;

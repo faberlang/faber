@@ -2001,10 +2001,6 @@ help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 message = "عدم تطابق في intervallum clamp operand type"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "{intra} يتطلب intervallum range"
-help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes غير متوافقة"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"

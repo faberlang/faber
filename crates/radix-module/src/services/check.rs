@@ -4,7 +4,9 @@
 //! permissive-check flag. Peel frontmatter, resolve the reader, lex/parse, analyze
 //! CLI annotations, then run semantic analysis without code generation. Parser
 //! recovery can retain independent items for more diagnostics, but parse errors
-//! always make the check fail. Permissive mode downgrades only the semantic kinds
+//! always make the check fail. Common checking does not select a backend;
+//! callers may explicitly request backend-dependent semantic refusals.
+//! Permissive mode downgrades only the semantic kinds
 //! selected by `SemanticErrorKind::is_permissive_check_downgrade`.
 //!
 //! An existing file name enables import-contract discovery, which can read
@@ -99,8 +101,9 @@ pub fn check_diagnostics_for_source_with_locale_pack(
 /// locale fails rather than silently reading another surface. `templates` is
 /// cloned into the consumer's semantic/import context; `None` leaves its
 /// semantic templates unset. The config also accompanies import discovery, but
-/// the consumer's semantic target is chosen here from the first target-native
-/// import, falling back to Rust, rather than from the configured build target.
+/// its build target does not qualify the consumer. Common checking never infers
+/// a backend from imports or implicitly selects Rust. Use
+/// `check_diagnostics_for_source_with_backend` for backend-dependent refusals.
 ///
 /// Source-load, locale, lexing, CLI, import-locale, and semantic failures return
 /// diagnostics in the result. Recovered parse errors remain fatal even if the
@@ -117,6 +120,29 @@ pub fn check_diagnostics_for_source_with_config(
     templates: Option<&std::collections::BTreeMap<String, String>>,
     locale_config: &crate::driver::Config,
 ) -> CheckDiagnosticsResult {
+    check_diagnostics_for_source_with_backend(name, source, permissive, code_pack, templates, locale_config, None)
+}
+
+/// Check common semantics and optionally qualify backend-dependent checks.
+///
+/// `backend == None` has the same contract as `check_diagnostics_for_source_with_config`.
+/// `Some(target)` explicitly enables native-import binding, target availability,
+/// resource-capability checks, and the legacy Rust borrow policy when applicable.
+/// FHIR keeps its existing artifact policy, including deferred native-import binding.
+/// The target is never inferred from source or taken from `locale_config.target`.
+/// Locale/import discovery and permissive policy otherwise match common checking.
+/// This semantic-only qualification emits no code and does not prove backend
+/// availability, MIR lowerability, or successful target-toolchain compilation.
+#[must_use]
+pub fn check_diagnostics_for_source_with_backend(
+    name: &str,
+    source: &str,
+    permissive: bool,
+    code_pack: Option<&crate::locale::LocalePack>,
+    templates: Option<&std::collections::BTreeMap<String, String>>,
+    locale_config: &crate::driver::Config,
+    backend: Option<crate::codegen::Target>,
+) -> CheckDiagnosticsResult {
     // Reader-locale suggestions wait until the check result is known: an
     // edit-distance guess is shown only where an error sits at its span.
     let mut locale_candidates = Vec::new();
@@ -127,6 +153,7 @@ pub fn check_diagnostics_for_source_with_config(
         code_pack,
         templates,
         locale_config,
+        backend,
         &mut locale_candidates,
     );
     let kept = crate::diagnostics::Diagnostic::filter_locale_suggestions(locale_candidates, &result.diagnostics);
@@ -205,6 +232,7 @@ fn check_source_deferring_locale(
     code_pack: Option<&crate::locale::LocalePack>,
     templates: Option<&std::collections::BTreeMap<String, String>>,
     locale_config: &crate::driver::Config,
+    backend: Option<crate::codegen::Target>,
     locale_candidates: &mut Vec<crate::diagnostics::Diagnostic>,
 ) -> CheckDiagnosticsResult {
     let mut diagnostics = Vec::new();
@@ -289,18 +317,10 @@ fn check_source_deferring_locale(
         return CheckDiagnosticsResult { diagnostics, success: false };
     }
 
-    // A program bound to a target by a target-native import is checked for
-    // that target: `check` has no build target of its own to compare.
-    let check_target = program
-        .statements
-        .iter()
-        .find_map(|stmt| match &stmt.kind {
-            crate::syntax::StmtKind::Import(decl) => decl.target.as_ref(),
-            _ => None,
-        })
-        .and_then(|word| crate::codegen::Target::from_import_word(interner.resolve(word.name)))
-        .unwrap_or(crate::codegen::Target::HirRust);
-    let mut pass_config = crate::semantic::PassConfig::for_target(check_target);
+    let mut pass_config = backend.map_or_else(
+        crate::semantic::PassConfig::for_checking,
+        crate::semantic::PassConfig::for_target,
+    );
     // WHY: same pack seam as `cmd_check` — the resolved reader pack must reach
     // the semantic passes so localized intrinsic surfaces resolve to their
     // canonical registry names instead of falling through the unknown-method

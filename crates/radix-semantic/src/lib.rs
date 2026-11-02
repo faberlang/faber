@@ -422,6 +422,10 @@ pub struct PassConfig {
     /// Target identity used by target-tagged checks and rewrite policy; it does
     /// not prove a backend feature is compiled in or an output route exists.
     pub target: Target,
+    /// Defer backend-dependent import, availability, and capability refusals.
+    /// Common checking sets this without selecting an execution backend; `target`
+    /// still controls HIR rewrite policy. Declared access/mode checks always run.
+    pub defer_backend_checks: bool,
     /// Select the legacy combined mode/borrow path instead of mode-only checks.
     /// Both consume the same region facts; mode checks are never disabled.
     pub borrow_analysis: bool,
@@ -499,6 +503,7 @@ impl PassConfig {
     pub fn base() -> Self {
         Self {
             target: Target::HirFaber,
+            defer_backend_checks: false,
             borrow_analysis: false,
             exhaustiveness: true,
             lint: true,
@@ -516,6 +521,21 @@ impl PassConfig {
             deny_kernel_tiers: false,
             infer_kernel_helpers: false,
         }
+    }
+
+    /// Check common semantics without qualifying an execution backend.
+    ///
+    /// Retains authored HIR using the source-preserving rewrite policy, but
+    /// unlike `base` does not treat Faber as the backend for import bindings,
+    /// target-qualified availability, or resource capabilities. Unqualified
+    /// availability and declared access/mode checks remain active. Consumers
+    /// needing backend refusals must explicitly use `for_target` or the driver
+    /// qualification boundary; success here is not an emission guarantee.
+    #[must_use]
+    pub fn for_checking() -> Self {
+        let mut config = Self::base();
+        config.defer_backend_checks = true;
+        config
     }
 
     /// Construct the baseline tagged with `target` for legacy single-shot callers.

@@ -29,8 +29,9 @@ mod verify;
 
 /// Semantic check policy and locale-advisory normalization from `check`.
 pub use check::{
-    CheckDiagnosticsResult, check_diagnostics_for_source, check_diagnostics_for_source_with_config,
-    check_diagnostics_for_source_with_locale_pack, normalize_locale002_notes, source_declares_locale,
+    CheckDiagnosticsResult, check_diagnostics_for_source, check_diagnostics_for_source_with_backend,
+    check_diagnostics_for_source_with_config, check_diagnostics_for_source_with_locale_pack, normalize_locale002_notes,
+    source_declares_locale,
 };
 /// Parser-independent command intent carriers owned by `commands`.
 pub use commands::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand, VerifyCommand};
@@ -57,6 +58,10 @@ pub use targets::{
 };
 /// Source aspect-verification results and checker integration owned by `verify`.
 pub use verify::{VerifySourceResult, verify_source, verify_source_with_config};
+
+#[cfg(test)]
+#[path = "check_backend_test.rs"]
+mod check_backend_test;
 
 #[cfg(test)]
 #[path = "services_test.rs"]

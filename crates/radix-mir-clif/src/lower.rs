@@ -31,6 +31,7 @@ use crate::abi::{self, AbiTy, RuntimeSymbol};
 
 mod closure;
 mod convert;
+mod decimal_methods;
 mod entry_shims;
 mod jit;
 mod lift;
@@ -2288,6 +2289,13 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         match (op, rep) {
             (
+                MirCollectionOp::Absolute
+                | MirCollectionOp::Signum
+                | MirCollectionOp::Minimum
+                | MirCollectionOp::Maximum,
+                Rep::Dec,
+            ) => self.collection_decimal(destination, op, args, handle),
+            (
                 MirCollectionOp::Floor
                 | MirCollectionOp::Ceiling
                 | MirCollectionOp::Round
@@ -3419,6 +3427,7 @@ impl FunctionLower<'_, '_> {
                     self.call_runtime(&abi::LIST_SUM_F64, &[handle])?,
                     Rep::Float,
                 ),
+                Rep::Dec => (self.call_runtime(&abi::LIST_SUM_DEC, &[handle])?, Rep::Dec),
                 _ => return Err(Decline::new("sum of a non-number list")),
             }
         };

@@ -2045,10 +2045,6 @@ help = "使表达式类型与期望类型一致"
 message = "intervallum clamp operand 类型不匹配"
 help = "使表达式类型与期望类型一致"
 
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra 需要一个 intervallum range"
-help = "使表达式类型与期望类型一致"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes 不兼容"
 help = "使表达式类型与期望类型一致"

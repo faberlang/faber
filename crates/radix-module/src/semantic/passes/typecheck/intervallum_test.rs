@@ -169,8 +169,8 @@ fn textus_intra_range_rejects() {
 
 #[test]
 fn membership_scalar_rhs_is_not_a_range() {
-    // The keyword form `1 intra 2` retired with MG-1c; its glyph form takes
-    // the collection rule, so a scalar right operand is not a range.
+    // A scalar right operand uses collection admission rather than the
+    // range-bound validation selected for an interval right operand.
     let source = r#"incipit { si 1 ∈ 2 { nota "bad" } }"#;
     rejects_with_issue(&compile(source), "membership_requires_collection");
 }
