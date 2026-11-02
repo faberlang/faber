@@ -1,3 +1,8 @@
+//! Derive target-neutral kernel signatures and resource bindings from MIR and layout facts.
+//!
+//! Kernel form selection preserves shared resource and dispatch contracts; backend emission and
+//! device execution remain the consumers' responsibility.
+
 use crate::{
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirFunction, MirIntrinsic,
     MirLayoutKind, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase,
@@ -2323,10 +2328,12 @@ impl MirKernelSignature {
         allow_host_owned_tensor_entry: bool,
     ) -> Result<Self, MirAbiError> {
         let vector = vector_param_layout(param.ty, validation)?;
-        // A by-value vector is a count-one input resource, not an elementwise
-        // buffer. As in the multi-input arm, its lanes are read together and
-        // the returned scalar or tensor owns the output extent independently.
+        let scalar_return = Self::is_kernel_scalar_type(function.return_ty, validation)?;
+        // A scalar result owns a one-element output and one invocation, just
+        // as in the multi-input arm. A by-value vector also owns its input
+        // extent independently of the return.
         if vector.is_none()
+            && !scalar_return
             && !kernel_has_collection_op(function, |_| true)
             && !validation
                 .types
@@ -2351,13 +2358,11 @@ impl MirKernelSignature {
         let return_element_count = buffer_element_count(function.return_ty, validation)?;
         if vector.is_none() {
             require_same_element_type(param_element_ty, return_element_ty, validation)?;
-            // The return-buffer equality law (shared with the multi-input arm):
-            // the input and output buffers are flat views of the same element
-            // count, so a host can assume one elementwise shape across bindings.
-            // A rectangular transpose's `[M,N]` and `[N,M]` shapes both hold the
-            // flat `M·N` count, so it passes here; genuinely size-changing
-            // kernels fail closed with the elementwise-only diagnostic.
-            if param_element_count != return_element_count {
+            // Tensor returns retain the multi-input arm's flat element-count
+            // equality law. A rectangular transpose preserves that count;
+            // only a scalar return may use a one-element output for a larger
+            // input buffer.
+            if !scalar_return && param_element_count != return_element_count {
                 return Err(MirAbiError::new(ERR_KERNEL_IO_ELEMENT_MISMATCH));
             }
         }
