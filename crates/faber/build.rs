@@ -1,8 +1,10 @@
-//! Compress `locale/<id>/pack.toml` into `OUT_DIR` gzip artifacts.
+//! Compile `locale/<id>/pack.toml` into validated postcard pack images.
 //!
-//! The eight language packs are the authoring source of truth. The `faber`
-//! binary embeds the compressed bytes and decompresses only the selected
-//! locale at runtime.
+//! The eight language packs are the authoring source of truth. The build
+//! parses and validates each pack with the same loader the driver uses and
+//! embeds the compiled rows; the `faber` binary decodes the selected
+//! locale's image and rebuilds its derived caches at runtime. A pack that
+//! fails validation fails the build here, not at first runtime use.
 //!
 //! It embeds the `faber explain` reference: every corpus exemplum whose
 //! frontmatter declares `explains = [...]`, plus `legacy-redirects.toml`.
@@ -42,7 +44,7 @@ fn main() {
     });
 
     for locale in LOCALES {
-        compress_pack(&locale_root, &artifact_dir, locale);
+        compile_pack(&locale_root, &artifact_dir, locale);
     }
 
     embed_reference(&manifest_dir.join("../../corpus"), &out_dir);
@@ -369,21 +371,20 @@ fn declares_explains(path: &Path) -> bool {
         .any(|line| line.starts_with("explains ="))
 }
 
-fn compress_pack(locale_root: &Path, artifact_dir: &Path, locale: &str) {
-    let src = locale_root.join(locale).join("pack.toml");
-    println!("cargo:rerun-if-changed={}", src.display());
-    let raw = fs::read(&src).unwrap_or_else(|err| {
-        panic!("read reader pack {}: {err}", src.display());
+fn compile_pack(locale_root: &Path, artifact_dir: &Path, locale: &str) {
+    let pack_dir = locale_root.join(locale);
+    let src = pack_dir.join("pack.toml");
+    // Watch the whole locale directory: pack validation also checks the
+    // exemplar files referenced relative to the pack.
+    println!("cargo:rerun-if-changed={}", pack_dir.display());
+    let pack = radix_semantic::locale::LocalePack::from_toml_path(&src).unwrap_or_else(|err| {
+        panic!("reader pack {} failed validation: {err}", src.display());
     });
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
-    encoder.write_all(&raw).unwrap_or_else(|err| {
-        panic!("gzip {locale}: {err}");
+    let bytes = postcard::to_allocvec(&pack.to_image()).unwrap_or_else(|err| {
+        panic!("serialize pack image {locale}: {err}");
     });
-    let gz = encoder.finish().unwrap_or_else(|err| {
-        panic!("gzip finish {locale}: {err}");
-    });
-    let dest = artifact_dir.join(format!("{locale}.pack.toml.gz"));
-    fs::write(&dest, gz).unwrap_or_else(|err| {
+    let dest = artifact_dir.join(format!("{locale}.pack.postcard"));
+    fs::write(&dest, bytes).unwrap_or_else(|err| {
         panic!("write {}: {err}", dest.display());
     });
 }

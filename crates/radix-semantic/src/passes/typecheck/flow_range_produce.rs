@@ -90,9 +90,8 @@ pub(super) fn hi_const(range: &IntRange) -> Option<i128> {
 }
 
 /// `value ≥ x ≥ lo` (`>` when either step is strict).
-fn lower_through(strict: bool, via: &Option<Endpoint>) -> Option<Endpoint> {
-    via.as_ref()
-        .map(|endpoint| Endpoint::new(endpoint.key.clone(), strict || endpoint.strict))
+fn lower_through(strict: bool, via: Option<&Endpoint>) -> Option<Endpoint> {
+    via.map(|endpoint| Endpoint::new(endpoint.key.clone(), strict || endpoint.strict))
 }
 
 impl TypeChecker<'_> {
@@ -363,7 +362,7 @@ impl TypeChecker<'_> {
                 }
                 IntRange {
                     lo: Some(Endpoint::new(BoundKey::Const(0), false)),
-                    hi: lower_through(true, &divisor.hi),
+                    hi: lower_through(true, divisor.hi.as_ref()),
                 }
             }
             HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs) => {
@@ -412,8 +411,11 @@ impl TypeChecker<'_> {
                     lo: shifted(&lhs.lo),
                     // `e ≤ K` gives `e - c < K` for a positive `c`; a relation
                     // has no offset form, so a non-positive `c` drops it.
-                    hi: shifted(&lhs.hi)
-                        .or_else(|| (shift >= 1).then(|| lower_through(true, &lhs.hi)).flatten()),
+                    hi: shifted(&lhs.hi).or_else(|| {
+                        (shift >= 1)
+                            .then(|| lower_through(true, lhs.hi.as_ref()))
+                            .flatten()
+                    }),
                 }
             }
             _ => IntRange::default(),
@@ -551,13 +553,13 @@ impl TypeChecker<'_> {
         let inclusive = matches!(kind, HirRangeKind::Inclusive);
         // Ascending: start ≤ i, and i < end (i ≤ end when inclusive).
         let ascending = IntRange {
-            lo: lower_through(false, &start.lo),
-            hi: lower_through(!inclusive, &end.hi),
+            lo: lower_through(false, start.lo.as_ref()),
+            hi: lower_through(!inclusive, end.hi.as_ref()),
         };
         // Descending: i ≤ start, and end < i (end ≤ i when inclusive).
         let descending = IntRange {
-            lo: lower_through(!inclusive, &end.lo),
-            hi: lower_through(false, &start.hi),
+            lo: lower_through(!inclusive, end.lo.as_ref()),
+            hi: lower_through(false, start.hi.as_ref()),
         };
         let ascends = matches!((hi_const(&start), lo_const(&end)), (Some(s), Some(e)) if s <= e);
         let descends = matches!((lo_const(&start), hi_const(&end)), (Some(s), Some(e)) if s > e);
@@ -717,14 +719,14 @@ fn flipped(op: HirBinOp) -> HirBinOp {
 fn upper_from(bound: &IntRange, strict: bool) -> IntRange {
     IntRange {
         lo: None,
-        hi: lower_through(strict, &bound.hi),
+        hi: lower_through(strict, bound.hi.as_ref()),
     }
 }
 
 /// `x > y` / `x ≥ y` from `y`'s lower bound: `x` is above it too.
 fn lower_from(bound: &IntRange, strict: bool) -> IntRange {
     IntRange {
-        lo: lower_through(strict, &bound.lo),
+        lo: lower_through(strict, bound.lo.as_ref()),
         hi: None,
     }
 }

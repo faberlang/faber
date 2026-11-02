@@ -1363,6 +1363,33 @@ fn check_air_installs_the_embedded_library_fallback() {
 }
 
 #[test]
+fn convert_installs_embedded_library_fallback_and_probes_input() {
+    let cli = Cli::try_parse_from(["faber", "convert", "--to", "la", "src/main.fab"])
+        .expect("parse convert with input");
+    let command = cli.command.expect("convert subcommand");
+    let (flag, probe) = command.library_home_inputs();
+    assert_eq!(flag, None, "convert has no explicit library-home flag");
+    assert_eq!(
+        probe.as_deref(),
+        Some(std::path::Path::new("src/main.fab")),
+        "convert must probe its input for the manifest library home"
+    );
+    assert!(
+        command.installs_embedded_library_fallback(),
+        "convert must install the embedded library fallback"
+    );
+
+    let cli = Cli::try_parse_from(["faber", "convert", "--to", "la", "--stdin"])
+        .expect("parse convert stdin");
+    assert!(
+        cli.command
+            .expect("convert stdin subcommand")
+            .installs_embedded_library_fallback(),
+        "stdin conversion also resolves Norma imports"
+    );
+}
+
+#[test]
 fn verify_probes_its_input_for_the_manifest_library_home() {
     // `verify` is a gated single-file command; its input path must reach the
     // manifest walk, or a package's `[paths] library_home` is ignored for it.
