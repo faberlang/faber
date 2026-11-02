@@ -18,9 +18,12 @@
 //! definition bindings when a block ends; resolved HIR IDs distinguish the locals.
 //!
 //! Unsupported forms record errors, and delegated failures may leave partial construction. This
-//! visitor returns no success token and does not undo builder changes. `lower.rs` supplies body entry
-//! and final terminators and validates the complete program. Runtime release and delivery calls are
-//! represented in MIR, not executed here; no files or processes are accessed.
+//! visitor returns no success token and does not undo builder changes. In particular, a child
+//! returning no operand does not by itself stop block traversal if the frontier is still open;
+//! callers must inspect accumulated errors rather than equating continued traversal with success.
+//! `lower.rs` supplies body entry and final terminators and validates the complete program. Runtime
+//! release and delivery calls are represented in MIR, not executed here; no files or processes are
+//! accessed.
 
 #[allow(clippy::wildcard_imports)]
 // Shared builder operations and HIR/MIR vocabulary are defined by the parent lowering module.
@@ -36,6 +39,8 @@ impl HirVisitor for FunctionBuilder<'_> {
     /// An open exit releases the scope; a closed handled/trapped exit preserves it for handler
     /// construction. Other closed exits pop the bookkeeping scope without emitting another release.
     /// Child errors remain on the builder; this hook produces no block result and validates no MIR.
+    /// Resource-scope depth is captured before the push so normal fall-through releases only this
+    /// block's resources. The release helpers, not HIR traversal order, determine cleanup order.
     fn visit_block(&mut self, block: &HirBlock) {
         if block.breakable.is_some() {
             self.lower_breakable_block(block, block.span);
@@ -64,21 +69,23 @@ impl HirVisitor for FunctionBuilder<'_> {
         } else if !self.handlers.is_empty() || !self.traps.is_empty() {
             // Preserve this block's scopes for edge-specific handler/trap cleanup.
         } else {
-            // A return or nonlocal loop edge has already selected cleanup; discard only scopes
-            // introduced by this block, never an enclosing lexical scope.
+            // A sealed exit cannot accept release statements here. Discard only scopes introduced
+            // by this block, never an enclosing lexical scope.
             self.drop_inner_resource_scopes(resource_depth);
         }
     }
 
     /// Lower a statement using the active return, loop-control, resource, and delivery contexts.
     ///
-    /// A closed frontier records an unsupported-lowering error and is left unchanged. Captured
+    /// A closed frontier records an unsupported-lowering error and remains closed. Captured
     /// value returns store to a term local and jump to its continuation; reduction value returns
     /// fold before continuing; ordinary returns perform shape/device-exit work and seal the block.
     /// A valueless return is rejected in a captured term, and thread returns remain unsupported.
     /// Other failures come from delegated lowering and may leave partial MIR. Non-no-op statements
     /// reaching the common epilogue request the device delivery check, which itself needs an open
-    /// frontier in an active delivery region.
+    /// frontier in an active delivery region. A valueless ordinary return emits `Return(None)`;
+    /// it is not a return of the unit constant and does not request a return-value shape check.
+    /// Merely having a reduction-fold context does not redirect a valueless return.
     ///
     /// Guard clauses are visited independently in source order, so a later clause still runs after
     /// an earlier clause whose body falls through.
@@ -94,6 +101,8 @@ impl HirVisitor for FunctionBuilder<'_> {
                 // Register after initialization so resource bookkeeping can use the installed
                 // binding and its resolved storage type, rather than the optional source annotation.
                 self.lower_local(local, stmt.span);
+                // Only an installed resource-bearing binding is recorded; a failed initializer
+                // need not have created one. This hook still relies on the lowerer's error list.
                 self.record_resource_local(local.def_id);
             }
             HirStatementKind::Expr(expr) => self.visit_expr(expr),
@@ -185,7 +194,8 @@ impl HirVisitor for FunctionBuilder<'_> {
     /// writebacks are preserved. All other forms delegate to value lowering. The caller must supply
     /// an open frontier and typed HIR; failures remain in builder state, not a visitor return value.
     /// This hook adds no delivery check of its own: the enclosing `visit_stmt` supplies that boundary
-    /// so a nested expression is not itself treated as another statement.
+    /// so a nested expression is not itself treated as another statement. Nested blocks still own
+    /// their lexical resource scopes even when their final value is discarded by this visitor.
     fn visit_expr(&mut self, expr: &HirExpression) {
         match expr.kind {
             HirExpressionKind::Assign(_, _) => {
