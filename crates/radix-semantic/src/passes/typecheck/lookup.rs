@@ -658,9 +658,10 @@ impl TypeChecker<'_> {
 
     /// Whether an availability gate's target spelling names the backend this
     /// check runs for, using an exact match against its availability aliases.
-    /// No parsing, case folding, or feature-availability check occurs here.
+    /// Deferred backend checks never match. No parsing, case folding, or
+    /// feature-availability check occurs here.
     pub(super) fn target_name_matches(&self, target: &str) -> bool {
-        self.target.availability_spellings().contains(&target)
+        self.check_backend && self.target.availability_spellings().contains(&target)
     }
 
     /// Extract a struct identity through aliases, inference, references, and applied bases.
