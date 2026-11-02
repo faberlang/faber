@@ -544,11 +544,9 @@ fn mlp_loss_gelu_function(types: &mut TypeTable) -> MirFunction {
     function
 }
 
-/// A device-function loop currently cannot be split into recipe subchains. The refusal names
-/// iteration and points callers at the lane-form kernel path instead of reporting only generic
-/// control flow.
+/// Unbounded static control flow fails with a bounded-expansion refusal and a fix path.
 #[test]
-fn device_function_range_control_flow_decomposes() {
+fn device_function_range_control_flow_unbounded_is_refused() {
     let mut types = TypeTable::new();
     let return_ty = f32_ty(&mut types);
     let span = test_span();
@@ -597,7 +595,7 @@ fn device_function_range_control_flow_decomposes() {
     ];
 
     let error = decompose_kernel_function(&function, &MirValidationContext::new(&types))
-        .expect_err("a range-loop-shaped CFG is not decomposable yet");
+        .expect_err("an infinite static loop must not expand forever");
     assert!(error.message.contains("range loop"), "{}", error.message);
     assert!(
         error.message.contains("lane-form kernel"),
@@ -3630,3 +3628,6 @@ fn a_returned_output_parameter_keeps_the_return_form_surface() {
     assert_eq!(decomposition.subchains[1].output_param, None);
     assert_eq!(decomposition.subchains[1].outputs, vec![MirLocalId(4)]);
 }
+
+#[path = "kernel_decomposition/range_test.rs"]
+mod range_tests;

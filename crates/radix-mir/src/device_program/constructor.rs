@@ -1018,6 +1018,8 @@ impl<'a> KernelBuilder<'a> {
         // which disagree with the whole-function buffer indices the emitters
         // lay out (`v ⊙ v + x` would bind `v` at slot 0).
         if let Ok(signature) = &whole_signature
+            // Recipes in static loops must be expanded before choosing a single recipe plan.
+            && !crate::kernel_decomposition::requires_static_expansion(function)
             && let Ok(plan) = kernel_plan_for_function(function, signature, self.validation)
         {
             let plan = match plan {
@@ -1142,6 +1144,7 @@ impl<'a> KernelBuilder<'a> {
         return_tuple_locals: &[MirLocalId],
         subchain_output_buffer_ids: &mut BTreeMap<(usize, u32), BufferId>,
     ) -> Result<(), DeviceProgramBuildError> {
+        let function = decomposition.source_function(function);
         for (subchain_index, subchain) in decomposition.subchains.iter().enumerate() {
             let synthetic = decomposition.subchain_function(
                 function,
