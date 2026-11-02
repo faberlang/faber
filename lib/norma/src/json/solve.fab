@@ -174,7 +174,7 @@ fn parse_unicode_escape(string wire, int slash) → cursor.ScanResult ⇥ string
         if second ≺ 56320 or second ≻ 57343 {
             throw "invalid low surrogate at position §"(end)
         }
-        scalar ← (65536 + (first - 55296) * 1024 + second) - 56320
+        scalar ← 65536 + (first - 55296) * 1024 + second - 56320
         end ← end + 6
     }
     else {
@@ -219,13 +219,13 @@ fn scalar_to_string(int scalar) → string ⇥ string {
     }
     elif scalar ≤ 65535 {
         octets.append((224 + scalar / 4096) ↦ u8)
-        octets.append((128 + (scalar / 64) % 64) ↦ u8)
+        octets.append((128 + scalar / 64 % 64) ↦ u8)
         octets.append((128 + scalar % 64) ↦ u8)
     }
     else {
         octets.append((240 + scalar / 262144) ↦ u8)
-        octets.append((128 + (scalar / 4096) % 64) ↦ u8)
-        octets.append((128 + (scalar / 64) % 64) ↦ u8)
+        octets.append((128 + scalar / 4096 % 64) ↦ u8)
+        octets.append((128 + scalar / 64 % 64) ↦ u8)
         octets.append((128 + scalar % 64) ↦ u8)
     }
     let list<b8> encoded ← octets ↦ list<b8>

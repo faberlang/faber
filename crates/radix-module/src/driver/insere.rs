@@ -1,21 +1,22 @@
-//! Driver-side resolution of build-time file embeds (DECISIONS D8.10).
+//! Driver-owned filesystem resolution for build-time `insere` expressions.
 //!
-//! `const T X = embed "path"` / la `fixum T X = insere "path"` reads a
-//! neighbouring file at build time.
-//! Semantic analysis stays free of file-system access, so the driver resolves
-//! every authored embed path first and hands the bytes (or the rejection) to
-//! lowering through [`InsereFiles`].
+//! Consumes parsed syntax with its matching interner and a source name used as a
+//! filesystem anchor. Before semantic analysis, the driver collects authored
+//! paths and supplies raw bytes or rejection reasons through `InsereFiles`.
+//! Typechecking and `radix-semantic`'s embed-folding pass own position legality,
+//! expected types, UTF-8 validation, literal construction, and SEM061 diagnostics.
 //!
-//! PATH RULES
-//! ==========
-//! A path is **package-relative**: it resolves against the package root, the
-//! nearest ancestor directory of the source file holding `faber.toml` — the
-//! same discovery radix uses for package layout. A single-file compile with
-//! no manifest resolves against the file's own directory. Absolute paths are
-//! rejected, and no path may leave the root, lexically through `..` or
-//! physically through a symlink. Each resolved file is recorded as a build
-//! input on the analyzed module so a package driver can rebuild when it
-//! changes.
+//! A usable anchor must name an existing file. Its parent is canonicalized; the
+//! nearest ancestor containing `faber.toml` is the root, or that parent is used
+//! for a loose file. Paths are root-relative, not relative to each nested source
+//! directory. Lexical normalization rejects absolute paths and parent traversal
+//! above the root; canonicalization checks symlink containment before reading.
+//!
+//! Resolution fails closed per authored spelling rather than aborting the walk.
+//! Successful reads also produce canonical build-input paths, carried onward as
+//! `AnalyzedModule::embedded_inputs`. Discovery and reads are filesystem effects;
+//! no file is written and no process is launched. Reads are neither deduplicated
+//! nor an atomic filesystem snapshot; containment is checked before opening.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -23,15 +24,36 @@ use crate::semantic::insere::{InsereFiles, InsereRejection, InsereSource};
 use radix_lexer::Interner;
 use radix_syntax::{Expr, ExprKind, Program, Visitor, walk_expr};
 
+/// Presence of this file selects a root; its contents are not parsed here.
 const MANIFEST_FILE: &str = "faber.toml";
 
-/// Embed table plus the canonical files it read (the unit's build inputs).
+/// Answers for semantic folding together with dependencies of successful reads.
+///
+/// A rejected path contributes a table entry but not an input path. Empty fields
+/// mean no embeds were collected; empty `inputs` alone may also mean all failed.
 pub(crate) struct ResolvedInsere {
+    /// Bytes or rejection keyed by exact authored spelling; repeats replace earlier answers.
     pub files: InsereFiles,
+    /// Canonical paths in successful-read traversal order, including duplicates.
     pub inputs: Vec<PathBuf>,
 }
 
-/// Resolve every `insere` path authored in `program`.
+/// Collect and resolve embeds visited in `program` before semantic analysis.
+///
+/// `interner` must own the AST's path symbols. `source_name` must name an existing
+/// file for root discovery; it need not contain the same bytes as the supplied
+/// AST. With no collected paths, returns empty data without probing the source.
+/// Otherwise, an unavailable root records `NoSourceRoot` for every collected path.
+/// Path and read failures remain per-path answers, not immediate diagnostics.
+///
+/// Repeated spellings are read repeatedly and the last answer wins in `files`;
+/// each successful read still appends to `inputs`. The collector does not decide
+/// whether an embed is in a legal or executable position.
+///
+/// # Panics
+///
+/// Panics if a visited path symbol indexes beyond `interner`'s string table.
+/// A mismatched interner with an in-range handle can instead resolve the wrong path.
 pub(crate) fn resolve_insere_files(program: &Program, interner: &Interner, source_name: &str) -> ResolvedInsere {
     let mut resolved = ResolvedInsere { files: InsereFiles::new(), inputs: Vec::new() };
     let paths = authored_insere_paths(program, interner);
@@ -49,15 +71,18 @@ pub(crate) fn resolve_insere_files(program: &Program, interner: &Interner, sourc
     resolved
 }
 
-/// Every authored embed path anywhere in `program`. An unreachable embed (a
-/// depth-pruned subtree) stays unresolved and is rejected at fold time, so
-/// the walk never needs to know which positions are legal.
+/// Collect exact path spellings in syntax traversal order, retaining duplicates.
+///
+/// The syntax visitor bounds recursion. A depth-pruned subtree is not collected;
+/// any later semantic lookup without an answer fails closed as `NoSourceRoot`.
+/// This is syntactic collection, not control-flow reachability or position checking.
 fn authored_insere_paths(program: &Program, interner: &Interner) -> Vec<String> {
     let mut collector = InserePaths { interner, paths: Vec::new() };
     collector.visit_program(program);
     collector.paths
 }
 
+/// Syntax-only collector; path symbols must belong to the borrowed interner.
 struct InserePaths<'a> {
     interner: &'a Interner,
     paths: Vec<String>,
@@ -69,12 +94,18 @@ impl Visitor for InserePaths<'_> {
             self.paths
                 .push(self.interner.resolve(insere.path).to_owned());
         }
+        // Continue below all expression forms so nested defaults and compile-time
+        // bodies receive the same path policy as top-level initializers.
         walk_expr(self, expr);
     }
 }
 
-/// The canonical package root for a source file, or `None` when the source
-/// is not a file on disk (stdin, in-memory analysis).
+/// Find a canonical parent-based root for an existing source-file anchor.
+///
+/// Returns `None` if the anchor is not a file or its parent cannot be
+/// canonicalized, including ordinary stdin/in-memory labels. Manifest presence
+/// alone selects an ancestor; malformed manifest contents do not affect this
+/// lookup. A relative filename with an empty parent uses the current directory.
 fn embed_root(source: &Path) -> Option<PathBuf> {
     if !source.is_file() {
         return None;
@@ -93,7 +124,13 @@ fn embed_root(source: &Path) -> Option<PathBuf> {
     Some(root)
 }
 
-/// Read one embed path against the canonical `root`.
+/// Resolve and read one authored spelling beneath an already canonical `root`.
+///
+/// Lexical policy runs before filesystem lookup; canonical containment runs
+/// before reading. A nonexistent target is `Missing`, other canonicalization or
+/// read errors are `Unreadable`, and an outside canonical target is
+/// `EscapesPackage`. Only a complete successful read appends its canonical path
+/// to `inputs`; empty bytes are a valid success. No text decoding happens here.
 fn read_embed(root: &Path, authored: &str, inputs: &mut Vec<PathBuf>) -> InsereSource {
     let relative = match package_relative(authored) {
         Ok(relative) => relative,
@@ -106,6 +143,8 @@ fn read_embed(root: &Path, authored: &str, inputs: &mut Vec<PathBuf>) -> InsereS
         }
         Err(_) => return InsereSource::Rejected(InsereRejection::Unreadable),
     };
+    // Lexical normalization cannot detect a symlink leading outside the root.
+    // Compare path components of the resolved target, not textual prefixes.
     if !canonical.starts_with(root) {
         return InsereSource::Rejected(InsereRejection::EscapesPackage);
     }
@@ -118,8 +157,14 @@ fn read_embed(root: &Path, authored: &str, inputs: &mut Vec<PathBuf>) -> InsereS
     }
 }
 
-/// Lexically normalize an authored path, rejecting absolute paths and any
-/// `..` that climbs above the package root.
+/// Normalize a root-relative spelling without accessing the filesystem.
+///
+/// Uses host path-component rules, with an additional leading slash/backslash
+/// rejection. `.` is ignored; `..` cancels an accumulated normal component but
+/// cannot climb above the root. An absolute/rooted/prefixed path is
+/// `AbsolutePath`, upward escape is `EscapesPackage`, and a normalized empty
+/// path is `Missing`. A nonempty result still requires physical containment
+/// and read checks; normalization does not establish that a file exists.
 fn package_relative(authored: &str) -> Result<PathBuf, InsereRejection> {
     let path = Path::new(authored);
     if authored.starts_with(['/', '\\']) || path.has_root() || path.is_absolute() {

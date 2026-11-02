@@ -158,12 +158,12 @@ pub unsafe extern "C" fn __faber_clif_v1_regex_find_all(
     regex: *const RegexProgram,
     text: *const u8,
 ) -> *mut List {
-    let items = unsafe { program(regex) }
+    let items: Vec<(i32, i64)> = unsafe { program(regex) }
         .find_all(&unsafe { text_of(text) })
         .into_iter()
         .map(|value| (TAG_MATCH, leak(arena, value) as i64))
         .collect();
-    list_new_from(arena, items)
+    list_new_from(arena, &items)
 }
 
 /// The pieces of the text between the matches, as a list of texts.
@@ -177,12 +177,12 @@ pub unsafe extern "C" fn __faber_clif_v1_regex_split(
     regex: *const RegexProgram,
     text: *const u8,
 ) -> *mut List {
-    let items = unsafe { program(regex) }
+    let items: Vec<(i32, i64)> = unsafe { program(regex) }
         .split(&unsafe { text_of(text) })
         .into_iter()
         .map(|piece| (TAG_TEXT, text_new(arena, piece.as_bytes()) as i64))
         .collect();
-    list_new_from(arena, items)
+    list_new_from(arena, &items)
 }
 
 /// The text with every match replaced by the literal replacement.

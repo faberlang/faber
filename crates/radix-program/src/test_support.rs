@@ -1,11 +1,21 @@
-//! Shared test seams for radix-program unit tests (RP4).
+//! Test-only package orchestration callbacks and temporary-directory ownership.
 //!
-//! Mirrors the faber product seams the analysis/emission surfaces receive in
-//! production: no product manifest validation, no library home, no linked
-//! crates — the compiler-owned paths exercised standalone. The locale seam
-//! mirrors the faber product default: the product-default English pack is
-//! loaded when the caller selects no locale (pack-less registry-direct lexing
-//! is not the package analysis route).
+//! Compiled only for this crate's tests, not exposed as a downstream fixture API.
+//! These callbacks let tests exercise the real source-analysis and MIR paths
+//! without importing product policy. They load workspace reader packs, configure
+//! an optional `Config::library_home` while retaining the resolver's in-tree
+//! library fallback, and attach manifest dependencies and lock entries. Strict
+//! product manifest validation is skipped; compiler-view manifest and lock
+//! parsing still happen in the resolver.
+//!
+//! With `package-mir`, the MIR callbacks supply a fixed test toolchain identity,
+//! no device configuration or device section, and a binary-FMIR target fallback.
+//! They neither check backend availability nor construct an execution host.
+//! Callback construction itself performs no I/O; invoking loaders/resolvers can
+//! read files and return diagnostics. Temporary directories are created eagerly
+//! and are removed by their owning guard on drop, subject to filesystem errors.
+//! These are fixture policies, not a complete model of product execution policy;
+//! callback contracts live in `analyze::AnalysisSeams` and `mir::MirSeams`.
 
 use std::collections::BTreeMap;
 use std::ops::Deref;
@@ -20,11 +30,25 @@ use crate::library::{LibraryResolver, LockedLibraryPackage};
 #[cfg(feature = "package-mir")]
 use crate::mir::{DeviceManifestConfig, MirSeams, PreparedPackageMir};
 
-/// The reader pack selected by the CLI locale or the package's `[locale]`
-/// (`[reader]` legacy alias) manifest section, loaded from the workspace
-/// language-pack tree. The default (no selection) is the product-default
-/// English pack. Mirrors the faber product seam; the moved mir tests use
-/// Latin-locale fixture packages (`[reader] locale = "la"`).
+/// Load the explicit reader locale, the discovered manifest locale, or English.
+///
+/// `cli_locale = Some` is trimmed and used without discovery, including an empty
+/// string. With `None`, build-layout discovery and manifest reads are best-effort:
+/// failures are ignored and select `en`. Manifest locale text is used as stored.
+/// File frontmatter is not inspected here; source loading passes any declared
+/// frontmatter locale through the explicit argument.
+///
+/// Pack lookup starts at the workspace locale tree, not an installed product
+/// layout. Locale text is joined as a path fragment without validation; fixture
+/// callers must supply trusted identifiers, not paths intended to escape that
+/// tree. Success always returns `Some(pack)`, never a pack-less success. Each
+/// call loads afresh, without installing a global reader selection or cache.
+///
+/// # Errors
+///
+/// Returns a boxed lex-phase diagnostic when loading, inheritance resolution,
+/// parsing, or validation of the selected pack fails. The diagnostic has no file
+/// attachment; discovery/manifest failures are not returned through this channel.
 pub fn test_locale_pack(
     input: &Path,
     cli_locale: Option<&str>,
@@ -52,15 +76,24 @@ pub fn test_locale_pack(
     Ok(Some(pack))
 }
 
+/// Accept any package spec without product-specific validation or filesystem I/O.
+///
+/// Always returns `Ok(())`. This bypass does not prevent later compiler-view
+/// manifest parsing from rejecting a malformed fixture.
 pub fn accept_manifest(_spec: &PackageSpec) -> Result<(), Box<Diagnostic>> {
     Ok(())
 }
 
-/// The config-rooted library resolver for a package root, attaching
-/// `faber.toml` dependencies and `faber.lock` interface roots when present
-/// (mirrors the faber product seam `library_resolver_for_package`; the moved
-/// mir tests write lock-backed fixture libraries under the config library
-/// home).
+/// Attach manifest dependency policy and lock-backed interfaces to a test resolver.
+///
+/// No manifest file means the config-rooted resolver is returned unchanged,
+/// without consulting a standalone lock file. Otherwise the compiler-view
+/// manifest and optional lock are read; lock entries take precedence over the
+/// source-root fallback for a package's own provider. The fallback uses manifest
+/// paths as parsed, joining them to `package_root` without discovering sources.
+/// Lock diagnostics abort construction rather than silently resolving unlocked.
+/// This does not perform the strict product-view validation skipped by
+/// `accept_manifest`. Read, parse, or lock-index failures return diagnostics.
 fn test_resolver_for_package(
     config: &Config,
     package_root: &Path,
@@ -101,6 +134,13 @@ fn test_resolver_for_package(
     Ok(resolver.with_package_lock(manifest.dependencies, locked))
 }
 
+/// Assemble analysis callbacks using workspace packs and config-rooted libraries.
+///
+/// The returned function pointers own no fixture state and do no I/O until
+/// called. Product manifest validation is replaced with `accept_manifest`;
+/// resolver and locale-loading failures retain their ordinary diagnostic results.
+/// Callers must still supply a config and input paths suitable for package
+/// discovery; these callbacks do not create source fixtures or infer test roots.
 pub fn test_analysis_seams() -> AnalysisSeams {
     AnalysisSeams {
         locale_loader: test_locale_pack,
@@ -109,11 +149,14 @@ pub fn test_analysis_seams() -> AnalysisSeams {
     }
 }
 
-// ── Package-MIR test seams (RP5) ─────────────────────────────────────────────
+// Package-MIR callbacks are absent when the test build omits `package-mir`.
 
-/// The executed-lane target resolution used by the moved mir tests: an
-/// explicit MIR-backed config target wins, otherwise the caller's target is
-/// kept (the tests never read a product manifest `[build] target`).
+/// Keep the explicitly enumerated MIR targets; otherwise choose binary FMIR.
+///
+/// The input path is deliberately ignored: no manifest target is consulted.
+/// This is an allowlist of enum variants, not a compiled-backend availability
+/// check, and the callback always returns `Ok`. Unlisted targets are replaced
+/// even when they belong to another MIR route.
 #[cfg(feature = "package-mir")]
 fn test_executed_lane_target(
     config: &Config,
@@ -136,15 +179,16 @@ fn test_executed_lane_target(
     ) {
         return Ok(config.target);
     }
-    // The mir tests analyze through the executed-lane default (`fmir`), the
-    // same default faber's product resolution produces for manifestless
-    // inputs and manifests without `[build] target`.
+    // Use the image route as the fixture fallback without requiring a manifest
+    // target or selecting an execution backend during analysis.
     Ok(radix_module::codegen::Target::MirFmirBinary)
 }
 
-/// A config-rooted library resolver: an explicit `library_home` becomes the
-/// home (the moved tests use `Config::with_library_home` fixtures); without
-/// one the resolver has no home (no library home in tests).
+/// Construct a resolver with only the caller's optional home configured.
+///
+/// `None` stores no configured home; the resolver's normal in-tree library
+/// fallback is still available during resolution. This helper does not probe
+/// the environment or filesystem while constructing the resolver.
 fn test_library_resolver(config: &Config) -> LibraryResolver {
     if let Some(path) = config.library_home.as_ref() {
         return LibraryResolver::new(path.clone());
@@ -152,21 +196,25 @@ fn test_library_resolver(config: &Config) -> LibraryResolver {
     LibraryResolver::with_optional_home(None)
 }
 
-/// A config-rooted library cache wired to the test locale loader.
+/// Create an empty interface cache forwarding only `config.target`.
+///
+/// `LibraryInterfaceCache::with_config` enables bodyless functions and takes
+/// other settings from `Config::default`, rather than cloning the full config.
+/// Interfaces loaded later select reader packs through `test_locale_pack`.
 #[cfg(feature = "package-mir")]
 fn test_library_cache_for_config(config: &Config) -> crate::library::LibraryInterfaceCache {
     crate::library::LibraryInterfaceCache::with_config(config).with_locale_loader(test_locale_pack)
 }
 
-/// The moved mir tests never declare a `[device]` surface; the device-config
-/// seam returns the empty default.
+/// Ignore the input's device settings and return an undeclared, empty config.
+/// No manifest is read; inputs, selection, and step count remain at their defaults.
 #[cfg(feature = "package-mir")]
 fn test_device_config_for_input(_input: &Path) -> Result<DeviceManifestConfig, Vec<Diagnostic>> {
     Ok(DeviceManifestConfig::default())
 }
 
-/// The moved mir tests never construct a device section (no `device-runtime`
-/// in radix-program); the seam returns `None`.
+/// Omit device payloads from fixture images, regardless of the prepared MIR.
+/// `Ok(None)` means no device section is serialized, not a failed computation.
 #[cfg(feature = "package-mir")]
 fn test_device_section_builder(
     _prepared: &PreparedPackageMir<'_>,
@@ -176,7 +224,13 @@ fn test_device_section_builder(
     Ok(None)
 }
 
-/// Test package-MIR seams for the moved mir tests (RP5).
+/// Assemble MIR callbacks with analysis fixtures and no device image payload.
+///
+/// Available only with `package-mir`. Uses `test_analysis_seams`, config-based
+/// library caching, and the enumerated-target-or-binary-FMIR fixture policy.
+/// The fixed `test-toolchain` version is recorded in images; decoding tests must
+/// supply the same expected version for a compatible round trip. It is not the
+/// product version. Constructing these callbacks neither prepares MIR nor does I/O.
 #[cfg(feature = "package-mir")]
 pub fn test_mir_seams() -> MirSeams {
     MirSeams {
@@ -189,19 +243,27 @@ pub fn test_mir_seams() -> MirSeams {
     }
 }
 
-/// Temp directory that `Deref`s to [`Path`] so call sites can keep using
-/// `dir.join(...)` after tempfile 3.26+ dropped `TempDir: Deref<Path>`.
+/// Own a temporary fixture directory while exposing its path ergonomically.
+///
+/// Dereferencing and `AsRef<Path>` borrow the same directory; conversion from
+/// `&TestDir` to `PathBuf` copies only the path and does not extend its lifetime.
+/// Dropping the guard asks `tempfile` to remove the tree; cleanup errors on drop
+/// are not reported. Keep the guard alive while fixtures or output paths are used.
 pub struct TestDir {
+    /// The cleanup owner; borrowed paths and copied `PathBuf`s carry no such ownership.
     inner: tempfile::TempDir,
 }
 
 impl TestDir {
+    /// Borrow the fixture directory path for the lifetime of this guard.
+    /// Does not check that the directory has not been removed externally.
     pub fn path(&self) -> &Path {
         self.inner.path()
     }
 }
 
 impl Deref for TestDir {
+    /// Expose path operations while keeping deletion responsibility in the guard.
     type Target = Path;
 
     fn deref(&self) -> &Path {
@@ -216,6 +278,7 @@ impl AsRef<Path> for TestDir {
 }
 
 impl From<&TestDir> for PathBuf {
+    // Copying a path does not keep the fixture alive; cleanup ownership stays in `TestDir`.
     fn from(dir: &TestDir) -> PathBuf {
         dir.path().to_path_buf()
     }
@@ -227,6 +290,18 @@ impl std::fmt::Debug for TestDir {
     }
 }
 
+/// Create a uniquely suffixed fixture directory under the system temp root.
+///
+/// `label` is used verbatim in the `radix-program-{label}-` filename prefix
+/// and should not contain path separators. The random suffix allows repeated
+/// labels without deliberately sharing fixture storage. The returned guard owns
+/// cleanup, including files later added beneath it; cleanup on drop is best-effort.
+/// This creates a directory but runs no tool.
+///
+/// # Panics
+///
+/// Panics if `tempfile` cannot create the directory, treating unavailable test
+/// storage or an invalid prefix as fixture setup failure.
 pub fn test_temp_dir(label: &str) -> TestDir {
     let inner = tempfile::Builder::new()
         .prefix(&format!("radix-program-{label}-"))

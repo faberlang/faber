@@ -11,9 +11,9 @@
 //! **Coverage policy (superset).** The shared walkers count every read the
 //! four consumers originally covered, unioned:
 //! - `Call` arguments count as reads (the older `device_program_plans`
-//!   predicate returned `false` for `Call` statements — the S3-A5 dead-op
-//!   filter only ever ran on device-shaped bodies, but a plain `Call` in a
-//!   lane body reads its operands);
+//!   predicate returned `false` for `Call` statements — the dead-operation
+//!   filter that used it only ever ran on device-shaped bodies, but a plain
+//!   `Call` in a lane body reads its operands);
 //! - any `Local` base counts, whether or not the place carries projections
 //!   (the older `device_program_plans` predicate required empty projections);
 //! - `Option`/`Closure` values and `Keyed` aggregate keys count
@@ -131,7 +131,7 @@ pub(crate) fn terminator_reads_local(terminator: &MirTerminatorKind, local: MirL
 }
 
 /// Whether a place's base local is read anywhere in the function (the
-/// S3-A5 dead-op filter's read set). A destination that IS a function param
+/// dead-operation filter's read set). A destination that IS a function param
 /// (e.g. a matmul writing its output-buffer param) is a side effect — always
 /// live.
 pub(crate) fn place_is_read(function: &MirFunction, place: &MirPlace) -> bool {
@@ -276,9 +276,9 @@ pub(crate) fn place_local_base(place: &MirPlace) -> Option<MirLocalId> {
     }
 }
 
-/// The plain-local operand a function return terminator returns, when it
-/// returns one (the D-2a last-subchain output set). Temps and constants are
-/// not subchain outputs.
+/// The plain-local operand a function's return terminator returns, when it
+/// returns one (the lane decomposition's last-subchain output). Temps and
+/// constants are not subchain outputs.
 pub(crate) fn terminator_return_local(terminator: &MirTerminatorKind) -> Option<MirLocalId> {
     match terminator {
         MirTerminatorKind::Return(Some(operand)) | MirTerminatorKind::ReturnError(operand) => {
@@ -508,7 +508,7 @@ fn aggregate_read_slots(aggregate: &MirAggregate, out: &mut Vec<MirPlaceBase>) {
 }
 
 // ---------------------------------------------------------------------------
-// Temp liveness (the S5-U2c dead-artifact forward trace)
+// Temp liveness (the dead fold-artifact forward trace)
 // ---------------------------------------------------------------------------
 
 /// Whether a statement is the lowered pure forward copy `Local(l) ←

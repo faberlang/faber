@@ -1,20 +1,15 @@
-//! Pattern and match-arm emission for canonical Faber output.
+//! Match-arm layout and recursive pattern spelling for Faber re-emission.
 //!
-//! `discerne` expressions delegate arm and pattern spelling here so match
-//! output stays aligned across variants, bindings, aliases, guards, and literal
-//! patterns. The writer preserves the semantic pattern tree in grammar-valid
-//! Faber rather than attempting to recover the user's original punctuation or
-//! whitespace.
+//! The expression writer supplies ordered `HirCasuArm` values, a flag for witnessed `elige`
+//! syntax, and the module's name/import/presentation facts. This module writes braced arms
+//! and patterns; subject expressions and the enclosing match header belong to `expr`.
+//! Pattern arity, binding validity, and exhaustiveness must already be established upstream:
+//! no such checks or diagnostics occur here, and an empty arm list writes nothing.
 //!
-//! INVARIANTS
-//! ==========
-//! - Match arms print as `casu ... { ... }` with optional `si` guards.
-//! - Binding names prefer resolved definitions so renamed or shadowed symbols
-//!   follow the same name policy as expressions.
-//! - Aliases use the canonical `pattern ut name` spelling.
-//! - Variant patterns print the variant name followed by `sit` bindings when
-//!   the HIR pattern carries payload patterns.
-//! - Literal patterns share literal spelling with expression literals.
+//! Binding symbols prefer the collected definition name. Variant paths prefer authored
+//! witnesses, then necessary qualifiers; literals delegate to `literal`. Block bodies reuse
+//! `stmt` trivia slots. Rendering appends to the supplied writer and can record deferred type
+//! errors through delegated writers; it performs no I/O or semantic analysis.
 
 use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
@@ -28,7 +23,12 @@ impl super::FaberCodegen<'_> {
     /// Arm bodies may already be lowered blocks or single expressions. This
     /// function preserves that distinction only as far as the grammar requires:
     /// every arm is braced, and non-block bodies are emitted as one expression
-    /// statement inside the arm.
+    /// statement inside the arm. Arm order is retained and no default is synthesized.
+    ///
+    /// `authored_elige` must reflect the enclosing expression's presentation witness. Only
+    /// a final, single wildcard pattern becomes `ceterum` in that mode; all other arms use
+    /// `casu`. Each arm's pattern count must already match its subjects. Block-end trivia is
+    /// emitted just before the arm brace; this helper owns neither an outer brace nor subjects.
     pub(super) fn write_match_arms(
         &self,
         arms: &[HirCasuArm],
@@ -67,7 +67,10 @@ impl super::FaberCodegen<'_> {
     ///
     /// Pattern output is intentionally name-policy aware but not token
     /// preserving. It uses resolved names for bindings and variants where
-    /// available, then delegates literal payloads to the shared literal writer.
+    /// available, then delegates literal payloads to the shared literal writer. Symbols and
+    /// type IDs must use the generator's arenas. Empty payload lists omit `sit`; an absent
+    /// type-test binding omits its binder. A type-test candidate definition takes precedence
+    /// over rendering its semantic type. Empty `Or` lists print nothing and are not validated.
     pub(super) fn write_pattern(
         &self,
         pattern: &HirPattern,
@@ -139,9 +142,10 @@ impl super::FaberCodegen<'_> {
 
     /// Resolve the canonical spelling for a variant pattern.
     ///
-    /// Keep an authored qualified path when lowering erased its segments. If
-    /// no path fact exists, qualify only when the shorter form cannot
-    /// re-resolve.
+    /// Precedence is authored path, ambiguous-local qualifier, required imported union path,
+    /// then imported-definition/local-name lookup (including its `def_N` fallback). Empty
+    /// required-imported spellings fall through; authored paths are used as supplied. This
+    /// selects among existing facts rather than checking whether a path will re-resolve.
     fn variant_pattern_spelling(&self, def_id: DefId, names: &FxHashMap<DefId, Symbol>) -> String {
         self.authored_variant_spellings
             .get(&def_id)
@@ -161,7 +165,8 @@ impl super::FaberCodegen<'_> {
             .unwrap_or_else(|| self.name_for_def_imported(def_id, names))
     }
 
-    /// Arm-head patterns, one per subject, separated by `et`.
+    /// Append arm-head patterns in subject order, separated by localized `et`.
+    /// Empty input writes nothing; matching subject arity is the caller's responsibility.
     fn write_arm_patterns(
         &self,
         patterns: &[HirPattern],
@@ -179,7 +184,8 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Payload bindings of one variant pattern: a comma list.
+    /// Append a variant's ordered payload patterns as a comma list, without outer delimiters.
+    /// Empty input writes nothing; the caller controls whether the preceding `sit` is needed.
     fn write_binding_patterns(
         &self,
         patterns: &[HirPattern],
@@ -195,6 +201,8 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Print block contents without adding braces, or one non-block expression and a newline.
+    /// The arm wrapper owns indentation and block-end trivia so the structural end is not doubled.
     fn write_match_arm_body(
         &self,
         body: &HirExpression,

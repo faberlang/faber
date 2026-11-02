@@ -1,13 +1,16 @@
 +++
 locale = "en"
 +++
-
 # N4b: stat, spawn, interval, and plaintext TCP listen on both runtimes.
 
 import from "norma:fs" fs
+
 import from "norma:process" process
+
 import from "norma:time" time
+
 import from "norma:net" net
+
 import from "norma:net/listener" listener
 
 main {
@@ -18,18 +21,14 @@ main {
     assert info.byte_length ≡ 4
     assert info.is_directory ≡ false
     fs.delete(path)
-
     let process.Subprocess child ← process.spawn(["true"])
     assert child.pid ≻ 0
-
     let time.Ticker ticks ← time.interval(0)
     let instant<ns> first ← ticks.next()
     assert (first ↦ string).length() ≻ 0
-
     let listener.Listener server ← net.listen(0)
     let int port ← server.port()
     assert port ≻ 0
     server.close()
-
     print "n4b-ok"
 }

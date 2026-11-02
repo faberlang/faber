@@ -1,7 +1,14 @@
-//! Canonical Faber type spelling from semantic [`Type`] values.
+//! Faber-oriented display spelling for semantic types, not target layout or source preservation.
 //!
-//! Shared by the Faber pretty-printer and target backends that attach Faber
-//! type annotations (Rust tensor comments in Stage 7).
+//! Reads a type and its companion type/index arenas and interner; a caller-supplied callback names
+//! nominal definitions and aliases. Returns owned text for semantic diagnostics and artifact
+//! constraint descriptions. Shape/index spelling belongs to `figura.rs`; declaration emission and
+//! locale/presentation recovery belong to their respective consumers.
+//!
+//! Inputs must be coherent and recursively traversable. No arenas are mutated, no diagnostics are
+//! emitted, and no files or tools are accessed here. Unresolved/error types produce display markers
+//! rather than a conversion error; not every output is parseable source or a lossless type
+//! encoding.
 
 use super::{MarkerFamily, Primitive, SemanticMutability, Type, TypeId, TypeTable, format_figura};
 use handroll::FxHashMap;
@@ -9,7 +16,30 @@ use radix_hir::DefId;
 use radix_lexer::{Interner, Symbol};
 use radix_types::{AppliedArg, IndexExpr, IndexId};
 
-/// Recover Faber source type syntax for one resolved [`TypeId`].
+/// Render one semantic type as Faber-oriented display text using the supplied nominal-name
+/// callback.
+///
+/// `type_id` and all reachable types, indices, and symbols must belong to `types` and `interner`.
+/// `resolve_def` names struct, enum, interface, and alias definitions from that same analysis; its
+/// result is inserted verbatim, without escaping, qualification, or validation. Aliases retain
+/// their name rather than displaying the resolved target. No inference or declaration lookup runs
+/// here.
+///
+/// Record labels are sorted by spelling for deterministic output independent of hash iteration.
+/// Nested options collapse to one `∪ nihil`. Function text includes parameter/return/error types,
+/// but omits parameter modes, optionality, generic declarations, and async/generator flags.
+///
+/// This infallible display API is not a round-trip serializer: inference yields `_` or `∪`, marker
+/// holes retain their family spelling, general unions and unsupported sized numeric families yield
+/// `ignotum`, and error types yield `<error>`. Runtime shape origins use `format_figura`'s
+/// debug-style marker, and symbolic interval steps are omitted. An empty intersection renders as an
+/// empty string; an empty tuple or record retains its container spelling. None of these markers
+/// proves a type valid.
+///
+/// # Panics
+///
+/// Panics if a visited type/index ID or symbol is outside its arena, or if `resolve_def` panics.
+/// Recursive traversal assumes finite type/index structure; cyclic data is not detected.
 pub fn format_faber_type<F: Fn(DefId) -> String>(
     type_id: TypeId,
     types: &TypeTable,
@@ -35,7 +65,7 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
             format_capacity(*capacity, types, interner)
         ),
         Type::RangedArray { element, min, max } => format!(
-            "lista<{}, {min}…{}>",
+            "lista<{}, {min} … {}>",
             format_faber_type(*element, types, interner, resolve_def),
             max.map_or_else(|| "∞".to_owned(), |max| max.to_string())
         ),
@@ -147,8 +177,8 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
             }
         }
 
-        // Bare width marker: the wrapped `numerus<W>` / `fractus<W>` spellings
-        // are retired (N7c).
+        // Width markers already identify the numeric family; do not invent a wrapper spelling.
+        // An unexpected primitive/width pairing remains a display fallback, not a repaired type.
         Type::SizedNumeric(prim, width) => match prim {
             Primitive::Numerus | Primitive::Fractus => width.faber_marker().to_owned(),
             _ => "ignotum".to_owned(),
@@ -163,7 +193,7 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
             width,
             lo,
             hi,
-        } => format!("{}<{}, {lo}…{hi}>", policy.latin(), width.faber_marker()),
+        } => format!("{}<{}, {lo} … {hi}>", policy.latin(), width.faber_marker()),
         Type::PolicyFloat(policy, width) => {
             let word = match policy {
                 radix_types::FloatPolicy::Trapping => "exactus",
@@ -173,6 +203,8 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
         }
 
         Type::Option(inner) => {
+            // Optionality is idempotent in this display: repeating `∪ nihil` would obscure the
+            // type.
             let inner =
                 format_faber_type(flatten_option(*inner, types), types, interner, resolve_def);
             format!("{inner} ∪ nihil")
@@ -197,6 +229,7 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
         Type::Alias(def_id, _resolved) => resolve_def(*def_id),
 
         Type::Func(sig) => {
+            // This is a type summary, not a declaration: source-only parameter metadata is omitted.
             let params: Vec<String> = sig
                 .params
                 .iter()
@@ -250,7 +283,10 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
     }
 }
 
-/// Canonical ratio field order: sorted by label spelling.
+/// Sort record labels by their resolved spelling rather than hash order or interner slot number.
+///
+/// This makes equivalent records display alike even when separate analyses intern labels in a
+/// different order. Each field's type ID is retained for recursive formatting.
 fn sorted_record_fields(
     fields: &FxHashMap<Symbol, TypeId>,
     interner: &Interner,
@@ -260,6 +296,9 @@ fn sorted_record_fields(
     ordered
 }
 
+/// Render structural fields as a deterministic `ratio<name: type, ...>` type summary.
+///
+/// Empty fields produce `ratio<>`; labels are inserted verbatim, without identifier escaping.
 fn format_record_type<F: Fn(DefId) -> String>(
     fields: &FxHashMap<Symbol, TypeId>,
     types: &TypeTable,
@@ -279,6 +318,7 @@ fn format_record_type<F: Fn(DefId) -> String>(
     format!("ratio<{}>", entries.join(", "))
 }
 
+/// Find the first non-option child so the caller emits the optionality suffix exactly once.
 fn flatten_option(mut type_id: TypeId, types: &TypeTable) -> TypeId {
     while let Type::Option(inner) = types.get(type_id) {
         type_id = *inner;
@@ -286,6 +326,10 @@ fn flatten_option(mut type_id: TypeId, types: &TypeTable) -> TypeId {
     type_id
 }
 
+/// Choose the fixed Latin/display spelling, independent of any reader locale pack.
+///
+/// Byte buffers use their `lista<b8>` surface form. The internal match-result carrier has only a
+/// display name; this mapping does not promise parseable source syntax for every primitive.
 fn primitive_to_faber(prim: Primitive) -> String {
     match prim {
         Primitive::Ascii => "ascii",
@@ -302,15 +346,17 @@ fn primitive_to_faber(prim: Primitive) -> String {
         Primitive::Valor => "valor",
         Primitive::Octeti => "lista<b8>",
         Primitive::Regex => "regex",
-        // RD-3: internal display name only; there is no source spelling.
+        // Internal display name only; there is no source spelling.
         Primitive::Match => "match",
         Primitive::Instans => "instans",
     }
     .to_owned()
 }
 
-/// A bounded head's capacity as written after the `size` marker
-/// (`queue<int, size 4>`, `ascii<size 1>`); the `_` hole stays bare.
+/// Prefix a bounded container's known/symbolic capacity with `size`, leaving `_` bare.
+///
+/// The index formatter uses `_` for both inference and the unspecified sentinel. Testing its output
+/// keeps either form a hole rather than producing the invalid-looking `size _` display.
 fn format_capacity(capacity: IndexId, types: &TypeTable, interner: &Interner) -> String {
     let figura = format_figura(capacity, types, interner);
     if figura == "_" {

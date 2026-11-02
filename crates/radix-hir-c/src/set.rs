@@ -1,8 +1,21 @@
-//! Sets (goal unit C5): `set<int>` and friends are the list storage under the
-//! set contract, so a set value is a `faber_list_<elem> *` and every bind
-//! aliases (R1). `add` keeps the element unique (`faber_set_<e>_add`),
-//! `delete` removes by value, and the algebra returns a new set. Element
-//! order is unspecified, as the runner's (D19.2).
+//! HIR set construction and receiver-intrinsic emission for C output.
+//!
+//! `expr.rs` dispatches analyzed set receivers here with their matching type table and name
+//! catalog; `ty.rs` determines supported element classes. These routines return C operands,
+//! allocate temporary names through shared sequencing, and record runtime requirements.
+//! List/set conversions live in `conversio.rs`, iteration in `stmt.rs`, and display in `list.rs`.
+//!
+//! Sets use arena-allocated `faber_list_<elem>` objects, so ordinary binding aliases them, but
+//! mutation must use the runtime set helpers to maintain uniqueness and the membership index.
+//! `runtime/c/faber.h` owns equality, hashing, the optional open-addressing index, and storage
+//! compaction. Floating membership uses scalar equality (NaN is not found; signed zeros compare
+//! equal). No traversal order is promised. Algebra allocates new sets; add/delete mutate the
+//! receiver, and containment predicates do not mutate it.
+//!
+//! Missing types, invalid argument forms/classes, and unsupported methods return `CodegenError`.
+//! Emission only mutates emitter state and constructs text, with no file/process I/O. Generated
+//! allocation/capacity failures trap in the runtime. `lib.rs` assembles output and uses recorded
+//! allocating helpers to decide whether function signatures need the hidden arena parameter.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -16,19 +29,33 @@ use radix_lexer::Symbol;
 use radix_types::MirCollectionOp;
 
 impl Emitter<'_> {
-    /// `empty`: a new set with no storage yet.
-    pub(crate) fn empty_set(&mut self, elem: Elem) -> Operand {
+    /// Emit a fresh empty set object, initially with no item buffer or membership index.
+    /// `elem` must be a class admitted by set classification; this does not revalidate that
+    /// subset. Records allocation support and returns a set operand. Runtime allocation
+    /// failures trap; an empty set is not a null pointer.
+    ///
+    /// # Errors
+    /// Propagates element-family spelling errors.
+    pub(crate) fn empty_set(&mut self, elem: Elem) -> Result<Operand, CodegenError> {
         self.need_class(Ty::Set(elem));
         self.support.need(Helper::List(elem, ListOp::New));
-        Operand::new(
-            format!("faber_list_{}_new(faber_a, 0)", elem.suffix()),
+        Ok(Operand::new(
+            format!("faber_list_{}_new(faber_a, 0)", self.elem_suffix(elem)?),
             Value::Set(elem),
-        )
+        ))
     }
 
-    /// The methods this target has for a set: the count, `add`, `has`,
-    /// `delete`, and the algebra (`union`, `intersection`, `difference`,
-    /// `difference_symmetric`, `is_subset`, `is_superset`).
+    /// Dispatch supported set intrinsics by the receiver type, method symbol, and arity.
+    /// Requires a resolved set receiver and positional, unspread, unmarked arguments.
+    /// Length/emptiness carry receiver effects; helper paths sequence arguments and mark the
+    /// result effectful, including pure membership/containment calls. Add returns void even
+    /// though its runtime helper reports insertion; has/delete return truth, and algebra returns
+    /// a fresh set. Deleting an absent element is false, not a trap.
+    ///
+    /// # Errors
+    /// Rejects missing types, catalog misses, non-set receivers, unsupported operations,
+    /// argument modifiers, wrong arity, and element-class mismatches. Lowering/spelling errors
+    /// from the selected path propagate.
     pub(crate) fn set_method(
         &mut self,
         receiver: &HirExpression,
@@ -73,17 +100,17 @@ impl Emitter<'_> {
             .with_effect(set.effect)),
             IntrinsicMirKind::Collection(MirCollectionOp::Append) => {
                 let item = self.element(one_arg(args, "set add")?, elem)?;
-                let call = self.set_call("add", elem, set, item);
+                let call = self.set_call("add", elem, set, item)?;
                 Ok(Operand::new(call, Value::Void).with_effect(true))
             }
             IntrinsicMirKind::Collection(MirCollectionOp::Contains) => {
                 let item = self.element(one_arg(args, "set has")?, elem)?;
-                let call = self.set_call("contains", elem, set, item);
+                let call = self.set_call("contains", elem, set, item)?;
                 Ok(Operand::new(call, Value::Truth).with_effect(true))
             }
             IntrinsicMirKind::Collection(MirCollectionOp::Delete) => {
                 let item = self.element(one_arg(args, "set delete")?, elem)?;
-                let call = self.set_call("delete", elem, set, item);
+                let call = self.set_call("delete", elem, set, item)?;
                 Ok(Operand::new(call, Value::Truth).with_effect(true))
             }
             IntrinsicMirKind::Collection(op)
@@ -104,12 +131,22 @@ impl Emitter<'_> {
         }
     }
 
-    /// A one-argument set operation: the receiver after the arena and a value
-    /// already checked against the element class.
-    fn set_call(&mut self, name: &str, elem: Elem, set: Operand, item: Operand) -> String {
+    /// Form an add, contains, or delete call from a receiver and an already-checked element.
+    /// `set` must be a set of `elem`, and `item` must have its read form. Callers use `add` or
+    /// `contains`; any other `name` selects delete, so this is not a general helper-name API.
+    /// Sequences the operands and records the list allocation facility conservatively even for
+    /// reads/deletes; only the add call actually receives an arena argument. Returns wrapped C
+    /// text, leaving the result class/effect flag to `set_method`. Spelling errors propagate.
+    fn set_call(
+        &mut self,
+        name: &str,
+        elem: Elem,
+        set: Operand,
+        item: Operand,
+    ) -> Result<String, CodegenError> {
         self.support.need(Helper::List(elem, ListOp::New));
         let mut operands = [set, item];
-        let prelude = self.sequence(&mut operands);
+        let prelude = self.sequence(&mut operands)?;
         let [set, item] = operands;
         // `contains` is the set family's indexed read; `add` allocates and
         // takes the arena; `delete` fixes its index in place. A truth result
@@ -117,28 +154,30 @@ impl Emitter<'_> {
         let call = match name {
             "contains" => format!(
                 "(faber_set_{}_has({}, {}))",
-                elem.suffix(),
+                self.elem_suffix(elem)?,
                 set.text,
                 item.text
             ),
             "add" => format!(
                 "(faber_set_{}_add(faber_a, {}, {}))",
-                elem.suffix(),
+                self.elem_suffix(elem)?,
                 set.text,
                 item.text
             ),
             _ => format!(
                 "(faber_set_{}_delete({}, {}))",
-                elem.suffix(),
+                self.elem_suffix(elem)?,
                 set.text,
                 item.text
             ),
         };
-        wrap(&prelude, &call)
+        Ok(wrap(&prelude, &call))
     }
 
-    /// `union`, `intersection`, `difference`, `difference_symmetric`: a value
-    /// operation over two sets that returns a new set.
+    /// Emit union, intersection, difference, or symmetric difference as a fresh set.
+    /// The receiver must be a set of `elem`; requires exactly one other set of the same class.
+    /// Operands are sequenced before the allocating helper call and the result is effectful.
+    /// Wrong arity/classes, unsupported algebra operations, and spelling errors reject.
     fn set_algebra(
         &mut self,
         op: MirCollectionOp,
@@ -153,21 +192,25 @@ impl Emitter<'_> {
             ));
         }
         let mut operands = [set, other];
-        let prelude = self.sequence(&mut operands);
+        let prelude = self.sequence(&mut operands)?;
         let [set, other] = operands;
         self.need_class(Ty::Set(elem));
         let name =
             set_algebra_name(op).ok_or_else(|| unsupported("set method outside the subset"))?;
         let call = format!(
             "faber_set_{}_{name}(faber_a, {}, {})",
-            elem.suffix(),
+            self.elem_suffix(elem)?,
             set.text,
             other.text
         );
         Ok(Operand::new(wrap(&prelude, &call), Value::Set(elem)).with_effect(true))
     }
 
-    /// `is_subset` / `is_superset`: one `bool` over two sets.
+    /// Emit a set-containment predicate with one other set of the receiver's element class.
+    /// The caller supplies only `IsSubset` or `IsSuperset`; other operations also take the
+    /// superset path and are not validated here. Receiver and argument are sequenced before
+    /// any helper-argument reversal. Returns effectful truth or an arity/class/spelling error;
+    /// neither input is changed by the runtime predicate.
     fn set_containment(
         &mut self,
         op: MirCollectionOp,
@@ -182,7 +225,7 @@ impl Emitter<'_> {
             ));
         }
         let mut operands = [set, other];
-        let prelude = self.sequence(&mut operands);
+        let prelude = self.sequence(&mut operands)?;
         let [set, other] = operands;
         // `is_superset(a, b)` is `is_subset(b, a)`.
         let (left, right) = if op == MirCollectionOp::IsSubset {
@@ -190,11 +233,17 @@ impl Emitter<'_> {
         } else {
             (other.text, set.text)
         };
-        let call = format!("(faber_set_{}_is_subset({left}, {right}))", elem.suffix());
+        let call = format!(
+            "(faber_set_{}_is_subset({left}, {right}))",
+            self.elem_suffix(elem)?
+        );
         Ok(Operand::new(wrap(&prelude, &call), Value::Truth).with_effect(true))
     }
 
-    /// The single set argument of `args`, evaluated to its element class.
+    /// Lower exactly one set argument and return its operand with its element class.
+    /// `what` identifies the arity rejection; a non-set result has a separate named rejection.
+    /// Argument modifiers must already have been checked by `set_method`. This does not enforce
+    /// equality with the receiver's element class; algebra/containment callers do that.
     fn set_operand(
         &mut self,
         args: &[HirCallArg],
@@ -209,7 +258,9 @@ impl Emitter<'_> {
     }
 }
 
-/// The single argument of `args`, or a named rejection.
+/// Borrow the sole argument expression, or reject with `what` as the construct name.
+/// Does not lower the expression or inspect named/spread/marker flags; the dispatcher owns those
+/// checks. The returned reference borrows the argument slice and has no emitter side effects.
 fn one_arg<'a>(
     args: &'a [HirCallArg],
     what: &'static str,
@@ -220,8 +271,9 @@ fn one_arg<'a>(
     }
 }
 
-/// The C helper suffix of a set-algebra op, `None` for the other collection
-/// ops.
+/// Map an allocating set-algebra operation to its runtime helper suffix.
+/// `None` means an operation outside union, intersection, difference, and symmetric difference;
+/// it is not a missing runtime lookup or a deferred computation.
 fn set_algebra_name(op: MirCollectionOp) -> Option<&'static str> {
     match op {
         MirCollectionOp::Union => Some("union"),

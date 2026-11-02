@@ -1,18 +1,17 @@
-//! Canonical byte encoding of the logical distributed plan (MD2-D1).
+//! Canonical byte encoding of the logical distributed plan.
 //!
 //! One **stable field-ordered encoding** over the logical plan classes — the
-//! hash substrate for `logical_distributed_plan_hash` (MD2-H1/W1). It
-//! mirrors the `canonical_program_bytes` discipline (FC17): a fixed field
-//! order, fixed integer endianness (little-endian), length-prefixed lists,
-//! and a discriminant byte per enum. Identical plans encode to identical
-//! bytes; different plans encode to different bytes (the determinism test in
-//! `distributed_test.rs` proves both directions).
+//! substrate the FMIR `logical_distributed_plan_hash` identity digests. It
+//! mirrors the `canonical_program_bytes` discipline of `radix-mir-fmir`: a
+//! fixed field order, fixed integer endianness (little-endian),
+//! length-prefixed lists, and a discriminant byte per enum. Identical plans
+//! encode to identical bytes; different plans encode to different bytes
+//! (the determinism test in `distributed_test.rs` proves both directions).
 //!
 //! The encoding is a **plan substrate only** — it never contains physical
 //! ids, ordinals-as-identity, topology facts, or priority policy, and it is
-//! not the A10 `canonical_program_bytes` (the single-device program bytes
-//! stay the A10 substrate; the distributed section never enters them —
-//! naming contract §2).
+//! not the single-device program substrate: the distributed plan bytes stay
+//! separate from `canonical_program_bytes`, which hashes the program alone.
 
 use crate::distributed::types::{
     CollectiveKind, DistributedExecutionPlan, ExecutionCommitBoundary, ExecutionOperation,
@@ -20,7 +19,8 @@ use crate::distributed::types::{
 };
 use crate::layout::MirTensorStorageLayout;
 
-/// Canonical encoding magic header.
+/// Canonical encoding magic header (`RDXLPLAN`): every encoding starts with
+/// it, so a reader can reject foreign bytes before interpreting any field.
 pub const CANONICAL_MAGIC: &[u8; 8] = b"RDXLPLAN";
 
 /// Canonical encoding revision (bump only for a breaking field-order change;
@@ -28,6 +28,12 @@ pub const CANONICAL_MAGIC: &[u8; 8] = b"RDXLPLAN";
 pub const CANONICAL_REVISION: u8 = 1;
 
 /// Encode one logical plan as the canonical byte string.
+///
+/// Pure and total: no I/O, no allocation beyond the output vector, and the
+/// same plan always encodes to the same bytes. Adding, removing, or
+/// reordering a field is a breaking change: bump [`CANONICAL_REVISION`] so
+/// old hashes never silently equal new ones (the plan *shape* version is a
+/// separate ratchet, [`crate::distributed::LOGICAL_PLAN_VERSION`]).
 #[must_use]
 pub fn encode_logical_plan(plan: &DistributedExecutionPlan) -> Vec<u8> {
     let mut bytes = Vec::new();

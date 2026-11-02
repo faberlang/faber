@@ -40,25 +40,25 @@ fn eval_pack(value: Value, hint: &str, width: u64) -> Result<Value, RunnerError>
 #[test]
 fn hex_255_width_2_is_ff() {
     let result = eval_pack(Value::Int(255), "Hex", 2).expect("hex 255");
-    assert_eq!(result, Value::Str("ff".to_owned()));
+    assert_eq!(result, Value::Str("ff".into()));
 }
 
 #[test]
 fn hex_37_width_8_zero_pads() {
     let result = eval_pack(Value::Int(37), "Hex", 8).expect("hex 37");
-    assert_eq!(result, Value::Str("00000025".to_owned()));
+    assert_eq!(result, Value::Str("00000025".into()));
 }
 
 #[test]
 fn bin_255_width_8() {
     let result = eval_pack(Value::Int(255), "Bin", 8).expect("bin 255");
-    assert_eq!(result, Value::Str("11111111".to_owned()));
+    assert_eq!(result, Value::Str("11111111".into()));
 }
 
 #[test]
 fn oct_255_width_3() {
     let result = eval_pack(Value::Int(255), "Oct", 3).expect("oct 255");
-    assert_eq!(result, Value::Str("377".to_owned()));
+    assert_eq!(result, Value::Str("377".into()));
 }
 
 #[test]

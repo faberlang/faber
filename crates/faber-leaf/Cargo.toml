@@ -9,6 +9,7 @@ publish = false
 # No hosts, no async runtime (campaign A2 / Q4 / Q5). rustls is TLS;
 # httparse + tungstenite are the HTTP/1.1 and WebSocket stacks.
 [dependencies]
+rusqlite = { version = "0.32", features = ["bundled", "column_decltype", "hooks"] }
 httparse = "1.10.1"
 rustls = { version = "0.23.45", default-features = false, features = ["std", "ring", "tls12"] }
 rustls-pemfile = "2.2.0"
@@ -23,6 +24,9 @@ libc = "0.2"
 # `runtime/rust`, which is not the radix workspace.
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }
+# Operator ruling 2026-10-30: implicit_hasher and must_use_candidate are off workspace-wide.
+implicit_hasher = "allow"
+must_use_candidate = "allow"
 
 [dev-dependencies]
 radix-hygiene = { path = "../radix-hygiene" }

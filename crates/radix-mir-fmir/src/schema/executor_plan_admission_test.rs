@@ -363,7 +363,23 @@ const GEA2_ENTRY_NAMES: [&str; 13] = [
     "residual_add",
 ];
 
-const GEA2_INSTANCE_COUNTS: [usize; 13] = [2, 2, 2, 2, 1, 1, 1, 5, 15, 15, 15, 1, 2];
+const GEA2_HEAD_COUNT: usize = 15;
+const GEA2_TRANSPOSE_COUNT: usize = 5;
+const GEA2_INSTANCE_COUNTS: [usize; 13] = [
+    2,
+    2,
+    2,
+    2,
+    1,
+    1,
+    1,
+    GEA2_TRANSPOSE_COUNT,
+    GEA2_HEAD_COUNT,
+    GEA2_HEAD_COUNT,
+    GEA2_HEAD_COUNT,
+    1,
+    2,
+];
 
 fn gea2_matmul_plan(m: u64, k: u64, n: u64) -> WireCollectionKernelPlan {
     WireCollectionKernelPlan::TiledMatMul(WireMatMulPlan {
@@ -511,7 +527,13 @@ fn gea2_wire_resource(
         },
         binding: WireBinding { group: 0, binding },
         access,
-        generation: 1,
+        generation: if access == WireResourceAccess::Read
+            && initialization == WireInitializationPolicy::HostProvided
+        {
+            0
+        } else {
+            1
+        },
         initialization,
     }
 }
@@ -648,13 +670,13 @@ fn gea2_block_program() -> WireDeviceProgram {
     let v = intermediate("v");
     let rope_q = intermediate("rope_q");
     let rope_k = intermediate("rope_k");
-    let transposes: Vec<_> = (0..5)
+    let transposes: Vec<_> = (0..GEA2_TRANSPOSE_COUNT)
         .map(|head| intermediate(&format!("key_transpose_{head}")))
         .collect();
     let mut scores = Vec::new();
     let mut probabilities = Vec::new();
     let mut contexts = Vec::new();
-    for head in 0..15 {
+    for head in 0..GEA2_HEAD_COUNT {
         scores.push(intermediate(&format!("score_{head}")));
         probabilities.push(intermediate(&format!("probabilities_{head}")));
         contexts.push(intermediate(&format!("context_{head}")));
@@ -758,6 +780,7 @@ fn gea2_block_program() -> WireDeviceProgram {
     );
     dependencies.push(gea2_wire_edge(launch_k, launch_rope_k, &k));
 
+    let mut transpose_launches = Vec::with_capacity(transposes.len());
     for transpose in &transposes {
         let launch = gea2_append_wire_kernel(
             &mut kernels,
@@ -767,11 +790,13 @@ fn gea2_block_program() -> WireDeviceProgram {
             vec![read(&rope_k, 512, 0, device), write(transpose, 512, 1)],
         );
         dependencies.push(gea2_wire_edge(launch_rope_k, launch, &rope_k));
+        transpose_launches.push(launch);
     }
 
     let mut context_launches = Vec::new();
-    for head in 0..15 {
-        let transpose = &transposes[head / 3];
+    for head in 0..GEA2_HEAD_COUNT {
+        let transpose_index = head / (GEA2_HEAD_COUNT / GEA2_TRANSPOSE_COUNT);
+        let transpose = &transposes[transpose_index];
         let score = gea2_append_wire_kernel(
             &mut kernels,
             &mut launches,
@@ -785,6 +810,11 @@ fn gea2_block_program() -> WireDeviceProgram {
             ],
         );
         dependencies.push(gea2_wire_edge(launch_rope_q, score, &rope_q));
+        dependencies.push(gea2_wire_edge(
+            transpose_launches[transpose_index],
+            score,
+            transpose,
+        ));
         let softmax = gea2_append_wire_kernel(
             &mut kernels,
             &mut launches,
@@ -808,6 +838,7 @@ fn gea2_block_program() -> WireDeviceProgram {
             ],
         );
         dependencies.push(gea2_wire_edge(softmax, context, &probabilities[head]));
+        dependencies.push(gea2_wire_edge(launch_v, context, &v));
         context_launches.push(context);
     }
 
@@ -832,11 +863,9 @@ fn gea2_block_program() -> WireDeviceProgram {
         "gemm_qo",
         o_resources,
     );
-    dependencies.push(gea2_wire_edge(
-        *context_launches.last().expect("context launches"),
-        launch_o,
-        contexts.last().expect("context output"),
-    ));
+    for (context_launch, context) in context_launches.iter().zip(&contexts) {
+        dependencies.push(gea2_wire_edge(*context_launch, launch_o, context));
+    }
     let launch_residual1 = gea2_append_wire_kernel(
         &mut kernels,
         &mut launches,
@@ -901,6 +930,7 @@ fn gea2_block_program() -> WireDeviceProgram {
         ],
     );
     dependencies.push(gea2_wire_edge(launch_gate, launch_swiglu, &gate));
+    dependencies.push(gea2_wire_edge(launch_up, launch_swiglu, &up));
     let launch_down = gea2_append_wire_kernel(
         &mut kernels,
         &mut launches,
@@ -925,10 +955,14 @@ fn gea2_block_program() -> WireDeviceProgram {
         ],
     );
     dependencies.push(gea2_wire_edge(launch_down, launch_output, &down));
+    dependencies.push(gea2_wire_edge(launch_residual1, launch_output, &residual1));
 
     assert_eq!(kernels.len(), 64);
     assert_eq!(launches.len(), 64);
-    assert_eq!(dependencies.len(), 63);
+    assert_eq!(
+        dependencies.len(),
+        63 + 2 * GEA2_HEAD_COUNT + (GEA2_HEAD_COUNT - 1) + 2
+    );
     WireDeviceProgram {
         kernels,
         launches,
@@ -1025,7 +1059,14 @@ fn admit_gea2_block_program(program: &WireDeviceProgram) -> Result<(), String> {
             ));
         }
     }
-    let expected_edges = program.launches.len().saturating_sub(1);
+    // Start with the 63 original edges, then count the direct data flows:
+    // one transpose and one V edge per head, the 14 additional context edges
+    // (one context edge is already in the original count), the gate/up join,
+    // and residual1's final reuse.
+    let expected_edges = program.launches.len().saturating_sub(1)
+        + GEA2_HEAD_COUNT * 2
+        + GEA2_HEAD_COUNT.saturating_sub(1)
+        + 2;
     if program.dependencies.len() != expected_edges {
         return Err(format!(
             "missing dependency edge: {} present, {expected_edges} expected",
@@ -1074,7 +1115,10 @@ fn gea2_block_program_admits_complete_plan() {
     admit_gea2_block_program(&program).expect("complete GEA2 block graph admits");
     assert_eq!(program.kernels.len(), 64);
     assert_eq!(program.launches.len(), 64);
-    assert_eq!(program.dependencies.len(), 63);
+    assert_eq!(
+        program.dependencies.len(),
+        63 + GEA2_HEAD_COUNT * 2 + (GEA2_HEAD_COUNT - 1) + 2
+    );
     assert_eq!(program.roots, vec![1]);
 }
 
@@ -1084,12 +1128,14 @@ fn gea2_block_program_rejects_missing_edges_or_undeclared_intermediates() {
     missing_edge.dependencies.remove(11);
     let error = admit_gea2_block_program(&missing_edge).expect_err("missing edge fails closed");
     assert!(
-        error.contains("missing dependency") || error.contains("not reachable"),
+        error.contains("no producer dependency edge (F3)"),
         "unexpected error: {error}"
     );
 
     let mut undeclared = gea2_block_program();
-    undeclared.dependencies[0].buffer = u32::MAX;
+    let mut extra_edge = undeclared.dependencies[0];
+    extra_edge.buffer = u32::MAX;
+    undeclared.dependencies.push(extra_edge);
     let error =
         admit_gea2_block_program(&undeclared).expect_err("undeclared intermediate fails closed");
     assert!(
@@ -1098,7 +1144,9 @@ fn gea2_block_program_rejects_missing_edges_or_undeclared_intermediates() {
     );
 
     let mut non_topological = gea2_block_program();
-    non_topological.dependencies[0].consumer = non_topological.dependencies[0].producer;
+    let mut self_edge = non_topological.dependencies[0];
+    self_edge.consumer = self_edge.producer;
+    non_topological.dependencies.push(self_edge);
     let error =
         admit_gea2_block_program(&non_topological).expect_err("non-topological edge fails closed");
     assert!(
@@ -1451,9 +1499,6 @@ fn admit_gea3_full_model_program(program: &WireDeviceProgram, prefill: bool) -> 
     if program.kernels.len() != expected || program.launches.len() != expected {
         return Err("GEA3 program launch count drifted".to_owned());
     }
-    if program.dependencies.len() != expected - 1 {
-        return Err("missing dependency edge".to_owned());
-    }
     let buffers = program
         .kernels
         .iter()
@@ -1467,6 +1512,9 @@ fn admit_gea3_full_model_program(program: &WireDeviceProgram, prefill: bool) -> 
         if !buffers.contains(&edge.buffer) {
             return Err(format!("undeclared intermediate {}", edge.buffer));
         }
+    }
+    if program.dependencies.len() != expected - 1 {
+        return Err("GEA3 dependency edge count drifted".to_owned());
     }
     for resource in program
         .kernels
@@ -1487,7 +1535,6 @@ fn admit_gea3_full_model_program(program: &WireDeviceProgram, prefill: bool) -> 
     } else {
         return Err("missing RMSNorm geometry".to_owned());
     }
-    validate_wire_program(program).map_err(|error| error.to_string())?;
     if program.kernels[0].entry != "embedding_gather"
         || program.kernels[expected - 2].entry != "head_rmsnorm"
         || program.kernels[expected - 1].entry != "lm_head_gemv"
@@ -1543,6 +1590,7 @@ fn admit_gea3_full_model_program(program: &WireDeviceProgram, prefill: bool) -> 
             }
         }
     }
+    validate_wire_program(program).map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -1564,19 +1612,22 @@ fn gea3_full_model_program_admits_complete_plan() {
 #[test]
 fn gea3_program_rejects_missing_edges_or_undeclared_facts() {
     let complete = gea3_full_model_program(false);
-    admit_gea3_full_model_program(&complete, false).expect("complete GEA3 graph admits");
 
     let mut missing_edge = complete.clone();
     missing_edge.dependencies.pop();
-    let error =
-        admit_gea3_full_model_program(&missing_edge, false).expect_err("missing edge fails closed");
-    assert!(
-        error.contains("missing dependency"),
-        "unexpected error: {error}"
-    );
+    let error = validate_wire_program(&missing_edge).expect_err("missing edge fails closed");
+    match error {
+        crate::error::FmirImageError::WireProgramInvalid { detail } => assert!(
+            detail.contains("no producer dependency edge (F3)"),
+            "unexpected error: {detail}"
+        ),
+        other => panic!("expected typed F3 wire-program rejection, got {other:?}"),
+    }
 
     let mut undeclared = complete.clone();
-    undeclared.dependencies[0].buffer = u32::MAX;
+    let mut extra_edge = undeclared.dependencies[0];
+    extra_edge.buffer = u32::MAX;
+    undeclared.dependencies.push(extra_edge);
     let error = admit_gea3_full_model_program(&undeclared, false)
         .expect_err("undeclared intermediate fails closed");
     assert!(
@@ -1585,7 +1636,9 @@ fn gea3_program_rejects_missing_edges_or_undeclared_facts() {
     );
 
     let mut cycle = complete.clone();
-    cycle.dependencies[0].consumer = cycle.dependencies[0].producer;
+    let mut self_edge = cycle.dependencies[0];
+    self_edge.consumer = self_edge.producer;
+    cycle.dependencies.push(self_edge);
     let error = admit_gea3_full_model_program(&cycle, false).expect_err("cycle fails closed");
     assert!(error.contains("cycle") || error.contains("itself") || error.contains("producer"));
 

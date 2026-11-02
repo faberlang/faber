@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # http/request.fab — received HTTP request
 #
 # Public import: import from "norma:http/request" request
@@ -17,7 +16,7 @@ class Request {
     mut string method = ""
     mut string path = ""
     mut string query = ""
-    mut headers.Headers headers = headers.Headers { }
+    mut headers.Headers headers = headers.Headers {}
     mut string body = ""
 
     fn header(string name) → string ∪ none {
@@ -41,9 +40,7 @@ fn target_path(string target) → string {
     mut int i ← 0
     while i ≺ target.length() {
         let string c ← target.slice(i, i + 1) ⊥ ""
-        if c ≡ "?" or c ≡ "#" {
-            return target.slice(0, i) ⊥ ""
-        }
+        if c ≡ "?" or c ≡ "#" then return target.slice(0, i) ⊥ ""
         i ← i + 1
     }
     return target
@@ -53,16 +50,12 @@ fn target_query(string target) → string {
     mut int i ← 0
     while i ≺ target.length() {
         let string c ← target.slice(i, i + 1) ⊥ ""
-        if c ≡ "#" {
-            return ""
-        }
+        if c ≡ "#" then return ""
         if c ≡ "?" {
             let int start ← i + 1
             mut int j ← start
             while j ≺ target.length() {
-                if (target.slice(j, j + 1) ⊥ "") ≡ "#" {
-                    return target.slice(start, j) ⊥ ""
-                }
+                if (target.slice(j, j + 1) ⊥ "") ≡ "#" then return target.slice(start, j) ⊥ ""
                 j ← j + 1
             }
             return target.slice(start, target.length()) ⊥ ""
@@ -96,12 +89,8 @@ fn decode_query_field(string query, string name) → string ∪ none {
             key ← pair.slice(0, eq) ⊥ ""
             val ← pair.slice(eq + 1, pair.length()) ⊥ ""
         }
-        if percent_decode(key) ≡ want {
-            return percent_decode(val)
-        }
-        if amp ≥ query.length() {
-            return null
-        }
+        if percent_decode(key) ≡ want then return percent_decode(val)
+        if amp ≥ query.length() then return null
         i ← amp + 1
     }
     return null
@@ -166,15 +155,8 @@ fn byte_char(int n) → string {
 
 describe "request" {
     test "target splits path query headers and body" {
-        let headers.Headers head ← headers.Headers {
-            entries = [headers.Header { name = "X-Trace", value = "yes" }]
-        }
-        let Request req ← from_target(
-            "GET",
-            "/search?q=hello+world&tag=%2B#ignored",
-            head,
-            "body"
-        )
+        let headers.Headers head ← headers.Headers { entries = [headers.Header { name = "X-Trace", value = "yes" }] }
+        let Request req ← from_target("GET", "/search?q=hello+world&tag=%2B#ignored", head, "body")
         assert req.method ≡ "GET"
         assert req.path ≡ "/search"
         assert req.query ≡ "q=hello+world&tag=%2B"

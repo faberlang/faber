@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # http/chunked.fab — chunked transfer codec
 #
 # Public import: import from "norma:http/chunked" chunked
@@ -13,9 +12,7 @@ locale = "en"
 # Wrap `data` as one chunk plus the terminating last-chunk.
 @ public
 fn encode(list<b8> data) → list<b8> {
-    if data.length() ≡ 0 {
-        return "0\r\n\r\n" ↦ list<b8>
-    }
+    if data.length() ≡ 0 then return "0\r\n\r\n" ↦ list<b8>
     let string size_line ← hex_string(data.length()) + "\r\n"
     mut list<b8> out ← size_line ↦ list<b8>
     out.extend(data)
@@ -32,18 +29,26 @@ fn decode(list<b8> data) → list<b8> ⇥ string {
     let int n ← data.length()
     while i ≺ n {
         let int line_end ← find_crlf(data, i)
-        if line_end ≺ 0 then throw "norma:http/chunked.decode: truncated"
+        if line_end ≺ 0 {
+            throw "norma:http/chunked.decode: truncated"
+        }
         let int size ← parse_size_line(data, i, line_end)
         i ← line_end + 2
         if size ≡ 0 {
             i ← skip_trailers(data, i)
-            if i ≢ n then throw "norma:http/chunked.decode: trailing data"
+            if i ≢ n {
+                throw "norma:http/chunked.decode: trailing data"
+            }
             return body
         }
-        if i + size + 2 ≻ n then throw "norma:http/chunked.decode: truncated"
+        if i + size + 2 ≻ n {
+            throw "norma:http/chunked.decode: truncated"
+        }
         body.extend(data.slice(i, i + size) ⊥ empty)
         i ← i + size
-        if not at_crlf(data, i) then throw "norma:http/chunked.decode: missing crlf"
+        if not at_crlf(data, i) {
+            throw "norma:http/chunked.decode: missing crlf"
+        }
         i ← i + 2
     }
     throw "norma:http/chunked.decode: truncated"
@@ -63,7 +68,7 @@ fn hex_string(int n) → string {
 }
 
 fn byte_at(list<b8> data, int i) → int {
-    return (data.get(i) coalesce (0 ∷ b8)) ↦ u8 ↦ int
+    return (data.get(i) coalesce 0 ∷ b8 ↦ u8) ↦ int
 }
 
 fn at_crlf(list<b8> data, int i) → bool {
@@ -74,9 +79,7 @@ fn at_crlf(list<b8> data, int i) → bool {
 fn find_crlf(list<b8> data, int start) → int {
     mut int i ← start
     while i + 1 ≺ data.length() {
-        if byte_at(data, i) ≡ 13 and byte_at(data, i + 1) ≡ 10 {
-            return i
-        }
+        if byte_at(data, i) ≡ 13 and byte_at(data, i + 1) ≡ 10 then return i
         i ← i + 1
     }
     return -1
@@ -84,19 +87,27 @@ fn find_crlf(list<b8> data, int start) → int {
 
 # Size-line: 1*HEXDIG [chunk-ext] before the CRLF at `end`.
 fn parse_size_line(list<b8> data, int start, int end) → int ⇥ string {
-    if start ≥ end then throw "norma:http/chunked.decode: invalid size line"
+    if start ≥ end {
+        throw "norma:http/chunked.decode: invalid size line"
+    }
     mut int i ← start
     mut int extent ← 0
     mut int digits ← 0
     while i ≺ end {
         let int d ← hex_digit(byte_at(data, i))
-        if d ≺ 0 then break
+        if d ≺ 0 {
+            break
+        }
         digits ← digits + 1
-        if digits ≻ 8 then throw "norma:http/chunked.decode: invalid size line"
+        if digits ≻ 8 {
+            throw "norma:http/chunked.decode: invalid size line"
+        }
         extent ← extent * 16 + d
         i ← i + 1
     }
-    if digits ≡ 0 then throw "norma:http/chunked.decode: invalid size line"
+    if digits ≡ 0 {
+        throw "norma:http/chunked.decode: invalid size line"
+    }
     if i ≺ end {
         parse_extensions(data, i, end)
     }
@@ -114,7 +125,9 @@ fn hex_digit(int n) → int {
 fn parse_extensions(list<b8> data, int start, int end) → void ⇥ string {
     mut int i ← skip_bws(data, start, end)
     while i ≺ end {
-        if byte_at(data, i) ≢ 59 then throw "norma:http/chunked.decode: illegal extension"
+        if byte_at(data, i) ≢ 59 {
+            throw "norma:http/chunked.decode: illegal extension"
+        }
         i ← skip_bws(data, i + 1, end)
         if i ≥ end or not is_tchar(byte_at(data, i)) {
             throw "norma:http/chunked.decode: illegal extension"
@@ -126,7 +139,9 @@ fn parse_extensions(list<b8> data, int start, int end) → void ⇥ string {
         i ← skip_bws(data, i, end)
         if i ≺ end and byte_at(data, i) ≡ 61 {
             i ← skip_bws(data, i + 1, end)
-            if i ≥ end then throw "norma:http/chunked.decode: illegal extension"
+            if i ≥ end {
+                throw "norma:http/chunked.decode: illegal extension"
+            }
             if byte_at(data, i) ≡ 34 {
                 i ← parse_quoted(data, i + 1, end)
             }
@@ -148,13 +163,19 @@ fn parse_quoted(list<b8> data, int start, int end) → int ⇥ string {
     mut int i ← start
     while i ≺ end {
         let int n ← byte_at(data, i)
-        if n ≡ 13 or n ≡ 10 then throw "norma:http/chunked.decode: illegal extension"
+        if n ≡ 13 or n ≡ 10 {
+            throw "norma:http/chunked.decode: illegal extension"
+        }
         if n ≡ 34 then return i + 1
         if n ≡ 92 {
             i ← i + 1
-            if i ≥ end then throw "norma:http/chunked.decode: illegal extension"
+            if i ≥ end {
+                throw "norma:http/chunked.decode: illegal extension"
+            }
             let int esc ← byte_at(data, i)
-            if esc ≡ 13 or esc ≡ 10 then throw "norma:http/chunked.decode: illegal extension"
+            if esc ≡ 13 or esc ≡ 10 {
+                throw "norma:http/chunked.decode: illegal extension"
+            }
         }
         i ← i + 1
     }
@@ -198,10 +219,10 @@ fn skip_trailers(list<b8> data, int start) → int ⇥ string {
     let int n ← data.length()
     while i ≺ n {
         let int line_end ← find_crlf(data, i)
-        if line_end ≺ 0 then throw "norma:http/chunked.decode: truncated"
-        if line_end ≡ i {
-            return i + 2
+        if line_end ≺ 0 {
+            throw "norma:http/chunked.decode: truncated"
         }
+        if line_end ≡ i then return i + 2
         i ← line_end + 2
     }
     throw "norma:http/chunked.decode: truncated"
@@ -211,9 +232,7 @@ fn bytes_eq(list<b8> a, list<b8> b) → bool {
     if a.length() ≢ b.length() then return false
     mut int i ← 0
     while i ≺ a.length() {
-        if (a.get(i) coalesce (0 ∷ b8)) ≢ (b.get(i) coalesce (1 ∷ b8)) {
-            return false
-        }
+        if a.get(i) coalesce 0 ∷ b8 ≢ b.get(i) coalesce 1 ∷ b8 then return false
         i ← i + 1
     }
     return true
@@ -270,8 +289,8 @@ describe "chunked" {
     test "roundtrip sixteen bytes uses two hex digits" {
         let list<b8> raw ← |78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78|
         let list<b8> wire ← encode(raw)
-        assert byte_at(wire, 0) ≡ 0x31
-        assert byte_at(wire, 1) ≡ 0x30
+        assert byte_at(wire, 0) ≡ 49
+        assert byte_at(wire, 1) ≡ 48
         assert bytes_eq(must_decode(wire), raw)
     }
 

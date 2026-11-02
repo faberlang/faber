@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # order.fab - Ordering contract
 #
 # `Orderable<T>` is the one ordering contract (DECISIONS D1.4; English name

@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # N3 stdio leaf: TTY probes plus a write. Output must match under
 # `faber run` and a `faber build` Rust binary.
 

@@ -1557,3 +1557,354 @@ fn format_width_stdin_uses_only_the_flag() {
         stdout_of(&wrapped)
     );
 }
+
+/// `faber format` on an import-bearing file resolves the import target's own
+/// frontmatter locale through the format session's embedded reader packs: on
+/// an installed binary, with no workspace `locale/` tree beside it, formatting
+/// must not fail on the imported Latin module. The discovered root is cleared
+/// on the exact session the command mints, so only the embedded loader can
+/// serve the import's declared locale.
+#[test]
+fn format_resolves_import_locale_through_loader_without_root() {
+    let dir = tempfile::tempdir().expect("create scratch");
+    let provider = dir.path().join("valida.fab");
+    fs::write(
+        &provider,
+        "+++\nlocale = \"la\"\n+++\n\n@ publica\nfunctio nomen(textus s) → textus {\n    redde s\n}\n",
+    )
+    .expect("write provider");
+    let path = dir.path().join("main.fab");
+    let source = "+++\nlocale = \"en\"\n+++\nimport from \"./valida\" valida\n\nmain {\n    print valida.nomen(\"a\")\n}\n";
+    fs::write(&path, source).expect("write main");
+
+    let mut session = format_session(&path, None, source).expect("format session");
+    session.config.locale_root = None; // the installed-binary condition
+
+    let name = path.display().to_string();
+    let result = reemit_faber(
+        &session,
+        session.config.locale_pack.as_ref().expect("emission pack"),
+        &name,
+        source,
+    );
+    assert!(
+        result.success(),
+        "the import's declared Latin locale must resolve through the embedded loader: {:?}",
+        result.diagnostics
+    );
+    let code = result.output.expect("formatted output").code;
+    assert!(
+        code.contains("valida.nomen"),
+        "the formatted source must keep the resolved import call:\n{code}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `norma:*` is resolved from the product's embedded library home for both a
+/// package-root walk and a direct source-file input. Every in-place mode must
+/// accept the issue's import and keep it in the source after formatting.
+#[test]
+fn format_resolves_norma_text_import_for_packages_and_single_files() {
+    const SOURCE: &str = r#"import from "norma:text" text
+
+main {
+    let string reversed ← text.reverse("roma")
+    print reversed
+}
+"#;
+
+    let root = tempfile::tempdir().expect("create scratch");
+    let single = root.path().join("single.fab");
+    fs::write(&single, SOURCE).expect("write single-file input");
+
+    let package = root.path().join("package");
+    let source_dir = package.join("src");
+    fs::create_dir_all(&source_dir).expect("create package source directory");
+    fs::write(
+        package.join("faber.toml"),
+        r#"[package]
+name = "norma-format-regression"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write package manifest");
+    fs::write(source_dir.join("main.fab"), SOURCE).expect("write package entry");
+
+    // First obtain the canonical text, then require report-only formatting to
+    // be clean as well as exercising --write and --check on that same text.
+    let single_output = Command::new(faber_binary())
+        .args(["format", "--stdout"])
+        .arg(&single)
+        .output()
+        .expect("format single file to stdout");
+    assert!(
+        single_output.status.success(),
+        "single-file norma:text formatting failed:\n{}",
+        String::from_utf8_lossy(&single_output.stderr)
+    );
+    let single_formatted = String::from_utf8_lossy(&single_output.stdout).into_owned();
+    assert!(
+        single_formatted.contains("import from \"norma:text\" text"),
+        "single-file output must keep the import:\n{single_formatted}"
+    );
+    fs::write(&single, &single_formatted).expect("save canonical single-file source");
+    for args in [
+        vec!["format", single.to_str().expect("utf8 single path")],
+        vec![
+            "format",
+            "--write",
+            single.to_str().expect("utf8 single path"),
+        ],
+        vec![
+            "format",
+            "--check",
+            single.to_str().expect("utf8 single path"),
+        ],
+    ] {
+        let output = Command::new(faber_binary())
+            .args(&args)
+            .output()
+            .expect("run single-file format mode");
+        assert!(
+            output.status.success(),
+            "{} failed for norma:text single-file input:\n{}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            fs::read_to_string(&single)
+                .expect("read single-file source")
+                .contains("import from \"norma:text\" text"),
+            "{} must leave the norma:text import in place",
+            args.join(" ")
+        );
+    }
+
+    let package_output = run_format_in(&package, &["format", "--stdout", "src/main.fab"]);
+    assert!(
+        package_output.status.success(),
+        "package norma:text formatting failed:\n{}",
+        String::from_utf8_lossy(&package_output.stderr)
+    );
+    let package_formatted = String::from_utf8_lossy(&package_output.stdout).into_owned();
+    assert!(
+        package_formatted.contains("import from \"norma:text\" text"),
+        "package output must keep the import:\n{package_formatted}"
+    );
+    fs::write(source_dir.join("main.fab"), &package_formatted)
+        .expect("save canonical package source");
+    for args in [
+        vec!["format"],
+        vec!["format", "--write"],
+        vec!["format", "--check"],
+    ] {
+        let output = run_format_in(&package, &args);
+        assert!(
+            output.status.success(),
+            "{} failed for norma:text package input:\n{}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            fs::read_to_string(source_dir.join("main.fab"))
+                .expect("read package entry")
+                .contains("import from \"norma:text\" text"),
+            "{} must leave the norma:text import in place",
+            args.join(" ")
+        );
+    }
+}
+
+/// The two-file imported-`mut` fixture, as a manifest-backed package whose
+/// consumer is spelled the ordinary relative way (`src/main.fab`).
+///
+/// `main` calls the imported `bump` with the required `mut` marker (valid) or
+/// `peek`, whose parameter is read-only, with the same marker (invalid).
+fn write_imported_call_package(root: &Path, call: &str, annotation: &str) -> PathBuf {
+    let package = root.join("imported-call-package");
+    let source_dir = package.join("src");
+    fs::create_dir_all(&source_dir).expect("create package source directory");
+    fs::write(
+        package.join("faber.toml"),
+        r#"[package]
+name = "imported-call-package"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write package manifest");
+    fs::write(
+        source_dir.join("calls.fab"),
+        format!(
+            "@ public\nfn bump(mut list<int> values) → void {{\n    values.append(7)\n}}\n\n@ public\nfn peek(list<int> values) → int {{\n    return values[0]\n}}\n"
+        ),
+    )
+    .expect("write call module");
+    fs::write(
+        source_dir.join("main.fab"),
+        format!(
+            "import from \"./calls\" calls\n\nmain {{\n    {annotation}\n    calls.{call}\n    print values\n}}\n"
+        ),
+    )
+    .expect("write entry module");
+    package
+}
+
+/// Run `faber format` inside `cwd` so the input stays a plain relative path.
+fn run_format_in(cwd: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(faber_binary())
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .expect("run faber format")
+}
+
+/// Need: an imported `mut` parameter must cross the formatter's
+/// file-interface snapshot with its marker intact. The snapshot used to read
+/// only the parameter record's own mode (`mut` lives on the type expression),
+/// so the imported `bump` degraded to read-only and every mode refused the
+/// valid call with `SEM057.call_marker_on_read_only`. The whole matrix must
+/// format: check/default report, `--stdout` text, and a `--write` whose
+/// second pass is byte-idempotent.
+#[test]
+fn format_cli_formats_valid_imported_mut_call() {
+    let root = tempfile::tempdir().expect("create scratch");
+    let package = write_imported_call_package(
+        root.path(),
+        "bump(mut values)",
+        "mut list<int> values ← [1]",
+    );
+    let entry = "src/main.fab";
+
+    // Check/default: the valid call is accepted (a drift report, never a
+    // diagnostic refusal).
+    for mode in [vec!["format", "--check", entry], vec!["format", entry]] {
+        let output = run_format_in(&package, &mode);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "format {} must accept the valid imported-mut call:\n{stderr}",
+            mode.join(" ")
+        );
+        assert!(
+            // ALLOW_DIAGNOSTIC_RENDER_TEXT: tool output rendered diagnostic contract
+            // (`faber format` has no structured diagnostics; this pins the code:issue).
+            !stderr.contains("SEM057"),
+            "format {} must not report a call-marker refusal:\n{stderr}",
+            mode.join(" ")
+        );
+    }
+
+    // `--stdout`: the canonical text keeps the imported marker on both sides.
+    let output = run_format_in(&package, &["format", "--stdout", entry]);
+    assert!(output.status.success(), "--stdout must succeed");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("calls.bump(mut values)"),
+        "--stdout must keep the imported mut argument:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("mut list<int> values"),
+        "--stdout must keep the mut binding:\n{stdout}"
+    );
+
+    // `--write`, then a second pass that must change no byte.
+    let output = run_format_in(&package, &["format", "--write", entry]);
+    assert!(
+        output.status.success(),
+        "--write must succeed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let written = fs::read_to_string(package.join(entry)).expect("read written entry");
+    assert_eq!(
+        normalize_trailing_newline(&stdout),
+        written,
+        "--stdout text and --write bytes must agree"
+    );
+    let second = run_format_in(&package, &["format", "--write", entry]);
+    assert!(second.status.success(), "second --write must succeed");
+    let stdout = String::from_utf8_lossy(&second.stdout);
+    assert!(
+        stdout.contains("formatted 0 of 1 files"),
+        "the second pass must be a byte-idempotent no-op:\n{stdout}"
+    );
+    assert_eq!(
+        fs::read_to_string(package.join(entry)).expect("read entry again"),
+        written,
+        "the second pass must leave the file byte-identical"
+    );
+    let check = run_format_in(&package, &["format", "--check", entry]);
+    let stdout = String::from_utf8_lossy(&check.stdout);
+    assert!(
+        check.status.success() && stdout.contains("already formatted"),
+        "the written file must read as formatted:\n{stdout}"
+    );
+}
+
+/// The mirror refusal: a genuinely read-only imported parameter still rejects
+/// the `mut` argument in every mode, and no mode writes the refused file.
+#[test]
+fn format_cli_still_refuses_read_only_imported_argument() {
+    let root = tempfile::tempdir().expect("create scratch");
+    let package = write_imported_call_package(
+        root.path(),
+        "peek(mut values)",
+        "let list<int> values ← [1]",
+    );
+    let entry = "src/main.fab";
+    let original = fs::read_to_string(package.join(entry)).expect("read entry");
+
+    for mode in [
+        vec!["format", "--check", entry],
+        vec!["format", entry],
+        vec!["format", "--write", entry],
+    ] {
+        let output = run_format_in(&package, &mode);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "format {} must refuse the read-only imported argument:\n{stderr}",
+            mode.join(" ")
+        );
+        assert!(
+            // ALLOW_DIAGNOSTIC_RENDER_TEXT: tool output rendered diagnostic contract
+            // (`faber format` has no structured diagnostics; this pins the code:issue).
+            stderr.contains("SEM057:call_marker_on_read_only"),
+            "format {} must name the call-marker refusal:\n{stderr}",
+            mode.join(" ")
+        );
+    }
+    // Text mode prints nothing and refuses too.
+    let output = run_format_in(&package, &["format", "--stdout", entry]);
+    assert!(!output.status.success(), "--stdout must refuse");
+    assert!(
+        output.stdout.is_empty(),
+        "a refused --stdout must print no text"
+    );
+    assert_eq!(
+        fs::read_to_string(package.join(entry)).expect("read entry"),
+        original,
+        "a refused format must leave the file byte-identical"
+    );
+}

@@ -8,8 +8,6 @@ syntax = "csv.parse(<wire>)"
 related = ["csv", "chorda", "stdlib-nativum"]
 locale = "en"
 +++
-
-
 # stdlib-nativum/csv-chorda — user imports only norma:csv; chorda is transitive
 #
 # EXPECTED OUTPUT (Faber-literal row sep — displayed \n is two chars, not U+000A):

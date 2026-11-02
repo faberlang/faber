@@ -1,17 +1,27 @@
-//! Companion-relation carrier: primal → companion device materialization facts.
+//! Owned primal-to-derivative relations carried with lowered MIR.
+//!
+//! The driver supplies definition identities and derivative-selection facts; [`MirCompanionMap`]
+//! retains them for device-program construction in `crate::device_program`. It does not generate
+//! derivatives, resolve function bodies, remap IDs, or validate selected types/positions.
+//! Definition and type IDs must stay coherent with the accompanying program and semantic tables.
+//!
+//! Each primal has at most one row. Insertion rejects even identical repeats, preserves the first
+//! row on error, and never infers routing from names. Recoverable callers use `try_insert`;
+//! `insert` panics on either rejection. Lookup and deterministic iteration only borrow stored
+//! facts. There is no I/O or diagnostic emission here; downstream semantic validation lives in
+//! `crate::device_semantics`.
 
 use crate::device_semantics::LosslessMirCompanionEntry;
 use handroll::FxHashMap;
 use radix_hir::DefId;
 
-/// The owned companion-relation carrier (S3-A2 / Stage 3R F4): primal →
-/// companion device materialization facts carried from the driver onto the
-/// lowered MIR so the device-program constructor can lower generated
-/// companions into device kernels. The map stores the **lossless** relation
-/// rows ([`LosslessMirCompanionEntry`] — selected inputs, selected outputs,
-/// gradient-to-primal identity); duplicate or contradictory rows fail closed
-/// at insertion and never overwrite. Companion names are diagnostic identity
-/// only; this typed map is the routing surface.
+/// Owned relation table keyed by the primal function's semantic [`DefId`].
+///
+/// Stores full [`LosslessMirCompanionEntry`] rows, including selected inputs, selected outputs, and
+/// gradient-to-primal identities. Default construction is an empty table, not a missing-analysis
+/// marker. The map checks uniqueness and equality only: callers supply valid definitions and facts,
+/// and an accepted insertion does not establish that either function has a MIR body. Cloning owns
+/// an independent copy; names are never routing keys.
 #[derive(Debug, Clone, Default)]
 pub struct MirCompanionMap {
     by_primal: FxHashMap<DefId, LosslessMirCompanionEntry>,
@@ -20,14 +30,14 @@ pub struct MirCompanionMap {
 impl MirCompanionMap {
     /// Record one primal → companion materialization fact, fail-closed.
     ///
-    /// A duplicate or contradictory row for the same primal is a hard failure
-    /// (never an overwrite): this method panics with a focused diagnostic.
-    /// Callers that can surface an error use [`try_insert`](Self::try_insert).
+    /// A duplicate or contradictory row for the same primal is a hard failure (never an overwrite):
+    /// this method panics with the insertion error. Callers that can surface an error use
+    /// [`try_insert`](Self::try_insert).
     ///
     /// # Panics
     ///
-    /// Panics when the map already carries a row for the entry's primal that
-    /// is not identical to the new row.
+    /// Panics whenever the map already carries a row for the entry's primal, including an identical
+    /// row. The original row is unchanged. The supplied `Into` conversion runs before this check.
     pub fn insert(&mut self, entry: impl Into<LosslessMirCompanionEntry>) {
         if let Err(error) = self.try_insert(entry) {
             panic!("fail-closed companion relation insert: {error}");
@@ -36,15 +46,16 @@ impl MirCompanionMap {
 
     /// Record one primal → companion materialization fact, fail-closed.
     ///
-    /// A duplicate row (the same primal already carried) or a contradictory
-    /// row (the same primal with different facts) is rejected with a focused
-    /// error — the map never silently overwrites an existing relation.
+    /// A duplicate row (the same primal already carried) or a contradictory row (the same primal
+    /// with different facts) is rejected with a focused error — the map never silently overwrites
+    /// an existing relation.
     ///
     /// # Errors
     ///
-    /// Returns [`MirCompanionInsertError::DuplicatePrimal`] for an identical
-    /// repeat and [`MirCompanionInsertError::ContradictoryEntry`] when the new
-    /// row disagrees with the carried one on any fact.
+    /// Returns [`MirCompanionInsertError::DuplicatePrimal`] for an identical repeat and
+    /// [`MirCompanionInsertError::ContradictoryEntry`] when the new row disagrees with the carried
+    /// one on any fact. Both errors leave the original row unchanged; conversion through `Into`
+    /// happens before lookup. Equality includes the order of selections.
     pub fn try_insert(
         &mut self,
         entry: impl Into<LosslessMirCompanionEntry>,
@@ -68,42 +79,54 @@ impl MirCompanionMap {
         Ok(())
     }
 
-    /// The companion fact for a primal function, if carried.
+    /// Borrow the stored relation for this primal definition.
+    ///
+    /// `None` means no row was inserted for this key; it does not diagnose whether a companion is
+    /// required. The key must use the same definition namespace as the inserted rows.
     #[must_use]
     pub fn companion_for(&self, primal: DefId) -> Option<&LosslessMirCompanionEntry> {
         self.by_primal.get(&primal)
     }
 
-    /// Iterate every carried companion fact (deterministic by primal `DefId`).
+    /// Iterate borrowed rows in ascending numeric primal [`DefId`] order.
+    ///
+    /// Allocates and sorts a temporary vector of references on each call; does not reorder the map.
+    /// An empty map produces an empty iterator, and the borrow prevents mutation while it is live.
     pub fn iter(&self) -> impl Iterator<Item = &LosslessMirCompanionEntry> {
         let mut entries: Vec<&LosslessMirCompanionEntry> = self.by_primal.values().collect();
         entries.sort_by_key(|entry| entry.primal.0);
         entries.into_iter()
     }
 
+    /// Whether no primal-to-companion facts are carried; forward-only input can legitimately be
+    /// empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.by_primal.is_empty()
     }
 }
 
-/// The compact primal → companion fact (S3-A2), kept for callers that carry
-/// only the routing facts (primal, companion, derivative kind,
-/// device-residency). The carried map stores the lossless form.
+/// Compact routing row for callers without derivative-selection details.
+///
+/// Conversion into [`LosslessMirCompanionEntry`] preserves these four facts and supplies empty
+/// selected-input and selected-output vectors. Empty selections here mean none were supplied by
+/// this compact representation, not that their correctness was checked or can be reconstructed.
 #[derive(Debug, Clone)]
 pub struct MirCompanionEntry {
-    /// The differentiable primal function.
+    /// Primal semantic definition; interpreted in the same namespace as `companion`.
     pub primal: DefId,
-    /// The generated companion function (its MIR function's `source`).
+    /// Generated companion definition, matched to a MIR function's `source` by consumers. This row
+    /// alone does not prove that such a function is present.
     pub companion: DefId,
     /// Derivative kind of the companion.
     pub derivative: MirCompanionDerivativeKind,
-    /// The primal is an explicitly device-resident forward kernel (A5): the
-    /// driver records this from the primal's HIR device role, and the
-    /// materializer joins the companion to the same `DeviceProgram`.
+    /// Whether the driver recorded the primal as an explicitly device-resident forward kernel. This
+    /// is carried materialization policy, not a role inferred or checked by this table.
     pub device_resident: bool,
 }
 
+// Compact callers cannot invent gradient selections: retain their absence as empty vectors and
+// leave any stronger relation requirements to the consumer's semantic validation.
 impl From<MirCompanionEntry> for LosslessMirCompanionEntry {
     fn from(entry: MirCompanionEntry) -> Self {
         Self {
@@ -117,7 +140,10 @@ impl From<MirCompanionEntry> for LosslessMirCompanionEntry {
     }
 }
 
-/// A fail-closed companion-relation insertion rejection (F4).
+/// Rejection of a second row for one primal; the original relation remains stored.
+///
+/// Contradictions report the first unequal fact in the fixed comparison order, not every
+/// difference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MirCompanionInsertError {
     /// The primal already has an identical carried row.
@@ -129,11 +155,13 @@ pub enum MirCompanionInsertError {
     ContradictoryEntry {
         /// The primal `DefId` of the contradictory row.
         primal: DefId,
-        /// The disagreeing fact name.
+        /// First unequal fact: `companion`, `derivative`, `device-resident`, `selected-inputs`, or
+        /// `selected-outputs`, checked in that order.
         field: &'static str,
-        /// The carried row's fact.
+        /// Display/debug rendering of the stored fact, for diagnostics rather than round-trip
+        /// parsing.
         first: String,
-        /// The new row's fact.
+        /// Display/debug rendering of the incoming fact, in the same format as `first`.
         second: String,
     },
 }
@@ -164,7 +192,11 @@ impl std::fmt::Display for MirCompanionInsertError {
 
 impl std::error::Error for MirCompanionInsertError {}
 
-/// The first fact two relation rows for the same primal disagree on.
+/// Report the first disagreement between unequal rows already known to share a primal.
+///
+/// The caller has checked inequality and equal keys. If the first four comparisons agree, selected
+/// outputs must differ, so that final case needs no extra comparison. Selection equality is
+/// ordered.
 fn companion_conflict(
     existing: &LosslessMirCompanionEntry,
     incoming: &LosslessMirCompanionEntry,
@@ -212,7 +244,7 @@ pub enum MirCompanionDerivativeKind {
 }
 
 impl MirCompanionDerivativeKind {
-    /// Stable diagnostic spelling.
+    /// Return the stable, nonlocalized diagnostic spelling `reverse-mode-vjp`; performs no lookup.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {

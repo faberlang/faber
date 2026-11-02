@@ -40,7 +40,7 @@ fn non_ascii_scalar_index_fails_closed() {
 #[test]
 fn one_byte_ascii_value_is_not_string() {
     let value = Value::Ascii(b'x');
-    assert_ne!(value, Value::Str("x".to_owned()));
+    assert_ne!(value, Value::Str("x".into()));
     assert_eq!(value, Value::Ascii(b'x'));
 }
 
@@ -48,9 +48,9 @@ fn one_byte_ascii_value_is_not_string() {
 fn non_ascii_scalar_index_is_the_ith_character() {
     // "Grüße": s[2] is `ü`, s[3] is `ß`; indexing counts characters, not bytes.
     let u = scalar_text_index("Grüße", 2, span()).expect("ü");
-    assert_eq!(u, Value::Str("ü".to_owned()));
+    assert_eq!(u, Value::Str("ü".into()));
     let sz = scalar_text_index("Grüße", 3, span()).expect("ß");
-    assert_eq!(sz, Value::Str("ß".to_owned()));
+    assert_eq!(sz, Value::Str("ß".into()));
     // ASCII positions keep the compact carrier.
     assert_eq!(
         scalar_text_index("Grüße", 0, span()).expect("G"),

@@ -1,45 +1,50 @@
-//! Provider-neutral `filtrum` plan model (census-types S3-U1).
+//! Provider-neutral relational plan data, not a query executor or validator.
 //!
-//! The intensional relational plan as pure data
-//! (docs/design/relational-views.md §3, §8): explicit source identity, the
-//! input/output schema identities `I` and `O`, the closed predicate AST
-//! (§3.2), ordered sort rows, the non-negative limit/offset window, and the
-//! declared provider capability requirements.
+//! A [`FiltrumPlan`] carries an explicit source, input/output schemas, a closed predicate
+//! tree, ordered sort keys, a window, and capability requirements. Symbols and schema type
+//! handles require the matching interner and type arena; serialization does not make their
+//! raw IDs globally meaningful. Projection is determined by the output schema, not SQL text.
 //!
-//! The model is pure data by contract (§1.3 follow-on markers): no field can
-//! carry generated SQL text, a provider connection, an arbitrary closure, or
-//! a mutation operation. Equality and hashing derive from provider-neutral
-//! fields only — generated SQL is never semantic identity (§8.1).
+//! Producers must establish column membership, operand compatibility, and nonempty predicate
+//! lists. Output-schema compatibility can be checked with [`crate::schema_subset()`]. Public
+//! fields and derived deserialization enforce neither these obligations nor the version. Only
+//! [`Window::new`] validates signed window inputs here. Predicates have total equality/hash
+//! semantics, including canonical float NaNs and zeros; plan equality remains structural.
 //!
-//! This module owns the closed data shape. Construction checks (the `O ⊆ I`
-//! subset proof via [`crate::schema_subset`], operator/type admissibility,
-//! non-empty conjunctions) are the semantic unit's surface (S3-U2).
+//! No generated SQL, connection, closure, or mutation operation is carried, and nothing
+//! executes, emits diagnostics, or performs I/O here. Version rejection, provider capability
+//! enforcement, and execution policy belong to consumers; their implementation is not verified
+//! here. See [`crate::SchemaDef`] for schema metadata.
 
 use crate::schema::SchemaDef;
 use radix_lexer::Symbol as LexSymbol;
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
-/// Clean-break encoding version carried by every v1 plan (D6 identity
-/// component 1; design §8.1, §8.4). A saved plan carrying any other version
-/// fails closed at load — no migration shim exists in v1.
+/// Encoding version producers should store in a current relational plan.
+///
+/// Consumers must reject unsupported versions rather than reinterpret them. This constant
+/// does not add a version check to the derived deserializer or provide migration support.
 pub const FILTRUM_ENCODING_VERSION_V1: u32 = 1;
 
-/// Explicit relation/model identity — the plan's `source` field (design §3.1;
-/// D4 §2.4.3). v1 sources are statically declared; the identity is never
-/// interpolated as unchecked SQL.
+/// Explicit relation/model identity in the plan's source slot.
+///
+/// The public field is a symbol in the plan's interner, not an unchecked SQL fragment.
+/// Consumers must resolve it through their source metadata before generating provider text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SourceIdentity(pub LexSymbol);
 
-/// Typed column reference — names a column of the input contract `I` (design
-/// §3.2). The referenced column's Faber type resolves against `I` at plan
-/// construction (S3-U2); `I \ O` source-only predicate and order columns are
-/// legal and never surface in the result (design §2.3).
+/// Reference to a column in the plan's input schema, using that schema's interner.
+///
+/// The public symbol field names the column; it does not itself carry or check its type.
+/// Predicate and order columns may be absent from the output schema and remain invisible
+/// in results. Producers must check membership and operator compatibility against input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ColumnRef(pub LexSymbol);
 
-/// Locked comparison operators (design §3.2 `Compare` row). The six-member
-/// set is closed: no operator outside it enters a portable plan.
+/// Closed comparison vocabulary for a scalar column and a concrete operand.
+///
+/// The operator alone does not prove that its column type admits the comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ComparisonOp {
     /// `eq` (`=`).
@@ -56,22 +61,23 @@ pub enum ComparisonOp {
     Lte,
 }
 
-/// Concrete scalar predicate operand (design §3.2 value roles). The variant
-/// set is exactly D5's five type-identity rows (design §6.3); `T ∪ nihil` is
-/// a nullability modifier, never a value — `nihil` never appears as a value
-/// operand, and null tests are expressed only through [`Predicate::IsNull`].
+/// Concrete scalar predicate operand; null is represented only by [`Predicate::IsNull`].
+///
+/// Variants retain scalar type identity, so text and timestamp strings never compare equal
+/// across variants. Float equality/hash canonicalize all NaNs together and both zeros
+/// together; this is plan identity, not ordinary IEEE comparison or provider SQL semantics.
+/// Timestamp text is stored verbatim, with no parsing or canonicalization here.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum PredicateValue {
-    /// `numerus` scalar (i64 carrier; design §6.3).
+    /// Signed `numerus` scalar in an `i64` carrier.
     Numerus(i64),
     /// `textus` scalar.
     Textus(String),
     /// `bivalens` scalar.
     Bivalens(bool),
-    /// `instans` scalar in the provider-neutral RFC3339 wire format (design
-    /// §6.3 `instans` row).
+    /// `instans` scalar, expected to use RFC 3339 wire text; not validated here.
     Instans(String),
-    /// `fractus` scalar (IEEE-754 double; design §6.3 `fractus` row).
+    /// IEEE-754 double; NaNs and signed zeros use canonical plan-identity bits.
     Fractus(f64),
 }
 
@@ -103,10 +109,10 @@ impl Hash for PredicateValue {
     }
 }
 
-/// Canonical bit form of an IEEE-754 double (design §6.3 `fractus` row):
-/// negative zero collapses to positive zero and every NaN collapses to one
-/// bit pattern, so equality and hashing over `fractus` values are total and
-/// derive from the value alone.
+/// One bit form per float plan-identity class, shared by equality and hashing.
+///
+/// IEEE NaN equality is not reflexive, so using it directly would violate `Eq`. Canonicalizing
+/// NaN payloads and signed zeros also keeps equal predicate values on the same hash path.
 fn canonical_fractus_bits(value: f64) -> u64 {
     if value.is_nan() {
         // Canonical quiet NaN — all NaN payloads compare equal.
@@ -119,11 +125,11 @@ fn canonical_fractus_bits(value: f64) -> u64 {
     }
 }
 
-/// Declared provider capability requirement (design §6.2 `provider-specific`
-/// row; goal.md §PostgreSQL/§SQLite). A plan that declares one binds itself
-/// to the owning provider and fails closed on the other; the portable core
-/// itself never requests one (§6.2 `rejected` row — the portable AST has no
-/// expressible array/full-text request).
+/// Declared provider-specific facility required to interpret a plan.
+///
+/// These names are requirements, not evidence of an available adapter or executable route.
+/// A consumer must check them against its provider and reject unmet requirements. This
+/// record does not extend the predicate vocabulary with raw provider expressions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CapabilityRequirement {
     /// `PostgreSQL` regex operators.
@@ -132,18 +138,21 @@ pub enum CapabilityRequirement {
     Arrays,
     /// `PostgreSQL` full-text search.
     FullText,
-    /// `SQLite` JSON-array handling per its adapter.
+    /// JSON-array handling requirement associated with SQLite.
     JsonArray,
 }
 
-/// Closed predicate expression tree (design §3.2, LOCKED). Exactly the eight
-/// variants below — no operator outside this set enters a portable plan, and
-/// no raw SQL text or arbitrary Faber closure is representable (§1.3).
+/// Closed predicate tree with no raw SQL escape hatch or arbitrary closure.
+///
+/// Producers must validate every column against the input schema and every operand against
+/// its column's type. Nonempty membership/conjunction/disjunction lists are construction
+/// obligations, not Rust type guarantees: public variants and deserialization allow empty
+/// vectors. Tree and list order participate in equality/hash; logical equivalence does not
+/// normalize or reorder predicates.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Predicate {
-    /// `Compare(column, op, value)` — a scalar comparison against a column of
-    /// `I`; `value` is a concrete scalar of the column's Faber type, never
-    /// `nihil`.
+    /// Scalar comparison against an input column; `value` must have the column's type.
+    /// Null is not an operand variant; use a null test instead.
     Compare {
         /// Column of `I` being compared.
         column: ColumnRef,
@@ -152,8 +161,8 @@ pub enum Predicate {
         /// Concrete scalar value of the column's type.
         value: PredicateValue,
     },
-    /// `Between(column, low, high)` — inclusive bounds `low ≤ column ≤ high`
-    /// over an ordering-admissible column of `I` (design §3.3).
+    /// Inclusive `low <= column <= high`; the input column must admit ordering and
+    /// both bounds must have its scalar type. No bound-order check occurs here.
     Between {
         /// Column of `I` being range-tested.
         column: ColumnRef,
@@ -162,40 +171,40 @@ pub enum Predicate {
         /// Inclusive upper bound of the column's type.
         high: PredicateValue,
     },
-    /// `In(column, values)` — a finite, non-empty, homogeneous list of the
-    /// column's type (equality disjunction; design §3.2).
+    /// Equality membership in a finite list, required to be nonempty and homogeneous
+    /// with the input column's type. The vector representation does not enforce this.
     In {
         /// Column of `I` being tested for membership.
         column: ColumnRef,
         /// Non-empty value list of the column's type.
         values: Vec<PredicateValue>,
     },
-    /// `Like(column, pattern)` — a `textus` column of `I`; `pattern` is a
-    /// `textus` literal carrying a SQL `LIKE` pattern (not a regex).
+    /// SQL `LIKE` pattern over a `textus` input column, not a regular expression.
+    /// The pattern is data, not an SQL fragment to interpolate unchecked.
     Like {
         /// `textus` column of `I` being pattern-tested.
         column: ColumnRef,
         /// SQL `LIKE` pattern literal.
         pattern: String,
     },
-    /// `IsNull(column, polarity)` — the only null test, on any column of `I`
-    /// (design §3.2); `true` tests `IS NULL`, `false` tests `IS NOT NULL`.
+    /// Null test on an input column: `polarity = true` means `IS NULL`, false means
+    /// `IS NOT NULL`. This is the only representation of a null test.
     IsNull {
         /// Column of `I` being tested for null.
         column: ColumnRef,
         /// `true` = `IS NULL`, `false` = `IS NOT NULL`.
         polarity: bool,
     },
-    /// `And(predicate…)` — one or more children; an empty conjunction has no
-    /// representation (the plan omits the predicate field instead).
+    /// Conjunction of one or more children. Producers must reject empty vectors and
+    /// represent an unrestricted plan by omitting its predicate instead.
     And(Vec<Predicate>),
-    /// `Or(predicate…)` — one or more children.
+    /// Disjunction of one or more children; producers must reject an empty vector.
     Or(Vec<Predicate>),
     /// `Not(predicate)` — exactly one child.
     Not(Box<Predicate>),
 }
 
-/// Sort direction (design §3.4).
+/// Direction of a sort key; tie/null ordering is not encoded here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SortDirection {
     /// Ascending (`asc`).
@@ -204,10 +213,10 @@ pub enum SortDirection {
     Desc,
 }
 
-/// One typed sort row: a column of `I` and a direction (design §3.4).
-/// Earlier rows in the plan's order list are primary; later rows are
-/// tie-breakers. The list order is canonical — it is preserved by
-/// construction (`Vec`) and by serialization (design §8.3).
+/// One sort key naming an input column and its direction.
+///
+/// Earlier rows are primary and later rows break ties. Vector order is preserved by
+/// serialization and is part of plan equality; this record does not verify sortability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct OrderRow {
     /// Column of `I` to sort by.
@@ -216,21 +225,23 @@ pub struct OrderRow {
     pub direction: SortDirection,
 }
 
-/// Non-negative limit/offset window (design §3.4). Either or both fields may
-/// be present; `limit = 0` is valid and yields the empty result (D2; design
-/// §4). The fields are unsigned, so a negative window has no representation
-/// after construction; [`Window::new`] is the validated entry point.
+/// Non-negative row window, normally constructed by [`Window::new`].
+///
+/// `limit = Some(0)` requests no rows, not an unlimited result. A canonical present window
+/// has at least one field, but public fields/deserialization allow both to be absent.
+/// Unsigned fields exclude negative values, not noncanonical empty windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Window {
-    /// Non-negative row limit; `0` is valid (empty result).
+    /// Maximum row count; `None` is unlimited, `Some(0)` requests an empty result.
     pub limit: Option<u64>,
-    /// Non-negative row offset.
+    /// Rows skipped before taking the limit; `None` means no offset.
     pub offset: Option<u64>,
 }
 
-/// Structured rejection of a non-canonical window (design §3.4: negative
-/// values are rejected at plan validation, before provider lowering; an empty
-/// window is represented as absence).
+/// Rejection of a negative signed input to [`Window::new`].
+///
+/// If both inputs are negative, the limit error is returned first. Each payload preserves
+/// the rejected value for diagnostics; this module does not emit a diagnostic itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WindowError {
     /// Negative limit.
@@ -240,12 +251,10 @@ pub enum WindowError {
 }
 
 impl Window {
-    /// Canonical validated window construction.
+    /// Convert signed row counts to a canonical optional window, checking limit first.
     ///
-    /// Returns `Ok(None)` when both fields are absent — an empty window is
-    /// the plan's "no window" representation (design §3.4: either or both
-    /// present). Returns a structured error for a negative limit or offset;
-    /// after construction both fields are unsigned.
+    /// `Ok(None)` means neither input was supplied: store no plan window. Otherwise success
+    /// contains at least one unsigned count. Zero is preserved, not treated as absence.
     ///
     /// # Errors
     ///
@@ -268,41 +277,35 @@ impl Window {
     }
 }
 
-/// The intensional relational plan — `filtrum<I,O>` as pure data (design
-/// §3.1; §3.5). Field order is the canonical serialization order (design
-/// §8.2): encoding version, source identity, schema identities `I` and `O`,
-/// then the plan-content fields predicate, order, and window, and finally the
-/// capability requirements (identity component 5). §8.2's field 4 is not a
-/// plan field: the D4 source mapping is carried per column by
-/// [`crate::SchemaColumnDef::source`] on both schema definitions.
+/// Relational query intent with explicit input and output schema metadata.
 ///
-/// The model carries both schema identities so the semantic unit can make the
-/// landed `O ⊆ I` proof ([`crate::schema_subset`]) a required construction
-/// invariant rather than a provider check (S3-U2). Projection is derived from
-/// `O` — the plan carries no separate unchecked `select = [...]` claim.
+/// Producers must establish that the output is a compatible subset of input using
+/// [`crate::schema_subset()`]. Projection comes from output columns and their source mappings
+/// in [`crate::SchemaColumnDef`], so no separate unchecked selection list is stored.
+/// Public fields and derived deserialization do not prove these invariants. Equality compares
+/// stored structure, not semantic query equivalence. Field declaration order records version,
+/// source, schemas, predicate, order, window, then requirements; codecs own their wire format.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FiltrumPlan {
-    /// Clean-break serialization version (design §8.2 field 1; D6 identity
-    /// component 1).
+    /// Serialization version; producers should use [`FILTRUM_ENCODING_VERSION_V1`].
+    /// Consumers must check it explicitly; deserialization accepts other numbers.
     pub encoding_version: u32,
-    /// Explicit relation/model identity (field 2; identity component 2).
+    /// Explicit relation/model identity in the accompanying interner.
     pub source: SourceIdentity,
-    /// Input contract `I` — the columns available to predicates, ordering,
-    /// and projection (field 3; identity component 3).
+    /// Input contract: columns available to predicates, sort keys, and projection.
     pub input_schema: SchemaDef,
-    /// Visible result heading `O` — a compatible subset of `I` (field 3;
-    /// identity component 3).
+    /// Visible result heading, required to be a compatible subset of `input_schema`.
+    /// Only these columns are projected, in schema order.
     pub output_schema: SchemaDef,
-    /// Closed predicate tree; absent = no author restriction (field 5; plan
-    /// content). Provider policy still applies at execution (design §5).
+    /// Author restriction; `None` imposes none, but does not bypass provider policy.
     pub predicate: Option<Predicate>,
-    /// Ordered sort rows; absent = no order promise (field 6; plan content).
-    /// Earlier rows are primary, later rows tie-breakers (design §3.4, §4.2).
+    /// Sort keys in priority order; `None` promises no ordering. `Some(vec![])` contains
+    /// no sort keys and is not normalized to absence by this model.
     pub order: Option<Vec<OrderRow>>,
-    /// Non-negative limit/offset window; absent = no window (field 7; plan
-    /// content).
+    /// Row window; `None` means no limit or offset. Use [`Window::new`] to avoid a
+    /// present window with both counts absent.
     pub window: Option<Window>,
-    /// Declared provider capability requirements; empty = default (shared)
-    /// capabilities only (field 8; identity component 5).
+    /// Required provider-specific facilities; empty requests only the shared core.
+    /// Order and duplicates are retained and affect structural equality.
     pub requirements: Vec<CapabilityRequirement>,
 }

@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # http-loopback: listener lifecycle plus live GET and POST exchanges over an
 # ephemeral loopback port, one thread. Each client exchange is split
 # (open_pending writes the request, finish_pending reads the head), so the
@@ -11,7 +10,9 @@ locale = "en"
 # second process, no fixed port.
 
 import from "norma:http/client" client
+
 import from "norma:http/headers" headers
+
 import from "norma:http/server" server
 
 main {
@@ -19,7 +20,6 @@ main {
     let int port ↤ call 'http:port' (handle)
     assert port ≻ 0
     let string base ← "http://127.0.0.1:§"(port)
-
     mut headers.Headers request_headers ← headers.empty()
     if request_headers.append("x-client", "loop") {
     }
@@ -34,7 +34,6 @@ main {
     let string ∪ none sent ← incoming.req.header("x-client")
     assert sent not is none
     assert (sent ↦ string) ≡ "loop"
-
     mut headers.Headers response_headers ← headers.empty()
     if response_headers.append("x-proof", "yes") {
     }
@@ -58,17 +57,14 @@ main {
     # Second exchange on the same listener: POST with a body.
     mut headers.Headers post_headers ← headers.empty()
     let client.Request pending_post ← client.open_pending("POST", base + "/submit", post_headers, "post-body")
-
     let server.Incoming incoming_post ← server.accept_incoming(handle)
     assert incoming_post.req.method ≡ "POST"
     assert incoming_post.req.path ≡ "/submit"
     assert incoming_post.req.body ≡ "post-body"
-
     mut headers.Headers proofed_headers ← headers.empty()
     if proofed_headers.append("x-proof", "posted") {
     }
     server.reply(incoming_post, 201, proofed_headers, "created-body")
-
     let client.Receive got_post ← client.finish_pending(pending_post)
     assert got_post.status ≡ 201
     mut string post_body ← ""
@@ -82,8 +78,6 @@ main {
     let string ∪ none posted ← got_post.headers.get("x-proof")
     assert posted not is none
     assert (posted ↦ string) ≡ "posted"
-
     let void stopped ↤ call 'http:stop' (handle)
-
     print "http-loopback-ok"
 }
