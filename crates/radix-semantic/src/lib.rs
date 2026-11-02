@@ -142,6 +142,11 @@ pub use numeric_width::tensor_element_conversio_allowed;
 /// HIR definition identities and annotation carriers owned by `radix-hir`.
 pub use radix_hir::{DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue};
 
+/// HIR position carriers use `u32` ordinals throughout the semantic pipeline.
+pub(crate) fn ordinal_u32(ordinal: usize) -> u32 {
+    u32::try_from(ordinal).expect("HIR ordinal must fit in u32")
+}
+
 /// Diagnostic argument lookup and quoting; schema types come from `radix-diagnostics`.
 pub mod catalog;
 /// Semantic error/warning catalog schemas and structured help rendering.
