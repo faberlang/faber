@@ -322,10 +322,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let mut bytes = Vec::with_capacity(values.len() * width);
         for value in &values {
             let bits: u64 = match (value, float) {
-                (Value::Float(v), Some(true)) => {
-                    // cast: f32 tensor encoding requires the IEEE binary32 rounded pattern.
-                    u64::from((*v as f32).to_bits())
-                }
+                (Value::Float(v), Some(true)) => u64::from(crate::round_f64_to_f32(*v).to_bits()),
                 (Value::Float(v), Some(false)) => v.to_bits(),
                 (Value::Int(v), None) => u64::from_le_bytes(v.to_le_bytes()),
                 (Value::UInt(v), None) => *v,

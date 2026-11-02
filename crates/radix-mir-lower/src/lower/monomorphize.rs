@@ -9,13 +9,17 @@
 //!
 //! Input functions, HIR declarations, resolver/interner identities, retained
 //! struct-field types, shape obligations, and tensor edge-policy providers must
-//! come from the same analysis/lowering context. Function IDs are program-local;
-//! locals/temporaries belong to their function, and value uses are block-local.
-//! The discovery pass borrows the type arena read-only, clones templates under
-//! fresh function IDs, and records keys with separate declaration-ordered type
-//! and shape arguments. New instances enter a worklist so nested generic calls
-//! are discovered without rescanning the entire program. Param-bearing callers
-//! are not seeds; templates still reached by definition calls are retained.
+//! come from the same analysis/lowering context. Type and index handles address
+//! the lowering-owned arena; its analyzed prefix keeps the input identities.
+//! Function IDs are program-local; locals/temporaries belong to their function,
+//! and value uses are block-local. The discovery pass borrows the type arena
+//! read-only, clones templates under fresh function IDs, and records keys with
+//! separate declaration-ordered type and shape arguments. Runtime size keys use
+//! formal carrier identities, not the values or local origins at individual
+//! calls; the calls keep their own runtime shape checks. New instances enter a
+//! worklist so nested generic calls are discovered without rescanning the entire
+//! program. Param-bearing callers are not seeds; templates still reached by
+//! definition calls are retained.
 //!
 //! The returned side tables preserve original templates, parameter order, and
 //! deferred `limes` selectors for later package specialization. Discovery alone
@@ -25,9 +29,14 @@
 //! builds layouts and the `ValidatedMir` boundary after these steps succeed.
 //!
 //! Failures accumulate as `MirError` values, not emitted diagnostics. Errors
-//! stop further worklist processing, but earlier mutations are not rolled back;
-//! the parent discards error-bearing output. These passes mutate only in-memory
+//! stop the next worklist iteration, but earlier mutations are not rolled back;
+//! the parent discards error-bearing output. This is not an input-sanitizing
+//! boundary: arena access assumes valid handles and substitution assumes acyclic
+//! structural graphs. Shape-size folding can panic on an overflowing dimension
+//! product when overflow checks are enabled. These passes mutate only in-memory
 //! lowering data and do not read files, launch tools, or execute the program.
+//! The orchestration and layout/validation handoff are in `lower.rs`; consumers
+//! must use its validated result, not a discovery snapshot.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
@@ -56,6 +65,7 @@ struct Rewrite {
     function: MirFunctionId,
     /// Position in the caller's block vector, not a `MirBlockId`.
     block_index: usize,
+    /// Statement/terminator position captured before any caller is patched.
     location: CallLocation,
     /// Reused or newly minted concrete callee.
     target: MirFunctionId,
@@ -76,16 +86,23 @@ enum CallLocation {
 /// phase holds the borrow into `lowerer.functions` while building these; the
 /// instantiate phase replays the owned records with `&mut self`.
 struct CallSite {
+    /// Owner resolved by function ID after discovery has released its borrow.
     function: MirFunctionId,
+    /// Vector position, independent of the block's CFG identity.
     block_index: usize,
+    /// Address valid while rewriting does not insert or remove statements.
     location: CallLocation,
     /// Normal-result witness, absent for discarded results and cursor carriers.
     destination: Option<MirPlace>,
+    /// Definition identity and explicit arguments, before instance selection.
     callee: MirCallee,
+    /// Runtime operands in parameter order; inference does not evaluate them.
     args: Vec<MirOperand>,
     /// Alternate-result witness for `TryCall`; absent for statement calls.
     error_place: Option<MirPlace>,
+    /// Original call span used for inference and instantiation errors.
     span: Span,
+    /// Types visible at this traversal position, not a borrow of the caller.
     scope: FunctionTypeScope,
     /// Immediately preceding check with a matching argument prefix, if any.
     shape_check: Option<MirShapeCheck>,
@@ -96,8 +113,11 @@ struct CallSite {
 /// this table is not itself a validator or a control-flow dominance analysis.
 #[derive(Clone)]
 struct FunctionTypeScope {
+    /// Includes parameter slots through the function's local declarations.
     locals: FxHashMap<MirLocalId, MirType>,
+    /// Declared temporary types, independent of whether a slot has been written.
     temps: FxHashMap<MirTempId, MirType>,
+    /// Assignment result types seen so far, not inferred constant values.
     values: FxHashMap<MirValueId, MirType>,
 }
 
@@ -105,12 +125,19 @@ struct FunctionTypeScope {
 /// exit supplies no type witness; `caller_source == None` denotes a synthetic
 /// caller. Shape evidence is optional and only authorizes the checked conflicts.
 struct CallWitness<'a> {
+    /// Source caller for the fallback explicit-size name lookup, if available.
     caller_source: Option<DefId>,
+    /// Argument types are recovered through `scope`, not from the callee alone.
     args: &'a [MirOperand],
+    /// Optional normal-result place; absence contributes no return witness.
     destination: Option<&'a MirPlace>,
+    /// Alternate-exit place for a `TryCall`, otherwise absent.
     error_place: Option<&'a MirPlace>,
+    /// Call location retained when an error originates in the cloned signature.
     span: Span,
+    /// Snapshot taken at this call, before any instance creation mutates MIR.
     scope: &'a FunctionTypeScope,
+    /// Adjacent argument-prefix-matched check, not arbitrary checks in the body.
     shape_check: Option<&'a MirShapeCheck>,
 }
 
@@ -275,8 +302,9 @@ fn shape_check_authorizes_runtime_conflicts(
 /// These retain the input arena identities and are meaningful only with that
 /// lowering context. The caller must inspect the lowerer's errors before use.
 pub(super) struct MonomorphizeOutput {
-    /// Instances in creation order; empty when no generic key was instantiated.
-    /// Each key maps a source definition and its arguments to a minted function ID.
+    /// Instances in discovery order, not source order; empty when no generic key
+    /// was instantiated. Each key maps a source definition and its arguments to
+    /// a minted function ID. Synthetic helper clones have no separate key row.
     pub monomorphizations: Vec<MirMonomorphization>,
     /// Original, unsubstituted template clones for package instantiation, including
     /// unused templates. Hash-map extraction does not promise declaration order.
@@ -298,9 +326,18 @@ impl MirLowerer<'_> {
     /// instances/helpers, copies instance device-role metadata, and prunes
     /// unreferenced templates. Returned templates remain unsubstituted.
     ///
+    /// # Errors
+    ///
     /// Failures append to `self.errors`; the returned carrier may be partial and
     /// must not be used as successful lowering output when errors are present.
     /// Shape interning and MIR validation are subsequent parent-owned steps.
+    /// This is a one-shot transition: the consumed field table is not restored.
+    ///
+    /// # Panics
+    ///
+    /// Arena handles and structural graphs must satisfy the module's entry
+    /// assumptions. The initial free function ID is checked, but subsequent
+    /// increments are unchecked and can overflow if the ID space is exhausted.
     pub(super) fn monomorphize(&mut self) -> MonomorphizeOutput {
         let mut state = MonomorphizationState::new(self);
         state.run();
@@ -335,6 +372,7 @@ impl MirLowerer<'_> {
 /// Only append to the function vector while indexed work is pending; pruning at
 /// the end invalidates vector positions and is the last use of the index.
 struct MonomorphizationState<'lowerer, 'unit> {
+    /// Mutable output functions/errors over immutable analyzed inputs and arenas.
     lowerer: &'lowerer mut MirLowerer<'unit>,
     /// Immutable originals keyed by source definition, not by instance ID.
     templates: FxHashMap<DefId, MirFunction>,
@@ -342,6 +380,7 @@ struct MonomorphizationState<'lowerer, 'unit> {
     generic_param_order: FxHashMap<DefId, Vec<OrderedParam>>,
     /// Field witnesses retained from the earlier context-building pass.
     struct_fields: Arc<FxHashMap<DefId, FxHashMap<Symbol, MirType>>>,
+    /// Published generic keys only; also supplies parent shape environments.
     monomorphizations: Vec<MirMonomorphization>,
     /// Reuses a function for an identical source/type/shape key within this run.
     instance_index: FxHashMap<MirMonomorphizationKey, MirFunctionId>,
@@ -523,10 +562,11 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// Errors stop the next worklist iteration; work already performed is kept
     /// for the parent to discard, not rolled back into a reusable lowerer.
     fn run(&mut self) {
-        // Only newly created instances can contain generic call sites that the
-        // seed pass has not patched yet, so scanning one function at a time is
-        // complete; the old fixpoint re-scanned every function each round and
-        // deep-cloned the whole function vec as a borrow-checker workaround.
+        // Reused keys already name queued or scanned instances, so only a fresh
+        // key schedules another body. This bounds revisits for ordinary recursive
+        // calls without repeatedly scanning or cloning the whole function set.
+        // Call-site snapshots release the function borrow before instantiation
+        // appends to the same vector.
         let mut worklist = self.seed_worklist();
         while let Some(function_id) = worklist.pop() {
             if !self.lowerer.errors.is_empty() {
@@ -780,7 +820,12 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// into one source/type/shape key. Argument binding is transactional: failed
     /// trials must not poison later witnesses. Unequal runtime origins are only
     /// retried when adjacent shape-check evidence proves their equality.
-    /// Returns `None` with an error on incompatible or unresolved witnesses.
+    /// Rejected or unresolved witnesses append an error and return `None`.
+    ///
+    /// This is not full signature validation: extra operands are skipped, absent
+    /// operands contribute no witness, and the shared binder accepts a
+    /// parameter-free expected type without comparison. The later MIR validator
+    /// owns call arity and assignability checks.
     fn key_for_call(
         &mut self,
         template: &MirFunction,
@@ -905,7 +950,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
 
     /// Use the normal destination as a witness when present. A discarded result
     /// contributes nothing. Already-bound runtime sizes win over the result's
-    /// distinct runtime origin; all other mismatches append an error and fail.
+    /// distinct runtime origin; other rejected witnesses append an error and
+    /// fail. As with argument inference, acceptance is not assignability proof.
     fn bind_call_destination(
         &mut self,
         return_ty: MirType,
@@ -997,6 +1043,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// preserving declaration order within each kind. Runtime-bearing sizes use
     /// stable formal witnesses; other sizes resolve through the parent instance.
     /// Missing bindings or unstable/unresolved sizes append an error and fail.
+    /// Shape canonicalization collapses structurally equal arena nodes; it does
+    /// not prove algebraic equivalence. Type arguments retain their bound IDs.
     fn build_call_type_args(
         &mut self,
         params: &[OrderedParam],
@@ -1338,6 +1386,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// Resolve deferred `limes<P>()` selectors in this concrete clone. The
     /// semantic discharge pass owns the checked provider rows; MIR only binds
     /// the actual generic type witness to its already validated dispatch.
+    /// The original template ID selects pending sites even though the clone has
+    /// a fresh function ID. Missing metadata/placeholders/providers append an
+    /// error and return `false`; earlier replacements remain in the clone.
     fn resolve_deferred_tensor_limes(
         &mut self,
         template_id: MirFunctionId,
@@ -2161,7 +2212,8 @@ fn typus_param_ordinal(params: &[OrderedParam], name: Symbol) -> Option<usize> {
 
 /// Zip size-only arguments with size parameters in declaration order. Excess
 /// arguments are ignored and missing trailing arguments remain unbound; this
-/// helper does not validate key arity. Finalization diagnoses unresolved uses.
+/// helper does not validate key arity. Missing arguments are diagnosed only
+/// if a later substitution or survivor check encounters an unresolved use.
 fn shape_bindings_for_key(params: &[OrderedParam], shape_args: &[IndexId]) -> MirShapeBindings {
     params
         .iter()
@@ -2173,7 +2225,7 @@ fn shape_bindings_for_key(params: &[OrderedParam], shape_args: &[IndexId]) -> Mi
 
 /// Zip type-only arguments with type parameters in declaration order, matching
 /// `MonomorphizationState::ensure_instance`. Excess arguments are ignored and
-/// missing trailing arguments remain unbound for finalization to diagnose.
+/// missing trailing arguments remain unbound; this helper is not an arity check.
 fn type_bindings_for_key(params: &[OrderedParam], type_args: &[MirType]) -> MirGenericBindings {
     params
         .iter()
@@ -2417,17 +2469,21 @@ fn generic_param_names(params: &[radix_hir::HirTypeParam]) -> Vec<OrderedParam> 
 /// `hir`, `functions`, and instance keys must share definition, type, index, and
 /// symbol identities. `types` is the lowering-owned extension arena, not the
 /// analyzed module's arena. Keys carry type-only and size-only arguments in
-/// declaration order. Records lacking a matching HIR parameter list or function
-/// ID are silently skipped, so callers must provide complete side tables.
+/// declaration order. Each key must supply all declared arguments of each kind;
+/// binding construction zips without checking lengths. Records lacking a matching
+/// HIR parameter list or function ID are silently skipped, so callers must provide
+/// complete side tables. Traversed type/index graphs must be acyclic.
 ///
 /// Matching instances have declaration types and supported statement metadata
 /// re-instantiated into `types`, including substitutions the read-only pass
-/// deferred. Shape-size folding produces integer constants for bare size
-/// parameters and float constants for extent/tuple-size queries; equal static
-/// shape checks are then folded. Runtime-bearing types need not become literal
-/// shapes. All supplied functions are then scanned for surviving shape-size
-/// constants and passed through deferred vector-operation expansion, including
-/// when `monomorphizations` is empty.
+/// deferred. Re-instantiated `MirType` values are semantic-only: input layout
+/// handles are discarded rather than reused for a potentially changed type.
+/// Shape-size folding produces integer constants for bare size parameters and
+/// float constants for extent/tuple-size queries; equal static shape checks are
+/// then folded. Runtime-bearing types need not become literal shapes. All
+/// supplied functions are then scanned for surviving shape-size constants and
+/// passed through deferred vector-operation expansion, including when
+/// `monomorphizations` is empty.
 ///
 /// An empty result means these checks succeeded, not that MIR is validated or
 /// that every body payload was checked for generic parameters. In particular,
@@ -2440,6 +2496,16 @@ fn generic_param_names(params: &[radix_hir::HirTypeParam]) -> Vec<OrderedParam> 
 /// remaining in a finalized instance's declarations, surviving shape-size
 /// constants, or failed deferred vector expansion. Mutation is not rolled back
 /// on error; callers must discard error-bearing output before backend use.
+/// Invalid concrete index arithmetic can be retained structurally by mutable
+/// substitution, so the error list is not an arithmetic-validity proof either.
+///
+/// # Panics
+///
+/// Invalid type/index handles can panic during arena access. Shape-size total
+/// folding multiplies dimensions as `i64` without checked arithmetic: an
+/// overflowing intermediate product panics with overflow checks enabled and
+/// wraps without them. Callers requiring an exact count must ensure those
+/// products fit; this condition is not converted to a `MirError` here.
 pub fn finalize_monomorphized_shapes(
     hir: &radix_hir::HirModule,
     types: &mut TypeTable,
@@ -2448,6 +2514,8 @@ pub fn finalize_monomorphized_shapes(
 ) -> Vec<MirError> {
     let mut errors = Vec::new();
     let param_order = generic_param_order(hir);
+    // Mutable indexed instantiation records its own arena additions. Reuse this
+    // lookup across the batch; do not build a full-table index for every type.
     let index = ExistingTypeIndex::build(types);
     let function_index = MirFunctionIndex::for_functions(functions);
     for monomorphization in monomorphizations {
@@ -2559,8 +2627,9 @@ fn finalize_function_shapes(
 }
 
 /// Finalize result, aggregate, and conversion endpoint types stored directly
-/// in statements. Ordinary call payloads are left alone here; call discovery
-/// and earlier substitution own their callee rewrites.
+/// in statements, not types nested in value/operation payloads. Ordinary call
+/// payloads are left alone here; call discovery and earlier substitution own
+/// their callee rewrites. Terminators are not visited by this helper.
 fn finalize_statement_shapes(
     types: &mut TypeTable,
     statement: &mut MirStatement,
@@ -2646,15 +2715,23 @@ fn finalize_type_shapes(
 /// Remove tensor shape-check relations whose two sides evaluate equally.
 ///
 /// `types` must match the function's identities and should already contain its
-/// finalized substitutions. The evaluator uses literal extents of unprojected
-/// local/temp places, supported scalar constants, and checked arithmetic; it
-/// does not execute code or propagate values through assignments.
+/// finalized substitutions. Reference/alias paths followed for axis types must
+/// terminate. The evaluator uses literal extents of unprojected local/temp
+/// places, supported scalar constants, and checked arithmetic; it does not
+/// execute code or propagate values through assignments.
 ///
 /// Only destination-free `TensorShapeCheck` runtime calls are changed. Unknown
 /// or disagreeing relations remain for runtime checking, and size bindings are
 /// always preserved because they can establish witnesses even without relations.
 /// A check with neither relations nor size bindings is removed. No errors are
 /// emitted and no type entries are created; this is not a validation pass.
+/// Other statements keep their order, but removing checks changes statement
+/// positions, so saved call-site positions must no longer be in use.
+///
+/// # Panics
+///
+/// An out-of-range type or index handle reached through an operand's declared
+/// type can panic in the arena accessor; handle validity is a caller invariant.
 pub fn fold_static_shape_checks(types: &TypeTable, function: &mut MirFunction) {
     let scope = FunctionTypeScope::from_function(function);
     for block in &mut function.blocks {
@@ -2759,8 +2836,10 @@ fn static_axis_extent(types: &TypeTable, mut ty: TypeId, axis: u32) -> Option<u6
 }
 
 /// Source defs of the `MirCallee::Definition` call sites in one function. A
-/// rewritten generic call names a `MirCallee::Function` id instead, so every
-/// entry is a call still resolved by `DefId` when the program runs.
+/// rewritten generic call names a `MirCallee::Function` ID instead, so every
+/// entry is a call still resolved by `DefId` when the program runs. Duplicates
+/// preserve traversal order. Intrinsic/closure callback definitions are not
+/// included; this is the template-retention walk, not a complete call graph.
 fn definition_callee_sources(function: &MirFunction) -> Vec<DefId> {
     let mut sources = Vec::new();
     for block in &function.blocks {
@@ -2782,7 +2861,10 @@ fn definition_callee_sources(function: &MirFunction) -> Vec<DefId> {
 /// Checks parameters, locals, temporaries, and normal/alternate return types using
 /// `type_contains_param` and the matching arena. It does not inspect statement,
 /// terminator, callee, or intrinsic payloads, so `false` is not a whole-body proof
-/// that all generic metadata has been substituted.
+/// that all generic metadata has been substituted. The shared predicate also
+/// treats nominal definitions as leaves and does not count runtime extents or
+/// inference holes as parameters. This is a discovery/survivor predicate, not
+/// a test that all types are resolved or that a function is executable.
 pub(super) fn function_contains_param(types: &TypeTable, function: &MirFunction) -> bool {
     function
         .params
@@ -2881,7 +2963,8 @@ fn tensor_element_and_rank(types: &TypeTable, mut ty: TypeId) -> Option<(TypeId,
 
 /// Compare alias-resolution results for provider matching, without structural
 /// equivalence or reference peeling. The resolver represents an alias cycle as
-/// `None`; the comparison is of those optional results as currently implemented.
+/// `None`, so two cyclic inputs currently compare equal. Provider metadata must
+/// have terminating alias paths; this comparison does not validate that fact.
 fn same_type_identity(types: &TypeTable, left: TypeId, right: TypeId) -> bool {
     // Provider identities normally terminate at non-alias nodes; guard cycles
     // so malformed metadata does not make this lookup loop forever.
