@@ -1146,7 +1146,7 @@ impl IdAllocator {
     }
 }
 
-/// Advance without wraparound; at u32::MAX the cursor remains saturated and would repeat IDs.
+/// Advance without wraparound; at `u32::MAX` the cursor remains saturated and would repeat IDs.
 fn next_id(next: &mut u32) -> u32 {
     let id = *next;
     *next = (*next).saturating_add(1);
