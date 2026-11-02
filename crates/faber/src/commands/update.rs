@@ -19,15 +19,19 @@
 //! writes, and only the archive's regular `bin/faber` member is extracted. The checksum is an
 //! integrity check against the chosen asset source, not an independent signature or executable
 //! validation. A staged binary rename precedes a separately atomic Unix symlink rename; the whole
-//! operation is not transactional or locked against concurrent updaters. No downloaded script or
-//! external tool is executed. HTTP requests can use process credentials; local mirrors read files.
+//! operation is not transactional or locked against concurrent updaters, and no durability sync is
+//! requested. No downloaded script or external tool is executed. HTTP requests attach the first
+//! nonempty `GITHUB_TOKEN`/`GH_TOKEN` to the initial URL even for a custom asset host; selecting a
+//! mirror is therefore a credential-trust decision as well as an artifact-trust decision. Local
+//! mirrors read files without HTTP credentials.
 //!
 //! Helpers return message/status errors, while command dispatch prints progress/errors and may
 //! terminate the process. Install destination writes use `CANT_CREATE`; local read failures use
 //! `NO_INPUT`; other update failures normally use `FAILURE`. Uninstall can leave partial removals.
 //! Check mode still uses the network but never inspects or changes the install: it exits 1 when a
-//! newer release exists, 2 on lookup/version failure, and otherwise returns success. CLI dispatch
-//! lives in the neighbouring command module; compiler/package flows do not participate here.
+//! newer release exists, 2 on lookup/version failure, and otherwise returns success. Arguments are
+//! exposed by `cli` and dispatched by `commands/mod.rs`; `faber_leaf::http::fetch` owns HTTP/TLS
+//! and redirect handling, while compiler/package flows do not participate here.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -60,6 +64,7 @@ impl UpdateError {
 }
 
 impl From<String> for UpdateError {
+    /// Classify a message with no explicit filesystem policy as an ordinary update failure.
     fn from(message: String) -> Self {
         Self {
             status: faber_cli::exit_status::FAILURE,
@@ -69,14 +74,17 @@ impl From<String> for UpdateError {
 }
 
 impl std::fmt::Display for UpdateError {
+    /// Leave prefixes and output destinations to the command boundary.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
     }
 }
 
 impl std::ops::Deref for UpdateError {
+    /// The message view supports string inspection without discarding the stored exit class.
     type Target = str;
 
+    /// Borrow only the message; status classification remains on the error itself.
     fn deref(&self) -> &str {
         &self.message
     }
@@ -101,7 +109,9 @@ const MAX_DOWNLOAD_BYTES: usize = 256 << 20;
 ///
 /// Clap rejects `check` with `version`; direct Rust construction does not enforce that conflict.
 /// Check mode ignores all install/mirror options. Otherwise the handler resolves a version, selects
-/// a supported host triple, stages missing binaries, and switches the active link.
+/// a supported host triple, stages missing binaries, and switches the active link. In-place
+/// activation is not based on which version is newest: an exact version can intentionally roll
+/// back, and already-installed binaries are trusted by path rather than checked again.
 #[derive(Args, Debug)]
 pub struct UpdateArgs {
     /// Report whether a newer public release exists; do not install. Uses the running binary's
@@ -117,7 +127,8 @@ pub struct UpdateArgs {
 
     /// Release asset base URL or directory (default: the public release host). `None` uses GitHub
     /// downloads; `<base>/faber-v<version>/<asset>` is appended. This changes asset retrieval only,
-    /// not latest-release discovery or check mode.
+    /// not latest-release discovery or check mode. HTTP mirror requests receive the configured
+    /// GitHub token as well, so callers must trust the destination before supplying it.
     #[arg(long = "base-url", value_name = "URL")]
     pub base_url: Option<String>,
 
@@ -193,6 +204,10 @@ pub(crate) struct PublicRelease {
 /// Dispatch check/install policy, printing progress and errors. Check mode has its own 0/1/2
 /// outcome contract; install failures exit with `UpdateError`'s class. Success returns normally.
 /// Does not unwind on explicit process exit.
+///
+/// # Panics
+///
+/// Reporting macros can panic if stdout or stderr cannot be written.
 pub(crate) fn cmd_update(args: &UpdateArgs) {
     if args.check {
         check_for_update();
@@ -206,6 +221,10 @@ pub(crate) fn cmd_update(args: &UpdateArgs) {
 
 /// Run removal policy, printing errors and exiting with the returned failure class. Successful or
 /// already-missing removals return normally; earlier removals are not rolled back.
+///
+/// # Panics
+///
+/// Reporting macros can panic if stdout or stderr cannot be written.
 pub(crate) fn cmd_uninstall(args: &UninstallArgs) {
     if let Err(error) = run_uninstall(args) {
         eprintln!("error: {error}");
@@ -216,6 +235,10 @@ pub(crate) fn cmd_uninstall(args: &UninstallArgs) {
 /// Print descending installed versions and mark a matching active symlink basename with `*`.
 /// Resolution failure exits 1; unreadable inventories print as empty rather than failing. Does not
 /// read release metadata or modify the install.
+///
+/// # Panics
+///
+/// Reporting macros can panic if stdout or stderr cannot be written.
 pub(crate) fn cmd_versions(args: &VersionsArgs) {
     let bin_dir = match managed_bin_dir(args.prefix.as_deref()) {
         Ok(bin_dir) => bin_dir,
@@ -299,6 +322,9 @@ fn run_update(args: &UpdateArgs) -> Result<(), UpdateError> {
     println!("faber update — {current} -> {target} ({triple})");
     println!("  bin:      {}", bin_dir.display());
 
+    // The staged binary and the active link have separate rename boundaries. Keeping the old
+    // link until installation succeeds avoids activating a partial download; a later link
+    // failure can still leave the new version installed but inactive.
     if target_path.is_file() {
         println!("  binary:   {} (already installed)", target_path.display());
     } else {
@@ -320,12 +346,21 @@ fn run_update(args: &UpdateArgs) -> Result<(), UpdateError> {
 /// Remove all, explicit, or active versioned files, reporting missing files without failing.
 ///
 /// `all` removes only a symlink at `bin/faber`; single-version removal unlinks `bin/faber` when its
-/// previously read target basename matches. No replacement version is activated.
+/// previously read target basename matches. No replacement version is activated. Inventory and
+/// removal operate on filenames in `bin_dir`, not the active link's resolved destination: an
+/// out-of-directory link target is never followed to delete its referent.
+///
+/// This prints progress and remaining versions. A missing/unreadable directory looks empty to
+/// `installed_versions`; `all` can therefore have no version targets to attempt removing.
 ///
 /// # Errors
 ///
 /// Resolution, selection, inspection, or removal failures return a generic `UpdateError` and can
 /// leave partial changes; already missing versioned files and links are not errors.
+///
+/// # Panics
+///
+/// Progress reporting can panic on a failed stdout write.
 pub(crate) fn run_uninstall(args: &UninstallArgs) -> Result<(), UpdateError> {
     let bin_dir = managed_bin_dir(args.prefix.as_deref())?;
     let active = active_version(&bin_dir);
@@ -403,9 +438,8 @@ pub(crate) fn run_uninstall(args: &UninstallArgs) -> Result<(), UpdateError> {
     Ok(())
 }
 
-/// Resolve the newest public `faber-v*` release. Other components in the shared release repository
-/// (`radix-v*`, `cista-v*`) and prereleases are ignored, and the winner is chosen by semver rather
-/// than list order.
+/// Resolve the newest public `faber-v*` release. Other components' tags and prereleases are
+/// ignored, and the winner is chosen by semver rather than list order.
 ///
 /// Scans at most `MAX_RELEASE_PAGES` pages of 100 rows, stopping on an empty page. This is the
 /// newest eligible release observed, not a guarantee over arbitrarily long repository history.
@@ -463,7 +497,9 @@ pub(crate) fn consider_release(best: &mut Option<PublicRelease>, release: &Relea
 
 /// Fetch a bounded body with GitHub request headers and the first nonempty token, when present.
 /// Non-2xx responses are errors; 403/429 add token/rate-limit guidance. The same headers, including
-/// authorization, are used for arbitrary caller-supplied asset hosts, not just the public API.
+/// authorization, are used for arbitrary caller-supplied initial asset hosts, not just the public
+/// API. The HTTP client handles bounded redirects and drops authorization on authority changes;
+/// this helper itself neither restricts hosts nor requires HTTPS.
 fn http_get(url: &str) -> Result<Vec<u8>, String> {
     let mut headers = vec![
         (
@@ -532,7 +568,10 @@ pub(crate) fn fetch_location(location: &str) -> Result<Vec<u8>, UpdateError> {
 /// version/triple archive name. Validates the checksum token before creating `bin_dir`, writes a
 /// fixed sibling staging path, then renames it to `faber-<version>`. Does not switch the symlink,
 /// verify executable contents, or lock concurrent installs. Rename failure cleans up staging on a
-/// best-effort basis; extraction failure can leave a partial staging file.
+/// best-effort basis; extraction failure can leave a partial staging file. The CLI supplies
+/// `triple` from `current_triple`; other callers must supply a trusted release filename component.
+/// This function does not validate platform compatibility or require that `version` be newer
+/// than the running executable.
 ///
 /// # Errors
 ///
@@ -550,6 +589,8 @@ pub(crate) fn install_release(
     let archive = fetch_location(&archive_url)?;
     let checksum = fetch_location(&checksum_url)?;
     let expected = parse_checksum(&checksum)?;
+    // Check the compressed bytes before creating directories or touching staging. The checksum
+    // comes from the same base as the archive: it detects inconsistency, not a malicious mirror.
     let actual = sha256_hex(&archive);
     if actual != expected {
         return Err(format!(
@@ -585,8 +626,9 @@ pub(crate) fn install_release(
 /// # Errors
 ///
 /// Missing/non-regular members, malformed archives, and permission/metadata failures return an
-/// `UpdateError`; destination write failures carry `CANT_CREATE`, while archive/read failures
-/// are generic.
+/// `UpdateError`. File creation, copying, and executable-permission writes carry `CANT_CREATE`,
+/// including a copy error caused by reading the archive. Errors before copying and metadata-read
+/// failures are generic.
 pub(crate) fn extract_bin(archive: &[u8], dest: &Path) -> Result<(), UpdateError> {
     let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(archive));
     let mut tar = tar::Archive::new(decoder);
@@ -600,6 +642,8 @@ pub(crate) fn extract_bin(archive: &[u8], dest: &Path) -> Result<(), UpdateError
             .map_err(|err| format!("bad path in the release archive: {err}"))?
             .into_owned();
         let path = path.strip_prefix("./").unwrap_or(&path);
+        // Never join an archive path onto the destination directory. Only this exact regular
+        // member contributes bytes, so unrelated names and links cannot choose install paths.
         if path != Path::new("bin/faber") {
             continue;
         }
@@ -690,8 +734,11 @@ pub(crate) fn active_version(bin_dir: &Path) -> Option<String> {
 }
 
 /// List `faber-<semver>` entries whose paths resolve to files, sorted newest first. Does not
-/// inspect executable contents or mode, and follows symlinks for the file check. An
-/// unreadable/missing directory yields an empty list; bad names and failed entries are skipped.
+/// inspect executable contents or mode, and follows symlinks for the file check. Inventory
+/// accepts semver prerelease/build suffixes too; stable-release filtering applies only to remote
+/// discovery, not to filenames in an existing install.
+///
+/// An unreadable/missing directory yields an empty list; bad names and failed entries are skipped.
 pub(crate) fn installed_versions(bin_dir: &Path) -> Vec<Version> {
     let mut versions = Vec::new();
     let Ok(entries) = fs::read_dir(bin_dir) else {
