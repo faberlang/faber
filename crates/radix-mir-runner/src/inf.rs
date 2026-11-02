@@ -9,8 +9,9 @@
 //!
 //! Addition and subtraction check result size after computing it; multiplication and left shift
 //! use bounded `Magnus` operations, with a separate schoolbook-work check for multiplication.
-//! Other helpers do not all check these ceilings. The text-conversion path uses the separate
-//! digit ceiling exported here. These are runner resource policies, not numeric-width limits
+//! Other helpers do not all check these ceilings. The text-conversion path and MIR `inf`
+//! constants (literal evaluation and switch-case comparison) use the separate digit ceiling
+//! exported here. These are runner resource policies, not numeric-width limits
 //! or a guarantee that every allocation failure becomes a diagnostic.
 //!
 //! Fallible helpers return [`RunnerError`] at the supplied source span for invalid operations,
