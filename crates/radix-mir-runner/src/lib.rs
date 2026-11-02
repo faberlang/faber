@@ -2385,6 +2385,19 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         self.new_frame_from(function_id, entry_block, Vec::new(), Vec::new())
     }
 
+    /// Start a frame using empty buffers returned by completed frames when available.
+    fn new_frame_from_pool(
+        &mut self,
+        function_id: MirFunctionId,
+        entry_block: MirBlockId,
+    ) -> Frame {
+        // recycle_frame pushes locals then temps, so pop in reverse to preserve each
+        // allocation's intended slot layout and avoid a resize/reallocation on reuse.
+        let temps = self.slot_pool.pop().unwrap_or_default();
+        let locals = self.slot_pool.pop().unwrap_or_default();
+        self.new_frame_from(function_id, entry_block, locals, temps)
+    }
+
     /// [`Self::new_frame`] over recycled (empty) slot buffers, so a call
     /// reuses the allocations of a frame that already returned.
     fn new_frame_from(
@@ -2488,6 +2501,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// Suspended generator frames owned by surviving cursors are not on this stack.
     fn close_all_frames(&mut self) {
         while self.pop_frame().is_some() {}
+    }
+
+    /// Tear down active frames and retain their emptied slot buffers for reuse.
+    fn close_all_frames_and_recycle(&mut self) {
+        while let Some(frame) = self.pop_frame() {
+            self.recycle_frame(frame);
+        }
     }
 
     /// Consume the optional collector once, yielding a final snapshot or `None` if unmetered.
