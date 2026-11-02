@@ -1730,30 +1730,31 @@ pub(super) fn warn_unproven_kernel_index(
     if components.len() != extents.len() {
         return warn_kernel_index(checker, index.span);
     }
-    let proven = components
-        .iter()
-        .zip(&extents)
-        .zip(&axis_bounds)
-        .all(|((component, extent), bound)| {
-            if let Some(value) = static_index_value(checker, component) {
-                return matches!(extent, IndexExpr::Literal(bound)
+    let proven =
+        components
+            .iter()
+            .zip(&extents)
+            .zip(&axis_bounds)
+            .all(|((component, extent), bound)| {
+                if let Some(value) = static_index_value(checker, component) {
+                    return matches!(extent, IndexExpr::Literal(bound)
                     if u128::try_from(value).is_ok_and(|v| v < u128::from(*bound)));
-            }
-            if bound
-                .as_ref()
-                .is_some_and(|bound| checker.component_proven(component, bound))
-            {
-                return true;
-            }
-            let HirExpressionKind::Path(def_id) = &component.kind else {
-                return false;
-            };
-            let Some(binder_extent) = checker.coordinate_binder_extents.get(def_id).copied()
-            else {
-                return false;
-            };
-            is_definite_extent(extent) && checker.types.get_index(binder_extent) == extent
-        });
+                }
+                if bound
+                    .as_ref()
+                    .is_some_and(|bound| checker.component_proven(component, bound))
+                {
+                    return true;
+                }
+                let HirExpressionKind::Path(def_id) = &component.kind else {
+                    return false;
+                };
+                let Some(binder_extent) = checker.coordinate_binder_extents.get(def_id).copied()
+                else {
+                    return false;
+                };
+                is_definite_extent(extent) && checker.types.get_index(binder_extent) == extent
+            });
     if !proven {
         warn_kernel_index(checker, index.span);
     }
