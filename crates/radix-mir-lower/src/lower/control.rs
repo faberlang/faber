@@ -646,13 +646,12 @@ impl FunctionBuilder<'_> {
                 .push(MirError::missing_type(span, "capta trap success slot"));
             return None;
         };
-        match args.first() {
-            Some(radix_types::AppliedArg::Type(success)) => Some(*success),
-            _ => {
-                self.errors
-                    .push(MirError::missing_type(span, "capta trap success slot"));
-                None
-            }
+        if let Some(radix_types::AppliedArg::Type(success)) = args.first() {
+            Some(*success)
+        } else {
+            self.errors
+                .push(MirError::missing_type(span, "capta trap success slot"));
+            None
         }
     }
 
@@ -2533,19 +2532,6 @@ impl FunctionBuilder<'_> {
         key_ty: MirType,
         span: Span,
     ) -> Option<MirFunctionId> {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
-        )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
-        let mut nested = FunctionBuilder::for_function(
-            self.types,
-            None,
-            Self::clone_context(&self.context),
-            id,
-            self.device_role,
-            None,
-        );
         // The helper has no lane context; carry admission-proven index IDs explicitly.
         struct ProvenReads<'a> {
             types: &'a TypeTable,
@@ -2563,6 +2549,19 @@ impl FunctionBuilder<'_> {
                 radix_hir::visit::walk_expr(self, expr);
             }
         }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
+        )]
+        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let mut nested = FunctionBuilder::for_function(
+            self.types,
+            None,
+            Self::clone_context(&self.context),
+            id,
+            self.device_role,
+            None,
+        );
         let mut reads = ProvenReads { types: self.types, ids: Vec::new() };
         reads.visit_expr(key);
         Arc::make_mut(&mut nested.context.proven_indexes).extend(reads.ids);
@@ -2627,7 +2626,7 @@ impl FunctionBuilder<'_> {
                 visibility: MirFunctionVisibility::Private,
                 origin: MirFunctionOrigin::SyntheticKernelClosure,
                 lane_domain_local: None,
-                refused_backends: Default::default(),
+                refused_backends: radix_mir::device::MirRefusedBackends::default(),
                 tier: radix_mir::device::KernelTier::Default,
             },
         );
@@ -2760,7 +2759,7 @@ impl FunctionBuilder<'_> {
                 visibility: MirFunctionVisibility::Private,
                 origin: MirFunctionOrigin::SyntheticKernelClosure,
                 lane_domain_local: None,
-                refused_backends: Default::default(),
+                refused_backends: radix_mir::device::MirRefusedBackends::default(),
                 tier: radix_mir::device::KernelTier::Default,
             },
         );
