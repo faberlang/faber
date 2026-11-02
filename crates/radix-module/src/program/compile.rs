@@ -2343,10 +2343,10 @@ fn file_export_from_stmt(
 ) -> Option<FileExport> {
     match &stmt.kind {
         StmtKind::Func(decl) => func_export_from_stmt(stmt, decl, interner, nominal_kinds, ctx),
-        StmtKind::Class(decl) => class_export_from_stmt(stmt, decl, interner, nominal_kinds, ctx),
-        StmtKind::Enum(decl) => enum_export_from_stmt(decl, interner, ctx),
-        StmtKind::Union(decl) => union_export_from_stmt(decl, interner, nominal_kinds, ctx),
-        StmtKind::Interface(decl) => interface_export_from_stmt(stmt, decl, interner, nominal_kinds, ctx),
+        StmtKind::Class(decl) => Some(class_export_from_stmt(stmt, decl, interner, nominal_kinds, ctx)),
+        StmtKind::Enum(decl) => Some(enum_export_from_stmt(decl, interner, ctx)),
+        StmtKind::Union(decl) => Some(union_export_from_stmt(decl, interner, nominal_kinds, ctx)),
+        StmtKind::Interface(decl) => Some(interface_export_from_stmt(stmt, decl, interner, nominal_kinds, ctx)),
         StmtKind::TypeAlias(decl) => type_alias_export_from_stmt(decl, interner, nominal_kinds, ctx),
         StmtKind::Var(var) => var_export_from_stmt(var, interner, nominal_kinds, ctx),
         _ => None,
@@ -2431,7 +2431,7 @@ fn class_export_from_stmt(
     interner: &crate::lexer::Interner,
     nominal_kinds: &BTreeMap<String, InterfaceNominalKind>,
     ctx: &SnapshotContext,
-) -> Option<FileExport> {
+) -> FileExport {
     let name = interner.resolve(decl.name.name).to_owned();
     let class_type_param_names: BTreeSet<&str> = decl
         .type_params
@@ -2539,7 +2539,7 @@ fn class_export_from_stmt(
         .iter()
         .filter_map(|contract| contract_ref_snapshot(contract, interner, &class_type_params, nominal_kinds, ctx))
         .collect();
-    Some(FileExport {
+    FileExport {
         name: name.clone(),
         kind: FileExportKind::Struct(InterfaceStructExport {
             is_json: annotations_include_callable_family(&stmt.annotations, interner, "json"),
@@ -2550,7 +2550,7 @@ fn class_export_from_stmt(
             methods,
             annotation_contract,
         }),
-    })
+    }
 }
 
 /// Snapshot one implemented contract as a nominal, optionally applied to type arguments.
@@ -2588,7 +2588,7 @@ fn enum_export_from_stmt(
     decl: &crate::syntax::EnumDecl,
     interner: &crate::lexer::Interner,
     ctx: &SnapshotContext,
-) -> Option<FileExport> {
+) -> FileExport {
     let name = interner.resolve(decl.name.name).to_owned();
     // `ordo` members are unit variants: project their names so
     // consumers can reference `module.MEMBER` values and match them.
@@ -2606,7 +2606,7 @@ fn enum_export_from_stmt(
     } else {
         Vec::new()
     };
-    Some(FileExport {
+    FileExport {
         name: name.clone(),
         kind: FileExportKind::Enum(InterfaceNominalExport {
             name,
@@ -2617,7 +2617,7 @@ fn enum_export_from_stmt(
             shared_fields: Vec::new(),
             radix_contract: None,
         }),
-    })
+    }
 }
 
 /// Snapshot a tagged union's generic names and identity-backed variants/shared fields.
@@ -2630,7 +2630,7 @@ fn union_export_from_stmt(
     interner: &crate::lexer::Interner,
     nominal_kinds: &BTreeMap<String, InterfaceNominalKind>,
     ctx: &SnapshotContext,
-) -> Option<FileExport> {
+) -> FileExport {
     let name = interner.resolve(decl.name.name).to_owned();
     // Variant names and payloads let consumers resolve imported union patterns. Projection is
     // limited to identity-bearing snapshots; the name-only route retains an empty variant surface
@@ -2694,7 +2694,7 @@ fn union_export_from_stmt(
     } else {
         (Vec::new(), Vec::new())
     };
-    Some(FileExport {
+    FileExport {
         name: name.clone(),
         kind: FileExportKind::Enum(InterfaceNominalExport {
             name,
@@ -2704,7 +2704,7 @@ fn union_export_from_stmt(
             shared_fields,
             radix_contract: None,
         }),
-    })
+    }
 }
 
 /// Snapshot a contract's generic names, supported method signatures, and recognized radix role.
@@ -2717,7 +2717,7 @@ fn interface_export_from_stmt(
     interner: &crate::lexer::Interner,
     nominal_kinds: &BTreeMap<String, InterfaceNominalKind>,
     ctx: &SnapshotContext,
-) -> Option<FileExport> {
+) -> FileExport {
     let name = interner.resolve(decl.name.name).to_owned();
     // Method signatures ride the interface so importers can implement the
     // contract and call it through a bound; the contract's own parameters stay
@@ -2737,7 +2737,7 @@ fn interface_export_from_stmt(
             .and_then(Result::ok)
             .map(|role| role.as_str().to_owned())
     });
-    Some(FileExport {
+    FileExport {
         name: name.clone(),
         kind: FileExportKind::Interface(InterfaceNominalExport {
             name,
@@ -2747,7 +2747,7 @@ fn interface_export_from_stmt(
             shared_fields: Vec::new(),
             radix_contract,
         }),
-    })
+    }
 }
 
 /// Snapshot an alias without expanding it; its generic names remain symbolic in the body.

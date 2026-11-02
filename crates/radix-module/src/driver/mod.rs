@@ -729,7 +729,7 @@ fn unavailable_target_spanned(target: Target) -> SpannedCodegenError {
 
 /// Join MIR lowering errors, preserving each issue and only the first primary span.
 #[cfg(feature = "mir-core")]
-fn mir_errors_to_spanned(errors: Vec<crate::mir::MirError>) -> SpannedCodegenError {
+fn mir_errors_to_spanned(errors: &[crate::mir::MirError]) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
@@ -745,7 +745,7 @@ fn mir_errors_to_spanned(errors: Vec<crate::mir::MirError>) -> SpannedCodegenErr
 
 /// Join AIR lowering failures, retaining issue order and the first primary span.
 #[cfg(feature = "device")]
-fn air_lower_errors_to_spanned(errors: Vec<crate::air::AirLowerError>) -> SpannedCodegenError {
+fn air_lower_errors_to_spanned(errors: &[crate::air::AirLowerError]) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
@@ -761,7 +761,7 @@ fn air_lower_errors_to_spanned(errors: Vec<crate::air::AirLowerError>) -> Spanne
 
 /// Join AIR validation failures without exposing a partially valid program.
 #[cfg(feature = "device")]
-fn air_validation_errors_to_spanned(errors: Vec<crate::air::AirValidationError>) -> SpannedCodegenError {
+fn air_validation_errors_to_spanned(errors: &[crate::air::AirValidationError]) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
@@ -777,7 +777,7 @@ fn air_validation_errors_to_spanned(errors: Vec<crate::air::AirValidationError>)
 
 /// Join AIR-to-MIR bridge failures, retaining issues and the first source span.
 #[cfg(feature = "device")]
-fn air_to_mir_errors_to_spanned(errors: Vec<radix_air_bridge::AirToMirError>) -> SpannedCodegenError {
+fn air_to_mir_errors_to_spanned(errors: &[radix_air_bridge::AirToMirError]) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
@@ -793,7 +793,7 @@ fn air_to_mir_errors_to_spanned(errors: Vec<radix_air_bridge::AirToMirError>) ->
 
 /// Join MIR validation failures, retaining issues and the first source span.
 #[cfg(feature = "mir-core")]
-fn mir_validation_errors_to_spanned(errors: Vec<crate::mir::MirValidationError>) -> SpannedCodegenError {
+fn mir_validation_errors_to_spanned(errors: &[crate::mir::MirValidationError]) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
@@ -1150,7 +1150,7 @@ fn merged_target_entry_roles(
 /// Spanned carrier for an imported-entry merge failure (the `issue` diagnostic arg
 /// keeps the machine-readable identity, e.g. `imported_device_instance_unresolved`).
 #[cfg(feature = "mir-core")]
-fn imported_entry_error_spanned(error: radix_mir::device::MirImportedEntryError) -> SpannedCodegenError {
+fn imported_entry_error_spanned(error: &radix_mir::device::MirImportedEntryError) -> SpannedCodegenError {
     SpannedCodegenError { message: error.message(), args: vec![DiagnosticArg::new("issue", error.issue())], span: None }
 }
 
@@ -1172,7 +1172,8 @@ fn generate_llvm_text_output(
     // KPC-EMIT target-role handoff: the merged map (local entries plus
     // concrete imported registrations) is what the text paths consume, so
     // an import-only device package no longer reports the zero-entry red.
-    let device_roles = merged_target_entry_roles(local_device_roles, &mir).map_err(imported_entry_error_spanned)?;
+    let device_roles =
+        merged_target_entry_roles(local_device_roles, &mir).map_err(|error| imported_entry_error_spanned(&error))?;
     // Source metadata is the package constructor's explicit admission
     // carrier. LLVM's direct device-module route already receives the
     // launch-filtered `device_roles`; pass only source-less closure rows
@@ -1379,7 +1380,8 @@ fn generate_metal_text_output(
     // KPC-EMIT target-role handoff: concrete imported registrations join
     // the local entry map before the probe — the spike-3 zero-entry red
     // is the omission this merge removes.
-    let device_roles = merged_target_entry_roles(local_device_roles, &mir).map_err(imported_entry_error_spanned)?;
+    let device_roles =
+        merged_target_entry_roles(local_device_roles, &mir).map_err(|error| imported_entry_error_spanned(&error))?;
     let output = radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
         &device_roles,
         &mir.device_function_metadata,
@@ -1442,7 +1444,8 @@ fn generate_wgsl_text_output(
     let local_device_roles = crate::mir::device_entry_roles_from_hir(&analysis.hir, &analysis.interner);
     let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
     // KPC-EMIT target-role handoff: same merged entry map as Metal/LLVM.
-    let device_roles = merged_target_entry_roles(local_device_roles, &mir).map_err(imported_entry_error_spanned)?;
+    let device_roles =
+        merged_target_entry_roles(local_device_roles, &mir).map_err(|error| imported_entry_error_spanned(&error))?;
     let output = radix_mir_wgsl::emit_wgsl_text_probe_with_reflection_and_function_metadata(
         &device_roles,
         &mir.device_function_metadata,
@@ -1484,7 +1487,8 @@ fn emit_wgsl_annotated_stage_output(
         ),
         ..crate::mir::MirLoweringOptions::default()
     };
-    let mir = crate::mir::lower_analyzed_unit(analysis.application_view(), options).map_err(mir_errors_to_spanned)?;
+    let mir = crate::mir::lower_analyzed_unit(analysis.application_view(), options)
+        .map_err(|errors| mir_errors_to_spanned(&errors))?;
     let stages: Vec<crate::mir::WgslAnnotatedStage<'_>> = mir
         .validated
         .program()
@@ -1577,7 +1581,7 @@ fn emit_wgsl_graphics_output(
     };
 
     if has_non_empty_vertex && vertex_mir.is_none() {
-        return Err(mir_errors_to_spanned(vec![crate::mir::MirError {
+        return Err(mir_errors_to_spanned(&[crate::mir::MirError {
             message: "MIR lowering produced no vertex function for a non-empty graphics shader body".to_owned(),
             issue: "mir_lower_graphics_body_missing".to_owned(),
             span: crate::lexer::Span::default(),
@@ -1585,7 +1589,7 @@ fn emit_wgsl_graphics_output(
         }]));
     }
     if has_non_empty_fragment && fragment_mir.is_none() {
-        return Err(mir_errors_to_spanned(vec![crate::mir::MirError {
+        return Err(mir_errors_to_spanned(&[crate::mir::MirError {
             message: "MIR lowering produced no fragment function for a non-empty graphics shader body".to_owned(),
             issue: "mir_lower_graphics_body_missing".to_owned(),
             span: crate::lexer::Span::default(),
@@ -3098,7 +3102,7 @@ fn lower_graphics_mir_with_context_for_target(
             ..crate::mir::MirLoweringOptions::default()
         },
     )
-    .map_err(mir_errors_to_spanned)
+    .map_err(|errors| mir_errors_to_spanned(&errors))
 }
 
 /// Run ordinary target lowering with default MIR options and optional AIR companions.
@@ -3133,8 +3137,8 @@ fn lower_mir_with_options_for_target(
     #[cfg(feature = "device")]
     let bundle = prepare_air_backward_bundle(analysis)?;
     #[cfg_attr(not(feature = "device"), allow(unused_mut))]
-    let mut lowered =
-        crate::mir::lower_analyzed_unit(analysis.application_view(), options).map_err(mir_errors_to_spanned)?;
+    let mut lowered = crate::mir::lower_analyzed_unit(analysis.application_view(), options)
+        .map_err(|errors| mir_errors_to_spanned(&errors))?;
     #[cfg(feature = "device")]
     if let Some(bundle) = bundle {
         lowered = apply_air_backward_bundle(lowered, bundle, analysis, no_fuse)?;
@@ -3164,13 +3168,13 @@ fn air_mir_from_analysis(
     analysis: &AnalyzedModule,
 ) -> Result<(crate::air::AirProgram, crate::mir::MirProgram), SpannedCodegenError> {
     let air = crate::air::lower_program(&analysis.hir, &analysis.radix_lanes, &analysis.interner, &analysis.types)
-        .map_err(air_lower_errors_to_spanned)?;
-    crate::air::validate_program(&air).map_err(air_validation_errors_to_spanned)?;
+        .map_err(|errors| air_lower_errors_to_spanned(&errors))?;
+    crate::air::validate_program(&air).map_err(|errors| air_validation_errors_to_spanned(&errors))?;
     let air_mir = radix_air_bridge::to_mir_program(
         &air,
         &radix_air_bridge::AirToMirContext::with_interner_and_types(&analysis.interner, &analysis.types),
     )
-    .map_err(air_to_mir_errors_to_spanned)?;
+    .map_err(|errors| air_to_mir_errors_to_spanned(&errors))?;
 
     Ok((air, air_mir))
 }
@@ -3240,7 +3244,7 @@ fn replace_air_lane_mir(
         })
         .map_err(|error| match error {
             radix_mir::validate::PatchProgramError::Patch(error) => SpannedCodegenError::from(error),
-            radix_mir::validate::PatchProgramError::Validation(errors) => mir_validation_errors_to_spanned(errors),
+            radix_mir::validate::PatchProgramError::Validation(errors) => mir_validation_errors_to_spanned(&errors),
         })
 }
 
