@@ -12,12 +12,6 @@
       "diagnostic_contains": "package_target_unsupported",
       "reason": "C has no package emit path yet: `faber emit -t c` fails closed on this package with the `package_target_unsupported` issue before any leaf gate or bits gate runs, so no C code is produced. The C build and run recipe arrives with the first carried leaf; re-measure this row then."
     },
-    "go": {
-      "outcome": "known-fail",
-      "phase": "build",
-      "diagnostic_contains": "func() {…}() (no value) used as value",
-      "reason": "The Go emitter writes a void closure where a value is expected inside a carried Norma `random` function (`func() {...}() (no value) used as value`); the emitter unit is open."
-    },
     "ts": {
       "outcome": "known-fail",
       "phase": "build",
@@ -35,6 +29,12 @@
       "phase": "emit",
       "diagnostic_contains": "the entropy leaf is not supported on the python target (route `aleator:fractum`)",
       "reason": "The python target has no port of the entropy leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
+    },
+    "go": {
+      "outcome": "known-fail",
+      "phase": "run",
+      "diagnostic_contains": "panic: invalid syntax",
+      "reason": "The generated Go random wrapper panics while parsing its random_float result (`panic: invalid syntax`), so the wrapper proof cannot complete."
     }
   }
 }
