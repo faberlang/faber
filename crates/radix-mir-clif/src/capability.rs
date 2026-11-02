@@ -18,6 +18,8 @@
 //! and closure-environment side tables. Those remain inputs to the lowering. Runtime-call
 //! allowlists are family-level checks, not complete argument/signature or effect validation.
 //! A supported carrier does not imply that every operation on that carrier is supported.
+//! Provider calls decline by resolved route identity when the caller supplies the matching
+//! interner, so a remaining refusal names the exact host delegation it refuses.
 //!
 //! Gap slugs distinguish subset, policy, layout and ABI failures; shape text describes the
 //! offending construct for driver diagnostics and focused rejection fixtures. This module
@@ -34,8 +36,9 @@ use radix_mir::{
     MirAggregate, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
     MirConversion, MirFunction, MirFunctionId, MirFunctionSignature, MirIntrinsic, MirLocal,
     MirOperand, MirOptionChainLink, MirOptionOp, MirParam, MirParamMode, MirPlace, MirProgram,
-    MirProjection, MirRuntimeCall, MirSermoOp, MirStatementKind, MirTemp, MirTerminator,
-    MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueKind, ValidatedMir,
+    MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind,
+    MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueKind,
+    ValidatedMir,
 };
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
@@ -108,6 +111,9 @@ pub struct ClifCapability<'a> {
     /// `Some` filters functions to the static reachable set; `None` inspects all functions.
     /// This filter does not restrict program-wide source and conversation-type collection.
     reachable: Option<FxHashSet<MirFunctionId>>,
+    /// The interner owning the program's symbols, when the caller supplies it. Present names
+    /// provider-call routes in their gaps; absent keeps the generic provider decline shape.
+    interner: Option<&'a Interner>,
     /// Semantic types of the conversation handles this program opens. The type
     /// table carries no `sermo` identity, so the handle is recognized by the
     /// `SermoOpen` result type it was opened as; a materializing conversion
@@ -240,12 +246,18 @@ pub(crate) fn is_mut_union(types: &TypeTable, param: &MirParam) -> bool {
 
 impl<'a> ClifCapability<'a> {
     /// Start with no gaps and no reachability filter; program-wide identities are filled later.
-    fn new(types: &'a TypeTable, signatures: &'a FxHashMap<DefId, MirFunctionSignature>) -> Self {
+    /// `interner` names provider routes when supplied; `None` keeps the generic decline shape.
+    fn new(
+        types: &'a TypeTable,
+        signatures: &'a FxHashMap<DefId, MirFunctionSignature>,
+        interner: Option<&'a Interner>,
+    ) -> Self {
         Self {
             types,
             signatures,
             function_sources: FxHashSet::default(),
             reachable: None,
+            interner,
             sermo_handles: FxHashSet::default(),
             gaps: Vec::new(),
         }
@@ -1045,6 +1057,20 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
+        // A provider call is a host delegation this target has no implementation route for;
+        // the decline names the exact provider identity when the owning interner is supplied,
+        // so a remaining refusal is identifiable without the MIR dump.
+        if let MirIntrinsic::Provider(provider) = &call.intrinsic {
+            let shape = match self.interner {
+                Some(interner) => {
+                    format!("provider call {}", provider_route(provider, interner))
+                }
+                None => "runtime call Provider".to_owned(),
+            };
+            self.record(Gap::Subset(shape));
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
+        }
         if matches!(call.intrinsic, MirIntrinsic::Diagnostic(_)) && call.args.len() == 1 {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
@@ -1164,16 +1190,38 @@ pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) ->
     routes
 }
 
+/// Render a provider's stable route identity for a decline: `package:module::name` or
+/// `kernel:<module>:module::name`, with multi-segment modules joined by `::`.
+/// Mirrors the runner's host identity so a refusal names the exact host delegation
+/// it refuses. All symbols must belong to `interner`.
+fn provider_route(provider: &MirProvider, interner: &Interner) -> String {
+    let mut segments = provider
+        .module
+        .iter()
+        .map(|symbol| interner.resolve(*symbol).to_owned())
+        .collect::<Vec<_>>();
+    segments.push(interner.resolve(provider.name).to_owned());
+    let route = segments.join("::");
+    match provider.kind {
+        MirProviderKind::Package => format!("package:{route}"),
+        MirProviderKind::Kernel(module) => format!("kernel:{}:{route}", module.name()),
+    }
+}
+
 /// Classify all functions in validated MIR using its coherent type and callable-signature facts.
 ///
 /// Includes unused library functions, unlike [`classify_clif_reachable`]. Returns `Capable`
 /// if no known gap is found, otherwise `Rejected` with a nonempty vector of gap occurrences
 /// in visitor order. Does not emit, mutate the token or prove that later lowering will succeed.
 #[must_use]
-pub fn classify_clif_lowerability(validated: &ValidatedMir<'_>) -> Lowerability {
+pub fn classify_clif_lowerability(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+) -> Lowerability {
     ClifCapability::new(
         validated.validation().types.as_table(),
         &validated.validation().functions,
+        Some(interner),
     )
     .classify_program(validated.program())
 }
@@ -1195,11 +1243,13 @@ pub fn classify_clif_lowerability(validated: &ValidatedMir<'_>) -> Lowerability 
 pub fn classify_clif_reachable(
     validated: &ValidatedMir<'_>,
     entry: Option<MirFunctionId>,
+    interner: &Interner,
 ) -> Lowerability {
     let program = validated.program();
     let mut classifier = ClifCapability::new(
         validated.validation().types.as_table(),
         &validated.validation().functions,
+        Some(interner),
     );
     classifier.reachable = Some(reachable_from(program, entry));
     classifier.classify_program(program)
@@ -1219,5 +1269,27 @@ pub fn classify_clif_reachable(
 /// this classifier must terminate; this entry does not check that precondition.
 #[must_use]
 pub fn classify_with_types(program: &MirProgram, types: &TypeTable) -> Lowerability {
-    ClifCapability::new(types, &FxHashMap::default()).classify_program(program)
+    ClifCapability::new(types, &FxHashMap::default(), None).classify_program(program)
+}
+
+/// Classify every function with caller-supplied types and the interner owning the program's
+/// symbols, so provider-call gaps name their route identity.
+///
+/// Fixture companion to [`classify_with_types`] for programs whose provider declines must be
+/// identifiable by route. The same fixture limits apply: no callable-signature metadata, so the
+/// optional-parameter declaration check does not run, and no MIR validation or emission occurs.
+/// Every provider symbol must belong to `interner`.
+///
+/// # Panics
+///
+/// Out-of-range type IDs panic in type-table lookup and out-of-range provider symbols panic in
+/// interner lookup. Alias/reference chains traversed by this classifier must terminate; this
+/// entry does not check that precondition.
+#[must_use]
+pub fn classify_with_interner(
+    program: &MirProgram,
+    types: &TypeTable,
+    interner: &Interner,
+) -> Lowerability {
+    ClifCapability::new(types, &FxHashMap::default(), Some(interner)).classify_program(program)
 }
