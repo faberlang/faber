@@ -16,9 +16,9 @@
 # in each of the six reader packs.
 #
 [budget]
-ar = 815
-hi = 881
-"th-TH" = 881
-vi = 887
-"zh-Hans" = 887
-"zh-Hant" = 887
+ar = 813
+hi = 879
+"th-TH" = 879
+vi = 885
+"zh-Hans" = 885
+"zh-Hant" = 885
