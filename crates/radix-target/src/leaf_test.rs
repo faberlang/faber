@@ -42,12 +42,24 @@ fn all_is_the_declared_set() {
 }
 
 #[test]
-fn supported_leaves_go_is_every_leaf() {
-    assert_eq!(Target::HirGo.supported_leaves(), Leaf::ALL);
-    for leaf in Leaf::ALL {
+fn supported_leaves_go_is_stdio_process_clock_and_entropy() {
+    assert_eq!(
+        Target::HirGo.supported_leaves(),
+        &[Leaf::Stdio, Leaf::Process, Leaf::Clock, Leaf::Entropy]
+    );
+    for leaf in [Leaf::Stdio, Leaf::Process, Leaf::Clock, Leaf::Entropy] {
+        assert!(Target::HirGo.supports_leaf(leaf), "go serves {leaf:?}");
+    }
+    for leaf in [
+        Leaf::Fs,
+        Leaf::Tcp,
+        Leaf::Http,
+        Leaf::Websocket,
+        Leaf::Machine,
+    ] {
         assert!(
-            Target::HirGo.supports_leaf(*leaf),
-            "go ports every leaf: {leaf:?}"
+            !Target::HirGo.supports_leaf(leaf),
+            "go must refuse {leaf:?}: no declared leaf support"
         );
     }
 }
