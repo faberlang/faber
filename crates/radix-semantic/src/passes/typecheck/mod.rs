@@ -1467,6 +1467,10 @@ mod decimal_equality_test;
 mod gate_law_totality_test;
 
 #[cfg(test)]
+#[path = "device_integer_arithmetic_test.rs"]
+mod device_integer_arithmetic_test;
+
+#[cfg(test)]
 #[path = "integer_range_test.rs"]
 mod integer_range_test;
 
