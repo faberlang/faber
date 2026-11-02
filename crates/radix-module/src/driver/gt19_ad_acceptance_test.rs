@@ -186,9 +186,10 @@ incipit {
     sit tensor<f32, [2, 8]> x ← flat ↦ tensor<f32, [2, 8]>
     sit lista<f32> table_flat ← [8.0, -0.1455000338, 0.9893582466, 0.4498730602, 0.9005023096, 0.434851228, 0.0252982213, 0.9996800171, 0.0252955229, 0.0014226235, 0.9999989881, 0.001422623, 8.0, -0.1455000338, 0.9893582466, 0.4498730602, 0.9005023096, 0.434851228, 0.0252982213, 0.9996800171, 0.0252955229, 0.0014226235, 0.9999989881, 0.001422623]
     sit tensor<f32, [2, 4, 3]> rope_table ← table_flat ↦ tensor<f32, [2, 4, 3]>
-    sit [gx, gt] ← rope_backward(x, rope_table, unitas(), 1.0)
-    nota gx
-    nota gt
+    nota rot(x, rope_table)
+    sit iuncta<tf32[2, 8], tf32[2, 4, 3]> gs ← rope_backward(x, rope_table, unitas(), 1.0)
+    nota gs[0] ↦ lista<f32>
+    nota gs[1] ↦ lista<f32>
 }
 "#;
 
@@ -206,6 +207,109 @@ fn gt19_rope_backward_companion_compiles() {
         names.iter().any(|name| name == "rope_backward"),
         "rope backward companion must be installed; got functions: {names:?}"
     );
+}
+
+/// Independent adjoint of consecutive-pair rotation for `mean(rope(x))`.
+/// Derive the angles in f64 rather than calling the compiler's VJP or runner.
+fn gt19_rope_mean_reference() -> (f64, Vec<f64>) {
+    let x = [
+        0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, -1.5,
+    ];
+    let mut loss = 0.0;
+    let mut dx = Vec::with_capacity(x.len());
+    for row in x.chunks_exact(8) {
+        for (pair, values) in row.chunks_exact(2).enumerate() {
+            let pair = f64::from(u32::try_from(pair).expect("four pinned pairs"));
+            let theta = 8.0 * 100_000.0_f64.powf(-2.0 * pair / 8.0);
+            let (sin, cos) = theta.sin_cos();
+            loss += (values[0] * cos - values[1] * sin + values[0] * sin + values[1] * cos) / 16.0;
+            dx.extend([(cos + sin) / 16.0, (cos - sin) / 16.0]);
+        }
+    }
+    (loss, dx)
+}
+
+#[test]
+fn gt19_rope_backward_runs_on_runner_path() {
+    let (expected_loss, expected_dx) = gt19_rope_mean_reference();
+    // A non-unit seed also pins the companion's upstream scaling.
+    for seed in [1.0, -1.75] {
+        let source = GT19_ROPE_SOURCE.replace("unitas(), 1.0)", &format!("unitas(), {seed:.2})"));
+        let stdout = run_gt19_la("gt19_rope_backward.fab", &source);
+        assert_eq!(stdout.len(), 3, "primal and both gradient slots should be printed");
+        let loss = stdout[0]
+            .parse::<f64>()
+            .expect("rope loss should be numeric");
+        gt19_check_close("rope loss", &[loss], &[expected_loss]);
+        let expected_dx: Vec<f64> = expected_dx.iter().map(|dx| seed * dx).collect();
+        gt19_check_close("rope grad_x", &parse_fractus_list(&stdout[1]), &expected_dx);
+        // The table is caller-owned, non-differentiated data, not a trainable
+        // angle tensor. Its explicit companion slot remains exactly zero.
+        assert_eq!(parse_fractus_list(&stdout[2]), vec![0.0; 24]);
+    }
+}
+
+#[test]
+fn gt19_softmax_backward_runs_on_runner_path() {
+    let source = r#"
+functio unitas() → vacuum { tacet }
+
+@ radix lane "air"
+@ radix backward "soft_backward"
+functio soft(tf32[2, 3] x, tf32[2, 3] weights) → fractus {
+    sit tf32[2, 3] probabilities ← x.activatio_softmax()
+    sit tf32[2, 3] weighted ← probabilities ⊙ weights
+    redde weighted.media()
+}
+
+incipit {
+    sit lista<f32> x_flat ← [1.0, 2.0, 3.0, -1.0, 0.5, 0.0]
+    sit lista<f32> weights_flat ← [2.0, 1.0, 0.0, -0.5, 3.0, 1.5]
+    sit tf32[2, 3] x ← x_flat ↦ tf32[2, 3]
+    sit tf32[2, 3] weights ← weights_flat ↦ tf32[2, 3]
+    nota soft(x, weights)
+    sit iuncta<tf32[2, 3], tf32[2, 3]> gs ← soft_backward(x, weights, unitas(), 1.0)
+    nota gs[0] ↦ lista<f32>
+    nota gs[1] ↦ lista<f32>
+}
+"#;
+
+    // Nonuniform row weights avoid the identically-zero derivative of
+    // mean(softmax(x)); distinct rows distinguish last-axis from global softmax.
+    let x = [1.0_f64, 2.0, 3.0, -1.0, 0.5, 0.0];
+    let weights = [2.0, 1.0, 0.0, -0.5, 3.0, 1.5];
+    let mut expected_loss = 0.0;
+    let mut expected_dx = Vec::new();
+    let mut expected_dw = Vec::new();
+    for (row, weights) in x.chunks_exact(3).zip(weights.chunks_exact(3)) {
+        let maximum = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let exps: Vec<f64> = row.iter().map(|x| (x - maximum).exp()).collect();
+        let denominator: f64 = exps.iter().sum();
+        let probabilities: Vec<f64> = exps.iter().map(|x| x / denominator).collect();
+        let weighted_sum: f64 = probabilities.iter().zip(weights).map(|(p, w)| p * w).sum();
+        expected_loss += weighted_sum / 6.0;
+        // dL/dx_i = p_i (w_i - sum_j p_j w_j) / 6; dL/dw_i = p_i / 6.
+        expected_dx.extend(
+            probabilities
+                .iter()
+                .zip(weights)
+                .map(|(p, w)| p * (w - weighted_sum) / 6.0),
+        );
+        expected_dw.extend(probabilities.iter().map(|p| p / 6.0));
+    }
+    for seed in [1.0, -1.75] {
+        let source = source.replace("unitas(), 1.0)", &format!("unitas(), {seed:.2})"));
+        let stdout = run_gt19_la("gt19_softmax_backward.fab", &source);
+        assert_eq!(stdout.len(), 3, "primal and both gradients should be printed");
+        let loss = stdout[0]
+            .parse::<f64>()
+            .expect("softmax loss should be numeric");
+        gt19_check_close("softmax loss", &[loss], &[expected_loss]);
+        let dx: Vec<f64> = expected_dx.iter().map(|dx| seed * dx).collect();
+        let dw: Vec<f64> = expected_dw.iter().map(|dw| seed * dw).collect();
+        gt19_check_close("softmax grad_x", &parse_fractus_list(&stdout[1]), &dx);
+        gt19_check_close("softmax grad_weights", &parse_fractus_list(&stdout[2]), &dw);
+    }
 }
 
 #[test]
