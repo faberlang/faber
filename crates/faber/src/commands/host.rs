@@ -1,19 +1,20 @@
 //! Render the compiler's static kernel-import manifest for `faber host`.
 //!
-//! The semantic kernel registry, re-exported by `radix::module::kernel`, owns the entries and
-//! version.
-//! This module only copies that table into text or JSON for tooling; it does not probe installed
-//! providers or execute host operations. The current registry has no kernel modules, so an empty
-//! `modules` array (or a text heading with no rows) is a valid, complete result, not a load
-//! failure.
-//! Output goes to stdout; JSON serialization failure is reported on stderr with a software-error
-//! exit. There are no source-file reads, filesystem writes, or subprocesses.
+//! `radix::module::kernel` re-exports the semantic registry and its version. This adapter copies
+//! those immutable entries into text or JSON without probing providers or executing host effects.
+//! The active registry is empty: `modules: []` or a heading with no rows is complete output, not a
+//! load failure. The version is the semantic crate's package version, not a compatibility check.
+//!
+//! Inputs are parsed subcommand arguments, not source or runtime state. Output goes to stdout;
+//! JSON serialization failure prints to stderr and exits with `SOFTWARE`. No files are read or
+//! written and no subprocesses are launched. Runtime host construction lives in
+//! `faber_cli::package::host_factory`, not in this inspection command.
 
 use clap::Args;
 use radix::module::kernel::{KERNEL_MANIFEST_VERSION, kernel_manifest_entries};
 use serde::Serialize;
 
-/// Arguments for `faber host`.
+/// Parsed operation for `faber host`; no runtime capability or source input is selected here.
 #[derive(Args, Debug)]
 pub struct HostArgs {
     /// Parsed inspection operation; clap requires a subcommand rather than a default action.
@@ -21,14 +22,14 @@ pub struct HostArgs {
     pub command: HostCommand,
 }
 
-/// `faber host` subcommands.
+/// Static host metadata views; selecting a view does not establish provider availability.
 #[derive(clap::Subcommand, Debug)]
 pub enum HostCommand {
     /// List modules and verbs in registry order; an empty registry succeeds with no module rows.
     Manifest(ManifestArgs),
 }
 
-/// Arguments for `faber host manifest`.
+/// Output selection for `faber host manifest`; text is the default when `json` is false.
 #[derive(Args, Debug)]
 pub struct ManifestArgs {
     /// Emit pretty JSON with the registry's version and module array instead of human text.
@@ -39,21 +40,29 @@ pub struct ManifestArgs {
 /// Owned JSON row shape borrowing all names and verb slices from the static registry.
 #[derive(Serialize)]
 struct ManifestModule {
+    /// Canonical kernel module name, distinct from its import spelling.
     name: &'static str,
+    /// Authored import coordinate from the registry.
     import_path: &'static str,
+    /// Provider coordinate as metadata only; no module is loaded here.
     provider_module: &'static str,
+    /// Exact registry spellings; an empty slice serializes as an empty array.
     verbs: &'static [&'static str],
+    /// Release label copied verbatim, not parsed or compared as a version.
     since: &'static str,
 }
 
 /// Manifest envelope; `version` is supplied by the compiler registry, not computed from row count.
 #[derive(Serialize)]
 struct HostManifest {
+    /// Semantic registry version label, not a schema discriminator computed by this adapter.
     version: &'static str,
+    /// Registry order is preserved; empty means there are no active manifest rows.
     modules: Vec<ManifestModule>,
 }
 
 /// Dispatch introspection without constructing an execution host or loading a source program.
+/// Prints the selected view on stdout; JSON serialization errors terminate with `SOFTWARE`.
 pub(super) fn cmd_host(command: HostCommand) {
     match command {
         HostCommand::Manifest(args) => cmd_host_manifest(&args),

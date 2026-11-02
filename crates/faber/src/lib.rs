@@ -10,7 +10,10 @@
 //! diagnostics, and optional results. Package operations can read/write files, materialize embedded
 //! support, launch tools, or execute programs; reference rendering itself constructs strings.
 //! `exit_status` provides both pure classifiers and explicitly terminating wrappers. Importing the
-//! library does not parse process arguments or start a compilation.
+//! library does not parse process arguments or start a compilation. Reader-locale selection,
+//! diagnostic-message locale selection, and backend availability are separate policies; none can
+//! be inferred from the presence of a module or a named target alone. Start with `package` for an
+//! end-to-end product workflow, or `explain` for a reference-only request.
 
 mod explain_locale;
 mod explain_render;
@@ -21,6 +24,7 @@ mod build_env;
 #[cfg(test)]
 #[path = "build_env_test.rs"]
 mod build_env_tests;
+/// Filesystem-shape hints for command routing and locale eligibility, not input validation.
 pub mod input_shape;
 /// Best-effort prompt and in-memory rendering writes.
 pub mod io_buf;
@@ -50,9 +54,10 @@ pub const PACKAGE_DIAGNOSTIC_CODE: &str = "PKG001";
 
 /// Construct an error-severity product diagnostic carrying [`PACKAGE_DIAGNOSTIC_CODE`].
 ///
-/// Preserves the supplied message and the base diagnostic's defaults; no source location, issue, or
-/// exit-class argument is attached. This only constructs data: rendering and process exit are the
-/// caller's responsibility.
+/// Produces a tool-phase diagnostic with empty filename and arguments, and no span, captured
+/// source line, typed error kind, or help. The message is preserved without catalog validation;
+/// no source location, issue, or exit-class argument is inferred. This only constructs data:
+/// rendering and process exit are the caller's responsibility.
 pub fn package_diagnostic_error(
     message: impl Into<String>,
 ) -> radix::module::diagnostics::Diagnostic {

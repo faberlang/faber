@@ -1,10 +1,11 @@
 //! Product orchestration for `faber test`: discovery, selection, MIR execution, and reporting.
 //!
-//! The CLI supplies parsed options and a package path or source file. The package layer resolves
-//! manifests, locales, device policy, and analyzed HIR with its matching arenas. Proba owns case
-//! inventory, modifiers, and interpreter execution; this module chooses cases, passes validated
-//! MIR to proba, records elapsed case-batch milliseconds, and renders text/JSON plus optional
-//! diagnostic statistics. It never emits a Rust test crate or invokes Cargo as the test engine.
+//! Available only with the binary's `runner` feature. The CLI supplies parsed options and a
+//! package path or source file. The package layer resolves manifests, locales, device policy,
+//! and analyzed HIR with its matching arenas and analysis side tables. Proba owns case inventory,
+//! modifiers, and interpreter execution; this module chooses cases, passes validated MIR to
+//! proba, records elapsed case-batch milliseconds, and renders text/JSON plus optional diagnostic
+//! statistics. It never emits a Rust test crate or invokes Cargo as the test engine.
 //!
 //! Package analysis precedes selection. Focus is package-wide, while MIR linking is per selected
 //! source unit's local import closure. Linked case identities must use the linker's function map;
@@ -17,9 +18,13 @@
 //! setup/link failure instead marks selected cases blocked (preserving source skips), allowing
 //! unrelated units to run unless fail-fast is active. No selected cases is an error unless
 //! explicitly allowed. Execution supplies captured output and may perform effects through the
-//! runner/device host; reporting writes stdout/stderr and optional statistics files. The command
-//! sets proba's process-global environment selector when requested and terminates the process.
-//! `test_stats` owns the statistics schema/sinks; the package MIR layer owns linking/validation.
+//! runner/device host; this is not a sandbox and those effects are not rolled back. Reporting
+//! writes stdout/stderr and optional statistics files. The command sets proba's process-global
+//! environment selector when requested and terminates the process.
+//!
+//! `cli::TestArgs` and `commands/mod.rs` own argument parsing and dispatch. Continue in
+//! `package::test_route` for source filtering/analysis, `radix::program::mir` for package
+//! linking/validation, `proba` for per-attempt execution, and `test_stats` for statistics sinks.
 
 use super::run_stats;
 use super::test_stats::{self, TestStatsArtifact};
@@ -64,7 +69,9 @@ struct TestRunOptions {
     /// Stop execution after a failed or blocked case; unit failures produce a whole blocked report.
     fail_fast: bool,
     /// CLI `--test-timeout` wall-clock default (seconds) for cases without a
-    /// per-test `timeout` / `temporis` modifier. `None` leaves them without a default deadline.
+    /// per-test `timeout` / `temporis` modifier. `None` supplies no wall deadline, but proba's
+    /// step guard still applies. The deadline is per repetition, not per whole command, and
+    /// cooperative runner checks cannot interrupt blocking native/device calls.
     default_timeout_secs: Option<u64>,
     /// Arm the interpreter diagnostic meter for each executed case.
     collect_stats: bool,
@@ -76,8 +83,8 @@ struct TestRunOptions {
     /// Dispatch a package's kernels through the CPU device session instead of using host form.
     /// Enabled only for a package route with `--device cpu` and compiled device-runtime support.
     cpu_session: bool,
-    /// The CPU device worker count: `--threads` > manifest `[device]
-    /// threads`; `None` is the device default (half the available cores, at least one).
+    /// CPU device worker count: CLI `--threads` overrides manifest `[device] threads`.
+    /// `None` delegates to the runtime default; only the CPU session consumes this value.
     cpu_workers: Option<std::num::NonZeroU32>,
     /// Expanded diagnostics by default, or the compact renderer requested by the CLI.
     diagnostic_mode: radix::services::DiagnosticMode,
@@ -99,7 +106,9 @@ struct RunMetadata {
 /// A named source under a package normally takes package analysis unless `--no-package` selects
 /// the bare file route. `--ignored`, statistics with `--list`, unsupported devices, and
 /// manifestless directories are refused before execution. `--include-ignored` is passed to proba
-/// only after this module's case filters; it does not restore cases removed by those predicates.
+/// only after this module's case filters; it does not restore cases removed by those predicates
+/// or force source-skipped bodies to execute. A nonempty all-skipped report is successful; a
+/// success exit therefore does not prove that any case body ran.
 ///
 /// Reports precede optional statistics. Failed/blocked results exit nonzero; an empty selection
 /// exits zero only with `--allow-no-tests`, regardless of the report's own success predicate.
@@ -110,7 +119,9 @@ struct RunMetadata {
 ///
 /// # Panics
 ///
-/// Standard reporting macros may panic on a failed output stream write.
+/// Standard reporting macros may panic on a failed output stream write. The package analysis
+/// adapter can resume a worker panic, and device-dispatcher opening is outside proba's runner
+/// unwind catcher; this entry point does not intercept either.
 pub(super) fn cmd_test(args: &TestArgs) {
     crate::commands::validate_deny_codes(&args.deny);
     if let Some(name) = args.only_in.as_deref() {
@@ -259,10 +270,10 @@ pub(super) fn cmd_test(args: &TestArgs) {
         }
     };
     options.diagnostics_locale_pack = diagnostics_locale_pack;
-    // `reference` (and `cpu` outside the CPU session) lower `@
-    // kernel` functions as ordinary host functions; the runner policy in
-    // `options` then executes them. The CPU session keeps device-form
-    // kernels: its image is built from them.
+    // `reference` (and `cpu` outside the CPU session) lower `@ kernel`
+    // functions as ordinary host functions; the runner policy in `options`
+    // then executes them. The CPU session keeps device-form kernels: its
+    // image is built from them.
     let config =
         if !cpu_session && matches!(selection, DeviceSelection::Cpu | DeviceSelection::Reference) {
             config.with_host_kernels()
@@ -348,7 +359,9 @@ fn gpu_selection_refusal(selection: DeviceSelection) -> Option<String> {
 /// a second time. Metadata lookup failure falls back to the input's stem and filename labels.
 ///
 /// No request means no clock read, serialization, or output here. Requested sink failures print
-/// an error and terminate through the shared run-statistics exit policy.
+/// an error and terminate through the shared run-statistics exit policy. The whole-run clock
+/// includes report printing and this metadata lookup, but excludes artifact construction and
+/// sink writes. It is independent of the sum of case-batch durations.
 fn emit_test_stats_if_requested(
     args: &TestArgs,
     input: &Path,
@@ -463,11 +476,14 @@ fn run_single_file_with_options(
 /// Focus is explicit or triggered by any inventoried `solum` case, before other filters apply.
 /// Listing and an empty selection return without MIR lowering. Execution lowers the entire
 /// analyzed unit once and runs selected cases serially against its validated token; source case
-/// IDs remain usable because this route does not perform package identity remapping.
+/// IDs remain usable because this route does not perform package identity remapping. Lowering
+/// is whole-unit, not just selected-body lowering: an unsupported unselected function can still
+/// prevent execution once at least one case is selected.
 ///
 /// Frontend and MIR errors are returned, not printed. Case failures, skips, and blocks are report
 /// outcomes, not errors on this channel. Each proba call receives one case so fail-fast can stop
 /// between cases; recorded wall time includes that call's setup, repeats, and capture overhead.
+/// Output and meter snapshots describe only the last attempted repetition, unlike that duration.
 fn run_source_with_options(
     session: &Session,
     name: &str,
@@ -479,6 +495,8 @@ fn run_source_with_options(
     let analysis = radix::program::analyze_prepared_program_name(session, name, source)
         .map_err(radix::module::mir::RunSourceError::Frontend)?;
     let all_cases = inventory_cases(&analysis.hir, &analysis.interner);
+    // Focus must see the full inventory: filtering away a marked case must not reactivate
+    // unmarked cases. Proba later sees singleton batches and cannot recover this scope.
     let focused = focused || has_solum_cases(&all_cases);
     let available = if focused {
         focused_cases(&all_cases)
@@ -623,6 +641,8 @@ fn run_package_with_options(
             test_units.push((unit.path.clone(), cases));
         }
     }
+    // Package-wide focus is decided before per-unit selection or lowering. A source filter can
+    // remove a file before inventory, but a case query cannot narrow the scope of focus.
     let focused = focused || test_units.iter().any(|(_, cases)| has_solum_cases(cases));
     if options.list {
         let mut report = ProbaReport::default();
@@ -716,8 +736,11 @@ enum UnitFailure {
 /// returns an empty report without linking. Execution appends per-case wall time to `metadata`.
 ///
 /// CPU sessions retain device-form kernels and open a case dispatcher only when kernels are
-/// declared; otherwise the runner policy suffices. Link/lower failures are returned for the
-/// caller to turn into blocked results; runtime outcomes remain in the returned report.
+/// declared; otherwise the runner policy suffices. The dispatcher opener runs once per attempted
+/// body, including repetitions, not once per unit: proba resets execution state between attempts.
+/// Opening is included in case wall time but occurs before proba installs the runner deadline.
+/// Link/lower failures are returned for the caller to turn into blocked results; runtime outcomes
+/// remain in the returned report.
 fn run_package_test_unit_with_options(
     config: &Config,
     input: &Path,
@@ -1257,7 +1280,9 @@ fn print_json_report(report: &ProbaReport, metadata: &RunMetadata, list: bool) {
     }
 }
 
-/// Replay captured stdout lines, then stderr lines; original cross-stream interleaving is lost.
+/// Replay captured stdout entries, then stderr entries; cross-stream interleaving is lost.
+/// Each entry gains a newline, including unfinished raw stdout fragments, so replay is not a
+/// byte-for-byte recording of the original streams.
 fn replay_output(result: &CaseResult) {
     for line in &result.stdout {
         println!("{line}");

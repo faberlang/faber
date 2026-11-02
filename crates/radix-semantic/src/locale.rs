@@ -2834,7 +2834,7 @@ fn known_diagnostic_codes() -> BTreeSet<String> {
 ///
 /// Issue overrides remain empty so missing specialized wording stays observable.
 fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
-    all_diagnostic_specs()
+    let mut templates: BTreeMap<_, _> = all_diagnostic_specs()
         .into_iter()
         .map(|spec| {
             (
@@ -2846,7 +2846,20 @@ fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
                 },
             )
         })
-        .collect()
+        .collect();
+
+    // CODEGEN001 is an intentionally uncatalogued backend envelope. Include
+    // its stable code-only parent so the scaffold matches the installed Latin
+    // pack without claiming the envelope belongs to the general catalog.
+    templates.insert(
+        "CODEGEN001".to_string(),
+        DiagnosticTemplate {
+            message: "CODEGEN001".to_string(),
+            help: None,
+            issues: BTreeMap::new(),
+        },
+    );
+    templates
 }
 
 /// Deserialization schema shared by full reader packs and member fragments.

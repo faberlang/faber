@@ -3,17 +3,20 @@
 //! Positional postcard fields can shift when a reachable type changes without a schema-version
 //! bump. This module traces `HirArtifact::Deserialize` with `serde_reflection`, serializes the
 //! completed ordered registry, and takes a 64-bit prefix of its SHA-256 digest. Unit writers store
-//! the result beside [`crate::SCHEMA_VERSION`]; [`crate::decode()`] and the MessagePack header
+//! the result beside [`crate::SCHEMA_VERSION`]; [`crate::decode()`] and the `MessagePack` header
 //! gates compare it before typed payload decoding. Package DTO/envelope shapes are not traced here.
 //!
 //! The description includes reachable container/field names, field order, enum indices, and payload
 //! types. Renames can therefore change it even when postcard layout does not. This is a
 //! conservative compatibility check, not a content hash, semantic-analysis proof, authentication
 //! mechanism, or collision-free schema identity; custom serde behavior beyond reflection is not
-//! established by it.
+//! established by it. In particular, tracing runs `Deserialize`, not `Serialize`; a custom
+//! implementation whose read and write shapes differ is outside that assurance. The hash also
+//! depends on the reflection model and registry encoding, not solely on postcard payload widths.
 //!
 //! No artifact bytes, arenas, files, or processes are consumed. Tracing failures propagate from
 //! generic helpers, while [`wire_shape_hash`] caches zero on failure instead of diagnosing it.
+//! Two builds using that fallback can therefore agree without having derived a shape successfully.
 //! `shape_test.rs` checks traceability of the real root and sensitivity to representative changes;
 //! compiler-side assembly/reconstruction remains outside this module.
 
@@ -23,11 +26,14 @@ use serde_reflection::{Error as ReflectionError, Registry, Samples, Tracer, Trac
 use std::sync::OnceLock;
 
 /// Maximum enum-discovery rounds before returning a tracing error. Each round replays prior
-/// discoveries; this bounds attempts, not total reflected type size.
+/// discoveries; this bounds attempts, not total reflected type size. With repeated replay, up to
+/// `MAX_ROUNDS * (MAX_ROUNDS + 1) / 2` root tracing passes may run before nonconvergence is
+/// reported.
 const MAX_ROUNDS: usize = 64;
 
-/// Structural description of `T`'s serialized shape: every reachable container with its fields in
-/// order and every enum variant.
+/// Structural description of `T`'s serde deserialization shape: every container reachable through
+/// reflection with its fields in order and every discovered enum variant. Sequence lengths,
+/// optional-value presence, actual IDs, and source strings are not schema facts and are not hashed.
 ///
 /// `serde_reflection` completes an enum's variant list only when the enum is itself the traced root
 /// (`Tracer::trace_type`); an enum met inside a struct is left incomplete and the tracer revisits
@@ -39,7 +45,9 @@ const MAX_ROUNDS: usize = 64;
 ///
 /// A complete registry is returned only when the tracer reports no missing variants. Other
 /// reflection errors propagate immediately; exhausting `MAX_ROUNDS` becomes a custom tracing error.
-/// The algorithm assumes `T` has a reflection-compatible serde implementation; it reads no values.
+/// The algorithm assumes `T` has a reflection-compatible serde implementation; it reads no artifact
+/// values, but it does execute `T`'s deserializer against the tracer. It supplies no samples or
+/// external context, so custom deserializers requiring those can return reflection errors.
 fn trace_registry<T: DeserializeOwned>() -> Result<Registry, ReflectionError> {
     let samples = Samples::new();
     // `cleared[r]` holds the enum names whose incomplete mark is cleared after
@@ -71,7 +79,9 @@ fn trace_registry<T: DeserializeOwned>() -> Result<Registry, ReflectionError> {
 ///
 /// Does not cache, inspect a value of `T`, or include source content. Repeated calls with the same
 /// reflected definitions and registry encoding produce the same `u64`; truncation permits
-/// collisions. Zero is not excluded from the mathematical output range.
+/// collisions. Zero is not excluded from the mathematical output range. The digest input is the
+/// registry's postcard encoding, not an encoded default value of `T`; hashing a fixture instead
+/// would miss unselected variants and confuse artifact content with schema compatibility.
 ///
 /// # Errors
 ///
@@ -79,8 +89,8 @@ fn trace_registry<T: DeserializeOwned>() -> Result<Registry, ReflectionError> {
 /// postcard encoding failure rendered as `ReflectionError::Custom`. No diagnostic is emitted here.
 pub(crate) fn shape_hash_of<T: DeserializeOwned>() -> Result<u64, ReflectionError> {
     let registry = trace_registry::<T>()?;
-    // The registry is a `BTreeMap`, and every nested map inside it is ordered
-    // too, so this encoding is deterministic across processes and platforms.
+    // Ordered registry and nested maps keep hash-map iteration order out of the fingerprint. The
+    // reflected definitions and the registry's postcard encoding remain inputs to compatibility.
     let description = postcard::to_allocvec(&registry)
         .map_err(|error| ReflectionError::Custom(format!("registry encoding failed: {error}")))?;
     let digest = handroll::sha256::sha256(&description);
@@ -100,8 +110,10 @@ pub(crate) fn shape_hash_of<T: DeserializeOwned>() -> Result<u64, ReflectionErro
 /// implementation fallback, not a reserved hash value or a guarantee that tracing succeeded when
 /// the result is compared on load. The `artifact_shape_is_traceable` test separately requires
 /// successful derivation and a nonzero value for the current artifact root. The fingerprint does
-/// not cover the MessagePack DTO definitions or replace the explicit schema-version and integrity
-/// checks.
+/// not cover the `MessagePack` DTO definitions or replace the explicit schema-version and integrity
+/// checks. No artifact value is inspected, so stamping this hash on incoherent arenas does not make
+/// them valid. Changes to schema types require reviewing the explicit version even if a freshly
+/// derived hash also changes; this helper does not choose or increment that version.
 #[must_use]
 pub fn wire_shape_hash() -> u64 {
     static HASH: OnceLock<u64> = OnceLock::new();

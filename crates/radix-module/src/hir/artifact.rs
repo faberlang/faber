@@ -179,7 +179,7 @@ fn map_capture_mode(wire: CaptureModeWire) -> CaptureMode {
 }
 
 /// Pair a capture mode with its unchanged unit-local definition identity.
-fn map_capture_fact(wire: CaptureFactWire) -> CaptureFact {
+fn map_capture_fact(wire: &CaptureFactWire) -> CaptureFact {
     CaptureFact { def_id: wire.def_id, mode: map_capture_mode(wire.mode) }
 }
 
@@ -192,7 +192,7 @@ fn map_function_fact(wire: FunctionFactWire) -> FunctionFact {
         is_generator: wire.is_generator,
         requires_await: wire.requires_await,
         call_edges: wire.call_edges.into_iter().collect::<FxHashSet<_>>(),
-        captures: wire.captures.into_iter().map(map_capture_fact).collect(),
+        captures: wire.captures.iter().map(map_capture_fact).collect(),
         param_modes: wire.param_modes.into_iter().collect::<FxHashMap<_, _>>(),
         err_ty: wire.err_ty,
     }
@@ -247,7 +247,7 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
         CliCommandWire, CliDefaultWire, CliExitWire, CliModeWire, CliOperandWire, CliOptionWire, CliTypeWire,
     };
 
-    fn map_cli_mode(w: CliModeWire) -> crate::cli::CliMode {
+    fn map_cli_mode(w: &CliModeWire) -> crate::cli::CliMode {
         match w {
             CliModeWire::NotCli => crate::cli::CliMode::NotCli,
             CliModeWire::SingleCommand => crate::cli::CliMode::SingleCommand,
@@ -255,7 +255,7 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
         }
     }
 
-    fn map_cli_type(w: CliTypeWire) -> crate::cli::CliType {
+    fn map_cli_type(w: &CliTypeWire) -> crate::cli::CliType {
         match w {
             CliTypeWire::Textus => crate::cli::CliType::Textus,
             CliTypeWire::Numerus => crate::cli::CliType::Numerus,
@@ -292,7 +292,7 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
         crate::cli::CliOption {
             binding: w.binding,
             binding_symbol: w.binding_symbol,
-            ty: map_cli_type(w.ty),
+            ty: map_cli_type(&w.ty),
             short: w.short,
             long: w.long,
             description: w.description,
@@ -307,7 +307,7 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
         crate::cli::CliOperand {
             binding: w.binding,
             binding_symbol: w.binding_symbol,
-            ty: map_cli_type(w.ty),
+            ty: map_cli_type(&w.ty),
             rest: w.is_rest,
             description: w.description,
             global: w.global,
@@ -334,7 +334,7 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
     crate::cli::CliProgram {
         name: wire.name,
         entry_args: wire.entry_args,
-        mode: map_cli_mode(wire.mode),
+        mode: map_cli_mode(&wire.mode),
         version: wire.version,
         description: wire.description,
         global_options: wire

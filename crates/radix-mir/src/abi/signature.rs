@@ -1,3 +1,8 @@
+//! Derive target-neutral kernel signatures and resource bindings from MIR and layout facts.
+//!
+//! Kernel form selection preserves shared resource and dispatch contracts; backend emission and
+//! device execution remain the consumers' responsibility.
+
 use crate::{
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirFunction, MirIntrinsic,
     MirLayoutKind, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase,
@@ -822,6 +827,7 @@ fn append_tensor_extent_resources(
     collected.visit_function(function);
     collect_matmul_runtime_reads(function, validation, &mut collected.reads);
     collect_gather_runtime_reads(function, validation, &mut collected.reads);
+    collect_rowop_runtime_reads(function, validation, &mut collected.reads);
     if collected.non_parameter_operand {
         return Err(MirAbiError::new(ERR_KERNEL_TENSOR_EXTENT_OPERAND));
     }
@@ -1014,18 +1020,24 @@ pub(crate) fn append_gather_axis_extent_resources(
     ids_binding: u32,
     validation: &MirValidationContext<'_>,
 ) -> Result<(), MirAbiError> {
-    let runtime_axes = |dims: &[crate::tensor_type::Dim]| {
-        dims.iter()
-            .enumerate()
-            .filter(|(_, dim)| matches!(dim, crate::tensor_type::Dim::Runtime))
-            .map(|(axis, _)| axis as u32)
-            .collect::<Vec<u32>>()
-    };
-    for axis in runtime_axes(table_dims) {
-        push_axis_extent_resource(signature, table_binding, axis, validation)?;
-    }
-    for axis in runtime_axes(ids_dims) {
-        push_axis_extent_resource(signature, ids_binding, axis, validation)?;
+    append_tensor_axis_extent_resources(signature, table_dims, table_binding, validation)?;
+    append_tensor_axis_extent_resources(signature, ids_dims, ids_binding, validation)
+}
+
+/// Appends one count-one `u32` axis resource for each runtime axis of a
+/// tensor resource. The binding links each extent to its storage buffer.
+pub(crate) fn append_tensor_axis_extent_resources(
+    signature: &mut MirKernelSignature,
+    dims: &[crate::tensor_type::Dim],
+    tensor_binding: u32,
+    validation: &MirValidationContext<'_>,
+) -> Result<(), MirAbiError> {
+    for axis in dims.iter().enumerate().filter_map(|(axis, dim)| {
+        matches!(dim, crate::tensor_type::Dim::Runtime)
+            .then(|| u32::try_from(axis).ok())
+            .flatten()
+    }) {
+        push_axis_extent_resource(signature, tensor_binding, axis, validation)?;
     }
     Ok(())
 }
@@ -1131,6 +1143,46 @@ fn matmul_runtime_axes(
             .collect::<Vec<u32>>()
     };
     (runtime(left), runtime(right))
+}
+
+/// A row-softmax recipe consumes its operand's shape without a MIR
+/// `TensorExtent` read. Collect dynamic input axes so the Metal body can
+/// address the corresponding `TensorAxisExtent` resources.
+fn collect_rowop_runtime_reads(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    reads: &mut Vec<(MirLocalId, u32)>,
+) {
+    for block in &function.blocks {
+        for statement in &block.statements {
+            if crate::collection_ops::statement_collection_op(statement)
+                != Some(crate::MirCollectionOp::TensorSoftmax)
+            {
+                continue;
+            }
+            let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                continue;
+            };
+            let Some(operand) = call.args.first() else {
+                continue;
+            };
+            let Some(local) = crate::read_analysis::operand_local(operand) else {
+                continue;
+            };
+            let Some(ty) = crate::local_ty::operand_ty(function, operand) else {
+                continue;
+            };
+            let Ok(dims) = crate::tensor_type::tensor_dims(ty, validation) else {
+                continue;
+            };
+            reads.extend(
+                dims.iter()
+                    .enumerate()
+                    .filter(|(_, dim)| matches!(dim, crate::tensor_type::Dim::Runtime))
+                    .filter_map(|(axis, _)| u32::try_from(axis).ok().map(|axis| (local, axis))),
+            );
+        }
+    }
 }
 
 /// Design-note item 4: a collection-op matmul with run-time extents consumes
@@ -2323,10 +2375,12 @@ impl MirKernelSignature {
         allow_host_owned_tensor_entry: bool,
     ) -> Result<Self, MirAbiError> {
         let vector = vector_param_layout(param.ty, validation)?;
-        // A by-value vector is a count-one input resource, not an elementwise
-        // buffer. As in the multi-input arm, its lanes are read together and
-        // the returned scalar or tensor owns the output extent independently.
+        let scalar_return = Self::is_kernel_scalar_type(function.return_ty, validation)?;
+        // A scalar result owns a one-element output and one invocation, just
+        // as in the multi-input arm. A by-value vector also owns its input
+        // extent independently of the return.
         if vector.is_none()
+            && !scalar_return
             && !kernel_has_collection_op(function, |_| true)
             && !validation
                 .types
@@ -2351,13 +2405,11 @@ impl MirKernelSignature {
         let return_element_count = buffer_element_count(function.return_ty, validation)?;
         if vector.is_none() {
             require_same_element_type(param_element_ty, return_element_ty, validation)?;
-            // The return-buffer equality law (shared with the multi-input arm):
-            // the input and output buffers are flat views of the same element
-            // count, so a host can assume one elementwise shape across bindings.
-            // A rectangular transpose's `[M,N]` and `[N,M]` shapes both hold the
-            // flat `M·N` count, so it passes here; genuinely size-changing
-            // kernels fail closed with the elementwise-only diagnostic.
-            if param_element_count != return_element_count {
+            // Tensor returns retain the multi-input arm's flat element-count
+            // equality law. A rectangular transpose preserves that count;
+            // only a scalar return may use a one-element output for a larger
+            // input buffer.
+            if !scalar_return && param_element_count != return_element_count {
                 return Err(MirAbiError::new(ERR_KERNEL_IO_ELEMENT_MISMATCH));
             }
         }
@@ -2521,13 +2573,15 @@ impl MirKernelSignature {
             .layouts
             .layout_for_type(ty)
             .map_err(|error| MirAbiError::new(error.message))?;
-        Ok(matches!(
-            layout.kind,
-            MirLayoutKind::Scalar(scalar) if crate::tensor_type::is_kernel_element_layout(scalar)
-        ))
+        Ok(!crate::tensor_type::is_default_fractus_type(ty, validation)
+            && matches!(
+                layout.kind,
+                MirLayoutKind::Scalar(scalar)
+                    if crate::tensor_type::is_kernel_element_layout(scalar)
+            ))
     }
 
-    /// The one-resource ABI for a mut-only LaneGrid function: the same
+    /// The one-resource ABI for a mut-only `LaneGrid` function: the same
     /// caller-owned tensor supplies the lane domain and receives each lane's
     /// write. The input/output fields alias one binding with read-write access;
     /// `resources()` exposes that physical storage slot once.
@@ -2984,7 +3038,7 @@ impl MirKernelSignature {
 
     /// All physical storage-buffer resources in role order: inputs, then the
     /// first output, then the extra tuple outputs, then the accumulation
-    /// buffers. A mut-only LaneGrid signature's input/output fields may name
+    /// buffers. A mut-only `LaneGrid` signature's input/output fields may name
     /// the same read-write binding; that physical slot is emitted once.
     pub fn resources(&self) -> impl Iterator<Item = &MirKernelResource> {
         let output_aliases_input = self.input.binding == self.output.binding

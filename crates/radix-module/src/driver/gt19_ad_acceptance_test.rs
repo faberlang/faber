@@ -282,6 +282,39 @@ incipit {
     }
 }
 
+#[test]
+fn gt19_tied_use_sums_contributions_and_disconnected_slot_is_zero_on_runner_path() {
+    let source = r#"
+functio unitas() → vacuum { tacet }
+
+@ radix lane "air"
+@ radix backward "tied_backward"
+functio tied(tf32[2] x, tf32[2] disconnected) → fractus {
+    sit tf32[2] square ← x ⊙ x
+    redde square.media()
+}
+
+incipit {
+    sit lista<f32> x_flat ← [2.0, 4.0]
+    sit lista<f32> disconnected_flat ← [-3.0, 7.0]
+    sit tf32[2] x ← x_flat ↦ tf32[2]
+    sit tf32[2] disconnected ← disconnected_flat ↦ tf32[2]
+    sit iuncta<tf32[2], tf32[2]> gradients ← tied_backward(x, disconnected, unitas(), 1.0)
+    nota gradients[0] ↦ lista<f32>
+    nota gradients[1] ↦ lista<f32>
+}
+"#;
+
+    let stdout = run_gt19_la("gt19_tied_use_backward.fab", source);
+    assert_eq!(stdout.len(), 2, "both the connected and disconnected slots should be printed");
+    let grad_x = parse_fractus_list(&stdout[0]);
+    let grad_disconnected = parse_fractus_list(&stdout[1]);
+    // For mean(x * x), each of the two use-sites contributes x / 2. Their
+    // sum is x; the unused second input remains an explicit zero slot.
+    gt19_check_close("tied grad_x", &grad_x, &[2.0, 4.0]);
+    gt19_check_close("disconnected grad", &grad_disconnected, &[0.0, 0.0]);
+}
+
 // ── Gather VJP → ScatterAdd: the GT19 planner receipt ────────────────────
 //
 // The AIR `Gather` VJP at the product boundary: the primal gathers rows of a

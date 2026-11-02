@@ -185,36 +185,6 @@ impl Items {
 }
 
 fn constant_initialization_order(nodes: &[ConstantNode<'_>]) -> Result<Vec<usize>, CodegenError> {
-    let indices: handroll::FxHashMap<_, _> = nodes
-        .iter()
-        .enumerate()
-        .map(|(index, node)| (node.def_id, index))
-        .collect();
-    let module_constants: handroll::FxHashSet<_> = nodes
-        .iter()
-        .filter_map(|node| matches!(node.source, ConstantSource::Module(..)).then_some(node.def_id))
-        .collect();
-    let class_constants: handroll::FxHashMap<_, _> = nodes
-        .iter()
-        .filter_map(|node| node.class_key.map(|key| (key, node.def_id)))
-        .collect();
-    let mut edges = vec![Vec::new(); nodes.len()];
-    for (index, node) in nodes.iter().enumerate() {
-        let mut found = handroll::FxHashSet::default();
-        ConstantDependencies {
-            module_constants: &module_constants,
-            class_constants: &class_constants,
-            found: &mut found,
-        }
-        .visit_expr(node.value);
-        let mut dependencies: Vec<_> = found
-            .into_iter()
-            .filter_map(|def_id| indices.get(&def_id).copied())
-            .collect();
-        dependencies.sort_unstable();
-        edges[index] = dependencies;
-    }
-
     fn visit(
         index: usize,
         nodes: &[ConstantNode<'_>],
@@ -247,6 +217,36 @@ fn constant_initialization_order(nodes: &[ConstantNode<'_>]) -> Result<Vec<usize
         state[index] = 2;
         order.push(index);
         Ok(())
+    }
+
+    let indices: handroll::FxHashMap<_, _> = nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| (node.def_id, index))
+        .collect();
+    let module_constants: handroll::FxHashSet<_> = nodes
+        .iter()
+        .filter_map(|node| matches!(node.source, ConstantSource::Module(..)).then_some(node.def_id))
+        .collect();
+    let class_constants: handroll::FxHashMap<_, _> = nodes
+        .iter()
+        .filter_map(|node| node.class_key.map(|key| (key, node.def_id)))
+        .collect();
+    let mut edges = vec![Vec::new(); nodes.len()];
+    for (index, node) in nodes.iter().enumerate() {
+        let mut found = handroll::FxHashSet::default();
+        ConstantDependencies {
+            module_constants: &module_constants,
+            class_constants: &class_constants,
+            found: &mut found,
+        }
+        .visit_expr(node.value);
+        let mut dependencies: Vec<_> = found
+            .into_iter()
+            .filter_map(|def_id| indices.get(&def_id).copied())
+            .collect();
+        dependencies.sort_unstable();
+        edges[index] = dependencies;
     }
 
     let mut state = vec![0; nodes.len()];

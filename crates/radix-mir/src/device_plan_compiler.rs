@@ -149,7 +149,7 @@ impl AttentionFacts {
     }
 }
 
-/// Mixture-of-experts (MoE) dimensions and declared top-k policy for library recognition.
+/// Mixture-of-experts (`MoE`) dimensions and declared top-k policy for library recognition.
 ///
 /// Graph validation requires positive dimensions and `active <= experts`. Router and grouped-expert
 /// recognition additionally compare the facts and result shapes within each matched chain.

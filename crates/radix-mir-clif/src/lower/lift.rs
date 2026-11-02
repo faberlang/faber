@@ -2,9 +2,10 @@
 //!
 //! `lower.rs` dispatches collection intrinsics here after `list_lift` recognizes their operation.
 //! Operands and the destination retain semantic element types in the input type table; list
-//! handles contain tagged payload bits. At least one operand must be a list, and scalar operands
-//! broadcast without changing the order of binary operands. Ordinary collection operations,
-//! aggregate construction, and scalar arithmetic implementations live in `lower.rs`.
+//! handles contain tagged payload bits. The enclosing `FunctionLower` must already have declared
+//! its slots and installed the hidden arena parameter. At least one operand must be a list, and
+//! scalar operands broadcast without changing the order of binary operands. Ordinary collection
+//! operations, aggregate construction, and scalar arithmetic implementations live in `lower.rs`.
 //!
 //! Two lists must have equal live lengths, checked before result allocation. The emitted loop
 //! reads matching positions and appends to a fresh list, never mutating the inputs. Integer,
@@ -13,9 +14,13 @@
 //! `f32` while retaining the `f64` carrier. An empty input list produces an empty result.
 //!
 //! Missing destinations, malformed arity, unsupported element/operator combinations, and runtime
-//! emission errors return `Decline` rather than falling back to another operator. Generated length
-//! checks, integer arithmetic, and element stores can trap at execution time. This file only emits
-//! CLIF/runtime calls; allocation and traps occur in `runtime/clif`, not during compilation.
+//! emission errors return `Decline` rather than falling back to another operator. Emission mutates
+//! the current CLIF function, runtime-import cache, and trap-text data without rollback; the caller
+//! must abandon a declined function. Successful emission leaves the builder in the loop's exit
+//! block with a list handle stored in the destination. The enclosing lowerer seals the new blocks.
+//! Generated length checks, integer arithmetic, and element stores can trap at execution time.
+//! This file prints no diagnostics, writes no files, and only emits CLIF/runtime calls: allocation
+//! and traps occur in `runtime/clif`, not during compilation.
 
 use super::{
     BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirCollectionOp,
@@ -26,7 +31,8 @@ use super::{
 /// Scalar operation selected by an elementwise collection intrinsic.
 ///
 /// This describes one element computation; list traversal, broadcasting, and result stores are
-/// handled separately so they share the same length and slot-policy checks.
+/// handled separately so they share the same length and slot-policy checks. A `Binary` payload is
+/// a dispatch request, not proof that every representation supports it: `lift_element` can decline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lift {
     /// A two-operand scalar arithmetic, comparison, or boolean operation.
@@ -66,6 +72,9 @@ pub(crate) fn list_lift(op: MirCollectionOp) -> Option<Lift> {
 }
 
 /// Choose the runtime trap text for unequal list lengths before element evaluation begins.
+///
+/// The fallback covers negation; unary lifts never compare two lengths, but keeping a message for
+/// every `Lift` lets the common traversal generate its checks without an operator-specific branch.
 fn mismatch_message(lift: Lift) -> &'static str {
     match lift {
         Lift::Binary(MirBinOp::Add) => "lista add length mismatch",
@@ -100,15 +109,32 @@ struct Operand {
 impl FunctionLower<'_, '_> {
     /// Emit a fresh-list result, pairing list cells by index and broadcasting scalar operands.
     ///
-    /// Requires a destination whose element type is supported, one argument for `Negate`/`Not`
-    /// or two otherwise, and at least one list operand. Input elements must be integer, float,
-    /// or boolean representations accepted by the particular scalar operator. Result element
-    /// representation must match the computed representation; there is no implicit store coercion.
-    /// Modular/saturating result words are refused before the loop is emitted.
+    /// Requires a destination whose element type is supported, one argument for `Negate`/`Not` or
+    /// two otherwise, and at least one list operand. The destination must be an unprojected,
+    /// declared list-represented slot; statement dispatch routes projected writes through a scratch
+    /// slot before storing them. Input elements must be integer, float, or boolean representations
+    /// accepted by the particular scalar operator. Result element representation must match the
+    /// computed representation; there is no implicit store coercion. Modular/saturating result
+    /// words are refused before the loop is emitted.
     ///
-    /// Returns `Decline` on contract/representation or emission failures. At execution time,
-    /// mismatched list lengths trap before allocation; arithmetic/store failures can trap within
-    /// the loop. An omitted destination is refused even if the caller would discard the result.
+    /// Operand handles/scalars are evaluated once, in argument order, before length checks. Each
+    /// list cell is decoded using its static element representation, without inspecting its tag;
+    /// callers must supply coherent typed payloads, including normalized 0/1 booleans. Scalars are
+    /// reused rather than reordered, so subtraction and division broadcast on either side
+    /// correctly. Empty lists still require supported operators/types at compile time, but run no
+    /// element work.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Decline` on contract/representation or emission failures without undoing partial
+    /// builder/module changes. An omitted destination is refused even for a discarded result.
+    /// At execution time, mismatched lengths trap before allocation; arithmetic/store failures can
+    /// trap within the loop, before the failing element is appended.
+    ///
+    /// # Panics
+    ///
+    /// Runtime-call emission expects function setup to have installed the hidden arena parameter.
+    /// Incoherent type IDs or symbols can also panic in the corresponding arena lookup.
     pub(super) fn list_lift(
         &mut self,
         destination: Option<&MirPlace>,
@@ -203,6 +229,8 @@ impl FunctionLower<'_, '_> {
         }
         let (computed, computed_rep) = self.lift_element(lift, &picked)?;
         let stored = self.lift_store(computed, computed_rep, result_element, result_rep)?;
+        // Stores check/round the payload first. The tag here is representation-only: even a
+        // float rounded through f32 currently receives the generic float tag, not a width tag.
         let tag = self
             .builder
             .ins()
@@ -217,9 +245,14 @@ impl FunctionLower<'_, '_> {
 
     /// Emit one supported scalar computation, preserving operand order and returning its rep.
     ///
-    /// Integer arithmetic uses the checked `i64` path here; mixed integer/float pairs widen to
-    /// `f64`. Boolean operations require boolean operands. Unsupported combinations decline.
-    /// Integer true division checks a zero divisor before widening; float division uses `fdiv`.
+    /// `picked` contains values from this CLIF function in source operand order, with `i64`, `f64`,
+    /// and normalized `i8` carriers matching their reps. Integer arithmetic uses the checked `i64`
+    /// path here, not the cap-width wide-intermediate path; mixed integer/float pairs convert to
+    /// `f64`, which can lose integer precision. Boolean operations require boolean operands and are
+    /// eager element computations, not short-circuit control flow. Unsupported combinations
+    /// decline. Integer true division checks a zero divisor before conversion; float division uses
+    /// `fdiv` without that integer check. Errors can follow partial emission of checks or runtime
+    /// imports.
     fn lift_element(&mut self, lift: Lift, picked: &[(Value, Rep)]) -> Lowered<(Value, Rep)> {
         match (lift, picked) {
             (Lift::Negate, [(value, Rep::Int)]) => {
@@ -270,7 +303,8 @@ impl FunctionLower<'_, '_> {
                 let a = self.lift_float(*a, *a_rep)?;
                 let b = self.lift_float(*b, *b_rep)?;
                 if op == MirBinOp::Mod {
-                    // The floor remainder, as the scalar operator.
+                    // Use the scalar floor-remainder path so a nonzero remainder follows the
+                    // divisor's sign; a raw fmod would follow the dividend instead.
                     return Ok((self.float_floor_rem(a, b)?, Rep::Float));
                 }
                 // The operands arrive from typed list cells and the result
@@ -284,7 +318,9 @@ impl FunctionLower<'_, '_> {
 
     /// Preserve an `f64` carrier or convert a signed `i64` to it for a mixed numeric operation.
     ///
-    /// This is arithmetic conversion, not bit reinterpretation; non-numeric reps decline.
+    /// This is arithmetic conversion, not bit reinterpretation; converting an `i64` outside the
+    /// exactly representable `f64` integers can round it. Non-numeric reps decline without
+    /// emission.
     fn lift_float(&mut self, value: Value, rep: Rep) -> Lowered<Value> {
         match rep {
             Rep::Float => Ok(value),
@@ -295,10 +331,14 @@ impl FunctionLower<'_, '_> {
 
     /// Apply the destination element policy without changing its physical representation.
     ///
-    /// Integer values go through `int_store` with an anonymous element store site; floats narrower
-    /// than `f64` round through `f32` and promote back. Other matching representations pass through.
-    /// A representation mismatch declines instead of coercing each element. The caller appends
-    /// the resulting payload only after these checks, so each element is checked at its store.
+    /// `value` must already have the carrier described by `have`, and `element` must belong to the
+    /// current input table. Integer values go through `int_store` with an anonymous element store
+    /// site, so trap context identifies an element, not a named local. Floats narrower than `f64`
+    /// round through `f32` and promote back; this does not implement a distinct `f16` rounding
+    /// step. Other matching representations pass through. A representation mismatch declines
+    /// instead of coercing each element. Unsupported integer slot policies/ranges and import
+    /// failures also decline. The caller appends the payload only after these checks; bounds
+    /// violations trap at execution time rather than returning a compiler error.
     fn lift_store(
         &mut self,
         value: Value,

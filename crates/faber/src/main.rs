@@ -4,10 +4,12 @@
 //! support in `script`. Shared package policy and rendering live in the `faber_cli` library;
 //! compiler analysis and output generation live behind `radix` module/program APIs.
 //!
-//! `main` passes control to `commands::run` for argument parsing and command/eval dispatch. Normal
-//! command dispatch selects library-home policy. Handlers own diagnostics, files, tool execution,
-//! and explicit exit statuses; returning normally from the entry point means process success. This
-//! layer does not construct HIR/MIR or certify that a selected target is compiled into the binary.
+//! `main` passes control to `commands::run` for argument parsing and command/eval dispatch. The
+//! inline-evaluation route is handled before ordinary subcommands and requires execution support;
+//! ordinary dispatch installs the command's library-home policy before calling a handler. Handlers
+//! own diagnostics, files, tool execution, and explicit exit statuses; returning normally from the
+//! entry point means process success. This layer does not construct HIR/MIR or certify that a
+//! selected target is compiled into the binary.
 
 mod cli;
 mod commands;
@@ -30,6 +32,9 @@ mod construction_source_run_test;
 mod multi_print_one_line_test;
 
 /// Keep process startup separate from argument parsing and command-specific effects.
+///
+/// No error value is translated here: the dispatcher owns parse failures and unavailable commands,
+/// and each handler must report failure or terminate explicitly rather than return it to `main`.
 fn main() {
     commands::run();
 }
