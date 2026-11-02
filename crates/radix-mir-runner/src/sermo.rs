@@ -454,7 +454,7 @@ pub(crate) fn database_error_facts(data: &Value) -> Option<Vec<(String, String)>
         let value = match value {
             Value::Nil => continue,
             Value::Str(value) => value.to_string(),
-            Value::Int(value) => value.to_string().into(),
+            Value::Int(value) => value.to_string(),
             Value::UInt(value) => value.to_string(),
             _ => return None,
         };

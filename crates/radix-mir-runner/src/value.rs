@@ -445,7 +445,6 @@ impl Ord for Text {
 impl Eq for Text {}
 
 /// Interpreter carrier, not a complete semantic type or serialized representation.
-
 ///
 /// `Clone` shares `Rc` cells; [`Self::copied_register_class`] and [`Self::deep_copy`]
 /// implement explicit copy boundaries. Definition and MIR IDs require the owning program;
