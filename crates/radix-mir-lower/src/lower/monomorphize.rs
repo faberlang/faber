@@ -192,10 +192,10 @@ fn collect_runtime_shape_conflicts(
         types: &TypeTable,
         expected: IndexId,
         actual: IndexId,
-        axis: u32,
+        axis: usize,
         bindings: &MirShapeBindings,
         conflicts: &mut Vec<(Symbol, u32)>,
-    ) {
+    ) -> bool {
         match (types.get_index(expected), types.get_index(actual)) {
             (IndexExpr::Param(parameter), _) => {
                 if let Some(bound) = bindings.get(parameter).copied()
@@ -203,23 +203,32 @@ fn collect_runtime_shape_conflicts(
                     && super::index_contains_runtime_extent(types, bound, &mut FxHashSet::default())
                     && super::index_contains_runtime_extent(types, actual, &mut FxHashSet::default())
                 {
+                    let Ok(axis) = u32::try_from(axis) else {
+                        return false;
+                    };
                     conflicts.push((*parameter, axis));
                 }
             }
             (IndexExpr::Tuple(expected), IndexExpr::Tuple(actual)) if expected.len() == actual.len() => {
                 for (axis, (expected, actual)) in expected.iter().zip(actual).enumerate() {
-                    visit(types, *expected, *actual, axis as u32, bindings, conflicts);
+                    if !visit(types, *expected, *actual, axis, bindings, conflicts) {
+                        return false;
+                    }
                 }
             }
             _ => {}
         }
+        true
     }
     let (Type::Tensor(_, expected), Type::Tensor(_, actual)) =
         (types.get(payload(types, expected)), types.get(payload(types, actual)))
     else {
         return;
     };
-    visit(types, *expected, *actual, 0, bindings, conflicts);
+    if !visit(types, *expected, *actual, 0, bindings, conflicts) {
+        // An unrepresentable axis cannot authorize a shape-check retry.
+        conflicts.clear();
+    }
 }
 
 /// Whether an index names a function's formal carrier axis, rather than a
@@ -2764,11 +2773,7 @@ fn static_shape_value(
             MirOperand::Constant(MirConstant::UInt(value)) => Some(*value),
             // An extent/tuple-size fold is an integral value carried as a float;
             // bare size-parameter folds use the integer arms above.
-            MirOperand::Constant(MirConstant::Float(value))
-                if value.is_finite() && *value >= 0.0 && value.fract() == 0.0 && *value <= u64::MAX as f64 =>
-            {
-                Some(*value as u64)
-            }
+            MirOperand::Constant(MirConstant::Float(value)) => float_shape_extent(*value),
             _ => None,
         },
         MirShapeExpr::TensorAxis { argument, axis } => {
@@ -2793,6 +2798,17 @@ fn static_shape_value(
             let numerator = static_shape_value(types, scope, args, numerator)?;
             (*divisor != 0 && numerator % divisor == 0).then(|| numerator / divisor)
         }
+    }
+}
+
+/// Convert an integral, nonnegative float extent only when it is inside `u64`.
+/// The exclusive 2^64 bound avoids the rounded `u64::MAX as f64` endpoint.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // WHY: validated range and integrality make this float-to-extent cast exact.
+fn float_shape_extent(value: f64) -> Option<u64> {
+    if value.is_finite() && value >= 0.0 && value.fract() == 0.0 && value < 18_446_744_073_709_551_616.0 {
+        Some(value as u64)
+    } else {
+        None
     }
 }
 
@@ -2964,3 +2980,7 @@ fn same_type_identity(types: &TypeTable, left: TypeId, right: TypeId) -> bool {
     }
     resolved(types, left) == resolved(types, right)
 }
+
+#[cfg(test)]
+#[path = "monomorphize_test.rs"]
+mod tests;

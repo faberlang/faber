@@ -5801,3 +5801,33 @@ fn matmul_runtime_batched_signature_extents_follow_the_operands() {
     .expect("only-K run-time batched matmul signature resolves");
     assert_eq!(signature.output.element_count, 105);
 }
+
+/// Tensor trigonometry is pointwise; unsupported math must still name its refusal.
+#[test]
+fn tensor_sin_cos_have_elementwise_kernel_plans() {
+    use radix_types::MirMathFunction;
+    for math in [MirMathFunction::Sin, MirMathFunction::Cos] {
+        let mut types = TypeTable::new();
+        let function = tensor_kernel_function(
+            &mut types,
+            4,
+            1,
+            &[(MirCollectionOp::TensorMath(math), vec![0], 1)],
+        );
+        let validation = MirValidationContext::new(&types);
+        let plan = kernel_plan_for_function(&function, &transformer_signature(4, 4), &validation)
+            .expect("tensor trigonometry has an elementwise plan");
+        assert!(plan.is_none(), "pointwise math needs no recipe: {math:?}");
+    }
+    let mut types = TypeTable::new();
+    let function = tensor_kernel_function(
+        &mut types,
+        4,
+        1,
+        &[(MirCollectionOp::TensorMath(MirMathFunction::Ln), vec![0], 1)],
+    );
+    let validation = MirValidationContext::new(&types);
+    let error = kernel_plan_for_function(&function, &transformer_signature(4, 4), &validation)
+        .expect_err("unimplemented tensor math remains unplannable");
+    assert!(error.message.contains("TensorMath(Ln)"), "{error}");
+}

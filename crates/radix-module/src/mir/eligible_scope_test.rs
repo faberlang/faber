@@ -66,69 +66,103 @@ fn run(body: &str) -> (Vec<i64>, Vec<String>) {
 
 #[test]
 fn eligible_scope_argument_closure_materializes_helper_entry_metadata() {
-    use crate::driver::DeviceMode;
-    use radix_mir::MirFunctionOrigin;
-
-    let source = r#"+++
-locale = "en"
-+++
-fn helper(f32 x) → f32 { return x * x }
-fn unused(f32 x) → f32 { return x }
-main {
-    let list<f32> values ← [1.0]
-    do eligible {
-        let list<f32> mapped ← values.map(f32 x ∴ helper(x))
+    for invocation in [
+        "let f32 mapped ← apply(f32 x ∴ helper(x))",
+        r"let (f32) → f32 callback ← f32 x ∴ helper(x)
+          let (f32) → f32 alias ← callback
+          let f32 mapped ← apply(alias)",
+        "let list<f32> mapped ← values.map(f32 x ∴ helper(x))",
+    ] {
+        assert_argument_closure_helper_metadata(invocation);
     }
 }
-"#;
+
+fn assert_argument_closure_helper_metadata(invocation: &str) {
+    use crate::driver::DeviceMode;
+    use radix_mir::{MirCallee, MirFunctionOrigin, MirStatementKind};
+
+    let source = format!(
+        r#"+++
+locale = "en"
++++
+fn helper(f32 x) → f32 {{ return x * x }}
+fn unused(f32 x) → f32 {{ return x }}
+fn outside(f32 x) → f32 {{ return x + x }}
+fn apply((f32) → f32 callback) → f32 {{ return callback(1.0) }}
+main {{
+    let list<f32> values ← [1.0]
+    let f32 host_value ← apply(f32 x ∴ outside(x))
+    do eligible {{
+        let (f32) → f32 never_called ← f32 x ∴ unused(x)
+        {invocation}
+    }}
+}}
+"#
+    );
     let session = Session::new(
         Config::default()
             .with_target(Target::HirTypeScript)
             .with_device_mode(DeviceMode::Eligible),
     );
-    let unit = analyze_prepared_program_name(&session, "eligible-closure.fab", source)
-        .unwrap_or_else(|errors| panic!("callback source must analyze: {errors:?}"));
-    let helper_source = unit
-        .hir
-        .items
-        .iter()
-        .find_map(|item| match &item.kind {
-            radix_hir::HirItemKind::Function(function) if unit.interner.resolve(function.name) == "helper" => {
-                Some(item.def_id)
-            }
-            _ => None,
-        })
-        .expect("helper HIR definition");
+    let unit = analyze_prepared_program_name(&session, "eligible-closure.fab", &source)
+        .unwrap_or_else(|errors| panic!("callback source must analyze ({invocation}): {errors:?}"));
+    let original_hir = unit.hir.clone();
+    let [helper_source, unused_source, outside_source] = ["helper", "unused", "outside"].map(|name| {
+        unit.hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                radix_hir::HirItemKind::Function(function) if unit.interner.resolve(function.name) == name => {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .expect("original HIR definition")
+    });
     let lowered = lower_analyzed_unit(
         unit.application_view(),
         MirLoweringOptions { infer_kernel_helpers: true, ..Default::default() },
     )
-    .unwrap_or_else(|errors| panic!("callback helper must lower: {errors:?}"));
+    .unwrap_or_else(|errors| panic!("callback helper must lower ({invocation}): {errors:?}"));
+    assert_eq!(original_hir, unit.hir, "candidate discovery must not rewrite source HIR");
     let report = lowered.kernel_eligibility_rejections.clone();
-    assert!(
-        report
-            .iter()
-            .any(|row| { row.reason == KernelEligibilityRejectionReason::NotRequested })
-    );
+    for source in [unused_source, outside_source] {
+        assert!(
+            report.iter().any(|row| {
+                row.source == Some(source) && row.reason == KernelEligibilityRejectionReason::NotRequested
+            }),
+            "unused initializers and outside-scope callbacks must not request helpers: {report:?}"
+        );
+    }
     let lowered = lowered
         .patch_program(|_| Ok::<_, ()>(()))
         .expect("no-op program patch keeps auxiliary reports");
     assert_eq!(lowered.kernel_eligibility_rejections, report);
-    let helper_parent = lowered
-        .validated
-        .program()
-        .functions
+    let functions = &lowered.validated.program().functions;
+    let helper = functions
         .iter()
         .find(|function| function.source == Some(helper_source))
-        .expect("original host helper")
-        .id;
+        .expect("original host helper");
+    assert!(helper.shader_stage.is_none(), "the original helper remains a host function");
+    let (entry, _) = lowered
+        .device_function_metadata
+        .iter()
+        .find(|(_, row)| row.origin == MirFunctionOrigin::InferredKernelEntry && row.identity.parent == helper.id)
+        .unwrap_or_else(|| {
+            panic!(
+                "closure-position helper must be registered as an inferred entry ({invocation}): {:?}",
+                lowered.device_function_metadata
+            )
+        });
+    assert_ne!(*entry, helper.id, "the inferred entry has a separate identity");
     assert!(
-        lowered.device_function_metadata.values().any(|row| {
-            row.origin == MirFunctionOrigin::InferredKernelEntry && row.identity.parent == helper_parent
-        }),
-        "closure-position helper must be registered as an inferred entry: {:?}",
-        lowered.device_function_metadata
+        functions
+            .iter()
+            .any(|function| function.id == *entry && function.source.is_none())
     );
+    assert!(functions.iter().flat_map(|function| &function.blocks).flat_map(|block| &block.statements).any(|statement| {
+        matches!(&statement.kind, MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } if *source == helper_source)
+    }), "the host callback still calls the original helper definition");
 }
 
 #[test]

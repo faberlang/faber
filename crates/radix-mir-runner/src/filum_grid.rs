@@ -26,7 +26,7 @@
 
 use super::{Runner, RunnerError, Value};
 use radix_lexer::Span;
-use radix_mir::{MirConstant, MirFilumReduceOp, MirOperand, MirReduceOp};
+use radix_mir::{MirBinOp, MirConstant, MirFilumReduceOp, MirOperand, MirReduceOp};
 use radix_runtime_contract::tensor::ERR_ACCIPE_INVALID_INDEX;
 use radix_types::{NumericWidth, Primitive, Type, TypeId};
 
@@ -51,7 +51,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     ///
     /// Returns `RunnerError` for malformed operands/extents, inaccessible elements, missing empty
     /// identity, helper/tensor-access failures, inline term bodies, or unsupported combinations.
-    /// Integer combine overflow is currently reported through the unsupported-combination path.
+    /// Scalar decimal sums retain wide intermediates until a destination store checks the range;
+    /// other integer combine overflow is reported through the unsupported-combination path.
     /// Helper effects and completed tensor reads are not rolled back on failure.
     pub(crate) fn eval_filum_grid_reduce(
         &mut self,
@@ -122,6 +123,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             self.types.get(op.term_ty.semantic_id()),
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
         );
+        let sum_d64 = op.op == MirReduceOp::Sum
+            && self
+                .prepared
+                .width_facts
+                .effective(self.types, op.term_ty.semantic_id())
+                == Some(NumericWidth::D64);
         let total = extents
             .iter()
             .try_fold(1_usize, |acc, extent| acc.checked_mul(*extent))
@@ -167,6 +174,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             };
             folded = Some(match folded {
                 None => round_term(value, round_f32),
+                // A stored decimal's Int carrier is not an i64 accumulator: cancellation can
+                // bring a wide partial back into range, so only the destination may narrow it.
+                Some(previous) if sum_d64 => {
+                    crate::decimal::binop(&previous, &value, MirBinOp::Add, span)?
+                }
                 Some(previous) => {
                     let combined =
                         combine(arg.unwrap_or(op.op), previous.clone(), value, round_f32)
@@ -531,8 +543,8 @@ fn same_value(a: &Value, b: &Value) -> bool {
 fn round_term(value: Value, round_f32: bool) -> Value {
     match value {
         Value::Float(v) if round_f32 => {
-            // cast: reduction results explicitly round through binary32 when requested.
-            Value::Float(f64::from(v as f32))
+            // Reduction results explicitly round through binary32 when requested.
+            Value::Float(f64::from(crate::round_f64_to_f32(v)))
         }
         other => other,
     }

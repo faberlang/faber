@@ -1026,10 +1026,13 @@ fn tuple_aggregate_spread_rejected() {
     );
 }
 
-/// Program constructing `[0, spread source]` into an array of `numerus`,
-/// where local 1 (the spread source) has type `source_ty`.
-fn array_spread_program(array_ty: TypeId, source_ty: TypeId) -> MirProgram {
-    let array_mty = MirType::semantic(array_ty);
+/// Program constructing an aggregate with an ordinary element and a spread source.
+fn collection_spread_program(
+    kind: MirAggregateKind,
+    aggregate_ty: TypeId,
+    source_ty: TypeId,
+) -> MirProgram {
+    let aggregate_mty = MirType::semantic(aggregate_ty);
     MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1039,7 +1042,7 @@ fn array_spread_program(array_ty: TypeId, source_ty: TypeId) -> MirProgram {
             locals: vec![
                 MirLocal {
                     id: MirLocalId(0),
-                    ty: array_mty,
+                    ty: aggregate_mty,
                     name: None,
                     mutable: false,
                     span: Span::default(),
@@ -1062,8 +1065,8 @@ fn array_spread_program(array_ty: TypeId, source_ty: TypeId) -> MirProgram {
                             projections: vec![],
                         },
                         aggregate: MirAggregate {
-                            kind: MirAggregateKind::Array,
-                            ty: array_mty,
+                            kind,
+                            ty: aggregate_mty,
                             fields: MirAggregateFields::Ordered(vec![
                                 MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
                                     0,
@@ -1086,7 +1089,7 @@ fn array_spread_program(array_ty: TypeId, source_ty: TypeId) -> MirProgram {
                 },
                 span: Span::default(),
             }],
-            return_ty: array_mty,
+            return_ty: aggregate_mty,
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -1094,6 +1097,10 @@ fn array_spread_program(array_ty: TypeId, source_ty: TypeId) -> MirProgram {
             span: Span::default(),
         }],
     }
+}
+
+fn array_spread_program(array_ty: TypeId, source_ty: TypeId) -> MirProgram {
+    collection_spread_program(MirAggregateKind::Array, array_ty, source_ty)
 }
 
 #[test]
@@ -1107,6 +1114,22 @@ fn array_aggregate_accepts_spread_of_bounded_array() {
     let program = array_spread_program(array_tid, bounded_tid);
     let errors = validate(&program, &types);
     assert!(errors.is_empty(), "expected no errors, got: {errors:?}");
+}
+
+#[test]
+fn set_aggregate_spread_is_rejected_by_validation() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let set_ty = types.set(numerus);
+
+    let program = collection_spread_program(MirAggregateKind::Set, set_ty, set_ty);
+    let errors = validate(&program, &types);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("set aggregate spread is unsupported")),
+        "expected set spread to be rejected, got: {errors:?}"
+    );
 }
 
 #[test]

@@ -1016,9 +1016,15 @@ impl Lowerer<'_> {
         span: radix_lexer::Span,
     ) -> usize {
         match dim {
-            radix_syntax::FiguraExpr::Literal(value) => *value as usize,
+            radix_syntax::FiguraExpr::Literal(value) => {
+                // cast: BLOCKED — u64 literals are not bounded to the target's usize range here.
+                *value as usize
+            }
             radix_syntax::FiguraExpr::Lift(extent) => match &**extent {
-                radix_syntax::LiftExtent::Literal(value) => *value as usize,
+                radix_syntax::LiftExtent::Literal(value) => {
+                    // cast: BLOCKED — u64 literals are not bounded to the target's usize range here.
+                    *value as usize
+                }
                 radix_syntax::LiftExtent::Paren(term) => self.construct_literal_extent(term, span),
                 _ => self.construct_literal_extent_refusal(span),
             },
@@ -1946,7 +1952,9 @@ impl Lowerer<'_> {
                 self.lower_authored_type(
                     radix_hir::HirTypeSite {
                         owner: radix_hir::HirOwnerRef::Hir(owner),
-                        slot: radix_hir::HirTypeSlot::TupleTypeArgument(ordinal as u32),
+                        slot: radix_hir::HirTypeSlot::TupleTypeArgument(crate::ordinal_u32(
+                            ordinal,
+                        )),
                     },
                     ta,
                     false,
@@ -2148,7 +2156,7 @@ impl Lowerer<'_> {
             let ty = self.lower_authored_type(
                 radix_hir::HirTypeSite {
                     owner: radix_hir::HirOwnerRef::Def(def_id),
-                    slot: radix_hir::HirTypeSlot::ClosureParameter(ordinal as u32),
+                    slot: radix_hir::HirTypeSlot::ClosureParameter(crate::ordinal_u32(ordinal)),
                 },
                 &param.ty,
                 true,

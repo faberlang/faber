@@ -230,7 +230,7 @@ pub struct ManifestDevice {
     pub cuda_libdevice: Option<String>,
 
     /// Request default-tier kernels regardless of authored relaxed or unsafe tiers.
-    /// Defaults to `false`; the effective value is ORed with the command's `--safe` flag.
+    /// Defaults to `false`; the effective value is `ORed` with the command's `--safe` flag.
     /// This stores policy only: analysis applies the tier restriction.
     #[serde(default)]
     pub safe: bool,

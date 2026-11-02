@@ -2818,7 +2818,7 @@ pub fn lookup_primitive_type_spec(text: &str) -> Option<&'static PrimitiveTypeSp
 }
 
 /// Source-level collection families with fixed generic arity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CollectionKind {
     /// `lista`: growable list.
     Lista,
@@ -2990,7 +2990,7 @@ pub fn lookup_collection_type_spec(text: &str) -> Option<&'static CollectionType
 /// `Type::Vector(elem, width)`, …) that a flat type-argument list cannot
 /// express. Pack completeness and `type_surface` need a closed kind set, so
 /// the family gets its own explicit kind rather than free-form keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TensorFamilyKind {
     /// `tensor`: dense shaped container.
     Tensor,
