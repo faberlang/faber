@@ -255,6 +255,8 @@ fn caller_order_witnesses_remain_scoped() {
     assert!(!wiring.is_before(RECOLLIGE, COLLIGE));
     assert!(wiring.is_before_in(HOST_B, COLLIGE, RECOLLIGE));
     assert!(wiring.is_before(COLLIGE, RECOLLIGE));
+    assert!(!wiring.is_loop_carried_in(HOST, RECOLLIGE, COLLIGE));
+    assert!(wiring.is_loop_carried_in(HOST_B, RECOLLIGE, COLLIGE));
     assert!(
         wiring.is_loop_carried(RECOLLIGE, COLLIGE),
         "unreachable branch ordering in another caller cannot veto a loop carry"
@@ -280,6 +282,27 @@ fn caller_order_witnesses_remain_scoped() {
     let wiring = collect_host_wiring(&program, &selected());
     assert!(wiring.is_before(RECOLLIGE, COLLIGE));
     assert!(!wiring.is_loop_carried(RECOLLIGE, COLLIGE));
+}
+
+#[test]
+fn opposite_callers_do_not_cancel_each_others_unopposed_order_witnesses() {
+    let forward = CallOrder {
+        before: BTreeSet::from([(COLLIGE, RECOLLIGE)]),
+        reaches: BTreeSet::from([(COLLIGE, RECOLLIGE)]),
+    };
+    let reverse = CallOrder {
+        before: BTreeSet::from([(RECOLLIGE, COLLIGE)]),
+        reaches: BTreeSet::from([(RECOLLIGE, COLLIGE)]),
+    };
+    let wiring = HostWiring {
+        orders: BTreeMap::from([(HOST, forward), (HOST_B, reverse)]),
+        ..HostWiring::default()
+    };
+
+    assert!(wiring.is_before_unopposed_in(HOST, COLLIGE, RECOLLIGE));
+    assert!(wiring.is_before_unopposed_in(HOST_B, RECOLLIGE, COLLIGE));
+    assert!(wiring.is_before_unopposed(COLLIGE, RECOLLIGE));
+    assert!(wiring.is_before_unopposed(RECOLLIGE, COLLIGE));
 }
 
 #[test]
