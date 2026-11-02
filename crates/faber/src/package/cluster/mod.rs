@@ -37,7 +37,7 @@ pub(crate) mod worker;
 /// TLS, listener, or propagated service errors as strings. Individual rejected channels can
 /// be logged and refused without terminating the listener.
 pub fn run_worker_file(path: &std::path::Path) -> Result<(), String> {
-    worker::run_worker(config::ClusterWorkerConfig::read(path)?)
+    worker::run_worker(&config::ClusterWorkerConfig::read(path)?)
 }
 
 /// Run a package with explicit private CPU worker placement, without device-class fallback.
