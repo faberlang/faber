@@ -1,15 +1,19 @@
-//! Merge backend TypeScript defaults with project command and compiler-option overrides.
+//! Merge TypeScript backend defaults with project command and compiler-option overrides.
 //!
 //! `backend_default` reads `runtime/typescript/recipe.toml` from a repository-shaped embedded
-//! root. `with_project` applies an optional `[target.ts]` table: command vectors replace defaults
-//! wholesale, while compiler-option keys replace individual JSON values without a deep merge.
-//! Backend parsing rejects unknown schema keys and empty vectors. Project overrides and option
-//! meanings are not validated here; command lookup later rejects empty or missing tools.
+//! root and rejects unknown schema keys or empty command vectors. `with_project` consumes an
+//! optional `[target.ts]` table: commands replace defaults wholesale, while compiler-option keys
+//! replace individual JSON values, not nested object members. Project overrides may contain
+//! empty commands; the later tool lookup, not merging, rejects those.
 //!
-//! Results are argument vectors, launcher substitution, and `tsconfig.json` text, never shell
-//! scripts. File reads and tool-existence probes can return `PKG001` diagnostics with
-//! `package_ts_recipe_invalid` or `package_ts_tool_missing`; no processes are launched here.
-//! `ts_build` executes the merged recipe, while `ts_runtime` separately compiles runtime sources.
+//! Outputs are literal argument vectors, `{launcher}` substitution for run, and `tsconfig.json`
+//! text with a fixed `include = ["src"]`. No shell evaluates these vectors. Option values and
+//! compiler versions are unchecked; changing options does not update the Node launcher's fixed
+//! `dist` layout or the runtime's separate compiler configuration.
+//!
+//! File reads and file-existence tool probes return `PKG001` with `package_ts_recipe_invalid`
+//! or `package_ts_tool_missing`. No process runs here. `ts_build` executes the project recipe;
+//! `ts_runtime` compiles embedded runtime sources through an independent `tsc` invocation.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -41,8 +45,9 @@ struct RecipeFile {
 /// Fields remain mutable: callers must resolve each command before indexing or executing it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TsRecipe {
-    /// Build command line, run in the project root; the first word is the
-    /// tool, the rest its literal arguments. Empty overrides are retained until tool lookup.
+    /// Build command line, run in the project root; the first word is the tool and the rest
+    /// are literal arguments. No placeholders are expanded. Empty overrides are retained until
+    /// tool lookup, and tool lookup does not check argument validity.
     pub build: Vec<String>,
     /// Run command line; `{launcher}` names the generated `bin/<name>.js`. Empty means
     /// execution is unavailable; it is not a request to use the default command.
@@ -64,8 +69,9 @@ impl TsRecipe {
     ///
     /// # Errors
     ///
-    /// A package diagnostic (`package_ts_recipe_invalid`) when the file
-    /// cannot be read or does not parse as the recipe schema.
+    /// A package diagnostic (`package_ts_recipe_invalid`) when the file cannot be read, does
+    /// not match the recipe schema, or supplies an empty build/run vector. Does not resolve
+    /// commands or check that compiler options match the installed TypeScript version.
     pub(crate) fn backend_default(runtime_root: &Path) -> Result<Self, Diagnostic> {
         let path = super::ts_runtime::sources_dir(runtime_root).join("recipe.toml");
         let text = fs::read_to_string(&path).map_err(|err| {
@@ -95,10 +101,11 @@ impl TsRecipe {
 
     /// Apply a project's `[target.ts]` changes: only the keys it states move.
     /// `None` (no manifest, or no `[target.ts]` table) returns the recipe
-    /// unchanged. `build` and `run` replace their command line wholesale, and
-    /// each `compiler_options` key replaces the same key, leaving the rest of
-    /// the backend's options in place. Nested JSON objects replace, rather than merge with,
-    /// their defaults. No validation or I/O occurs; even empty command overrides are accepted.
+    /// unchanged. A target table with `build = None` or `run = None` also preserves that
+    /// command; `Some([])` explicitly removes it. Supplied `build` and `run` replace their
+    /// command line wholesale, and each `compiler_options` key replaces the same key, leaving
+    /// the rest of the backend's options in place. Nested JSON objects replace, rather than
+    /// merge with, their defaults. No validation or I/O occurs.
     pub(crate) fn with_project(mut self, project: Option<&ManifestTarget>) -> Self {
         let Some(project) = project else {
             return self;
@@ -137,7 +144,8 @@ impl TsRecipe {
     /// display form in every word that contains it; other words pass through
     /// verbatim. Replacement is literal, including within word zero; paths use their display
     /// representation, with no quoting or shell splitting. An empty recipe yields an empty
-    /// result, which tool lookup rejects.
+    /// result, which tool lookup rejects. Other brace-delimited strings remain literal, and
+    /// spaces in a launcher path remain inside the original argument rather than splitting it.
     pub(crate) fn run_argv(&self, launcher: &Path) -> Vec<String> {
         let launcher = launcher.display().to_string();
         self.run
@@ -164,8 +172,9 @@ pub(crate) use super::build_recipe::find_tool;
 /// Resolve a command's first word through the shared `build_recipe` lookup.
 ///
 /// Reads process `PATH` and probes files; a name containing the platform's main separator is
-/// checked directly instead. A match proves file existence, not executable permissions.
-/// Remaining words are ignored, and no process is spawned.
+/// checked directly instead. A match proves file existence, not executable permissions or a
+/// supported tool version. Remaining words are ignored, and no process is spawned. The returned
+/// path is not canonicalized; relative PATH entries or explicit paths can yield relative results.
 ///
 /// # Errors
 ///

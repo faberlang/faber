@@ -7,7 +7,10 @@
 //!
 //! Successful loads return owned clones and populate a mutex-protected cache. Failures remain
 //! retryable; concurrent misses may parse the same pack independently. Embedded bytes are trusted
-//! build artifacts, but gzip, UTF-8, and pack errors are still returned explicitly.
+//! build artifacts, but gzip, UTF-8, and pack errors are still returned explicitly. Inheritance
+//! remains pack metadata: parsing embedded TOML does not load parent packs or resolve exemplar
+//! paths. The selected ID chooses bytes; agreement with the decoded pack's metadata ID is not
+//! checked here and belongs to consumers that require it.
 
 use flate2::read::GzDecoder;
 use radix::module::locale::{LocalePack, LocalePackLoadError};
@@ -55,7 +58,8 @@ pub(crate) enum EmbeddedLocaleError {
     Decompress(std::io::Error),
     /// Decompressed bytes are not UTF-8.
     Utf8(std::str::Utf8Error),
-    /// TOML parse or pack validation failed.
+    /// TOML deserialization or in-memory pack validation failed; this path does not resolve
+    /// filesystem inheritance, even though the shared error type can represent file-load errors.
     Parse(LocalePackLoadError),
 }
 
@@ -126,7 +130,10 @@ pub(crate) fn decompress_gzip(gzip: &[u8]) -> Result<Vec<u8>, std::io::Error> {
 /// A successful load is cached for the process and subsequent hits return clones. Only the
 /// requested pack is decompressed. Parsing occurs outside the cache lock, so concurrent misses
 /// can decode the same locale more than once. Poisoned locks are recovered rather than panicking.
-/// Failures are not cached, and no filesystem lookup or fallback is attempted.
+/// Failures are not cached, and no filesystem lookup or fallback is attempted. The cache key is
+/// the exact requested string, not the parsed metadata ID. Editing public pack rows affects only
+/// the caller's copy, not cached rows; `LocalePack` can still share internal suggestion
+/// memoization. Pack inheritance is not expanded.
 ///
 /// # Errors
 /// Returns `EmbeddedLocaleError` for an unknown ID, gzip failure, invalid UTF-8, or rejected
@@ -151,7 +158,8 @@ pub(crate) fn load_embedded_locale_pack(locale: &str) -> Result<LocalePack, Embe
 }
 
 /// Uncached load path, preserving selection, gzip, UTF-8, and pack-validation failures.
-/// Unknown IDs are rejected before any decompression is attempted.
+/// Unknown IDs are rejected before any decompression is attempted. The string parser validates
+/// the embedded document alone, keeping runtime loading independent of a locale directory tree.
 fn parse_embedded_locale_pack(locale: &str) -> Result<LocalePack, EmbeddedLocaleError> {
     let gzip = compressed_pack_bytes(locale)
         .ok_or_else(|| EmbeddedLocaleError::UnknownLocale(locale.to_owned()))?;

@@ -3,8 +3,8 @@
 //! `faber_cli::explain` owns the locale-projected language registry, searching, and rendering;
 //! `faber_cli::diagnostic_explain` owns diagnostic-code/issue lookup in embedded message packs.
 //! This module selects a route and prints its output without compiling source or changing files.
-//! Language terms use `locale` (package/default policy when absent); diagnostic queries instead use
-//! `diagnostics_locale` and that loader's default, independently of the language registry.
+//! Language terms use `locale` (current-package locale, then `en`, when absent); diagnostic queries
+//! instead use `diagnostics_locale` (default `en`) without consulting the package reader locale.
 //!
 //! Clap enforces exclusive list/category/search/term modes before dispatch. List and term routes
 //! support JSON; category and search routes are text-only. Missing terms/categories are usage
@@ -20,7 +20,9 @@ use faber_cli::explain::{self, Registry};
 ///
 /// Callers should provide clap-validated arguments. If constructed with conflicting modes, priority
 /// is list, category, search, then term; `json` is ignored by the category and search branches.
-/// Diagnostic-shaped terms are routed before language lookup and never fall back to it on a miss.
+/// Diagnostic-shaped terms are routed before language lookup and never fall back to it on a miss:
+/// shape recognition does not establish that a diagnostic code/issue exists. Language aliases and
+/// legacy spellings are resolved by the registry, not normalized in this adapter.
 /// Prints successful results; errors print hints/diagnostics and terminate rather than returning
 /// a `Result`. An absent term after the other branches prints usage and exits with `USAGE`.
 pub(super) fn cmd_explain(args: ExplainArgs) {
@@ -124,6 +126,8 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
     }
 
     let registry = load_registry(args.locale.as_deref());
+    // An identity is only a hint after a miss: silently retrying it would bypass the selected
+    // reader's authored spelling and make locale-specific lookup inconsistent with --list.
     let Some(lookup) = registry.lookup(&term) else {
         eprintln!("error: no explanation found for '{term}'");
         if let Some(spelling) = registry.spelling_of_identity(&term) {
@@ -147,7 +151,10 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
 }
 
 /// Resolve the reader locale and build its embedded registry, or terminate with a software error.
-/// `None` uses the current package's manifest locale, then the product default.
+///
+/// `None` probes the current package's manifest, falling back to `en` if locale discovery yields
+/// nothing; an explicit ID is trimmed by the loader. Unknown/empty explicit IDs and registry
+/// validation failures are errors, not a request to silently substitute a different locale.
 fn load_registry(locale: Option<&str>) -> Registry {
     match Registry::load_for_locale(locale) {
         Ok(registry) => registry,

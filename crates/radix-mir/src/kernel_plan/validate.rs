@@ -372,8 +372,8 @@ pub(super) fn validate_rms_normalization_plan(
 /// Construction checks even `dim`, `dim <= width`, and the explicit angle-table shape. Those
 /// relations, the position, and pairing mode are not validated by this floor check.
 ///
-/// # Errors Returns [`PlanValidationError::RopeZeroDimension`] for a zero required extent. `rows ==
-/// 0` is accepted when the representable `per_row` flag is false.
+/// # Errors Returns [`PlanValidationError::RopeZeroDimension`] for a zero required extent.
+/// `rows == 0` is accepted when the representable `per_row` flag is false.
 pub(super) fn validate_rope_plan(plan: &RopePlan) -> Result<(), PlanValidationError> {
     if plan.dim == 0 || plan.width == 0 || (plan.per_row && plan.rows == 0) {
         return Err(PlanValidationError::RopeZeroDimension {

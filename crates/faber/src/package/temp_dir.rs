@@ -6,8 +6,9 @@
 //! no automatic cleanup guard: callers own removal, publication, and any permission policy.
 //! Staging and rename/rollback decisions live in the calling build or tooling module. The parent
 //! is trusted: exclusive creation protects against reusing the final candidate name, not against
-//! symlink redirection of ancestors or concurrent changes to the parent. Nothing is printed and
-//! no subprocess is started here.
+//! symlink redirection of ancestors or concurrent changes to the parent. Cargo snapshot assembly
+//! and Rust lint postprocessing use this allocator, but own their contents and cleanup. Nothing
+//! is printed and no subprocess is started here.
 
 use std::fs;
 use std::io;
@@ -42,11 +43,16 @@ pub(super) fn process_nanos() -> Result<u128, Box<Diagnostic>> {
 /// Permissions follow `fs::create_dir` and the host's defaults, not a private-mode guarantee.
 /// The returned path retains `parent`'s spelling, so it is relative if `parent` is relative.
 /// Neither a failed candidate nor an existing directory at that name is removed by this helper.
+/// The label identifies a purpose, not a destination path: the name is always formed as
+/// `.<label>.tmp-<pid>-<nanoseconds>-<attempt>`. A separator in the label would violate the
+/// single-child contract rather than create an intended nested staging layout.
 ///
 /// # Errors
 /// Retries only `AlreadyExists`, up to 128 names. Returns a diagnostic for clock failure,
 /// another filesystem error, or exhausted collisions; leaves any pre-existing path untouched.
 pub(crate) fn unique_temp_sibling(parent: &Path, label: &str) -> Result<PathBuf, Box<Diagnostic>> {
+    // The counter makes progress when clock reads repeat; exclusive creation arbitrates
+    // with other callers, so neither the counter nor the timestamp alone proves uniqueness.
     for attempt in 0..128_u32 {
         let nonce = process_nanos()?;
         let path = parent.join(format!(

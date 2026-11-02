@@ -514,7 +514,10 @@ fn same_value(a: &Value, b: &Value) -> bool {
 /// rounding posture (for example, scan execution uses its result element type).
 fn round_term(value: Value, round_f32: bool) -> Value {
     match value {
-        Value::Float(v) if round_f32 => Value::Float(f64::from(v as f32)),
+        Value::Float(v) if round_f32 => {
+            // cast: reduction results explicitly round through binary32 when requested.
+            Value::Float(f64::from(v as f32))
+        }
         other => other,
     }
 }

@@ -647,13 +647,12 @@ impl FunctionBuilder<'_> {
                 .push(MirError::missing_type(span, "capta trap success slot"));
             return None;
         };
-        match args.first() {
-            Some(radix_types::AppliedArg::Type(success)) => Some(*success),
-            _ => {
-                self.errors
-                    .push(MirError::missing_type(span, "capta trap success slot"));
-                None
-            }
+        if let Some(radix_types::AppliedArg::Type(success)) = args.first() {
+            Some(*success)
+        } else {
+            self.errors
+                .push(MirError::missing_type(span, "capta trap success slot"));
+            None
         }
     }
 
@@ -1771,6 +1770,10 @@ impl FunctionBuilder<'_> {
         dims: &[usize],
         span: Span,
     ) -> Option<MirOperand> {
+        let dimensions = dims
+            .iter()
+            .map(|dim| i64::try_from(*dim).ok())
+            .collect::<Option<Vec<_>>>()?;
         let flat_ty =
             MirType::semantic(self.require_array(element_ty.semantic_id(), span, "reduction tensor element list")?);
         let integer = self.types.primitive(Primitive::Numerus);
@@ -1789,8 +1792,9 @@ impl FunctionBuilder<'_> {
         let dimensions = self.construct_temp(
             MirAggregateKind::Array,
             MirAggregateFields::Ordered(
-                dims.iter()
-                    .map(|dim| MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(*dim as i64))))
+                dimensions
+                    .into_iter()
+                    .map(|dim| MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(dim))))
                     .collect(),
             ),
             dimensions_ty,
@@ -1923,8 +1927,8 @@ impl FunctionBuilder<'_> {
                     self.switch_to(block);
                     let mut cell = source.clone();
                     cell.projections.push(MirProjection::MatrixCell {
-                        row: (offset / usize::from(columns)) as u8,
-                        column: (offset % usize::from(columns)) as u8,
+                        row: u8::try_from(offset / usize::from(columns)).ok()?,
+                        column: u8::try_from(offset % usize::from(columns)).ok()?,
                     });
                     self.assign(MirPlace::local(element_local), MirOperand::Place(cell), element_ty, span);
                     self.terminate_current(MirTerminatorKind::Goto(ready), span);
@@ -2038,10 +2042,15 @@ impl FunctionBuilder<'_> {
                 }
                 let mut condition: Option<MirOperand> = None;
                 for (key, coordinate) in keys.iter().zip(coordinates) {
+                    let Ok(coordinate) = i64::try_from(coordinate) else {
+                        self.errors
+                            .push(MirError::unsupported(span, "reduction coordinate exceeds integer range"));
+                        return;
+                    };
                     let matches = self.binary_temp(
                         MirBinOp::Eq,
                         key.clone(),
-                        MirOperand::Constant(MirConstant::Int(coordinate as i64)),
+                        MirOperand::Constant(MirConstant::Int(coordinate)),
                         boolean,
                         span,
                     );
@@ -2524,19 +2533,6 @@ impl FunctionBuilder<'_> {
         key_ty: MirType,
         span: Span,
     ) -> Option<MirFunctionId> {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
-        )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
-        let mut nested = FunctionBuilder::for_function(
-            self.types,
-            None,
-            Self::clone_context(&self.context),
-            id,
-            self.device_role,
-            None,
-        );
         // The helper has no lane context; carry admission-proven index IDs explicitly.
         struct ProvenReads<'a> {
             types: &'a TypeTable,
@@ -2554,6 +2550,19 @@ impl FunctionBuilder<'_> {
                 radix_hir::visit::walk_expr(self, expr);
             }
         }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
+        )]
+        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let mut nested = FunctionBuilder::for_function(
+            self.types,
+            None,
+            Self::clone_context(&self.context),
+            id,
+            self.device_role,
+            None,
+        );
         let mut reads = ProvenReads { types: self.types, ids: Vec::new() };
         reads.visit_expr(key);
         Arc::make_mut(&mut nested.context.proven_indexes).extend(reads.ids);
@@ -2618,7 +2627,7 @@ impl FunctionBuilder<'_> {
                 visibility: MirFunctionVisibility::Private,
                 origin: MirFunctionOrigin::SyntheticKernelClosure,
                 lane_domain_local: None,
-                refused_backends: Default::default(),
+                refused_backends: radix_mir::device::MirRefusedBackends::default(),
                 tier: radix_mir::device::KernelTier::Default,
             },
         );
@@ -2752,7 +2761,7 @@ impl FunctionBuilder<'_> {
                 visibility: MirFunctionVisibility::Private,
                 origin: MirFunctionOrigin::SyntheticKernelClosure,
                 lane_domain_local: None,
-                refused_backends: Default::default(),
+                refused_backends: radix_mir::device::MirRefusedBackends::default(),
                 tier: radix_mir::device::KernelTier::Default,
             },
         );
@@ -3791,11 +3800,13 @@ impl FunctionBuilder<'_> {
 
     /// Select a collection walk from its analyzed type, mode, and coordinate count.
     ///
-    /// Peels reference markers recursively. Tensor rank must be known; coordinates
-    /// must match it, or be absent for rank one. Matrices need two literal `u8` axes.
-    /// Small bounded lists/buffers may split by length; maps/sets use snapshots,
-    /// cursors use their dedicated path. Does not allocate or diagnose: `Unsupported`
-    /// means this type/mode/coordinate combination has no represented route here.
+    /// Peels reference markers recursively. Arrays support value/index walks; bounded
+    /// arrays also split small literal capacities, and bounded byte/text buffers split
+    /// capacities through ten. Byte/text values, queues, stacks, sets, maps/ledgers,
+    /// and sync/async cursors have their dedicated `ex`/`de` paths. Tensors support rank
+    /// one or matching coordinates; matrices require two coordinates and literal `u8` axes.
+    /// Unsupported type/mode/coordinate combinations return `Unsupported`; the caller
+    /// rejects them with `MirError::unsupported` rather than emitting partial iteration MIR.
     pub(super) fn classify_collection_itera(
         &self,
         ty: TypeId,
@@ -3962,7 +3973,10 @@ impl FunctionBuilder<'_> {
         for axis in 0..rank {
             let bound = self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Index),
-                vec![shape_value.clone(), MirOperand::Constant(MirConstant::Int(axis as i64))],
+                vec![
+                    shape_value.clone(),
+                    MirOperand::Constant(MirConstant::Int(i64::try_from(axis).ok()?)),
+                ],
                 option_ty,
                 span,
             );
@@ -5060,7 +5074,8 @@ impl FunctionBuilder<'_> {
         let mut reaches_after = false;
         for (k, arm_id) in arm_blocks.into_iter().enumerate() {
             self.switch_to(arm_id);
-            for lane in 0..k as i64 {
+            let arm_length = i64::try_from(k).ok()?;
+            for lane in 0..arm_length {
                 // Length arm k proves this literal lane is live.
                 let mut indexed = reads.clone();
                 indexed
@@ -5918,19 +5933,19 @@ fn bounded_kernel_reduction_identity<'a>(
     if !reduction_shape_matches {
         return None;
     }
-    let identity = match op {
-        HirBinOp::Add => 0.0,
-        HirBinOp::Mul => 1.0,
+    let (float_identity, integer_identity) = match op {
+        HirBinOp::Add => (0.0, 0),
+        HirBinOp::Mul => (1.0, 1),
         _ => return None,
     };
     Some((
         accumulator,
         match types.get(binding_ty.semantic_id()) {
             Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
-                MirConstant::Float(identity)
+                MirConstant::Float(float_identity)
             }
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
-                MirConstant::Int(identity as i64)
+                MirConstant::Int(integer_identity)
             }
             _ => return None,
         },

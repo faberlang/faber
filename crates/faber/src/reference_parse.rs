@@ -1,22 +1,21 @@
-//! Parse exempla `.fab` files into [`crate::explain::Entry`] values.
+//! Extract help-entry metadata, prose, and examples from exempla `.fab` source strings.
 //!
-//! An exemplum is a corpus `.fab` file whose `+++` frontmatter documents one
-//! or more terms: the frontmatter supplies the structured fields (kind,
-//! category, summary, syntax, aliases, related, grammar) and the body supplies
-//! the prose header and the Faber example. This module defines that schema
-//! and turns one file into one entry; which file explains which term is
-//! decided by `crate::reference`, and indexing and lookup live in
-//! `crate::explain`.
+//! `crate::reference` selects a file and term from the ownership table; this module returns an
+//! owned [`crate::explain::Entry`] with structured frontmatter fields and a rendered body. A file
+//! can contribute several entries, but only the entry matching its primary `term` receives its
+//! aliases. Ownership, alias lookup, and locale projection do not live here; `crate::explain`
+//! performs registry-wide indexing and reference validation after content extraction.
 //!
-//! Callers supply a path label, UTF-8 source, and selected term; no files are opened. Required
-//! metadata, kind spelling, nonempty syntax/body, and the presence of a `fab` fence are checked.
-//! Failures return `ExplainError` with the path label (or `legacy-redirects.toml:<term>`), never
-//! a partial entry. Optional metadata has defaults; unknown frontmatter keys are ignored.
+//! Callers supply a path label, UTF-8 source, and selected term; no files are opened. Missing or
+//! malformed required metadata, unknown kind spellings, empty syntax/body, and absent recognizable
+//! `fab` fences return `ExplainError` with a path label, not a partial entry. Optional fields
+//! default as documented below; unknown frontmatter keys, including ownership keys, are ignored.
 //!
-//! This is help-content extraction, not Faber parsing or Markdown validation. It neither compiles
-//! examples nor verifies grammar IDs, aliases, related terms, or canonical targets. `reference`
-//! supplies ownership and redirect targets; `explain` checks registry-wide integrity afterward.
-//! No diagnostics are printed and no process or external tool is started.
+//! This is not a Faber parser or Markdown validator. It treats leading blank/`#` lines as prose,
+//! fences the remaining trimmed source, and normalizes line endings while assembling the body.
+//! It does not compile examples, escape embedded fences/locale text, verify grammar IDs, or check
+//! alias/related/replacement keys. A valid entry shape is not proof of valid example source.
+//! No diagnostics are printed, and no process or external tool is started.
 
 use crate::explain::{Entry, ExplainError, Kind};
 use radix::module::driver::split_frontmatter;
@@ -76,6 +75,9 @@ struct ExemplaFrontmatter {
 /// non-`en` locale is preserved in synthesized example frontmatter, not used to parse the text.
 /// `canonical` defaults to true; absent alias/grammar/related lists are empty. Structured
 /// `examples` and `legacy` lists are always empty because examples live in `Entry::body`.
+/// The result owns all text and borrows nothing from `source`. Summary normalization appends a
+/// period even to empty/whitespace-only text; category and term strings are retained without
+/// nonempty checks. Callers needing stronger editorial validation must supply it separately.
 ///
 /// # Errors
 ///
@@ -157,7 +159,9 @@ pub fn entry_from_exempla(
 /// nor the entry's canonical flag is checked here. Category, syntax, and related keys are cloned;
 /// the body uses the first canonical `fab` block, falling back to its whole nonempty body.
 /// The result is non-canonical `Kind::Legacy` with `canonical_term = Some(canonical)` and empty
-/// alias/grammar/structured-example/legacy lists. Inputs are not mutated.
+/// alias/grammar/structured-example/legacy lists. Inputs are not mutated, and the returned entry
+/// owns its copied strings independently of the canonical entry. Redirect guidance is normalized
+/// into the summary, while the body uses a fixed replacement notice rather than that message.
 ///
 /// # Errors
 ///
@@ -195,7 +199,9 @@ pub fn legacy_entry_from_redirect(
 
 /// Assemble the entry body: the prose from the comment header, then the
 /// example source as a fenced `fab` block. Either part may be absent; the
-/// entry validator later refuses a body that is empty or has no example.
+/// entry validator later refuses a body that is empty or has no recognizable example fence.
+/// The example is trimmed before fencing; the prose converter drops blank header lines. Neither
+/// route preserves source byte offsets or trivia suitable for compiler presentation side tables.
 fn build_entry_body(comment_header: &str, fab_source: &str, locale: Option<&str>) -> String {
     let mut body = String::new();
     let prose = comment_header_to_prose(comment_header);
@@ -226,7 +232,8 @@ fn with_source_locale_frontmatter(source: &str, locale: Option<&str>) -> String 
 }
 
 /// Append a fenced `fab` block, guaranteeing a trailing newline inside the
-/// fence even when `code` does not end in one.
+/// fence even when `code` does not end in one. The delimiter is fixed rather than chosen to
+/// avoid backticks inside `code`; later extraction stops at the first closing substring.
 fn push_fab_block(body: &mut String, code: &str) {
     body.push_str("```fab\n");
     body.push_str(code);
@@ -253,7 +260,8 @@ fn legacy_body(redirect_term: &str, canonical: &str, canonical_entry: &Entry) ->
 /// Split an exemplum body into its leading prose header (blank and `#`
 /// comment lines) and the Faber source that follows. Everything after the
 /// first non-comment, non-blank line is source, including any comment lines
-/// that appear later.
+/// that appear later. Joining `str::lines` with `\n` normalizes CRLF and removes the body's
+/// final line terminator; this is display extraction, not a lossless source transform.
 fn split_header_and_source(body: &str) -> (String, String) {
     let mut header_lines = Vec::new();
     let mut source_lines = Vec::new();
@@ -273,7 +281,9 @@ fn split_header_and_source(body: &str) -> (String, String) {
 }
 
 /// Unwrap the header's `#` comment markers into plain prose lines, dropping
-/// blank lines and any non-comment text.
+/// blank lines and any non-comment text. Only the first `#` is stripped, so additional `#`
+/// characters remain available as Markdown heading markers. Blank paragraph separators in
+/// the original comment header are not preserved.
 fn comment_header_to_prose(header: &str) -> String {
     let mut lines = Vec::new();
     for line in header.lines() {
@@ -341,6 +351,8 @@ fn parse_exempla_kind(path_label: &str, value: &str) -> Result<Kind, ExplainErro
 /// checks, not proof of a working example, a nonempty code block, valid metadata references,
 /// or compiler acceptance. Callers normalize summaries before this check.
 fn validate_exempla_entry(path_label: &str, entry: &Entry) -> Result<(), ExplainError> {
+    // This is intentionally a local shape check. Resolving related/canonical keys requires
+    // all entries (and, for localized help, their projected spellings), which are not here yet.
     if entry.syntax.trim().is_empty() {
         return Err(ExplainError::new(format!(
             "{path_label}: syntax must not be empty"

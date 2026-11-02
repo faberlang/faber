@@ -466,29 +466,26 @@ impl Emitter<'_> {
         let mut effect = value.effect;
         let (carrier, ok) = (format!("faber_v{n}"), format!("faber_s{n}"));
         let stored = format!("faber_dec_of({carrier})");
-        let mut operand = match recovery {
-            Some(recovery) => {
-                let fallback = self.expr(recovery)?;
-                if fallback.value != Value::Decimal {
-                    return Err(unsupported("recovery value of a different class"));
-                }
-                effect |= fallback.effect;
-                let text = format!(
-                    "(__extension__ ({{ int64_t {carrier} = 0; bool {ok} = \
-                     faber_dec_try_store({}, &{carrier}); {ok} ? {stored} : {}; }}))",
-                    value.text, fallback.text
-                );
-                Operand::new(text, Value::Decimal)
+        let mut operand = if let Some(recovery) = recovery {
+            let fallback = self.expr(recovery)?;
+            if fallback.value != Value::Decimal {
+                return Err(unsupported("recovery value of a different class"));
             }
-            None => {
-                let failure = self.decimal_store_failure()?;
-                let text = format!(
-                    "(__extension__ ({{ int64_t {carrier} = 0; if \
-                     (!faber_dec_try_store({}, &{carrier})) {{ {failure} }} {stored}; }}))",
-                    value.text
-                );
-                Operand::new(text, Value::Decimal)
-            }
+            effect |= fallback.effect;
+            let text = format!(
+                "(__extension__ ({{ int64_t {carrier} = 0; bool {ok} = \
+                 faber_dec_try_store({}, &{carrier}); {ok} ? {stored} : {}; }}))",
+                value.text, fallback.text
+            );
+            Operand::new(text, Value::Decimal)
+        } else {
+            let failure = self.decimal_store_failure()?;
+            let text = format!(
+                "(__extension__ ({{ int64_t {carrier} = 0; if \
+                 (!faber_dec_try_store({}, &{carrier})) {{ {failure} }} {stored}; }}))",
+                value.text
+            );
+            Operand::new(text, Value::Decimal)
         };
         operand.effect = effect;
         operand.stored = Some(Ty::Decimal);

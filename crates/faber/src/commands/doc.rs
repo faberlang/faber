@@ -1,9 +1,10 @@
-//! Extract and render the exported API of source files for `faber doc`.
+//! Extract and render the syntax-derived exported API for `faber doc`.
 //!
 //! Package source loading owns frontmatter peeling, per-file reader selection, lexing, and parsing.
 //! This module consumes parsed syntax, its matching interner, and the peeled body indexed by spans;
 //! it does not require typechecked HIR or follow semantic imports. Syntax trivia is essential:
-//! semantic file interfaces do not retain the comments and spans needed for this report.
+//! semantic file interfaces do not retain the comments and spans needed for this report. A
+//! successful report proves that loading/parsing succeeded, not that names or types are valid.
 //!
 //! Only supported exported top-level declarations are included (`publica` or `interna`). Members
 //! appear beneath their exported type unless private; interface methods, enum members, and union
@@ -14,9 +15,8 @@
 //!
 //! File inputs borrow a discoverable manifest; directory/manifest inputs enumerate and sort package
 //! sources. Loading errors reject the entire result rather than print partial documentation;
-//! warnings
-//! alone do not reject it. Output is text or schema-versioned JSON on stdout, diagnostics on
-//! stderr.
+//! warnings alone do not reject it and are not printed on success. Empty packages and files without
+//! exports are valid. Output is text or schema-versioned JSON on stdout, diagnostics on stderr.
 //! Sources and manifests are read, never rewritten; no compiler backend or external tool is run.
 //! Extraction lives below in `document_program`; shared loading is in
 //! `radix::program::source_files`, and visibility policy comes from semantic visibility helpers.
@@ -32,7 +32,7 @@ use radix::module::syntax::{
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-/// Version of the `faber doc --json` document. Bump on any key change.
+/// Version of the `faber doc --json` envelope; bump on a key change, not for each source file.
 pub(crate) const DOC_SCHEMA_VERSION: u32 = 1;
 
 /// Select the source file or package to document and its output encoding.
@@ -54,7 +54,8 @@ pub(crate) struct DocFile {
     /// Caller-supplied display path; input loading uses package-relative paths for package
     /// listings.
     pub path: String,
-    /// Reader locale id the file was read in, when a pack resolved.
+    /// Reader locale ID retained with the loaded source, or `None` when no pack was recorded.
+    /// The current successful package source loader always retains a pack.
     pub locale: Option<String>,
     /// Region declaration and attached docs, or `None` when the file declares no region.
     pub module: Option<DocModule>,
@@ -71,7 +72,10 @@ pub(crate) struct DocModule {
     pub doc: Option<String>,
 }
 
-/// One exported top-level declaration.
+/// One supported top-level declaration whose export tier is `publica` or `interna`.
+///
+/// Signatures preserve authored spellings, not resolved semantic types. Optional documentation
+/// fields serialize as JSON `null` when absent; member and annotation arrays remain present.
 #[derive(Debug, Serialize)]
 pub(crate) struct DocItem {
     /// Fixed declaration category label, independent of the reader locale.
@@ -82,18 +86,23 @@ pub(crate) struct DocItem {
     pub visibility: &'static str,
     /// Collapsed annotation source text in authored order; empty when unannotated.
     pub annotations: Vec<String>,
-    /// Source-derived signature with line whitespace collapsed; braced function/type bodies are
-    /// excluded, but value initializers and other whole-statement forms remain.
+    /// Source-derived signature with each line trimmed and joined by a space; interior spacing is
+    /// retained. Braced function/type bodies are excluded, but value initializers and other
+    /// whole-statement forms remain.
     pub signature: String,
     /// Attached comment block, or `None` when no block directly precedes the declaration.
     pub doc: Option<String>,
     /// First sentence of `doc`, or its first line if no sentence end is found; `None` without docs.
     pub summary: Option<String>,
-    /// Documented type members; empty for non-types or types with no included members.
+    /// Included type members, or empty for non-types/no included members. Union shared fields
+    /// precede variants; class members, interface methods, and enum members retain parser order.
     pub members: Vec<DocMember>,
 }
 
-/// One non-private member of an exported type.
+/// One included member of an exported type, without semantic resolution or inherited members.
+///
+/// Class members and union shared fields use annotation visibility; interface methods, enum
+/// members, and union variants are assigned `publica` by the extractor.
 #[derive(Debug, Serialize)]
 pub(crate) struct DocMember {
     /// Fixed member category such as `field`, `method`, `member`, or `variant`.
@@ -115,14 +124,18 @@ pub(crate) struct DocMember {
 /// Versioned envelope; borrowed files avoid copying the entire extraction for serialization.
 #[derive(Serialize)]
 struct DocJson<'a> {
+    /// Extraction schema revision, independent of any source language version.
     schema_version: u32,
+    /// Files in report order, including files whose exported-item list is empty.
     files: &'a [DocFile],
 }
 
 /// Read the selected input and print one complete text or JSON API report to stdout.
 ///
 /// Prints loading/parsing diagnostics and exits with their classified status on failure. JSON
-/// serialization failure exits with `SOFTWARE`. Does not write source files or perform analysis.
+/// serialization failure exits with `SOFTWARE`. Emits no partial report for loading errors; on
+/// success, JSON includes one trailing newline and text preserves the extractor's file order.
+/// Does not write source files or perform semantic analysis.
 pub fn cmd_doc(command: &DocCommand) {
     let files = match document_input(&command.input) {
         Ok(files) => files,
@@ -149,7 +162,11 @@ pub fn cmd_doc(command: &DocCommand) {
 /// A lone file uses an enclosing manifest when discoverable, but discovery failure alone does not
 /// prevent documenting it. Package listings use relative display paths and omit `.proba` sources.
 /// The source loader selects each file's reader pack and whether bodyless declarations are allowed.
-/// No exports is a successful empty item list, not an error.
+/// Files are loaded in sorted path order, not import/dependency order. Directory enumeration
+/// delegates containment and size/count limits to `package_source_files`; a lone file bypasses
+/// that enumeration. Initial file-mode discovery errors are ignored, but errors reading a retained
+/// manifest or resolving a locale through the source loader still reject the request. No exports
+/// is a successful empty item list, not an error.
 ///
 /// # Errors
 ///
@@ -193,6 +210,8 @@ pub(crate) fn document_input(input: &Path) -> Result<Vec<DocFile>, Vec<Diagnosti
     let config = radix::module::Config::default();
     let mut diagnostics = Vec::new();
     let mut files = Vec::new();
+    // Keep one diagnostic collection across files so a later parse error cannot publish a
+    // misleading partial package API. Successful extractions are discarded if any file fails.
     for path in &paths {
         let Some(loaded) = radix::program::source_files::load_package_source(
             path,
@@ -233,6 +252,7 @@ pub(crate) fn document_input(input: &Path) -> Result<Vec<DocFile>, Vec<Diagnosti
 /// not frontmatter-inclusive source, and symbols must resolve in that interner. `path` is a display
 /// label; `locale == None` means no reader pack was recorded. Unusable text ranges become empty
 /// signatures rather than errors; this function is not a substitute for parser diagnostics.
+/// An empty `items` vector can mean no exports or only unsupported exported statement kinds.
 ///
 /// # Panics
 ///
@@ -556,7 +576,8 @@ impl<'a> Source<'a> {
         self.0.get(start as usize..end as usize).unwrap_or_default()
     }
 
-    /// A span's text as one line: each line trimmed, comment lines dropped.
+    /// Join trimmed, nonempty source lines with spaces, omitting whole `#` comment lines.
+    /// Interior whitespace and inline comments are not lexed or normalized here.
     fn collapsed(self, start: u32, end: u32) -> String {
         self.slice(start, end)
             .lines()

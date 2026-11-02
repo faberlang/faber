@@ -1,17 +1,22 @@
-//! Product-side handling of compiler artifacts and user-facing diagnostics.
+//! Product-side rewriting/writing of compiler artifacts and presentation of diagnostics.
 //!
-//! Compiler services supply `Output`, target identity, and diagnostics; these helpers do not
-//! analyze HIR, lower MIR, or establish target availability. Callers must pair source with its
-//! actual target before requesting optional formatting/linting. Text tools return replacement
-//! strings without rechecking their semantics. `commands::emit` and package command adapters own
-//! the surrounding compilation and decide when to use these sinks.
+//! Compiler services supply `Output`, target identity, and diagnostics. Callers must establish
+//! compilation success and pair source with its actual target: these helpers neither analyze
+//! HIR, lower MIR, nor check target availability. Formatting then linting can replace text,
+//! but this module does not re-analyze those replacements. `commands::emit` and package command
+//! adapters decide whether to request these optional effects and what to do with the result.
 //!
-//! Optional tool failures warn on stderr and retain the last successful source string. Artifact
-//! writes create parents and overwrite files without rollback; I/O failures terminate the process
-//! except for broken pipes. Diagnostic rendering also writes stderr, can read source files to
-//! suppress locale notes, and prints at most one explain footer per process. Expanded pack-render
-//! failures terminate with a software-error status. External tools use the ambient environment;
-//! Rust linting creates a temporary Cargo project and attempts cleanup, not an isolated sandbox.
+//! Rewriting is best effort: tool failures warn on stderr and retain the last successful source.
+//! Direct formatter/linter APIs instead return errors. Tools use literal argv and the ambient
+//! environment/configuration, not a shell or sandbox; Rust linting creates a temporary Cargo
+//! project. Artifact writers create parents and overwrite without rollback, exiting on I/O
+//! failure except for broken pipes. Binary EVM output has a separate verbatim write path.
+//!
+//! Diagnostic helpers write stderr without changing diagnostic severity or choosing a command's
+//! final exit status. Locale-note suppression may read current source files. Expanded rendering
+//! can exit on a bad supplied pack, and the explain footer has a process-wide one-print latch.
+//! Callers supply the rendering pack after resolving message-locale policy. Footer eligibility
+//! separately probes the embedded English diagnostic help, not the supplied rendering pack.
 
 use radix::module::Output;
 use radix::module::codegen::Target;
@@ -26,7 +31,9 @@ use std::{fs, io};
 /// exits non-zero prints a warning on stderr and leaves the code as it was;
 /// targets with no tool configured pass through unchanged. A failed lint preserves successful
 /// formatting, rather than restoring the original input. With both flags false the input is
-/// returned untouched. Tool output is trusted, not parsed or semantically validated here.
+/// returned untouched. Tool output is not semantically validated; the eslint fallback only
+/// validates its JSON wrapper before using the replacement. A successful empty replacement is
+/// accepted, so these flags must not be treated as a fail-closed artifact check.
 #[must_use]
 pub fn postprocess_code(mut code: String, target: Target, format: bool, linter: bool) -> String {
     if format {
@@ -62,6 +69,8 @@ pub fn postprocess_code(mut code: String, target: Target, format: bool, linter: 
 /// `target` selects tools and must agree with `output`; no agreement check is made. Apart from
 /// the EVM byte path, conversion uses `radix::services::output_code`. In particular, Cranelift
 /// object/JIT outputs convert to empty text, so callers must handle those payloads elsewhere.
+/// Parent directories are created before postprocessing, even if a later tool attempt fails;
+/// with both rewrite flags false no external formatter/linter is invoked.
 pub fn write_output_artifact(
     path: &Path,
     output: Output,
@@ -93,6 +102,10 @@ pub fn write_output_artifact(
 /// Only the exact code/issue pair is considered. Each distinct diagnostic file name is probed
 /// at most once per call, using its current disk contents rather than any compiled snapshot.
 /// Unreadable/non-file labels retain their notes. Other diagnostics and their order are unchanged.
+/// This is separate from deduplicating LOCALE002 notes: it does not collapse repeated notes for
+/// an undeclared file or change the locale used to compile any source. Declaration is a
+/// frontmatter fact: even an invalid-typed or unavailable locale value counts when the key is
+/// present in parseable frontmatter; this does not prove the declared pack can be loaded.
 #[must_use]
 pub fn drop_declared_locale002_notes(
     diagnostics: Vec<radix::module::diagnostics::Diagnostic>,
@@ -117,7 +130,8 @@ pub fn drop_declared_locale002_notes(
 
 /// Whether the file on disk declares a reader locale in its frontmatter. A
 /// path that is not a readable file answers `false`, so its note is kept
-/// rather than suppressed on a guess.
+/// rather than suppressed on a guess. A successfully peeled, parseable `locale` key suffices;
+/// its value need not name a loadable pack or even have string type.
 fn file_declares_locale(file: &str) -> bool {
     let path = std::path::Path::new(file);
     if !path.is_file() {
@@ -131,7 +145,9 @@ fn file_declares_locale(file: &str) -> bool {
 /// (`PKG001`) refusal renders its reader-pack row, so the cause and the next
 /// action (tool, path, tool output) reach the user instead of a bare issue
 /// name. A `PKG001` diagnostic without a row for its issue stays compact, and
-/// every other coded diagnostic keeps the compact identity.
+/// every other coded diagnostic keeps the compact identity. Any pack-rendering error is ignored
+/// in favor of the compact renderer; normal-mode presentation must not hide the diagnostic
+/// merely because a localized row cannot be rendered.
 pub(crate) fn render_normal(
     diag: &radix::module::diagnostics::Diagnostic,
     pack: Option<&radix::module::locale::LocalePack>,
@@ -149,7 +165,8 @@ pub(crate) fn render_normal(
 ///
 /// Writes stderr in input order. Normal mode uses compact identities, except package refusals
 /// whose issue can be rendered with the supplied diagnostic locale pack. `None` uses the shared
-/// renderer without a pack; this function does not load a reader or message locale.
+/// renderer without a pack; no rendering locale is selected from the environment or package.
+/// Footer eligibility independently consults embedded English diagnostic help.
 ///
 /// Expanded mode renders the batch, then considers its first error for an explain footer. At
 /// most one footer is printed per process, not per invocation. An empty batch prints nothing.
@@ -215,6 +232,8 @@ pub(crate) fn package_refusal_without_row(
 /// receives only rowless package refusals, after the expanded batch and any explain footer;
 /// order is stable within each partition, not across them. The callback owns its output/effects.
 /// Pack loading and expanded-render failure behavior are the same as `print_diagnostics`.
+/// `None` treats every package diagnostic carrying an issue as rowless; the callback must
+/// preserve its message if compact coded identities would otherwise omit it.
 pub fn print_diagnostics_or_compact(
     diagnostics: &[radix::module::diagnostics::Diagnostic],
     mode: DiagnosticMode,
@@ -225,6 +244,8 @@ pub fn print_diagnostics_or_compact(
         compact(diagnostics);
         return;
     }
+    // Only issue-bearing package refusals need the compact callback's message fallback.
+    // Keep the other diagnostics together so expanded rendering and its footer remain one batch.
     let (message_only, expanded): (Vec<_>, Vec<_>) = diagnostics
         .iter()
         .cloned()
@@ -241,7 +262,8 @@ static EXPLAIN_FOOTER_PRINTED: std::sync::atomic::AtomicBool =
 /// `CODE.issue`, or its `CODE` when the issue has no row of its own. `None`
 /// when `faber explain` has nothing to say about it. The first candidate
 /// with an embedded explain row wins, so the footer never names a query that
-/// would answer "unknown diagnostic".
+/// would answer "unknown diagnostic". This probes the embedded default (`en`) pack even if
+/// diagnostics were rendered with another pack; lookup/load errors suppress the candidate.
 fn explain_footer_query(diagnostics: &[radix::module::diagnostics::Diagnostic]) -> Option<String> {
     let first_error = diagnostics.iter().find(|diag| diag.is_error())?;
     let code = first_error.code?;
@@ -274,7 +296,8 @@ pub(crate) fn print_explain_footer(diagnostics: &[radix::module::diagnostics::Di
 /// the process (`exit_cant_create`) when a directory cannot be created or the
 /// file cannot be written, except that broken pipes are ignored. Writes the supplied UTF-8
 /// bytes exactly, with no postprocessing or newline insertion. Existing files are overwritten;
-/// neither replacement atomicity nor recovery of previous contents is guaranteed.
+/// neither replacement atomicity nor recovery of previous contents is guaranteed. This sink is
+/// suitable for reflection JSON and other already-rendered text, not only generated source.
 pub fn write_text_artifact(path: &Path, text: &str) {
     ensure_artifact_parent(path);
     write_artifact_contents(path, text);
@@ -360,9 +383,8 @@ pub fn format_generated_code(target: Target, code: &str) -> Result<String, Strin
 
 /// Run a linter with auto-fix on generated target code where possible.
 ///
-/// Rust source goes through `cargo clippy --fix` in a throwaway cargo
-/// project (see `lint_rust_code`), and TypeScript through `biome` or, when
-/// biome fails, `eslint --fix-dry-run`. Every other target passes
+/// Rust source goes through `cargo clippy --fix` in a throwaway Cargo project, and TypeScript
+/// through `biome` or, when Biome fails, `eslint --fix-dry-run`. Every other target passes
 /// through unchanged: no linter is wired up for it. Commands inherit the caller's environment
 /// and may consult tool configuration. Rust's temporary crate has no generated-program
 /// dependencies, so a dependency-bearing artifact can fail there even if its real build passed.
@@ -466,6 +488,8 @@ fn parse_eslint_output(code: &str, eslint_output: &str) -> Result<String, String
         .as_object()
         .ok_or_else(|| "eslint JSON file result must be an object".to_string())?;
 
+    // Do not fall back to the original source for malformed tool output: that would report
+    // success despite an unusable reply. Only an absent `output` has eslint's no-fix meaning.
     match result.get("output") {
         Some(output) => output
             .as_str()
@@ -574,6 +598,8 @@ fn cleanup_temp_dir(path: &std::path::Path) {
 /// lookup/configuration with literal argv and no shell. Stdin is closed after the write so
 /// tools that wait for EOF can finish; successful stdout uses lossy UTF-8 decoding. There is
 /// no timeout or output-size limit, and early pipe failures return before explicitly waiting.
+/// Input is written synchronously before stdout/stderr are drained; this is not a streaming
+/// protocol and does not provide a general guarantee against pipe backpressure.
 fn run_formatter(cmd: &str, args: &[&str], input: &str) -> Result<String, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};

@@ -1022,7 +1022,7 @@ pub fn collect_nucleum_metadata(
                     analysis,
                     &index,
                     &effects,
-                )? {
+                ) {
                     metadata.items.push(record);
                 }
             }
@@ -1036,7 +1036,7 @@ pub fn collect_nucleum_metadata(
                         analysis,
                         &index,
                         &effects,
-                    )? {
+                    ) {
                         metadata.items.push(record);
                     }
                 }
@@ -1062,10 +1062,8 @@ fn nucleum_item_from_function(
     analysis: &AnalyzedModule,
     index: &NucleumIndex,
     effects: &FragmentEffectTable,
-) -> Result<Option<NucleumItemMetadata>, NucleumPackageError> {
-    let Some(role) = function.nucleum_role() else {
-        return Ok(None);
-    };
+) -> Option<NucleumItemMetadata> {
+    let role = function.nucleum_role()?;
     let name = analysis.interner.resolve(function.name).to_owned();
     let visibility = nucleum_visibility(annotations, &analysis.interner);
     let has_hir_body = function.body.is_some();
@@ -1083,7 +1081,7 @@ fn nucleum_item_from_function(
         .as_ref()
         .map(|block| collect_device_callees(block, index))
         .unwrap_or_default();
-    Ok(Some(NucleumItemMetadata {
+    Some(NucleumItemMetadata {
         name,
         relative_path: relative_path.to_owned(),
         def_id: def_id.0,
@@ -1092,7 +1090,7 @@ fn nucleum_item_from_function(
         has_hir_body,
         body: Some(body),
         device_callees,
-    }))
+    })
 }
 
 /// Build a body skeleton from declaration constraints and an optional semantic effect summary.
