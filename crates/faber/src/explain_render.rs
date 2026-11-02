@@ -11,7 +11,9 @@
 //! example. These are small textual heuristics, not Markdown parsing or Faber formatting. Missing
 //! prose falls back to the summary, missing examples are omitted, and malformed snippet braces do
 //! not become diagnostics. Unicode terminal-cell alignment and source validity are not established
-//! by this renderer; source parsing and re-emission belong to compiler services.
+//! by this renderer; source parsing and re-emission belong to compiler services. Entry text is
+//! copied without escaping tabs, newlines, or terminal control characters: callers needing a
+//! machine-readable transport should use `explain::render_json` instead of parsing these pages.
 
 use crate::explain::{Entry, Lookup, SearchHit};
 use crate::io_buf::writeln_buf;
@@ -36,7 +38,9 @@ pub fn render_lookup_plain(lookup: &Lookup<'_>) -> String {
 /// Search output is deliberately denser than lookup output: it is meant for scanning candidate
 /// entries, not replacing the full reference page. Preserves supplied hit order without
 /// ranking/deduplication; an empty slice produces a `No matches.` message. The original query is
-/// displayed verbatim. The returned string ends with a newline and no terminal I/O occurs.
+/// displayed verbatim, as are entry fields (embedded tabs/newlines are not escaped). The returned
+/// string ends with a newline and no terminal I/O occurs. Scores are not printed; they matter only
+/// through the order chosen by the caller.
 pub fn render_search(query: &str, hits: &[SearchHit<'_>]) -> String {
     let mut out = String::new();
     writeln_buf(&mut out, format_args!("Search: {query}"));
@@ -114,6 +118,7 @@ fn render_legacy(entry: &Entry, canonical: &Entry) -> String {
     out
 }
 
+/// Keep the taxonomy/category label identical on every normal page, independent of query spelling.
 fn descriptor(entry: &Entry) -> String {
     format!("{} / {}", entry.kind.as_str(), entry.category)
 }
@@ -148,6 +153,7 @@ fn header(out: &mut String, term: &str) {
     out.push('\n');
 }
 
+/// Use a compact NAME synopsis rather than repeating the heading's uppercase manual-page title.
 fn name_line(term: &str, summary: &str) -> String {
     format!("{} - {}", term, sentence_fragment(summary))
 }
@@ -197,6 +203,8 @@ fn body_without_code_blocks(body: &str) -> String {
 }
 
 /// Preserve logical line breaks inside sections without wrapping or interpreting markup.
+/// Empty input still produces the title and separator; empty individual strings add no content
+/// line because `str::lines` yields no rows for them.
 fn section<I, S>(out: &mut String, title: &str, lines: I)
 where
     I: IntoIterator<Item = S>,
@@ -223,7 +231,9 @@ fn block_section(out: &mut String, title: &str, block: &str) {
 
 /// Reconstruct snippet indentation with saturating brace counts, not a parser or formatter. Counts
 /// braces even inside strings/comments and never rejects unbalanced snippets. Trims authored line
-/// indentation; callers must not use this result as a semantics-preserving source rewrite.
+/// indentation; callers must not use this result as a semantics-preserving source rewrite. A
+/// leading closing brace reduces indentation before display; the whole line's brace counts then
+/// adjust depth for following lines.
 fn normalize_faber_block(block: &str) -> String {
     let mut out = String::new();
     let mut depth = 0usize;

@@ -4,6 +4,8 @@
 //! directories, and toolchain diagnostic facts. This module applies whole-command
 //! project replacements and expands argument vectors without shell parsing. It
 //! does not generate compiler output or decide which target can build or run.
+//! Callers expand placeholders before lookup and retain responsibility for path
+//! bases, artifact existence, and interpreting a returned child status.
 //!
 //! Tool lookup checks for files, not executable permissions. Launch errors return
 //! diagnostics; a launched child's nonzero status is returned as data. Execution
@@ -62,6 +64,8 @@ impl Commands {
 /// A tool containing the platform's main path separator is checked directly,
 /// even when `path` is `None`. Otherwise `None` means no search path. File
 /// existence is not proof of executability; no extension search is performed.
+/// The returned path retains the matching directory's spelling. In particular,
+/// a relative `PATH` entry yields a relative result, not a canonical tool path.
 pub(crate) fn find_tool(tool: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     if tool.contains(std::path::MAIN_SEPARATOR) {
         let direct = PathBuf::from(tool);
@@ -130,6 +134,8 @@ pub(crate) fn require_tool_on(
 /// an inserted placeholder may be replaced by a later binding. A list name
 /// embedded in a word has no special meaning; unmatched placeholders stay literal.
 /// Spaces never split a word. No filesystem access or shell interpretation occurs.
+/// Duplicate list names use the first binding; duplicate scalar names participate
+/// in the ordinary ordered replacement pass. No binding is required to be used.
 pub(crate) fn expand(
     argv: &[String],
     values: &[(&str, &str)],
@@ -160,6 +166,9 @@ pub(crate) fn expand(
 ///
 /// A nonzero child status is `Ok`, leaving failure policy to the caller. There
 /// is no timeout, output capture, or generated-file cleanup here.
+/// Lookup happens before the child's directory change and does not absolutize the
+/// result: recipes using relative tool paths or relative `PATH` entries must make
+/// those paths usable from `cwd` as well as from the parent's working directory.
 ///
 /// # Errors
 ///
@@ -172,6 +181,7 @@ pub(crate) fn run_inherited(
     env: &[(String, String)],
     toolchain: &Toolchain,
 ) -> Result<ExitStatus, Box<Diagnostic>> {
+    // Resolution also rejects empty commands before the argument slice below.
     let tool = require_tool(argv, toolchain)?;
     Command::new(&tool)
         .args(&argv[1..])

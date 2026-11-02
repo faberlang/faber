@@ -17,6 +17,8 @@
 //! is provided. Filesystem, runtime build, and linker failures return named
 //! diagnostics without fallback or process exit. Object files, executables, Cargo
 //! artifacts, and cached archives are not removed here, including on link failure.
+//! `clif_jit` is the separate in-process route: it uses the runtime linked into
+//! Faber rather than these archive files or a child linker.
 
 use radix::module::diagnostics::Diagnostic;
 use std::fs;
@@ -24,7 +26,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The linker driver. Faber's native route needs only a C linker.
+/// System C driver used only for linking the object and Rust runtime archive.
+/// Resolved by process `PATH` at launch; there is no compiler fallback or probe.
 const LINKER: &str = "cc";
 
 /// File name of the runtime archive on this host.
@@ -83,6 +86,9 @@ fn host_clif_target_triple() -> Result<String, Diagnostic> {
 /// `runtime/clif`, using `--locked`. `release` affects only this Cargo build.
 /// Both paths stage archive bytes in the shared cache before returning a path.
 /// Cargo output is captured; failure includes stderr in the returned diagnostic.
+/// Successful build output is not forwarded. There is no subprocess timeout.
+/// Host validation on the fallback path occurs after building/reading the archive,
+/// so an unsupported host can still leave Cargo artifacts before being refused.
 /// Missing/unsupported host runtime, build, read, and cache-write failures all
 /// use `clif_runtime_archive_unavailable`.
 fn ensure_runtime_archive(release: bool) -> Result<PathBuf, Diagnostic> {
@@ -102,14 +108,9 @@ fn ensure_runtime_archive(release: bool) -> Result<PathBuf, Diagnostic> {
             "clif_runtime_archive_unavailable",
         ));
     }
-    // The archive builds into its own cargo target directory, never the
-    // shared checkout `target`: cargo holds one exclusive build-directory
-    // lock per target dir for the whole length of a pass, so even a no-op
-    // archive check in the workspace target queues behind every concurrent
-    // cargo pass there (a workspace test build, the stage-4b housekeeping
-    // legs), and a run of clif builds burns its whole budget waiting out
-    // unrelated compiles. Only sibling clif builds share this directory,
-    // and after the first build every run there is a sub-second no-op.
+    // Cargo holds an exclusive build-directory lock for the whole command.
+    // A dedicated runtime target directory keeps native links from waiting behind
+    // unrelated workspace builds; sibling runtime builds still serialize in Cargo.
     let target_dir = root.join("target").join("clif-runtime");
     let mut build = Command::new("cargo");
     build
@@ -192,8 +193,9 @@ fn ensure_runtime_archive(release: bool) -> Result<PathBuf, Diagnostic> {
 /// chosen for the executable; it does not execute it or test its behavior.
 ///
 /// `release` selects the runtime Cargo profile only when an embedded archive is
-/// not usable. The linker runs with captured output and no timeout. Neither the
-/// object nor failed-link output is cleaned up by this function.
+/// not usable. It does not optimize the supplied object bytes. The linker runs
+/// with captured output and no timeout; successful linker output is discarded.
+/// Neither the object nor failed-link output is cleaned up by this function.
 ///
 /// # Errors
 ///
@@ -259,7 +261,8 @@ pub fn link_executable(
 /// digest, and return its path. An existing entry is reused only after a byte
 /// comparison; a damaged entry is replaced. Both embedded and Cargo-built bytes
 /// use this path, insulating linkers from replacement of the live Cargo archive.
-/// `triple` is a caller-selected host tag, not inferred from the bytes.
+/// `triple` is a trusted, path-safe host tag, not inferred from the bytes. The
+/// digest distinguishes payloads but does not validate object format or runtime ABI.
 ///
 /// Staging writes use a process/sequence-specific sibling and rename whole content
 /// into place. No fsync is performed, and a failed rename can leave the staging

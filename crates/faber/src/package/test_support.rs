@@ -6,7 +6,9 @@
 //! dropping it attempts recursive cleanup. Helpers may read metadata or create directories
 //! but do not compile packages or change process-wide working directories. This module is
 //! compiled only for tests by `package/mod.rs`; it supplies fixture ownership and predicates,
-//! not production path-containment checks or a diagnostic admission policy.
+//! not production path-containment checks or a diagnostic admission policy. Assertions remain
+//! the caller's responsibility: matching one argument says nothing about diagnostic severity,
+//! output suppression, or which compiler phase produced it.
 
 use radix::module::diagnostics::{Diagnostic, DiagnosticArg};
 use std::ops::Deref;
@@ -20,6 +22,8 @@ use std::path::{Path, PathBuf};
 /// working directory. The lexical fallback removes parent components without following
 /// symlinks and can equate spellings that would resolve differently on the filesystem; use
 /// this predicate for fixture comparisons, never as an authorization or containment check.
+/// In particular, lexical normalization discards unmatched leading `..` components instead of
+/// preserving their filesystem meaning.
 pub fn paths_equivalent(left: &Path, right: &Path) -> bool {
     /// Resolve existing symlink aliases for comparison, but normalize lexically when a fixture
     /// has not created the path yet so redundant `.` components do not affect assertions.
@@ -69,36 +73,42 @@ impl Deref for TestDir {
     /// Borrowed filesystem path; dereferencing does not release directory ownership.
     type Target = Path;
 
+    /// Borrow the path without changing the cleanup owner's lifetime or filesystem state.
     fn deref(&self) -> &Path {
         self.inner.path()
     }
 }
 
 impl AsRef<Path> for TestDir {
+    /// Borrow the same path as `path`; no canonicalization or existence check occurs.
     fn as_ref(&self) -> &Path {
         self.inner.path()
     }
 }
 
 impl From<&TestDir> for PathBuf {
+    /// Copy only the spelling; dropping the `TestDir` owner still attempts directory cleanup.
     fn from(dir: &TestDir) -> PathBuf {
         dir.path().to_path_buf()
     }
 }
 
 impl PartialEq<PathBuf> for TestDir {
+    /// Compare stored spellings, without canonicalization or filesystem identity checks.
     fn eq(&self, other: &PathBuf) -> bool {
         self.path() == other.as_path()
     }
 }
 
 impl PartialEq<TestDir> for PathBuf {
+    /// Mirror `TestDir == PathBuf` using lexical path equality in the opposite direction.
     fn eq(&self, other: &TestDir) -> bool {
         self.as_path() == other.path()
     }
 }
 
 impl std::fmt::Debug for TestDir {
+    /// Show the directory path without exposing cleanup internals or reading its contents.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("TestDir").field(&self.path()).finish()
     }
@@ -107,7 +117,9 @@ impl std::fmt::Debug for TestDir {
 /// Create an automatically cleaned host temporary directory prefixed with `faber-{label}-`.
 ///
 /// The label distinguishes fixtures; `tempfile` supplies uniqueness and platform creation
-/// policy. The caller must keep the returned owner alive while using derived paths.
+/// policy. The caller must keep the returned owner alive while using derived paths. Background
+/// workers using the fixture must finish before it is dropped; owning a copied path does not
+/// keep the fixture alive.
 ///
 /// # Panics
 /// Panics if the temporary directory cannot be created, treating host setup failure as a test

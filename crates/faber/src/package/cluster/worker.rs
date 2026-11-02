@@ -1,4 +1,30 @@
-//! Native worker: private CPU stores and prepared device entries behind mTLS.
+//! Private CPU execution stores and the prepared-entry worker service.
+//!
+//! `config.rs` supplies membership, TLS identities, and partition budgets. The coordinator in
+//! `runtime.rs` and `client.rs` sends portable CPU images, opaque resource handles, byte ranges,
+//! versions, and launch windows; `local.rs` uses the same operations without a socket. This file
+//! owns resident allocations, artifact preparation, completion history, transfers, and execution.
+//! Source analysis and partition/access planning are upstream; the CPU image loader reconstructs
+//! and validates executable device-form MIR rather than recompiling Faber source here.
+//!
+//! Each partition has a private runtime. A launch removes it from shared state, runs outside
+//! the state mutex, then returns it before committing versions and completion. Within a batch,
+//! work is FIFO per partition, with one launch per partition in each concurrent execution wave.
+//! Handles are checked against the configured worker incarnation and allocation generation;
+//! reads require exact range versions, and writes cannot roll versions back. Completion zero
+//! is an always-ready dependency sentinel, not an executable event; retired IDs cannot be reused.
+//!
+//! Network callers arrive through an admitted, role-checked mTLS channel; local requests still
+//! undergo envelope validation. Errors preserve protocol fault categories where available.
+//! Ordinary network operations can return a fault without closing the session; batch failure
+//! is terminal, and coordinator-channel failure stops the service. Local dispatch errors close
+//! its state. Effects are not transactional: bytes, reservations, or earlier launches can remain
+//! changed when a later step fails, so callers must not assume retry safety.
+//!
+//! Effects include CPU worker threads, private memory, certificate/key and executable reads,
+//! listening and outbound peer sockets, and stderr status/fault reports. Shutdown is best-effort;
+//! runtime release failures are logged. `run_worker` is reached through `run_worker_file` in
+//! `mod.rs`; `LocalWorker` is the in-process entry point used by `local.rs`.
 
 use super::config::{ClusterWorkerConfig, executable_digest};
 use crate::package::device::cpu_engine::{CpuImage, CpuLaneEngine};
@@ -25,13 +51,18 @@ use wire::{
     RemoteHandle, RequestId, Version,
 };
 
+/// Local error text plus an optional protocol category for a structured wire fault.
+/// Converting plain text loses category information; operation-specific fallbacks cover that case.
 #[derive(Debug)]
 struct WorkerError {
+    /// Detail for stderr or the local caller; not included in a wire `Fault` response.
     message: String,
+    /// Original protocol failure, or `None` for runtime and other text-only failures.
     protocol: Option<wire::ProtocolError>,
 }
 
 impl WorkerError {
+    /// Construct a text-only failure whose wire category must come from its operation.
     fn message(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -39,10 +70,12 @@ impl WorkerError {
         }
     }
 
+    /// Prefer a preserved protocol category to the caller's operation-specific fallback.
     fn fault_code(&self, fallback: FaultCode) -> FaultCode {
         self.protocol.map_or(fallback, protocol_fault_code)
     }
 
+    /// Keep contextual text without losing the protocol reason used by network callers.
     fn with_protocol(message: impl Into<String>, protocol: wire::ProtocolError) -> Self {
         Self {
             message: message.into(),
@@ -50,6 +83,7 @@ impl WorkerError {
         }
     }
 
+    /// Wrap a resource-table refusal, preserving stale-handle and budget classifications.
     fn resource(error: wire::ProtocolError) -> Self {
         Self::with_protocol(format!("worker resource: {error:?}"), error)
     }
@@ -82,6 +116,7 @@ impl std::fmt::Display for WorkerError {
     }
 }
 
+/// Map detailed protocol errors onto the smaller wire fault vocabulary, without parsing text.
 fn protocol_fault_code(error: wire::ProtocolError) -> FaultCode {
     match error {
         wire::ProtocolError::Range
@@ -102,6 +137,13 @@ fn protocol_fault_code(error: wire::ProtocolError) -> FaultCode {
     }
 }
 
+/// Select allocation-relative bytes whose version a binding must match and may later advance.
+///
+/// Read-only bindings cover the whole bound view and must have no `write_bytes`. Writable
+/// bindings require a nonempty verified write subrange relative to that view; halos outside it
+/// are not stamped as written. This checks the subrange and offset arithmetic, not the handle's
+/// allocation bounds or the provenance of the upstream access facts. Invalid combinations,
+/// out-of-view ranges, and overflow return text errors.
 fn binding_version_range(binding: &wire::BufferBinding) -> Result<(u64, u64), String> {
     match (binding.writable, binding.write_bytes) {
         (false, None) => Ok((binding.byte_offset, binding.byte_len)),
@@ -119,57 +161,111 @@ fn binding_version_range(binding: &wire::BufferBinding) -> Result<(u64, u64), St
     }
 }
 
+/// Worker-resident version for one half-open, allocation-relative byte interval.
 struct VersionSpan {
+    /// First covered byte, inclusive.
     start: u64,
+    /// First uncovered byte, exclusive.
     end: u64,
+    /// Exact data version required by readers of this interval; zero is the initial version.
     version: Version,
 }
+/// Native storage and range-version coverage behind one opaque remote handle.
 struct Allocation {
+    /// Configured private partition that owns `native`.
     partition: u32,
+    /// Worker-local device handle; never supplied by the coordinator as a native address.
     native: DeviceHandle,
+    /// Sorted, non-overlapping full coverage, initially one span at version zero.
+    /// Successful writes split it and merge adjacent equal versions.
     versions: Vec<VersionSpan>,
 }
+/// Imported image plus the entry-index and per-partition module namespaces it establishes.
 struct Prepared {
+    /// Strong owner: the engine's image registry retains only a weak reference.
     _image: Arc<CpuImage>,
+    /// Stable sorted entry names; a launch's numeric entry indexes this vector.
     entries: Vec<String>,
+    /// Module IDs are native to each partition runtime, not interchangeable across partitions.
     modules: BTreeMap<u32, ModuleId>,
 }
+/// In-progress artifact upload; not executable until its digest and CPU image are validated.
 struct Upload {
+    /// Enforces contiguous chunks, the declared byte count, and final content digest.
     assembler: ArtifactAssembler,
+    /// Bytes successfully accepted so far; triggers preparation when equal to `bytes`.
     received: u64,
+    /// Declared total byte length, fixed by the initial `Prepare` request.
     bytes: u64,
 }
+/// Continuation identity for a peer upload after its first non-final chunk.
+/// Bytes and versions are written as chunks arrive; only the final chunk publishes completion.
 struct PeerUpload {
+    /// All continuation chunks must target this same remote allocation.
     destination: RemoteHandle,
+    /// All chunks in the transfer must publish this version.
     version: Version,
+    /// Required allocation-relative offset of the next chunk, in bytes.
     next_offset: u64,
 }
+/// Source interval protected while an outgoing peer snapshot is awaiting acknowledgement.
+/// Multiple identical leases are allowed; each snapshot must relinquish only its own lease.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ReadLease {
+    /// Full remote handle identity, including incarnation and generation.
     handle: RemoteHandle,
+    /// Allocation-relative first protected byte.
     offset: u64,
+    /// Nonzero protected byte length; disjoint writes to the allocation remain possible.
     bytes: u64,
 }
+/// Shared session state; callers serialize access with the surrounding mutex.
+///
+/// A missing configured runtime means it is checked out for a launch. Completion membership
+/// records only successfully committed operations, not pending work or implicit dependencies.
+/// Mutex poisoning is recovered by callers; it does not itself restore partially changed state.
 struct WorkerState {
+    /// Validated immutable membership and private partition policy for this session.
     config: ClusterWorkerConfig,
+    /// Accumulated traffic/execution counters and bounded launch log, augmented by `snapshot`.
     stats: wire::WorkerStats,
+    /// Committed launch counts keyed by configured partition ID; an absent entry means zero.
     partition_completed: BTreeMap<u32, u64>,
+    /// Entry counters `(launches, global lanes)` keyed by partition and resolved entry name.
+    /// Preparation can create a zero-count entry before execution succeeds.
     entry_completed: BTreeMap<(u32, String), (u64, u64)>,
+    /// Session-local CPU image resolver shared by all private runtimes.
     engine: Arc<CpuLaneEngine>,
+    /// Idle/available runtimes only; executing tasks temporarily own their partition's runtime.
     runtimes: BTreeMap<u32, Box<dyn DeviceRuntime>>,
+    /// Identity-, generation-, count-, range-, and total-byte-budget-checked remote allocations.
     resources: ResourceTable<Allocation>,
+    /// Artifact IDs reserved for incomplete uploads, disjoint from `prepared` on success paths.
     uploads: BTreeMap<ArtifactId, Upload>,
+    /// Executable imported artifacts, retained until the session closes.
     prepared: BTreeMap<ArtifactId, Prepared>,
+    /// Explicitly completed operations plus sentinel zero; retirement clears all nonzero IDs.
     completed: BTreeSet<CompletionId>,
+    /// Reserved IDs, including those later completed or left reserved by a failed operation.
     used_completions: BTreeSet<CompletionId>,
+    /// Inclusive high-water mark below which no new completion may be reserved.
     retired_through: CompletionId,
+    /// Incomplete incoming peer streams keyed by their reserved completion ID.
     peer_uploads: BTreeMap<CompletionId, PeerUpload>,
+    /// Outgoing snapshot source intervals; overlaps block writes and any lease blocks release.
     leased: Vec<ReadLease>,
+    /// Aggregate bytes retained by outgoing snapshots until their guards are dropped.
     inflight_snapshot_bytes: u64,
+    /// Terminal dispatch gate, set by cleanup even if native releases reported failures.
     closed: bool,
 }
 
 impl Allocation {
+    /// Require continuous coverage at exactly `version` for `[offset, offset + bytes)`.
+    ///
+    /// Callers first validate a nonzero in-allocation range through the resource table. This
+    /// checks version coverage only and returns a detailed mismatch or overflow error without
+    /// mutation. A newer resident version does not satisfy a request for an older snapshot.
     fn require_version(&self, offset: u64, bytes: u64, version: Version) -> Result<(), String> {
         let end = offset
             .checked_add(bytes)
@@ -195,6 +291,11 @@ impl Allocation {
             version.0
         ))
     }
+    /// Replace version coverage for a caller-validated, nonempty allocation-relative range.
+    ///
+    /// Preserves untouched prefixes/suffixes and coalesces adjacent equal versions. Only end
+    /// overflow is checked here; bounds and rollback prevention belong to `write` or launch
+    /// validation. The caller must publish metadata only after the native effect succeeds.
     fn set_version(&mut self, offset: u64, bytes: u64, version: Version) -> Result<(), String> {
         let end = offset
             .checked_add(bytes)
@@ -243,6 +344,12 @@ impl Allocation {
 }
 
 impl WorkerState {
+    /// Validate configuration and open one budgeted CPU runtime per private partition.
+    ///
+    /// The resource table enforces the sum of configured byte budgets; each native runtime
+    /// separately enforces its partition budget. Initializes only dependency sentinel zero,
+    /// with no resident buffers or prepared images. Configuration, arithmetic, CPU admission,
+    /// and resource-table errors are returned as text; opening runtimes creates CPU threads.
     fn new(config: ClusterWorkerConfig) -> Result<Self, String> {
         config.validate()?;
         let engine = Arc::new(CpuLaneEngine::default());
@@ -306,6 +413,8 @@ impl WorkerState {
         })
     }
 
+    /// Publish a previously reserved ID once, subject to the bounded completion table.
+    /// Retired, unreserved, repeated IDs or a full table fail without publishing the event.
     fn complete(&mut self, completion: CompletionId) -> Result<(), String> {
         if completion <= self.retired_through
             || !self.used_completions.contains(&completion)
@@ -317,6 +426,9 @@ impl WorkerState {
         self.completed.insert(completion);
         Ok(())
     }
+    /// Consume an unused ID above the retirement watermark before beginning its operation.
+    /// Fails on reuse, retirement, or table exhaustion. Reservation is not completion and is
+    /// not automatically undone when a later validation or execution step fails.
     fn reserve_completion(&mut self, completion: CompletionId) -> Result<(), String> {
         if completion <= self.retired_through
             || self.used_completions.contains(&completion)
@@ -328,6 +440,12 @@ impl WorkerState {
         self.used_completions.insert(completion);
         Ok(())
     }
+    /// Forget completion history only at a drained barrier and advance the reuse watermark.
+    ///
+    /// Every runtime must be returned, every reserved operation completed at or below
+    /// `through`, and all peer uploads and outgoing snapshot leases drained. A backward
+    /// watermark or any unmet condition is an error. Success retains only completed sentinel
+    /// zero; retired nonzero IDs no longer satisfy dependencies, even if they once completed.
     fn retire_completed(&mut self, through: CompletionId) -> Result<(), String> {
         if through < self.retired_through
             || self.runtimes.len() != self.config.partitions.len()
@@ -347,6 +465,9 @@ impl WorkerState {
         self.retired_through = through;
         Ok(())
     }
+    /// Check that all dependencies are explicitly complete now; this never blocks or queues.
+    /// Empty waits succeed. Unknown, pending, and retired nonzero IDs all fail rather than
+    /// being inferred ready from numeric order; zero remains the no-dependency sentinel.
     fn wait_for(&self, waits: &[CompletionId]) -> Result<(), String> {
         if waits
             .iter()
@@ -357,11 +478,14 @@ impl WorkerState {
             Err("dependency has not completed on this worker".to_owned())
         }
     }
+    /// Borrow an available private runtime; unknown and currently checked-out IDs both fail.
     fn runtime(&mut self, partition: u32) -> Result<&mut Box<dyn DeviceRuntime>, String> {
         self.runtimes
             .get_mut(&partition)
             .ok_or_else(|| "unknown private partition".to_owned())
     }
+    /// Resolve an opaque handle and nonzero byte range through the resource table.
+    /// Preserves structured closed-session, stale-identity/generation, and range failures.
     fn allocation(
         &self,
         handle: RemoteHandle,
@@ -372,6 +496,12 @@ impl WorkerState {
             .get(handle, offset, bytes)
             .map_err(WorkerError::resource)
     }
+    /// Write resident bytes and stamp only that range after the native write succeeds.
+    ///
+    /// Rejects invalid handles/ranges, any overlapping outgoing read lease, and rollback of
+    /// any intersecting resident span; equal-version overwrites are allowed. The partition
+    /// runtime must be available. Native and metadata errors propagate without a rollback
+    /// guarantee; the traffic counter advances only after both steps succeed.
     fn write(
         &mut self,
         handle: RemoteHandle,
@@ -405,6 +535,8 @@ impl WorkerState {
         self.stats.write_bytes = self.stats.write_bytes.saturating_add(len);
         Ok(())
     }
+    /// Test a checked half-open write interval against this handle's outstanding read leases.
+    /// Returns an error on end overflow; disjoint intervals on the same allocation do not clash.
     fn overlaps_read_lease(
         &self,
         handle: RemoteHandle,
@@ -418,6 +550,11 @@ impl WorkerState {
                 && offset < lease.offset.saturating_add(lease.bytes)
         }))
     }
+    /// Copy a nonzero resident range into owned host bytes after exact-version validation.
+    ///
+    /// The resource table validates identity, generation, and bounds. A missing runtime,
+    /// coverage/version mismatch, or native read error fails without incrementing read bytes.
+    /// This does not check a completion dependency: dispatch/transfer callers do that first.
     fn read(
         &mut self,
         handle: RemoteHandle,
@@ -436,6 +573,14 @@ impl WorkerState {
         Ok(data)
     }
 
+    /// Consume a finished artifact upload, validate its CPU image, and compile its token
+    /// separately in each currently available runtime.
+    ///
+    /// Normal dispatch waits until all runtimes are present. The image importer reconstructs
+    /// validated MIR and checks image format, build, and content identity. The assembler also
+    /// verifies the declared byte count and digest. Empty entry tables and any import/compile
+    /// error fail as text; the removed upload is not restored, nor are earlier modules rolled
+    /// back if compilation of a later partition fails.
     fn prepare(&mut self, id: ArtifactId) -> Result<(), String> {
         let bytes = self
             .uploads
@@ -471,6 +616,17 @@ impl WorkerState {
         Ok(())
     }
 
+    /// Validate one launch and check out its runtime for execution without the state lock.
+    ///
+    /// Callers supply an envelope-validated launch whose waits are already complete. Checks
+    /// prepared artifact/entry/partition, a nonempty dense slot namespace shared by buffers
+    /// and scalars, resource ownership and ranges, versions, write leases, and the lane window.
+    /// Read-only views require their full range version; writable views check the verified
+    /// write subrange, not untouched halos. The returned task owns native handle clones and
+    /// the partition runtime, which the batch executor must return before committing.
+    ///
+    /// Errors may leave a reserved completion and a zero-count statistics entry. Runtime
+    /// checkout occurs last, so failure here does not itself remove an idle runtime.
     fn prepare_launch(&mut self, launch: &wire::Launch) -> Result<LaunchTask, WorkerError> {
         self.wait_for(&launch.waits)?;
         self.reserve_completion(launch.completion)?;
@@ -507,6 +663,8 @@ impl WorkerState {
         }
         let mut bound: BTreeMap<u32, DeviceHandle> = BTreeMap::new();
         let mut slots = BTreeSet::new();
+        // Untouched halo bytes can retain older versions. Use upstream verified write bytes,
+        // not the full bound capacity, for both lease exclusion and publication on success.
         for binding in &launch.bindings {
             if !slots.insert(binding.slot) {
                 return Err("duplicate launch slot".into());
@@ -552,6 +710,12 @@ impl WorkerState {
         })
     }
 
+    /// Publish verified write versions, completion, and execution counters after native sync.
+    ///
+    /// Requires a successfully executed, prepared launch and its resolved entry name, with
+    /// the runtime already returned to shared state. Only writable subranges advance. Counter
+    /// totals saturate and the detailed launch log is capped; later successes remain counted
+    /// as unlogged launches. Range/version/completion errors can leave partial metadata updates.
     fn commit_launch(&mut self, launch: &wire::Launch, entry: String) -> Result<(), WorkerError> {
         for binding in launch.bindings.iter().filter(|binding| binding.writable) {
             let next = binding.write_version;
@@ -591,6 +755,11 @@ impl WorkerState {
         Ok(())
     }
 
+    /// Combine accumulated counters with current resource and available-runtime statistics.
+    ///
+    /// Returns an owned receipt with entry records ordered by `(partition, entry)` and
+    /// partition records in configuration order. Checked-out runtimes are omitted; normal
+    /// `Inspect` dispatch waits for all runtimes so its receipt covers every partition.
     fn snapshot(&self) -> wire::WorkerStats {
         let mut stats = self.stats.clone();
         stats.entries = self
@@ -648,6 +817,12 @@ impl WorkerState {
         stats
     }
 
+    /// Copy a versioned range between distinct allocations in this worker, in bounded chunks.
+    ///
+    /// Producer and consumer dependencies must already be complete; both ranges and the
+    /// source version are checked before reserving completion. Per-chunk writes enforce
+    /// destination leases and rollback prevention. Errors do not undo copied chunks or the
+    /// reservation. Success publishes the supplied transfer completion after all bytes move.
     fn transfer_local(&mut self, transfer: &wire::PeerRange) -> Result<(), WorkerError> {
         self.wait_for(&[transfer.produced])?;
         self.wait_for(&transfer.consumers)?;
@@ -667,7 +842,8 @@ impl WorkerState {
             transfer.destination_byte_offset,
             transfer.bytes,
         )?;
-        // Copies between private stores cannot alias. Refuse an overlapping in-place move.
+        // Requiring distinct allocations avoids in-place aliasing across chunk boundaries;
+        // even disjoint ranges of the same handle are refused rather than treated as a move.
         if transfer.source == transfer.destination {
             return Err("local transfer requires distinct private allocations".into());
         }
@@ -692,6 +868,12 @@ impl WorkerState {
         Ok(())
     }
 
+    /// Make resource lookup terminal and drop uploads/prepared image owners.
+    ///
+    /// Cancels the resource table and attempts native release only for runtimes currently
+    /// present in shared state; release errors are logged to stderr. Does not wait for
+    /// checked-out launch tasks or clear their completion/lease history. Repeating cleanup
+    /// is safe because cancelled allocations are removed from the table on the first call.
     fn close(&mut self) {
         for allocation in self.resources.cancel() {
             if let Some(runtime) = self.runtimes.get_mut(&allocation.partition) {
@@ -706,6 +888,14 @@ impl WorkerState {
     }
 }
 
+/// Apply a synchronous worker operation while the caller holds exclusive state access.
+///
+/// Requires envelope validation first and the affected runtimes to be available. Network
+/// callers use `dispatch_ready` to await runtime return; local calls are synchronous. Launch
+/// batches, admission, close/cancel, and outbound network transfers are handled elsewhere.
+/// Returns ordered response messages; an empty vector means an intermediate upload chunk
+/// needs no acknowledgement. Errors leave any already-applied effects/reservations intact;
+/// the caller chooses whether to fault the request or terminate the session.
 fn dispatch(
     state: &mut WorkerState,
     request: RequestId,
@@ -775,6 +965,8 @@ fn dispatch(
                 .get_mut(&partition)
                 .ok_or("unknown private partition")?;
             let mut native_error = None;
+            // Admission must precede native allocation: invalid identities or exhausted table
+            // budgets must not allocate CPU memory or inflate the native allocation counters.
             state
                 .resources
                 .allocate(handle, bytes, || {
@@ -811,6 +1003,8 @@ fn dispatch(
             data,
         } => {
             state.write(handle, offset, version, &data)?;
+            // This is a request acknowledgement, not a reserved dependency event. Launches
+            // and transfers publish their own explicit completion IDs through `complete`.
             Ok(vec![Message::Completed {
                 completion: CompletionId(request.0),
             }])
@@ -856,6 +1050,8 @@ fn dispatch(
             let bytes = u64::from(elements)
                 .checked_mul(4)
                 .ok_or_else(|| "reduction extent overflows".to_owned())?;
+            // Keep source bytes resident on the worker and return only an exact i64 partial.
+            // The chunk bound is divisible by four, so cell boundaries survive chunking.
             let mut value = 0i64;
             let mut consumed = 0u64;
             while consumed < bytes {
@@ -907,6 +1103,8 @@ fn dispatch(
             data,
             last,
         } => {
+            // Chunks are written eagerly, but no dependency may observe transfer completion
+            // until the sender marks the final contiguous chunk. This is not a rollback buffer.
             if state.completed.contains(&transfer) {
                 return Err("peer transfer already completed".into());
             }
@@ -964,15 +1162,31 @@ fn dispatch(
     }
 }
 
+/// Validated launch with exclusive ownership of its private runtime during execution.
 struct LaunchTask {
+    /// Owned protocol launch, including the reserved completion and verified binding ranges.
     launch: wire::Launch,
+    /// Entry name resolved from the prepared image's stable index table.
     entry: String,
+    /// Module compiled in this task's partition runtime.
     module: ModuleId,
+    /// Native buffer handles keyed by validated dense argument slots; scalar slots are absent.
     bound: BTreeMap<u32, DeviceHandle>,
+    /// Checked-out runtime; the executor restores it after `execute` returns, including errors.
     runtime: Box<dyn DeviceRuntime>,
 }
 
 impl LaunchTask {
+    /// Execute a prepared window using 64-lane groups, then synchronize native completion.
+    ///
+    /// Preparation must have established dense slots and a native handle for every buffer
+    /// slot. Global lane bounds and per-buffer origins remain explicit so partial final groups
+    /// and halo-backed views use source-visible coordinates. Does not publish versions or
+    /// completion; conversion, launch, and sync failures return text for batch attribution.
+    ///
+    /// # Panics
+    /// Indexing `bound` panics if an internally constructed task lacks a buffer slot; normal
+    /// construction in `prepare_launch` supplies every slot. The batch executor catches unwind.
     fn execute(&mut self) -> Result<(), String> {
         let launch = &self.launch;
         let count = launch.bindings.len() + launch.scalars.len();
@@ -1027,13 +1241,27 @@ impl LaunchTask {
     }
 }
 
+/// Batch error with optional logical-call attribution for the wire fault.
 struct BatchFailure {
+    /// The failing launch's logical call ID, or `None` for session/thread-wide failures.
     logical_call: Option<u64>,
+    /// Runtime detail or a preserved protocol refusal; no lane-specific attribution is added.
     error: WorkerError,
 }
 
-/// One concurrent task per private partition; later work on a partition remains FIFO.
-/// Native compute never runs while the shared worker-state mutex is held.
+/// Execute FIFO partition queues in concurrent waves, without holding state during compute.
+///
+/// Callers supply envelope-validated launches. Each wave prepares at most one launch per
+/// partition under the mutex, then runs scoped threads and joins all outcomes before commit.
+/// Dependencies must be complete when that wave is prepared; same-wave waits are not queued.
+/// Successful completion IDs are returned in original submission order, independent of finish
+/// order. Runtimes returned by task execution are reinserted before results are committed.
+///
+/// # Errors
+/// Reports preparation, execution, commit, thread, or closed-session failures, attributing a
+/// logical call when possible. A task panic is converted to an execution error on unwind.
+/// Earlier waves/commits and native writes may already have happened; prepared reservations
+/// are not rolled back. Both local and network entry points close state after a batch error.
 fn execute_batch(
     state: &Arc<Mutex<WorkerState>>,
     launches: Vec<wire::Launch>,
@@ -1076,6 +1304,8 @@ fn execute_batch(
                 }
             }
         }
+        // Checkout under the mutex makes each partition unavailable to channel operations
+        // while scoped executors run; the expensive native work must not own this lock.
         let outcomes = std::thread::scope(|scope| {
             let handles: Vec<_> = tasks
                 .into_iter()
@@ -1110,6 +1340,8 @@ fn execute_batch(
             locked.runtimes.insert(launch.partition, runtime);
             returned.push((index, launch, entry, result));
         }
+        // Reinsert every normally returned runtime before a failed result can stop commit.
+        // Within this wave, publish versions/counters in submission order, not finish order.
         returned.sort_by_key(|(index, ..)| *index);
         if locked.closed {
             return Err(BatchFailure {
@@ -1137,25 +1369,52 @@ fn execute_batch(
     Ok(completed.into_values().collect())
 }
 
-/// Same prepared-entry effects as a native worker, with private stores in this process.
+/// In-process entry point sharing the native worker's private stores and operation checks.
+///
+/// Requests are synchronous, including launch batches and `BeginTransfer`; no TLS or peer
+/// connection is created. Remote-to-remote staging in local mode is handled by the coordinator,
+/// not this object. Explicit abort, close/cancel, and drop all invoke best-effort state cleanup.
+/// Most request errors close state, so a failed request is not permission to retry its effects.
 pub(crate) struct LocalWorker {
+    /// Mutex shared with scoped launch executors, even though public requests are serialized.
     state: Arc<Mutex<WorkerState>>,
+    /// Last assigned request ID; zero is initial, and each request consumes the next value.
     request: u64,
 }
 
 impl LocalWorker {
+    /// Validate configuration and open private CPU runtimes without network admission or TLS.
+    /// No buffers or executable entries exist until subsequent requests prepare them.
+    ///
+    /// # Errors
+    /// Returns configuration, arithmetic/budget, or CPU-runtime admission errors as text.
     pub fn new(config: ClusterWorkerConfig) -> Result<Self, String> {
         Ok(Self {
             state: Arc::new(Mutex::new(WorkerState::new(config)?)),
             request: 0,
         })
     }
+    /// Close resident resources immediately, logging native release errors rather than panicking.
+    /// Repeated calls are safe; later ordinary requests fail the closed-state dispatch gate.
     pub fn abort(&mut self) {
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .close();
     }
+    /// Validate and synchronously apply one operation, returning its ordered response messages.
+    ///
+    /// Assigns a checked increasing request ID and validates an envelope against default wire
+    /// limits. Intermediate chunks return no messages. Batch success returns `Accepted` then
+    /// ordered completions; `BeginTransfer` returns `Accepted` then a local copy completion,
+    /// so acceptance here does not imply asynchronous progress. Close/cancel bypass ordinary
+    /// dispatch and remain safe after the worker is already closed.
+    ///
+    /// # Errors
+    /// Envelope, dispatch, and batch errors are returned as text after closing state, without
+    /// rolling back earlier effects. Request-ID exhaustion fails before dispatch or cleanup.
+    /// Ordinary requests after close also fail; this path does not perform TLS membership
+    /// admission or open outbound peer channels.
     pub fn request(&mut self, message: Message) -> Result<Vec<Message>, String> {
         self.request = self
             .request
@@ -1231,6 +1490,8 @@ impl Drop for LocalWorker {
     }
 }
 
+/// Wrap a response in the configured session and the originating request ID.
+/// This constructs metadata only; the channel still enforces session and message limits.
 fn response(config: &ClusterWorkerConfig, request: RequestId, message: Message) -> Envelope {
     Envelope {
         job: config.job,
@@ -1240,6 +1501,13 @@ fn response(config: &ClusterWorkerConfig, request: RequestId, message: Message) 
     }
 }
 
+/// Bind an already authenticated TLS certificate to configured membership and channel role.
+///
+/// Worker ID zero identifies the coordinator. Other members are peers when `peer_mode` is
+/// set, and workers otherwise. Installs expected session, identity, build, and capability
+/// metadata in the channel; admission messages are subsequently checked by the transport.
+/// Returns the certificate-bound identity, or text on absent membership, capability
+/// construction failure, or channel authorization failure. Does not itself exchange frames.
 fn authorize(
     channel: &mut Channel,
     config: &ClusterWorkerConfig,
@@ -1276,13 +1544,22 @@ fn authorize(
     Ok(identity)
 }
 
+/// Guard for one outgoing snapshot's source lease and in-flight byte reservation.
+/// The snapshot bytes are owned separately; dropping the guard relinquishes protection even
+/// on send failure. Drop must occur outside the state mutex because it acquires that mutex.
 struct TransferLease {
+    /// Shared session to update when the snapshot finishes or is abandoned.
     state: Arc<Mutex<WorkerState>>,
+    /// Identity of the allocation protected against release or overlapping writes.
     source: RemoteHandle,
+    /// Snapshot byte count, also charged against the aggregate in-flight budget.
     bytes: u64,
+    /// Allocation-relative first protected byte.
     offset: u64,
 }
 impl Drop for TransferLease {
+    // Identical snapshots can coexist. Remove a single matching lease, not every match,
+    // so another sender's outstanding acknowledgement still protects the same source bytes.
     fn drop(&mut self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(index) = state.leased.iter().position(|lease| {
@@ -1294,6 +1571,14 @@ impl Drop for TransferLease {
     }
 }
 
+/// Copy an outgoing peer range under the mutex and retain a guarded source read lease.
+///
+/// Requires a different, current worker destination in configured membership and an already
+/// completed producer. Consumer waits are checked by local copies, not by this snapshot path.
+/// Enforces nonzero length, default aggregate snapshot byte/command bounds, an unused
+/// completion ID, and exact source version. Success returns owned bytes and a guard that
+/// must survive the send/acknowledgement; disjoint source writes remain legal while leased.
+/// Errors may consume a completion reservation but do not install a lease on a failed read.
 fn snapshot_transfer(
     state: &Arc<Mutex<WorkerState>>,
     config: &ClusterWorkerConfig,
@@ -1350,6 +1635,9 @@ fn snapshot_transfer(
     ))
 }
 
+/// Send a bounded source snapshot to a remote worker, keeping its lease through the exchange.
+/// Propagates snapshot errors with their category and network errors as text-only failures.
+/// The guard is dropped on either result; neither destination chunks nor reservations roll back.
 fn transfer_to_peer(
     state: &Arc<Mutex<WorkerState>>,
     config: &ClusterWorkerConfig,
@@ -1363,6 +1651,17 @@ fn transfer_to_peer(
     result
 }
 
+/// Send snapshot bytes over a fresh admitted peer channel and publish source completion.
+///
+/// The caller must hold its `TransferLease` throughout this call and provide at least
+/// `transfer.bytes` snapshot bytes at the requested version. Opens TLS using configured
+/// credentials and the destination endpoint (server name `localhost`), confirms its worker
+/// identity, sends bounded contiguous chunks, and waits for the exact completion and close
+/// receipts. Only then completes the source event and increments peer-sent bytes.
+///
+/// Membership, TLS/admission, framing/deadline, range, receipt, and source-completion errors
+/// return text. Destination bytes may already have changed; the operation is not retry-safe.
+/// Socket I/O occurs outside the state lock, allowing disjoint incoming peer writes to progress.
 fn send_snapshot_to_peer(
     state: &Arc<Mutex<WorkerState>>,
     config: &ClusterWorkerConfig,
@@ -1476,6 +1775,15 @@ fn send_snapshot_to_peer(
     result
 }
 
+/// Await the runtimes needed by a synchronous operation, then dispatch under the state lock.
+///
+/// Runtime absence denotes ongoing compute, not a dependency wait. Operations on one buffer
+/// await its partition; copies await both, while image preparation and inspection await all
+/// partitions. Invalid resource lookups fail immediately except for release, whose own
+/// dispatcher reports the handle error. Polling drops the mutex between one-millisecond sleeps.
+/// Returns lookup/dispatch errors or a text deadline error; completion dependencies are still
+/// checked synchronously by `dispatch`, not waited on here. The timeout bounds polling only,
+/// not execution of the eventual native operation.
 fn dispatch_ready(
     state: &Arc<Mutex<WorkerState>>,
     request: RequestId,
@@ -1527,6 +1835,19 @@ fn dispatch_ready(
     }
 }
 
+/// Serve one certificate-bound coordinator or peer channel until close or an error.
+///
+/// The transport validates session, role, admission/build compatibility, and envelope bounds.
+/// This layer requires admission first, then nondecreasing request IDs; equal IDs are allowed
+/// only for artifact/peer chunks and close/cancel. Chunks may therefore share one request ID.
+/// Batches acknowledge acceptance before execution; remote `BeginTransfer` acknowledges only
+/// after a bounded snapshot and lease exist. Both later report explicit completion or fault.
+///
+/// Batch errors close shared state and set the service stop flag. Coordinator close/cancel
+/// also stops the worker; peer close/cancel closes only that channel. Ordinary dispatch and
+/// legacy `Transfer` errors generally produce a fault and continue; admission, replay, I/O,
+/// and `BeginTransfer` errors return text, leaving `run_worker` to stop the service when the
+/// failed channel belongs to the coordinator. Faults carry category/call IDs, not local text.
 fn serve_channel(
     mut channel: Channel,
     config: ClusterWorkerConfig,
@@ -1554,6 +1875,8 @@ fn serve_channel(
     loop {
         let envelope = channel.receive().map_err(|error| error.to_string())?;
         let request = envelope.request;
+        // Upload chunks and terminal messages reuse their initiating request ID. Other
+        // equal IDs would replay an operation; older IDs are refused even for these messages.
         let repeatable = matches!(
             envelope.message,
             Message::ArtifactChunk { .. }
@@ -1649,6 +1972,8 @@ fn serve_channel(
                             .map_err(|error| error.to_string())?;
                     }
                 } else {
+                    // Snapshot and lease before acceptance: after the acknowledgement,
+                    // the coordinator can submit disjoint work while this channel sends bytes.
                     let (snapshot, lease) = match snapshot_transfer(&state, &config, &transfer) {
                         Ok(snapshot) => snapshot,
                         Err(error) => {
@@ -1761,6 +2086,8 @@ fn serve_channel(
     }
 }
 
+/// RAII accounting for one accepted channel, including TLS handshakes still in progress.
+/// Drop releases the slot on handshake errors and on every serving-thread exit.
 struct ChannelPermit(Arc<std::sync::atomic::AtomicUsize>);
 impl Drop for ChannelPermit {
     fn drop(&mut self) {
@@ -1768,12 +2095,33 @@ impl Drop for ChannelPermit {
     }
 }
 
+/// Run the native CPU worker listener for an explicit, validated session configuration.
+///
+/// Validates configuration again, hashes the current executable for homogeneous-build
+/// admission, opens partition runtimes, reads TLS credentials, and binds the configured
+/// endpoint. Non-loopback listening requires the configuration opt-in. Emits a JSON readiness
+/// record to stderr after binding. Accepted sockets consume a bounded channel permit during
+/// TLS admission and serving; each TLS-accepted channel runs in a detached thread, which
+/// performs application admission before handling worker operations.
+///
+/// Coordinator close/cancel, batch failure, or coordinator-channel failure stops listener
+/// polling. Peer-channel errors and accept/TLS refusals are logged without normally stopping
+/// the service. A stopped loop returns `Ok(())`; it does not propagate serving-thread errors
+/// or join those threads. State is shared until its remaining channel/task owners finish.
+///
+/// # Errors
+/// Returns setup failures (configuration, executable/TLS file reads, CPU admission, bind,
+/// or readiness-address lookup) and accepted-channel timeout configuration failures as text.
+/// Runtime and protocol failures during service are reported through faults and/or stderr,
+/// not collected into this return value. Cleanup is best-effort, not an execution rollback.
 pub(crate) fn run_worker(config: ClusterWorkerConfig) -> Result<(), String> {
     config.validate()?;
     let build = executable_digest()?;
     let state = Arc::new(Mutex::new(WorkerState::new(config.clone())?));
     let stop = Arc::new(AtomicBool::new(false));
     let active_channels = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    // Bound both a coordinator's control channels and direct peer channels, with a hard
+    // cap so configured membership cannot imply an unbounded serving-thread population.
     let channel_limit = config
         .members
         .len()

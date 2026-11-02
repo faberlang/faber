@@ -11,6 +11,10 @@
 //! Successful loads return owned clones and populate a mutex-protected cache. Failures remain
 //! retryable; concurrent misses may decode the same pack independently. Embedded bytes are
 //! trusted build artifacts, but image-revision and decode errors are still returned explicitly.
+//! Inheritance was resolved when the build cut the image (the build-time load merges parent
+//! rows and checks exemplar paths); decoding here loads no parent packs and resolves no
+//! exemplar paths. The selected ID chooses bytes; agreement with the decoded pack's metadata
+//! ID is not checked here and belongs to consumers that require it.
 
 use radix::module::locale::{LocalePack, LocalePackImageError};
 use std::collections::HashMap;
@@ -53,6 +57,8 @@ pub(crate) enum EmbeddedLocaleError {
     /// The requested exact ID has no embedded payload; carries the unmodified request.
     UnknownLocale(String),
     /// The selected pack image cannot be decoded or carries an unsupported revision.
+    /// Decoding resolves no filesystem inheritance; any inheritance was merged into the
+    /// rows when the build cut the image.
     Image(LocalePackImageError),
 }
 
@@ -101,7 +107,10 @@ pub(crate) fn pack_image_bytes(locale: &str) -> Option<&'static [u8]> {
 /// A successful load is cached for the process and subsequent hits return clones. Only the
 /// requested pack is decompressed. Parsing occurs outside the cache lock, so concurrent misses
 /// can decode the same locale more than once. Poisoned locks are recovered rather than panicking.
-/// Failures are not cached, and no filesystem lookup or fallback is attempted.
+/// Failures are not cached, and no filesystem lookup or fallback is attempted. The cache key is
+/// the exact requested string, not the parsed metadata ID. Editing public pack rows affects only
+/// the caller's copy, not cached rows; `LocalePack` can still share internal suggestion
+/// memoization. Pack inheritance is not expanded.
 ///
 /// # Errors
 /// Returns `EmbeddedLocaleError` for an unknown ID, gzip failure, invalid UTF-8, or rejected
@@ -126,8 +135,9 @@ pub(crate) fn load_embedded_locale_pack(locale: &str) -> Result<LocalePack, Embe
 }
 
 /// Uncached load path, preserving selection and image-decode failures.
-/// Unknown IDs are rejected before any decoding is attempted. Test builds
-/// count each decode on the current thread, including failing calls.
+/// Unknown IDs are rejected before any decoding is attempted. Decoding the image
+/// is independent of any locale directory tree. Test builds count each decode
+/// on the current thread, including failing calls.
 fn parse_embedded_locale_pack(locale: &str) -> Result<LocalePack, EmbeddedLocaleError> {
     let image = pack_image_bytes(locale)
         .ok_or_else(|| EmbeddedLocaleError::UnknownLocale(locale.to_owned()))?;

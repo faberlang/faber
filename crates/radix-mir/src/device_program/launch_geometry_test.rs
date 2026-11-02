@@ -179,6 +179,93 @@ fn generic_1d_above_bound_keeps_signature_workgroup_until_index_limit() {
 }
 
 #[test]
+fn rowop_runtime_geometry() {
+    use MirKernelResourceAccess::{Read, Write};
+    let row_workgroup = MirWorkgroupSize {
+        x: crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X,
+        y: 1,
+        z: 1,
+    };
+    let layer = CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
+        dims: RowOpDims::Runtime {
+            class: crate::kernel_plan::RowOpClass::RowReduction,
+        },
+        axis: 1,
+        epsilon_bits: 1e-5_f32.to_bits(),
+    });
+    let rms = |dims, width| {
+        CollectionKernelPlan::RmsNormalization(crate::kernel_plan::RmsNormalizationPlan {
+            dims,
+            axis: 1,
+            epsilon_bits: 1e-5_f32.to_bits(),
+            width,
+        })
+    };
+    let mut layer_unit = unit(
+        layer,
+        vec![resource(0, Read, None), resource(1, Write, None)],
+    );
+    layer_unit.launch.workgroup = row_workgroup;
+    let mut rms_unit = unit(
+        rms(
+            RowOpDims::Runtime {
+                class: crate::kernel_plan::RowOpClass::RowReduction,
+            },
+            0,
+        ),
+        vec![
+            resource(0, Read, None),
+            resource(1, Read, None),
+            resource(2, Write, None),
+        ],
+    );
+    rms_unit.launch.workgroup = row_workgroup;
+
+    // A single run-time plan handles different row counts and widths on successive calls.
+    for (rows, width) in [(3, 960), (5, 2560)] {
+        let expected = Ok(CallGeometry {
+            grid: [rows as u32, 1, 1],
+            block: [row_workgroup.x, 1, 1],
+        });
+        assert_eq!(
+            geometry_for_call(&layer_unit, &[vec![rows, width], vec![rows, width]]),
+            expected
+        );
+        assert_eq!(
+            geometry_for_call(
+                &rms_unit,
+                &[vec![rows, width], vec![width], vec![rows, width],],
+            ),
+            expected
+        );
+    }
+
+    // Fixed-size RMS plans use the same cooperative one-workgroup-per-row geometry.
+    let mut fixed_rms = unit(
+        rms(
+            RowOpDims::Literal {
+                rows: 3,
+                width: 960,
+            },
+            960,
+        ),
+        vec![
+            resource(0, Read, Some(vec![3, 960])),
+            resource(1, Read, Some(vec![960])),
+            resource(2, Write, Some(vec![3, 960])),
+        ],
+    );
+    fixed_rms.launch.workgroup = row_workgroup;
+    assert_eq!(
+        geometry_for_call(&fixed_rms, &[vec![3, 960], vec![960], vec![3, 960]],),
+        Ok(CallGeometry {
+            grid: [3, 1, 1],
+            block: [row_workgroup.x, 1, 1],
+        })
+    );
+}
+
+#[test]
 fn layer_normalization_geometry_tracks_the_selected_body() {
     let plan = CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
         dims: RowOpDims::Literal { rows: 3, width: 37 },
@@ -190,31 +277,19 @@ fn layer_normalization_geometry_tracks_the_selected_body() {
         resource(1, MirKernelResourceAccess::Write, Some(vec![3, 37])),
     ];
     let shapes = [vec![3, 37], vec![3, 37]];
-    let mut cooperative = unit(plan.clone(), resources.clone());
-    cooperative.launch.workgroup = MirWorkgroupSize { x: 32, y: 1, z: 1 };
-    assert_eq!(
-        geometry_for_call(&cooperative, &shapes),
-        Ok(CallGeometry {
-            grid: [3, 1, 1],
-            block: [32, 1, 1],
-        })
-    );
+    let expected = CallGeometry {
+        grid: [111, 1, 1],
+        block: [1, 1, 1],
+    };
+
+    // A stale or externally supplied 32-lane signature must not select a
+    // cooperative body whose result changes when the launch width changes.
+    let mut row_signature = unit(plan.clone(), resources.clone());
+    row_signature.launch.workgroup = MirWorkgroupSize { x: 32, y: 1, z: 1 };
+    assert_eq!(geometry_for_call(&row_signature, &shapes), Ok(expected));
 
     let generic = unit(plan, resources);
-    assert_eq!(
-        geometry_for_call(&generic, &shapes),
-        Ok(CallGeometry {
-            grid: [111, 1, 1],
-            block: [1, 1, 1],
-        })
-    );
-    assert_eq!(
-        geometry_for_call(&cooperative, &[vec![3, 37], vec![3, 38]])
-            .unwrap_err()
-            .code,
-        GEOMETRY_SHAPE_NOT_COVERED,
-        "a call shape that contradicts the literal layer-norm plan is refused"
-    );
+    assert_eq!(geometry_for_call(&generic, &shapes), Ok(expected));
 }
 
 #[test]

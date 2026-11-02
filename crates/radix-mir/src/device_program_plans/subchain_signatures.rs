@@ -523,17 +523,13 @@ pub fn contract_shape_signature(
                 z: 1,
             };
         }
-        // The row-reduction family. The recipe keeps its typed input/output resources and any
-        // affine peers; only the launch geometry changes to one workgroup per row. A mixed
-        // subchain (additional consumed outputs) keeps the generic 1D dispatch — a rows grid
-        // would under-cover the extra output writes (the union-dispatch law).
+        // The row-reduction family. The recipe keeps its typed input/output resources; only
+        // the launch geometry changes to one workgroup per row. A mixed subchain (additional
+        // consumed outputs) keeps the generic 1D dispatch — a rows grid would under-cover the
+        // extra output writes (the union-dispatch law).
         CollectionOpContract::RowReduction { rows, width } => {
             let op = find_collection_call(function, |op, _, _| {
-                matches!(
-                    op,
-                    MirCollectionOp::TensorRmsNorm | MirCollectionOp::TensorLayerNorm
-                )
-                .then_some(op)
+                matches!(op, MirCollectionOp::TensorRmsNorm).then_some(op)
             })
             .unwrap_or(MirCollectionOp::TensorCausalMaskedSoftmax);
             let operand_ty = recipe_operand_ty(function, op)?;
@@ -558,39 +554,6 @@ pub fn contract_shape_signature(
                     gamma_local,
                 ));
                 signature.output.binding = 2;
-            } else if op == MirCollectionOp::TensorLayerNorm {
-                let (call, _) = first_collection_call(function, |found| found == op)
-                    .ok_or_else(|| PlanMappingError::mapping("TensorLayerNorm call is missing"))?;
-                let mut binding = 1;
-                for operand in call.args.iter().skip(3) {
-                    let local = match operand {
-                        MirOperand::Place(place) if place.projections.is_empty() => {
-                            match place.base {
-                                MirPlaceBase::Local(local) => local,
-                                MirPlaceBase::Temp(_) => {
-                                    return Err(PlanMappingError::mapping(
-                                        "TensorLayerNorm affine peer has no local in the subchain body",
-                                    ));
-                                }
-                            }
-                        }
-                        _ => {
-                            return Err(PlanMappingError::mapping(
-                                "TensorLayerNorm affine peer has no local in the subchain body",
-                            ));
-                        }
-                    };
-                    let ty = crate::local_ty::operand_ty(function, operand).ok_or_else(|| {
-                        PlanMappingError::mapping("TensorLayerNorm affine peer has no type")
-                    })?;
-                    let element_ty = tensor_element_ty(ty, validation)?;
-                    let count = device_view_element_count(ty, validation)?;
-                    signature
-                        .extra_inputs
-                        .push(storage_input_with_local(binding, element_ty, count, local));
-                    binding += 1;
-                }
-                signature.output.binding = binding;
             }
             let lanes = u64::from(crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X);
             signature.workgroup = MirWorkgroupSize {
@@ -734,13 +697,19 @@ pub fn transformer_shape_signature(
     op: MirCollectionOp,
     validation: &MirValidationContext<'_>,
 ) -> Result<MirKernelSignature, PlanMappingError> {
-    let runtime_softmax_dims = (op == MirCollectionOp::TensorSoftmax)
-        .then(|| crate::kernel_plan::transformer_recipe_shape_typed(function, validation, op))
-        .flatten()
-        .filter(|(dims, _)| {
-            dims.iter()
-                .any(|dim| matches!(dim, crate::tensor_type::Dim::Runtime))
-        });
+    let runtime_rowop_dims = matches!(
+        op,
+        MirCollectionOp::TensorSoftmax
+            | MirCollectionOp::TensorLayerNorm
+            | MirCollectionOp::TensorRmsNorm
+            | MirCollectionOp::TensorCausalMaskedSoftmax
+    )
+    .then(|| crate::kernel_plan::transformer_recipe_shape_typed(function, validation, op))
+    .flatten()
+    .filter(|(dims, _)| {
+        dims.iter()
+            .any(|dim| matches!(dim, crate::tensor_type::Dim::Runtime))
+    });
     let (dims, axis) = if op == MirCollectionOp::TensorGather {
         // Gather plan facts support run-time dimensions; the signature uses
         // the typed table shape directly instead of the literal-only recipe
@@ -760,7 +729,7 @@ pub fn transformer_shape_signature(
             ));
         }
         (Vec::new(), 0)
-    } else if let Some((_, axis)) = &runtime_softmax_dims {
+    } else if let Some((_, axis)) = &runtime_rowop_dims {
         (Vec::new(), *axis)
     } else {
         crate::kernel_plan::transformer_recipe_shape(function, validation, op).ok_or_else(|| {
@@ -784,7 +753,7 @@ pub fn transformer_shape_signature(
         let dims = crate::tensor_type::tensor_dims(operand_ty, validation)
             .map_err(PlanMappingError::mapping)?;
         runtime_capable_dim_product(&dims)?
-    } else if runtime_softmax_dims.is_some() {
+    } else if runtime_rowop_dims.is_some() {
         crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT
     } else {
         literal_dim_product(&dims)?
@@ -890,7 +859,7 @@ pub fn transformer_shape_signature(
         signature.extra_inputs.push(ids_input);
         signature.output.binding = 2;
     }
-    if let Some((dims, _)) = &runtime_softmax_dims {
+    if let Some((dims, _)) = &runtime_rowop_dims {
         let input_binding = signature.input.binding;
         crate::abi::append_tensor_axis_extent_resources(
             &mut signature,
@@ -931,7 +900,8 @@ fn bind_rms_norm_affine_resources(
         )
     })?;
     let gamma_ty = function_local_ty(function, gamma_local)?;
-    let (gamma_element_ty, gamma_count) = data_flow_element_ty_and_count(gamma_ty, validation)?;
+    let (gamma_element_ty, gamma_count) =
+        data_flow_element_ty_and_count_or_runtime(gamma_ty, validation)?;
     let gamma_binding = if epsilon_local.is_some() { 2 } else { 1 };
     signature.extra_inputs.push(storage_input_with_local(
         gamma_binding,

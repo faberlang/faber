@@ -3,12 +3,14 @@
 //! `load_package_fhir` reads an envelope and delegates decoding, integrity checks, and coherent
 //! per-module arena reconstruction to `radix::module::hir::package::load_package`. The format
 //! belongs to `radix-hir-fhir`; package writing belongs to `radix::program::fhir`. Loading does
-//! not lex, parse, resolve, or analyze the original module sources.
+//! not lex, parse, resolve, or typecheck the original module sources. Device metadata collection
+//! does recompute effect summaries from the loaded HIR; loading is not a new source analysis.
 //!
 //! Adaptation consumes those loaded modules and their explicit local-link table to construct
-//! an `AnalyzedProgram`. `artifact_dir` anchors synthetic paths, not a source discovery walk.
-//! Unit-local IDs and their arenas stay together; linking/remapping belongs to `radix-program`.
-//! The adapter checks declared library names but neither locates nor verifies library contents.
+//! an `AnalyzedProgram`. `artifact_dir` anchors synthetic paths, not a source discovery walk or
+//! a filesystem containment check. Unit-local IDs and their arenas stay together; linking and
+//! remapping belong to `radix-program`. The adapter checks declared library names but neither
+//! locates nor verifies library contents, dependency versions, or package authenticity.
 //!
 //! Read/decode, frontmatter, dependency, and route-table failures return diagnostics, not partial
 //! packages. Graph reconstruction needs no source files, but duplicate-route diagnostics may
@@ -40,8 +42,11 @@ use std::path::{Path, PathBuf};
 ///
 /// The compiler loader accepts the current `MessagePack` package format, rejects legacy postcard
 /// envelopes, validates package/unit versions, module/link tables, source hashes, and unit
-/// integrity, then rebuilds each module's matching HIR, type, symbol, and analysis state. It also
-/// reconstructs device-body metadata. This wrapper reads only `path`; it does not adapt the graph.
+/// integrity, then rebuilds each module's matching HIR, type, symbol, and analysis state. Source
+/// hashes are compared between carried records, not recomputed from source files; they do not
+/// authenticate an artifact. Device metadata is recollected from HIR with empty canonical-MIR
+/// bodies, not loaded from a sidecar. This wrapper reads only `path` and does not adapt the graph.
+/// Entry-frontmatter text and declared dependency availability are not checked by this loader.
 ///
 /// # Errors
 /// Returns a file-associated package diagnostic on read failure. Decode, integrity, and unit
@@ -72,16 +77,21 @@ pub(crate) fn load_package_fhir(path: &Path) -> Result<LoadedHirPackage, Vec<Dia
 /// identities, and valid local links. This adapter does not enforce those preconditions: missing
 /// local-link targets are skipped. `artifact_dir` is joined with carried paths for node identity,
 /// entry, diagnostics, and placeholder library paths; it need not exist and is not canonicalized.
-/// Module-local semantic IDs are not merged or reallocated here.
+/// Callers supply trusted package-relative path spellings: joining does not reject absolute paths
+/// or parent traversal. Module-local semantic IDs are not merged or reallocated here.
 ///
 /// Local namespace exports come from each target's carried export-name list, all marked
 /// `Publica`; original per-name visibility tiers are not reconstructed. Library imports receive
 /// private visibility and default spans. File interfaces, templates, and accumulated diagnostics
-/// start empty, and the resolver has no configured library home. The route table includes local
-/// handlers only. No library is read, installed, or proved available by this operation.
+/// start empty, and the resolver has no configured library home, lock, or declared dependencies.
+/// Envelope identity and recollected package device metadata are not copied into the graph;
+/// per-module analysis facts remain attached to each node. Dependency rows are used only for
+/// name membership. The route table includes local handlers only. No library is read, installed,
+/// or proved available by this operation.
 ///
 /// The marked entry is the sole root when present; otherwise all nodes become roots in map
-/// order and `entry` is `None`. Downstream qualification, linking, and emission still apply.
+/// order and `entry` is `None`. That fallback supports manually constructed input; the compiler
+/// loader requires exactly one entry. Downstream qualification, linking, and emission still apply.
 /// Duplicate-route diagnostic rendering may attempt source reads at the synthetic paths;
 /// missing files do not prevent it from returning the route error.
 ///
@@ -198,8 +208,8 @@ pub(crate) fn loaded_package_to_analyzed(
         .clone()
         .map_or_else(|| nodes.keys().cloned().collect(), |id| vec![id]);
 
-    // No library resolver exists on rehydration: the table holds the
-    // package's own handlers only.
+    // Route ownership comes only from the loaded local analyses. Library handlers cannot be
+    // merged here because the adapter has not acquired or analyzed external library contents.
     let routes = radix::program::route_table::local_route_table(
         nodes
             .values()
@@ -256,7 +266,9 @@ fn validate_declared_dependencies(
 /// Both outer unit paths and inner target paths are joined to the same `artifact_dir` used for
 /// adaptation; neither is canonicalized or checked on disk. Every module gets an entry, even
 /// if its inner binding map is empty. The validated loader is expected to have rejected duplicate
-/// paths/bindings and missing targets; this projection itself performs no validation.
+/// paths/bindings and missing targets; this projection itself performs no validation. Repeated
+/// keys in manually constructed input overwrite earlier entries. Build this lookup before
+/// `loaded_package_to_analyzed` consumes the modules, using exactly the same path anchor.
 pub(crate) fn loaded_links_by_unit_path(
     loaded: &LoadedHirPackage,
     artifact_dir: &Path,
@@ -307,8 +319,10 @@ fn namespace_exports_for_loaded(
 /// `artifact_dir` for graph and link identities; no original local source tree is required.
 /// The compiler prepares/qualifies the package, links and lowers to validated MIR, constructs
 /// an in-memory FMIR package image, and runs it with device kernels refused. This wrapper does
-/// not write an image or invoke a generated-language toolchain. The host supplies arguments and
-/// receives program effects; preparation may resolve external libraries under downstream policy.
+/// not write an image or invoke a generated-language toolchain. `config` governs downstream
+/// preparation; loaded HIR is not reparsed with its reader locale. The host supplies arguments
+/// before entry execution and receives program effects. Preparation may resolve external
+/// libraries under downstream policy; device selection/admission is not performed on this route.
 ///
 /// # Errors
 /// Propagates adaptation, host-argument, package preparation/link/lowering, image construction,

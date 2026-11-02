@@ -1,4 +1,20 @@
-use super::LocalePack;
+use super::{LocalePack, known_diagnostic_codes, latin_locale_pack};
+use std::collections::BTreeSet;
+
+#[test]
+fn latin_scaffold_includes_uncatalogued_codegen_envelope() {
+    let pack = latin_locale_pack();
+    let codegen = &pack.diagnostics["CODEGEN001"];
+
+    let mut expected_codes = known_diagnostic_codes();
+    assert!(!expected_codes.contains("CODEGEN001"));
+    expected_codes.insert("CODEGEN001".to_string());
+    let scaffold_codes = pack.diagnostics.keys().cloned().collect::<BTreeSet<_>>();
+    assert_eq!(scaffold_codes, expected_codes);
+    assert_eq!(codegen.message, "CODEGEN001");
+    assert!(codegen.help.is_none());
+    assert!(codegen.issues.is_empty());
+}
 
 #[test]
 fn issue_only_diagnostic_parent_needs_no_message() {

@@ -1,11 +1,16 @@
 //! Shared TOML schema for the file named by `[target.<name>].bindings`.
 //!
-//! Decoding produces ordered route maps and optional shim metadata, rejecting
-//! unknown fields at every schema level. Missing maps are empty; no shim is
-//! required. Keys and target spellings are author-owned strings, not compiler
-//! vocabulary. Parsing does not check route existence, nonempty symbols, or
-//! path containment: `binding` owns verification and `library_link` resolves
-//! the package-level Rust shim when assembling linked library crates.
+//! The package manifest selects the target and binding-file path; this format
+//! carries no target tag of its own. Decoding produces ordered route maps and
+//! optional shim metadata, rejecting unknown fields in the manifest and its rows.
+//! Missing maps are empty; no shim is required. Keys and target spellings remain
+//! author-owned strings, not interned symbols or resolved definition identities.
+//!
+//! Parsing does not check route existence, nonempty symbols, or path containment.
+//! `binding` loads spellings or verifies them against analyzed declarations;
+//! `library_link` resolves the package-level Rust shim for linked library crates.
+//! Product emission can also consume per-stem shim overrides. Each consumer owns
+//! its target-specific interpretation and validation after this schema boundary.
 //!
 //! The text parser has no effects. The file reader performs UTF-8 filesystem
 //! I/O and converts read/schema failures into diagnostics without printing.
@@ -25,6 +30,8 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub(crate) struct BindingManifest {
     /// Declared function route (`provider:module.name`) to its target binding.
+    /// Nested module segments use `/`; parsing treats the whole key as opaque.
+    /// No rows means no function spellings, not a request for inferred bindings.
     #[serde(default)]
     pub(crate) functions: BTreeMap<String, FunctionBinding>,
 
@@ -46,8 +53,9 @@ pub(crate) struct BindingManifest {
 
     /// Per-stem shim overrides (`[shims.<stem>]`) for packages hosting more
     /// than one binding module. An empty map declares no overrides.
-    /// This schema retains the entries, but `binding` and `library_link`
-    /// currently consult only the package-level `shim`.
+    /// Product emission may select one instead of the package-level shim;
+    /// `binding` and Rust `library_link` currently consult only `shim`.
+    /// Neither stem validity nor override precedence is enforced by decoding.
     #[serde(default)]
     pub(crate) shims: BTreeMap<String, ShimBinding>,
 }
@@ -82,7 +90,10 @@ pub(crate) struct TypeBinding {
     pub(crate) symbol: String,
 }
 
-/// A runtime shim source path, relative to the package root.
+/// A runtime shim source path, intended to be relative to the package root.
+///
+/// Deserialization accepts any string, including empty or escaping paths; this
+/// type alone does not establish that it is safe to join or include as source.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ShimBinding {

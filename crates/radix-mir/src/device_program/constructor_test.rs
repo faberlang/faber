@@ -1365,7 +1365,11 @@ fn build_in_place_update(
 /// A reader writes an unrelated result, then a later writer replaces its
 /// input. The writer is declared first so only host call order can put the
 /// read before the overwrite; no data-flow edge connects the two launches.
-fn independent_reuse_functions(types: &mut TypeTable, interner: &mut Interner) -> Vec<MirFunction> {
+fn independent_reuse_functions(
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    writer_output_local: u32,
+) -> Vec<MirFunction> {
     let r4 = rank1_tensor_ty(types, 4);
     let vacuum = vacuum_ty(types);
     let writer = device_function(
@@ -1406,9 +1410,17 @@ fn independent_reuse_functions(types: &mut TypeTable, interner: &mut Interner) -
         3,
         interner,
         "main",
-        &[(20, "old", r4), (21, "replacement", r4), (22, "stage", r4)],
+        &[
+            (20, "old", r4),
+            (21, "replacement", r4),
+            (22, "stage", r4),
+            (23, "new", r4),
+        ],
         &[],
-        vec![host_call_into(2, &[20], 22), host_call_into(1, &[21], 20)],
+        vec![
+            host_call_into(2, &[20], 22),
+            host_call_into(1, &[21], writer_output_local),
+        ],
         None,
         Vec::new(),
         vacuum,
@@ -1421,7 +1433,25 @@ fn build_independent_reuse()
 -> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
-    let functions = independent_reuse_functions(&mut types, &mut interner);
+    let functions = independent_reuse_functions(&mut types, &mut interner, 20);
+    let validated = validated(&types, functions);
+    build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .map(|(program, semantics, _)| (program, semantics))
+}
+
+fn build_disjoint_host_order()
+-> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let functions = independent_reuse_functions(&mut types, &mut interner, 23);
     let validated = validated(&types, functions);
     build_device_program(
         &validated,
@@ -1486,6 +1516,58 @@ fn sequential_buffer_reuse_orders_independent_calls_before_overwrite() {
     program
         .validate_with_semantics(&semantics)
         .expect("the ordered roots and their initialization validate together");
+}
+
+#[test]
+fn host_order_candidates_require_a_shared_buffer_with_a_write() {
+    let (mut program, _) = build_independent_reuse().expect("shared-buffer fixture builds");
+    assert_eq!(
+        super::constructor::host_order_candidate_pairs(&program),
+        BTreeSet::from([(LaunchId(1), LaunchId(2)), (LaunchId(2), LaunchId(1))]),
+        "shared read/write access is a host-order candidate"
+    );
+
+    let reader = program
+        .kernels
+        .iter()
+        .find(|kernel| kernel.function == MirFunctionId(2))
+        .expect("reader kernel");
+    let shared_buffer = reader
+        .resources
+        .iter()
+        .find(|resource| resource.access == MirKernelResourceAccess::Read)
+        .expect("reader consumes old")
+        .buffer
+        .id;
+    let writer = program
+        .kernels
+        .iter_mut()
+        .find(|kernel| kernel.function == MirFunctionId(1))
+        .expect("writer kernel");
+    writer
+        .resources
+        .iter_mut()
+        .find(|resource| resource.buffer.id == shared_buffer)
+        .expect("writer overwrites old")
+        .access = MirKernelResourceAccess::Read;
+    assert!(
+        super::constructor::host_order_candidate_pairs(&program).is_empty(),
+        "read/read sharing is not an overwrite hazard"
+    );
+}
+
+#[test]
+fn host_call_order_does_not_order_disjoint_buffers() {
+    let (program, _) = build_disjoint_host_order().expect("disjoint calls build");
+    assert_eq!(
+        program
+            .launches
+            .iter()
+            .map(|launch| (launch.id.0, launch.kernel_index))
+            .collect::<Vec<_>>(),
+        vec![(1, 0), (2, 1)],
+        "disjoint calls retain deterministic declaration order, not host-call order"
+    );
 }
 
 /// `fwd(w, y)` then `upd(y, w)` in a host loop: `fwd` reads the `w` that `upd`

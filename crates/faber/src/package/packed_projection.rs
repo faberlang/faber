@@ -8,7 +8,9 @@
 //! Inputs are element counts and an already decoded storage-layout enum.
 //! Selection preserves those counts but does not validate buffer lengths or
 //! packed-block alignment. It constructs a plan only: no tensors are loaded,
-//! expanded, dispatched, or checked against a device's capabilities here.
+//! expanded, dispatched, or checked against a device's capabilities here. The
+//! caller still owns plan validation and resource/target admission; returning a
+//! plan establishes neither. `radix_mir::kernel_plan` owns the plan invariants.
 
 use radix_mir::MirScalarLayout;
 use radix_mir::abi::PackedStorageLayout;
@@ -37,7 +39,9 @@ pub struct PackedProjectionOp {
 /// Entries are query/key/value, attention output, feed-forward gate/up/down,
 /// then logits. Shapes use nine tokens, hidden width 960, head width 64,
 /// feed-forward width 2560, and vocabulary size 49152. These are individual
-/// matrix shapes, not a complete model graph or a model-file shape check.
+/// matrix shapes, not a complete model graph or a model-file shape check. The
+/// tests pin Q5_0 selection and total-weight block divisibility for every entry;
+/// they do not prove a device can execute these projections or load that model.
 pub const DENSE_PROJECTIONS: &[PackedProjectionOp] = &[
     PackedProjectionOp {
         name: "attn_q",
@@ -95,7 +99,10 @@ pub const DENSE_PROJECTIONS: &[PackedProjectionOp] = &[
 /// Both dense operand scalar layouts are supplied as F32. The name is ignored
 /// and the dimensions are copied without checking positivity, packed-block
 /// divisibility, buffer sizes, or runtime support. Callers must establish those
-/// conditions before executing the plan; selection itself is infallible.
+/// conditions and call `CollectionKernelPlan::validate` before execution;
+/// selection itself is infallible and does not validate the returned recipe.
+/// Dense F32 retains the supplied operand layouts; a quantized payload carries
+/// the stored layout and logical dimensions, not buffer ownership or bytes.
 #[must_use]
 pub fn admit_packed_projection(
     op: PackedProjectionOp,
