@@ -1382,6 +1382,9 @@ fn holds_bits(ty: TypeId, types: &TypeTable, depth: u8) -> Option<radix_types::B
     }
     match types.get(ty) {
         Type::Bits(width) => Some(*width),
+        // A bounded byte buffer is `list<b8, N>`: the b8 element is implied by
+        // the carrier itself, so its values take the bit-token display.
+        Type::BoundedOcteti { .. } => Some(radix_types::BitsWidth::B8),
         _ => holds_bits(wrapped_element(ty, types)?, types, depth + 1),
     }
 }
