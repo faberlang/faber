@@ -328,6 +328,9 @@ impl<'a> LoweringContextMaps<'a> {
                 optional_struct_fields: FxHashMap::default(),
                 nullable_struct_fields: FxHashMap::default(),
                 opaque_structs: FxHashSet::default(),
+                sermo_def: None,
+                meus_def: None,
+                tuus_def: None,
                 json_struct_field_keys: FxHashMap::default(),
                 variant_parents: FxHashMap::default(),
                 enum_variants: FxHashMap::default(),
@@ -579,14 +582,17 @@ impl<'a> LoweringContextMaps<'a> {
         match self.interner.resolve(strukt.name) {
             "sermo" => {
                 self.sermo_def = Some(def_id);
+                self.validation.sermo_def = Some(def_id);
                 self.validation.opaque_structs.insert(def_id);
             }
             "meus" => {
                 self.meus_def = Some(def_id);
+                self.validation.meus_def = Some(def_id);
                 self.validation.opaque_structs.insert(def_id);
             }
             "tuus" => {
                 self.tuus_def = Some(def_id);
+                self.validation.tuus_def = Some(def_id);
                 self.validation.opaque_structs.insert(def_id);
             }
             "scrinium" => {
