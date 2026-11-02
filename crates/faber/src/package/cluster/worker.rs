@@ -1850,12 +1850,12 @@ fn dispatch_ready(
 /// failed channel belongs to the coordinator. Faults carry category/call IDs, not local text.
 fn serve_channel(
     mut channel: Channel,
-    config: ClusterWorkerConfig,
+    config: &ClusterWorkerConfig,
     build: Digest,
-    state: Arc<Mutex<WorkerState>>,
-    stop: Arc<AtomicBool>,
+    state: &Arc<Mutex<WorkerState>>,
+    stop: &Arc<AtomicBool>,
 ) -> Result<(), String> {
-    let identity = authorize(&mut channel, &config, build, true)?;
+    let identity = authorize(&mut channel, config, build, true)?;
     let first = channel.receive().map_err(|error| error.to_string())?;
     if !matches!(first.message, Message::Admit(_)) {
         return Err("worker channel did not begin with admission".to_owned());
@@ -1866,7 +1866,7 @@ fn serve_channel(
     }
     channel
         .send(&response(
-            &config,
+            config,
             first.request,
             Message::Admitted(config.admission(own, build)?),
         ))
@@ -1901,20 +1901,20 @@ fn serve_channel(
                     Message::Closed
                 };
                 channel
-                    .send(&response(&config, request, message))
+                    .send(&response(config, request, message))
                     .map_err(|error| error.to_string())?;
                 return Ok(());
             }
             Message::SubmitBatch { launches } => {
                 channel
-                    .send(&response(&config, request, Message::Accepted { request }))
+                    .send(&response(config, request, Message::Accepted { request }))
                     .map_err(|error| error.to_string())?;
-                match execute_batch(&state, launches) {
+                match execute_batch(state, launches) {
                     Ok(completed) => {
                         for completion in completed {
                             channel
                                 .send(&response(
-                                    &config,
+                                    config,
                                     request,
                                     Message::Completed { completion },
                                 ))
@@ -1924,7 +1924,7 @@ fn serve_channel(
                     Err(error) => {
                         channel
                             .send(&response(
-                                &config,
+                                config,
                                 request,
                                 Message::Fault {
                                     code: error.error.fault_code(FaultCode::Execution),
@@ -1942,7 +1942,7 @@ fn serve_channel(
             Message::BeginTransfer(transfer) => {
                 if transfer.destination.worker == config.worker {
                     let messages = match dispatch_ready(
-                        &state,
+                        state,
                         request,
                         Message::Transfer(transfer),
                         Duration::from_millis(config.timeout_ms),
@@ -1951,7 +1951,7 @@ fn serve_channel(
                         Err(error) => {
                             channel
                                 .send(&response(
-                                    &config,
+                                    config,
                                     request,
                                     Message::Fault {
                                         code: error.fault_code(FaultCode::Dependency),
@@ -1964,22 +1964,22 @@ fn serve_channel(
                         }
                     };
                     channel
-                        .send(&response(&config, request, Message::Accepted { request }))
+                        .send(&response(config, request, Message::Accepted { request }))
                         .map_err(|error| error.to_string())?;
                     for message in messages {
                         channel
-                            .send(&response(&config, request, message))
+                            .send(&response(config, request, message))
                             .map_err(|error| error.to_string())?;
                     }
                 } else {
                     // Snapshot and lease before acceptance: after the acknowledgement,
                     // the coordinator can submit disjoint work while this channel sends bytes.
-                    let (snapshot, lease) = match snapshot_transfer(&state, &config, &transfer) {
+                    let (snapshot, lease) = match snapshot_transfer(state, config, &transfer) {
                         Ok(snapshot) => snapshot,
                         Err(error) => {
                             channel
                                 .send(&response(
-                                    &config,
+                                    config,
                                     request,
                                     Message::Fault {
                                         code: error.fault_code(FaultCode::Dependency),
@@ -1992,15 +1992,14 @@ fn serve_channel(
                         }
                     };
                     channel
-                        .send(&response(&config, request, Message::Accepted { request }))
+                        .send(&response(config, request, Message::Accepted { request }))
                         .map_err(|error| error.to_string())?;
-                    let result =
-                        send_snapshot_to_peer(&state, &config, build, &transfer, &snapshot);
+                    let result = send_snapshot_to_peer(state, config, build, &transfer, &snapshot);
                     drop(lease);
                     match result {
                         Ok(()) => channel
                             .send(&response(
-                                &config,
+                                config,
                                 request,
                                 Message::Completed {
                                     completion: transfer.completion,
@@ -2010,7 +2009,7 @@ fn serve_channel(
                         Err(error) => {
                             channel
                                 .send(&response(
-                                    &config,
+                                    config,
                                     request,
                                     Message::Fault {
                                         code: FaultCode::Dependency,
@@ -2027,14 +2026,14 @@ fn serve_channel(
             Message::Transfer(transfer) => {
                 let result = if transfer.destination.worker == config.worker {
                     dispatch_ready(
-                        &state,
+                        state,
                         request,
                         Message::Transfer(transfer.clone()),
                         Duration::from_millis(config.timeout_ms),
                     )
                     .map(|_| ())
                 } else {
-                    transfer_to_peer(&state, &config, build, &transfer)
+                    transfer_to_peer(state, config, build, &transfer)
                 };
                 let message = match result {
                     Ok(()) => Message::Completed {
@@ -2050,7 +2049,7 @@ fn serve_channel(
                     }
                 };
                 channel
-                    .send(&response(&config, request, message))
+                    .send(&response(config, request, message))
                     .map_err(|error| error.to_string())?;
             }
             message => {
@@ -2060,7 +2059,7 @@ fn serve_channel(
                     _ => FaultCode::Execution,
                 };
                 let result = dispatch_ready(
-                    &state,
+                    state,
                     request,
                     message,
                     Duration::from_millis(config.timeout_ms),
@@ -2078,7 +2077,7 @@ fn serve_channel(
                 };
                 for message in messages {
                     channel
-                        .send(&response(&config, request, message))
+                        .send(&response(config, request, message))
                         .map_err(|error| error.to_string())?;
                 }
             }
@@ -2114,7 +2113,7 @@ impl Drop for ChannelPermit {
 /// or readiness-address lookup) and accepted-channel timeout configuration failures as text.
 /// Runtime and protocol failures during service are reported through faults and/or stderr,
 /// not collected into this return value. Cleanup is best-effort, not an execution rollback.
-pub(crate) fn run_worker(config: ClusterWorkerConfig) -> Result<(), String> {
+pub(crate) fn run_worker(config: &ClusterWorkerConfig) -> Result<(), String> {
     config.validate()?;
     let build = executable_digest()?;
     let state = Arc::new(Mutex::new(WorkerState::new(config.clone())?));
@@ -2173,9 +2172,7 @@ pub(crate) fn run_worker(config: ClusterWorkerConfig) -> Result<(), String> {
                         member.worker.0 == 0
                             && member.certificate_sha256 == channel.peer_certificate()
                     });
-                    if let Err(error) =
-                        serve_channel(channel, config, build, state.clone(), stop.clone())
-                    {
+                    if let Err(error) = serve_channel(channel, &config, build, &state, &stop) {
                         eprintln!("worker channel ended: {error}");
                         if coordinator {
                             state.lock().unwrap_or_else(PoisonError::into_inner).close();
