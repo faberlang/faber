@@ -4346,6 +4346,58 @@ help = "arguments के बाद `{scriptum}` call को ')' से बंद
 [diagnostics.PKG001]
 message = "पैकेज बिल्ड विफल"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "क्लस्टर कॉन्फ़िगरेशन अमान्य है: {detail}"
+help = "वर्कर की पहचान, डिवाइस वर्ग, विभाजन संख्या और संसाधन बजट जाँचें।"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host होस्ट {arch}-{os} को समर्थन नहीं देता"
 help = "llvm-host केवल aarch64 या x86_64 के macOS और Linux पर नेटिव रूप से बिल्ड करता है; समर्थित होस्ट पर बिल्ड करें या कोई दूसरा लक्ष्य चुनें"
