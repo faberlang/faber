@@ -4,24 +4,29 @@
 //! consumes analyzed receiver types plus `context.rs` method-target and interface-implementor maps,
 //! and emits narrowing temporaries and explicit CFG arms. `runtime.rs` calls the method path;
 //! `place.rs` and assignment lowering in `lower.rs` call the union field paths. Semantic checking
-//! owns common member signatures/types; this file does not recompute the overlap.
+//! owns common member signatures/types; this file does not recompute the overlap. This is dispatch
+//! over structural `Type::Union` alternatives or an interface's implementors, not enum-variant
+//! matching; pattern dispatch lives in `discerne.rs`. No vtable is built here.
 //!
 //! The member set must be nonempty and cover the receiver's possible runtime types. All but the
 //! last member are tested; the last is the default arm, relying on that coverage instead of adding
 //! an unreachable mismatch edge. Interface dispatch uses the collected implementor set, including
-//! registered imports, not dynamic implementor discovery. Dispatch enters on an open builder
-//! frontier; type/symbol/definition IDs must match its arenas and context maps. Receiver and
-//! argument HIR are lowered before the type tests, but existing places are reused, not snapshotted
-//! against later mutation. Target lookup is completed before method-call evaluation starts, so a
-//! missing target declines the route without emitting a partial receiver/argument evaluation.
+//! registered imports, not dynamic implementor discovery. That collected set must be complete for
+//! values reaching this function; missing an implementor would invalidate the untested default arm.
+//! Dispatch enters on an open builder frontier; type/symbol/definition IDs must match its arenas
+//! and context maps. Receiver and argument HIR are lowered before the type tests, but existing
+//! places are reused, not snapshotted against later mutation. Target lookup precedes method-call
+//! evaluation, so a missing target declines the route without emitting a partial evaluation.
 //! Successful arms carry non-vacuum results through shared temporary storage rather than
 //! block-local value IDs.
 //!
 //! Field writes update the narrowed value and then write it back to the receiver place, preserving
 //! stores when narrowing copies a value. Entry points return nested options so callers distinguish
-//! an unhandled receiver from a selected route that failed. Failures may retain partial MIR and
-//! diagnostics; there is no rollback. All effects here are construction of MIR and builder state,
-//! with no I/O or method execution. `lower.rs` later assembles and validates the resulting CFG.
+//! an unhandled receiver from a selected route with no usable result. Another route may be tried
+//! only for outer `None`; `Some(None)` must be propagated without reevaluating its HIR inputs.
+//! Failure or divergence may retain partial MIR and diagnostics; there is no rollback. All effects
+//! here are construction of MIR and builder state, with no I/O or method execution. `lower.rs`
+//! later assembles and validates the resulting CFG.
 
 #[allow(clippy::wildcard_imports)]
 // Shared builder operations and HIR/MIR vocabulary are defined by the parent lowering module.
@@ -97,9 +102,12 @@ impl FunctionBuilder<'_> {
     /// `result_ty` on its open path. Runtime execution chooses only one arm; the callback itself runs
     /// for every constructed alternative. Non-vacuum results use one shared temporary; vacuum
     /// returns a unit constant. The join is selected only when an arm reaches it; otherwise it is
-    /// sealed unreachable.
+    /// sealed unreachable. Narrowing assigns the original place to a member-typed temporary; the
+    /// type test and exhaustive-default invariant justify that assignment, not a runtime conversion
+    /// emitted by this helper.
     ///
-    /// `None` propagates callback failure without rolling back blocks or assignments.
+    /// `None` propagates a callback's absence of an operand without rolling back construction;
+    /// its cause may be a diagnosed failure or a control transfer that has no normal value.
     ///
     /// # Panics
     /// With overflow checks enabled, an empty member list panics when computing the last index;
@@ -174,15 +182,19 @@ impl FunctionBuilder<'_> {
     ///
     /// All method targets must exist before the receiver and arguments are evaluated. The receiver
     /// is lowered once, then call arguments once in their normal order; each arm reuses those
-    /// operands with its narrowed receiver prepended. Argument names/defaults/spreads must already
-    /// be resolved to the positional layout expected by `lower_hir_call_args`. `conversion` is an
-    /// optional analyzed error conversion passed to each definition call for propagation to a
-    /// declared error channel; `None` leaves conversion selection to ordinary call lowering.
+    /// operands with its narrowed receiver prepended. The member owner, rather than a union-wide
+    /// method name, selects the definition. No explicit generic arguments are passed by this path;
+    /// any specialization must be recoverable by ordinary definition-call lowering.
+    /// Argument names/defaults/spreads must already be resolved to the positional layout expected
+    /// by `lower_hir_call_args`. `conversion` is an optional analyzed error conversion passed to
+    /// each definition call for propagation to a declared error channel; `None` leaves conversion
+    /// selection to ordinary call lowering.
     ///
     /// # Errors
     /// Outer `None` means this route could not select members/targets (including absent receiver
     /// type), so the caller may try other routes. `Some(None)` means the route was selected but
-    /// receiver, argument, result-type, or arm lowering failed; do not retry another route.
+    /// receiver, argument, result-type, or arm lowering produced no usable result; do not retry
+    /// another route. This includes child divergence without a diagnostic.
     /// `Some(Some(value))` is the shared result, or unit for vacuum. Child errors and partial MIR
     /// are retained; lookup failures before selection do not themselves add a diagnostic. Methods
     /// use ordinary definition-call error routing inside each arm, so a failable method can add
@@ -239,8 +251,10 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     /// Outer `None` requests another route for an absent receiver type or unrecognized union.
-    /// `Some(None)` is failure after selection; successful `Some(Some(value))` reads the joined
-    /// result. Child diagnostics and partial construction remain.
+    /// `Some(None)` is failure or child divergence after selection; successful `Some(Some(value))`
+    /// reads the joined result. Child diagnostics and partial construction remain. This route reads
+    /// the field into joined storage; it does not expose a writable field place that outlives the
+    /// narrowing arm.
     pub(super) fn lower_union_field_read(
         &mut self,
         object: &HirExpression,
@@ -272,8 +286,9 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     /// Outer `None` means non-field input, absent receiver type, or an unrecognized nominal union.
-    /// `Some(None)` means selected-route failure with partial MIR/errors retained. Success returns
-    /// `Some(Some(Unit))`, an effect-only result rather than the stored field value.
+    /// `Some(None)` means selected-route failure or child divergence, with partial MIR/errors
+    /// retained. Success returns `Some(Some(Unit))`, an effect-only result rather than the stored
+    /// field value.
     pub(super) fn lower_union_field_assign(
         &mut self,
         lhs: &HirExpression,
@@ -307,6 +322,7 @@ impl FunctionBuilder<'_> {
                 field.projections.push(MirProjection::Field(name));
                 builder.assign(field, value.clone(), field_ty, span);
                 // Narrowing may copy the member; storing just its field need not mutate the union.
+                // Preserve the whole narrowed value, including every field the RHS did not target.
                 builder.assign(writeback.clone(), MirOperand::Place(narrowed), union_ty, span);
                 Some(MirOperand::Constant(MirConstant::Unit))
             }),
