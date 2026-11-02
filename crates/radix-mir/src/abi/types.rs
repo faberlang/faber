@@ -1,3 +1,20 @@
+//! Backend-neutral function, intrinsic, kernel-signature, and reflection data.
+//!
+//! These records carry semantic types and function-local IDs from MIR to ABI
+//! consumers; they do not define a target calling convention or validate a program.
+//! A `MirType` or local ID is meaningful only with its originating program/function
+//! and validation arenas. Plain public fields and deserialization do not enforce
+//! signature, binding, or stage-I/O consistency: use the constructors and checks in
+//! `abi/signature.rs`, `abi/reflection.rs`, and `crate::shader_contract`.
+//!
+//! Function snapshots preserve parameter order. Runtime classification depends only
+//! on the intrinsic variant, not its argument types or a target's implementation.
+//! Kernel signatures separate resource roles from invocation builtins; reflection
+//! adds host-readable layouts, stage interfaces, and launch facts. Resource binding
+//! numbers, rather than vector positions, identify slots. Constructing/classifying
+//! these values only allocates local data; errors are produced by the neighbouring
+//! ABI checks, and this file performs no file I/O, tool execution, or device work.
+
 use crate::{
     MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirRuntimeCall, MirType,
     shader_contract::ShaderStageIoRole,
@@ -12,21 +29,36 @@ use super::{
     MirVertexInputFormat, MirWorkgroupSize,
 };
 
+/// Ordered MIR signature snapshot for consumers choosing a callable representation.
+///
+/// This omits parameter access modes, names, and body facts. It is not a physical
+/// register/stack layout and does not prove that any target can call the function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirFunctionAbi {
+    /// Function identity in the originating MIR program.
     pub function: MirFunctionId,
+    /// Parameters in declaration order; empty for a parameterless function.
     pub params: Vec<MirFunctionAbiParam>,
+    /// Normal-result type, including the semantic void type when no value is returned.
     pub return_ty: MirType,
+    /// Alternate-exit result type; `None` means no declared error channel.
     pub error_ty: Option<MirType>,
 }
 
+/// One declared parameter, retaining its function-local storage identity and type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirFunctionAbiParam {
+    /// Local slot bound by the parameter in the originating function.
     pub local: MirLocalId,
+    /// Carried semantic type and optional layout handle; resolve in the matching arenas.
     pub ty: MirType,
 }
 
 impl MirFunctionAbi {
+    /// Copy the signature fields without validation or arena remapping.
+    ///
+    /// Parameter order and type/layout handles are preserved exactly. The caller must
+    /// keep the originating program and type/layout tables coherent with this snapshot.
     #[must_use]
     pub fn from_function(function: &MirFunction) -> Self {
         Self {
@@ -45,15 +77,24 @@ impl MirFunctionAbi {
     }
 }
 
+/// Purpose of a runtime-helper ABI, independent of target availability.
+///
+/// `from_intrinsic` currently produces only core-semantics or host-integration
+/// categories; the other categories remain available to consumers constructing data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirRuntimeAbiKind {
+    /// Implements a language value operation or semantic check.
     CoreSemantics,
+    /// Requires a host-facing service or orchestration boundary.
     HostIntegration,
+    /// Reserved classification for runtime support used by probes.
     ProbeScaffolding,
+    /// Explicitly opaque runtime integration rather than a known semantic helper.
     IntentionalOpaqueRuntime,
 }
 
 impl MirRuntimeAbiKind {
+    /// Return the fixed kebab-case diagnostic category name; no locale lookup occurs.
     #[must_use]
     pub fn slug(self) -> &'static str {
         match self {
@@ -65,48 +106,95 @@ impl MirRuntimeAbiKind {
     }
 }
 
+/// Intrinsic family used to group runtime ABI declarations and refusals.
+///
+/// A family is not an external symbol name or a guarantee of backend support.
+/// Several intrinsic variants may share one family; their detailed signatures remain
+/// owned by MIR intrinsic validation and the consuming runtime/emitter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirRuntimeAbiFamily {
+    /// Host diagnostic output.
     RuntimeDiagnostic,
+    /// Assertion checks.
     RuntimeAssert,
+    /// String and value formatting.
     RuntimeFormat,
+    /// Value conversion.
     RuntimeConvert,
+    /// Collection and tensor collection operations.
     RuntimeCollection,
+    /// Atomic load/store and read-modify-write operations.
     RuntimeAtomic,
+    /// Unconditional panic, with no normal result.
     RuntimePanic,
+    /// Host provider dispatch.
     RuntimeProvider,
+    /// Sermo channel operations, opening, and opener configuration.
     RuntimeSermo,
+    /// Host input, including both line reads and whole-input reads.
     RuntimeReadLine,
+    /// Async suspension or generator yield.
     RuntimeCede,
+    /// Device error-delivery block markers.
     RuntimeDeviceBlock,
+    RuntimeEligibilityScope,
     RuntimeGpuBuiltin,
+    /// Cursor-call materialization for iteration.
     RuntimeCursorStream,
+    /// Gradient-related host operations.
     RuntimeGradient,
+    /// Runtime value-variant predicates.
     RuntimeTypeCheck,
+    /// Tensor shape compatibility checks.
     RuntimeTensorShapeCheck,
+    /// Tensor shape-size computation.
     RuntimeTensorShapeSize,
+    /// Edge-policy resolution for lazy shifted tensor views.
     RuntimeTensorLimes,
+    /// Declared distributed and whole-grid reductions.
     RuntimeFilumReduce,
+    /// Ordered whole-source prefix operations.
     RuntimeScan,
+    /// Value duplication requested by the copy marker.
     RuntimeDuplicate,
+    /// Elementwise lifting of scalar operators over tensors.
     RuntimeTensorLift,
+    /// Floating-point exponentiation.
     RuntimePow,
+    /// Deferred vector operations that must be expanded before execution.
     RuntimeVectorOp,
 }
 
+/// Coarse ABI classification of an intrinsic, without inspecting its operands.
+///
+/// This record is descriptive, not a complete signature or a lowerability verdict.
+/// In particular, deferred vector operations still receive a family even though
+/// validation requires their expansion before execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirRuntimeAbi {
+    /// Declaration/refusal grouping for this intrinsic.
     pub family: MirRuntimeAbiFamily,
+    /// Whether the helper implements semantics or integrates with a host service.
     pub category: MirRuntimeAbiKind,
+    /// Whether this classification has no normal result. `false` does not prove a
+    /// particular result type or require every call to retain its result.
     pub returns_void: bool,
 }
 
 impl MirRuntimeAbi {
+    /// Classify `call.intrinsic`; arguments and the declared return type are not checked.
+    ///
+    /// Equivalent to `from_intrinsic` and does not execute or register a helper.
     #[must_use]
     pub fn from_call(call: &MirRuntimeCall) -> Self {
         Self::from_intrinsic(&call.intrinsic)
     }
 
+    /// Classify every intrinsic variant without consulting a target or type table.
+    ///
+    /// Only atomic store is void within the atomic family; diagnostics, assertions,
+    /// panic, and tensor shape checks are also void. Other families are recorded as
+    /// non-void here, even when finer operation-specific behavior needs another check.
     #[must_use]
     pub fn from_intrinsic(intrinsic: &MirIntrinsic) -> Self {
         let (family, category, returns_void) = match intrinsic {
@@ -165,6 +253,11 @@ impl MirRuntimeAbi {
                 MirRuntimeAbiKind::HostIntegration,
                 false,
             ),
+            MirIntrinsic::EligibilityScope(_) => (
+                MirRuntimeAbiFamily::RuntimeEligibilityScope,
+                MirRuntimeAbiKind::CoreSemantics,
+                false,
+            ),
             MirIntrinsic::DeviceBlock(_) => (
                 MirRuntimeAbiFamily::RuntimeDeviceBlock,
                 MirRuntimeAbiKind::CoreSemantics,
@@ -205,8 +298,8 @@ impl MirRuntimeAbi {
                 MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),
-            // SFR-5: the filum sum declaration is core semantics (the plan
-            // pass resolves it); host lanes reject it by target policy.
+            // Collective arithmetic is core semantics, independently of which
+            // reduction forms a particular planner or executor implements.
             MirIntrinsic::FilumReduce(_) => (
                 MirRuntimeAbiFamily::RuntimeFilumReduce,
                 MirRuntimeAbiKind::CoreSemantics,
@@ -217,29 +310,23 @@ impl MirRuntimeAbi {
                 MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),
-            // `copy` marker duplication is core value semantics.
             MirIntrinsic::Duplicate => (
                 MirRuntimeAbiFamily::RuntimeDuplicate,
                 MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),
-            // K4: elementwise operator lift over tensors; the runner is the
-            // reference, other lanes reject it.
             MirIntrinsic::TensorLift(_) => (
                 MirRuntimeAbiFamily::RuntimeTensorLift,
                 MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),
-            // IEEE pow over fractus: the runner is the reference, other lanes
-            // reject it until the target carry.
             MirIntrinsic::Pow => (
                 MirRuntimeAbiFamily::RuntimePow,
                 MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),
-            // A deferred vector op is expanded before any executor runs;
-            // validation rejects a survivor, so no lane dispatches this
-            // family.
+            // Classification is total, not an admission gate: an unexpanded vector
+            // operation still has an ABI family, but validation rejects a survivor.
             MirIntrinsic::VectorOp(_) => (
                 MirRuntimeAbiFamily::RuntimeVectorOp,
                 MirRuntimeAbiKind::CoreSemantics,
@@ -254,44 +341,55 @@ impl MirRuntimeAbi {
     }
 }
 
+/// Target-neutral compute-kernel resource and launch contract.
+///
+/// ABI synthesis in `abi/signature.rs` checks supported MIR entry shapes. Inputs,
+/// outputs, and accumulation state are separated by role; `resources()` visits role
+/// order, while `resources_by_binding()` visits binding order. Public construction
+/// does not enforce distinct slots, valid counts, or storage-buffer capacity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirKernelSignature {
+    /// Kernel identity in the originating MIR program.
     pub function: MirFunctionId,
+    /// First input resource; the supported signature shapes require one.
     pub input: MirKernelResource,
+    /// Remaining input resources, including auxiliary extent/fault metadata when added.
     pub extra_inputs: Vec<MirKernelResource>,
+    /// First output resource, or first tuple-result element for a result-tuple kernel.
     pub output: MirKernelResource,
-    /// S3-A1: additional output resources of a **result-tuple** kernel
-    /// contract (the tuple elements after the first), in tuple order.
-    /// `output` is the first tuple element; every output binds to a DISTINCT
-    /// slot, so a backward companion's N gradient outputs each get their own
-    /// output binding. Empty for single-output kernels.
+    /// Additional output resources in tuple or declared output-parameter order.
+    /// Empty for a single output; ABI synthesis gives each output a distinct binding.
     pub extra_outputs: Vec<MirKernelResource>,
-    /// S3-A1: accumulation-buffer resources — read-write device state a
-    /// kernel accumulates into across the grid, bound after the outputs.
-    /// Populated by the companion-aware materializer (S3-A2) when partial
-    /// gradients accumulate; empty for kernels without accumulation.
+    /// Read-write resources accumulated across invocations, after outputs in role
+    /// order. Empty when no companion accumulation state is attached.
     pub accumulation_buffers: Vec<MirKernelResource>,
+    /// Declared parameters supplied by device invocation builtins rather than buffers.
     pub builtin_inputs: Vec<MirKernelBuiltinInput>,
+    /// Builtin dependencies discovered in the kernel body, separate from parameters.
     pub called_builtins: Vec<MirKernelBuiltin>,
+    /// Threads per workgroup on each axis, before any consumer policy override.
     pub workgroup: MirWorkgroupSize,
+    /// Per-axis dispatch contract. Most operations count thread coverage; matmul
+    /// families count tiles/workgroups. Use collection-aware launch helpers.
     pub dispatch_size: MirKernelDispatchSize,
 }
 
-/// Backend-neutral storage-buffer binding capacity for one kernel.
+/// Named storage-buffer capacity selected by an ABI consumer.
 ///
-/// The shared ABI consumes this record rather than teaching every lane one
-/// limit. The default is the conservative minimum across admitted lanes;
-/// lane-owned records may carry a higher capacity when that lane admits it.
+/// A record only describes a limit; constructing it does not query a device or enforce
+/// the limit. Shared callers use the conservative default unless given another record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StorageBufferLimitRecord {
-    /// Human-readable lane identity for typed diagnostics.
+    /// Human-readable target identity included in non-default diagnostics.
     pub lane: &'static str,
-    /// Maximum number of storage-buffer bindings in one kernel.
+    /// Maximum admitted storage-buffer count for one kernel, inclusive.
     pub max_storage_buffers: usize,
 }
 
 impl StorageBufferLimitRecord {
-    /// Construct a lane-owned storage-buffer limit record.
+    /// Construct a capacity record without checking target identity or capacity.
+    ///
+    /// Zero is allowed and admits only signatures with no storage-buffer bindings.
     #[must_use]
     pub const fn new(lane: &'static str, max_storage_buffers: usize) -> Self {
         Self {
@@ -300,14 +398,16 @@ impl StorageBufferLimitRecord {
         }
     }
 
-    /// Whether a signature with `buffer_count` storage buffers fits this lane.
+    /// Test the supplied count against the inclusive capacity; no resources are inspected.
     #[must_use]
     pub const fn admits(self, buffer_count: usize) -> bool {
         buffer_count <= self.max_storage_buffers
     }
 
-    /// Phrase used by diagnostics while preserving the established default
-    /// Metal/conservative-minimum wording byte-for-byte.
+    /// Format the capacity for diagnostics, naming custom targets explicitly.
+    ///
+    /// Exact equality with the default or Metal record preserves the shorter wording;
+    /// this decision compares both the identity string and numeric capacity.
     #[must_use]
     pub fn binding_limit_phrase(self) -> String {
         if self == DEFAULT_STORAGE_BUFFER_LIMIT || self == METAL_STORAGE_BUFFER_LIMIT {
@@ -321,23 +421,25 @@ impl StorageBufferLimitRecord {
     }
 }
 
-/// Metal's `[[buffer(N)]]` attribute maximum (bindings `0..=30`, inclusive).
-/// This record is lane-owned; it is not the shared default by itself.
+/// Metal storage-buffer capacity: 31 bindings, numbered `0..=30`.
 pub const METAL_STORAGE_BUFFER_LIMIT: StorageBufferLimitRecord =
     StorageBufferLimitRecord::new("Metal", 31);
 
-/// Conservative shared default: split at the minimum capacity across admitted
-/// lanes until a caller selects a lane-owned record.
+/// Shared conservative capacity of 31 until a caller supplies a target-owned record.
+///
+/// This is a fixed policy value, not a minimum recomputed from installed devices.
 pub const DEFAULT_STORAGE_BUFFER_LIMIT: StorageBufferLimitRecord =
     StorageBufferLimitRecord::new("conservative minimum across admitted lanes", 31);
 
-/// Compatibility name for the former ceiling. Shared consumers use the
-/// record's `max_storage_buffers` field or pass a lane-owned record instead.
+/// Compatibility alias for the default capacity record, not a numeric constant.
+///
+/// Read `max_storage_buffers` or pass an explicit record when selecting a target limit.
 pub const MAX_STORAGE_BUFFERS_PER_KERNEL: StorageBufferLimitRecord = DEFAULT_STORAGE_BUFFER_LIMIT;
 
-/// Build the storage-buffer limit diagnostic. The default Metal behavior keeps
-/// its established message; a lane-owned record with another capacity names
-/// the active lane and limit in the message and detail.
+/// Construct an ABI error for an already detected storage-buffer overflow.
+///
+/// This helper does not test the count. Default/Metal records use the legacy message;
+/// custom records also carry the `mir_kernel_storage_buffer_limit` issue and detail.
 pub(crate) fn storage_buffer_limit_error(
     buffer_count: usize,
     limit: StorageBufferLimitRecord,
@@ -363,29 +465,28 @@ pub(crate) fn storage_buffer_limit_error(
     )
 }
 
-/// Classified builtin usage for a kernel signature — which invocation-header
-/// parameters each backend must declare. This is shared classification data
-/// only (L2); backend-local text mapping stays in each emitter.
+/// Invocation-header requirements derived from a builtin dependency list.
+///
+/// This is shared classification, not target syntax. `Default` sets every flag false;
+/// `from_builtins(&[])` instead requests the conventional global-invocation header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MirKernelBuiltinUsage {
-    /// Any global-invocation builtin is referenced. An empty builtin list
-    /// still declares the grid position (the default header), so this is true
-    /// for an empty list.
+    /// A global-invocation builtin is needed, or the classified list was empty.
     pub uses_global_invocation: bool,
-    /// A workgroup-id builtin is referenced.
+    /// At least one scalar or vector workgroup-ID builtin is needed.
     pub uses_workgroup_id: bool,
-    /// A local-invocation-id builtin is referenced.
+    /// At least one scalar or vector local-invocation-ID builtin is needed.
     pub uses_local_invocation_id: bool,
-    /// A workgroup-size builtin is referenced. Each lane maps this fact to
-    /// its own invocation-header syntax; for example, one lane declares a
-    /// threadgroup-size parameter while another emits a workgroup constant.
+    /// A workgroup-size component is needed; its target representation may be a
+    /// header parameter or a constant.
     pub uses_workgroup_size: bool,
 }
 
 impl MirKernelBuiltinUsage {
-    /// Classify an explicit builtin list. The WGSL emitter classifies its
-    /// post-`additional_header_builtins()`-augmented list; the signature
-    /// method classifies `header_builtins()`.
+    /// Union header requirements without caring about list order or duplicates.
+    ///
+    /// An empty list still sets `uses_global_invocation` for the default header. Supply
+    /// any consumer-added builtin dependencies as well as those in the signature.
     #[must_use]
     pub fn from_builtins(builtins: &[MirKernelBuiltin]) -> Self {
         let mut usage = MirKernelBuiltinUsage {
@@ -417,125 +518,156 @@ impl MirKernelBuiltinUsage {
     }
 }
 
+/// Serializable entry reflections and an optional graphics pipeline description.
+///
+/// Serialization alone does not validate stage compatibility or physical resources.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirGpuReflection {
+    /// Entry reflections in producer order; may include compute or graphics stages.
+    /// An empty list describes no entries, not a failed reflection operation.
     pub kernels: Vec<MirKernelReflection>,
+    /// Graphics pipeline facts when supplied; `None` denotes no attached pipeline,
+    /// including ordinary compute-only output.
     pub pipeline: Option<MirGraphicsPipelineReflection>,
 }
 
+/// Host-facing description of one emitted compute or graphics entry.
+///
+/// `abi/reflection.rs` derives compute data from a signature and provides graphics
+/// constructors. Collection kernels may need effective-workgroup correction before
+/// launch. Source-only graphics entries use `provenance`, not a real MIR function ID.
+/// Empty stage-specific lists mean no interface of that kind; they do not imply
+/// validation failure. This record does not load code or allocate device resources.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirKernelReflection {
+    /// Originating MIR function ID. Source-only fragment construction uses zero as
+    /// a placeholder; consult `provenance` before treating this as a program lookup key.
     pub function: MirFunctionId,
+    /// Authoritative identity domain of the entry, MIR function or source definition.
     pub provenance: MirKernelProvenance,
+    /// Entry identifier supplied by the producer; packet symbol mapping may associate
+    /// a logical entry with a different emitted symbol.
     pub entry_name: String,
+    /// Execution stage determining the meaning of stage-I/O lists and launch facts.
     pub shader_stage: MirKernelShaderStage,
+    /// Buffer-resource reflections, carrying explicit group/binding numbers.
+    /// Vector order is producer order, not a substitute for binding identity.
     pub resources: Vec<MirKernelResourceReflection>,
-    /// Opaque library-typed resources bound to a stage parameter. Omitted
-    /// from serialized reflection when empty so existing reflection JSON is
-    /// byte-identical.
+    /// Opaque library-typed stage resources. Empty means none and is omitted on
+    /// serialization; missing serialized data defaults to an empty vector.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bound_resources: Vec<MirBoundResourceReflection>,
+    /// Vertex-buffer attributes; empty when the entry has no vertex input interface.
     pub vertex_inputs: Vec<MirVertexInputReflection>,
+    /// Vertex outputs or fragment inputs, depending on `shader_stage`.
+    /// Shared pipeline checks compare location, format, and interpolation; roles
+    /// remain carried metadata rather than part of that comparison.
     pub varyings: Vec<MirVaryingReflection>,
+    /// Fragment render-target outputs; empty for entries without that interface.
     pub fragment_outputs: Vec<MirFragmentOutputReflection>,
+    /// Declared invocation-builtin parameters with reflected types.
     pub builtin_inputs: Vec<MirKernelBuiltinInputReflection>,
+    /// Invocation builtins referenced in the body rather than declared as parameters.
     pub called_builtins: Vec<MirKernelBuiltin>,
+    /// Effective threads per workgroup; graphics constructors use `(1, 1, 1)`.
     pub workgroup: MirWorkgroupSize,
+    /// Per-axis operation-dependent dispatch extent, not always a thread count.
     pub dispatch_size: MirKernelDispatchSize,
+    /// Per-axis workgroup grid after applying the operation-aware launch contract.
     pub workgroup_count: MirKernelWorkgroupCount,
-    /// The kernel's device fault sites (gpu-reset U9-2), ids dense from 0: one
-    /// slot of the per-launch fault record each. Index bounds sites cover
-    /// tensors and register vectors before recoverable throw sites. Non-empty
-    /// exactly when the resource list carries a `FaultRecord` binding. Omitted
-    /// from serialized reflection when empty so existing reflection JSON is
-    /// byte-identical.
+    /// Per-launch fault-record slots, with IDs dense from zero. Index/group/helper
+    /// faults precede recoverable throws; decimal arithmetic may add a final fatal
+    /// site. A nonempty list accompanies a fault-record resource. Empty is omitted
+    /// on serialization and missing data defaults to empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fault_sites: Vec<MirFaultSite>,
-    /// The binding of the kernel's lane-range input (rule 18), present only
-    /// when the kernel was emitted for a logical device spanning several
-    /// partitions: an inline argument of two `u32` words `[first, end)` after
-    /// every declared binding. The kernel adds `first` to its grid position
-    /// and does nothing for a lane at or past `end`. A whole-grid reduction
-    /// (both of its entries declare it) reads it as the workgroup range of
-    /// its stage 1: `first` offsets the workgroup position, and a workgroup
-    /// at or past `end` does nothing. Omitted from serialized
-    /// reflection when absent so existing reflection JSON is byte-identical.
+    /// Launch-argument position of two `u32` words `[first, end)` for partitioned
+    /// logical devices, or `None` for an unpartitioned launch. Ordinary lane kernels
+    /// offset and bound the grid position; whole-grid reductions interpret the range
+    /// as workgroups of their first stage. Absent values are omitted on serialization.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_range_binding: Option<u32>,
-    /// The slab-origin inputs of the kernel (owned slabs), present only when
-    /// the kernel was emitted for a logical device spanning several
-    /// partitions with slab origins: one inline argument per listed buffer,
-    /// after every declared binding and the lane range. Each is two `u32`
-    /// words `[origin, stride]`; the kernel subtracts the origin from the
-    /// global coordinate it addresses the buffer by (a flat element index for
-    /// a lane kernel; a row of the left operand, a column of the right
-    /// operand, a row or a column of the output for a matmul), and a non-zero
-    /// stride is the local row length of a column slab. `[0, 0]` is a replica.
-    /// A buffer with no entry here is addressed globally and is always a
-    /// replica. Omitted from serialized reflection when empty so existing
-    /// reflection JSON is byte-identical.
+    /// Per-buffer launch arguments after declared bindings and the lane range. Each
+    /// contains `u32` words `[origin, stride]`: subtract the origin from the addressed
+    /// coordinate; nonzero stride is a column slab's local row length. `[0, 0]` means
+    /// a replica. Unlisted buffers are globally addressed replicas. Empty is omitted
+    /// on serialization and missing data defaults to empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slab_origin_bindings: Vec<MirSlabOriginBinding>,
 }
 
-/// One slab-origin input of a kernel: the argument at launch position
-/// `position` is the `[origin, stride]` words of the buffer declared at
-/// `buffer`.
+/// One buffer-to-launch-argument association for partition-local origin/stride words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirSlabOriginBinding {
-    /// The buffer's declared binding.
+    /// Declared buffer binding number, not its index in a resource vector.
     pub buffer: u32,
-    /// The launch argument position of its origin words.
+    /// Launch-argument position carrying this buffer's `[origin, stride]` words.
     pub position: u32,
 }
 
-/// What a device fault site does when it fires.
+/// Host response associated with a device fault-record site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirFaultKind {
-    /// Kills the program with the device kernel fault error.
+    /// Terminate with a device kernel fault rather than deliver a handled value.
     Fatal,
-    /// Delivers `text` as a value a handler can route.
+    /// Deliver the site's constant text through the error-handling path.
     Recoverable,
 }
 
-/// One fault site of a kernel: `id` is the slot in the launch's fault record
-/// (the number the device passes to its atomic min); `text` is the constant
-/// message the host reports for it.
+/// One launch fault-record slot and the host message associated with it.
+///
+/// The device records a numeric site via atomic minimum; the host resolves the kind
+/// and message from this table rather than materializing text on the device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirFaultSite {
+    /// Zero-based fault-record slot; producers number the full kernel list densely.
     pub id: u32,
+    /// Whether the host terminates execution or delivers a recoverable error value.
     pub kind: MirFaultKind,
+    /// Constant host-visible message for this site; throw reflection may be empty
+    /// when no interner was provided to resolve its text symbol.
     pub text: String,
 }
 
-/// The text of the index bounds fault site.
+/// Host-visible message used for index bounds fault sites.
 pub const INDEX_FAULT_TEXT: &str = "index out of range";
 
-/// A bound resource whose type is an opaque library type: the group/binding
-/// slot, the stage-parameter name, and the bound type's name as the library
-/// declared it. The compiler attaches no meaning to `bound_type`.
+/// Library-typed opaque stage resource, separate from typed buffer resources.
+///
+/// The compiler transports the library's type name without assigning it semantics;
+/// this record alone does not establish how a host binds the resource.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirBoundResourceReflection {
+    /// First-level resource binding group.
     pub group: u32,
+    /// Binding number within the group.
     pub binding: u32,
+    /// Stage-parameter name used to associate the resource with its declaration.
     pub name: String,
+    /// Opaque type name as declared by the library; not a semantic `TypeId`.
     pub bound_type: String,
 }
 
+/// Identity domain from which an entry reflection was produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirKernelProvenance {
+    /// A function ID in the MIR program whose arenas accompany this reflection.
     MirFunction(MirFunctionId),
+    /// A semantic source definition, used for entries without a corresponding MIR body.
     SourceFunction(DefId),
 }
 
-/// Vertex input step mode: per-vertex or per-instance.
+/// Which draw index advances a vertex-buffer attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirInputStepMode {
+    /// Advance the attribute once per vertex.
     Vertex,
+    /// Advance the attribute once per instance.
     Instance,
 }
 
 impl MirInputStepMode {
+    /// Return the fixed lowercase graphics-contract spelling, not a localized label.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -545,43 +677,68 @@ impl MirInputStepMode {
     }
 }
 
+/// One vertex-buffer attribute and its shader input location.
+///
+/// Constructors check duplicate locations; byte offset/stride and format compatibility
+/// remain producer/consumer obligations. The role is explicit, not inferred from a name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirVertexInputReflection {
+    /// Optional source member/semantic name; `None` means no name was carried.
     pub source_name: Option<String>,
+    /// Shader input location, required to be unique within the vertex-input list.
     pub location: u32,
+    /// Canonical attribute element format.
     pub format: MirVertexInputFormat,
+    /// Whether the containing buffer advances per vertex or per instance.
     pub step_mode: MirInputStepMode,
+    /// Byte offset of the attribute within a buffer element.
     pub offset_bytes: u64,
+    /// Byte distance between successive buffer elements.
     pub stride_bytes: u64,
-    /// Explicit stage-I/O role (see [`crate::shader_contract::ShaderStageIoRole`]).
+    /// Explicit stage-I/O meaning from `ShaderStageIoRole`.
     pub role: ShaderStageIoRole,
 }
 
-/// Vertex-output / fragment-input contract. A varying is a value that flows from
-/// the vertex stage to the fragment stage; its location, format, and
-/// interpolation must agree across both stages.
+/// Value passed from a vertex stage to its paired fragment stage.
+///
+/// The shared pipeline reflection constructor checks location, format, and
+/// interpolation across stages rather than matching source names. Roles are carried
+/// independently and are not compared by that check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirVaryingReflection {
+    /// Carried source/semantic name, not the cross-stage matching key.
     pub source_name: String,
+    /// Shader varying location, unique within a stage's varying list.
     pub location: u32,
+    /// Canonical varying value format.
     pub format: MirVertexInputFormat,
+    /// Interpolation contract used between vertex output and fragment input.
     pub interpolation: MirVaryingInterpolation,
-    /// Explicit stage-I/O role (see [`crate::shader_contract::ShaderStageIoRole`]).
+    /// Explicit stage-I/O meaning, carried independently of the source name.
     pub role: ShaderStageIoRole,
 }
 
+/// Interpolation rule for a vertex-output/fragment-input pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirVaryingInterpolation {
+    /// Perspective-correct interpolation.
     Perspective,
+    /// Linear interpolation without perspective correction.
     Linear,
+    /// No interpolation; the primitive supplies one value.
     Flat,
 }
 
-/// Fragment render-target output.
+/// One fragment-stage output location and value format.
+///
+/// This describes a shader value, not the pipeline's attachment texture format.
+/// Fragment reflection construction rejects duplicate output locations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirFragmentOutputReflection {
+    /// Render-target output location, unique within the fragment-output list.
     pub location: u32,
+    /// Canonical shader output value format.
     pub format: MirVertexInputFormat,
-    /// Explicit stage-I/O role (see [`crate::shader_contract::ShaderStageIoRole`]).
+    /// Explicit stage-I/O meaning, separate from the attachment location.
     pub role: ShaderStageIoRole,
 }

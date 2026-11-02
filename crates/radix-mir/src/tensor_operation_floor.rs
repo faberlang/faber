@@ -1,59 +1,65 @@
-//! Code-owned tensor operation coverage floor for workload-shaped MIR work.
+//! Descriptive operation-family coverage for MIR tensor consumers.
 //!
-//! TARGET: Stage 8 of the tensor systems timeline. This table records the
-//! minimum operation families a workload can ask about before claiming MIR
-//! tensor readiness. Rows are capability facts, not native target execution.
+//! The required-family list groups collection operations, unary activations, and host gradient
+//! handles for capability reporting and tests. Rows distinguish runner execution, import-name
+//! probes, structural dumps, and unimplemented coverage. They do not select a backend, validate
+//! MIR, or grant permission to execute an operation. `tensor_systems_target` records narrower
+//! target/rank/layout selections; `tensor_operation_parity` records indexed-access parity.
+//!
+//! Accessors return immutable static slices with no I/O or diagnostics. The table is sparse:
+//! not every family has a row for every target, and a missing row supplies no support claim.
+//! Evidence is stored text, not a resolved source link or a test result checked by this module;
+//! several strings use historical paths. Their current destinations are not verified here.
 
 use super::MirCollectionOp;
 
+/// One recorded family/target coverage claim; not an executable capability check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TensorOperationFloorRow {
+    /// Operation category to which this row applies.
     pub family: TensorOperationFloorFamily,
+    /// Consumer or consumer group being described, not a compiled-in target guarantee.
     pub target: TensorOperationFloorTarget,
+    /// Strength of the recorded claim; probes and dumps are not execution support.
     pub status: TensorOperationFloorStatus,
+    /// Uninterpreted source/test reference or explanation retained with the claim.
+    /// Its presence alone does not establish that the referenced path exists or the proof ran.
     pub evidence: &'static str,
 }
 
+/// Semantic operation categories used by the coverage floor.
+///
+/// The mapping to `MirCollectionOp` is intentionally partial for non-collection dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TensorOperationFloorFamily {
+    /// Tensor allocation and construction from a flat element sequence.
     Construction,
+    /// Flattening a tensor into a host-visible sequence.
     FlattenOutput,
+    /// Retrieving tensor dimension information.
     Shape,
+    /// Tensor element reads and writes.
     IndexedAccess,
+    /// Tensor addition, subtraction, multiplication, and division.
     ElementwiseArithmetic,
+    /// Sum, mean, maximum, and minimum reductions.
     Reductions,
+    /// Matrix multiplication of rank-two tensors.
     Rank2MatMul,
-    /// Activation and domain-constrained unary ops (`ReLU`, Sqrt, Exp, Log, …)
-    /// plus `MirCollectionOp` activation ops (e.g. `TensorGelu`).
-    ///
-    /// **Architecture note — `MirUnOp` vs `MirCollectionOp`:** Most activation
-    /// ops are `MirUnOp` variants dispatched through `MirValueKind::Unary`.
-    /// `TensorGelu` is a `MirCollectionOp` activation dispatched through
-    /// `MirIntrinsic::Collection`. The floor family unifies both dispatch
-    /// surfaces under one semantic category.
+    /// Unary and collection-dispatched activations grouped by purpose, not dispatch form.
+    /// `mir_ops()` lists `TensorGelu` and `TensorRelu`, but not `MirUnOp` variants such as
+    /// square root or exponential, which use `MirValueKind::Unary`.
     Activations,
-    /// Normalization ops dispatched through `MirCollectionOp`.
-    ///
-    /// Unlike `Activations` (whose ops are `MirUnOp` variants with empty
-    /// `mir_ops()`), `Normalizations` contains real `MirCollectionOp`
-    /// variants such as `TensorLayerNorm`.
+    /// Collection-dispatched normalization operations: layer normalization and softmax.
     Normalizations,
-    /// Gradient handle infrastructure for host-side gradient accumulation.
-    ///
-    /// Gradient handles provide create/accumulate/read/zero operations for
-    /// accumulating parameter gradients on a host. Unlike other floor families
-    /// (which track tensor operations), this family tracks gradient handle
-    /// delivery across backends. The MIR runner implements gradient handles
-    /// in-process (S5-U1); the LLVM and WGSL backends both implement gradient
-    /// handles; Wasm is deferred.
-    ///
-    /// `mir_ops()` returns an empty slice — gradient handles are not `MirCollectionOp`
-    /// variants. This family serves a documentation and tracking role, matching the
-    /// pattern established by `Activations` (whose ops are `MirUnOp` variants).
+    /// Host gradient-buffer creation, accumulation, reading, and zeroing.
+    /// These use a separate gradient intrinsic/host surface, so `mir_ops()` is empty.
+    /// That empty slice means no collection-op mapping, not missing gradient support.
     GradientHandles,
 }
 
 impl TensorOperationFloorFamily {
+    /// Return the fixed human-readable family label without consulting a locale.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -70,6 +76,10 @@ impl TensorOperationFloorFamily {
         }
     }
 
+    /// Return collection-op members in declared order.
+    ///
+    /// Unary activation variants are not included. Gradient handles return an empty slice
+    /// because they are not collection operations; this is not a support-status query.
     #[must_use]
     pub fn mir_ops(self) -> &'static [MirCollectionOp] {
         match self {
@@ -111,16 +121,23 @@ impl TensorOperationFloorFamily {
     }
 }
 
+/// Consumer categories in the coverage table, independent of target feature availability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TensorOperationFloorTarget {
+    /// Execution by the MIR interpreter.
     MirStepper,
+    /// The LLVM text probe category; not a native executable route.
     LlvmText,
+    /// The WebAssembly text probe category; imports alone do not execute tensors.
     WasmText,
+    /// Structural MIR text dumping, without operation execution.
     SexpDump,
+    /// Aggregate systems-target category refined by `tensor_systems_target` rows.
     NativeSystemsTargets,
 }
 
 impl TensorOperationFloorTarget {
+    /// Return the fixed consumer-category spelling used in reports.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -133,15 +150,21 @@ impl TensorOperationFloorTarget {
     }
 }
 
+/// Evidence level recorded for a family/consumer pair; no admission logic is attached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TensorOperationFloorStatus {
+    /// The row records execution coverage in the MIR interpreter.
     MirExecutable,
+    /// Only import/symbol probe coverage is recorded, not executable lowering.
     ImportProbeOnly,
+    /// Only structural rendering is recorded, not execution.
     StructuralDump,
+    /// The table explicitly records coverage as not delivered for this category.
     CheckedDebt,
 }
 
 impl TensorOperationFloorStatus {
+    /// Return the fixed reporting label for this evidence level.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -153,6 +176,10 @@ impl TensorOperationFloorStatus {
     }
 }
 
+/// Required reporting categories in presentation order.
+///
+/// Membership requests coverage accounting; it does not assert that all targets implement
+/// each family or that each family maps to collection operations.
 pub const REQUIRED_TENSOR_OPERATION_FLOOR_FAMILIES: &[TensorOperationFloorFamily] = &[
     TensorOperationFloorFamily::Construction,
     TensorOperationFloorFamily::FlattenOutput,
@@ -166,6 +193,10 @@ pub const REQUIRED_TENSOR_OPERATION_FLOOR_FAMILIES: &[TensorOperationFloorFamily
     TensorOperationFloorFamily::GradientHandles,
 ];
 
+/// Recorded family/target claims in presentation order, not a complete cross-product.
+///
+/// Interpret each row with its status. More specific systems-target rows can describe a
+/// delivered subset even when the broad systems category remains `CheckedDebt`.
 pub const TENSOR_OPERATION_FLOOR_ROWS: &[TensorOperationFloorRow] = &[
     TensorOperationFloorRow {
         family: TensorOperationFloorFamily::Construction,
@@ -445,11 +476,13 @@ pub const TENSOR_OPERATION_FLOOR_ROWS: &[TensorOperationFloorRow] = &[
     },
 ];
 
+/// Borrow the required-family list in its declared order; no filtering or discovery occurs.
 #[must_use]
 pub fn required_tensor_operation_floor_families() -> &'static [TensorOperationFloorFamily] {
     REQUIRED_TENSOR_OPERATION_FLOOR_FAMILIES
 }
 
+/// Borrow all recorded coverage rows, including probe-only and unimplemented categories.
 #[must_use]
 pub fn tensor_operation_floor_rows() -> &'static [TensorOperationFloorRow] {
     TENSOR_OPERATION_FLOOR_ROWS

@@ -1,9 +1,24 @@
-//! Shared diagnostics for HIR operators unsupported by a target backend.
+//! Shared unsupported-operation diagnostics and analyzed-type recognizers.
+//!
+//! Emitters choose when to reject an operation; the constructors here only build `CodegenError`
+//! values and do not establish target capabilities. Math recognizers consume a canonical Latin
+//! method name and an optional receiver `TypeId` in its matching `TypeTable`. They return an
+//! operation identity, not an emitted call, and assume valid arena references and acyclic aliases.
+//!
+//! The collection-key gate separately scans the complete type arena for selected targets, refusing
+//! struct-bearing map keys and set elements instead of substituting host object identity for value
+//! equality. It does not inspect HIR reachability or struct field definitions. All operations are
+//! read-only apart from local allocations: errors are returned, never printed, and there is no I/O.
+//! `radix-module` driver admission and leaf emitters own the surrounding rejection policy;
+//! `radix_types::MirMathFunction` owns the canonical math-name registry.
 
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::HirBinOp;
+/// Target identity and canonical spellings, owned by `radix-target`.
 pub use radix_target::Target;
 
+/// Diagnostic display label; unlisted canonical spellings deliberately use the generic "target".
+/// This is not the serialization spelling returned by `Target::as_str`.
 fn target_name(target: Target) -> &'static str {
     match target.as_str() {
         "rust" => "Rust",
@@ -21,17 +36,32 @@ fn target_name(target: Target) -> &'static str {
 
 /// Reject class values used as map keys or set elements on backends whose
 /// native collections compare object identity instead of Faber value equality.
-/// Rust and Go have dedicated value-key representations and do not use this
-/// guard.
+/// The gate applies to TypeScript, Python, Swift, LLVM text/host and Wasm text identities;
+/// other targets return `Ok(())` without a scan. For a gated target, unused map/set types count.
+/// It follows options, references, aliases, tuples, unions and applied type arguments, stopping
+/// at a struct; it does not recursively inspect every container type or struct field layout.
+/// A visited-ID set bounds cycles in each candidate key graph.
+///
+/// # Errors
+///
+/// Returns the first [`CodegenError`] in arena order whose key contains a struct along those
+/// edges. Its sole named argument is the target-specific `*_genus_collection_key_unsupported`
+/// issue. Success is limited to this scan, not a proof of key hashability or full target support.
+///
+/// # Panics
+///
+/// Panics if a traversed type reference is outside `types`; callers must provide a valid arena.
 pub fn reject_genus_collection_keys(
     types: &radix_types::TypeTable,
     target: Target,
 ) -> Result<(), CodegenError> {
+    /// Follow only value-key wrappers and composite key parts; definition metadata is not needed.
     fn contains_genus(
         types: &radix_types::TypeTable,
         type_id: radix_types::TypeId,
         seen: &mut handroll::FxHashSet<radix_types::TypeId>,
     ) -> bool {
+        // Revisiting a node adds no new path to a struct and must not recurse forever on cycles.
         if !seen.insert(type_id) {
             return false;
         }
@@ -44,6 +74,9 @@ pub fn reject_genus_collection_keys(
                 parts.iter().any(|part| contains_genus(types, *part, seen))
             }
             radix_types::Type::Applied(base, args) => {
+                // The constructor is followed too: an applied generic whose
+                // head resolves to a struct is a struct-bearing key regardless
+                // of its arguments.
                 contains_genus(types, *base, seen)
                     || args.iter().any(|arg| match arg {
                         radix_types::AppliedArg::Type(inner) => contains_genus(types, *inner, seen),
@@ -54,6 +87,9 @@ pub fn reject_genus_collection_keys(
         }
     }
 
+    // The issue is chosen by canonical target spelling; a spelling absent
+    // from this match returns `Ok(())` below, so this list is the gate's
+    // entire target policy.
     let issue = match target.as_str() {
         "ts" => "ts_genus_collection_key_unsupported",
         "python" => "python_genus_collection_key_unsupported",
@@ -63,6 +99,8 @@ pub fn reject_genus_collection_keys(
         _ => return Ok(()),
     };
     for index in 0..types.type_count() {
+        // `TypeId` is u32 by design and `type_count` is bounded by `u32::MAX`,
+        // so the narrowing cast cannot truncate.
         let type_id = radix_types::TypeId(index as u32);
         let key = match types.get(type_id) {
             radix_types::Type::Map(key, _) | radix_types::Type::Set(key) => *key,
@@ -81,6 +119,10 @@ pub fn reject_genus_collection_keys(
     Ok(())
 }
 
+/// Construct the unsupported glyph-product diagnostic for a caller-selected target.
+///
+/// Does not check whether rejection is appropriate. `op` should have a glyph spelling; other
+/// operators use the sentinel `"?"`. The sole named argument is `op`, not an issue or target key.
 #[must_use]
 pub fn glyph_binop(op: HirBinOp, target: Target) -> CodegenError {
     let glyph = op.glyph_spelling().unwrap_or("?");
@@ -93,6 +135,10 @@ pub fn glyph_binop(op: HirBinOp, target: Target) -> CodegenError {
     }
 }
 
+/// Construct the unsupported shaped-container addition/subtraction diagnostic.
+///
+/// Callers must have identified a tensor, vector or matrix operation the leaf cannot emit.
+/// Only `Sub` selects `"-"`; every other `op` selects `"+"`. The sole named argument is `op`.
 #[must_use]
 pub fn addita_family(op: HirBinOp, target: Target) -> CodegenError {
     let token = match op {
@@ -108,9 +154,16 @@ pub fn addita_family(op: HirBinOp, target: Target) -> CodegenError {
     }
 }
 
-/// The lifted tensor math function a method call spells, when its receiver is
-/// a tensor (K5, gpu-reset rule 15). The method name is the canonical Latin
-/// registry spelling, which typecheck has already written into the HIR.
+/// Identify a registered tensor math method from its analyzed receiver type.
+///
+/// `method_name` must be the canonical Latin registry name, not a reader-locale spelling.
+/// `receiver_ty == None`, an unrecognized name or a non-tensor carrier returns `None`.
+/// Aliases and references are followed without validating dimensions or element types; callers
+/// supply analyzed facts and acyclic aliases. A result does not imply target support.
+///
+/// # Panics
+///
+/// Panics if a consulted type ID is outside `types`.
 #[must_use]
 pub fn lifted_tensor_math(
     types: &radix_types::TypeTable,
@@ -128,8 +181,10 @@ pub fn lifted_tensor_math(
     }
 }
 
-/// Fail-closed diagnostic for a lifted tensor math function on a target with
-/// no tensor math lowering (only the MIR runner and Rust lower them).
+/// Construct a rejection for a tensor math function the caller cannot lower.
+///
+/// Does not query capabilities. Carries `issue = tensor_math_function_unsupported`, the registry
+/// function name and the human-readable target label as named arguments; emits no diagnostic.
 #[must_use]
 pub fn tensor_math_function(
     function: radix_types::MirMathFunction,
@@ -149,11 +204,16 @@ pub fn tensor_math_function(
     }
 }
 
-/// The built-in scalar math function a method call spells, when its receiver
-/// is a scalar float (`x.sqrt()`, `x.sin()`). Scalar `absolutum` is a numeric
-/// method every target already lowers, so it is never reported here. The
-/// method name is the canonical Latin registry spelling, which typecheck has
-/// already written into the HIR.
+/// Identify a scalar math method on a primitive or sized `Fractus` receiver.
+///
+/// Searches only `MirMathFunction::SCALAR` by canonical Latin name, so `absolutum` is excluded.
+/// `None` means no receiver type, no matching registry name or no scalar-float carrier; it is
+/// not a target rejection. Aliases and references are followed, assuming valid analyzed facts
+/// and acyclic aliases. A match does not emit a call or certify backend support.
+///
+/// # Panics
+///
+/// Panics if a consulted type ID is outside `types`.
 #[must_use]
 pub fn scalar_math(
     types: &radix_types::TypeTable,
@@ -176,8 +236,10 @@ pub fn scalar_math(
     }
 }
 
-/// Fail-closed diagnostic for a scalar math function on a target with no
-/// scalar math lowering (only the MIR runner and Rust lower them).
+/// Construct a rejection for a scalar math function the caller cannot lower.
+///
+/// Does not query capabilities. Carries `issue = scalar_math_function_unsupported`, the registry
+/// function name and the human-readable target label as named arguments; emits no diagnostic.
 #[must_use]
 pub fn scalar_math_function(
     function: radix_types::MirMathFunction,
@@ -197,4 +259,6 @@ pub fn scalar_math_function(
     }
 }
 
+// Module-scope import; its position at the foot of the file is stylistic;
+// Rust resolves it for the whole module regardless of placement.
 use crate::CodegenError;

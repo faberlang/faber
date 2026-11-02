@@ -1,22 +1,20 @@
-//! Faber-owned target capability reporting.
+//! Product-level target discovery for `faber targets`.
 //!
-//! `faber targets` reports **capability truth** for the compiled build
-//! (DDPP1-U3): every row's `available` flag and build/run/package claims
-//! reflect what this faber binary was actually compiled with — capability
-//! truth, not a shipping promise (§`SelectionPolicy`).
+//! Combines the emit CLI's target spellings, Faber's compiled features, and the shared service
+//! capability table into text rows; it takes no source, analyzed HIR, MIR, or companion arenas.
+//! Target identity and backend dispatch live in `radix-target` and `radix-module`; actual build
+//! and execution routes live in the neighbouring commands and the product's package layer. This
+//! module neither compiles source nor probes installed tools or device admission.
 //!
-//! Row-set policy (decision #6): emit-target rows always list with honest
-//! per-row availability; device/host-leaf/device-runtime capability rows are
-//! **compiled-only** — a build without the feature reports no row for it.
-//!
-//! The emit-target row set is **derived** (defect-audit S09-3 / B3-2), never
-//! hand-typed: the universe is the CLI grammar's own enumeration
-//! ([`FaberCliTarget::value_variants`], minus the hidden `scena`, `clif-jit`
-//! and `runner` spellings),
-//! row names come from [`Target`]'s `Display` (the CLI spellings), and each
-//! row's feature gate from [`Target::required_feature`] with the documented
-//! faber-specific overrides below. A target added to the CLI joins this
-//! report by construction.
+//! Emit rows follow CLI variant order, excluding hidden execution spellings, with an extra
+//! `wasm` compatibility row. Uncompiled emit targets remain visible with `available=no` and no
+//! build/run/package support; `check`, leaf labels, and notes remain descriptive metadata.
+//! Non-target support rows appear only when compiled. `run` relates a row's canonical target
+//! spelling to device/explicit-run grammar, not to the default JIT/interpreter engine policy in
+//! `run.rs`; engines do not get their own rows here. Availability is not a maturity or host
+//! compatibility guarantee. Missing feature mappings fail the whole report rather than silently
+//! omitting a target. Rendering is pure; the command entry prints to stdout or reports a mapping
+//! error to stderr and exits with the software-error status.
 
 use crate::cli::FaberCliTarget;
 use clap::ValueEnum;
@@ -27,23 +25,30 @@ use radix::services::{
 };
 use std::collections::BTreeSet;
 
-/// One derived emit-target row: the backend target, its CLI spelling, and
-/// the faber feature that must be compiled for the row to be available.
+/// A CLI-derived emit target and the product feature that controls its availability.
 struct FaberTargetRowSpec {
+    /// Shared backend identity; compatibility spellings can share this value.
     target: Target,
+    /// Canonical target spelling, except for the explicit `wasm` compatibility row.
     name: String,
+    /// Faber Cargo feature required for `available=yes`.
     feature: &'static str,
 }
 
-/// The emit-target row set, derived from the CLI grammar (S09-3).
+/// Derive report rows from the emit grammar, preserving variant order.
 ///
-/// The only literal rows left are documented overrides:
+/// Hidden execution spellings have no emit row. `wasm` and `wasm-text` deliberately share a
+/// target and feature; other clap aliases do not receive separate rows.
 ///
-/// - the fmir family's shared feature gate ([`faber_row_feature`]); and
-/// - `MirWasm`'s compatibility alias row (`wasm`): the CLI keeps two live
-///   spellings — primary `wasm-text` and the `wasm` alias — so the report
-///   carries both rows with identical capability truth (goal Open question 4
-///   ruling: the double row may stay explicit).
+/// The target's `Display` implementation supplies row names, not clap's primary-name metadata;
+/// CLI and neutral spellings must stay aligned. `row_set_equals_cli_selectable_variant_set` checks
+/// that agreement independently of this builder. Discovery is driven by the emit grammar rather
+/// than `Target::ALL`, so a target with no product spelling is not advertised by accident.
+///
+/// # Errors
+///
+/// Returns a mapping error if any included target has neither a required feature nor a product
+/// override. No partial row list is returned; this does not check whether the feature is enabled.
 fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
     let mut rows = Vec::new();
     for variant in FaberCliTarget::value_variants() {
@@ -51,11 +56,8 @@ fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
             variant,
             FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Runner
         ) {
-            // Hidden CLI spellings — not discoverable `faber targets` rows:
-            // the legacy source-backed scena runtime; the `clif-jit` engine,
-            // which is the `clif` row's in-memory run route and the default
-            // engine of a plain `faber run`; and the `runner` interpreter,
-            // which is that route's fallback and the `--target runner` route.
+            // Execution engines are not additional emit products. A plain run can try JIT and
+            // fall back to interpretation before execution; neither deserves a separate emit row.
             continue;
         }
         let target = variant.to_radix();
@@ -75,14 +77,17 @@ fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
     Ok(rows)
 }
 
-/// The faber feature gating one emit-target row.
+/// Resolve the Faber feature for a reportable target, or reject an unmapped target.
 ///
-/// Delegates to [`Target::required_feature`] (the feature strings forward
-/// 1:1 into faber's own Cargo features), with one documented faber-specific
-/// override: the fmir package-image family (`fmir-text` / `fmir`) is
-/// faber-build-gated on the shared `mir-fmir` feature, which radix's neutral
-/// mapping leaves ungated (`None`) because the runner consumes images
-/// whenever any emit surface is present.
+/// Most names forward `Target::required_feature` unchanged. Both FMIR package-image targets
+/// instead require Faber's `mir-fmir` feature even though their neutral target identity is ungated.
+/// Refusing any other `None` mapping makes new CLI targets require an explicit reporting policy.
+/// The returned name must also be represented in `compiled_features`; this lookup does not verify
+/// that a Cargo feature or a corresponding `cfg!` arm actually exists.
+///
+/// # Errors
+///
+/// Returns a descriptive string for an ungated target without an explicit product override.
 fn faber_row_feature(target: Target) -> Result<&'static str, String> {
     match target {
         Target::MirFmir | Target::MirFmirBinary => Ok("mir-fmir"),
@@ -96,26 +101,28 @@ fn faber_row_feature(target: Target) -> Result<&'static str, String> {
     }
 }
 
-/// Compiled-only capability rows for the device/host-leaf/device-runtime
-/// surfaces. Each row appears only when its faber feature is compiled; a
-/// build without the feature reports no row for it (capability truth — the
-/// surface is not part of this build). No build/run/package claim: these are
-/// compiled support surfaces, not `faber build`/`run` targets.
+/// Non-target support rows as `(name, required Faber feature, explanatory note)`.
+///
+/// These describe compiled support, not selectable build/run products, so all command capability
+/// flags are false. Rows whose feature is absent are omitted rather than marked unavailable.
 const FABER_CAPABILITY_ROWS: &[(&str, &str, &str)] = &[(
     "device-runtime",
     "device-runtime",
     "device runtime support surface (faber runtime + package/device modules); compiled only under the device-runtime feature",
 )];
 
-/// Whether `faber run` reaches `target`.
+/// Whether a row's canonical target spelling occurs in device or explicit-run routing metadata.
 ///
-/// A plain `faber run` compiles through the clif-jit lane by default and
-/// falls back to the interpreter on a compile-time decline; the targets it
-/// reaches are the device routes selected by `--device`
-/// ([`DeviceChoice::run_target_spelling`], the same match that maps a device
-/// choice to its route) and the compiled targets `--target` builds and runs
-/// ([`RunTarget`]). A built FMIR image, a FHIR envelope, a native host
-/// executable and a Rust package are build outputs, never `faber run` inputs.
+/// Device choices use `DeviceChoice::run_target_spelling`; explicit targets use the primary clap
+/// names of `RunTarget`. This is a spelling comparison, not a conversion between emit targets and
+/// engines: `clif-jit` is not the `clif` object row, even though both use Cranelift. A false result
+/// therefore does not imply that default execution cannot use that backend. Default engine choice
+/// and compile-time fallback live in `run.rs`, not in this predicate.
+///
+/// This query checks neither compiled features nor device/tool availability. The caller masks its
+/// result with the row's emit feature, not independent `runner` or `device-runtime` requirements.
+/// Built FMIR/FHIR images and native executables are output products, not inputs accepted by
+/// ordinary `faber run`.
 fn faber_run_reaches(target: Target) -> bool {
     let name = target.to_string();
     DeviceChoice::value_variants()
@@ -124,7 +131,7 @@ fn faber_run_reaches(target: Target) -> bool {
         || run_target_names().contains(&name)
 }
 
-/// The spellings `faber run --target` accepts.
+/// Primary `faber run --target` spellings in grammar order; clap aliases are not expanded.
 fn run_target_names() -> Vec<String> {
     crate::cli::RunTarget::value_variants()
         .iter()
@@ -133,15 +140,26 @@ fn run_target_names() -> Vec<String> {
         .collect()
 }
 
-/// One rendered capability row.
+/// One report row after product routing and feature policy have been applied.
+///
+/// `available` is the product feature observation, while capabilities include shared metadata and
+/// product overrides. Neither is a dispatch permit: execution still performs its own admission.
 struct TargetRow {
+    /// Report spelling; aliases may yield multiple rows for the same target.
     name: String,
+    /// Whether this binary includes the row's Faber feature.
     available: bool,
+    /// Shared metadata with product overrides and availability masking applied.
     capabilities: TargetCapabilities,
+    /// Comma-separated native effect leaves, or `-` when none are declared.
     leaves: String,
 }
 
 impl TargetRow {
+    /// Render one space-separated row without a trailing newline; `note` is free-form prose.
+    ///
+    /// Values are not quoted or escaped. Spaces in the final note are intentional; splitting every
+    /// space would not yield a fixed column count. This is report text, not a JSON artifact schema.
     fn render(&self) -> String {
         format!(
             "{} available={} check={} build={} run={} package={} leaves={} note={}",
@@ -157,16 +175,17 @@ impl TargetRow {
     }
 }
 
-/// The capability-driven row set for one compiled feature set.
+/// Build rows for the supplied set of Faber feature names, without inspecting the host.
 ///
-/// Emit-target rows always list (honest per-row availability); device/
-/// host-leaf/device-runtime capability rows list only when compiled.
+/// Supplying the feature set explicitly also allows reduced-build reporting tests. This replaces
+/// only the product mask; shared capability lookup still observes the linked target crate's real
+/// feature set. Unknown names are ignored; an empty set leaves all emit rows visible but
+/// unavailable and omits support rows. Unavailable rows lose build/run/package flags but retain
+/// the shared check flag, notes, and leaves; compiled support rows follow the emit rows.
 ///
-/// The `available` flag is faber-side (`cfg!` on the faber feature), never
-/// radix's target availability — a faber build can omit a radix target radix
-/// considers always-compiled (e.g. `MirLlvm`), and only faber knows its own
-/// feature gates. When a row's feature is not compiled, build/run/package are
-/// forced off so no row claims a capability the build did not compile.
+/// # Errors
+///
+/// Propagates target-to-feature mapping errors before any partial table can be returned.
 fn target_rows(compiled: &BTreeSet<&'static str>) -> Result<Vec<TargetRow>, String> {
     let specs = faber_target_row_specs()?;
     let mut rows = Vec::with_capacity(specs.len() + FABER_CAPABILITY_ROWS.len());
@@ -176,11 +195,12 @@ fn target_rows(compiled: &BTreeSet<&'static str>) -> Result<Vec<TargetRow>, Stri
             spec.target,
             target_capabilities_for_surface(TargetCommandSurface::Faber, spec.target),
         );
+        // The shared row is descriptive backend metadata. Execution belongs to the product's
+        // grammar, so replace rather than OR its run flag before applying product availability.
         capabilities.run = faber_run_reaches(spec.target);
         if !available {
-            // Capability truth: a row whose feature is not compiled claims no
-            // build/run/package capability (mirrors radix's availability
-            // zeroing, including targets radix treats as always-compiled).
+            // Product features can be narrower than neutral target availability. Mask product
+            // operations here rather than inheriting a backend's always-available status.
             capabilities.build = false;
             capabilities.run = false;
             capabilities.package = false;
@@ -212,16 +232,11 @@ fn target_rows(compiled: &BTreeSet<&'static str>) -> Result<Vec<TargetRow>, Stri
     Ok(rows)
 }
 
-/// Faber-surface capability overrides on top of radix's
-/// `target_capabilities_for_surface(TargetCommandSurface::Faber, ..)`.
+/// Replace module-level FMIR emission metadata with Faber's package-image build contract.
 ///
-/// `faber targets` reports the *faber* package surface, not radix emit truth.
-/// FMIR image targets are faber package build/run/package targets
-/// (`faber build --target fmir-*`), so radix's "delegated … radix emit
-/// rejects" note and zeroed build/run/package are replaced by the faber
-/// package surface truth (capability truth T1 — what faber can express, not a
-/// shipping promise). `run` is not decided here: [`target_rows`] sets it from
-/// [`faber_run_reaches`], and these rows claim `build`/`package` only.
+/// The text and binary image routes support package construction even though ordinary module
+/// emission delegates them elsewhere. Other targets retain the shared service row. The caller
+/// recomputes `run` from actual CLI routes and masks unavailable features afterwards.
 fn faber_surface_capabilities(
     target: Target,
     capabilities: TargetCapabilities,
@@ -245,7 +260,13 @@ fn faber_surface_capabilities(
     }
 }
 
-/// The feature set this binary was compiled with.
+/// Collect the report-relevant Faber Cargo features enabled in this binary.
+///
+/// Each feature returned by the row mapping needs a corresponding `cfg!` arm here, so enabled
+/// product features are not confused with neutral target availability. Missing arms silently
+/// report their rows unavailable; `every_row_feature_is_compiled_in_the_default_test_build`
+/// checks the expected default surface. The set is recomputed, not cached or read from the user's
+/// environment, and an empty set is valid for a build without these features. No host probes occur.
 fn compiled_features() -> BTreeSet<&'static str> {
     let mut compiled = BTreeSet::new();
     if cfg!(feature = "hir-rust") {
@@ -320,7 +341,17 @@ fn compiled_features() -> BTreeSet<&'static str> {
     compiled
 }
 
-/// Render the full `faber targets` table for the compiled build.
+/// Return this binary's full target table, with newline-separated rows and no final newline.
+///
+/// Each line contains a name, lowercase yes/no availability and command flags, a comma-separated
+/// leaf label (`-` for none), and a free-form note. Row order follows `FaberCliTarget` with
+/// compatibility/support additions, not alphabetical order or backend preference. No filesystem,
+/// external tool, or runtime is consulted; unavailable targets remain in the result.
+///
+/// # Errors
+///
+/// Returns a descriptive string when a CLI target has no Faber feature mapping. No output is
+/// written here, so callers cannot receive a partially printed table on that failure.
 pub(crate) fn rendered_targets_table() -> Result<String, String> {
     let compiled = compiled_features();
     Ok(target_rows(&compiled)?
@@ -330,6 +361,15 @@ pub(crate) fn rendered_targets_table() -> Result<String, String> {
         .join("\n"))
 }
 
+/// Print the complete target table to stdout, adding exactly one final newline.
+///
+/// All rows are constructed before printing, so a missing feature mapping produces only an error
+/// on stderr and terminates with the software-error exit status, not a partial stdout table. Output
+/// write failures are handled by the standard print macros rather than converted to exit statuses.
+///
+/// # Panics
+///
+/// Standard print macros can panic if their output stream cannot be written.
 pub(crate) fn cmd_targets() {
     match rendered_targets_table() {
         Ok(table) => println!("{table}"),
@@ -340,6 +380,7 @@ pub(crate) fn cmd_targets() {
     }
 }
 
+/// Stable lowercase boolean spelling used in the human-readable table.
 fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
 }

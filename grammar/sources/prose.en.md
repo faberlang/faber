@@ -617,13 +617,8 @@ width marker and not a language-wide default. `_` in that slot (`ascii<_>`,
 bounded, and `N` is inferred from a same-family bounded witness. Bare
 `ascii` is not a hole.
 
-Capacities and extents are buffer bounds, so a capacity or extent value may arrive at compile time or at run time (`magnitudo` means one
-thing everywhere; gpu-reset rule 11). **Admitted, scheduled (FLD K14), not shipped:** today every capacity and extent must be a
-compile-time value or inferred from a witness. Under K14 the same syntax accepts a run-time-origin size, a `_` in a capacity or extent
-position means inferred if possible and otherwise bound at run time, and a size relation that cannot be proven statically is checked at
-the call boundary as a recoverable error, never a silent reshape. Type parameters, element types, numeric widths, tensor rank and
-layout, `vector` and `matrix` register shapes, and `atomic<T>` stay compile-time; a whole-shape `_` must still resolve its rank at
-compile time.
+Capacities and extents are buffer bounds, so their values may arrive at compile time or at run time (`magnitudo` means one
+thing everywhere; gpu-reset rule 11). Binding-time support depends on the type and target; see the type descriptions here and the target capability matrix rather than treating run-time bounds as universally unavailable. For dense tensor shapes, an explicit `size` lift can bind an extent at run time, and the extent is checked at the store that observes it. Type parameters, element types, numeric widths, tensor rank and layout, `vector` and `matrix` register shapes, and `atomic<T>` stay compile-time; a whole-shape `_` must still resolve its rank at compile time.
 
 **A byte string is `lista<b8>`**: the list of raw
 bytes; it is not a list of numbers, so `lista<b8>` converts to `lista<u8>`
@@ -848,7 +843,7 @@ recoverable (`⇥`, `⊥`, `capta`). `⊥` never catches a trap.
 expression is the smallest integer type that holds every possible result,
 computed by interval arithmetic from the operands' declared types and never
 from the destination. With `u8` operands `a + b` and `a * b` are `u16`, `a - b`,
-`-a` and `¬a` are `i16`, and `a / b`, `a % b`, `a ⇒ n`, `a ∧ b` and `a ∨ b` are
+`-a` and `¬ a` are `i16`, and `a / b`, `a % b`, `a ⇒ n`, `a ∧ b` and `a ∨ b` are
 `u8`. Only trapping types grow. A `modulus<W>` or `saturatus<W>`
 operand takes part by its declared width and gives the same range-rule type: the
 word reduces or clamps only where a value is stored into a slot, never
@@ -914,9 +909,9 @@ divisor traps; float operands keep IEEE (`x ÷ 0.0` is ∞). It has no method
 twin. The same result type applies per element on tensors.
 
 **Bit operations and shifts are pure math.** `∧ ∨ ⊻ ¬` and unary `-` compute the
-exact value on infinite two's-complement integers, so `¬x` is `-x - 1` (`¬250`
-is −251, which traps when stored into an unsigned slot; `flags ∧ ¬mask` still
-works). Fixed-width complement is what `wrapping<W>` is for (`¬x` on
+exact value on infinite two's-complement integers, so `¬ x` is `-x - 1` (`¬ 250`
+is −251, which traps when stored into an unsigned slot; `flags ∧ ¬ mask` still
+works). Fixed-width complement is what `wrapping<W>` is for (`¬ x` on
 `wrapping<u8>` 250, stored into a `wrapping<u8>` slot, is 5). `x ⇐ n` is `x * 2ⁿ` and `x ⇒ n` is `⌊x / 2ⁿ⌋`. The
 count is not masked to a receiver width: `x ⇒ n` past the value's size is 0 (or
 −1 for a negative `x`) and never traps, `x ⇐ n` traps only past the 64-bit
@@ -1086,19 +1081,19 @@ matrix and the numeric model; this file states only the language.
 | `copia<T>`     | set      |
 | `promissum<T>` | promise  |
 | `cursor<T>`    | iterator |
-| `tensor<T, Figura>` | dense homogeneous buffer whose shape `Figura` is part of the type: element type and rank are static, and each extent is a size that is a compile-time value today (shipped) and may be bound at run time once K14 lands (admitted, scheduled, not shipped); numeric methods require numeric element types |
+| `tensor<T, Figura>` | dense homogeneous buffer whose shape `Figura` is part of the type: element type and rank are static; each extent is a compile-time size or an explicitly lifted run-time size (`size n`), checked at its store; numeric methods require numeric element types |
 | `vector<T, magnitudo N>` | register-class numeric vector with static width `N` (single dimension, not buffer-backed). The long form writes its lane count after the `magnitudo` marker, as a list writes its count: a bare `vector<T, 4>` or `vector<T, N>` is retired by name (`SEM008 vector_width_needs_size`, a clean break with no alias). The `vf32[4]` shorthand, a bracketed `vector<T, [4]>` and the `_` hole are unchanged: the brackets already mark an extent |
 | `matrix<T, [R, C]>` | register-class numeric matrix with exactly two static dimensions (not buffer-backed and not a tensor alias) |
 | `atomic<T>` | storage-sensitive atomic cell; v1 accepts `i32` / `u32` elements only and access must go through atomic methods |
-| `sparsa<T, Figura>` | sparse homogeneous buffer whose shape `Figura` is part of the type (element type and rank static; extents compile-time today, run-time-bindable once K14 lands — admitted, scheduled, not shipped); omitted coordinates equal zero; numeric methods require numeric element types |
+| `sparsa<T, Figura>` | sparse homogeneous buffer whose shape `Figura` is part of the type (element type, rank, and extents are compile-time); omitted coordinates equal zero; numeric methods require numeric element types |
 | `trapped<R, T>` | built-in discriminated union of a `capta` capture boundary: `returned` carries `value: R`, the block's trailing expression, and `thrown` carries `error: T`, the error type or union of error types that can escape; `R` and `T` are separate slots, so a `string` success with a `string` error is legal; read it with an ordinary `discerne` (en `match`) |
 | `erratum<T>` | en `error<T>`; the compiler-owned error carrier: one field `payload: T` and nothing else (no message, origin or cause). It is what `⇥ T` means underneath and what `cape` binds around; a nested `⇥ erratum<T>` is mechanical expansion. Reader spellings come from the locale packs (`error` in en, `erratum` in la). |
 
-A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape. A spelled lift marks a run-time extent: `size N` (la `magnitudo N`) takes a name, a natural, or a parenthesized figura term (`size (n - 1)`); the extent binds at run time and its value is checked at the store that observes it.
+`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift `int` explicitly at its checked store: `const size N ← n` captures a named size, while `size n` marks a run-time tensor extent. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
+
+A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape.
 
 An expression shape list can contain `_`, as in `row.expanded([_, 64])`. These structural holes are valid in tensor shape arguments only. A shape witness or the expected tensor type must supply their extents; they do not introduce a scalar placeholder value.
-
-Extents follow the same binding-time rule as capacities (see the capacity paragraph above): an unmarked extent is a compile-time value and a `_` extent infers from a witness; a spelled lift (`size N`, the `spelled_lift` rule) marks a run-time extent, bound at run time and checked at its store. Rank and layout stay static.
 
 `vacua` is the default empty instance of the declared type on the left, whatever that type is. A list, map, or set gets the empty collection. A dense `tensor<T, Figura>`, `vector<T, magnitudo N>`, or `matrix<T, [R, C]>` gets its zero, so `tf32[2, 3] blank ← vacua` means exactly `tf32[2, 3] blank ← tf32[2, 3] {}`: the shape is the declared shape and every element is zero. That holds wherever the type is known (a declaration, an assignment target, a parameter, a return). Every extent must be resolved, as for the typed zero: a `_` extent, a non-literal vector width or matrix extent, or an affine extent (`[N+1]`) leaves nothing to build and is refused with `SEM011 vacua_requires_resolved_extents`. `vacua` for `tensor<T, []>` produces a rank-0 tensor (one default-initialized element slot, its zero). `vacua` for `sparsa<T, Figura>` (any shape) produces an all-zero sparse tensor with no stored entries.
 `matrix<T, Figura>` requires exactly two dimensions; bare `matrix<T>` and one- or three-axis matrix shapes are rejected.
@@ -1186,9 +1181,7 @@ prefer sugar. Choose per module or file.
 
 
 - `dum` = while
-- `itera ex...sit`/`itera ex...varia` = for-of (values)
-- `itera de...sit`/`itera de...varia` = for-in (keys)
-- `itera ab range sit/varia i` = range iteration (e.g. `itera ab 0 ‥ 10 per 2 sit i { nota i }`; `per` belongs to the range expression)
+- `itera` has explicit source clauses: every clause starts with `ex` or `ab`; comma-separated clauses mean nested loops, while `et` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `itera ab r1, ab r2 sit i, j { … }` is nested range iteration, while `itera ex a et ex b sit x, y { … }` walks both sources together. `itera de …` remains unary key iteration. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
 - In an `itera ... filum` lane body, `redde filum` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `redde` stays forbidden there; `redde filum` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `perge` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `per`).** The bounds alone pick the
@@ -1560,7 +1553,7 @@ error channel, or the `⊥` default when one is written. Into `modulus<W>` and
 `saturatus<W>` targets `↦` reduces or clamps and cannot fail. Use `modulus<W>`
 for wrapping arithmetic.
 
-**Interval clamp (`↦ lo ‥ hi`).** When the target of `↦` is a range instead of a type, the conversion clamps a number into that interval: `15 ↦ 0 ‥ 10` is 9 (the half-open `‥` excludes its end), `15 ↦ 0 … 10` is 10 (`…` includes it), `wide ↦ 10 … 50` clamps one `intervallum` value into another range, and a stored `intervallum` value is a legal target too (`x ↦ fines`). The grammar production is `conversio_expr := '↦' (type_annotation | interval_target) via_clause? inline_default?` with `interval_target := range_expr`. The parser reads the operand as an interval, not a type, when it opens with a number literal or a non-type identifier; a capitalized name, a known type word, or a qualified `ns.Type` stays a type. A clamp is total, so it takes no `via` hint (`conversio_via_target_takes_no_hint`), no `⊥` default (`intervallum_clamp_recovery_unsupported`) and no `per` step (`intervallum_value_step_unsupported`); these are semantic rejections of a shape the grammar still admits.
+**Interval clamp (`↦ lo ‥ hi`).** When the target of `↦` is a range instead of a type, the conversion clamps a number into that interval: `15 ↦ 0 ‥ 10` is 9 (the half-open `‥` excludes its end), `15 ↦ 0 … 10` is 10 (`…` includes it), `wide ↦ 10 … 50` clamps one `range` value into another range, and a stored `range` value is a legal target too (`x ↦ fines`). The grammar production is `conversio_expr := '↦' (type_annotation | interval_target) via_clause? inline_default?` with `interval_target := range_expr`. The parser reads the operand as an interval, not a type, when it opens with a number literal or a non-type identifier; a capitalized name, a known type word, or a qualified `ns.Type` stays a type. A clamp is total, so it takes no `via` hint (`conversio_via_target_takes_no_hint`), no `⊥` default (`intervallum_clamp_recovery_unsupported`) and no `per` step (`intervallum_value_step_unsupported`); these are semantic rejections of a shape the grammar still admits.
 
 **Default channel (`⊥`):** `⊥` (U+22A5 UP TACK) supplies a value when a
 conversion or a failable call fails: `fixum numerus n ← "abc" ↦ numerus ⊥ 0`,
@@ -2186,10 +2179,11 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `fac { ... }` is the explicit `do` block and executes its body once.
 - `fac { ... } dum condition` is the post-test loop form; postfix `dum` attaches only to `fac`, not arbitrary preceding blocks.
 - `cape` is an attachment shared by several structured forms, not a semantic mode owned by `fac`. A plain `fac` is often used when an otherwise unattached block needs a local handler: `fac { ... } cape err { ... }`.
-- The modifier slot directly after `fac` holds `omnia` (en `do all`) or `machina` (en `do device`), never both: a second modifier word is `PARSE020 fac_modifier_redundant`. Both words are contextual and claimed only in this slot, so `let int device ← 1` stays legal.
+- The modifier slot directly after `fac` holds at most one of `omnia` (en `do all`), `machina` (en `do device`), or `idonea` (en `do eligible`). Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `let int eligible ← 1` stays legal.
+- `fac idonea` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `fac` fault timing and restores surrounding permission on exit. In a trailing-`dum` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `fac idonea` activates permission when executed.
 - In runner/device execution, `fac omnia { ... } cape err { ... }` defers per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
 - With a `dum` tail, delivery occurs per iteration. Because the `cape` on `fac omnia { ... } cape ... dum condition` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `dum` loop can instead let the outer loop continue.
-- `fac machina { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `fac omnia` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `dum` / `itera ab` loops are unchanged. Captures are classified by writes (a captured `in` scalar or genus is device state). The block's own `cape` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `dum` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `fac machina` (`fac_machina_nested`), a `redde` / `rumpe` / `perge` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `filum` loop or `reducta` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device (`nucleum_region_device_read_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `fac omnia`, so every device route is unchanged.
+- `fac machina { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `fac omnia` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `dum` / `itera ab` loops are unchanged. A `dum` loop condition inside the region may depend on device state: the CPU device admits this device-side control, while targets without it report `nucleum_loop_control_not_built`. Captures are classified by writes (a captured `in` scalar or genus is device state). The block's own `cape` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `dum` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `fac machina` (`fac_machina_nested`), a `redde` / `rumpe` / `perge` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `filum` loop or `reducta` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device other than a `dum` condition (`nucleum_region_device_read_not_built`), or a device-dependent `dum` condition on a target without device-side loop control (`nucleum_loop_control_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `fac omnia`, so every device route is unchanged.
 
 ---
 
@@ -2203,7 +2197,7 @@ typing, and lowering work is complete; each row records that state.
 | --------- | ----- |
 | Superscript powers `x²`, `r⁻¹` | planned goal; the lexer rejects the superscript digits (`LEX004`) |
 | Multi-subject `discerne` lowering | parses and is coverage-checked; lowered only by the Rust emitter |
-| Run-time capacities and extents (`[H, W]`, `_`) | admitted (FLD K14); today every extent and capacity is a compile-time value |
+| Run-time capacities for bounded strings and collections | target-dependent; consult the target capability matrix for support |
 
 ---
 

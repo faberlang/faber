@@ -1,49 +1,62 @@
-//! Run-tier verdict for the MIR runner: does the entry run to completion?
+//! Execute validated MIR to classify the runner's observed completion outcome.
 //!
-//! TARGET: the `runner` column of the target coverage matrices.
+//! `capability.rs` answers the structural dispatch question without running code. This module
+//! instead executes the explicit entry with [`run_function_with_limits_and_kernel_policy`], then
+//! translates success, runner errors, and unwind payloads into [`Lowerability`]. Execution still
+//! requires an interner and an explicit entry function; MIR validation alone does not establish
+//! those runner-specific prerequisites.
 //!
-//! BOUNDARY: [`super::classify_runner_lowerability`] answers the structural
-//! question (can the runner dispatch these MIR shapes) without executing. This
-//! module answers the behavioural one by running the program in process, with
-//! the execution bounded so the tier stays a fast classifier: the unbounded
-//! program-execution path is reserved for `faber run`.
+//! A fresh [`BufferHost`] captures diagnostics and supplies default input and process state.
+//! A wrapper traps host exit/abort as typed unwind payloads; output is discarded, not verified.
+//! Limits bound basic-block visits and cooperatively check elapsed time, not time spent inside
+//! one operation. Native routes in `routes.rs` can perform real I/O or launch processes, and
+//! blocking leaves cannot be interrupted by the interpreter's deadline. This is not a sandbox
+//! or a hard wall-clock limit. Returned verdicts distinguish imposed limits, policy outcomes,
+//! and unexpected panics; they prove nothing about unexecuted paths or output equivalence.
 
 use crate::{
     BufferHost, Host, RUNNER_ISSUE_STEP_BUDGET_EXHAUSTED, RUNNER_ISSUE_WALL_CLOCK_TIMEOUT,
-    RunnerError, Value, run_entry_with_limits,
+    RunnerError, RunnerKernelPolicy, Value, run_function_with_limits_and_kernel_policy,
 };
 use radix_lexer::Span;
 use radix_mir::{CapabilityGap, Lowerability, MirDiagnosticKind, MirProvider, ValidatedMir};
 
 use crate::capability::{SLUG_POLICY, SLUG_UNSUPPORTED};
 
+/// Report category for an unexpected unwind, distinct from unsupported MIR or host policy.
 const SLUG_RUNTIME_PANIC: &str = "runtime-panic";
-/// The tier stopped the program itself (step budget), rather than the program
-/// failing: its own shape so the histogram never reads it as a capability
-/// verdict.
+/// Report category for a classifier-imposed step stop, not a general capability verdict.
 const SLUG_STEP_BUDGET: &str = "coverage-step-budget-exhausted";
-/// The tier stopped the program itself (wall-clock deadline).
+/// Report category for a classifier-imposed cooperative deadline stop.
 const SLUG_WALL_CLOCK: &str = "coverage-wall-clock-exceeded";
 
-/// Step budget for one corpus program under the run tier.
+/// Maximum MIR basic-block visits for this classification, shared across called functions.
 ///
-/// One step is one MIR basic-block visit. The matrix runs every exemplum in
-/// process, so the tier carries its own bound: a program that needs more than
-/// this many steps is unbounded work (a loop with no exit), not an exemplum.
+/// A stop means only that the observation budget was insufficient, not that the program loops
+/// forever or that ordinary runner execution cannot complete it.
 const RUN_TIER_STEP_BUDGET: u64 = 10_000_000;
 
-/// Wall-clock deadline for one corpus program under the run tier. The
-/// deadline stops input-dependent work that stays under the step budget but
-/// takes real time; the runner checks it cooperatively every 1024 steps.
+/// Elapsed-time allowance checked at the first block and then every 1024 block visits.
+///
+/// The deadline includes interpreter setup but cannot preempt native work or a long block.
 const RUN_TIER_WALL_CLOCK: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Private unwind payload separating deliberate script termination from a Rust panic.
 #[derive(Debug)]
 enum RunTierHostTrap {
+    /// Requested process status; zero counts as completion, all other values as policy rejection.
     Exit(i32),
+    /// Script-requested abort reason, retained in the policy rejection's shape.
     Abort(String),
 }
 
+/// Delegate selected host operations to a fresh buffer while trapping non-returning outcomes.
+///
+/// This is not a transparent forwarding host: unoverridden trait methods keep their defaults.
+/// Raw routes dispatch through `serve_route` with this wrapper so process exit cannot bypass
+/// its typed trap. Other leaves still reach native resources rather than the buffer's state.
 struct RunTierTrapHost<'a> {
+    /// Captured diagnostic and default input/process state for this single observation.
     inner: &'a mut BufferHost,
 }
 
@@ -61,6 +74,7 @@ impl Host for RunTierTrapHost<'_> {
     }
 
     fn abort(&mut self, reason: &str) -> ! {
+        // This is control flow, not a panic diagnostic: resume_unwind bypasses the panic hook.
         std::panic::resume_unwind(Box::new(RunTierHostTrap::Abort(reason.to_owned())));
     }
 
@@ -69,6 +83,7 @@ impl Host for RunTierTrapHost<'_> {
     }
 
     fn exit(&mut self, code: i32) -> ! {
+        // Do not call a real host exit or encode status in panic prose: the classifier needs it.
         std::panic::resume_unwind(Box::new(RunTierHostTrap::Exit(code)));
     }
 
@@ -106,25 +121,55 @@ impl Host for RunTierTrapHost<'_> {
     }
 }
 
-/// Classify whether the MIR runner can run `incipit` to completion.
+/// Observe one execution of the explicit entry function under fixed classifier limits.
 ///
-/// Uses a trap-aware [`BufferHost`] wrapper so Faber-level `exit` and `abort`
-/// are classified as script outcomes instead of opaque Rust panics. This is the
-/// runner **run** tier, not stdout verification.
+/// `validated` carries both the MIR program and its matching validation context. An absent
+/// interner or explicit entry becomes a runner-error rejection; the function does not lower HIR
+/// or perform a separate structural-capability preflight. It uses the entry runner's default
+/// kernel-refusal policy, a fresh default [`BufferHost`], ten million basic-block visits, and a
+/// ten-second cooperative deadline. No script arguments or stdin are seeded.
 ///
-/// The execution is bounded ([`RUN_TIER_STEP_BUDGET`], [`RUN_TIER_WALL_CLOCK`]):
-/// the tier is a fast in-process classifier, and the unbounded
-/// program-execution path is reserved for `faber run`.
+/// Normal completion and host `exit(0)` return [`Lowerability::Capable`]. Nonzero host exits and
+/// aborts yield target-policy gaps. Runner errors yield unsupported-shape gaps, with distinct
+/// slugs for the classifier's own step/deadline stops; unexpected unwind payloads yield
+/// [`CapabilityGap::RuntimePanic`]. Every rejected outcome here contains one gap, not a full
+/// inventory of everything the program might do.
+///
+/// Diagnostic output is discarded, not compared with expected text. Raw native routes may
+/// perform real effects and block beyond the cooperative deadline. Only unwinding panics are
+/// caught: process termination or an aborting panic cannot become a returned verdict. A capable
+/// result describes this execution only, not all inputs, paths, or hosts.
 #[must_use]
 pub fn classify_run_tier(validated: &ValidatedMir<'_>) -> Lowerability {
+    classify_run_tier_with_policy(validated, RunnerKernelPolicy::Refuse)
+}
+
+/// Observe one entry execution while allowing compute-stage bodies to run sequentially.
+///
+/// This measures the runner backend's actual kernel interpreter capability; it does not install a
+/// device dispatcher. The limits and host-effect caveats are those of [`classify_run_tier`].
+#[must_use]
+pub fn classify_run_tier_with_kernel_execution(validated: &ValidatedMir<'_>) -> Lowerability {
+    classify_run_tier_with_policy(validated, RunnerKernelPolicy::Execute)
+}
+
+fn classify_run_tier_with_policy(
+    validated: &ValidatedMir<'_>,
+    kernel_policy: crate::RunnerKernelPolicy,
+) -> Lowerability {
+    // The host and interpreter are created inside the unwind boundary and are never reused
+    // afterward; catching a script trap must not turn it into a crash or resume partial state.
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut host = BufferHost::default();
         let mut trap_host = RunTierTrapHost { inner: &mut host };
-        run_entry_with_limits(
+        let entry = crate::explicit_entry_id(validated)?;
+        run_function_with_limits_and_kernel_policy(
             validated,
+            entry,
             &mut trap_host,
             Some(RUN_TIER_STEP_BUDGET),
             Some(std::time::Instant::now() + RUN_TIER_WALL_CLOCK),
+            kernel_policy,
         )
     }));
 
@@ -135,11 +180,12 @@ pub fn classify_run_tier(validated: &ValidatedMir<'_>) -> Lowerability {
     }
 }
 
-/// Classify the runner's own errors for the run tier.
+/// Collapse runner errors into one reporting gap, preferring a classifier-imposed stop.
 ///
-/// A stop the classifier imposed on itself is reported under its own slug: the
-/// tier says it stopped, not that the target cannot run the program. Every
-/// other error keeps its runner issue as the shape.
+/// The first step/deadline issue in error order wins, even if an unrelated error precedes it;
+/// its message becomes the shape and its dedicated slug prevents a limit from looking like a
+/// general capability failure. Otherwise only the first error's stable issue becomes the
+/// shape, with `runner_failed` as the defensive fallback for an empty error slice.
 fn classify_run_errors(errors: &[RunnerError]) -> Lowerability {
     for error in errors {
         let slug = match error.issue.as_str() {
@@ -163,12 +209,11 @@ fn classify_run_errors(errors: &[RunnerError]) -> Lowerability {
     }])
 }
 
-/// Classify one caught panic payload from the runner.
+/// Distinguish typed host outcomes from all other caught unwinds.
 ///
-/// [`RunTierHostTrap`] payloads are the harness's own script outcomes. Any
-/// other payload is a genuine panic in the runner or the lowered program, and
-/// is reported as [`CapabilityGap::RuntimePanic`] so a crash can never be read
-/// as a target-capability verdict.
+/// A zero exit is completion; any other exit or intentional abort is a policy rejection. An
+/// unrecognized payload is reported as [`CapabilityGap::RuntimePanic`], regardless of whether
+/// its text resembles a host outcome, so a genuine crash cannot masquerade as a capability gap.
 fn classify_panic_payload(payload: &(dyn std::any::Any + Send)) -> Lowerability {
     match payload.downcast_ref::<RunTierHostTrap>() {
         Some(RunTierHostTrap::Exit(0)) => Lowerability::Capable,
@@ -181,8 +226,9 @@ fn classify_panic_payload(payload: &(dyn std::any::Any + Send)) -> Lowerability 
     }
 }
 
-/// Panic payload text. Rust panics carry `&str` or `String`; anything else is
-/// named by kind so the row still says why the classification aborted.
+/// Copy a string panic payload for reporting, with a fixed fallback for any other payload type.
+///
+/// Non-string payloads are not formatted or inspected beyond the typed host-trap check upstream.
 fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
     payload
         .downcast_ref::<&str>()
@@ -191,6 +237,7 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "non-string panic payload".to_owned())
 }
 
+/// Wrap one intentional non-success script outcome in the shared target-policy report category.
 fn policy_reject(shape: impl Into<String>) -> Lowerability {
     Lowerability::Rejected(vec![CapabilityGap::TargetPolicyRejection {
         shape: shape.into(),

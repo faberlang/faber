@@ -1,3 +1,5 @@
+//! Regression coverage for kernel-call capture and first-divergence comparison.
+
 use super::kernel_dispatch::KernelDispatcher;
 use super::kernel_trace::{
     Comparison, Divergence, DivergenceDetail, ElementMatch, KernelTraceRecord, ReductionExtent,
@@ -62,11 +64,7 @@ fn bool_elements_are_exact_zero_or_one() {
 #[test]
 fn a_values_backing_records_floats_ints_and_text() {
     let tensor = TensorValue::try_contiguous(
-        vec![
-            Value::Float(2.0),
-            Value::Int(-3),
-            Value::Str("x".to_owned()),
-        ],
+        vec![Value::Float(2.0), Value::Int(-3), Value::Str("x".into())],
         vec![3],
     )
     .expect("valid tensor shape");
@@ -294,6 +292,23 @@ fn a_carried_reduction_bound_widens_only_that_tensor() {
         match_elements(&want, &TraceElement::Float(5000.2), Some(&extent)),
         ElementMatch::Differs
     );
+}
+
+#[test]
+fn reduction_bound_does_not_overflow_combined_partition_counts() {
+    for (partials, partial_len, expected) in [
+        (u64::MAX, 3, 2048.0),
+        (3, u64::MAX, 2048.0),
+        (u64::MAX, u64::MAX, 4096.0),
+    ] {
+        let extent = ReductionExtent {
+            partials,
+            partial_len,
+            sum_abs: 1.0,
+            unit_roundoff: 2.0_f64.powi(-53),
+        };
+        assert_eq!(extent.bound(), expected, "{extent:?}");
+    }
 }
 
 #[test]
@@ -684,7 +699,7 @@ fn traced_result_keeps_numbers_and_bools_and_nothing_else() {
         Some(TraceElement::Exact(1))
     );
     assert_eq!(traced_result(&Value::Unit), None);
-    assert_eq!(traced_result(&Value::Str("x".to_owned())), None);
+    assert_eq!(traced_result(&Value::Str("x".into())), None);
 }
 
 fn with_result(result: Option<TraceElement>) -> Vec<KernelTraceRecord> {

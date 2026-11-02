@@ -42,6 +42,146 @@ const RUNTIME_ERROR_MAIN: &str =
     "main {\n    print \"before\"\n    let list<int> base ← [1, 2]\n    print base[5]\n}\n";
 const COMPILE_ERROR_MAIN: &str = "main {\n    print numquam\n}\n";
 
+fn release_storage_calls(stats: &RunnerStats) -> u64 {
+    stats
+        .intrinsics
+        .iter()
+        .find(|row| row.name == "sermo.release_storage")
+        .map_or(0, |row| row.calls)
+}
+
+#[test]
+fn trapped_resource_payload_is_stored_before_its_source_is_released() {
+    let source = r#"
+@ ad 'demo:resource'
+functio resource(textus input) → textus {
+    redde input
+}
+
+incipit {
+    sit ∪ trapped ← capta {
+        sit sermo canalis ← ad 'demo:resource' ("trapped payload")
+        iace canalis
+        1
+    }
+    discerne trapped {
+        casu returned sit value { nota value }
+        casu thrown sit error { nota error }
+    }
+}
+"#;
+    let dir = crate::test_support::test_temp_dir("trap-resource-payload");
+    let entry = write_stats_package(dir.as_ref(), "trap-resource-payload", source);
+    let mut host = BufferHost::default();
+    let outcome = run_package_mir_with_selection_and_stats(
+        &Config::default().with_latin_locale(),
+        &entry,
+        DeviceSelection::Auto,
+        &crate::test_support::test_mir_seams(),
+        &mut host,
+    )
+    .expect("the trapped resource payload program compiles");
+
+    assert!(
+        outcome.result.is_ok(),
+        "trapped resource payload executes: {:?}",
+        outcome.result
+    );
+    assert_eq!(host.stdout_lines, vec!["sermo(demo:resource)"]);
+}
+
+#[test]
+fn trap_edge_releases_resources_created_in_its_body() {
+    let source = r#"
+functio handles() → vacuum {
+    sit ∪ trapped ← capta {
+        sit lista<sermo> channels ← vacua
+        iace "caught"
+        1
+    }
+    discerne trapped {
+        casu returned sit value { redde }
+        casu thrown sit error {
+            nota "caught"
+            redde
+        }
+    }
+}
+
+incipit {
+    handles()
+}
+"#;
+    let dir = crate::test_support::test_temp_dir("trap-body-resource-cleanup");
+    let entry = write_stats_package(dir.as_ref(), "trap-body-resource-cleanup", source);
+    let mut host = BufferHost::default();
+    let outcome = run_package_mir_with_selection_and_stats(
+        &Config::default().with_latin_locale(),
+        &entry,
+        DeviceSelection::Auto,
+        &crate::test_support::test_mir_seams(),
+        &mut host,
+    )
+    .expect("the trap body cleanup program compiles");
+
+    assert!(
+        outcome.result.is_ok(),
+        "trap body cleanup executes: {:?}",
+        outcome.result
+    );
+    assert_eq!(host.stdout_lines, vec!["caught"]);
+    assert_eq!(
+        release_storage_calls(&outcome.stats),
+        2,
+        "the resource-bearing local and its construction temp are released on the captured error edge"
+    );
+}
+
+#[test]
+fn loop_continue_and_break_each_release_resources_across_iterations() {
+    let source = r#"
+@ ad 'test:loop-resource'
+functio loop_resource(textus input) → textus {
+    redde input
+}
+
+incipit {
+    varia numerus iteratio ← 0
+    dum iteratio ≺ 2 {
+        sit sermo canalis ← ad 'test:loop-resource' ("loop resource")
+        nota canalis ↦ textus
+        iteratio ← iteratio + 1
+        si iteratio ≡ 1 {
+            perge
+        }
+        rumpe
+    }
+}
+"#;
+    let dir = crate::test_support::test_temp_dir("loop-resource-edge-cleanup");
+    let entry = write_stats_package(dir.as_ref(), "loop-resource-edge-cleanup", source);
+    let mut host = BufferHost::default();
+    let outcome = run_package_mir_with_selection_and_stats(
+        &Config::default().with_latin_locale(),
+        &entry,
+        DeviceSelection::Auto,
+        &crate::test_support::test_mir_seams(),
+        &mut host,
+    )
+    .expect("the loop resource cleanup program compiles");
+
+    assert!(
+        outcome.result.is_ok(),
+        "loop resource cleanup executes: {:?}",
+        outcome.result
+    );
+    assert_eq!(
+        release_storage_calls(&outcome.stats),
+        4,
+        "both the body temp and local are released by continue and break across their iterations"
+    );
+}
+
 // ── focused tests ───────────────────────────────────────────────────────────
 
 #[test]

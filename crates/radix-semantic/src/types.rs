@@ -1,10 +1,21 @@
-//! Re-exports the Radix type model for the semantic module's public API.
+//! Semantic-facing type-model exports and shared access/generic-binding vocabulary.
 //!
-//! This file is the semantic-facing re-export boundary. Type table, primitive,
-//! collection, and tensor-family representations come from `radix-types`.
-//! Schema metadata is a separate foundation module re-exported here so
-//! semantic callers keep one path.
+//! `radix-types` owns the arenas, carrier representations, schema metadata, and numeric
+//! policy. Re-exporting here preserves those identities; a `TypeId` still requires its
+//! originating `TypeTable`. This file adds only generic-prefix length checking, syntax-mode
+//! conversion, and stable issue/suggestion strings shared by lowering and semantic passes.
+//! Index-expression definitions are exposed by the sibling `index` module; definition/symbol
+//! lookup and imported-table remapping belong to `scope`, not these type exports.
+//!
+//! The prefix predicate assumes declarations already place defaults in a trailing suffix;
+//! it does not validate declarations or bind arguments. Marker conversion records access
+//! posture, not carrier legality. Neither helper diagnoses or performs I/O: lowering,
+//! typechecking, borrow, and definite-assignment passes own enforcement and recovery. Issue
+//! constants identify diagnostic arguments, not translated prose or standalone diagnostics;
+//! obtaining one here does not run its associated check.
 
+/// Canonical arena/type identities, carrier catalogs, generic descriptors, and admissibility
+/// predicates from `radix-types`; their defining crate owns construction and lookup contracts.
 pub use radix_types::{
     ATOMIC_ELEMENT_MSG, AccessMarker, BuiltinTensorEdgePolicy, CollectionKind, CollectionTypeSpec,
     FuncSig, GenericBindingSource, GenericParamDescriptor, GenericParamSort, GenericWitness,
@@ -15,11 +26,18 @@ pub use radix_types::{
     is_intervallum_bound_type, lookup_collection_type_spec, lookup_primitive_type_spec,
     lookup_tensor_family_type_spec, primitive_type_specs, tensor_family_type_specs,
 };
+/// Canonical schema and column metadata carried by semantic schema declarations.
 pub use radix_types::{SchemaColumnDef, SchemaDef};
 
 /// Whether an explicit generic prefix is admissible under the shared
-/// explicit-prefix/default-suffix binder law. A prefix must cover every
-/// non-defaulted descriptor and may omit only the trailing defaulted suffix.
+/// explicit-prefix/default-suffix binder law.
+///
+/// Callers must already have checked that defaults form a trailing suffix. With that
+/// precondition, accepts `len` between the leading required count and the total descriptor
+/// count, inclusive. Empty descriptors accept only zero. No argument-sort/default-expression
+/// checking is done, and a malformed non-suffix default list is not detected here. An omitted
+/// suffix is only permitted by this length test; the binder must still obtain and validate
+/// each default. A fully explicit list is accepted even when every parameter has a default.
 #[must_use]
 pub fn generic_explicit_prefix_len_in_range(
     params: &[radix_types::GenericParamDescriptor],
@@ -40,6 +58,7 @@ pub const ISSUE_MUTATING_RECEIVER_THROUGH_REF: &str = "mutating_receiver_through
 
 /// Projection assignment through a `ref` root or view.
 pub const ISSUE_ASSIGN_THROUGH_REF: &str = "assign_through_ref";
+/// Write through a read-only (`de`) parameter; callee-local repointing is distinct.
 pub const ISSUE_ASSIGN_TO_DE_PARAMETER: &str = "assign_to_de_parameter";
 
 /// Passing a `ref` value into a `mut` or `own` position.
@@ -60,41 +79,49 @@ pub const ISSUE_SIZE_MARKER_REQUIRED: &str = "size_marker_required";
 /// A call's explicit `size` argument has no `size` parameter to bind.
 pub const ISSUE_SIZE_MARKER_UNEXPECTED: &str = "size_marker_unexpected";
 
-/// Own-bind from a live unmarked source. Suggest `copy` (D-6).
+/// Own-bind from a live unmarked source; the diagnostic suggests explicit `copy` acquisition.
 pub const ISSUE_UNMARKED_INTO_OWN: &str = "unmarked_into_own";
 
-/// Own-bind from a `ref` source. Suggest `copy` (D-6).
+/// Own-bind from a `ref` source; the diagnostic suggests explicit `copy` acquisition.
 pub const ISSUE_REF_INTO_OWN: &str = "ref_into_own";
 
-/// Own-bind from a `mut` source. Suggest `copy` (D-6).
+/// Own-bind from a `mut` source; the diagnostic suggests explicit `copy` acquisition.
 pub const ISSUE_MUT_INTO_OWN: &str = "mut_into_own";
 
-/// Local declared with a `mut` access marker (OQ-3: grammar allows, lints discourage).
+/// Lint issue for a local declared with a `mut` access marker, which the grammar permits.
 pub const ISSUE_MUT_LOCAL: &str = "mut_local";
 
-/// Own-bind from a field projection. Suggest `copy` (D-6).
+/// Own-bind from a field projection; the diagnostic suggests explicit `copy` acquisition.
 pub const ISSUE_FIELD_INTO_OWN: &str = "field_into_own";
 
-/// Own-bind from an index projection. Suggest `copy` (D-6).
+/// Own-bind from an index projection; the diagnostic suggests explicit `copy` acquisition.
 pub const ISSUE_INDEX_INTO_OWN: &str = "index_into_own";
 
-/// Own-bind from a dereference. Suggest `copy` (D-6).
+/// Own-bind from a dereference; the diagnostic suggests explicit `copy` acquisition.
 pub const ISSUE_DEREF_INTO_OWN: &str = "deref_into_own";
 
-/// Own-bind from optional/non-null chaining. Suggest `copy` (D-6).
+/// Own-bind from optional/non-null chaining; the diagnostic suggests explicit `copy` acquisition.
 pub const ISSUE_PROJECTION_INTO_OWN: &str = "projection_into_own";
 
-/// Own-bind from any other shared/aliased RHS. Suggest `copy` (D-6).
+/// Own-bind from another shared/aliased right-hand side; suggests explicit `copy` acquisition.
 pub const ISSUE_SHARED_INTO_OWN: &str = "shared_into_own";
 
-/// Suggested spelling attached to every illegal own-bind.
+/// Canonical `suggestion` argument used by own-bind diagnostics recommending duplication.
+/// This is a diagnostic token, not an inserted acquisition or proof that copying is legal;
+/// nonduplicable-member checking may still refuse the suggested operation.
 pub const SUGGESTION_COPY: &str = "copy";
 
-/// A `copy` acquisition whose value transitively holds a member that cannot
+/// Issue for a `copy` acquisition whose value transitively holds a member that cannot
 /// be duplicated (a conversation handle or another closable resource).
+/// The duplicability checker supplies `head` and, for nested members, `path` arguments.
 pub const ISSUE_COPY_NONDUPLICABLE_MEMBER: &str = "copy_nonduplicable_member";
 
-/// Map a type-position syntax marker onto the type-table access fact.
+/// Map a type-position syntax marker to its access fact without allocating a type.
+///
+/// `De` maps to `Ref`, `In` to `Mut`, and `Own`/`Copy` retain their acquisition posture.
+/// This total mapping does not determine whether that marker is legal on a carrier or at
+/// a binding site; the caller still has to enforce those constraints. No wrapper is interned,
+/// and this type-position mapping is separate from value-argument mode validation.
 #[must_use]
 pub fn access_marker_from_type_mode(mode: radix_syntax::TypeMode) -> AccessMarker {
     match mode {

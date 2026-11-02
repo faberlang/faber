@@ -1,25 +1,33 @@
-//! Shared traversal helpers for the Faber AST.
+//! Read-only traversal policy for selected children of the parsed AST.
 //!
-//! Visitors separate "what to do at a node" from the recursive mechanics of
-//! descending through syntax.
+//! [`Visitor`] receives borrowed syntax and separates callbacks from recursion.
+//! Defaults dispatch to walkers; an override must call the matching walker to
+//! retain that descent. Only statement, expression, and type-expression walkers
+//! are re-exported at the crate root; the program and block walkers stay
+//! crate-internal, so outside this crate their default descent is reachable
+//! only through the `visit_program` and `visit_block` callbacks. No interner or
+//! semantic side table is needed: identifiers are passed through, not
+//! resolved, and no HIR is produced.
 //!
-//! This module is intentionally conservative: the walkers visit the child
-//! expressions, statements, identifiers, and type syntax that generic visitors
-//! need today, not every field of every node. A phase that relies on
-//! exhaustive semantics must audit the AST variants it needs instead of
-//! assuming these helpers encode every language rule.
+//! This is a structural inspection surface, not an exhaustive semantic walk.
+//! Program regions, annotations, trivia, and several declaration/expression
+//! fields are omitted; individual walkers describe important gaps. Lists retain
+//! stored order, but cross-field callback order is the implementation's order,
+//! not a promise of source order, evaluation order, or scope entry/exit events.
+//! Semantic consumers in `radix-semantic` must audit the syntax they depend on.
 //!
-//! INVARIANTS
-//! ==========
-//! - Visitor callbacks observe AST nodes in source order where the walker covers
-//!   that node family.
-//! - Calling a `walk_*` function continues traversal after custom visitor logic.
-//! - Traversal has no semantic side effects beyond what the visitor performs.
-//! - Walkers enforce [`MAX_VISIT_DEPTH`] fail-closed: deeper nesting reports
-//!   [`DepthExceeded`] through [`Visitor::on_depth_exceeded`] and stops
-//!   descending instead of overflowing the stack. Depth is tracked inside the
-//!   walk functions so existing `Visitor` overrides that call `walk_*` keep
-//!   working without signature changes.
+//! Guarded walkers count active frames on the current thread. Excess depth calls
+//! [`Visitor::on_depth_exceeded`] and prunes that descent; siblings may still be
+//! visited. The default hook silently ignores the report, so consumers requiring
+//! a complete answer must record failure themselves. Every recursion through a
+//! guarded walker acquires a frame, so [`MAX_VISIT_DEPTH`] bounds each chain;
+//! stack safety for arbitrary trees or custom callbacks is still not verified by
+//! the depth limit.
+//!
+//! Walkers return no result or diagnostics, mutate only depth bookkeeping and
+//! visitor state, and do no I/O themselves. Callback effects and panics belong
+//! to the visitor. Guarded depth is restored on return or unwinding; reentrant
+//! walks on the same thread share the active counter rather than starting fresh.
 
 use std::cell::Cell;
 
@@ -31,43 +39,52 @@ use super::ast::{
     TypeExprKind, TypeParam,
 };
 
-/// Maximum AST nesting depth before the walker refuses to descend further.
+/// Largest zero-based guarded entry depth accepted by the walkers.
 ///
-/// Chosen so a `visit_*` → `walk_*` pair (two frames per node) on a debug
-/// build stays safely under a typical ~2 MiB thread stack.
+/// With no active walk, the first guarded entry has depth zero. Entries through
+/// this value are allowed; the next entry reports [`DepthExceeded`] without
+/// entering its body. This counts guarded frames, not AST nodes: some helpers
+/// add a frame and others do not. The budget limits common recursive paths but
+/// is not a guarantee about available thread stack or unguarded recursion.
 pub const MAX_VISIT_DEPTH: usize = 1024;
 
-/// Depth-limit diagnostic handed to [`Visitor::on_depth_exceeded`].
+/// Depth-limit report handed to [`Visitor::on_depth_exceeded`].
 ///
-/// A walker that reports this stops descending, so the reported node's subtree
-/// is never entered. A visitor whose answer feeds compilation must treat the
-/// report as an incomplete walk: the missing subtree is unknown, not absent.
+/// The refused walker's body is not entered, but the `visit_*` callback that
+/// invoked it may already have run. Parent loops can continue with siblings and
+/// can report more failures. A consumer whose answer feeds compilation must
+/// treat the walk as incomplete: the skipped subtree is unknown, not absent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DepthExceeded {
-    /// Depth the walker refused to enter (one past [`MAX_VISIT_DEPTH`]).
+    /// Zero-based active-frame depth at the refused entry, normally one past the limit.
     pub depth: usize,
 
-    /// Depth limit that stopped the walk.
+    /// Configured accepted depth, currently [`MAX_VISIT_DEPTH`].
     pub limit: usize,
 }
 
 thread_local! {
-    /// Nesting depth of the active `walk_*` chain on this thread.
+    /// Count of active guarded frames on this thread, shared by reentrant walks.
     ///
-    /// WHY thread-local: depth must propagate through default `visit_*` methods
-    /// that call `walk_*` without an extra parameter, keeping existing
-    /// `Visitor` impls source-compatible.
+    /// Thread-local state carries the limit through visitor overrides without
+    /// adding a depth argument to every callback. Independent threads do not
+    /// consume one another's budget.
     static VISIT_DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
-/// RAII frame that increments visit depth on construction and restores on drop.
+/// Scoped depth increment, so early returns and callback unwinding release the frame.
 struct DepthFrame;
 
 impl DepthFrame {
-    /// Enter one nesting level, or invoke the depth-exceeded hook and return
-    /// `None` without pushing when the limit is already past.
+    /// Enter when the current zero-based depth is at most the limit.
+    ///
+    /// Refusal leaves the counter unchanged and returns `None` after notifying
+    /// the visitor. The guard covers the walker body, not its calling callback;
+    /// an override may have inspected the node before reaching this check.
     fn enter<V: Visitor>(visitor: &mut V) -> Option<Self> {
         let depth = VISIT_DEPTH.with(Cell::get);
+        // Zero is the root entry, so equality is allowed. Refusal must not
+        // acquire a frame: callers return without a matching depth decrement.
         if depth > MAX_VISIT_DEPTH {
             visitor.on_depth_exceeded(DepthExceeded {
                 depth,
@@ -90,42 +107,73 @@ impl Drop for DepthFrame {
 // Visitor
 // ---------------------------------------------------------------------------
 
-/// Callback surface for source-shaped AST traversal.
+/// Callbacks for borrowed, source-shaped syntax inspection.
 ///
-/// Implementers override the callbacks they care about and usually call the
-/// matching `walk_*` helper to keep descending. Omitting the helper is a valid
-/// way to prune traversal for a subtree.
+/// All defaults except identifier and depth reporting delegate to a walker.
+/// Override a callback to inspect a node, then call its walker to keep the
+/// default descent; omitting that call deliberately prunes or replaces it.
+/// [`walk_stmt`], [`walk_expr`], and [`walk_type_expr`] are available at the crate
+/// root. The program and block walkers are crate-internal: outside this crate,
+/// keep their descent by calling the trait defaults [`Self::visit_program`] or
+/// [`Self::visit_block`].
+///
+/// Callbacks may mutate visitor-owned state but cannot mutate borrowed syntax.
+/// No callback resolves names or establishes semantic validity by default. An
+/// analysis requiring completeness must handle [`Self::on_depth_exceeded`] and
+/// account for the fields omitted by the walkers.
 pub trait Visitor: Sized {
-    /// Called when a walker would nest deeper than [`MAX_VISIT_DEPTH`].
+    /// Report a refused guarded entry before that walker's body executes.
     ///
-    /// The walker stops descending immediately after this call — the subtree at
-    /// the reported depth is never entered — so the default is a clean
-    /// fail-closed stop rather than a panic, and a deep AST can never abort the
-    /// process from this hook. Override to carry the failure to the caller
-    /// (see [`DepthExceeded`]); a visitor on a compile path must do so, because
-    /// an unreported stop reads as "nothing found" in the pruned subtree.
+    /// The default is a no-op: there is no diagnostic, returned error, or global
+    /// cancellation flag. The parent can keep walking other children. Override
+    /// this hook to record incompleteness, and suppress later callbacks too if
+    /// the consumer requires a whole-walk stop. Avoid starting another guarded
+    /// walk here: the shared counter is still over the limit and would report
+    /// again. Callback panics propagate to the caller.
     fn on_depth_exceeded(&mut self, _exceeded: DepthExceeded) {}
 
+    /// Visit a program; the default walks its statements in stored order.
+    ///
+    /// The optional region declaration and program-end trivia are not visited.
     fn visit_program(&mut self, program: &Program) {
         walk_program(self, program);
     }
 
+    /// Visit a statement, defaulting to [`walk_stmt`]'s selected child coverage.
+    ///
+    /// The callback itself runs before the walker's depth check. Skipping the
+    /// walker prunes its default children; calling it still does not traverse
+    /// annotations or trivia.
     fn visit_stmt(&mut self, stmt: &Stmt) {
         walk_stmt(self, stmt);
     }
 
+    /// Visit an expression; call [`walk_expr`] after custom logic to retain descent.
+    ///
+    /// A parent dispatches here even if the ensuing walker refuses entry.
     fn visit_expr(&mut self, expr: &Expr) {
         walk_expr(self, expr);
     }
 
+    /// Visit written type syntax, not a resolved semantic type.
+    ///
+    /// The default delegates to [`walk_type_expr`], including generic and shape
+    /// syntax covered there. Omitting that call prunes those children.
     fn visit_type_expr(&mut self, ty: &TypeExpr) {
         walk_type_expr(self, ty);
     }
 
-    /// Identifier occurrence or binding. Default is a no-op; identifiers are
-    /// leaves.
+    /// Observe an identifier selected by a walker; the default does nothing.
+    ///
+    /// This leaf callback does not distinguish bindings, uses, member names, or
+    /// type names, and does not resolve its symbol. Not all identifier-bearing
+    /// AST fields are covered, so it is not a complete name-use index.
     fn visit_ident(&mut self, _ident: &Ident) {}
 
+    /// Visit a block, defaulting to its statements in stored order.
+    ///
+    /// End trivia and brace spans are not visited. An override replaces this
+    /// descent; this method does not signal semantic scope entry or exit.
     fn visit_block(&mut self, block: &BlockStmt) {
         walk_block(self, block);
     }
@@ -134,8 +182,14 @@ pub trait Visitor: Sized {
 // ---------------------------------------------------------------------------
 // Walk helpers
 // ---------------------------------------------------------------------------
-// Public so a visitor can run custom logic at a node, then resume this policy.
+// Walkers recurse through callbacks so an override can prune at any covered
+// node. Only statement, expression, and type-expression walkers are re-exported.
 
+/// Dispatch each program statement to [`Visitor::visit_stmt`] in stored order.
+///
+/// Empty programs invoke no child callbacks. Region and end-trivia fields are
+/// omitted. A refused depth entry calls the depth hook and visits no children;
+/// callback effects and panics propagate as for the other walkers.
 pub fn walk_program<V: Visitor>(visitor: &mut V, program: &Program) {
     let Some(_frame) = DepthFrame::enter(visitor) else {
         return;
@@ -145,6 +199,24 @@ pub fn walk_program<V: Visitor>(visitor: &mut V, program: &Program) {
     }
 }
 
+/// Continue traversal into the selected children of a statement, not the statement itself.
+///
+/// Child nodes are dispatched through visitor callbacks; lists retain their
+/// stored order. Cross-field order is structural: for example, a variable's
+/// type precedes its binding and initializer, and an entry body precedes its
+/// argument binding. This is not an evaluation or lexical-scope traversal.
+///
+/// Annotations, trivia, and declaration modifiers are omitted. Enum and union
+/// declarations expose only their names. Class, interface, and type-alias generic
+/// parameters and class implemented contracts are skipped. Interface parameters
+/// expose types and names, not aliases or defaults. Test suites cover setup,
+/// direct tests, and one level of nested tests, not nested setup blocks or
+/// arbitrarily deep suites. Consumers needing omitted fields must inspect them
+/// directly rather than infer their absence.
+///
+/// Returns `()` even on a depth refusal; that entry reports through
+/// [`Visitor::on_depth_exceeded`] and skips its body, without cancelling siblings.
+/// Callback effects and panics are not intercepted.
 #[allow(clippy::too_many_lines)]
 pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
     let Some(_frame) = DepthFrame::enter(visitor) else {
@@ -341,6 +413,8 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
             }
         }
         StmtKind::Fac(stmt) => walk_fac_stmt(visitor, stmt),
+        // Break, continue, and the empty statement carry only spans, so this
+        // arm is a deliberate leaf rather than an omission.
         StmtKind::Rumpe(_) | StmtKind::Perge(_) | StmtKind::Tacet(_) => {}
         StmtKind::Adfirma(stmt) => {
             visitor.visit_expr(&stmt.cond);
@@ -375,6 +449,19 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
     }
 }
 
+/// Continue traversal into the selected children of an expression.
+///
+/// Does not call `visit_expr` on `expr` itself. Child lists retain stored order;
+/// binary operands are left then right, and calls visit the callee, generic
+/// arguments, then argument values. This order does not prove runtime evaluation
+/// rules. Object keys (including computed and spread expressions), shorthand
+/// names, closure parameter names, argument labels, and literal payloads are not
+/// visited. `Finge` visits its variant path, field values, and optional cast, but
+/// not the field names.
+///
+/// No symbols are resolved and no expressions are evaluated. A depth refusal
+/// reports through [`Visitor::on_depth_exceeded`] and returns without visiting
+/// children; parent traversal may continue. Callback effects and panics propagate.
 #[allow(clippy::too_many_lines)]
 pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
     let Some(_frame) = DepthFrame::enter(visitor) else {
@@ -425,6 +512,8 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
                     ArrayElement::Expr(e) | ArrayElement::Spread(e) => {
                         visitor.visit_expr(e);
                     }
+                    // A written `_` hole carries only a span; there is no
+                    // child syntax to dispatch.
                     ArrayElement::Infer(_) => {}
                 }
             }
@@ -524,6 +613,11 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
                 visitor.visit_block(body);
             }
         }
+        // Leaf payloads: spans, interned symbols, and literal values carry no
+        // child syntax. `Vacua` and `KeywordLiteral` do carry authored
+        // spellings, but those denote a user binding only when resolution
+        // finds one (binding-wins), which syntax traversal cannot decide, so
+        // they are not dispatched as identifier uses here.
         ExprKind::Vacua(_)
         | ExprKind::KeywordLiteral(_)
         | ExprKind::Literal(_)
@@ -599,6 +693,10 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
     }
 }
 
+/// Walk introduced binding names, including rest captures, but not object property keys.
+///
+/// For an object field the alias is the binding when present; otherwise the
+/// field name itself binds. Wildcards carry no identifier callback.
 fn walk_binding_pattern<V: Visitor>(visitor: &mut V, pattern: &BindingPattern) {
     let Some(_frame) = DepthFrame::enter(visitor) else {
         return;
@@ -629,13 +727,24 @@ fn walk_binding_pattern<V: Visitor>(visitor: &mut V, pattern: &BindingPattern) {
     }
 }
 
+/// Continue into written type children, generic arguments, and shape expressions.
+///
+/// Named types visit the name before arguments; qualified types visit path
+/// segments before arguments. Function types visit parameters, return, then
+/// optional error type. Unions and intersections retain member order. Holes have
+/// no children, and nullable/mode/form/label metadata is not visited. Types and
+/// names remain unresolved; no interner or semantic type table is consulted.
+///
+/// A depth refusal reports through [`Visitor::on_depth_exceeded`] and returns
+/// without entering the body. No completeness status is returned, and callback
+/// effects and panics propagate.
 pub fn walk_type_expr<V: Visitor>(visitor: &mut V, ty: &TypeExpr) {
     let Some(_frame) = DepthFrame::enter(visitor) else {
         return;
     };
     match &ty.kind {
-        // All three holes are leaves, so one empty arm keeps
-        // clippy::match_same_arms quiet.
+        // Holes stand for unwritten structure; traversal must not invent a
+        // type or binding callback for a child that is not present in syntax.
         TypeExprKind::Infer | TypeExprKind::UnionHole | TypeExprKind::FieldListHole => {}
         TypeExprKind::Tensor(elem, figura)
         | TypeExprKind::Sparsa(elem, figura)
@@ -681,6 +790,10 @@ pub fn walk_type_expr<V: Visitor>(visitor: &mut V, ty: &TypeExpr) {
     }
 }
 
+/// Dispatch type, size, and name arguments without resolving ambiguous names.
+///
+/// Range literals are leaves; only named lower/upper bounds produce callbacks,
+/// in that order. This helper adds no frame of its own.
 fn walk_generic_arg_expr<V: Visitor>(visitor: &mut V, arg: &GenericArgExpr) {
     match arg {
         GenericArgExpr::Type(ty) => visitor.visit_type_expr(ty),
@@ -688,7 +801,9 @@ fn walk_generic_arg_expr<V: Visitor>(visitor: &mut V, arg: &GenericArgExpr) {
         GenericArgExpr::Name(ident) => visitor.visit_ident(ident),
         GenericArgExpr::Range(range) => {
             for bound in [&range.lo, &range.hi] {
-                if let RangeBoundExpr::Name { name, .. } = bound {
+                if let RangeBoundExpr::Name { name, .. } | RangeBoundExpr::Affine { name, .. } =
+                    bound
+                {
                     visitor.visit_ident(name);
                 }
             }
@@ -696,6 +811,10 @@ fn walk_generic_arg_expr<V: Visitor>(visitor: &mut V, arg: &GenericArgExpr) {
     }
 }
 
+/// Walk identifiers nested in a size/shape expression under a depth guard.
+///
+/// Arithmetic constants and literal/negative lifted extents have no syntax-node
+/// callback. Tuple and lifted-shape dimensions retain their stored order.
 fn walk_figura_expr<V: Visitor>(visitor: &mut V, figura: &FiguraExpr) {
     let Some(_frame) = DepthFrame::enter(visitor) else {
         return;
@@ -724,6 +843,11 @@ fn walk_figura_expr<V: Visitor>(visitor: &mut V, figura: &FiguraExpr) {
     }
 }
 
+/// Dispatch a block's statements in stored order without visiting its trivia.
+///
+/// Empty blocks invoke no child callbacks. This adds a guarded frame distinct
+/// from the containing statement or expression. Refusal calls the depth hook
+/// and returns; callback effects and panics propagate to the caller.
 pub fn walk_block<V: Visitor>(visitor: &mut V, block: &BlockStmt) {
     let Some(_frame) = DepthFrame::enter(visitor) else {
         return;
@@ -733,7 +857,10 @@ pub fn walk_block<V: Visitor>(visitor: &mut V, block: &BlockStmt) {
     }
 }
 
-/// `IfBody::Ergo` is the `si cond ergo stmt` shorthand; dispatch both shapes.
+/// Preserve the appropriate block or statement callback for either body shape.
+///
+/// `IfBody::Ergo` stores the single-statement shorthand rather than a synthetic
+/// block, so wrapping it would invent a block callback absent from the AST.
 fn walk_if_body<V: Visitor>(visitor: &mut V, body: &IfBody) {
     match body {
         IfBody::Block(block) => visitor.visit_block(block),
@@ -771,8 +898,10 @@ fn walk_func_decl<V: Visitor>(visitor: &mut V, decl: &FuncDecl) {
     }
 }
 
-/// Walk one generic parameter's name, `=` default type, and `implet` bounds.
-/// A `magnitudo` default is a bare literal, so it has no child to descend into.
+/// Walk one generic parameter's name, optional type default, and `implet` bounds.
+///
+/// A size default is a bare literal, so it has no child callback. Bounds visit
+/// the bound name and type arguments; the parameter kind is not visited.
 fn walk_type_param<V: Visitor>(visitor: &mut V, type_param: &TypeParam) {
     visitor.visit_ident(&type_param.name);
     if let Some(GenericParamDefault::Typus(ty)) = &type_param.default {
@@ -805,9 +934,17 @@ fn walk_fac_stmt<V: Visitor>(visitor: &mut V, fac: &FacStmt) {
     }
 }
 
-/// Walk a `secus` chain: its statements, catches, and nested `si`/`sin`
-/// conditionals.
+/// Walk a `secus` chain's conditions, bodies, and catches in structural order.
+///
+/// A `Sin` arm exposes its condition and children directly, not through a
+/// `visit_stmt` callback for the nested conditional. Each clause acquires its
+/// own depth frame, so a recursive `Sin` tail is bounded like any other
+/// recursion: past [`MAX_VISIT_DEPTH`] links the next clause reports
+/// [`DepthExceeded`] and prunes that descent.
 fn walk_secus_clause<V: Visitor>(visitor: &mut V, clause: &SecusClause) {
+    let Some(_frame) = DepthFrame::enter(visitor) else {
+        return;
+    };
     match clause {
         SecusClause::Sin { stmt, .. } => {
             visitor.visit_expr(&stmt.cond);
@@ -869,6 +1006,10 @@ fn walk_pattern<V: Visitor>(visitor: &mut V, pattern: &Pattern) {
     }
 }
 
+/// Walk pattern aliases or field-name/alias pairs under their own depth guard.
+///
+/// Unlike object binding patterns, these patterns expose the field name as well
+/// as an optional alias. This callback stream is not restricted to introduced names.
 fn walk_pattern_bind<V: Visitor>(visitor: &mut V, bind: &PatternBind) {
     let Some(_frame) = DepthFrame::enter(visitor) else {
         return;

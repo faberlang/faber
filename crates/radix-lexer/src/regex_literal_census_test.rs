@@ -2,8 +2,9 @@
 //!
 //! The lexer now opens a raw `/.../` body after the regex type word or `_`.
 //! This test proves the new rule is a no-op on existing source: every `.fab`
-//! file under the corpus roots must lex with no `RegexString` token and no
-//! `unterminated_regex_literal` / `empty_regex_literal` issue. The failure
+//! file under the corpus roots, except frozen acceptance receipt snapshots,
+//! must lex without `RegexString` tokens or
+//! `unterminated_regex_literal` / `empty_regex_literal` issues. The failure
 //! message lists each offending file and line so a real collision is fixed at
 //! the source instead of by weakening this guard.
 //!
@@ -40,7 +41,7 @@ fn no_existing_fab_file_lexes_an_inline_regex_literal() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
     for dir in ["corpus", "lib", "acceptance", "examples", "corpus-product"] {
-        collect_fab_files(&root.join(dir), &mut files);
+        collect_fab_files(&root, &root.join(dir), &mut files);
     }
     assert!(
         files.len() >= MIN_FILES_VISITED,
@@ -93,19 +94,30 @@ fn has_issue(error: &LexError, issue: &str) -> bool {
         .any(|arg| arg.name == "issue" && arg.value.as_str() == issue)
 }
 
-/// Recursively collect `.fab` files below `dir`; a missing root is skipped.
-fn collect_fab_files(dir: &Path, out: &mut Vec<PathBuf>) {
+/// Recursively collect `.fab` files below `dir`, excluding frozen acceptance
+/// receipt snapshots; a missing root is skipped.
+fn collect_fab_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+    if is_frozen_acceptance_receipt(root, dir) {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            collect_fab_files(&path, out);
+            collect_fab_files(root, &path, out);
         } else if path.extension().is_some_and(|ext| ext == "fab") {
             out.push(path);
         }
     }
+}
+
+/// Whether `path` is inside a frozen `acceptance/**/receipts/**` snapshot.
+fn is_frozen_acceptance_receipt(root: &Path, path: &Path) -> bool {
+    let relative = relative_path(root, path);
+    let mut components = relative.split('/');
+    components.next() == Some("acceptance") && components.any(|component| component == "receipts")
 }
 
 /// One-based source line containing the byte `offset`.

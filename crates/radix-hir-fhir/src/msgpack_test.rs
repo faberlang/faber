@@ -40,7 +40,7 @@ fn get<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
 }
 
 /// The unit's named top-level keys, in declaration order.
-const UNIT_KEYS: [&str; 24] = [
+const UNIT_KEYS: [&str; 25] = [
     "schema_version",
     "shape_hash",
     "source_identity",
@@ -62,6 +62,7 @@ const UNIT_KEYS: [&str; 24] = [
     "shape_obligations",
     "contract_roles",
     "kernel_requirements",
+    "kernel_eligibility",
     "tensor_edge_policies",
     "display_tokens",
     "conversation_constructor",
@@ -1534,4 +1535,15 @@ fn tuple_lengths_and_document_consumption_are_exact() {
         decode_msgpack(&reserialize(&value)),
         Err(MsgpackError::Decode(_))
     ));
+}
+
+#[test]
+fn missing_eligibility_facts_are_not_silently_defaulted() {
+    let bytes = encode_msgpack(&stub_artifact()).expect("encode");
+    let mut value = parse(&bytes);
+    assert!(remove_named_field(&mut value, "kernel_eligibility"));
+    let error = decode_msgpack(&reserialize(&value)).expect_err("required eligibility field");
+    assert!(
+        matches!(&error, MsgpackError::Decode(detail) if detail.contains("kernel_eligibility"))
+    );
 }

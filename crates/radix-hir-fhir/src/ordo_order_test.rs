@@ -83,6 +83,7 @@ fn ordo_comparison_artifact() -> HirArtifact {
     );
 
     let mut artifact = stub_artifact();
+    artifact.kernel_eligibility.functions.clear();
     artifact.hir.items = vec![HirItem {
         annotations: Vec::new(),
         id: HirId(0),

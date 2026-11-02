@@ -1,8 +1,21 @@
-//! Per-unit TypeScript file sets for the Node project build.
+//! In-memory TypeScript ES-module file plans for the Node project builder.
 //!
-//! Every unit of a package becomes its own ES module (the entry in script
-//! mode, siblings in library mode), and every provider module the package
-//! reaches (`norma:*`, locked libraries) becomes `<provider>-<module>.ts`.
+//! Local emission consumes an `AnalyzedProgram`, passing each node's coherent HIR, interner,
+//! type arena, and semantic side tables to shared codegen dispatch. The entry uses application
+//! mode and siblings library mode. Lexical paths relative to a common source directory retain
+//! the local import layout. DFS postorder puts dependencies first for acyclic imports; a visited
+//! set cuts cycles without validating them. Every local node participates, not just reachable ones.
+//!
+//! Provider emission separately consults the graph's expanded imports and library resolver,
+//! with a product analysis cache initialized from the caller's config. It emits flat dash-joined
+//! paths and skips three single-segment Norma imports. Both plans trust source identities and
+//! path/name conventions; they do not reject destination collisions or validate containment.
+//!
+//! Results contain text and paths, not files or host-checked JavaScript. Missing entry or an
+//! emission failure returns diagnostics without a partial plan. Existing package diagnostics are
+//! not copied: callers must admit the analyzed package before emission. Provider resolution may
+//! read sources, but neither route writes output or launches tools. `ts_build` combines the plans
+//! and owns disk output and execution; `ts_package` owns folded single-stream emission instead.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -11,31 +24,50 @@ use radix::module::Output;
 use radix::module::codegen::Target;
 use radix::program::analyze::{AnalyzedProgram, ModuleId};
 
-/// The TypeScript backend's target identity.
+/// Target identity requested by both TypeScript package emission routes.
+///
+/// Naming the target does not enable its backend; shared dispatch checks feature availability
+/// and rejects unsupported analyzed input before returning source.
 pub(crate) const TS_TARGET: Target = Target::HirTypeScript;
 
 /// One generated file of the Node project: a path relative to `src/` and its
 /// TypeScript text.
 pub(crate) struct TsProjectFile {
+    /// Destination under the generated `src/` directory, including the `.ts` extension.
+    /// Writers trust this path; it must be relative and must not escape that directory.
     pub path: PathBuf,
+    /// Emitted ES-module source; not yet checked by the host TypeScript compiler.
     pub code: String,
 }
 
-/// The per-unit TypeScript file set of a package.
+/// Local-module file plan with an entry path identifying one member of `files`.
+///
+/// Provider files are appended separately by the builder, after the local files. The plan does
+/// not check output-name collisions against provider files or compiler-generated declarations,
+/// and dropping it has no filesystem effects.
 pub(crate) struct TsProjectFiles {
-    /// The entry unit's path relative to `src/` (script mode).
+    /// Entry unit's `.ts` path relative to `src/`, emitted in application mode.
     pub entry: PathBuf,
-    /// Every unit, entry included, in dependency order.
+    /// Local units, entry included, in DFS postorder (not a topological order for cycles).
+    /// The builder subsequently appends provider files without changing `entry`.
     pub files: Vec<TsProjectFile>,
 }
 
-/// Emit every unit of the package as its own ES module: the entry in script
-/// mode, each sibling in library mode with named exports. Relative imports
-/// carry `.js` and resolve between the generated files under `NodeNext`.
+/// Emit every analyzed local unit as a separate ES module without writing files.
+///
+/// Requires a package with an entry and coherent per-node analyzed state. Relative layout is
+/// preserved from the common unit root, allowing the emitter's `.js` imports to address the
+/// corresponding compiled files. The entry uses application mode; other units use library
+/// mode with their last module segment (or source stem) as the namespace name. Unreachable
+/// local nodes are included after entry-reachable nodes, in stable map traversal order.
+/// Source paths must share a usable lexical directory prefix. Paths are not canonicalized or
+/// checked for safe output destinations; the strip-prefix fallback retains the original path.
+/// Shared dispatch borrows the analysis without mutating its arenas. Its keyword surface comes
+/// from the Latin pack for intrinsic emission, independently of each source's reader locale.
 ///
 /// # Errors
-/// Returns the diagnostics when the package has no entry or a unit fails TypeScript
-/// codegen.
+/// Returns one diagnostic when the package has no entry, dispatch fails, or dispatch returns
+/// a non-TypeScript output. Emission stops at the first failure and returns no partial plan.
 pub(crate) fn generate_ts_project_files(
     package: &AnalyzedProgram,
 ) -> Result<TsProjectFiles, Vec<radix::module::diagnostics::Diagnostic>> {
@@ -47,6 +79,8 @@ pub(crate) fn generate_ts_project_files(
     };
     let latin = radix::module::locale::latin_locale_pack();
     let surface = radix::module::locale::KeywordSurface::new(&latin);
+    // Derive paths from one common root rather than flattening stems: sibling imports retain
+    // their relative meaning even when distinct directories contain the same file name.
     let root = common_unit_root(package);
 
     let mut order: Vec<ModuleId> = Vec::new();
@@ -71,6 +105,8 @@ pub(crate) fn generate_ts_project_files(
             .unwrap_or("main")
             .to_owned();
         let module_name = unit.module_segments.last().cloned().unwrap_or(stem);
+        // Only the entry owns application startup. Siblings must expose declarations without
+        // introducing a second application entry into the generated Node project.
         let mode = if is_entry {
             radix::module::codegen::OutputMode::Application
         } else {
@@ -126,6 +162,9 @@ pub(crate) fn generate_ts_project_files(
 
 /// The deepest directory that holds every unit of the package, so relative
 /// imports between units keep their meaning in the generated tree.
+///
+/// This is a lexical component-prefix calculation over parent paths, not canonicalization.
+/// An empty package yields an empty path; ordinary generation already requires an entry.
 fn common_unit_root(package: &AnalyzedProgram) -> PathBuf {
     let mut root: Option<PathBuf> = None;
     for unit in package.nodes.values() {
@@ -150,11 +189,20 @@ fn common_unit_root(package: &AnalyzedProgram) -> PathBuf {
 /// Emit every provider module the package reaches (`norma:*` and locked
 /// libraries) as its own library-mode ES module `<provider>-<module>.ts` at
 /// the project's `src/` root, matching the specifiers the importing units
-/// emit (`./norma-console.js`). `norma:math`, `norma:time` and `norma:json`
-/// lower to native JavaScript at their call sites and have no module.
+/// emit (`./norma-console.js`). Single-segment `norma:math`, `norma:time`, and `norma:json`
+/// imports are excluded from this file plan rather than emitted as provider modules.
+///
+/// Uses `config` to initialize the product library cache and each expanded import's package
+/// resolver identity to obtain analyzed state. Deduplicates by provider plus full module path
+/// in first-encounter order. Only imports already listed in each node's expanded imports are
+/// visited here; this function does not recursively discover additional imports itself.
+/// Returns an empty vector when all imports are skipped or no provider modules are present.
+/// The config must be appropriate for analyzing those imports; it is not recovered from the
+/// entry's analysis here. Does not write files, detect dash-name collisions, or run `tsc`.
+/// Provider paths are rooted at `src/`, unlike the directory-preserving local-module paths.
 ///
 /// # Errors
-/// Returns the diagnostics of the first module that fails to analyze or emit.
+/// Returns the first library analysis/resolution or emission diagnostic, with no partial list.
 pub(crate) fn generate_ts_library_files(
     package: &AnalyzedProgram,
     config: &radix::module::driver::Config,
@@ -168,17 +216,23 @@ pub(crate) fn generate_ts_library_files(
         for import in &unit.expanded_library_imports {
             let package_name = import.module.package.as_str();
             let segments = &import.module.module_path;
+            // This exclusion is keyed by provider and full path, not by the leaf name alone.
+            // A similarly named module from another provider still needs its library file.
             if package_name == "norma"
                 && segments.len() == 1
                 && matches!(segments[0].as_str(), "math" | "time" | "json")
             {
                 continue;
             }
+            // Provider plus full module path, not the dash-joined name, is the deduplication key.
+            // Different identities that flatten to the same destination are not rejected here.
             if !seen.insert((package_name.to_owned(), segments.join("/"))) {
                 continue;
             }
             let stem = format!("{package_name}-{}", segments.join("-"));
             let module_name = segments.last().cloned().unwrap_or_else(|| stem.clone());
+            // Keep resolver identity until analysis is borrowed; the flattened filename is
+            // only a destination and must never be used to resolve a library definition.
             let code = radix::program::library::with_library_cached_analysis_mut(
                 import,
                 &package.library_resolver,
@@ -208,6 +262,12 @@ pub(crate) fn generate_ts_library_files(
     Ok(files)
 }
 
+/// Append an import-graph DFS postorder using package-scoped module identities.
+///
+/// Mark before recursion to terminate cycles; this guarantees termination, not cycle rejection
+/// or a true dependency ordering within a cycle. The caller owns `visited` and `order` so
+/// disconnected graph components can share one traversal. Missing IDs may be appended and are
+/// skipped by consumers that look up actual nodes.
 pub(super) fn visit(
     package: &AnalyzedProgram,
     id: &ModuleId,

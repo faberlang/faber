@@ -733,3 +733,76 @@ functio vacua() → numerus {
     )
     .expect_err("a one-element list never fits a range with minimum two");
 }
+
+#[test]
+fn ordinary_source_exports_carry_only_closed_scalar_f32_proofs() {
+    let analysis = analyze(
+        r"
+functio leaf(f32 x) → f32 { redde x * x }
+functio chain(f32 x) → f32 { redde leaf(x) }
+functio generic<T>(T x) → T { redde x }
+functio text(textus x) → textus { redde x }
+",
+    );
+    let names = ["leaf", "chain", "generic", "text"].map(str::to_owned);
+    let interface = extract_file_interface_with_identity(&analysis, &names, "proof.fab", None)
+        .expect("snapshot source proofs");
+    for name in ["leaf", "chain"] {
+        let FileExportKind::Function(callable) = &interface.exports[name].kind else {
+            panic!("function")
+        };
+        assert_eq!(
+            callable.eligibility,
+            Some(InterfaceEligibilityContract {
+                proof: InterfaceEligibilityProof::ScalarF32V1,
+                body: InterfaceBodyChannel::Source,
+            })
+        );
+        assert!(callable.device.is_none());
+    }
+    for name in ["generic", "text"] {
+        let FileExportKind::Function(callable) = &interface.exports[name].kind else {
+            panic!("function")
+        };
+        assert!(callable.eligibility.is_none());
+    }
+    // The import binding is consumer-owned and does not change proof identity.
+    for alias in ["math", "renamed"] {
+        let mut resolver = radix_module::semantic::Resolver::new();
+        let mut interner = radix_module::lexer::Interner::new();
+        let mut types = radix_module::semantic::TypeTable::new();
+        resolver
+            .set_file_interfaces_from_snapshots(
+                &BTreeMap::from([(alias.to_owned(), interface.clone())]),
+                &mut interner,
+                &mut types,
+            )
+            .expect("install under alias");
+        let namespace = interner.intern(alias);
+        let leaf = interner.intern("leaf");
+        assert!(
+            resolver
+                .namespace_file_eligibility_contract_canonical(namespace, leaf)
+                .is_some()
+        );
+        assert!(
+            resolver
+                .namespace_file_device_contract_canonical(namespace, leaf)
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn signature_only_export_never_claims_ordinary_body_proof() {
+    let analysis = analyze_with(
+        Config::default()
+            .with_latin_locale()
+            .with_bodyless_functions(),
+        "functio external(f32 x) → f32",
+    );
+    let contracts =
+        extract_callable_contracts(&analysis, &["external".to_owned()], "signature.fab")
+            .expect("snapshot signature");
+    assert!(contracts[0].callable.eligibility.is_none());
+}
