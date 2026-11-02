@@ -16,8 +16,12 @@
 //! Accepted images keep their executable code alive across the runtime call.
 //! The runtime installs arguments and a root arena, then flushes output and returns
 //! a status, or exits on a trap/uncaught failure. This module exits on normal
-//! return as well, so successful execution never returns to its caller. Reader
-//! and diagnostic locale selection remain separate configuration inputs.
+//! return as well, so successful execution never returns to its caller. These
+//! entry points own process termination, not an isolated/reentrant execution
+//! session for an embedding application. Reader and diagnostic locale selection
+//! remain separate configuration inputs. `commands::run` owns engine eligibility
+//! and interpreter fallback; this module only distinguishes compile decline from
+//! the irreversible handoff to an accepted image.
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
@@ -48,13 +52,20 @@ enum JitCompile {
         /// Pack selected during configuration for any eventual diagnostic rendering.
         locale_pack: Option<radix::module::locale::LocalePack>,
     },
-    /// The lane config itself failed (for example an unknown locale).
+    /// Configuration failed before compilation (for example an unknown locale).
+    /// No rendering pack is carried because configuration did not return one.
     ConfigFailed(Box<Diagnostic>),
 }
 
-/// Compile `input` through the clif-jit lane. Neither prints nor exits: the
-/// explicit target and the default engine disagree about what a decline
-/// means, so the decision and the reporting stay with the caller.
+/// Compile `input` through the JIT route without printing or executing program code.
+///
+/// Package routing uses the same target-aware predicate as object compilation;
+/// package inputs are made absolute before configuration and package compilation.
+/// Both routes receive `device_mode` and the symbols of the runtime linked into
+/// Faber. Only `Output::ClifJit` is accepted: absent or unexpected output declines,
+/// even if the diagnostic vector is empty. Configuration failure is kept separate
+/// because no diagnostic locale pack was returned. The caller owns reporting and
+/// fallback policy; this function does not invoke an interpreter on failure.
 fn compile_jit(
     input: &Path,
     locale: Option<&str>,
@@ -103,7 +114,10 @@ fn compile_jit(
 /// diagnostics and exits exactly as `faber build --target clif` does. The
 /// explicit target never falls back. Configuration failures also report and exit.
 /// `locale` overrides source-reader selection, `diagnostics_locale` selects message
-/// rendering, and `None` leaves each to product configuration policy.
+/// rendering, and `None` leaves each to product configuration policy. Relative
+/// `input` paths are accepted; package routing normalizes them before compilation.
+/// `device_mode` is forwarded to compiler configuration, not proof that the JIT
+/// supports every requested device operation; unsupported shapes still decline.
 ///
 /// Compilation reads source/package/locale inputs. On acceptance, warnings are
 /// rendered with `diagnostic_mode` before program execution. `program_args` are
@@ -154,8 +168,8 @@ pub fn cmd_run_clif_jit(
 
 /// The clif-jit half of `faber run` without `--target`.
 ///
-/// Compiles through the same lane as [`cmd_run_clif_jit`] and, when the
-/// lowering accepts the program, runs it exactly as the explicit target does.
+/// Compiles through the same route as [`cmd_run_clif_jit`] and, when the
+/// compiler returns a JIT image, runs it exactly as the explicit target does.
 /// `None` means the lane declined at compile time — nothing has been printed
 /// and no program code has run — and the caller must then interpret the input
 /// exactly as `--target runner` does. The fallback is decided only from that
@@ -188,10 +202,8 @@ pub fn run_default_engine_or_decline(
     if note {
         eprintln!("debug: engine: clif-jit (default)");
     }
-    // The compile's diagnostics (warnings) stay behind the explicit target:
-    // the plain run's diagnostics surface has always been the run's own, and
-    // the lanes warn differently (an accepted program's stderr must stay the
-    // program's, so a trap still matches the runner byte for byte).
+    // Keep compile warnings on the explicit target's reporting surface. The
+    // default route must not add engine-dependent diagnostics to program stderr.
     run_image(&image, program_args);
 }
 
@@ -203,8 +215,10 @@ pub fn run_default_engine_or_decline(
 fn run_image(image: &radix::module::ClifJitOutput, program_args: &[String]) -> ! {
     // SAFETY: `incipit` is this program's own `faber_clif_incipit`, a
     // C-ABI `(arena pointer) -> i32` function. `run_program` supplies a live
-    // root arena, and the borrowed `image` keeps the compiled entry callable
-    // throughout the call, whether it returns a status or terminates directly.
+    // root arena and initializes process-wide runtime state. The borrowed image
+    // keeps the entry callable for the whole call, and its registered runtime
+    // symbols point into the runtime linked into this process. Both stay alive
+    // whether execution returns a status or terminates the process directly.
     let status =
         unsafe { faber_rt_clif::run_program(program_args.to_vec(), image.program.incipit()) };
     std::process::exit(status);
