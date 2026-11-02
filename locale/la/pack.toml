@@ -2518,10 +2518,6 @@ help = "make the expression type match the expected type"
 message = "intervallum clamp operand type mismatch"
 help = "make the expression type match the expected type"
 
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra requires an intervallum range"
-help = "make the expression type match the expected type"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes are incompatible"
 help = "make the expression type match the expected type"

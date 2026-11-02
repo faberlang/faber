@@ -2844,10 +2844,6 @@ help = "Use {numerus} or {instans} bounds; sized {numerus} and {instans} types a
 message = "range clamp operand type mismatch"
 help = "Use the same numeric type for the value and both range bounds; convert the value with `↦` first if needed"
 
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra requires a range"
-help = "Use `∈` or `∉` with a range on the right, such as `value ∈ 0 ‥ 10`"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes are incompatible"
 help = "Match the tensor ranks and their corresponding dimensions"
