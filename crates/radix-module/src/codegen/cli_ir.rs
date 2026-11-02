@@ -1,12 +1,28 @@
-//! Convert package CLI IR into the shared leaf CLI IR.
+//! Convert the driver's CLI model into the shared leaf CLI IR.
 //!
-//! The conversion is target-neutral: it maps `crate::cli` program facts into
-//! `radix_codegen_shared::cli_ir` without depending on any backend.
+//! [`crate::cli`] carries the CLI analyzer's facts through the module
+//! driver, but the HIR source leaves need not depend on analysis crates, so
+//! [`radix_codegen_shared::cli_ir`] defines the target-neutral records they
+//! consume. This module is the single adapter between the two: a
+//! field-by-field copy with no policy of its own.
+//!
+//! The conversion is pure — no validation, diagnostics, I/O, or mutation of
+//! the input. Flag/path collisions, operand ordering, and defaults were
+//! validated by CLI analysis, and backend eligibility by the codegen
+//! dispatch gates; the adapter trusts that work. Vector order is preserved
+//! (it matters for positional operands and help rendering) and spans keep
+//! their source byte-range meaning. Symbols are copied verbatim, so the
+//! originating interner must outlive the result for them to resolve.
 
 use crate::cli::{CliCommand, CliDefault, CliExit, CliMode, CliOperand, CliOption, CliProgram, CliType};
 use radix_codegen_shared::cli_ir;
 
-/// Convert package CLI IR into the leaf CLI IR.
+/// Copy one analyzed CLI program into the shared leaf IR.
+///
+/// Every field maps one-to-one; `None` stays `None` (absent, not pending)
+/// and unsupported values stay explicit for the leaf to handle. The result
+/// owns its text and copies its symbols, ready to hand to any
+/// [`radix_codegen_shared::cli_ir`] consumer.
 pub fn to_cli_ir(program: &CliProgram) -> cli_ir::CliProgram {
     cli_ir::CliProgram {
         name: program.name.clone(),
@@ -26,6 +42,10 @@ pub fn to_cli_ir(program: &CliProgram) -> cli_ir::CliProgram {
         exit: program.exit.as_ref().map(to_cli_exit),
     }
 }
+
+// The field-by-field converters below are total: every variant of the
+// driver-side model has exactly one leaf-side counterpart, so a new variant
+// on either side is a compile error here rather than a silent drop.
 
 fn to_cli_exit(exit: &CliExit) -> cli_ir::CliExit {
     match exit {

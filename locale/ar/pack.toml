@@ -102,6 +102,7 @@ lege = "اقرأ"
 lineam = "سطرا"
 omnia = "الكل"
 machina = "جهاز"
+idonea = "مؤهل"
 scriptum = "حرر"
 sparge = "انشر"
 ut = "كـ"
@@ -728,6 +729,14 @@ help = "اكتب المستوى على إعلان دالة `@ {nucleum}`، أو 
 message = "جزء `@ nucleum` يتعارض مع تعليمة جزء رسومي"
 help = "أزل إحدى تعليمتي الجزء"
 
+[diagnostics.PARSE018.issues.nucleum_double_head]
+message = "يحمل التصريح كلًا من الوسم `@ {nucleum}` ورأس التصريح `{nucleum}`"
+help = "أبقِ رأسًا واحدًا: الوسم `@ {nucleum}` أو رأس التصريح `{nucleum}`"
+
+[diagnostics.PARSE018.issues.conversio_kernel_head]
+message = "`@ {conversio}` يسمّي تحويلًا على المضيف، ورأس `{nucleum}` يسمّي نواة على الجهاز"
+help = "أزل `@ {conversio}` أو رأس `{nucleum}`؛ صف التحويل دالة على المضيف"
+
 [diagnostics.PARSE019]
 message = "معدل مكرر"
 help = "أزل المعدل المكرر"
@@ -914,7 +923,7 @@ help = "اكتب `{bare}` بدلا من `{form}`؛ علامة العرض هي ن
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "يحتاج النطاق إلى طرفين"
-help = "اكتب الطرفين، مثل 0‥8 أو 0…7، واستخدم ∞ أو -∞ حين لا يكون لجهة حدّ"
+help = "اكتب الطرفين، مثل 0 ‥ 8 أو 0 … 7، واستخدم ∞ أو -∞ حين لا يكون لجهة حدّ"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "النوع '{type}' غير معلن على سطح القارئ هذا"
@@ -1214,19 +1223,19 @@ help = "استخدم علامة عرض مجردة مثل u8 أو i64"
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "يحتاج النطاق إلى كلمة سياسة تخزين؛ علامة العرض المجردة لا تقبل نطاقًا"
-help = "اكتب كلمة السياسة أولًا، مثل saturating<u32, 0‥8> أو trapping<i32, -2‥3> أو wrapping<u32, 0‥8>"
+help = "اكتب كلمة السياسة أولًا، مثل saturating<u32, 0 ‥ 8> أو trapping<i32, -2 ‥ 3> أو wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "يجب أن يكون طرف النطاق عددًا صحيحًا حرفيًا أو ∞"
-help = "اكتب الطرفين كعددين صحيحين حرفيين، مثل 0‥8؛ الطرف المسمّى أو طرف size غير مدعوم بعد"
+help = "اكتب الطرفين كعددين صحيحين حرفيين، مثل 0 ‥ 8؛ الطرف المسمّى أو طرف size غير مدعوم بعد"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "تأخذ سياسة التخزين ذات النطاق العرض ثم نطاقًا واحدًا"
-help = "اكتب policy<W, lo‥hi>، مثل saturating<u32, 0‥8>"
+help = "اكتب policy<W, lo ‥ hi>، مثل saturating<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "النطاق لا يحوي أي قيمة"
-help = "يجب أن يكون الطرف الأدنى أصغر من الأعلى في lo‥hi، أو غير أكبر منه في lo…hi"
+help = "يجب أن يكون الطرف الأدنى أصغر من الأعلى في lo ‥ hi، أو غير أكبر منه في lo … hi"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "أحد طرفي النطاق خارج العرض"
@@ -1246,15 +1255,15 @@ help = "استخدم العرض العادي داخل kernel وطبّق النط
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "لا يستطيع kernel استخدام قائمة بلا حدّ أعلى للحجم ({site}); فهو يفرد كل خانة حتى الحد الأقصى"
-help = "امنح القائمة حجمًا نهائيًا ثابتًا، مثل {lista}<int, {magnitudo} 1…8>"
+help = "امنح القائمة حجمًا نهائيًا ثابتًا، مثل {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "يجب أن يكون طرف نطاق طول القائمة عددًا صحيحًا حرفيًا غير سالب أو ∞"
-help = "اكتب الطرفين كعددين صحيحين حرفيين، مثل {lista}<int, {magnitudo} 1‥8>؛ الطرف المسمّى أو طرف size غير مدعوم بعد"
+help = "اكتب الطرفين كعددين صحيحين حرفيين، مثل {lista}<int, {magnitudo} 1 ‥ 8>؛ الطرف المسمّى أو طرف size غير مدعوم بعد"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "نطاق طول القائمة لا يحوي أي طول"
-help = "يجب أن يكون الطرف الأدنى أصغر من الأعلى في lo‥hi، أو غير أكبر منه في lo…hi"
+help = "يجب أن يكون الطرف الأدنى أصغر من الأعلى في lo ‥ hi، أو غير أكبر منه في lo … hi"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "لا يمكن أن يكون طرف نطاق طول القائمة سالبًا"
@@ -1262,11 +1271,11 @@ help = "الطول عدد: ابدأ النطاق من 0 أو أكثر"
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "نطاق طول القائمة لا يقبل كلمة سياسة تخزين"
-help = "اكتب النطاق على القائمة، مثل {lista}<int, {magnitudo} 1…8>؛ فهو يوقف البرنامج دائمًا، وكلمات saturating وtrapping وwrapping تأخذ عرضًا عدديًا"
+help = "اكتب النطاق على القائمة، مثل {lista}<int, {magnitudo} 1 … 8>؛ فهو يوقف البرنامج دائمًا، وكلمات saturating وtrapping وwrapping تأخذ عرضًا عدديًا"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "يُكتب عدد عناصر القائمة بعد `{magnitudo}`"
-help = "اكتب `{lista}<int, {magnitudo} 4>` لأربعة عناصر على الأكثر، أو `{lista}<int, {magnitudo} 1…8>` لنطاق؛ النطاق المجرد يحدّ قيمة لا عددًا"
+help = "اكتب `{lista}<int, {magnitudo} 4>` لأربعة عناصر على الأكثر، أو `{lista}<int, {magnitudo} 1 … 8>` لنطاق؛ النطاق المجرد يحدّ قيمة لا عددًا"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "تُكتب السعة بعد `{magnitudo}`"
@@ -1629,8 +1638,12 @@ message = "لا تستطيع منطقة '{fac} {machina}' تخصيص tensor بع
 help = "خصص الـ tensor قبل المنطقة واستخدمه داخلها"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' في منطقة '{fac} {machina}' يقرأ قيمة حُسبت على الجهاز؛ التحكم بالحلقات على الجهاز لم يُبنَ بعد"
-help = "اجعل الشروط والحدود والوسائط العددية من قيم معروفة قبل المنطقة، واقرأ نتائج الجهاز بعدها"
+message = "'{construct}' في منطقة '{fac} {machina}' يقرأ قيمة حُسبت على الجهاز؛ مزامنة المضيف داخل المنطقة غير مبنية"
+help = "استخدم قيما معروفة قبل المنطقة واقرأ نتائج الجهاز بعدها"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "التحكم بالحلقات المعتمد على الجهاز في منطقة '{fac} {machina}' غير مبني لهذا الهدف"
+help = "استخدم شرط حلقة معروفا قبل المنطقة أو اختر هدفا يدعم التحكم بالحلقات على الجهاز"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "امتداد القيمة الوسيطة للنواة {extent} يتجاوز مدى الأعداد الصحيحة المحمول"
@@ -1986,10 +1999,6 @@ help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "عدم تطابق في intervallum clamp operand type"
-help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "{intra} يتطلب intervallum range"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
@@ -2597,8 +2606,8 @@ message = "{textus} index يجب أن يكون {numerus} أو range"
 help = "فهرس {textus} بـ {numerus} أو integer range"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "النافذة [lo‥hi] تتطلب قائمة"
-help = "خذ نافذة [lo‥hi] فقط من قيمة {lista} أو {textus} أو {lista}<b8>"
+message = "النافذة [lo ‥ hi] تتطلب قائمة"
+help = "خذ نافذة [lo ‥ hi] فقط من قيمة {lista} أو {textus} أو {lista}<b8>"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "array index يجب أن يكون {numerus}"
@@ -2671,6 +2680,10 @@ help = "استدع functio أو closure"
 [diagnostics.SEM012.issues.callee_not_callable]
 message = "callee غير قابل للاستدعاء"
 help = "استدع functio أو closure أو قيمة قابلة للاستدعاء"
+
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "namespace الوحدة غير قابل للاستدعاء"
+help = "انسب إلى الأعضاء عبر ربط الاستيراد (`m.f(...)`) أو استورد العضو مباشرةً (`{importa} {ex} \"./util\" {fixum} f`)"
 
 [diagnostics.SEM013]
 message = "عدد arguments غير صحيح"
@@ -3272,6 +3285,10 @@ help = "طابق parameter modes بين caller و callee"
 message = "لا يمكن تمرير `{de}` parameter إلى `{in}` أو `{ex}` position"
 help = "طابق parameter modes بين caller و callee"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "لا يمكن أن يشارك kernel argument {position}{?binding| (`|`)} القابل للكتابة التخزين مع argument {overlap}"
+help = "يكتب kernel وسائطه `{in}` و`{own}` بينما تبقى كل وسيطة حية طوال مدة التشغيل، فلا يجوز أن تسمّي وسيطتان تخزينًا واحدًا؛ مرّر tensors منفصلة، أو اربط نسخة مستقلة بـ `← {copy}` / `materialize()` أولا"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "لا يمكن تمرير قيمة `ref` إلى موضع `mut` أو `own`"
 help = "مرر قيمة `mut` أو `own`، أو اربط عبر `copy`"
@@ -3418,7 +3435,7 @@ help = "أبق v1 AIR subset نقيا: immutable locals و pure expressions و A
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "يرفض @ radix lane \"{lane}\" قائمة بلا حدّ أعلى للحجم: يفرد الاشتقاق العكسي كل خانة حتى الحد الأقصى"
-help = "امنح القائمة حجمًا نهائيًا ثابتًا، مثل {lista}<int, {magnitudo} 1…8>، أو انقل القائمة خارج المسار"
+help = "امنح القائمة حجمًا نهائيًا ثابتًا، مثل {lista}<int, {magnitudo} 1 … 8>، أو انقل القائمة خارج المسار"
 
 [diagnostics.SEM059.issues.assignment_mutation]
 message = "@ radix lane \"{lane}\" يرفض جسم هذه الدالة: assignment هو mutation خارج v1 AIR subset"
@@ -3568,6 +3585,14 @@ help = "اكتب `{varia} {name} ← {copy} {binding}` لقيمة مستقلة،
 message = "`{name}` سيشارك `{binding}`، وهو قيمة للقراءة فقط، كاسم قابل للكتابة (`{fixum}` عميق)"
 help = "اكتب `{varia} {name} ← {copy} {binding}` لقيمة مستقلة، أو `{varia} {name} ← {own} {binding}` لتولّي ملكيتها"
 
+[diagnostics.SEM066]
+message = "يُرفض `copy`: لا يمكن مضاعفة {head}{?path| — مسار العضو هو `|`}"
+help = "{head} مورد له هوية: شارك القيمة دون `{copy}`، أو تولَّ ملكية المورد بـ `{own}` حيث يمكن للمستهلك امتلاكه"
+
+[diagnostics.SEM066.issues.copy_nonduplicable_member]
+message = "يُرفض `copy`: لا يمكن مضاعفة {head}{?path| — مسار العضو هو `|`}"
+help = "{head} مورد له هوية: شارك القيمة دون `{copy}`، أو تولَّ ملكية المورد بـ `{own}` حيث يمكن للمستهلك امتلاكه"
+
 [diagnostics.WARN001]
 message = "متغير غير مستخدم"
 help = "أزل المتغير أو ابدأه بـ '_'"
@@ -3687,6 +3712,15 @@ help = "رقّم كل موضع (`§0` و`§1` …) ليقرأ كلٌّ منها 
 [diagnostics.WARN035.issues.mixed_plain_numbered_template_holes]
 message = "يخلط هذا القالب بين المواضع العادية والمرقّمة؛ والمواضع العادية تقرأ {reads}"
 help = "رقّم كل موضع (`§0` و`§1` …) ليقرأ كلٌّ منها الوسيط الذي تقصده"
+
+
+[diagnostics.WARN036]
+message = "لا شيء داخل حدّ {capta} هذا يمكن أن يفشل: قناة الخطأ فارغة"
+help = "احذف الحدّ، أو نادِ شيئًا قابلًا للفشل داخله"
+
+[diagnostics.WARN036.issues.trap_error_channel_empty]
+message = "لا شيء داخل حدّ {capta} هذا يمكن أن يفشل: قناة الخطأ فارغة"
+help = "احذف الحدّ، أو نادِ شيئًا قابلًا للفشل داخله"
 
 [diagnostics.LOCALE003]
 message = "reader locale `{locale_id}` في frontmatter غير معروف أو غير صالح"
@@ -4444,6 +4478,58 @@ help = "أغلق استدعاء `{scriptum}` بـ ')' بعد وسائطه."
 [diagnostics.PKG001]
 message = "فشل بناء الحزمة"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "تكوين المجموعة غير صالح: {detail}"
+help = "تحقق من هويات العمال وفئات الأجهزة وأعداد التقسيمات وميزانيات الموارد."
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host لا يدعم المضيف {arch}-{os}"
 help = "يبني llvm-host أصلياً على macOS وLinux بمعمارية aarch64 أو x86_64 فقط؛ ابنِ على مضيف مدعوم أو اختر هدفاً آخر"
@@ -4476,6 +4562,48 @@ help = "ثبّت opt من LLVM بجوار llvm-as أو في PATH، ثم أعد �
 message = "فشل clang في ربط {path}: {detail}"
 help = "تحقق من أن clang يعمل وأن أرشيف وقت التشغيل يطابق هذا المصرِّف؛ التفاصيل هي مخرجات clang نفسه"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "هذه النوى تعتمد على بعضها البعض: `{writer}` يكتب و`{reader}` يقرأ{?buffer| نفس `|`}."
+help = "{?writer_at|الكتابة عند |. }{?reader_at|القراءة عند |. }امنح القيمة موترًا خاصًا بها بين الاستدعاءين، أو أعد ترتيب الاستدعاءات ليحدث القراءة قبل الكتابة التي تليها."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "تقرأ نواة `{buffer}` قبل تخزين أي قيمة فيها"
+help = "مرر قيمة، أو املأ الموتر باستدعاء نواة سابق قبل قراءته"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "نواة `{kernel}` تستخدم شكلًا لا يمكن لجهاز {device} تشغيله"
+help = "راجع معاملات النواة وجسمها مقابل الأشكال التي يدعمها الجهاز المحدد، أو اختر جهازًا آخر"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "نواة `{kernel}` تخلط عمليات لا يمكن لجهاز {device} تشغيلها منفصلة"
+help = "قسّم النواة بحيث يغطي كل استدعاء عملية واحدة، أو شغّل الحزمة على جهاز يدعم هذا التجميع"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "جهاز {device} يرفض هذا البرنامج: {reason}"
+help = "يحدد السبب ما يقيده الجهاز؛ غيّر البرنامج أو اختر جهازًا آخر"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "فشل جهاز {device} أثناء تشغيل هذا البرنامج: {reason}"
+help = "يحدد السبب ما أعاده الجهاز؛ تحقق من الجهاز ومدخلات النواة ثم أعد التشغيل"
+
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "بناء حزمة C يحتاج إلى مصرِّف C (`cc` أو `gcc` أو `clang`) على PATH، ولم يُعثر على أيٍّ منها"
+help = "ثبِّت GCC أو Clang، أو تأكَّد من أن أحد `cc` أو `gcc` أو `clang` موجود على PATH، ثم أعِد البناء"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "تعذَّر تجهيز runtime C المضمَّن: {detail}"
+help = "هذه الثنائية faber تضمِّن ترويسة runtime C؛ أبلِغ عن هذا الفشل بوصفه عيب تغليف"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "فشلت خطوة {step} بـ '{compiler}': {detail}"
+help = "رفض مصرِّف C الوحدة المُصدَّرة؛ التفاصيل هي مخرجات المصرِّف نفسه"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "فشلت خطوة {step} بـ '{compiler}': {detail}"
+help = "تعذَّر على مصرِّف C ربط الثنائية؛ التفاصيل هي مخرجات الرابط نفسه"
+
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
@@ -4497,6 +4625,18 @@ help = "ينسخ '⇇' الآن قيم الطرف الأيمن إلى تخزين
 [diagnostics.SEM018.issues.radix_contract_sinking_shape]
 message = "يجب أن يعرّف عقد الإرسال بالضبط `sink(T) → vacuum ⇥ E` و`flush() → vacuum ⇥ E` باستخدام معامل نوع واحد"
 help = "عرّف `{implendum} Sink<T>` مع `{functio} sink(T res) → vacuum ⇥ E` و`{functio} flush() → vacuum ⇥ E`"
+
+[diagnostics.SEM018.issues.contract_annotation_invalid]
+message = "تعليق عقد المترجم غير صالح: {reason}"
+help = 'اكتب `@ contract { target = "evm" }` على صنف واحد'
+
+[diagnostics.SEM018.issues.evm_contract_unsupported]
+message = "صيغة عقد EVM التجريبية غير مدعومة: {reason}"
+help = "استخدم صنفًا واحدًا بدون حقول مع دوال عددية ومداخل عامة صريحة"
+
+[diagnostics.PKG001.issues.contract_target_mismatch]
+message = "العقد يتطلب الهدف `{required}`، لكن الهدف المحدد هو `{target}`"
+help = "اختر هدف التنفيذ الذي يتطلبه العقد؛ تنسيق المصدر وتسلسل HIR يحفظان التعليق"
 
 [diagnostics.INFO001]
 message = "النواة `{kernel}` تعمل بشكل متسلسل على جهاز {device}"
@@ -4525,6 +4665,18 @@ help = "تحقق من السبب واستخدم صيغة نواة يدعمها �
 message = "النواة `{kernel}`: يمكن تجنّب {kind} عبر الأقسام الـ {partitions}: {avoidable} ({reason})"
 help = "اتبع سبب التدقيق للعثور على الاعتمادية. أبقِ القراءات والكتابات المقسمة محلية للخيط، واستخدم تخطيطات مخازن متطابقة حيث أمكن."
 
+[diagnostics.INFO001.issues.device_eligibility]
+message = "الدالة `{function}` (التعريف {function_id}): أهلية الجهاز {status}؛ الأسباب [{reasons}]؛ الاعتماديات [{dependencies}]"
+help = "تصف الأهلية البرهان المخزَّن بصرف النظر عن وضع الترجمة. لا تعمل الدالة المبرهَنة على جهاز إلا حين يسمح بذلك الوضع المختار والنطاق النشط."
+
 [diagnostics.SEM008.issues.region_facts_not_built]
 message = "حقائق مناطق الاستعارة لم تُبنَ بعد لـ '{construct}'؛ مدقق الاستعارة يُغلق بدل التقريب"
 help = "هذه الصيغة تحتاج استنتاج المناطق لقرارات الاستعارة؛ أبلغ عنها لتغطيها محرك المناطق"
+
+[diagnostics.PKG001.issues.evm_unsupported]
+message = "تجربة EVM ترفض {shape} ({reason})"
+help = "استخدم فقط المجموعة الجزئية العددية evm_entry؛ هذا الهدف التجريبي بلا حزمة أو سطح تنفيذ."
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "لا يوجد تنفيذ لإيجارات الموارد الأصلية على هذا الهدف"
+help = "نفِّذ نطاقات الموارد على المشغِّل أو على Rust المولَّد"

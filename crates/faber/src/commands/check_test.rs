@@ -345,8 +345,9 @@ fn check_default_prints_one_explain_footer_for_the_first_error() {
     );
 }
 
-/// `run`, `build` and `format` print the help line by default and omit it under
-/// `--no-diagnostics`.
+/// A bodyless function produces a diagnostic on each route: the public
+/// Cranelift build route and the runner/formatter routes all retain the help
+/// footer by default and omit it under `--no-diagnostics`.
 #[test]
 fn run_build_and_format_print_help_by_default_and_omit_it_when_disabled() {
     let root = tempfile::tempdir().expect("create fixture root");
@@ -357,8 +358,15 @@ fn run_build_and_format_print_help_by_default_and_omit_it_when_disabled() {
     )
     .expect("write source");
 
-    for command in ["run", "build", "format"] {
-        let default = run_faber_stderr(&[command], &file);
+    // The public Cranelift target exercises build diagnostics without relying
+    // on the private Rust backend.
+    let mut commands = vec![vec!["run"], vec!["format"]];
+    if cfg!(feature = "mir-clif") {
+        commands.push(vec!["build", "--target", "clif"]);
+    }
+    for args in commands {
+        let command = args[0];
+        let default = run_faber_stderr(&args, &file);
         assert!(
             default.contains("\nhelp:"),
             "`faber {command}` prints the help line by default:\n{default}"
@@ -368,7 +376,9 @@ fn run_build_and_format_print_help_by_default_and_omit_it_when_disabled() {
             1,
             "`faber {command}` prints one footer:\n{default}"
         );
-        let compact = run_faber_stderr(&[command, "--no-diagnostics"], &file);
+        let mut compact_args = args.clone();
+        compact_args.push("--no-diagnostics");
+        let compact = run_faber_stderr(&compact_args, &file);
         assert!(
             !compact.contains("help:") && !compact.contains("explain: faber explain"),
             "`faber {command} --no-diagnostics` is compact:\n{compact}"
@@ -378,4 +388,336 @@ fn run_build_and_format_print_help_by_default_and_omit_it_when_disabled() {
             "`faber {command} --no-diagnostics` keeps the code:\n{compact}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// `faber check --target T`: check agrees with build
+// ---------------------------------------------------------------------------
+
+/// A Latin-surface async stream: checks clean, and refuses on Go by the
+/// analysis-level target policy (`TARGET001:go_target_async_stream_unsupported`).
+const CHECK_TARGET_ASYNC_SOURCE: &str = "\
++++
+locale = \"la\"
++++
+functio stream() fient → numerus {
+    cede 1
+}
+";
+
+/// A decimal method call: checks clean on every target, and the C emitter
+/// refuses it at codegen (`CODEGEN001:c_target_unsupported`) — a refusal only
+/// the target-refusal step can see, never the analysis pass.
+const CHECK_TARGET_DECIMAL_SOURCE: &str = "\
++++
+locale = \"en\"
++++
+main {
+    let d64 x ← 1.5
+    let d64 y ← x.sign()
+    print y
+}
+";
+
+#[test]
+fn check_target_refuses_what_the_target_policy_refuses() {
+    let root = tempfile::tempdir().expect("create fixture root");
+    let file = root.path().join("stream.fab");
+    std::fs::write(&file, CHECK_TARGET_ASYNC_SOURCE).expect("write source");
+    let binary = super::format_test::faber_binary();
+
+    let go = Command::new(&binary)
+        .args(["check", "--target", "go"])
+        .arg(&file)
+        .output()
+        .expect("run faber check --target go");
+    assert_eq!(
+        go.status.code(),
+        Some(65),
+        "the Go target policy must refuse an async stream at check time"
+    );
+    let stderr = String::from_utf8_lossy(&go.stderr);
+    assert!(
+        stderr.contains("TARGET001:go_target_async_stream_unsupported"),
+        "refusal identity is code+issue, never prose:\n{stderr}"
+    );
+
+    let rust = Command::new(&binary)
+        .args(["check", "--target", "rust"])
+        .arg(&file)
+        .output()
+        .expect("run faber check --target rust");
+    assert!(
+        rust.status.success(),
+        "the Rust target compiles the same program:\n{}",
+        String::from_utf8_lossy(&rust.stderr)
+    );
+}
+
+#[test]
+fn check_target_reports_codegen_refusals_analysis_cannot_see() {
+    let root = tempfile::tempdir().expect("create fixture root");
+    let file = root.path().join("decimal.fab");
+    std::fs::write(&file, CHECK_TARGET_DECIMAL_SOURCE).expect("write source");
+    let binary = super::format_test::faber_binary();
+
+    let c = Command::new(&binary)
+        .args(["check", "--target", "c"])
+        .arg(&file)
+        .output()
+        .expect("run faber check --target c");
+    assert_eq!(
+        c.status.code(),
+        Some(65),
+        "the C emitter's refusal must fail check --target c"
+    );
+    let stderr = String::from_utf8_lossy(&c.stderr);
+    assert!(
+        stderr.contains("CODEGEN001:c_target_unsupported"),
+        "refusal identity is code+issue, never prose:\n{stderr}"
+    );
+
+    let rust = Command::new(&binary)
+        .args(["check", "--target", "rust"])
+        .arg(&file)
+        .output()
+        .expect("run faber check --target rust");
+    assert!(
+        rust.status.success(),
+        "the Rust target compiles the same program:\n{}",
+        String::from_utf8_lossy(&rust.stderr)
+    );
+}
+
+#[test]
+fn plain_check_uses_a_manifest_declared_target_and_the_flag_wins() {
+    let root = tempfile::tempdir().expect("create fixture root");
+    let package = root.path().join("declared");
+    std::fs::create_dir_all(package.join("src")).expect("create package source");
+    let manifest = package.join("faber.toml");
+    std::fs::write(
+        &manifest,
+        r#"
+[package]
+name = "declared"
+version = "0.1.0"
+edition = "2026"
+
+[build]
+target = "go"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("write manifest");
+    std::fs::write(package.join("src/main.fab"), CHECK_TARGET_ASYNC_SOURCE).expect("write source");
+    let binary = super::format_test::faber_binary();
+
+    let plain = Command::new(&binary)
+        .args(["check"])
+        .arg(&package)
+        .output()
+        .expect("run faber check");
+    assert_eq!(
+        plain.status.code(),
+        Some(65),
+        "plain check must refuse what the declared target refuses:\n{}",
+        String::from_utf8_lossy(&plain.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&plain.stderr);
+    assert!(
+        stderr.contains("TARGET001:go_target_async_stream_unsupported"),
+        "refusal identity is code+issue, never prose:\n{stderr}"
+    );
+
+    // An explicit --target beats the manifest's declaration, as in build.
+    let explicit = Command::new(&binary)
+        .args(["check", "--target", "rust"])
+        .arg(&package)
+        .output()
+        .expect("run faber check --target rust");
+    assert!(
+        explicit.status.success(),
+        "an explicit --target overrides the declared one:\n{}",
+        String::from_utf8_lossy(&explicit.stderr)
+    );
+
+    // Without a declaration plain check stays analysis-only.
+    std::fs::write(
+        &manifest,
+        r#"
+[package]
+name = "declared"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("rewrite manifest");
+    let undeclared = Command::new(&binary)
+        .args(["check"])
+        .arg(&package)
+        .output()
+        .expect("run faber check");
+    assert!(
+        undeclared.status.success(),
+        "a declaration-less manifest never triggers compilation:\n{}",
+        String::from_utf8_lossy(&undeclared.stderr)
+    );
+}
+
+#[test]
+fn plain_check_on_a_library_declaring_fmir_keeps_the_library_contract() {
+    let root = tempfile::tempdir().expect("create fixture root");
+    let package = root.path().join("gradi");
+    std::fs::create_dir_all(package.join("src")).expect("create library source");
+    std::fs::write(
+        package.join("faber.toml"),
+        r#"
+[package]
+name = "gradi"
+version = "1.0.0"
+edition = "2026"
+
+[library]
+provider = "gradi"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+target = "fmir"
+targets = ["fmir"]
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write manifest");
+    std::fs::write(
+        package.join("src/nn.fab"),
+        "@ public\nfn scale(int x, int y) → int {\n    return x + y\n}\n",
+    )
+    .expect("write source");
+    let binary = super::format_test::faber_binary();
+
+    // The `scripta/check-compile` contract of the green libraries: plain
+    // `faber check <lib-root>` exits 0. A library has no entry unit and no
+    // artifact build of its own; its declared `[build] target` names the lane
+    // its consumers link it under, so plain check stays analysis-only under
+    // it instead of demanding the fmir image `faber build -t fmir` cannot
+    // produce from a library.
+    let plain = Command::new(&binary)
+        .args(["check"])
+        .arg(&package)
+        .output()
+        .expect("run plain faber check on the library");
+    let stderr = String::from_utf8_lossy(&plain.stderr);
+    assert!(
+        plain.status.success(),
+        "plain check on a library declaring target = \"fmir\" must keep working:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("ok: {}", package.display())),
+        "a green library checks ok under its declared target:\n{stderr}"
+    );
+
+    // An explicit `--target fmir` keeps the refusal surface and agrees with
+    // `faber build --target fmir` for the same library: both refuse at the
+    // image route's entry-unit gate, with the same diagnostic.
+    let entry_unit = "package MIR run requires exactly one entry unit";
+    let checked = Command::new(&binary)
+        .args(["check", "--target", "fmir"])
+        .arg(&package)
+        .output()
+        .expect("run faber check --target fmir on the library");
+    assert_eq!(
+        checked.status.code(),
+        Some(1),
+        "check --target fmir reports the image-route refusal:\n{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&checked.stderr).contains(entry_unit),
+        "the refusal is the entry-unit gate build hits:\n{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let built = Command::new(&binary)
+        .args(["build", "--target", "fmir"])
+        .arg(&package)
+        .output()
+        .expect("run faber build --target fmir on the library");
+    assert_eq!(
+        built.status.code(),
+        Some(1),
+        "faber build --target fmir on a library refuses at the image route:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&built.stderr).contains(entry_unit),
+        "check refuses exactly what build refuses for the same input:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+}
+
+#[test]
+fn check_target_needs_a_path_not_stdin() {
+    let binary = super::format_test::faber_binary();
+    let mut child = Command::new(&binary)
+        .args(["check", "--target", "rust"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn faber check --target with stdin");
+    use std::io::Write as _;
+    child
+        .stdin
+        .as_mut()
+        .expect("open stdin")
+        .write_all(b"main {}\n")
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("run faber check --target");
+    assert_eq!(
+        output.status.code(),
+        Some(64),
+        "stdin has no build route, so --target is a usage error"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("check --target") && stderr.contains("not stdin"),
+        "the usage error names the flag and the missing path:\n{stderr}"
+    );
+}
+
+#[test]
+fn check_target_refuses_a_target_this_build_lacks() {
+    let root = tempfile::tempdir().expect("create fixture root");
+    let file = root.path().join("plain.fab");
+    std::fs::write(&file, "main {}\n").expect("write source");
+    let binary = super::format_test::faber_binary();
+
+    // `basic` is default-off and absent from every product build, exactly as
+    // `faber build -t basic` refuses.
+    let output = Command::new(&binary)
+        .args(["check", "--target", "basic"])
+        .arg(&file)
+        .output()
+        .expect("run faber check --target basic");
+    assert_eq!(
+        output.status.code(),
+        Some(69),
+        "a target this build lacks is unavailable, not a data error"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("PKG001:target_not_in_this_build"),
+        "refusal identity is code+issue, never prose:\n{stderr}"
+    );
 }

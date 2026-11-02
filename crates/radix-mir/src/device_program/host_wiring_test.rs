@@ -167,6 +167,55 @@ fn host_wiring_chain_value_is_one_set_for_output_and_next_input() {
 }
 
 #[test]
+fn host_wiring_does_not_order_mutually_exclusive_branch_calls() {
+    let mut interner = Interner::new();
+    let mut branch_host = host(HOST, Vec::new());
+    let block = |id, statements, kind| MirBlock {
+        id: MirBlockId(id),
+        statements,
+        terminator: MirTerminator {
+            kind,
+            span: Span::default(),
+        },
+        span: Span::default(),
+    };
+    branch_host.blocks = vec![
+        block(
+            0,
+            Vec::new(),
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Constant(MirConstant::Bool(true)),
+                then_block: MirBlockId(1),
+                else_block: MirBlockId(2),
+            },
+        ),
+        block(
+            1,
+            vec![call(COLLIGE, None, vec![arg(1)])],
+            MirTerminatorKind::Return(None),
+        ),
+        block(
+            2,
+            vec![call(RECOLLIGE, None, vec![arg(1)])],
+            MirTerminatorKind::Return(None),
+        ),
+    ];
+    let program = MirProgram {
+        functions: vec![
+            kernel(COLLIGE, &["src"], &mut interner),
+            kernel(RECOLLIGE, &["src"], &mut interner),
+            branch_host,
+        ],
+    };
+    let wiring = collect_host_wiring(&program, &selected());
+
+    assert!(!wiring.is_opaque(COLLIGE));
+    assert!(!wiring.is_opaque(RECOLLIGE));
+    assert!(!wiring.is_before(COLLIGE, RECOLLIGE));
+    assert!(!wiring.is_before(RECOLLIGE, COLLIGE));
+}
+
+#[test]
 fn host_wiring_resolves_definition_callees_to_the_selected_kernel() {
     // Real lowering calls a named kernel by its source `DefId`
     // (`MirCallee::Definition`), not by `MirCallee::Function`.
@@ -433,6 +482,7 @@ fn host_wiring_indirect_reach_makes_the_kernel_opaque() {
     let wiring = collect_host_wiring(&opaque_program, &selected());
     assert!(wiring.is_opaque(RECOLLIGE));
     assert!(!wiring.is_opaque(COLLIGE));
+    assert!(!wiring.is_before(COLLIGE, RECOLLIGE));
     assert!(!wiring.same_host_values(Slot::param(COLLIGE, 0), Slot::param(RECOLLIGE, 0)));
 }
 

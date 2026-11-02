@@ -176,6 +176,20 @@ fn non_renderer_tests_do_not_assert_diagnostic_text() {
 }
 
 #[test]
+fn native_cpu_fault_test_is_not_diagnostic_text_allowlisted() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("radix-hygiene lives under crates/");
+    let native_test = workspace.join("crates/radix-device-cpu/src/native_test.rs");
+
+    assert!(!diagnostic_text_assertion_allowlisted(
+        workspace,
+        &native_test
+    ));
+}
+
+#[test]
 fn helper_locals_are_not_diagnostic_text_fields() {
     assert!(reads_diagnostic_text_field(
         "assert!(d.message.contains(\"x\"))"
@@ -551,6 +565,10 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         // in default `faber check` output; the machine identity is asserted via
         // issue() in the same test.
         || rel == "crates/radix-program/src/bounded_param_pkg001_test.rs"
+        // Renderer contract (PKG001 empty-message regression): pins that the
+        // target gate's message and help reach the terminal; the structured
+        // identity is asserted in the same test.
+        || rel == "crates/faber/tests/target_gate_message_test.rs"
         // Renderer contract (locale-pack surface): these tests render
         // diagnostics through an installed pack via `render_diagnostic_text`
         // and pin the resolved prose (keyword binding substituted for the

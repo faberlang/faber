@@ -1,3 +1,20 @@
+//! Structural and semantic cross-checks for an already assembled device program.
+//!
+//! The constructor supplies kernels, launch references, and result rows using the schema in
+//! `types.rs`. This module creates empty programs, derives owned buffer registries, and checks
+//! repeated facts without mutating the program. `validate_with_semantics` also consumes a borrowed
+//! `DeviceSemantics` side table from the same construction run; buffer and launch IDs must share
+//! that program's namespace. Element types are compared as MIR handles, not resolved in an arena.
+//!
+//! Validation is fail-fast through `DeviceProgramError`: structural checks precede semantic
+//! checks, edge/generation coupling, resource-axis checks, and submission-region validation.
+//! Success is not a MIR validation token, a target-capability proof, or a device execution proof.
+//! In particular, the base schema check does not validate MIR bodies or derive runtime argument
+//! shapes. Registry construction is deliberately tolerant of missing launch targets and does not
+//! validate its input. Only owned analysis data is allocated; no device allocation, diagnostics
+//! emission, files, or processes are involved. See `constructor.rs` for production of these facts,
+//! `registry.rs` for access views, and `launch_geometry.rs` for call-site geometry.
+
 use super::error::DeviceProgramError;
 use super::helpers::{
     ShapeRecord, record_identity, record_shape, registry_buffer_mut, registry_version_mut,
@@ -12,7 +29,11 @@ use crate::abi::MirKernelResourceAccess;
 use crate::device_semantics::DeviceSemantics;
 
 impl DeviceProgram {
-    /// A new, empty device program with the given lifetime regime.
+    /// Create an empty assembly container with the caller's execution-lifetime regime.
+    ///
+    /// Kernels, launches, and results start empty. This is not yet a valid nonempty device program:
+    /// [`Self::validate`] rejects it until at least one kernel and launch have been supplied.
+    /// The lifetime is stored as declared; this method does not infer buffer lifetimes.
     #[must_use]
     pub fn new(lifetime: DeviceProgramLifetime) -> Self {
         Self {
@@ -23,14 +44,13 @@ impl DeviceProgram {
         }
     }
 
-    /// Derive the program's buffer registry: every distinct [`BufferId`] with
+    /// Derive the program's buffer registry: every distinct `BufferId` with
     /// its identity facts, version chain, and producer/consumer launch edges.
     ///
-    /// The registry is a view over the program — it is not stored in the
-    /// program, so the frozen four-field shape stays intact. Callers should
-    /// [`validate`](DeviceProgram::validate) first so launch references are in
-    /// range; an unvalidated program still derives (out-of-range launches are
-    /// skipped).
+    /// Call [`Self::validate`] before relying on identity consistency or launch references.
+    /// This method also accepts malformed or empty programs without reporting errors: out-of-range
+    /// launches are skipped and contradictory later snapshots are ignored. The result is not
+    /// cached, does not borrow the program, and can be empty.
     #[must_use]
     pub fn buffer_registry(&self) -> BufferRegistry {
         let mut buffers: Vec<RegistryBuffer> = Vec::new();
@@ -62,12 +82,12 @@ impl DeviceProgram {
         BufferRegistry { buffers }
     }
 
-    /// Validate the device program's consistency rules.
+    /// Check structural consistency without changing the program or its companion facts.
     ///
     /// Checks, in order:
     /// 1. the program declares at least one kernel and one launch;
     /// 2. per kernel: a non-empty entry name, a valid
-    ///    [`CollectionKernelPlan`], unique (group, binding) slots, version
+    ///    `CollectionKernelPlan`, unique (group, binding) slots, version
     ///    numbers ≥ 1, and role/access consistency (inputs are read-only;
     ///    outputs are written; in-out buffers may be read or written);
     /// 3. the launch sequence: every kernel reference is in range and launch
@@ -76,14 +96,15 @@ impl DeviceProgram {
     ///    agrees with the buffer's identity role, and the producing
     ///    launch exists;
     /// 5. cross-reference consistency: every reference to the same
-    ///    [`BufferId`] carries the same identity facts (name, role, storage,
+    ///    `BufferId` carries the same identity facts (name, role, storage,
     ///    lifetime), and every reference to the same `(BufferId, version)`
     ///    carries the same shape — a shape change must be a **new version**
     ///    (no in-place reinterpretation);
     /// 6. every result is actually produced by its named launch.
     ///
     /// # Errors
-    /// Returns the first [`DeviceProgramError`] the program violates.
+    ///
+    /// Returns the first [`DeviceProgramError`] in the traversal above, not an accumulated list.
     pub fn validate(&self) -> Result<(), DeviceProgramError> {
         if self.kernels.is_empty() {
             return Err(DeviceProgramError::EmptyKernels);
@@ -133,12 +154,8 @@ impl DeviceProgram {
                     buffer_role: result.buffer.role,
                 });
             }
-            // The observation cadence must be consistent with the buffer's
-            // lifetime class (S5A-U1): a PerStep readback is valid only for an
-            // ObservationPoint buffer (read back every step, read-then-release);
-            // an EndOfRun readback is valid only for PerStep or PerProgram
-            // buffers (kept live through the final step — never a read-only
-            // host input and never per-step state read both ways).
+            // Read-then-release observations cannot also promise storage retained until the end
+            // of the run. Check cadence explicitly rather than inferring it from a writable role.
             match result.cadence {
                 ObservationCadence::PerStep
                     if result.buffer.lifetime != BufferLifetime::ObservationPoint =>
@@ -182,14 +199,9 @@ impl DeviceProgram {
         Ok(())
     }
 
-    /// Validate the frozen program together with its carried semantic facts
-    /// (Stage 3R F1–F7).
+    /// Validate this program together with its matching carried semantic facts.
     ///
-    /// Runs the program rules ([`DeviceProgram::validate`]) and the semantic
-    /// rules ([`DeviceSemantics::validate`]), then the **F6 coupling** that
-    /// makes results declare observation points only:
-    ///
-    /// - every [`ResultBuffer`] must be backed by an explicit
+    /// - every `ResultBuffer` must be backed by an explicit
     ///   [`ObservationFact`](crate::device_semantics::ObservationFact) for the
     ///   same buffer, content version, and producing launch — a writable
     ///   intermediate exposed as a result without being declared observed is
@@ -198,22 +210,22 @@ impl DeviceProgram {
     ///   a readback the host would never be told to perform is rejected
     ///   (`UndeclaredObservationFact`).
     ///
-    /// The axes stay **independent** (F5): initialization, lifetime, access,
-    /// observation, and generation each ride their own carried facts; this
-    /// cross-check is the one declared coupling — that a result IS an
-    /// explicit observation point (F6).
+    /// Dependency edges must name a registry writer of the flowing version and exactly one
+    /// producer generation with matching element type/count. If companion relations are present,
+    /// that generation must also be the producer's latest for the logical value. Resource checks
+    /// require initialization declarations for reads, result declarations for observation-lifetime
+    /// buffers, and enough static dispatch coverage for each output. Finally, derive prepared
+    /// submission regions and validate their totality, observation boundaries, and connectivity.
     ///
-    /// Finally the compiler derives the **prepared submission regions**
-    /// ([`DeviceSemantics::derive_prepared_regions`]) from the carried
-    /// dependency graph and validates the partition fail-closed — every
-    /// launch in exactly one region, no region crossing an observation
-    /// boundary, every region path-connected (contract §Prepared submission
-    /// regions rules 1–4; NGAB0-R1: one host call → one prepared submission
-    /// region).
+    /// The method neither rewrites launches nor returns the derived regions. Initialization checks
+    /// establish declaration presence, not dynamic first-write-before-read behavior; target
+    /// legality and actual device effects remain separate boundaries. `semantics` must use IDs and
+    /// types from this program, not from an independently constructed program.
     ///
     /// # Errors
-    /// Returns the first [`DeviceProgramError`] the program or its carried
-    /// facts violate.
+    ///
+    /// Returns the first [`DeviceProgramError`] from structural validation, semantic validation,
+    /// result/observation matching, edge bindings, resource axes, or regions, in that order.
     pub fn validate_with_semantics(
         &self,
         semantics: &DeviceSemantics,
@@ -249,43 +261,30 @@ impl DeviceProgram {
                 });
             }
         }
-        // DDCP1-U2 / contract rule 3: a consumer binds the identity and
-        // generation produced by its producer edge — inherited unambiguously
-        // from the dependency graph (the value's buffer binding, the
-        // producer's carried generation, and the program's version chain must
-        // agree on exactly one generation).
+        // Semantic graph checks alone cannot show that the named launch writes this schema
+        // version. Couple its registry access to exactly one carried producer generation.
         self.validate_edge_bindings(semantics)?;
-        // DDCP1-U3 / contract §Resource axes: the five axes are separate —
-        // a first read before initialization fails closed, a use outside the
-        // declared allocation lifetime fails closed, and per-output bounds/
-        // index domains never under-fill under the shared dispatch extent.
+        // Access, initialization, observation lifetime, and output coverage are independent
+        // declarations; a writable role is not evidence for any of the other obligations.
         self.validate_resource_axes(semantics)?;
-        // DDCP1-U5 / contract §Prepared submission regions: the compiler
-        // derives the compiler-visible prepared submission regions from the
-        // carried dependency graph (one host call → one region; NGAB0-R1)
-        // and validates the partition fail-closed — every launch assigned to
-        // exactly one region, no region crossing an observation boundary,
-        // every region path-connected through the carried edges.
+        // Region derivation must respect real dependency connectivity and readback boundaries,
+        // rather than inventing groups from adjacent kernel declarations.
         let regions = semantics.derive_prepared_regions(&launches);
         semantics.validate_regions(&launches, &regions)?;
         Ok(())
     }
 
-    /// DDCP1-U3 / contract §Resource axes — independent-axis validation.
+    /// Check resource declarations independently of their program-level role.
     ///
-    /// - **Initialization axis**: a buffer read (read or read-write) by any
-    ///   kernel must have a declared initialization fact (zero, host-provided,
-    ///   or kernel-initialized) — a first read before initialization fails
-    ///   closed. Initialization stays a separate axis from access, lifetime,
-    ///   mutation, and observation: no other fact implies or replaces it.
-    /// - **Allocation-lifetime axis**: a buffer declaring the read-back
-    ///   lifetime class (`ObservationPoint`) must actually be declared
-    ///   observed (a result row; the F6 coupling then requires its
-    ///   observation fact) — a use outside the declared lifetime fails
-    ///   closed. Per-step/per-program classes ride their own declarations.
-    /// - **Per-output domains** (`crate::device_program_plans::
-    ///   validate_per_output_domains`): every output has its own bounds/
-    ///   index domain; no shared dispatch extent under-fills an output.
+    /// Every read/read-write resource of every declared kernel needs some initialization fact for
+    /// its buffer; the policy and its timing are not checked here. Every `ObservationPoint`
+    /// resource needs some result for the buffer, independent of version. The earlier public
+    /// validation steps establish result/observation matching and consistent identity facts.
+    ///
+    /// After these presence checks, delegate static per-output coverage to
+    /// `device_program_plans::validate_per_output_domains`. On a missing initialization, report
+    /// the kernel's first launch, or `LaunchId(0)` if unlaunched; this is diagnostic context,
+    /// not proof that such a launch exists.
     fn validate_resource_axes(
         &self,
         semantics: &DeviceSemantics,
@@ -335,15 +334,19 @@ impl DeviceProgram {
         crate::device_program_plans::validate_per_output_domains(self)
     }
 
-    /// DDCP1-U2 / contract rule 3 — consumer binding cross-check.
+    /// Couple each carried dependency to a schema writer and one semantic generation.
     ///
-    /// For every carried dependency edge the consumer's logical value is
-    /// inherited unambiguously: the edge's buffer binds exactly one value,
-    /// the producer launch actually wrote the flowing buffer version (program
-    /// version chain), and exactly one of the producer's carried generations
-    /// for that value matches the flowing version's shape. Zero matches is a
-    /// missing producer (or a shape contradiction), more than one is an
-    /// ambiguous binding — both fail closed.
+    /// Requires prior schema and semantic validation, including unambiguous buffer/value bindings.
+    /// Find the edge's buffer/version in the derived registry, require the producer in its writer
+    /// list, and match generations by logical value, producing launch, full `MirType`, and element
+    /// count. Generation numbers need not equal content-version numbers. No match is an absent
+    /// producer or a shape mismatch; multiple matches are ambiguous. Axis vectors and reduced
+    /// projections are not part of generation matching.
+    ///
+    /// When any companion relations exist, reject a matching generation older than the same
+    /// producer's greatest generation for that value. This applies to all dependencies in such a
+    /// program, not only edges individually identified as companion edges. The consumer's actual
+    /// resource accesses are not inspected by this helper.
     fn validate_edge_bindings(
         &self,
         semantics: &DeviceSemantics,
@@ -413,13 +416,9 @@ impl DeviceProgram {
                     });
                 }
                 1 => {
-                    // DDCP1-U4 / contract rule 5 (stale): in a companion-
-                    // bearing program, a consumer binding an OLDER generation
-                    // while the producer carries a newer one consumes
-                    // superseded primal state. A forward-only program
-                    // declares no companions and needs none — the staleness
-                    // rule applies only where companion outputs are actually
-                    // referenced (i.e., where relations are carried).
+                    // Companion-bearing programs must not consume superseded primal state.
+                    // Without relations there is no companion staleness obligation, so a
+                    // forward-only program can retain an otherwise unambiguous older generation.
                     if !semantics.relations.is_empty() {
                         let bound = matching[0];
                         let latest = semantics
@@ -453,9 +452,12 @@ impl DeviceProgram {
     }
 }
 
-/// Per-kernel consistency rules: a non-empty entry name, a valid plan,
-/// unique `(group, binding)` slots, version numbers ≥ 1, and role/access
-/// agreement.
+/// Check all declared kernels before launch and cross-reference checks.
+///
+/// Entry names must contain non-whitespace text; plans validate through their own typed contract.
+/// Binding uniqueness is per kernel, while buffer identity consistency is checked later across
+/// the whole program. Empty resource lists are not rejected here. Returns the first entry, plan,
+/// version, binding, or role/access error in kernel/resource order.
 fn validate_kernel_resources(kernels: &[KernelUnit]) -> Result<(), DeviceProgramError> {
     for (kernel_index, kernel) in kernels.iter().enumerate() {
         if kernel.entry.trim().is_empty() {
@@ -495,9 +497,12 @@ fn validate_kernel_resources(kernels: &[KernelUnit]) -> Result<(), DeviceProgram
     Ok(())
 }
 
-/// Cross-reference consistency: every reference to the same [`BufferId`]
-/// carries the same identity facts and the same shape for a given version,
-/// and every result is actually produced by its named launch.
+/// Reconcile repeated identities and version fields, then witness result writers.
+///
+/// Visit all declared resources before results so conflicts retain a deterministic first snapshot.
+/// [`record_shape`] defines the compared fields; axis vectors are not included. A result writer
+/// check matches buffer/version/access only, relying on the preceding reconciliation for type and
+/// count agreement. Returns the first conflicting reference or unwritten result without mutation.
 fn validate_recorded_identities(program: &DeviceProgram) -> Result<(), DeviceProgramError> {
     let mut first_identities: Vec<BufferIdentity> = Vec::new();
     let mut first_shapes: Vec<ShapeRecord> = Vec::new();

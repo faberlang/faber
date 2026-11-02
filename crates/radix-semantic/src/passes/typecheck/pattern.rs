@@ -7,6 +7,12 @@
 //! match arm bindings aligned with the value being destructured instead of
 //! creating a second inference problem inside the pattern tree.
 //!
+//! The caller owns scope setup: `control.rs` pushes the arm scope, checks the
+//! scrutinees, settles type-test targets (`resolve_type_test_target`, whose
+//! result also feeds its flow refinement), and then calls `check_pattern`;
+//! only the bindings a pattern introduces are inserted here, into the current
+//! scope.
+//!
 //! INVARIANTS
 //! ==========
 //! - Pattern bindings are immutable and scoped by the enclosing match arm.
@@ -15,20 +21,36 @@
 //!   and validate arity against the collected variant field table.
 //! - Alias patterns bind the whole matched value before checking the nested
 //!   pattern, so `name @ Variant(...)`-style forms preserve both views.
+//! - An `aut` pattern exposes a binding set only when every alternative binds
+//!   the same names at the same types.
+//!
+//! Failure policy: mismatches are named diagnostics and checking continues
+//! where a bad arm can still expose further type or arity errors; unknown
+//! variant metadata is an error, never a silent skip.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
 
+/// A pattern whose target type cannot unify with the scrutinee type.
 const ISSUE_PATTERN_TYPE_MISMATCH: &str = "pattern_type_mismatch";
+/// A type pattern naming a type outside the scrutinee's closed set: a
+/// union's members, an enum's variants, or the one type of a non-union
+/// scrutinee.
 const ISSUE_DISCERNE_PATTERN_NOT_IN_CLOSED_SET: &str = "discerne_pattern_not_in_closed_set";
+/// A variant pattern whose enum parent differs from the scrutinee's.
 const ISSUE_VARIANT_PATTERN_SCRUTINEE_MISMATCH: &str = "variant_pattern_scrutinee_mismatch";
 
 /// Select the effective member for a type-test pattern.
 ///
 /// The parser preserves a same-spelled variant candidate. The scrutinee owns
 /// the final decision: a candidate that is a member of this scrutinee wins;
-/// otherwise the ordinary named type remains the predicate target.
+/// otherwise the ordinary named type remains the predicate target and the
+/// candidate is cleared, so every emitter sees one settled HIR representation.
+/// The pattern is settled in place, and the returned winning target lets the
+/// caller narrow the scrutinee binding for the arm body. `Or` alternatives
+/// are settled recursively and yield no single narrowing type; any other
+/// pattern yields `None`.
 pub fn resolve_type_test_target(
     checker: &mut TypeChecker<'_>,
     pattern: &mut HirPattern,
@@ -73,6 +95,49 @@ pub fn resolve_type_test_target(
 }
 
 impl TypeChecker<'_> {
+    /// Substitute an applied scrutinee's generic witnesses into a variant's
+    /// declared payload field types.
+    ///
+    /// `fields` are the definition's field types, which may mention the
+    /// parent's `Type::Param` slots. When `expected` is an application of the
+    /// same parent, each param is replaced by the corresponding applied
+    /// argument. Any other scrutinee shape returns the fields as they
+    /// were declared.
+    fn applied_variant_field_types(
+        &mut self,
+        parent: DefId,
+        expected: TypeId,
+        fields: Vec<TypeId>,
+    ) -> Vec<TypeId> {
+        let resolved = self.resolve_inferred_type(expected);
+        let Type::Applied(base, args) = self.types.get(resolved).clone() else {
+            return fields;
+        };
+        if !matches!(self.types.get(base), Type::Enum(found) if *found == parent) {
+            return fields;
+        }
+        let Some(params) = self.type_params_by_def.get(&parent).cloned() else {
+            return fields;
+        };
+        let mut vars = FxHashMap::default();
+        for (param, arg) in params.iter().zip(args.iter()) {
+            if let radix_types::AppliedArg::Type(witness) = arg {
+                vars.insert(*param, *witness);
+            }
+        }
+        if vars.is_empty() {
+            return fields;
+        }
+        // `substitute_type_params` maps each declared param to its applied
+        // witness (a param without a witness degrades to a fresh hole, never
+        // a rigid binding), so the arm's payload bindings carry the
+        // application's field types.
+        fields
+            .into_iter()
+            .map(|field| self.substitute_type_params(field, &mut vars, None))
+            .collect()
+    }
+
     /// Whether a type-pattern target belongs to the scrutinee's closed set:
     /// a member of its union (looking through option and alias), or the
     /// scrutinee's own type when it is not a union.
@@ -158,7 +223,7 @@ impl TypeChecker<'_> {
                 self.check_pattern(pattern, expected, span);
             }
             // A negated pattern types as the literal it negates; the parser
-            // admits only number literals under the sign (D22.2).
+            // admits only number literals under the sign.
             HirPattern::Literal(lit) | HirPattern::NegatedLiteral(lit) => {
                 let lit_ty = self.literal_type(lit, span, Some(expected));
                 self.unify_assign_issue(lit_ty, expected, span, ISSUE_PATTERN_TYPE_MISMATCH);
@@ -194,6 +259,12 @@ impl TypeChecker<'_> {
                 if fields.len() != patterns.len() {
                     self.wrong_arity("variant_pattern_arity_mismatch", span);
                 }
+                // An applied scrutinee substitutes its witnesses into the
+                // declared payload fields, so each binding gets the field's
+                // type at this application — never the raw `Type::Param`
+                // (builtin generic variants like `trapped<R, T>` and a user
+                // `discretio Cista<T>` ride the same rail).
+                let fields = self.applied_variant_field_types(parent, expected, fields);
                 for (sub, field_ty) in patterns.iter().zip(fields.iter()) {
                     self.check_pattern(sub, *field_ty, span);
                 }
@@ -208,6 +279,9 @@ impl TypeChecker<'_> {
         expected: TypeId,
         span: radix_lexer::Span,
     ) {
+        // Each alternative is checked in a scope of its own and then thrown
+        // away: only the bindings (name and type) survive, and the arm body
+        // sees them only when every alternative agrees.
         let mut first_bindings: Option<Vec<(DefId, radix_lexer::Symbol, TypeId)>> = None;
         let mut agrees = !alternatives.is_empty();
 
@@ -243,18 +317,26 @@ impl TypeChecker<'_> {
             );
             return;
         }
+        // The first alternative's bindings stand for the whole pattern: the
+        // agreement check above proved the others bind the same names at the
+        // same types.
         for (def_id, _, ty) in first_bindings.unwrap_or_default() {
             self.insert_binding(def_id, ty);
         }
     }
 }
 
+/// The bindings a pattern introduces, in source order: the set whose
+/// agreement an `aut` pattern requires across its alternatives.
 fn or_pattern_bindings(pattern: &HirPattern) -> Vec<(DefId, radix_lexer::Symbol)> {
     let mut bindings = Vec::new();
     collect_or_pattern_bindings(pattern, &mut bindings);
     bindings
 }
 
+/// Collect those bindings recursively, through alias targets, type-test
+/// bindings and variant payloads; wildcards, literals and nested `Or`
+/// alternatives contribute none.
 fn collect_or_pattern_bindings(
     pattern: &HirPattern,
     bindings: &mut Vec<(DefId, radix_lexer::Symbol)>,

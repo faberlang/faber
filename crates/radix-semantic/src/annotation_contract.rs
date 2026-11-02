@@ -3,14 +3,36 @@
 //! `@ annotatio` marks a genus as a compile-time annotation contract. User code
 //! applies contracts as braced annotations (`@ Contract { field = literal }`).
 //! This pass builds a registry of contract schemas and validates applications
-//! before HIR lowering so consumers never reparse raw annotation tokens.
+//! on the AST — after resolve (contract names must resolve against genera) and
+//! before HIR lowering, so downstream consumers query resolved applications by
+//! annotation span and never reparse raw annotation tokens.
+//!
+//! The module also owns the structural rejection of the compiler-owned markers
+//! that share the annotation surface: `@ annotatio` outside a genus, the `@
+//! commune` annotation form (a union's shared-field block is separate syntax
+//! with its own node), `@ conversio` outside a function prefix, and duplicate
+//! or shadowed union shared fields. They live here because they are validated
+//! by the same declaration-site walk, not because they are user contracts.
 //!
 //! INVARIANTS
 //! ==========
-//! - Only genera marked `@ annotatio` are contracts; ordinary genera stay data types.
+//! - Only genera marked `@ annotatio` are contracts; ordinary genera stay data
+//!   types, and naming one in an application is an error distinct from naming
+//!   nothing.
 //! - Payload values are compile-time constants (v1 scalars only).
 //! - Fail closed on unknown contracts, fields, types, and attachment sites.
-//! - No framework/web semantics live here — only generic schema machinery.
+//! - Compiler-owned annotation families are enumerated here and pass through
+//!   unvalidated by this pass; their own modules validate them. No
+//!   framework or web semantics live here — only generic schema machinery.
+//!
+//! Failure policy: errors are [`SemanticError`]s accumulated per statement and
+//! returned in bulk; a failing walk still reports every bad annotation it
+//! found. Construction only — no I/O, no rendering, no HIR mutation.
+//!
+//! Navigation: the driver composes the three phases (collect local contracts,
+//! install imported schemas via `register_imported_contract`, validate
+//! applications) into [`AnnotationContractMetadata`], which rides the semantic
+//! result into the analyzed application; consumers key off annotation spans.
 
 use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind};
 use handroll::{FxHashMap, FxHashSet};
@@ -24,7 +46,8 @@ use radix_syntax::{
 /// Compiler-owned seed that marks a genus as an annotation contract.
 const FAMILY_ANNOTATIO: &str = "annotatio";
 
-// Structured `issue` args for SEM018 (InvalidAnnotation). Keep stable; catalog templates key on these.
+// Structured `issue` args for SEM018 (InvalidAnnotation). Keep stable; catalog
+// templates key on these. Diagnostic tests assert the pair, never prose.
 const ISSUE_MISPLACED: &str = "annotatio_misplaced";
 const ISSUE_UNKNOWN_TARGET: &str = "annotatio_unknown_target";
 const ISSUE_INVALID_FIELD_TYPE: &str = "annotatio_invalid_field_type";
@@ -47,12 +70,15 @@ const FAMILY_COMMUNE: &str = "commune";
 /// Where a contract may be attached in v1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnnotationAttachmentTarget {
+    /// The contract applies to functions, including struct methods.
     Functio,
-    /// SPIKE (shader-annotation-stages): a genus field.
+    /// The contract applies to a genus field declaration.
     Field,
 }
 
 impl AnnotationAttachmentTarget {
+    /// Canonical spelling, shared by diagnostics and the `target = …` payload
+    /// of the `@ annotatio` marker itself.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -61,6 +87,8 @@ impl AnnotationAttachmentTarget {
         }
     }
 
+    /// Parse the `target = …` payload spelling; `None` fails closed at the
+    /// caller with an unknown-target diagnostic.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         match name {
@@ -72,15 +100,25 @@ impl AnnotationAttachmentTarget {
 }
 
 /// Scalar types allowed on contract fields in v1.
+///
+/// The closed v1 set: payloads must be literals of one of these shapes, so a
+/// schema can be checked entirely at compile time. Anything else in a contract
+/// field declaration is rejected at collection, not at application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContractFieldType {
+    /// String-literal payloads.
     Textus,
+    /// Integer payloads, checked into a signed 64-bit range.
     Numerus,
+    /// Float payloads.
     Fractus,
+    /// Boolean payloads, including the `verum`/`falsum` keyword spellings.
     Bivalens,
 }
 
 impl ContractFieldType {
+    /// Canonical spelling; also the source type name accepted in a contract
+    /// field declaration.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -91,6 +129,8 @@ impl ContractFieldType {
         }
     }
 
+    /// Parse a source type name; `None` means the name is not a legal
+    /// contract field payload type.
     #[must_use]
     pub fn from_type_name(name: &str) -> Option<Self> {
         match name {
@@ -104,33 +144,53 @@ impl ContractFieldType {
 }
 
 fn invalid_annotation(span: Span, issue: &'static str) -> SemanticError {
+    // One constructor so every annotation diagnostic carries the SEM018 kind
+    // plus a stable `issue` arg; the per-check constants above are the
+    // vocabulary callers may use.
     SemanticError::structured(SemanticErrorKind::AnnotationInvalid, span).with_arg("issue", issue)
 }
 
 fn application_key(span: Span) -> (u32, u32) {
+    // Applications are keyed by their annotation's exact byte span, which HIR
+    // lowering preserves on the lowered annotation node, so a consumer holding
+    // either representation can look the resolved application up.
     (span.start, span.end)
 }
 
 /// One field in a contract schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnnotationContractField {
+    /// Field name as declared in the contract genus.
     pub name: Symbol,
+    /// The one scalar payload type this field accepts.
     pub ty: ContractFieldType,
+    /// Whether applications may omit the field: declared `sponte`, unioned
+    /// with `nihil`, or carrying a default initializer.
     pub optional: bool,
+    /// Span of the field declaration, for diagnostics.
     pub span: Span,
 }
 
 /// Compile-time annotation contract declared by `@ annotatio` on a genus.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnnotationContract {
+    /// The contract genus's definition id; applications reference this id
+    /// once resolved.
     pub def_id: DefId,
+    /// Contract name — the name an application spells to apply it.
     pub name: Symbol,
+    /// Which declaration sites may carry applications of this contract.
     pub target: AnnotationAttachmentTarget,
+    /// Declared payload fields; validated applications supply a subset.
     pub fields: Vec<AnnotationContractField>,
+    /// Span of the genus declaration.
     pub span: Span,
 }
 
 /// Registry of local and imported annotation contracts for one compilation unit.
+///
+/// Two indexes (definition id and name) over one set of contracts; a name
+/// lookup goes through the name map to the same entry the id map holds.
 #[derive(Debug, Clone, Default)]
 pub struct AnnotationContractRegistry {
     by_def_id: FxHashMap<DefId, AnnotationContract>,
@@ -138,78 +198,121 @@ pub struct AnnotationContractRegistry {
 }
 
 impl AnnotationContractRegistry {
+    /// An empty registry; every lookup misses.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Index one contract under both its definition id and its name.
+    ///
+    /// Inserting a name that is already present remaps it to the new
+    /// contract; the displaced entry stays reachable by definition id. Local
+    /// collection never collides (the resolver rejects duplicate genera), so
+    /// a collision can only come from the imported-contract path.
     pub fn insert(&mut self, contract: AnnotationContract) {
         self.by_name.insert(contract.name, contract.def_id);
         self.by_def_id.insert(contract.def_id, contract);
     }
 
+    /// Look up a contract by its genus definition id.
     #[must_use]
     pub fn get(&self, def_id: DefId) -> Option<&AnnotationContract> {
         self.by_def_id.get(&def_id)
     }
 
+    /// Look up a contract by name — the spelling an application uses.
     #[must_use]
     pub fn lookup_name(&self, name: Symbol) -> Option<&AnnotationContract> {
         let def_id = *self.by_name.get(&name)?;
         self.by_def_id.get(&def_id)
     }
 
+    /// Whether any contract is registered under this name.
     #[must_use]
     pub fn contains_name(&self, name: Symbol) -> bool {
         self.by_name.contains_key(&name)
     }
 
+    /// All registered contracts, in unspecified hash order.
     pub fn iter(&self) -> impl Iterator<Item = &AnnotationContract> {
         self.by_def_id.values()
     }
 }
 
 /// Constant payload value after validation (feeds HIR lowering).
+///
+/// One variant per [`ContractFieldType`] plus `Nihil` for an explicit `nihil`
+/// payload on an optional field. The value has already been checked against
+/// the schema, so lowering never re-validates.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContractPayloadValue {
+    /// Interned string literal.
     String(Symbol),
+    /// Integer literal, already checked into a signed 64-bit range.
     Int(i64),
+    /// Float literal.
     Float(f64),
+    /// Boolean literal, including the `verum`/`falsum` spellings.
     Bool(bool),
+    /// `nihil` written explicitly where the schema allows omission.
     Nihil,
 }
 
 /// One validated field on a resolved application.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedContractField {
+    /// Field name; always matches a schema field.
     pub name: Symbol,
+    /// The checked constant value.
     pub value: ContractPayloadValue,
+    /// Span of the `field = value` payload.
     pub span: Span,
 }
 
 /// Validated application of a contract to a declaration.
+///
+/// Produced only when the application named a registered contract, matched
+/// the contract's attachment target, and every payload field checked against
+/// the schema.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedContractApplication {
+    /// The contract genus's definition id.
     pub contract_id: DefId,
+    /// The contract (family) name as spelled by the application.
     pub family: Symbol,
+    /// Validated fields in source order; omitted optional fields simply have
+    /// no row.
     pub fields: Vec<ResolvedContractField>,
+    /// Span of the whole annotation; also the key it is filed under in
+    /// `AnnotationContractMetadata`'s application map.
     pub span: Span,
 }
 
 /// Full annotation-contract analysis result for one unit.
+///
+/// Carries the schema registry and the validated applications together, so a
+/// consumer can interpret an application's fields against the schema that
+/// admitted it.
 #[derive(Debug, Clone, Default)]
 pub struct AnnotationContractMetadata {
+    /// Declared and imported contracts.
     pub registry: AnnotationContractRegistry,
-    /// Applications keyed by annotation span (start, end).
+    /// Applications keyed by annotation span (start, end) — the same span the
+    /// lowered HIR annotation retains, so either representation can query.
     pub applications: FxHashMap<(u32, u32), ResolvedContractApplication>,
 }
 
 impl AnnotationContractMetadata {
+    /// The validated application for one annotation span. `None` means the
+    /// annotation at that span is not a contract application — compiler-owned
+    /// families and unknown names both land here — and is not an error.
     #[must_use]
     pub fn application_at(&self, span: Span) -> Option<&ResolvedContractApplication> {
         self.applications.get(&(span.start, span.end))
     }
 
+    /// All validated applications, in unspecified map order.
     pub fn applications(&self) -> impl Iterator<Item = &ResolvedContractApplication> {
         self.applications.values()
     }
@@ -217,10 +320,18 @@ impl AnnotationContractMetadata {
 
 /// Collect local contracts and reject misplaced `@ annotatio` markers.
 ///
+/// Walks the program's top-level statements once, registering every `@
+/// annotatio` genus as a contract schema and checking the compiler-owned
+/// marker placements (`@ annotatio`, `@ commune`, `@ conversio`, union shared
+/// fields) at every declaration site. Imported contracts are not visible yet:
+/// the driver installs them before running [`validate_applications`] against
+/// the merged registry.
+///
 /// # Errors
 ///
-/// Returns [`SemanticError`]s for misplaced `@ annotatio` markers and invalid
-/// contract field definitions.
+/// Returns every accumulated [`SemanticError`] for misplaced `@ annotatio`
+/// markers and invalid contract field definitions. On error the partially
+/// built registry is discarded by the caller.
 pub fn collect_local_contracts(
     program: &Program,
     resolver: &Resolver,
@@ -246,10 +357,16 @@ pub fn collect_local_contracts(
 
 /// Validate contract applications against a fully populated registry (local + imports).
 ///
+/// The same walk also runs the compiler-owned EVM contract marker's syntax
+/// validation, which shares this AST pass. A failing application contributes
+/// errors but does not abort the walk, so one run reports every bad annotation
+/// in the unit.
+///
 /// # Errors
 ///
 /// Returns [`SemanticError`]s for unknown contracts, unknown fields, duplicate
-/// fields, missing required fields, and invalid payload values.
+/// fields, missing required fields, and invalid payload values. On error the
+/// partial application map is discarded by the caller.
 pub fn validate_applications(
     program: &Program,
     registry: &AnnotationContractRegistry,
@@ -258,6 +375,7 @@ pub fn validate_applications(
 ) -> Result<FxHashMap<(u32, u32), ResolvedContractApplication>, Vec<SemanticError>> {
     let mut errors = Vec::new();
     let mut applications = FxHashMap::default();
+    errors.extend(crate::evm_contract::validate_syntax(program, interner));
     for stmt in &program.statements {
         validate_stmt_applications(
             stmt,
@@ -277,9 +395,15 @@ pub fn validate_applications(
 
 /// Collect contracts and validate applications on the AST (local only).
 ///
+/// Convenience composition of the two phases above with no imported schemas.
+/// The pipeline itself composes them separately so imported contracts join the
+/// registry between collection and validation; this entry point serves
+/// callers (tests, single-file tools) that have no imports to install.
+///
 /// # Errors
 ///
-/// Returns [`SemanticError`]s from both collection and validation phases.
+/// Returns [`SemanticError`]s from both collection and validation phases; on
+/// error both sides are empty rather than partially populated.
 pub fn analyze(
     program: &Program,
     resolver: &Resolver,
@@ -313,7 +437,10 @@ pub fn analyze(
 }
 
 /// Install an imported contract under a local binding name.
-// public API: consumes Vec into registry
+///
+/// Consumes already-validated schema fields: the exporting unit validated its
+/// own contracts, so importing is an indexing step, not a re-validation. The
+/// driver drives this from the import graph's file interfaces.
 pub fn register_imported_contract(
     registry: &mut AnnotationContractRegistry,
     def_id: DefId,
@@ -346,6 +473,8 @@ fn collect_declaration_contract(
         return;
     };
 
+    // An unresolved genus name is not this pass's error: the resolver already
+    // reported the unknown name, and duplicating it would only add noise.
     let Some(def_id) = resolver.lookup(class.name.name) else {
         return;
     };
@@ -374,6 +503,8 @@ fn find_annotatio_marker(
         if !is_annotatio_family(annotation, interner) {
             continue;
         }
+        // The first valid marker wins; a second is reported as a duplicate
+        // rather than silently replacing the contract's target.
         if found.is_some() {
             errors.push(invalid_annotation(annotation.span, ISSUE_DUPLICATE_MARKER));
             continue;
@@ -399,6 +530,8 @@ fn parse_annotatio_target(
     interner: &Interner,
     errors: &mut Vec<SemanticError>,
 ) -> Option<AnnotationAttachmentTarget> {
+    // The bare marker defaults to `functio` and must carry no arguments; the
+    // braced form spells its target out field by field.
     match &annotation.kind {
         AnnotationKind::Statement(stmt) if stmt.args.is_empty() => {
             Some(AnnotationAttachmentTarget::Functio)
@@ -424,6 +557,9 @@ fn parse_braced_annotatio_target(
     interner: &Interner,
     errors: &mut Vec<SemanticError>,
 ) -> AnnotationAttachmentTarget {
+    // No fields means the default `functio` target; otherwise `target` is the
+    // only legal field. An invalid value reports and falls back to `functio`,
+    // which is safe because the error already fails the walk.
     if braced.fields.is_empty() {
         return AnnotationAttachmentTarget::Functio;
     }
@@ -464,6 +600,8 @@ fn target_from_field_value(
     value: &AnnotationFieldValue,
     interner: &Interner,
 ) -> Option<AnnotationAttachmentTarget> {
+    // The annotation surface admits three spellings of a target: a bare
+    // identifier, a string literal, and a bare type name.
     match value {
         AnnotationFieldValue::Expr(expr) => match &expr.kind {
             ExprKind::Ident(ident) => {
@@ -508,6 +646,8 @@ fn contract_fields_from_class(
                 }
             }
             ClassMemberKind::Method(method) => {
+                // A contract schema is pure data: methods cannot be payload
+                // fields, so their presence is an error rather than a skip.
                 errors.push(
                     invalid_annotation(method.name.span, ISSUE_METHOD_UNSUPPORTED)
                         .with_arg("method", interner.resolve(method.name.name)),
@@ -543,6 +683,9 @@ fn parse_contract_field_type(
     ty: &TypeExpr,
     interner: &Interner,
 ) -> (Option<ContractFieldType>, bool) {
+    // Legal spellings: one scalar name, or a union of exactly one scalar with
+    // `nihil` (which makes the field optional). Multiple scalars, generics,
+    // or nested unions are not contract payload types and fail closed.
     match &ty.kind {
         TypeExprKind::Named(name, params) if params.is_empty() => (
             ContractFieldType::from_type_name(interner.resolve(name.name)),
@@ -599,6 +742,11 @@ fn reject_commune_on_list(
 }
 
 fn reject_misplaced_commune(stmt: &Stmt, interner: &Interner, errors: &mut Vec<SemanticError>) {
+    // The `@ commune` annotation spelling is never a legal attachment: a
+    // union's shared fields are declared in the union's own shared-field
+    // block, which the parser builds into `UnionDecl.shared_fields`. Seeing
+    // the annotation form anywhere — declarations, functions, genus members,
+    // interface methods — is an error.
     reject_commune_on_list(&stmt.annotations, interner, errors);
     match &stmt.kind {
         StmtKind::Func(func) => reject_commune_on_list(&func.annotations, interner, errors),
@@ -663,6 +811,9 @@ fn reject_misplaced_conversio(stmt: &Stmt, errors: &mut Vec<SemanticError>) {
 }
 
 fn reject_commune_field_uniqueness(stmt: &Stmt, errors: &mut Vec<SemanticError>) {
+    // Union shared fields must be unique among themselves, and a variant may
+    // not redeclare a name the union already shares — both would make the
+    // shared-field layout ambiguous.
     let StmtKind::Union(union) = &stmt.kind else {
         return;
     };
@@ -741,6 +892,8 @@ fn reject_annotatio_on_list(
 }
 
 fn stmt_placement_name(kind: &StmtKind) -> &'static str {
+    // Canonical placement names used as diagnostic args. They are fixed
+    // Latin-English labels, not localized prose: tests match them.
     match kind {
         StmtKind::Func(_) => "functio",
         StmtKind::Var(_) => "variable",
@@ -762,6 +915,10 @@ fn validate_stmt_applications(
     applications: &mut FxHashMap<(u32, u32), ResolvedContractApplication>,
     errors: &mut Vec<SemanticError>,
 ) {
+    // Site kinds: functions (statement plus function-position annotations) are
+    // `functio` sites; genus members split into methods (`functio`) and fields
+    // (`field`); every other declaration is a site where no application is
+    // legal at all, so anything found there fails closed.
     match &stmt.kind {
         StmtKind::Func(func) => {
             let annotations = stmt.annotations.iter().chain(func.annotations.iter());
@@ -840,7 +997,11 @@ fn validate_stmt_applications(
 }
 
 struct AttachmentValidationContext<'a> {
+    /// The site kind being validated right now.
     site: AnnotationAttachmentTarget,
+    /// Whether any contract application is legal at this site at all;
+    /// `false` marks positions where none is — a genus itself admits only its
+    /// `@ annotatio` marker, and every other declaration admits none.
     site_allowed: bool,
     registry: &'a AnnotationContractRegistry,
     resolver: &'a Resolver,
@@ -862,6 +1023,11 @@ fn try_validate_application(
     annotation: &Annotation,
     context: &mut AttachmentValidationContext<'_>,
 ) {
+    if crate::evm_contract::is_contract_annotation(annotation, context.interner) {
+        // The compiler owns this family. Its class attachment and environment
+        // payload are validated separately from user-defined schemas.
+        return;
+    }
     let AnnotationKind::Braced(braced) = &annotation.kind else {
         // Bare `@ Contract` without braces: allow only when registered and all
         // fields optional. Unknown bare names fail closed (never a silent pass)
@@ -951,6 +1117,11 @@ fn invalid_attachment_error(span: Span, contract: &AnnotationContract) -> Semant
 }
 
 fn is_compiler_owned_family(name: &str) -> bool {
+    // The families the compiler itself consumes. Applications naming them are
+    // not user contracts: they pass through here unvalidated, and their own
+    // modules (CLI, kernel, visibility, shader stages, …) own their checks.
+    // The price is drift: a new compiler family must be added here or its
+    // applications fail closed as unknown contracts — the safe direction.
     matches!(
         name,
         FAMILY_ANNOTATIO
@@ -973,7 +1144,7 @@ fn is_compiler_owned_family(name: &str) -> bool {
             | "verte"
             | "nucleum"
             | FAMILY_COMMUNE
-            // CLI/JSON metadata families consumed by lowering (corpus + exempla).
+            // CLI/JSON metadata families consumed by lowering.
             | "alias"
             | "descriptio"
             | "imperia"
@@ -985,7 +1156,7 @@ fn is_compiler_owned_family(name: &str) -> bool {
             | "fragment"
             | "shader_contract"
             | "pure"
-            // Declaration/fixture metadata families (grammatica-nova fixture).
+            // Declaration and formatting metadata families.
             | "nomen"
             | "tabulae"
             | "latitudo"
@@ -1005,6 +1176,10 @@ fn validate_payload(
     interner: &Interner,
     errors: &mut Vec<SemanticError>,
 ) -> Option<ResolvedContractApplication> {
+    // Two sweeps so one application reports every problem it has: first every
+    // provided field (duplicates, unknown names, value types), then every
+    // schema field for required-but-missing. An application resolves only
+    // when both sweeps are clean; a partial resolution is never emitted.
     let mut resolved_fields = Vec::new();
     let mut seen = FxHashMap::default();
     let mut ok = true;
@@ -1101,6 +1276,9 @@ fn payload_value(
             }
             ExprKind::Literal(Literal::Nil) if schema.optional => Ok(ContractPayloadValue::Nihil),
             ExprKind::KeywordLiteral(keyword) => match &keyword.literal {
+                // Value-literal keywords (`verum`/`falsum`, `nihil`, …)
+                // follow the plain-literal checks: only their boolean, float,
+                // and `nihil` spellings admit, and only for matching schemas.
                 Literal::Bool(b) if schema.ty == ContractFieldType::Bivalens => {
                     Ok(ContractPayloadValue::Bool(*b))
                 }
@@ -1111,6 +1289,8 @@ fn payload_value(
                 _ => Err(ISSUE_INVALID_PAYLOAD),
             },
             ExprKind::Ident(ident) if schema.ty == ContractFieldType::Bivalens => {
+                // Bare `verum`/`falsum` identifiers denote booleans even
+                // though they are identifiers, not literal tokens.
                 match interner.resolve(ident.name) {
                     "verum" => Ok(ContractPayloadValue::Bool(true)),
                     "falsum" => Ok(ContractPayloadValue::Bool(false)),

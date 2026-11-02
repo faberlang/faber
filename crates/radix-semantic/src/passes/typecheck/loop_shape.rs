@@ -1,14 +1,18 @@
-//! Loop shape rule (need, ruling O1).
+//! Reject known shape/order-changing methods on named collections being iterated.
 //!
-//! Inside a loop whose iterated collection is the local or parameter `X`, a
-//! **method** call on that same `X` that changes its shape or order is a
-//! compile error. Methods are the checked surface; a bracket store
-//! (`xs[i] ← v`, `m[k] ← v`) is the "developer knows best" surface and stays
-//! accepted. Only the visible case is checked: the same name, no aliases,
-//! object fields or `mut` arguments (deferred by need).
+//! Single-source and lockstep iteration checking register source `DefId`s while
+//! `control.rs` checks the body. Intrinsic call checking supplies a normalized
+//! receiver place and its resolved registry entry; matching uses definition
+//! identity and canonical intrinsic names, not the source locale's spelling.
 //!
-//! [`SHAPE_CHANGING_METHODS`] is the one place the rule's method rows live.
-//! The ledger rows are added there when the ledger type exists.
+//! The rule is intentionally local: it does not follow aliases, object fields,
+//! or mutation through arguments, and bracket stores do not pass through it.
+//! The table covers lists, sets, maps, queues, and stacks. Ledgers share the map
+//! intrinsic rows through receiver normalization in `intrinsics.rs`.
+//! Nested loops retain outer registrations; normal return restores their depth.
+//! Refusals append operand-type diagnostics and do not rewrite calls or stop
+//! body checking. There is no I/O; general mutation legality lives in `access.rs`
+//! and intrinsic admission in `intrinsics.rs`.
 
 use super::TypeChecker;
 use crate::SemanticErrorKind;
@@ -16,10 +20,14 @@ use radix_hir::{DefId, HirBlock, HirExpression, HirExpressionKind};
 use radix_intrinsics::{IntrinsicReceiver, MethodIntrinsic};
 use radix_lexer::Span;
 
+/// Issue attached when an intrinsic can invalidate an enclosing iteration's shape or order.
 pub(super) const ISSUE_LOOP_COLLECTION_SHAPE_CHANGE: &str = "loop_collection_shape_change";
 
-/// Registry rows (receiver, canonical method name) that change the shape or
-/// order of their receiver. Append the ledger rows here.
+/// Canonical intrinsic receiver/name pairs forbidden on active iteration roots.
+///
+/// This is a conservative method-level rule: map insertion is included even if a
+/// particular call only replaces a value. Matching the receiver kind as well as
+/// the name avoids rejecting unrelated methods with the same spelling.
 const SHAPE_CHANGING_METHODS: &[(IntrinsicReceiver, &str)] = &[
     // lista: append (appende and its sink twin immerge), extend, remove first/last,
     // in-place reverse, in-place sort.
@@ -45,13 +53,17 @@ const SHAPE_CHANGING_METHODS: &[(IntrinsicReceiver, &str)] = &[
     (IntrinsicReceiver::Stack, "detrahe"),
 ];
 
+/// Test an already resolved intrinsic against the explicit shape/order table.
 fn changes_shape(entry: &MethodIntrinsic) -> bool {
     SHAPE_CHANGING_METHODS
         .iter()
         .any(|(receiver, name)| *receiver == entry.receiver && *name == entry.faber_name)
 }
 
-/// The local or parameter a loop iterates, when the source is that bare name.
+/// Extract a bare resolved path, also accepting the value non-null assertion wrapper.
+///
+/// `None` means the source is outside this rule's visible-root subset; no alias
+/// or projection analysis is attempted. The path is not reclassified by kind here.
 fn iterated_def(source: &HirExpression) -> Option<DefId> {
     match &TypeChecker::method_receiver_place(source).kind {
         HirExpressionKind::Path(def_id) => Some(*def_id),
@@ -60,8 +72,12 @@ fn iterated_def(source: &HirExpression) -> Option<DefId> {
 }
 
 impl TypeChecker<'_> {
-    /// [`Self::check_loop_block`] with the iterated sources of this loop
-    /// recorded for the shape rule while its body is checked.
+    /// Check a loop body with visible source paths registered as iteration roots.
+    ///
+    /// Sources must already be checked HIR; they are inspected, not evaluated or
+    /// typechecked here. Non-path sources are ignored. The saved vector depth
+    /// preserves outer-loop roots, including duplicates, and is restored after
+    /// `check_loop_block` returns. That helper owns flow invalidation and typing.
     pub(super) fn check_loop_block_over<'s>(
         &mut self,
         sources: impl IntoIterator<Item = &'s HirExpression>,
@@ -74,8 +90,13 @@ impl TypeChecker<'_> {
         self.loop_iterated.truncate(depth);
     }
 
-    /// Reject `place.method(..)` when `place` is a collection an enclosing
-    /// loop iterates and the method changes its shape or order.
+    /// Diagnose a forbidden intrinsic on a registered iteration root.
+    ///
+    /// `place` must already be normalized with `method_receiver_place`; `entry`
+    /// supplies canonical receiver/name identity, while `method` is only the
+    /// display spelling for the diagnostic. Non-path receivers and unlisted
+    /// methods are ignored. A match appends one error at `span` and leaves HIR
+    /// unchanged; missing name/interner metadata uses the label `value`.
     pub(super) fn check_loop_shape_method(
         &mut self,
         place: &HirExpression,

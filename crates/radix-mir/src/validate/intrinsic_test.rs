@@ -4,8 +4,9 @@ use crate::{
     MirLocal, MirLocalId, MirOperand, MirPlace, MirProgram, MirRuntimeCall, MirStatement,
     MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
 };
+use radix_hir::DefId;
 use radix_lexer::Span;
-use radix_types::{Primitive, TypeTable};
+use radix_types::{Primitive, Type, TypeTable};
 
 fn place(id: u32) -> MirOperand {
     MirOperand::Place(MirPlace::local(MirLocalId(id)))
@@ -85,7 +86,11 @@ fn program(types: &TypeTable, locals: Vec<MirLocal>, statements: Vec<MirStatemen
 
 fn issues(program: &MirProgram, types: &TypeTable) -> Vec<String> {
     let context = MirValidationContext::new(types);
-    validate_program(program, &context)
+    issues_with_context(program, &context)
+}
+
+fn issues_with_context(program: &MirProgram, context: &MirValidationContext<'_>) -> Vec<String> {
+    validate_program(program, context)
         .err()
         .unwrap_or_default()
         .into_iter()
@@ -101,6 +106,80 @@ fn local(id: u32, ty: MirType) -> MirLocal {
         mutable: true,
         span: Span::default(),
     }
+}
+
+#[test]
+fn sermo_operations_reject_a_receiver_with_the_wrong_handle_type() {
+    let mut types = TypeTable::new();
+    let sermo_def = DefId(10);
+    let wrong_def = DefId(11);
+    let wrong_receiver = MirType::semantic(types.intern(Type::Struct(wrong_def)));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let mir = program(
+        &types,
+        vec![local(0, wrong_receiver), local(1, boolean)],
+        vec![runtime(
+            MirIntrinsic::Sermo(crate::MirSermoOp::Close),
+            vec![place(0)],
+            boolean,
+            Some(1),
+        )],
+    );
+    let mut context = MirValidationContext::new(&types);
+    context.sermo_def = Some(sermo_def);
+
+    assert_eq!(
+        issues_with_context(&mir, &context),
+        ["mir_validation_sermo_operation_receiver_type_does_not_match_its_owner"]
+    );
+}
+
+#[test]
+fn sermo_operations_accept_an_alias_of_the_expected_handle_type() {
+    let mut types = TypeTable::new();
+    let sermo_def = DefId(12);
+    let sermo_type = types.intern(Type::Struct(sermo_def));
+    let alias_type = MirType::semantic(types.intern(Type::Alias(DefId(13), sermo_type)));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let mir = program(
+        &types,
+        vec![local(0, alias_type), local(1, boolean)],
+        vec![runtime(
+            MirIntrinsic::Sermo(crate::MirSermoOp::Close),
+            vec![place(0)],
+            boolean,
+            Some(1),
+        )],
+    );
+    let mut context = MirValidationContext::new(&types);
+    context.sermo_def = Some(sermo_def);
+
+    assert!(issues_with_context(&mir, &context).is_empty());
+}
+
+#[test]
+fn sermo_resource_id_rejects_a_non_textus_kind_operand() {
+    let mut types = TypeTable::new();
+    let sermo_def = DefId(20);
+    let sermo = MirType::semantic(types.intern(Type::Struct(sermo_def)));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let mir = program(
+        &types,
+        vec![local(0, sermo), local(1, number), local(2, number)],
+        vec![runtime(
+            MirIntrinsic::Sermo(crate::MirSermoOp::ResourceId),
+            vec![place(0), place(1)],
+            number,
+            Some(2),
+        )],
+    );
+    let mut context = MirValidationContext::new(&types);
+    context.sermo_def = Some(sermo_def);
+
+    assert_eq!(
+        issues_with_context(&mir, &context),
+        ["mir_validation_sermo_resource_id_kind_is_not_textus"]
+    );
 }
 
 #[test]

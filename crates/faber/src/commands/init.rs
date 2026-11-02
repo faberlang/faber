@@ -1,8 +1,20 @@
-//! `faber init` — scaffold a new package directory.
+//! Minimal package scaffolding for `faber init`.
+//!
+//! Takes a destination path and writes `faber.toml` plus `src/main.fab`. Discovery and build
+//! orchestration belong to `faber_cli::package`, and no compiler phase runs here. Existing scaffold
+//! paths are checked before either write, but creation is not atomic or rolled back on failure.
+//! Success prints the manifest path, not evidence that the package parses or builds. Failures print
+//! to stderr and exit with `CANT_CREATE`; no toolchain or subprocess is launched.
 
 use crate::cli::InitArgs;
 
-/// Creates the minimal on-disk package shape expected by the package commands.
+/// Create a binary package, deriving its name from the destination's UTF-8 final component.
+///
+/// Missing, non-UTF-8, empty, or `.` final components use `faber-package`. This is a lexical name,
+/// not the basename of a canonicalized absolute path: the default `.` does not become the current
+/// directory's name. The name goes verbatim to `scaffold`; it is not escaped or validated. Prints
+/// the manifest path only after both writes succeed, or reports the error and exits with
+/// `CANT_CREATE`.
 pub(super) fn cmd_init(args: InitArgs) {
     let root = args.path;
     let package_name = root
@@ -18,13 +30,27 @@ pub(super) fn cmd_init(args: InitArgs) {
     println!("{}", root.join("faber.toml").display());
 }
 
-/// Write the scaffold files for a new package. Split from `cmd_init` so tests
-/// can drive it without process exits.
+/// Write a manifest and an English-reader hello-world entry without exiting the process.
+///
+/// `root` may be relative or absent on disk; missing parents are created. `package_name` must be
+/// suitable for direct insertion into a TOML basic string: this function does not quote or validate
+/// it. Success means both files were written, not that the resulting package has been checked.
+/// Unrelated existing files are left alone. Neither the manifest's package name nor the generated
+/// entry is validated through package services; callers needing that guarantee must check the
+/// created package separately.
+///
+/// # Errors
+///
+/// Returns a path-bearing message if either scaffold path already exists, directory creation fails,
+/// or a write fails. Writes are not transactional: an error may leave directories or the
+/// manifest behind. The existence check does not protect against concurrent creators.
 pub(crate) fn scaffold(root: &std::path::Path, package_name: &str) -> Result<(), String> {
     let src = root.join("src");
     let manifest = root.join("faber.toml");
     let entry = src.join("main.fab");
 
+    // Check both destinations before creating anything so an ordinary collision cannot leave a
+    // new manifest beside somebody else's entry. This is a preflight check, not exclusive creation.
     if manifest.exists() || entry.exists() {
         return Err(format!(
             "package files already exist in {}; refusing to overwrite",
@@ -36,6 +62,8 @@ pub(crate) fn scaffold(root: &std::path::Path, package_name: &str) -> Result<(),
         return Err(format!("failed to create '{}': {}", src.display(), err));
     }
 
+    // The package name is inserted as TOML text, not through a serializer; callers must supply a
+    // value safe inside the quoted basic string used by this fixed template.
     let manifest_source = format!(
         "[package]\nname = \"{package_name}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n"
     );

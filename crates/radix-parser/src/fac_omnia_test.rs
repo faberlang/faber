@@ -71,6 +71,7 @@ impl KeywordPack for EnFacOmniaPack {
             "do" => Some("fac"),
             "all" => Some("omnia"),
             "device" => Some("machina"),
+            "eligible" => Some("idonea"),
             "catch" => Some("cape"),
             "while" => Some("dum"),
             "pass" => Some("tacet"),
@@ -159,4 +160,50 @@ fn english_do_device_parses_as_machina() {
     };
     assert_eq!(fac_stmt.modifier, FacModifier::Machina);
     assert!(fac_stmt.catch.is_some() && fac_stmt.while_.is_some());
+}
+
+#[test]
+fn fac_idonea_preserves_handler_and_trailing_condition() {
+    let result = parse_ok("fac idonea { tacet } cape err { tacet } dum verum");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Fac(fac) = &program.statements[0].kind else {
+        panic!("expected fac statement");
+    };
+    assert_eq!(fac.modifier, FacModifier::Idonea);
+    assert!(fac.catch.is_some() && fac.while_.is_some());
+}
+
+#[test]
+fn english_do_eligible_uses_the_canonical_modifier() {
+    let source = "do eligible { pass } catch err { pass } while true";
+    let result = parse(radix_lexer::lex_with_locale_pack(source, &EnFacOmniaPack));
+    assert!(result.success(), "{:?}", result.errors);
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Fac(fac) = &program.statements[0].kind else {
+        panic!("expected fac statement");
+    };
+    assert_eq!(fac.modifier, FacModifier::Idonea);
+    assert!(fac.catch.is_some() && fac.while_.is_some());
+}
+
+#[test]
+fn every_combined_or_repeated_fac_modifier_is_refused() {
+    for first in ["omnia", "machina", "idonea"] {
+        for second in ["omnia", "machina", "idonea"] {
+            let source = format!("fac {first} {second} {{ tacet }}");
+            assert_parse_error_issue_la(&source, "fac_modifier_redundant");
+        }
+    }
+}
+
+#[test]
+fn idonea_is_an_identifier_outside_the_modifier_slot() {
+    let result = parse_ok("sit numerus idonea ← 1");
+    assert!(result.program.is_some());
+}
+
+#[test]
+fn nested_modifiers_compose_without_stacking() {
+    let result = parse_ok("fac idonea { fac omnia { tacet } }");
+    assert!(result.program.is_some());
 }

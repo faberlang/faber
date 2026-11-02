@@ -82,7 +82,7 @@ Common flows:
     or no kernel lowers; E_NO_DEVICE_PROGRAM).
     See `faber targets` (metal-text/llvm-text rows).
 
-  Native host executables (llvm-host-parity, Stage 9):
+  Native host executables (llvm-host-parity):
     faber build --target llvm-host <input>             # native executable
 
     `llvm-host` is a distinct target name (no alias). Build = shared
@@ -114,10 +114,10 @@ Common flows:
 
   Interpret source (runner, no Cargo) — `faber run` is interpreted execution,
   always; `faber script` retired and folded into it:
-    faber run hello.fab
+    faber run corpus/incipit/salve-munde.fab
     faber run path/to/pkg           # package directory or faber.toml
     faber run app.zip               # source archive
-    faber run script.fab -- alpha beta
+    faber run corpus/argumenta/argumenta-raw.fab -- alpha beta
     faber -c 'main { print 1 }'
     faber repl
 
@@ -127,7 +127,7 @@ Common flows:
     this release; the rest return with the native host (core-norma N2).
 
   Single-file check (non-package):
-    faber check hello.fab
+    faber check corpus/incipit/salve-munde.fab
 
   Format and convert complete Faber source units:
     faber format path/to/file.fab           (report drift, writes nothing; exit 1)
@@ -156,8 +156,8 @@ Common flows:
     faber build --target fmir path/to/pkg
 
   Inspect phases without a package (radix-compatible aliases):
-    faber lex hello.fab
-    faber parse hello.fab
+    faber lex corpus/incipit/salve-munde.fab
+    faber parse corpus/incipit/salve-munde.fab
 
   MIR probe emit on single `.fab` files (systems lane; package MIR image targets use `build`):
     faber emit -t llvm-text hello.fab

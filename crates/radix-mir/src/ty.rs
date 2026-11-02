@@ -1,13 +1,20 @@
-//! Shared MIR type-resolution helpers used by all MIR text probes.
+//! Shared semantic type queries for MIR consumers and text probes.
 //!
-//! These helpers walk the semantic `TypeTable` to resolve target-neutral
-//! `MirType` queries: option payload unwrapping, nullable chain bases, constant
-//! type spelling, and place-base type lookup. Each probe maps `MirTypeError`
-//! into its own error type (typically via a `From` impl so `?` auto-converts).
+//! These helpers unwrap selected option/alias forms, classify constants, resolve supported
+//! index-result types, and query storage bases through `MirTypeLookup`. They borrow the
+//! matching `TypeTable` and, for function constants, a `MirProgram` plus its function-ID
+//! index. They do not intern types, infer missing facts, or validate MIR. Type/index IDs
+//! must belong to the supplied arenas, and followed alias chains must terminate.
 //!
-//! Projection-aware type resolution stays per-target because projection
-//! lowering is target-specific (LLVM declaration gathering vs Wasm import
-//! gathering produce side effects beyond the result type).
+//! Results generally use semantic-only `MirType` values, not physical layout promises;
+//! primitive pass-through and function returns can preserve an existing layout hint.
+//! Resolution failures carry a spanless `MirTypeError` for callers to map into their own
+//! diagnostics. Invalid arena IDs can panic instead of producing that error. No I/O, tool
+//! execution, or mutation of the supplied program/type table occurs here.
+//!
+//! `place_base_ty` intentionally stops before projections. Target-specific declaration and
+//! import gathering remains with consumers; full well-formedness checks live in `validate`.
+//! The `MirTypeLookup` trait is re-exported here from the shared local-type lookup module.
 
 use crate::{
     MirConstant, MirFunctionId, MirFunctionIndex, MirLocalId, MirPlace, MirPlaceBase, MirProgram,
@@ -17,18 +24,22 @@ use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeId, TypeTable};
 
 const MIR_TYPE_RESOLUTION_PREFIX: &str = "MIR type resolution unsupported";
 
-/// Spanless error from shared MIR type resolution.
+/// Spanless failure of a shared MIR type query, not a validation certificate.
 ///
-/// Probes map this into their own error types at the call boundary. This is
-/// type *resolution* failure (the MIR shape is valid but the probe cannot
-/// determine a type), not validation failure (the MIR is malformed).
+/// Consumers attach their own source context or convert this to their diagnostic type.
+/// A failure can mean an unsupported query shape or a missing function/local/temp identity;
+/// it does not establish that the input MIR was otherwise well formed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirTypeError {
+    /// Owned explanatory text, also used by `Display`; not a localized diagnostic.
     pub message: String,
+    /// Machine-readable failure category, independent of the human-readable message.
     pub issue: &'static str,
 }
 
 impl MirTypeError {
+    /// Build an unsupported-query error with issue `mir_type_unsupported`.
+    /// `shape` describes the missing query form and is appended to the shared message prefix.
     pub fn unsupported(shape: impl Into<String>) -> Self {
         Self {
             message: format!("{MIR_TYPE_RESOLUTION_PREFIX}: {}", shape.into()),
@@ -36,6 +47,7 @@ impl MirTypeError {
         }
     }
 
+    /// Build `mir_type_unknown_function` for a function ID not resolved in the program index.
     #[must_use]
     pub fn unknown_function(id: MirFunctionId) -> Self {
         Self {
@@ -44,6 +56,7 @@ impl MirTypeError {
         }
     }
 
+    /// Build `mir_type_undefined_local` for a local absent from the caller's function lookup.
     #[must_use]
     pub fn undefined_local(id: MirLocalId) -> Self {
         Self {
@@ -55,6 +68,7 @@ impl MirTypeError {
         }
     }
 
+    /// Build `mir_type_undefined_temp` for a temporary absent from the caller's function lookup.
     #[must_use]
     pub fn undefined_temp(id: MirTempId) -> Self {
         Self {
@@ -77,14 +91,23 @@ impl std::error::Error for MirTypeError {}
 
 /// Shared `MirType` lookup for place-base resolution, re-exported here for
 /// the public `radix_mir::ty` surface (the trait itself lives in
-/// [`crate::local_ty`], where the shared params-then-locals lookup also lives).
+/// `crate::local_ty`, where the shared params-then-locals lookup also lives).
 pub use crate::local_ty::MirTypeLookup;
 
-/// Unwrap one layer of `Option<T>` / nullable `T ∪ nihil` / alias chain to the
-/// payload type. Non-option primitives pass through unchanged so callers can
-/// treat `nihil` and bare payloads uniformly.
+/// Unwrap aliases followed by one option or union layer to a semantic payload type.
+///
+/// An option yields its immediate inner type, without recursively unwrapping that payload.
+/// A union yields its first member whose ID is not the arena's primitive `nihil` ID. This
+/// does not verify a two-member nullable union or resolve aliases on union members; callers
+/// relying on nullable-union semantics must already have established that shape. Primitive
+/// types, including `nihil`, pass through unchanged and retain any layout hint.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See [`MirTypeError`].
+/// Returns [`MirTypeError`] with `mir_type_unsupported` for a union with no non-`nihil`
+/// member, or a non-option/non-union/non-alias/non-primitive type. No validation is run.
+///
+/// # Panics
+/// Panics for type IDs outside `types`. Alias chains followed here must terminate.
 pub fn option_payload_ty(ty: MirType, types: &TypeTable) -> Result<MirType, MirTypeError> {
     match types.get(ty.semantic_id()) {
         Type::Option(inner) => Ok(MirType::semantic(*inner)),
@@ -102,11 +125,14 @@ pub fn option_payload_ty(ty: MirType, types: &TypeTable) -> Result<MirType, MirT
     }
 }
 
-/// Resolve the inner type of an option-chain projection base.
+/// Strip aliases and one `Option` layer from an option-chain projection base.
 ///
-/// Infallible: non-option types pass through unchanged. This is used by
-/// projection chains that may start from a nullable base (`foo?.bar`) where the
-/// first projection operates on the payload type.
+/// Used before resolving the first payload projection. An option yields its immediate
+/// inner semantic type, not a recursively unwrapped payload. Other types, including unions,
+/// pass through unchanged; this differs from `option_payload_ty`'s union handling.
+///
+/// # Panics
+/// Panics for type IDs outside `types`. Alias chains followed here must terminate.
 #[must_use]
 pub fn option_chain_base_ty(ty: MirType, types: &TypeTable) -> MirType {
     match types.get(ty.semantic_id()) {
@@ -116,12 +142,17 @@ pub fn option_chain_base_ty(ty: MirType, types: &TypeTable) -> MirType {
     }
 }
 
-/// Resolve the `MirType` of a constant.
+/// Classify a constant without interning types, building a fresh function-ID index.
 ///
-/// Function constants resolve to the function's return type via the program's
-/// function table. All other constants map to their primitive type.
+/// Function constants yield the referenced function's return type, not a callable signature.
+/// Other constants map to semantic primitive types, except unsigned and big-integer values
+/// which prefer an already-interned `numerus<u64>` or `numerus<inf>` respectively and fall
+/// back to bare `numerus` when absent. `ShapeSize` is classified as `fractus` like a float.
+/// Use `constant_ty_with_index` to avoid rebuilding the index for repeated queries.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See [`MirTypeError`].
+/// Returns [`MirTypeError`] with `mir_type_unknown_function` for a function ID absent from
+/// the program. Constant payload validity and target representability are not checked.
 pub fn constant_ty(
     constant: &MirConstant,
     types: &TypeTable,
@@ -131,15 +162,15 @@ pub fn constant_ty(
     constant_ty_with_index(constant, types, program, &function_index)
 }
 
-/// Resolve a constant using a caller-owned function-id index.
+/// Classify a constant using a caller-owned index built for the same program snapshot.
 ///
-/// This is the repeated-lookup form used by immutable backend probes. The
-/// compatibility [`constant_ty`] wrapper remains for one-shot raw callers.
+/// Has the classification behavior of [`constant_ty`] without rebuilding the index. Keep the
+/// index coherent after appending or reordering functions: a stale index can fail a lookup
+/// even if the program contains the requested ID. Neither the index nor arenas are changed.
 ///
 /// # Errors
-///
-/// Returns [`MirTypeError`] when a `MirConstant::Function` id is absent from
-/// `function_index`.
+/// Returns [`MirTypeError`] with `mir_type_unknown_function` if a function constant cannot
+/// be resolved through the index to the matching program function.
 pub fn constant_ty_with_index(
     constant: &MirConstant,
     types: &TypeTable,
@@ -183,10 +214,15 @@ fn sized_numerus_or_fallback(types: &TypeTable, width: NumericWidth) -> MirType 
         )
 }
 
-/// Locate the `ascii<1>` row (the `'x'` scalar) without interning — a scan of
-/// the append-only arena. The typecheck `itera`/index arms intern it for any
-/// source that reaches a bounded byte index projection, so callers may treat
-/// a miss as a type-resolution failure.
+/// Find the first already-interned `ascii<1>` type without extending the arena.
+///
+/// Scans type rows in arena order and accepts only a literal capacity of one; symbolic
+/// expressions are not evaluated. Returns `None` if no row matches or the arena's type count
+/// cannot fit `u32`. Consumers needing this row must arrange for it upstream or report a
+/// resolution failure rather than inventing a replacement type.
+///
+/// # Panics
+/// Panics if a bounded-ASCII row refers to an index ID outside `types`' index arena.
 pub fn find_bounded_ascii_one(types: &TypeTable) -> Option<TypeId> {
     (0..u32::try_from(types.type_count()).ok()?)
         .map(TypeId)
@@ -198,12 +234,20 @@ pub fn find_bounded_ascii_one(types: &TypeTable) -> Option<TypeId> {
         })
 }
 
-/// Result type for an index projection on a supported collection or text base.
+/// Return the semantic element/result type for a supported dynamic index projection.
 ///
-/// `octeti` follows the same rule as `lista<numerus<u8>>`: index yields the u8
-/// element type. See DEFER-029 / DEFER-030 parity.
+/// Arrays, tensors, and vectors yield their element type; maps and ledgers yield their value
+/// type. Unbounded text yields text. Byte sequences require an interned `numerus<u8>`;
+/// bounded ASCII yields `littera`, while bounded text requires an interned `ascii<1>`.
+/// Aliases are followed, but index operand types, bounds, and runtime encodings are not
+/// checked. Physical tuple projections use a different path and are refused here.
+///
 /// # Errors
-/// Returns `MirTypeError` when the base type admits no index projection.
+/// Returns [`MirTypeError`] with `mir_type_unsupported` for an unsupported base (including
+/// tuples), a byte sequence without a `u8` row, or bounded text without an `ascii<1>` row.
+///
+/// # Panics
+/// Panics for type/index IDs outside `types`. Alias chains followed here must terminate.
 pub fn index_projection_result_ty(
     base_ty: MirType,
     types: &TypeTable,
@@ -224,10 +268,8 @@ pub fn index_projection_result_ty(
             .find_sized_numeric(Primitive::Numerus, NumericWidth::U8)
             .map(MirType::semantic)
             .ok_or_else(|| MirTypeError::unsupported("octeti element type")),
-        // AEU-7: the bounded scalar buffer element rows — `octeti<N>[i]` is
-        // `numerus<u8>`, `ascii<N>[i]` is `littera` (D10.3) and
-        // `textus<N>[i]` is `ascii<1>` (D14 / D17; F5 held), matching the
-        // semantic index row exactly.
+        // Preserve the semantic index result rather than deriving it from byte storage:
+        // bounded byte sequences, ASCII, and text have distinct element-type contracts.
         Type::BoundedOcteti { .. } => types
             .find_sized_numeric(Primitive::Numerus, NumericWidth::U8)
             .map(MirType::semantic)
@@ -244,12 +286,16 @@ pub fn index_projection_result_ty(
     }
 }
 
-/// Resolve the base `MirType` of a place (before projections).
+/// Resolve the declared storage-base type of a place, ignoring all projections.
 ///
-/// Projections are resolved per-target because they depend on target-specific
-/// declaration/import catalogs.
+/// `lookup` must describe the function owning the local/temp IDs. The returned `MirType`,
+/// including any layout hint, is passed through from that lookup. An empty projection list
+/// is not required; a projected place still returns the base type, not its final value type.
+/// Projection resolution belongs to the consumer's declaration/import context.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See [`MirTypeError`].
+/// Returns [`MirTypeError`] with `mir_type_undefined_local` or `mir_type_undefined_temp`
+/// when the corresponding lookup method returns `None`. No other validation is performed.
 pub fn place_base_ty(
     place: &MirPlace,
     lookup: &impl MirTypeLookup,

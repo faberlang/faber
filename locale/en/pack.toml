@@ -107,6 +107,7 @@ lege = "read"
 lineam = "line"
 omnia = "all"
 machina = "device"
+idonea = "eligible"
 scriptum = "format"
 sparge = "spread"
 ut = "as"
@@ -217,7 +218,7 @@ instans = "instant"
 objectum = "object"
 quidlibet = "any"
 lista = "list"
-# Shipped bounded forms: lista<T, magnitudo N>, lista<T, magnitudo lo‥hi>, textus<magnitudo N>, ascii<magnitudo N>.
+# Shipped bounded forms: lista<T, magnitudo N>, lista<T, magnitudo lo ‥ hi>, textus<magnitudo N>, ascii<magnitudo N>.
 tabula = "map"
 # ledger: insertion-ordered map; la tabulae sits beside tabula on purpose.
 tabulae = "ledger"
@@ -1107,6 +1108,14 @@ help = "use `target = {functio}` in v1"
 message = "a declaration carries more than one `@ nucleum` annotation"
 help = "keep a single `@ {nucleum}` annotation"
 
+[diagnostics.PARSE018.issues.nucleum_double_head]
+message = "a declaration carries both the `@ {nucleum}` annotation and the `{nucleum}` declaration head"
+help = "keep one head: the `@ {nucleum}` annotation or the `{nucleum}` declaration head"
+
+[diagnostics.PARSE018.issues.conversio_kernel_head]
+message = "`@ {conversio}` names a host conversion; a `{nucleum}` head names a device kernel"
+help = "remove `@ {conversio}` or the `{nucleum}` head; a conversion row is a host function"
+
 [diagnostics.PARSE018.issues.duplicate_nucleum_tier]
 message = "the `@ {nucleum}` annotation names more than one tier"
 help = "write `{laxus}` or `{intutus}`, or neither for the default tier"
@@ -1144,8 +1153,8 @@ message = "'{cape}' must come before '{dum}' in a '{fac}' loop"
 help = "write the handler before the condition: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "a '{fac}' block takes one modifier word, not '{omnia}' and '{machina}' together"
-help = "keep only one modifier: `{omnia}` or `{machina}`"
+message = "a '{fac}' block accepts at most one modifier"
+help = "keep one modifier; compose permissions and fault delivery through nested blocks"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "a comma no longer separates '{discerne}' subjects"
@@ -1373,7 +1382,7 @@ help = "write `{bare}`, not `{form}`; a width marker is its own type"
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "a range needs both ends"
-help = "write both ends, such as 0‥8 or 0…7, with ∞ or -∞ for no bound on a side"
+help = "write both ends with spaces: `0 ‥ 8` or `0 … 7`; ∞ or -∞ for an open end"
 
 [diagnostics.PARSE040.issues.iuncta_arity_exceeded]
 message = "iuncta arity {count} exceeds maximum of 16; use a class instead"
@@ -1801,7 +1810,7 @@ help = "use _ for a monomorphic hole or a concrete union type"
 
 [diagnostics.SEM008.issues.lista_arity]
 message = "{lista} requires one type parameter"
-help = "use {lista}<T>, {lista}<T, {magnitudo} N> or {lista}<T, {magnitudo} lo‥hi>"
+help = "use {lista}<T>, {lista}<T, {magnitudo} N> or {lista}<T, {magnitudo} lo ‥ hi>"
 
 [diagnostics.SEM008.issues.tabula_arity]
 message = "map requires two type parameters"
@@ -1829,15 +1838,15 @@ help = "use a bare width marker such as `u8`, `i64` or `f32`"
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "a range needs a store policy word; a bare width marker takes no range"
-help = "write the policy word first, such as saturating<u32, 0‥8>, trapping<i32, -2‥3> or wrapping<u32, 0‥8>"
+help = "write the policy word first, such as saturating<u32, 0 ‥ 8>, trapping<i32, -2 ‥ 3> or wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "a range end must be an integer literal or ∞"
-help = "use integer values or infinity markers (`-∞` only at the low end), such as `0‥8` or `0‥∞`; names and size expressions are not constant bounds"
+help = "use integer values or infinity markers (`-∞` only at the low end), such as `0 ‥ 8` or `0 ‥ ∞`; names and size expressions are not constant bounds"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "a ranged store policy takes the width and then one range"
-help = "write policy<W, lo‥hi>, such as saturating<u32, 0‥8>"
+help = "write policy<W, lo ‥ hi>, such as saturating<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "the range holds no value"
@@ -1861,11 +1870,11 @@ help = "use the plain width in the kernel and apply the range on the host"
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "a kernel cannot use a list with no upper size ({site}); it unrolls every slot up to the maximum"
-help = "give the list a finite constant size, such as {lista}<int, {magnitudo} 1…8>"
+help = "give the list a finite constant size, such as {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "a list length range end must be a non-negative integer literal or ∞"
-help = "use integer values or infinity markers (`-∞` only at the low end), such as `{lista}<int, {magnitudo} 1‥∞>`; names and size expressions are not constant bounds"
+help = "use integer values or infinity markers (`-∞` only at the low end), such as `{lista}<int, {magnitudo} 1 ‥ ∞>`; names and size expressions are not constant bounds"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "the list length range holds no length"
@@ -1877,11 +1886,11 @@ help = "use non-negative values for both ends, since a list length cannot be neg
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "a list length range takes no store policy word"
-help = "write the range on the list, such as {lista}<int, {magnitudo} 1…8>; it always traps, and saturating, trapping and wrapping take a number width"
+help = "write the range on the list, such as {lista}<int, {magnitudo} 1 … 8>; it always traps, and saturating, trapping and wrapping take a number width"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "a list count is written after `{magnitudo}`"
-help = "write `{lista}<int, {magnitudo} 4>` for at most 4 elements, or `{lista}<int, {magnitudo} 1…8>` for a range; a bare range bounds a value, not a count"
+help = "write `{lista}<int, {magnitudo} 4>` for at most 4 elements, or `{lista}<int, {magnitudo} 1 … 8>` for a range; a bare range bounds a value, not a count"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "a capacity is written after `{magnitudo}`"
@@ -2152,8 +2161,12 @@ message = "a '{fac} {machina}' region cannot allocate a tensor yet ({construct})
 help = "allocate the tensor before the region and use it inside"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' in a '{fac} {machina}' region reads a value computed on the device; device-side loop control is not built"
-help = "keep conditions, bounds and scalar arguments to values known before the region, and read device results after it"
+message = "'{construct}' in a '{fac} {machina}' region reads a value computed on the device; host synchronization inside the region is not built"
+help = "use values known before the region, and read device results after it"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "device-dependent loop control in a '{fac} {machina}' region is not built for this target"
+help = "use a loop condition known before the region, or select a target that supports device-side loop control"
 
 [diagnostics.SEM008.issues.nucleum_saturating_float_not_built]
 message = "a kernel cannot use a saturating float yet ({site}); device lowering of saturating floats is not built"
@@ -2835,10 +2848,6 @@ help = "Use {numerus} or {instans} bounds; sized {numerus} and {instans} types a
 message = "range clamp operand type mismatch"
 help = "Use the same numeric type for the value and both range bounds; convert the value with `↦` first if needed"
 
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra requires a range"
-help = "Use `∈` or `∉` with a range on the right, such as `value ∈ 0‥10`"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes are incompatible"
 help = "Match the tensor ranks and their corresponding dimensions"
@@ -2849,7 +2858,7 @@ help = "Use `↦` for a runtime conversion; `∷` only asserts a type the expres
 
 [diagnostics.SEM010.issues.itera_ab_source_requires_range]
 message = "{itera} ab source must be a range expression"
-help = "Use {itera} {ab} start‥end for a range; use {itera} {ex} source to iterate a collection"
+help = "Use {itera} {ab} start ‥ end for a range; use {itera} {ex} source to iterate a collection"
 
 [diagnostics.SEM010.issues.itera_apud_arity_mismatch]
 message = "{apud} coordinate count must equal the iterable rank"
@@ -3225,7 +3234,7 @@ help = "Use a numeric step, such as `step 2`."
 
 [diagnostics.SEM011.issues.range_step_not_positive]
 message = "range step must be positive"
-help = "write a positive step; the range bounds pick the direction (10‥0 step 2 counts down)"
+help = "write a positive step; the range bounds pick the direction (10 ‥ 0 step 2 counts down)"
 
 [diagnostics.SEM011.issues.intervallum_bound_required]
 message = "range bound type must be int or instant"
@@ -3523,10 +3532,6 @@ help = "use '⊥' for a failable call: the optional default only covers an absen
 message = "trap member type mismatch"
 help = "check the member type flowing into the {capta} trap"
 
-[diagnostics.SEM010.issues.trap_union_collapsed]
-message = "{capta} trap union collapsed to '{type}': success and error are the same type, so the trap cannot distinguish them"
-help = "make the success type and the error channel distinguishable, or handle the error with {fac}/cape instead"
-
 [diagnostics.SEM011.issues.generic_type_arg_domain]
 message = "type argument {rejected} is not allowed for {param}; expected one of {accepted}"
 help = "choose one of the allowed type arguments for this generic parameter"
@@ -3724,8 +3729,8 @@ message = "{lista}<b8> index must be int or range"
 help = "index a {lista}<b8> with int or an integer range"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "a window [lo‥hi] needs a list"
-help = "take a window [lo‥hi] only of a {lista}, {textus}, {ascii}, or {lista}<b8> value"
+message = "a window [lo ‥ hi] needs a list"
+help = "take a window [lo ‥ hi] only of a {lista}, {textus}, {ascii}, or {lista}<b8> value"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "array index must be int"
@@ -3867,6 +3872,10 @@ help = "call a function or closure"
 message = "callee is not callable"
 help = "call a function, closure, or callable value"
 
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "module namespace is not callable"
+help = "reach members through the import binding (`m.f(...)`) or import the member directly (`{importa} {ex} \"./util\" {fixum} f`)"
+
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' (a callable on the left) was retired"
 help = "call the function as `function(value)`; for output use `{nota} value` or send to a sink with `sink ⇜ value`"
@@ -3981,7 +3990,7 @@ help = "remove the recovery arm from this range clamp"
 
 [diagnostics.SEM016.issues.intervallum_target_not_range]
 message = "range conversio target must be a range value"
-help = "Use a range expression as the target, such as `x ↦ 0‥10`"
+help = "Use a range expression as the target, such as `x ↦ 0 ‥ 10`"
 
 [diagnostics.SEM016.issues.intervallum_clamp_bound_mismatch]
 message = "range clamp requires matching bound types"
@@ -4053,7 +4062,7 @@ help = "Write the byte order with the conversion, such as `{lista}<b8> ↦ {list
 
 [diagnostics.SEM016.issues.octeti_to_numerus_unspecified]
 message = "conversion from {lista}<b8> to int is unspecified (byte width and endianness); use `chorda` or explicit byte verbs instead"
-help = "Select a fixed-width target and an exact byte window, for example `bytes[0‥4] ↦ u32 {via} Le`"
+help = "Select a fixed-width target and an exact byte window, for example `bytes[0 ‥ 4] ↦ u32 {via} Le`"
 
 [diagnostics.SEM016.issues.octeti_endian_width_mismatch]
 message = "{lista}<b8> endian conversion requires a window whose length matches the target width (2, 4, or 8 bytes)"
@@ -4073,7 +4082,7 @@ help = "ensure the value is nonnegative, then choose an unsigned width that fits
 
 [diagnostics.SEM016.issues.octeti_to_fractus_unspecified]
 message = "conversion from {lista}<b8> to float is unspecified (IEEE width and endianness); use `chorda` or explicit byte verbs instead"
-help = "read an exact-width byte window with an explicit order, e.g. `raw[0‥4] ↦ f32 via Le`"
+help = "read an exact-width byte window with an explicit order, e.g. `raw[0 ‥ 4] ↦ f32 via Le`"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_unspecified]
 message = "conversion from {lista}<b8> to a tensor needs the byte order of each element; write `via Le` or `via Be`"
@@ -4502,6 +4511,18 @@ help = "declare scalar fields only: `{textus} name`, `{numerus} n`, `{fractus} f
 [diagnostics.SEM018.issues.annotatio_unknown_contract]
 message = "unknown annotation contract `{name}`"
 help = "import or declare the contract {genus} with `@ annotation` before applying it"
+
+[diagnostics.SEM018.issues.contract_annotation_invalid]
+message = "invalid compiler contract annotation: {reason}"
+help = 'write `@ contract { target = "evm" }` on one class'
+
+[diagnostics.SEM018.issues.evm_contract_unsupported]
+message = "unsupported experimental EVM contract shape: {reason}"
+help = "use one field-free class with scalar methods and explicit public entries"
+
+[diagnostics.PKG001.issues.contract_target_mismatch]
+message = "contract requires target `{required}`, but the selected target is `{target}`"
+help = "select the contract's required execution target; source formatting and HIR serialization preserve the annotation"
 
 [diagnostics.SEM018.issues.annotatio_not_a_contract]
 message = "`{name}` is not an annotation contract"
@@ -4989,7 +5010,7 @@ help = "narrow an operand to a smaller integer type so the range rule proves the
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "@ radix lane \"{lane}\" rejects a list with no upper size: reverse AD unrolls every slot up to the maximum"
-help = "give the list a finite constant size, such as {lista}<int, {magnitudo} 1…8>, or move the list out of the lane"
+help = "give the list a finite constant size, such as {lista}<int, {magnitudo} 1 … 8>, or move the list out of the lane"
 
 [diagnostics.SEM059.issues.air_unbounded_integer]
 message = "@ radix lane \"{lane}\" rejects the unbounded integer `inf`: AIR has no representation for a heap integer"
@@ -5331,6 +5352,14 @@ help = "write `{varia} {name} ← {copy} {binding}` for an independent value, or
 message = "`{name}` would share `{binding}`, a read-only value, as a writable name (`{fixum}` is deep)"
 help = "write `{varia} {name} ← {copy} {binding}` for an independent value, or `{varia} {name} ← {own} {binding}` to take it over"
 
+[diagnostics.SEM066]
+message = "`copy` is refused: {head} cannot be duplicated{?path| — the member path is `|`}"
+help = "{head} is a resource with identity: share the value without `{copy}`, or take the resource over with `{own}` where the consumer may own it"
+
+[diagnostics.SEM066.issues.copy_nonduplicable_member]
+message = "`copy` is refused: {head} cannot be duplicated{?path| — the member path is `|`}"
+help = "{head} is a resource with identity: share the value without `{copy}`, or take the resource over with `{own}` where the consumer may own it"
+
 [diagnostics.WARN001]
 message = "unused variable"
 help = "remove the variable or prefix it with '_'"
@@ -5553,11 +5582,11 @@ help = "bind the iteration coordinate with `{apud}` on a `{filum}` loop: `{itera
 
 [diagnostics.WARN033]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"
+help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"
+help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
 [diagnostics.WARN034]
 message = "this string escapes `\\\"`; write it with «…», which needs no escapes"
@@ -5574,6 +5603,15 @@ help = "number every hole (`§0`, `§1`, …) so each reads the argument you mea
 [diagnostics.WARN035.issues.mixed_plain_numbered_template_holes]
 message = "this template mixes plain and numbered holes; the plain holes read {reads}"
 help = "number every hole (`§0`, `§1`, …) so each reads the argument you mean"
+
+
+[diagnostics.WARN036]
+message = "nothing inside this {capta} boundary can fail: its error channel is empty"
+help = "drop the boundary, or call something failable inside it"
+
+[diagnostics.WARN036.issues.trap_error_channel_empty]
+message = "nothing inside this {capta} boundary can fail: its error channel is empty"
+help = "drop the boundary, or call something failable inside it"
 
 [diagnostics.SEM010.issues.or_pattern_binding_mismatch]
 message = "or-pattern alternatives must bind the same names and types"
@@ -5709,10 +5747,6 @@ help = "write `{reducta} {via} {prima} {ex} source` followed by a binder and a b
 [diagnostics.SEM010.issues.reducta_requires_shaped_iterable]
 message = "reduction source is not a shaped iterable"
 help = "Use a tensor or matrix as the reduction source; lists are not supported"
-
-[diagnostics.SEM010.issues.reducta_tail_not_aligned]
-message = "reduction tail is not aligned"
-help = "For `{filum}` reductions, make the total element count a multiple of 32"
 
 [diagnostics.SEM010.issues.reducta_term_type_non_scalar]
 message = "reduction term type is not scalar"
@@ -6167,6 +6201,58 @@ help = "write an integer or a string after '='"
 [diagnostics.PKG001]
 message = "package build failed"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "cluster configuration is invalid: {detail}"
+help = "Check worker identities, device classes, partition counts and resource budgets."
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host does not support the host {arch}-{os}"
 help = "llvm-host builds natively on aarch64 or x86_64 macOS and Linux only; build on a supported host or choose another target"
@@ -6199,11 +6285,60 @@ help = "install LLVM's opt beside llvm-as or on PATH, then build again"
 message = "clang failed to link {path}: {detail}"
 help = "check that clang works and that the runtime archive matches this compiler; the detail is clang's own output"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote, no
+# compiler-internal vocabulary. `device_dependency_cycle` args: `writer`,
+# `reader`, optional `buffer`, optional `writer_at` / `reader_at`
+# (file:line of the two calls when they sit in the entry source file).
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "these kernels depend on each other: `{writer}` writes and `{reader}` reads{?buffer| the same `|`}."
+help = "{?writer_at|The write is at |. }{?reader_at|The read is at |. }Give the value its own tensor between the two calls, or reorder the calls so the read happens before the write that follows it."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "a kernel reads `{buffer}` before any value is stored in it"
+help = "pass a value in, or fill the tensor with an earlier kernel call before it is read"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "kernel `{kernel}` uses a form the {device} device cannot launch"
+help = "check the kernel's parameters and body against the forms the selected device supports, or select another device"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "kernel `{kernel}` mixes operations the {device} device cannot launch separately"
+help = "split the kernel so each call covers one operation, or run the package on a device that supports the combination"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "the {device} device refuses this program: {reason}"
+help = "the reason names what the device limits; change the program or select another device"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "the {device} device failed while running this program: {reason}"
+help = "the reason names what the device returned; check the device and the kernel's inputs, then run again"
+
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "building a C package needs a C compiler (`cc`, `gcc` or `clang`) on PATH, and none was found"
+help = "install GCC or Clang, or make sure one of `cc`, `gcc`, `clang` is on PATH, then build again"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "the embedded C runtime could not be materialized: {detail}"
+help = "this faber binary embeds the C runtime header; report the failure as a packaging defect"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "{step} with '{compiler}' failed: {detail}"
+help = "the C compiler rejected the emitted unit; the detail is the compiler's own output"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "{step} with '{compiler}' failed: {detail}"
+help = "the C compiler could not link the binary; the detail is the linker's own output"
+
 # Advice rows (info severity, never an error): "serialized by the backend".
 # `faber check --device D [--partitions N]` names each kernel D runs
 # serialized; `kernel`, `entry`, `device`, `partitions` and `reason` are args.
 [diagnostics.INFO001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
+
+[diagnostics.INFO001.issues.device_eligibility]
+message = "function `{function}` (definition {function_id}): device eligibility {status}; reasons [{reasons}]; dependencies [{dependencies}]"
+help = "Eligibility describes the stored proof, independently of the compilation mode. A proven function runs on a device only when the selected mode and active scope permit it."
 
 [diagnostics.INFO001.issues.single_lane]
 message = "kernel `{kernel}` runs on one lane"
@@ -6228,3 +6363,11 @@ help = "Check the reason and use a kernel form supported by the selected device.
 [diagnostics.INFO001.issues.avoidable_sync]
 message = "kernel `{kernel}`: its {kind} across the {partitions} partitions is avoidable: {avoidable} ({reason})"
 help = "Follow the audit reason to find the dependency. Keep partitioned reads and writes lane-local and use matching buffer layouts where possible."
+
+[diagnostics.PKG001.issues.evm_unsupported]
+message = "EVM spike refuses {shape} ({reason})"
+help = "Use only the bounded scalar evm_entry subset; this experimental target has no package or execution surface."
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "native resource leases are not implemented for this target"
+help = "execute resource scopes with the runner or generated Rust"

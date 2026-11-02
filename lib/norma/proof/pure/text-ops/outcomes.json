@@ -8,12 +8,9 @@
     },
     "clif": {
       "outcome": "known-fail",
-      "phase": "run",
-      "failure_kind": "stdout-mismatch",
-      "reason": "The clif-linked binary builds and runs, but the final line `text.try_to_ascii(\"é\") is none` prints `false` where the runner golden prints `true`: the clif text leaf's ascii probe reports a non-ASCII argument as ascii, so the measured oracle diverges on that line only. Re-pin this row as pass when the clif text leaves match the runner.",
-      "expect": {
-        "stdout": "stdout.expected"
-      }
+      "phase": "build",
+      "diagnostic_contains": "clif-subset",
+      "reason": "The clif package builder declines this case before any code is generated: `norma:text`'s `keep_between`/`drop_between` take optional parameters, and the clif lowering has no native form for a none-tolerant read of an omitted one, so the MIR capability classifier refuses the function by name (`clif-subset`, shape `optional parameter omission`). The earlier row pinned a stdout mismatch of `text.try_to_ascii` at run; that build no longer reaches codegen. Re-measure this row when optional parameter omission lowers on clif."
     },
     "go": {
       "outcome": "known-fail",
