@@ -85,6 +85,7 @@ fn device_eligibility_report_templates_render_english_and_latin() {
     let diagnostic = rows(&analyze(DeviceMode::Explicit), Path::new("report.fab"))
         .remove(0)
         .diagnostic();
+    assert_eq!(diagnostic.code, Some("INFO001"));
     for locale in ["en", "la"] {
         let pack = crate::package::embedded_conversion_locale_pack(locale).expect("locale");
         let text = pack
