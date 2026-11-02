@@ -960,6 +960,9 @@ impl FunctionBuilder<'_> {
         }
 
         let mut lowered_receiver = self.lower_expr_value(receiver)?;
+        if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
+            lowered_receiver = self.adapt_lane_coordinate_operand(lowered_receiver, receiver);
+        }
         let expr_ty = self.expr_ty(expr)?;
         if matches!(
             op,
@@ -1041,7 +1044,11 @@ impl FunctionBuilder<'_> {
                 lowered_args.push(flat.clone());
                 continue;
             }
-            lowered_args.push(self.lower_collection_call_arg(op, index, &arg.expr)?);
+            let mut lowered_arg = self.lower_collection_call_arg(op, index, &arg.expr)?;
+            if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
+                lowered_arg = self.adapt_lane_coordinate_operand(lowered_arg, &arg.expr);
+            }
+            lowered_args.push(lowered_arg);
         }
         // Intrinsic contracts stay strict even if contextual typing made the HIR result nullable.
         // Restore the optional carrier only after the checked read has produced its element.
@@ -4798,6 +4805,38 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Present an admitted lane coordinate using the semantic `i32` carrier when an intrinsic's
+    /// contract is expressed in the HIR numeric type rather than the device's `Numerus` storage.
+    ///
+    /// The lane-region identity and exact HIR type guards preserve the admission proof: arbitrary
+    /// integer locals are not retyped, and the checked coordinate range fits the signed carrier.
+    fn adapt_lane_coordinate_operand(&mut self, operand: MirOperand, source: &HirExpression) -> MirOperand {
+        let is_coordinate = if let MirOperand::Place(place) = &operand
+            && place.projections.is_empty()
+            && let MirPlaceBase::Local(local) = place.base
+            && self
+                .lane_region
+                .and_then(|region| region.coordinate_locals)
+                .is_some_and(|(start, end)| local.0 >= start.0 && local.0 < end.0)
+            && let Some(source_ty) = source.ty
+        {
+            matches!(
+                self.types.get(source_ty),
+                Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::I32)
+            )
+        } else {
+            false
+        };
+        if is_coordinate {
+            let source_ty = source
+                .ty
+                .expect("the coordinate guard requires its semantic type");
+            self.assign_temp(MirValueKind::Operand(operand), MirType::semantic(source_ty), source.span)
+        } else {
+            operand
+        }
+    }
+
     /// Preserve JSON literal target typing and admitted i32 lane-coordinate views at conversion
     /// sites.
     ///
@@ -4810,23 +4849,7 @@ impl FunctionBuilder<'_> {
             return self.lower_json_valor_literal(value, Some(target), source.span);
         }
         let operand = self.lower_expr_value(source)?;
-        if let MirOperand::Place(place) = &operand
-            && place.projections.is_empty()
-            && let MirPlaceBase::Local(local) = place.base
-            && self
-                .lane_region
-                .and_then(|region| region.coordinate_locals)
-                .is_some_and(|(start, end)| local.0 >= start.0 && local.0 < end.0)
-            && let Some(source_ty) = source.ty
-            && matches!(
-                self.types.get(source_ty),
-                Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::I32)
-            )
-        {
-            // Admission proves i32 fits; only conversion needs this typed view of the coordinate.
-            return Some(self.assign_temp(MirValueKind::Operand(operand), MirType::semantic(source_ty), source.span));
-        }
-        Some(operand)
+        Some(self.adapt_lane_coordinate_operand(operand, source))
     }
 
     /// Lower call-free fallbacks eagerly; isolate call-containing fallbacks from normal control
