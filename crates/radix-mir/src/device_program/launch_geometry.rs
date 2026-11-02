@@ -149,8 +149,8 @@ pub fn geometry_for_call(
         CollectionKernelPlan::RowSoftmax(softmax) if softmax.batched.is_none() => {
             generic_1d(unit, output_count(unit, &counts)?)
         }
-        CollectionKernelPlan::LayerNormalization(plan) => {
-            layer_normalization_geometry(unit, plan, shapes, &counts)
+        CollectionKernelPlan::LayerNormalization(_) => {
+            generic_1d(unit, output_count(unit, &counts)?)
         }
         CollectionKernelPlan::GridReduce { .. } => Err(GeometryError::new(
             GEOMETRY_PLAN_NOT_COVERED,
@@ -236,92 +236,6 @@ pub fn geometry_for_call(
             vec![("plan", plan_name(other).to_owned())],
         )),
     }
-}
-
-/// Match the compile-time `LayerNorm` body contract while deriving its grid from call-site shapes.
-/// A 32-thread workgroup marks the cooperative one-group-per-row body; all other admitted
-/// signatures retain the generic flattened launch. Dispatch is recomputed from the runtime output
-/// shape rather than copied from the stored launch descriptor.
-fn layer_normalization_geometry(
-    unit: &KernelUnit,
-    plan: &crate::kernel_plan::LayerNormalizationPlan,
-    shapes: &[Vec<u64>],
-    counts: &[u64],
-) -> Result<CallGeometry, GeometryError> {
-    let count = output_count(unit, counts)?;
-    let row_workgroup = MirWorkgroupSize {
-        x: crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X,
-        y: 1,
-        z: 1,
-    };
-    if unit.launch.workgroup != row_workgroup {
-        return generic_1d(unit, count);
-    }
-    let output_index = unit
-        .resources
-        .iter()
-        .position(|resource| resource.access != MirKernelResourceAccess::Read)
-        .ok_or_else(|| {
-            GeometryError::new(
-                GEOMETRY_SHAPE_NOT_COVERED,
-                vec![("reason", "layer norm has no output resource".to_owned())],
-            )
-        })?;
-    let shape = &shapes[output_index];
-    let Some(&width) = shape.last() else {
-        return Err(GeometryError::new(
-            GEOMETRY_SHAPE_NOT_COVERED,
-            vec![("reason", "layer norm output has no row axis".to_owned())],
-        ));
-    };
-    if count % width != 0 {
-        return Err(GeometryError::new(
-            GEOMETRY_SHAPE_NOT_COVERED,
-            vec![("reason", "layer norm output is not whole rows".to_owned())],
-        ));
-    }
-    let rows = count / width;
-    let admitted = crate::kernel_plan::layernorm_row_reduction_admission(rows, width)
-        .is_some_and(|facts| facts.workgroup_x == row_workgroup.x);
-    if !admitted {
-        return Err(GeometryError::new(
-            GEOMETRY_SHAPE_NOT_COVERED,
-            vec![(
-                "reason",
-                "layer norm row reduction shape is not admitted".to_owned(),
-            )],
-        ));
-    }
-    if let crate::kernel_plan::RowOpDims::Literal {
-        rows: planned_rows,
-        width: planned_width,
-    } = plan.dims
-        && (planned_rows != rows || planned_width != width)
-    {
-        return Err(GeometryError::new(
-            GEOMETRY_SHAPE_NOT_COVERED,
-            vec![(
-                "reason",
-                "layer norm call shape disagrees with its plan".to_owned(),
-            )],
-        ));
-    }
-    let dispatch_x = rows
-        .checked_mul(u64::from(row_workgroup.x))
-        .ok_or_else(|| {
-            GeometryError::new(
-                GEOMETRY_EXTENT_OVERFLOW,
-                vec![("reason", "layer norm row dispatch overflows".to_owned())],
-            )
-        })?;
-    finish(
-        MirKernelDispatchSize {
-            x: dispatch_x,
-            y: 1,
-            z: 1,
-        },
-        row_workgroup,
-    )
 }
 
 /// Checked per-resource products for the single-launch path; no resource may be empty.
