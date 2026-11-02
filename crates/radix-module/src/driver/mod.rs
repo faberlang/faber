@@ -4640,11 +4640,13 @@ pub(crate) fn resolve_frontmatter_locale_pack(config: &Config, locale_id: &str) 
 /// load, so dev-file freshness is preserved. Load failures are never cached:
 /// they stay retryable, matching the embedded loader's contract. The map is
 /// bounded by the number of distinct pack paths a process loads.
-static FRONTMATTER_ROOT_PACKS: std::sync::OnceLock<
-    std::sync::Mutex<
-        std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, u64, std::sync::Arc<LocalePack>)>,
-    >,
-> = std::sync::OnceLock::new();
+static FRONTMATTER_ROOT_PACKS: std::sync::OnceLock<std::sync::Mutex<RootPackMemo>> = std::sync::OnceLock::new();
+
+/// One memoized root pack: the file's mtime and length when loaded, and the pack.
+type RootPackEntry = (std::time::SystemTime, u64, std::sync::Arc<LocalePack>);
+
+/// Root-loaded packs keyed by canonical pack path.
+type RootPackMemo = std::collections::HashMap<std::path::PathBuf, RootPackEntry>;
 
 /// Load `<root>/<locale_id>/pack.toml`, rejecting a proven symlink escape.
 ///
