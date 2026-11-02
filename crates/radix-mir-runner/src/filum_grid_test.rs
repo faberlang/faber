@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::host::BufferHost;
+use crate::store::RUNNER_ISSUE_IMPLICIT_STORE_TRAP;
 use crate::value::TensorValue;
+use radix_hir::{HirStoreKind, HirStoreSite};
 use radix_lexer::{Interner, Span};
 use radix_mir::{
     MirBlock, MirBlockId, MirFilumCoordinate, MirFilumForm, MirFilumGroupKey, MirFilumGroupOp,
@@ -195,14 +197,29 @@ fn run_grouped(
     runner.eval_runtime_call(&call, Span::default())
 }
 
-fn run_ungrouped(form: MirFilumForm) -> Result<Value, RunnerError> {
+fn run_ungrouped(
+    form: MirFilumForm,
+    width: NumericWidth,
+    source_values: Vec<Value>,
+    store_result: bool,
+) -> Result<Value, RunnerError> {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let _source_ty = tensor_type(&mut types, f32_ty, 3);
-    let result_ty = MirType::semantic(f32_ty);
+    let primitive = if width.is_float() {
+        Primitive::Fractus
+    } else {
+        Primitive::Numerus
+    };
+    let element = types.sized_numeric(primitive, width);
+    let extent = i64::try_from(source_values.len()).expect("test source extent");
+    let _source_ty = tensor_type(
+        &mut types,
+        element,
+        u64::try_from(extent).expect("nonnegative test extent"),
+    );
+    let result_ty = MirType::semantic(element);
     let source = Value::Tensor(Rc::new(RefCell::new(TensorValue::contiguous(
-        [1.0, 4.0, 2.0].into_iter().map(Value::Float).collect(),
-        vec![3],
+        source_values,
+        vec![extent],
     ))));
     let filum = MirFilumReduceOp {
         op: MirReduceOp::Sum,
@@ -225,7 +242,7 @@ fn run_ungrouped(form: MirFilumForm) -> Result<Value, RunnerError> {
         intrinsic: MirIntrinsic::FilumReduce(filum),
         args: vec![
             MirOperand::Value(MirValueId(0)),
-            MirOperand::Constant(radix_mir::MirConstant::Int(3)),
+            MirOperand::Constant(radix_mir::MirConstant::Int(extent)),
         ],
         return_ty: result_ty,
     };
@@ -253,16 +270,134 @@ fn run_ungrouped(form: MirFilumForm) -> Result<Value, RunnerError> {
     runner
         .frames
         .last_mut()
-        .expect("nested reducer frame")
+        .expect("scalar reducer frame")
         .values
         .insert(MirValueId(0), source);
-    runner.eval_runtime_call(&call, Span::default())
+    let result = runner.eval_runtime_call(&call, Span::default())?;
+    if store_result {
+        let site = HirStoreSite {
+            kind: HirStoreKind::Declaration,
+            slot: None,
+            inferred_from: None,
+            inferred_text: None,
+        };
+        runner
+            .eval_implicit_store(&site, element, &result, Span::default())
+            .expect("numeric result store policy")
+    } else {
+        Ok(result)
+    }
 }
 
 #[test]
 fn nested_filum_reduce_executes_as_a_row_major_reference_fold() {
-    let result = run_ungrouped(MirFilumForm::Nested).expect("nested reduction");
+    let result = run_ungrouped(
+        MirFilumForm::Nested,
+        NumericWidth::F32,
+        [1.0, 4.0, 2.0].into_iter().map(Value::Float).collect(),
+        false,
+    )
+    .expect("nested reduction");
     assert!(matches!(result, Value::Float(value) if value == 7.0));
+}
+
+#[test]
+fn d64_grid_reduce_cancellation() {
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    for form in [MirFilumForm::Grid, MirFilumForm::Nested] {
+        for (carriers, expected) in [
+            ([i64::MAX, 1, -i64::MAX], 1),
+            ([i64::MIN, -1, i64::MAX], -2),
+            ([i64::MAX, i64::MAX, -i64::MAX], i64::MAX),
+            ([-i64::MAX, -i64::MAX, i64::MAX], -i64::MAX),
+        ] {
+            for order in orders {
+                let result = run_ungrouped(
+                    form,
+                    NumericWidth::D64,
+                    order.into_iter().map(|i| Value::Int(carriers[i])).collect(),
+                    true,
+                )
+                .expect("wide partials cancel before the d64 store");
+                assert_eq!(
+                    result,
+                    Value::Int(expected),
+                    "{form:?}: {carriers:?}, {order:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn d64_grid_reduce_preserves_fractional_carriers_across_many_terms() {
+    let values = [i64::MAX, 1, -i64::MAX, 125_000_001, -25_000_000]
+        .into_iter()
+        .cycle()
+        .take(5 * 1025)
+        .map(Value::Int)
+        .collect();
+    let result = run_ungrouped(MirFilumForm::Grid, NumericWidth::D64, values, true)
+        .expect("exact fractional sum");
+    assert_eq!(result, Value::Int(1025 * 100_000_002));
+}
+
+#[test]
+fn d64_grid_reduce_final_overflow_traps_only_at_the_store() {
+    for (carriers, expected, text) in [
+        (
+            [i64::MAX, 1],
+            i128::from(i64::MAX) + 1,
+            "92233720368.54775808",
+        ),
+        (
+            [i64::MIN, -1],
+            i128::from(i64::MIN) - 1,
+            "-92233720368.54775809",
+        ),
+    ] {
+        let values = || carriers.into_iter().map(Value::Int).collect();
+        let result = run_ungrouped(MirFilumForm::Grid, NumericWidth::D64, values(), false)
+            .expect("out-of-slot-range reduction is still an exact intermediate");
+        assert_eq!(result, Value::Dec(expected, 8));
+
+        let error = run_ungrouped(MirFilumForm::Grid, NumericWidth::D64, values(), true)
+            .expect_err("the final d64 slot rejects overflow");
+        assert_eq!(error.code, crate::RUNNER_CODE_INTERNAL);
+        assert_eq!(error.issue, RUNNER_ISSUE_IMPLICIT_STORE_TRAP);
+        assert_eq!(error.arg("type"), Some("d64"));
+        assert_eq!(error.arg("value"), Some(text));
+    }
+}
+
+#[test]
+fn d64_grid_reduce_dispatch_does_not_widen_integer_sums() {
+    let error = run_ungrouped(
+        MirFilumForm::Grid,
+        NumericWidth::I64,
+        [i64::MAX, 1, -i64::MAX]
+            .into_iter()
+            .map(Value::Int)
+            .collect(),
+        false,
+    )
+    .expect_err("ordinary integer collective behavior is unchanged");
+    assert_eq!(error.code, crate::RUNNER_CODE_UNSUPPORTED);
+    assert_eq!(
+        error.issue,
+        "runner_faberscript_unsupported_intrinsic_filumreduce_grid_sum"
+    );
+    assert_eq!(
+        error.arg("feature"),
+        Some("intrinsic FilumReduce(grid, sum)")
+    );
 }
 
 fn tensor_values(value: Value) -> Vec<Value> {
