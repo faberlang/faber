@@ -1,12 +1,17 @@
-//! Integer-only methods (goal unit C9): `absolutum`, `signum`, `minimus`,
-//! `maximus` and `potentia` on a `numerus` (and its sized spellings), the
-//! twins of the float methods in `float.rs`.
+//! Integer receiver-method emission, separate from operators in `expr.rs` and floats in `float.rs`.
 //!
-//! The receiver is an exact value: `abs` of `i64::MIN` is `2^63`, still in the
-//! representation cap, and `potentia` is repeated squaring that traps
-//! `numerus overflow` like the runner's `faber::exact::pow`. Nothing here
-//! folds a constant pair; the frontend does that first, and the runtime call
-//! is exact either way.
+//! `expr.rs` supplies a lowered integer receiver, its analyzed `TypeId`, and method/argument HIR
+//! from the same type table and interner. The shared intrinsic catalog selects absolute value,
+//! sign, minimum, and maximum; power is selected by the `potentia` spelling after catalog lookup.
+//! This module returns exact-form C operands and records nonallocating integer-helper support.
+//! Narrowing belongs to a later store, not to the receiver's declared width.
+//!
+//! `runtime/c/faber.h` computes these operations in `faber_i128` within the exact representation
+//! window `[-2^63, 2^64 - 1]`: absolute value of `i64::MIN` can therefore produce `2^63`.
+//! Power uses checked repeated squaring; negative exponents abort and overflow traps in the
+//! generated program. Unsupported methods, argument forms, or noninteger operands return
+//! `CodegenError` during emission. This module performs no constant folding, file I/O, or tool
+//! execution. `lib.rs` assembles the returned expressions with the selected runtime header.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -19,8 +24,15 @@ use radix_lexer::Symbol;
 use radix_types::{MirCollectionOp, TypeId};
 
 impl Emitter<'_> {
-    /// A method call on a `numerus` receiver, resolved through the receiver
-    /// intrinsic catalog. Anything else on an integer is rejected by name.
+    /// Emit a supported method on a lowered integer receiver using the intrinsic catalog.
+    /// `receiver_ty` and `method` must belong to this emitter's type table and symbol catalog,
+    /// and describe the supplied operand. Requires an integer read form and positional,
+    /// unspread, unmarked arguments. Results are exact intermediates, not stored cells;
+    /// binary methods sequence receiver and argument effects before the helper call.
+    ///
+    /// # Errors
+    /// Rejects catalog misses, noninteger receivers, unsupported methods, argument modifiers,
+    /// bad binary arity, and noninteger arguments. Operand/sequencing errors propagate.
     pub(crate) fn int_method(
         &mut self,
         receiver: Operand,
@@ -63,13 +75,17 @@ impl Emitter<'_> {
         }
     }
 
-    /// A one-argument exact helper call whose argument is the receiver.
+    /// Form an exact-result call to a unary runtime helper without registering support.
+    /// The caller chooses a compatible helper, registers `IntMethod`, and supplies the effect
+    /// flag to carry; this neither validates the operand nor folds a constant receiver.
     fn exact_call(helper: &str, receiver: &Operand, effect: bool) -> Operand {
         Operand::new(format!("{helper}({})", receiver.text), Value::Exact).with_effect(effect)
     }
 
-    /// `x.minimus(y)` / `x.maximus(y)`: two exact operands, sequenced left to
-    /// right (`min`/`max` are pure, but an argument may call).
+    /// Emit minimum when `minimum` is true, otherwise maximum, over two integer operands.
+    /// Requires exactly one integer argument; failures in lowering or class/arity checks return
+    /// `CodegenError`. The receiver must already be an integer and `effect` its effect flag.
+    /// Sequencing is necessary even though min/max are pure, because their arguments may call.
     fn int_binary_method(
         &mut self,
         receiver: Operand,
@@ -93,15 +109,18 @@ impl Emitter<'_> {
             "faber_max_i128"
         };
         let mut operands = [receiver, argument];
-        let prelude = self.sequence(&mut operands);
+        let prelude = self.sequence(&mut operands)?;
         let [left, right] = operands;
         let effect = effect || right.effect;
         let call = format!("{helper}({}, {})", left.text, right.text);
         Ok(Operand::new(wrap(&prelude, &call), Value::Exact).with_effect(effect))
     }
 
-    /// `x.potentia(n)`: repeated squaring; a negative exponent aborts, an
-    /// overflow traps `numerus overflow`, both as the runner's `pow` does.
+    /// Emit integer power with one integer exponent and an already-checked integer receiver.
+    /// `effect` carries the receiver's flag; exponent effects are combined after sequencing.
+    /// Bad arity or a noninteger exponent rejects during emission. Generated `faber_pow`
+    /// returns one for exponent zero, aborts for negative exponents, and traps with
+    /// `numerus overflow` if a checked multiplication leaves the representation window.
     fn int_power(
         &mut self,
         receiver: Operand,
@@ -119,7 +138,7 @@ impl Emitter<'_> {
         }
         self.support.need(Helper::IntMethod);
         let mut operands = [receiver, exponent];
-        let prelude = self.sequence(&mut operands);
+        let prelude = self.sequence(&mut operands)?;
         let [base, exponent] = operands;
         let effect = effect || exponent.effect;
         let call = format!("faber_pow({}, {})", base.text, exponent.text);

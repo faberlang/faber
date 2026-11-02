@@ -1,30 +1,35 @@
-//! Declaration emission for the canonical Faber backend.
+//! Declaration rendering for the Faber HIR source emitter, not declaration analysis.
 //!
-//! This backend prints analyzed HIR back into canonical Faber declaration text.
-//! It is source-preserving in the semantic sense: declarations keep their
-//! language shape, names, types, annotations, imports, and declaration bodies
-//! where that information survives in HIR. It is not a pretty-printer for
-//! original source files; comments, author spacing, and non-canonical layout are
-//! intentionally not reconstructed.
+//! `crate::module` supplies analyzed items, a collected definition-to-symbol name table, and
+//! a keyword surface after installing the matching `HirPresentation` on `FaberCodegen`.
+//! Symbols and type IDs must belong to that generator's interner and type arena. This file
+//! appends declaration text to a `CodeWriter`; it does not resolve names, check conformance,
+//! load imports, or invoke a parser or toolchain. Semantic declaration lowering lives in
+//! `radix-semantic`; whole-module ordering, suite reconstruction, and item trivia live in
+//! `crate::module`. Nested member trivia is emitted here.
 //!
-//! INVARIANTS
-//! ==========
-//! - Output uses canonical Faber declaration forms, including type-first
-//!   parameters and fields.
-//! - Synthetic test functions are rendered as `proba` declarations, not as
-//!   ordinary `functio` declarations.
-//! - Imports are normalized to the canonical `importa ex ... <visibility> ...`
-//!   shape accepted by the parser.
-//! - Missing semantic information is not guessed here; declaration codegen only
-//!   emits facts present in HIR and the type/name tables.
+//! Stored declaration/member order is retained. Authored type forms are keyed by carrying
+//! definition and occurrence slot, not by type ID alone; absent sites use canonical spelling.
+//! Presentation witnesses also distinguish kernel heads, ordinal enums, and awaited bindings.
+//! A kernel marker remains the semantic authority even when presentation selects a keyword
+//! head. Function rendering temporarily installs parameter-ordinal names for runtime extents
+//! and clears them on return; it is not a nested scope that restores an enclosing function.
+//!
+//! Helpers write partial text rather than returning diagnostics. Malformed authored type forms
+//! and unrepresentable slot ordinals record a deferred error; `FaberCodegen::generate` returns
+//! it instead of the buffer. Missing name entries may use the name renderer's synthetic
+//! fallback, so this layer is not a general HIR validator. Invalid arena handles can panic.
+//! Apart from writer and generator-local state, there are no effects: no files or processes
+//! are touched. Annotation, type, expression, and block rendering delegate to
+//! `crate::annotation`, `crate::types`, `crate::expr`, and `crate::stmt`, respectively.
 
 use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    DefId, HirAnnotation, HirAvailability, HirBlock, HirConst, HirEnum, HirExpressionKind,
-    HirFunction, HirFunctionModifierKind, HirImport, HirInterface, HirItem, HirItemKind,
-    HirOwnerRef, HirParam, HirStatementKind, HirStruct, HirTestModifier, HirTypeParam,
+    DefId, HirAnnotation, HirAnnotationValue, HirAvailability, HirBlock, HirConst, HirEnum,
+    HirExpressionKind, HirFunction, HirFunctionModifierKind, HirImport, HirInterface, HirItem,
+    HirItemKind, HirOwnerRef, HirParam, HirStatementKind, HirStruct, HirTestModifier, HirTypeParam,
     HirTypeParamConstraint, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Interner, Symbol, TokenKind};
@@ -32,6 +37,13 @@ use radix_syntax::{CallablePosture, GenericParamKind};
 use radix_types::{ContractRef, SemanticGenericParamDefault, TypeId};
 
 impl super::FaberCodegen<'_> {
+    /// Append one item with its annotations, leaving a terminating newline.
+    ///
+    /// The caller handles the item's leading trivia, suite wrappers, and inter-item spacing.
+    /// `names` and installed presentation must describe this item's HIR and arenas. The
+    /// item's definition owns alias, schema-column, and constant type sites. Functions choose
+    /// their annotation run together with the head to avoid duplicating a kernel marker.
+    /// Type-rendering errors remain deferred to `FaberCodegen::generate`.
     pub(super) fn generate_item(
         &self,
         item: &HirItem,
@@ -39,9 +51,31 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        self.write_hir_annotations(&item.annotations, names, surface, Some(item.def_id), writer);
+        // Function items write their annotation run inside the match arm: the
+        // kernel declaration head can carry the nucleum marker instead of an
+        // annotation line, so the run the function emits is chosen there.
+        // Every other item kind writes its annotations here.
+        if !matches!(item.kind, HirItemKind::Function(_)) {
+            self.write_hir_annotations(
+                &item.annotations,
+                names,
+                surface,
+                Some(item.def_id),
+                writer,
+            );
+        }
         match &item.kind {
             HirItemKind::Function(func) => {
+                let skip_kernel_marker =
+                    self.emits_kernel_head(&item.annotations, Some(item.def_id));
+                self.write_function_annotations(
+                    &item.annotations,
+                    skip_kernel_marker,
+                    names,
+                    surface,
+                    Some(item.def_id),
+                    writer,
+                );
                 self.generate_function(
                     func,
                     &item.annotations,
@@ -112,8 +146,13 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Emit one module constant item, including its `↤` typed initializer and
-    /// the `↢` awaited-binding spelling.
+    /// Append a module binding or compile-time constant, ending with a newline.
+    ///
+    /// `def_id` is the carrying item's definition and the key for its declared type and
+    /// awaited-binding witness. `ty == None` omits the type. Conversion assignment takes
+    /// precedence over other initializer forms; compile-time constants otherwise prefer
+    /// their retained authored initializer, falling back to the current value if absent.
+    /// Runtime bindings use the awaited arrow only when presentation records it.
     fn write_constant_item(
         &self,
         constant: &HirConst,
@@ -123,17 +162,14 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         let await_assignment = self.await_assignment_bindings.contains(&def_id);
-        if constant.statica.is_some() {
-            // A module-level constant is spelled `fixum` (st1 R15); a genus
-            // constant member takes the same word.
-            writer.write(surface.contextual_keyword("fixum"));
-        } else {
-            writer.write(surface.contextual_keyword(if constant.mutable {
+        // Compile-time module constants use `fixum`, like genus constant members.
+        writer.write(surface.contextual_keyword(
+            if constant.statica.is_none() && constant.mutable {
                 "varia"
             } else {
                 "fixum"
-            }));
-        }
+            },
+        ));
         writer.write(" ");
         if let Some(ty) = constant.ty {
             let site = HirTypeSite {
@@ -156,9 +192,8 @@ impl super::FaberCodegen<'_> {
             ..
         } = &constant.value.kind
         {
-            // Typed `↤` constant initializer: lowering stores the
-            // binding as the assignment target, so re-emit as
-            // `sit T name ↤ source [⊥ default]`.
+            // Lowering stores the binding as the assignment target, so only
+            // the source, conversion parameters, and recovery follow `↤` here.
             writer.write(" ↤ ");
             self.write_expr_prec(source, 1, names, surface, writer);
             self.write_conversio_assign_via(params, surface, writer);
@@ -179,8 +214,14 @@ impl super::FaberCodegen<'_> {
         writer.newline();
     }
 
-    /// Emit one import declaration: the canonical `importa ex … <visibility>`
-    /// prefix plus either the selective member list or the namespace form.
+    /// Append a canonical import declaration without resolving or loading its path.
+    ///
+    /// Only public visibility gets an explicit word. Selective members retain source order;
+    /// a missing or identity alias prints just the exported name. In the nonselective form,
+    /// `alias == Some(name)` encodes `* ut name`, while `None` prints a bare name. This helper
+    /// assumes lowering supplied a valid item list and does not reject empty lists. Upstream
+    /// qualification must reject target-native imports; `import.target` is not consulted here.
+    /// The caller handles annotations; this helper ends the line.
     fn write_import_item(
         &self,
         import: &HirImport,
@@ -192,15 +233,13 @@ impl super::FaberCodegen<'_> {
         writer.write(surface.keyword(TokenKind::Ex));
         writer.write(" ");
         self.write_symbol_literal(import.path, writer);
-        // The parser retired explicit import `privata` (VM-U3); the
-        // absence of `publica` is the private default. Emit only the
-        // non-default tier, mirroring the author/pretty printers.
+        // Without `publica`, imports are private by default. Explicit import
+        // `privata` is not accepted, so only the non-default tier is emitted.
         if import.visibility == radix_syntax::Visibility::Publica {
             writer.write(" ");
             writer.write(surface.keyword(TokenKind::Publica));
         }
         if import.selective {
-            // EOT-2 selective import: `fixum member [ut alias], …`.
             // `name` is the exported spelling (source order preserved),
             // `alias` the caller-owned local. An explicit identity
             // alias collapses to the bare exported name: the member
@@ -213,16 +252,12 @@ impl super::FaberCodegen<'_> {
                     writer.write(",");
                 }
                 writer.write(" ");
-                let name = self.symbol_to_string(item.name);
-                match item.alias {
-                    Some(alias) if alias != item.name => {
-                        writer.write(&name);
-                        writer.write(" ");
-                        writer.write(surface.keyword(TokenKind::Ut));
-                        writer.write(" ");
-                        writer.write(&self.symbol_to_string(alias));
-                    }
-                    _ => writer.write(&name),
+                writer.write(&self.symbol_to_string(item.name));
+                if let Some(alias) = item.alias.filter(|alias| *alias != item.name) {
+                    writer.write(" ");
+                    writer.write(surface.keyword(TokenKind::Ut));
+                    writer.write(" ");
+                    writer.write(&self.symbol_to_string(alias));
                 }
             }
             writer.newline();
@@ -250,6 +285,17 @@ impl super::FaberCodegen<'_> {
         writer.newline();
     }
 
+    /// Append a function or synthetic test declaration, but not its annotation run.
+    ///
+    /// The caller emits annotations using the same kernel-head decision. `owner` is the
+    /// function/method definition used for result-type sites and head presentation; `None`
+    /// uses canonical result types and can select a kernel head only through normalization.
+    /// A missing body means a signature-only declaration, not an empty block.
+    ///
+    /// Replaces the runtime parameter-name map before rendering dependent types and the body,
+    /// then clears it on either normal return path; any enclosing map is not restored. Test
+    /// metadata selects `proba` and bypasses the ordinary signature. Type errors are deferred
+    /// to `FaberCodegen::generate`; the resulting declaration ends with a newline.
     pub(super) fn generate_function(
         &self,
         func: &HirFunction,
@@ -259,6 +305,8 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
+        // Runtime extent identities carry ordinals rather than spellings. Install the whole
+        // formal list before any signature type can ask for a parameter's source name.
         *self.runtime_parameter_names.borrow_mut() = func
             .params
             .iter()
@@ -271,7 +319,14 @@ impl super::FaberCodegen<'_> {
             return;
         }
 
-        writer.write(surface.contextual_keyword("functio"));
+        // The caller has already omitted the marker from the annotation run when its
+        // semantic role is represented by the keyword head instead.
+        let kernel_head = self.emits_kernel_head(annotations, owner);
+        if kernel_head {
+            writer.write(surface.contextual_keyword("nucleum"));
+        } else {
+            writer.write(surface.contextual_keyword("functio"));
+        }
         writer.write(" ");
         writer.write(&self.symbol_to_string(func.name));
         self.write_generic_params(&func.type_params, names, surface, writer);
@@ -287,6 +342,14 @@ impl super::FaberCodegen<'_> {
             writer.write(&self.symbol_to_string(cli_args.name));
         }
         self.write_function_modifier_bindings(func, surface, writer);
+        if kernel_head {
+            // The keyword head's mode word owns the slot between the modifier
+            // run and the posture: `kernel name(..) [mode]`, the exact shape
+            // the parser's kernel mode slot reads back.
+            self.write_kernel_head_mode(annotations, surface, writer);
+        }
+        // Legacy annotations already encode posture; adding a postfix word would duplicate
+        // that authored effect syntax rather than merely choosing canonical layout.
         if !has_legacy_posture_annotation(annotations, self.interner) {
             self.write_callable_posture(func.posture, surface, writer);
         }
@@ -295,11 +358,57 @@ impl super::FaberCodegen<'_> {
         self.runtime_parameter_names.borrow_mut().clear();
     }
 
-    /// Re-emit `errors e` / `options o` / `exit code` signature modifiers.
+    /// Decide whether a kernel marker is represented by the declaration's keyword head.
     ///
-    /// Each binds a runtime-provided local at the head of the body; the body
-    /// writer skips those locals, so the authored modifier is written here, in
-    /// the order the locals were lowered (which is the authored order).
+    /// A marker is required even if presentation or normalization requests a head. With one,
+    /// normalization wins; otherwise `owner` must be in `kernel_head_defs`. Missing owner or
+    /// presentation retains the annotation form. This predicate must also control marker
+    /// filtering in the annotation writer so the semantic marker is represented exactly once.
+    fn emits_kernel_head(&self, annotations: &[HirAnnotation], owner: Option<DefId>) -> bool {
+        if !annotations.iter().any(|a| self.is_nucleum_annotation(a)) {
+            return false;
+        }
+        self.kernel_head_normalization
+            || owner.is_some_and(|def_id| self.kernel_head_defs.contains(&def_id))
+    }
+
+    /// Append a localized mode word from the first kernel marker, with a preceding space.
+    ///
+    /// A true `fragment` field takes precedence over the safety tier. A default tier or absent
+    /// marker writes nothing. The caller places this slot after signature modifiers and
+    /// before posture; this helper does not check whether the marker's fields are compatible.
+    fn write_kernel_head_mode(
+        &self,
+        annotations: &[HirAnnotation],
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        let Some(marker) = annotations.iter().find(|a| self.is_nucleum_annotation(a)) else {
+            return;
+        };
+        // The fragment modifier wins the slot exactly as it wins the role at
+        // lowering (`nucleum_role_bits`); the parser refuses a tier beside it.
+        let is_fragment = marker.fields.iter().any(|field| {
+            self.interner.resolve(field.name) == "fragment"
+                && matches!(field.value, HirAnnotationValue::Bool(true))
+        });
+        let identity = if is_fragment {
+            Some("fragment")
+        } else {
+            marker.kernel_tier(self.interner).identity()
+        };
+        if let Some(identity) = identity {
+            writer.write(" ");
+            writer.write(surface.contextual_keyword(identity));
+        }
+    }
+
+    /// Reconstruct signature modifiers from runtime-provided locals and presentation facts.
+    ///
+    /// Body statement order is the lowered authored order. Only locals whose definitions are
+    /// in `function_modifier_bindings` contribute an `errors`, `options`, or `exit` binding;
+    /// other runtime locals are not signature modifiers. No body or an empty witness map
+    /// writes nothing. The block writer omits these locals, so they must be represented here.
     fn write_function_modifier_bindings(
         &self,
         func: &HirFunction,
@@ -333,7 +442,12 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Emit a synthetic HIR test function as a source-level `proba` block.
+    /// Append a source-level `proba` declaration from a synthetic HIR function.
+    ///
+    /// Test metadata supplies the quoted name and ordered modifiers; without metadata this
+    /// uses `func.name` and no modifiers. Ordinary parameters, generics, posture, and result
+    /// types are not printed. `body == None` leaves a bodyless line. The caller owns annotations,
+    /// suite nesting, and any runtime parameter-name context needed by body types.
     pub(super) fn generate_proba_function(
         &self,
         func: &HirFunction,
@@ -358,14 +472,12 @@ impl super::FaberCodegen<'_> {
         self.write_optional_block_body(func.body.as_ref(), names, surface, writer);
     }
 
-    /// Emit leading trivia owned by a member `DefId`.
+    /// Append leading trivia for a member definition in the installed presentation.
     ///
-    /// Genus fields, genus methods, and enum variants carry one. Interface
-    /// methods do not, so they skip this helper.
-    ///
-    /// `annotation_follows` drops the trivia run's trailing annotation-line
-    /// terminator (see [`crate::trivia::without_following_annotation`]) — the
-    /// annotation re-emitter writes that line break itself.
+    /// `def_id` belongs to a field, method, or variant in this HIR; no attachment writes
+    /// nothing. If an annotation will follow, `annotation_follows` removes the final
+    /// annotation-line terminator via `crate::trivia::without_following_annotation`: the
+    /// annotation writer owns that line break. The stored trivia is only borrowed, not edited.
     pub(super) fn write_member_trivia(
         &self,
         def_id: DefId,
@@ -383,9 +495,28 @@ impl super::FaberCodegen<'_> {
         crate::trivia::write_leading_trivia(trivia, self.interner, writer);
     }
 
-    /// `def_id` is the struct item's own definition; struct field type sites
-    /// are keyed by it with the field ordinal (see the presentation witness
-    /// registry), so field annotations re-emit their authored forms.
+    /// Append leading trivia for a union's shared field at a zero-based ordinal.
+    ///
+    /// `def_id` identifies the union item, not a field definition. The ordinal follows
+    /// `commune_fields` order in that HIR. Missing presentation attachments write nothing.
+    pub(super) fn write_union_shared_field_trivia(
+        &self,
+        def_id: DefId,
+        ordinal: u32,
+        writer: &mut CodeWriter,
+    ) {
+        if let Some(trivia) = self.trivia.for_union_shared_field(def_id, ordinal) {
+            crate::trivia::write_leading_trivia(trivia, self.interner, writer);
+        }
+    }
+
+    /// Append a `genus` declaration with ordered fields, contracts, and methods.
+    ///
+    /// The caller handles item annotations and trivia. `def_id` is the struct item's identity:
+    /// its field types use that owner plus field ordinal, whereas field annotations and
+    /// leading trivia use each field's own definition. Missing initializers/modifiers omit
+    /// their syntax; empty contract lists omit `implet`. Methods share the ordinary function
+    /// head policy. Type-form failures are deferred to `FaberCodegen::generate`.
     pub(super) fn generate_struct(
         &self,
         def_id: DefId,
@@ -455,8 +586,11 @@ impl super::FaberCodegen<'_> {
                     writer.newline();
                 }
                 self.write_member_trivia(method.def_id, !method.annotations.is_empty(), writer);
-                self.write_hir_annotations(
+                let skip_kernel_marker =
+                    self.emits_kernel_head(&method.annotations, Some(method.def_id));
+                self.write_function_annotations(
                     &method.annotations,
+                    skip_kernel_marker,
                     names,
                     surface,
                     Some(method.def_id),
@@ -475,6 +609,10 @@ impl super::FaberCodegen<'_> {
         writer.writeln("}");
     }
 
+    /// Append one test modifier without an initial space or final newline.
+    ///
+    /// String payloads use the shared quoted-text writer; numeric limits/counts are printed
+    /// as stored, without range checks. Ordering and separators belong to the test writer.
     fn write_test_modifier(
         &self,
         modifier: &HirTestModifier,
@@ -521,6 +659,13 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Append a union, or an `ordo` enumeration when presentation records that authored form.
+    ///
+    /// `def_id` identifies the enum item and owns shared-field type/trivia sites; each variant
+    /// owns its payload-field type sites. Variant order comes from HIR. An `ordo_enums` entry,
+    /// even an empty one, selects `ordo`; retained discriminants are matched by variant ID.
+    /// Missing entries or values do not synthesize discriminants. The caller handles item
+    /// annotations/trivia; type-form errors are deferred to `FaberCodegen::generate`.
     pub(super) fn generate_enum(
         &self,
         def_id: DefId,
@@ -548,10 +693,21 @@ impl super::FaberCodegen<'_> {
         writer.writeln(" {");
         writer.indented(|writer| {
             if !e.commune_fields.is_empty() {
+                // The source's `@ commune` annotation belongs to the first
+                // shared-field declaration. Its leading comments must precede
+                // that annotation so they remain in a legal attachment slot.
+                self.write_union_shared_field_trivia(def_id, 0, writer);
                 writer.write("@ ");
                 writer.write(surface.contextual_keyword("commune"));
                 writer.newline();
                 for (ordinal, field) in e.commune_fields.iter().enumerate() {
+                    if ordinal > 0 {
+                        self.write_union_shared_field_trivia(
+                            def_id,
+                            self.slot_ordinal(ordinal, "commune field count"),
+                            writer,
+                        );
+                    }
                     let site = HirTypeSite {
                         owner: HirOwnerRef::Def(def_id),
                         slot: HirTypeSlot::Field(self.slot_ordinal(ordinal, "commune field count")),
@@ -562,7 +718,12 @@ impl super::FaberCodegen<'_> {
                     writer.write(&self.symbol_to_string(field.name));
                     writer.newline();
                 }
-                writer.newline();
+                if e.variants
+                    .first()
+                    .is_none_or(|variant| self.trivia.for_def(variant.def_id).is_none())
+                {
+                    writer.newline();
+                }
             }
             for (idx, variant) in e.variants.iter().enumerate() {
                 self.write_member_trivia(variant.def_id, false, writer);
@@ -600,9 +761,8 @@ impl super::FaberCodegen<'_> {
                     });
                     writer.write("}");
                 }
-                // Canonical union layout separates variants with a comma; the
-                // last variant carries none (mirror of the author/pretty
-                // printers, which the parser round-trips unchanged).
+                // Separators belong to the enclosing variant list, outside any payload
+                // block; omitting a final comma gives one canonical spelling for both forms.
                 if idx + 1 < e.variants.len() {
                     writer.writeln(",");
                 } else {
@@ -613,6 +773,12 @@ impl super::FaberCodegen<'_> {
         writer.writeln("}");
     }
 
+    /// Append an `implendum` contract and its ordered bodyless method signatures.
+    ///
+    /// The caller handles the item's annotations and trivia. Each method emits retained
+    /// availability, parameter sites, and posture. Result types deliberately use canonical
+    /// rendering without an owner lookup, matching lowering's signature-only result types.
+    /// This does not install a function parameter-name context or check implementations.
     pub(super) fn generate_interface(
         &self,
         i: &HirInterface,
@@ -631,6 +797,7 @@ impl super::FaberCodegen<'_> {
         writer.writeln(" {");
         writer.indented(|writer| {
             for method in &i.methods {
+                self.write_member_trivia(method.def_id, !method.availability.is_empty(), writer);
                 for availability in &method.availability {
                     self.write_availability(availability, surface, writer);
                 }
@@ -655,6 +822,11 @@ impl super::FaberCodegen<'_> {
         writer.writeln("}");
     }
 
+    /// Append one availability annotation and its terminating newline.
+    ///
+    /// No target means no target field; no reason means no reason field. When both are absent,
+    /// the marker stays bare. This projects retained metadata without validating target names;
+    /// the family is localized, while record keys use the fixed `target` and `ratio` spellings.
     fn write_availability(
         &self,
         availability: &HirAvailability,
@@ -692,6 +864,12 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Append a type-first parameter with its mode, `sponte` flag, and optional default.
+    ///
+    /// The type site combines the parameter's own definition with the supplied ordinal slot,
+    /// not the enclosing function's definition. `default == None` omits `vel` and its value.
+    /// A reference type already carries its mode, so a separate HIR mode is emitted only for
+    /// non-reference types. Authored type errors remain deferred to the generation result.
     fn write_param(
         &self,
         param: &HirParam,
@@ -700,10 +878,9 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        // A type-position mode marker already rides the param type, and
-        // `type_to_faber` prints it. Imported/synthetic signatures can still
-        // carry a separate HIR mode, so re-home that fact on the type instead
-        // of emitting the retired parameter-prefix slot.
+        // A reference type already renders its access marker. Imported/synthetic signatures
+        // may carry only a separate HIR mode, so put that marker before the non-reference
+        // type rather than duplicating it for references.
         let type_carries_mode = matches!(self.types.get(param.ty), radix_types::Type::Ref(..));
         if !type_carries_mode {
             let marker = match param.mode {
@@ -735,6 +912,10 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Append a space and the localized `sponte` marker when enabled; otherwise write nothing.
+    ///
+    /// Shared by field, parameter, and closure-parameter emission. The caller has already
+    /// established that the flag is legal at that position; this helper only spells it.
     pub(super) fn write_sponte_marker(
         &self,
         sponte: bool,
@@ -747,6 +928,11 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Append comma-separated parameters in declaration order, without parentheses.
+    ///
+    /// Empty input writes nothing. Zero-based ordinals become `Parameter` type slots under
+    /// each parameter's definition. An ordinal that cannot fit in `u32` records a deferred
+    /// error through `slot_ordinal` instead of aborting the local writer.
     fn write_param_list(
         &self,
         params: &[HirParam],
@@ -768,6 +954,11 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Append the optional normal-result (`→`) and alternate-exit (`⇥`) clauses, in that order.
+    ///
+    /// Each `None` omits its clause; this helper never inserts a default result type. An owner
+    /// enables `Return`/`Error` authored-site lookup. With no owner, both types use canonical
+    /// rendering, as interface signatures do. Site errors are deferred to the outer result.
     fn write_function_result_types(
         &self,
         ret_ty: Option<TypeId>,
@@ -807,6 +998,11 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Finish a declaration with an indented body or a signature-only newline.
+    ///
+    /// `None` is a bodyless declaration, distinct from `Some` containing an empty block.
+    /// Block-end trivia stays inside the braces after statements and any tail expression;
+    /// moving it past the closing brace would change its attachment on re-emission.
     fn write_optional_block_body(
         &self,
         body: Option<&HirBlock>,
@@ -826,19 +1022,30 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Append the localized postfix word for a callable's async/stream posture.
+    ///
+    /// Synchronous finite posture is implicit and writes nothing. The caller must suppress
+    /// this helper when legacy annotations already carry the posture, to avoid duplicate syntax.
     fn write_callable_posture(
         &self,
         posture: CallablePosture,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        let Some(keyword) = callable_posture_keyword(posture) else {
-            return;
+        let keyword = match posture {
+            CallablePosture::SyncFinite => return,
+            CallablePosture::AsyncFinite => "fiet",
+            CallablePosture::SyncStream => "fiunt",
+            CallablePosture::AsyncStream => "fient",
         };
         writer.write(" ");
         writer.write(surface.contextual_keyword(keyword));
     }
 
+    /// Append a localized test-modifier keyword and a double-quoted interned payload.
+    ///
+    /// The caller supplies a modifier kind with a string argument. Quoting delegates to
+    /// `write_quoted_text` without adding escapes; this is not an arbitrary-string encoder.
     fn write_quoted_test_token(
         &self,
         kind: TokenKind,
@@ -851,6 +1058,13 @@ impl super::FaberCodegen<'_> {
         self.write_quoted_text(self.interner.resolve(token), writer);
     }
 
+    /// Append a declaration's generic parameter list, or nothing for an empty list.
+    ///
+    /// Parameters and `implet` intersection bounds retain their stored order. Only `Implet`
+    /// constraints are printed inline; other constraint metadata does not create a clause.
+    /// Missing defaults omit `=`, while type defaults use canonical, not site-aware, rendering.
+    /// Magnitude defaults print their numeric value. This helper does not validate bounds,
+    /// parameter/default kind agreement, or references between parameters.
     fn write_generic_params(
         &self,
         params: &[HirTypeParam],
@@ -902,7 +1116,11 @@ impl super::FaberCodegen<'_> {
         writer.write(">");
     }
 
-    /// `Contract` or `Contract<A, B>` as written in an `implet` clause.
+    /// Append a resolved contract reference in an `implet` clause.
+    ///
+    /// Imported qualified spellings take precedence over the local name table, whose missing
+    /// entries use the name renderer's synthetic fallback. Empty arguments omit angle brackets;
+    /// nonempty arguments retain order and use canonical type spelling without authored sites.
     fn write_contract_ref(
         &self,
         contract: &ContractRef,
@@ -910,7 +1128,7 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        writer.write(&self.name_for_def(contract.contract, names));
+        writer.write(&self.name_for_def_imported(contract.contract, names));
         if contract.args.is_empty() {
             return;
         }
@@ -925,16 +1143,11 @@ impl super::FaberCodegen<'_> {
     }
 }
 
-fn callable_posture_keyword(posture: CallablePosture) -> Option<&'static str> {
-    match posture {
-        CallablePosture::SyncFinite => None,
-        CallablePosture::AsyncFinite => Some("fiet"),
-        CallablePosture::SyncStream => Some("fiunt"),
-        CallablePosture::AsyncStream => Some("fient"),
-    }
-}
-
-/// True when a legacy `@ futura` / `@ cursor` annotation already spells posture.
+/// Whether a canonical `futura` or `cursor` annotation already represents callable posture.
+///
+/// Only family spelling is inspected, not fields or resolved posture. `interner` must own
+/// those symbols; empty input returns false. Ordinary function emission uses this to avoid
+/// adding postfix effect syntax beside the retained legacy annotation.
 fn has_legacy_posture_annotation(annotations: &[HirAnnotation], interner: &Interner) -> bool {
     annotations.iter().any(|annotation| {
         let family = interner.resolve(annotation.family);

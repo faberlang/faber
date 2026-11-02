@@ -1,8 +1,18 @@
-//! Shared compile helpers for MIR target-text probe tests.
+//! Driver-backed text probes and small, unvalidated MIR/ABI fixtures for integration tests.
 //!
-//! Probe tests call these helpers to compile Faber source through the driver and
-//! extract emitted text or structured diagnostic facts. Target-specific binding
-//! assertions stay in each `*_text_test.rs` module.
+//! Compile helpers create Latin-reader sessions, use the supplied name for source context, and
+//! extract selected text variants or diagnostic code/issue/argument facts. They can load locale
+//! data and imports through the driver, but do not run emitted programs or external validators.
+//! Matching output is the extraction criterion; absence of output becomes an error string, which
+//! can be empty when the driver returned no diagnostics. Target-specific assertions belong to
+//! the calling tests rather than these shared helpers.
+//!
+//! Type helpers intern into the caller's `TypeTable`; returned IDs require that same arena.
+//! Function builders use fixed synthetic identities and test spans, with no device role implied
+//! by their names. They return raw MIR, not `ValidatedMir`, and permit callers to build negative
+//! cases. Layout helpers explicitly install device-handle tensor layouts; reflection/launch
+//! helpers construct descriptions without allocating GPU resources. Callers own validation,
+//! target classification, and assertions about launch or binding behavior.
 
 #[cfg(feature = "mir-metal")]
 use crate::MetalTextOutput;
@@ -15,7 +25,11 @@ use crate::driver::compile;
 use crate::test_support::test_session_la;
 use crate::{CompileResult, Output};
 
-/// Format one diagnostic with code, issue, and named args (MIR probe error strings).
+/// Format a diagnostic's optional code/issue and ordered named arguments, omitting localized prose.
+///
+/// Uses debug formatting for the optional identities and comma-separated `name=value` arguments.
+/// Repeated names and argument order are preserved; values are not escaped, so this is test
+/// failure text rather than an unambiguous serialization format.
 #[must_use]
 pub fn diagnostic_fact(diagnostic: &Diagnostic) -> String {
     let args = diagnostic
@@ -27,7 +41,9 @@ pub fn diagnostic_fact(diagnostic: &Diagnostic) -> String {
     format!("{:?}:{:?}:{args}", diagnostic.code, diagnostic.issue())
 }
 
-/// Join compile failure diagnostics for `Result<String, String>` error paths.
+/// Join diagnostic facts in input order with ` | ` for probe failure reporting.
+///
+/// An empty slice produces an empty string; severity and human-readable messages are omitted.
 pub fn diagnostic_facts_message(diagnostics: &[Diagnostic]) -> String {
     diagnostics
         .iter()
@@ -36,16 +52,25 @@ pub fn diagnostic_facts_message(diagnostics: &[Diagnostic]) -> String {
         .join(" | ")
 }
 
+/// Compile in a fresh Latin-reader test session for `target`, retaining diagnostics and output.
+///
+/// `name` supplies source/import context and `source` is the in-memory source to compile. Uses
+/// default module compile options and the development locale root when discoverable. Failure
+/// stays in `CompileResult`; this helper does not assert success or execute target output.
 #[must_use]
 pub fn compile_target_result(target: Target, name: &str, source: &str) -> CompileResult {
     compile(&test_session_la(target), name, source, ModuleCompileRequest::default())
 }
 
-/// Compile source to the given target and return the emitted text.
+/// Compile source and extract matching WGSL, Metal, WAT, or LLVM text when enabled.
+///
+/// Uses the same session and source-name contract as `compile_target_result`. The output
+/// variant, not `CompileResult::success`, decides extraction; diagnostics accompanying matching
+/// output are not returned. Other targets are not text-extractable by this helper.
 ///
 /// # Errors
-///
-/// Returns joined diagnostic facts as a string when compilation fails.
+/// Returns joined diagnostic facts if output is absent, mismatched, or not one of the supported
+/// variants. The error can be empty if no diagnostics accompanied that result.
 pub fn compile_target_text(target: Target, name: &str, source: &str) -> Result<String, String> {
     let result = compile_target_result(target, name, source);
     match target_code(target, result.output) {
@@ -54,18 +79,23 @@ pub fn compile_target_text(target: Target, name: &str, source: &str) -> Result<S
     }
 }
 
-/// # Panics
+/// Require matching target text using `compile_target_text` and include diagnostic facts on failure.
 ///
-/// Panics when an assertion or unwrap path fails (test/helper utilities).
+/// # Panics
+/// Panics when compilation yields no extractable text, including an unsupported extraction target.
 #[must_use]
 pub fn compile_target_text_or_panic(target: Target, name: &str, source: &str) -> String {
     compile_target_text(target, name, source)
         .unwrap_or_else(|message| panic!("expected {target:?} text output, got diagnostics: {message}"))
 }
 
-/// # Panics
+/// Require `CompileResult::success()` to be false and return joined diagnostic facts.
 ///
-/// Panics when an assertion or unwrap path fails (test/helper utilities).
+/// This does not assert a particular issue, severity, or absence of output; callers must pin
+/// those properties separately. The string can be empty if the failed result has no diagnostics.
+///
+/// # Panics
+/// Panics when the driver reports successful compilation.
 #[must_use]
 pub fn compile_target_text_expect_failure(target: Target, name: &str, source: &str) -> String {
     let result = compile_target_result(target, name, source);
@@ -73,37 +103,41 @@ pub fn compile_target_text_expect_failure(target: Target, name: &str, source: &s
     diagnostic_facts_message(&result.diagnostics)
 }
 
-/// Compile source to WGSL text output.
+/// Compile as `wgsl.fab` in a Latin-reader session and retain WGSL code and reflection.
 ///
 /// # Errors
 ///
-/// Returns joined diagnostic facts as a string when compilation fails.
+/// Returns joined diagnostic facts if matching output is missing; this can be an empty string.
 #[cfg(feature = "mir-wgsl")]
 pub fn compile_wgsl_text_output(source: &str) -> Result<WgslTextOutput, String> {
     compile_target_typed_output(Target::MirWgsl, "wgsl.fab", source)
 }
 
-/// Compile source to WGSL text.
+/// Compile as `wgsl.fab` and keep only the WGSL code, discarding reflection.
 ///
 /// # Errors
 ///
-/// Returns joined diagnostic facts as a string when compilation fails.
+/// Returns joined diagnostic facts if matching output is missing; this can be an empty string.
 #[cfg(feature = "mir-wgsl")]
 pub fn compile_wgsl_text(source: &str) -> Result<String, String> {
     compile_wgsl_text_output(source).map(|output| output.code)
 }
 
-/// Compile source to Metal text output.
+/// Compile as `metal.fab` in a Latin-reader session and retain Metal code and reflection.
 ///
 /// # Errors
 ///
-/// Returns joined diagnostic facts as a string when compilation fails.
+/// Returns joined diagnostic facts if matching output is missing; this can be an empty string.
 #[cfg(feature = "mir-metal")]
 pub fn compile_metal_text_output(source: &str) -> Result<MetalTextOutput, String> {
     compile_target_typed_output(Target::MirMetal, "metal.fab", source)
 }
 
-/// Compile Metal text with the kernel safe switch enabled.
+/// Compile as `metal.fab` with Latin reader policy and safe-kernel instrumentation enabled.
+///
+/// # Errors
+///
+/// Returns diagnostic facts when compilation does not produce Metal text output, possibly empty.
 #[cfg(feature = "mir-metal")]
 pub fn compile_metal_text_output_with_safe_kernels(source: &str) -> Result<MetalTextOutput, String> {
     let session = crate::driver::Session::new(
@@ -120,34 +154,48 @@ pub fn compile_metal_text_output_with_safe_kernels(source: &str) -> Result<Metal
     }
 }
 
-/// Compile source to Metal text.
+/// Compile as `metal.fab` and keep only the Metal code, discarding reflection.
 ///
 /// # Errors
 ///
-/// Returns joined diagnostic facts as a string when compilation fails.
+/// Returns joined diagnostic facts if matching output is missing; this can be an empty string.
 #[cfg(feature = "mir-metal")]
 pub fn compile_metal_text(source: &str) -> Result<String, String> {
     compile_metal_text_output(source).map(|output| output.code)
 }
 
+/// Compile as `llvm.fab` in a Latin-reader session and require LLVM text output.
+///
+/// # Panics
+/// Panics if `compile_target_text` cannot extract LLVM text; includes diagnostic facts.
 #[cfg(feature = "mir-llvm")]
 #[must_use]
 pub fn compile_llvm_text(source: &str) -> String {
     compile_target_text_or_panic(Target::MirLlvm, "llvm.fab", source)
 }
 
+/// Compile as `wasm.fab` in a Latin-reader session and require WAT output, without encoding it.
+///
+/// # Panics
+/// Panics if `compile_target_text` cannot extract WAT; includes diagnostic facts.
 #[cfg(feature = "mir-wasm")]
 #[must_use]
 pub fn compile_wasm_text(source: &str) -> String {
     compile_target_text_or_panic(Target::MirWasm, "wasm.fab", source)
 }
 
+/// Require a failed Wasm compile of `wasm.fab` and return its diagnostic facts, possibly empty.
+///
+/// # Panics
+/// Panics if the driver reports success; callers still need to assert the intended refusal facts.
 #[cfg(feature = "mir-wasm")]
 #[must_use]
 pub fn compile_wasm_text_error(source: &str) -> String {
     compile_target_text_expect_failure(Target::MirWasm, "wasm.fab", source)
 }
 
+/// Preserve reflection by extracting a typed target output rather than only its text.
+/// A wrong or missing variant is an error even when there are no diagnostic facts to report.
 #[cfg(any(feature = "mir-wgsl", feature = "mir-metal"))]
 fn compile_target_typed_output<T>(target: Target, name: &str, source: &str) -> Result<T, String>
 where
@@ -160,6 +208,7 @@ where
     }
 }
 
+/// Extract only a feature-enabled variant matching `target`; `None` includes unsupported targets.
 fn target_code(target: Target, output: Option<Output>) -> Option<String> {
     match (target, output?) {
         #[cfg(feature = "mir-wgsl")]
@@ -174,8 +223,10 @@ fn target_code(target: Target, output: Option<Output>) -> Option<String> {
     }
 }
 
+/// Narrow variant conversion used to keep typed reflection in shader probe tests.
 #[cfg(any(feature = "mir-wgsl", feature = "mir-metal"))]
 trait TargetTextOutput: Sized {
+    /// Consume the matching variant; `None` denotes absent output or a different output family.
     fn from_output(output: Option<Output>) -> Option<Self>;
 }
 
@@ -216,27 +267,35 @@ use crate::test_support::test_span;
 
 // --- Scalar type constructors ---
 
+/// Intern the sized `Fractus/F32` semantic type in `types`, without attaching a layout.
 #[must_use]
 pub fn f32_type(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32))
 }
 
+/// Return the arena's unsized primitive `Fractus` type, not a sized `f32` cell.
 #[must_use]
 pub fn fractus_type(types: &TypeTable) -> MirType {
     MirType::semantic(types.primitive(Primitive::Fractus))
 }
 
+/// Intern the sized unsigned `Numerus/U32` semantic type, without attaching a layout.
 #[must_use]
 pub fn u32_type(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32))
 }
 
+/// Intern an atomic cell whose element is sized `Numerus/I32` in the same arena.
 #[must_use]
 pub fn atomic_i32_type(types: &mut TypeTable) -> MirType {
     let element = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
     MirType::semantic(types.atomic(element))
 }
 
+/// Intern a rank-one, four-element tensor with the requested sized numeric element.
+///
+/// The primitive/width pair is passed through unchanged; this helper does not check that it
+/// is a meaningful numeric combination or attach a device layout.
 #[must_use]
 pub fn rank1_tensor_type(types: &mut TypeTable, primitive: Primitive, width: NumericWidth) -> MirType {
     let element = types.sized_numeric(primitive, width);
@@ -244,7 +303,9 @@ pub fn rank1_tensor_type(types: &mut TypeTable, primitive: Primitive, width: Num
     MirType::semantic(types.tensor_with_shape(element, shape))
 }
 
-/// Returns `(tensor_type, element_type)` for rank-1 f32 tensor.
+/// Intern a rank-one, four-element `f32` tensor and return `(tensor_type, element_type)`.
+///
+/// Both semantic IDs belong to `types`; neither carries an explicit device layout.
 #[must_use]
 pub fn rank1_tf32_type(types: &mut TypeTable) -> (MirType, MirType) {
     let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
@@ -255,7 +316,10 @@ pub fn rank1_tf32_type(types: &mut TypeTable) -> (MirType, MirType) {
 
 // --- Place helpers ---
 
-/// Build the `local[index]` indexed place used by MIR shape tests.
+/// Build `local[index]` using an index read from another local in the same function.
+///
+/// This constructs syntax only: the caller must declare both locals, provide their types, and
+/// validate the projection. No bounds proof or element type is attached.
 #[must_use]
 pub fn indexed_local_place(local: MirLocalId, index: MirLocalId) -> MirPlace {
     MirPlace {
@@ -266,7 +330,12 @@ pub fn indexed_local_place(local: MirLocalId, index: MirLocalId) -> MirPlace {
 
 // --- Validation context builder ---
 
-/// Build a `MirValidationContext` with device-tensor layouts for every type.
+/// Borrow `types` into a validation context and replace inferred device views with handle layouts.
+///
+/// Each type whose default layout is a `DeviceView` receives a row-major device handle retaining
+/// its element and rank. Layout lookup failures and non-view types are silently skipped; this
+/// is not a guarantee that every type has a device layout. No interner, function signatures,
+/// or program validation is supplied.
 #[must_use]
 pub fn validation_with_device_tensor_layouts(types: &TypeTable) -> MirValidationContext<'_> {
     let mut validation = MirValidationContext::new(types);
@@ -282,6 +351,8 @@ pub fn validation_with_device_tensor_layouts(types: &TypeTable) -> MirValidation
         let MirLayoutKind::DeviceView(view) = layout.kind else {
             continue;
         };
+        // Device classification needs handle-backed views rather than the default host carrier.
+        // Restore the inferred element so the constructor's f32 seed cannot change tensor types.
         let mut handle = MirDeviceViewLayout::device_handle_row_major(MirScalarLayout::F32, view.rank);
         handle.element = view.element;
         validation
@@ -293,6 +364,12 @@ pub fn validation_with_device_tensor_layouts(types: &TypeTable) -> MirValidation
 
 // --- Kernel function factories ---
 
+/// Build raw function 8/source 10 with two tensor parameters and one index parameter.
+///
+/// Parameter locals are 0/1/2, all owned; block 0 has no statements and returns no value.
+/// Types must share an arena; use a vacuum `return_ty` for a valid bare return. The function
+/// has no stage/role metadata, extra storage, or validation proof. Fixed IDs must be remapped
+/// before combining independent fixtures.
 #[must_use]
 pub fn indexed_kernel_function(tensor_ty: MirType, index_ty: MirType, return_ty: MirType) -> MirFunction {
     MirFunction {
@@ -321,6 +398,11 @@ pub fn indexed_kernel_function(tensor_ty: MirType, index_ty: MirType, return_ty:
     }
 }
 
+/// Build raw function 9/source 11 with three tensor parameters and one index parameter.
+///
+/// Parameter locals are 0/1/2/3, all owned; block 0 has no statements and returns no value.
+/// Types must share an arena; use a vacuum `return_ty` for a valid bare return. No role/stage
+/// or validation proof is installed, and fixed IDs are not safe to concatenate across fixtures.
 #[must_use]
 pub fn multi_input_indexed_kernel_function(tensor_ty: MirType, index_ty: MirType, return_ty: MirType) -> MirFunction {
     MirFunction {
@@ -350,6 +432,11 @@ pub fn multi_input_indexed_kernel_function(tensor_ty: MirType, index_ty: MirType
     }
 }
 
+/// Build raw identity function 7/source 9 with one owned parameter in local 3.
+///
+/// Block 0 returns that parameter unchanged using `ty` for both input and result. The unusual
+/// local ID exercises slot identity independently of parameter order. No role or shader stage
+/// is inferred, and the caller owns arena coherence, validation, and avoiding fixed-ID collisions.
 #[must_use]
 pub fn kernel_function(ty: MirType) -> MirFunction {
     MirFunction {
@@ -379,6 +466,10 @@ pub fn kernel_function(ty: MirType) -> MirFunction {
 
 // --- Statement helpers ---
 
+/// Build a zero-argument GPU-builtin runtime call with no result destination.
+///
+/// `return_ty` is copied unchanged and must match the builtin in the validation context. The
+/// result is deliberately discarded; constructing the statement does not check target support.
 #[must_use]
 pub fn gpu_builtin_statement(builtin: MirKernelBuiltin, return_ty: MirType) -> MirStatement {
     MirStatement {
@@ -392,13 +483,14 @@ pub fn gpu_builtin_statement(builtin: MirKernelBuiltin, return_ty: MirType) -> M
 
 // --- Setup helpers ---
 
-/// Setup a simple f32 scalar kernel with default (1,1,1) dimensions.
+/// Derive storage-buffer reflection and a launch plan for the scalar identity fixture.
+///
+/// Returns the owning type arena, its `f32` type, reflection named `add_one`, and the derived
+/// plan with unit dimensions. The name is a reflection label: the fixture body is still identity.
+/// This describes a launch without validating the full program or allocating GPU resources.
 ///
 /// # Panics
-///
-/// Panics when the default kernel function does not form a storage-buffer
-/// kernel signature or does not yield kernel reflection (test/helper
-/// utilities).
+/// Panics if signature derivation or reflection construction rejects the fixture.
 #[must_use]
 pub fn setup_simple_kernel_reflection_launch_plan() -> (TypeTable, MirType, MirKernelReflection, MirKernelLaunchPlan) {
     let mut types = TypeTable::new();
@@ -412,7 +504,11 @@ pub fn setup_simple_kernel_reflection_launch_plan() -> (TypeTable, MirType, MirK
     (types, ty, reflection, launch)
 }
 
-/// Setup a sparse-group (groups 2 and 0) reflection with default (1,1,1) dimensions.
+/// Construct a launch plan with one f32 input in group 2 and one output in group 0.
+///
+/// Returns the owning type arena and plan derived from hand-built compute reflection with unit
+/// workgroup/dispatch dimensions. Both resources use binding 0 in their own group. Sparse,
+/// out-of-order groups are intentional; no MIR body is validated and no GPU resource is created.
 #[must_use]
 pub fn setup_sparse_group_launch_plan() -> (TypeTable, MirKernelLaunchPlan) {
     let mut types = TypeTable::new();
@@ -440,8 +536,10 @@ pub fn setup_sparse_group_launch_plan() -> (TypeTable, MirKernelLaunchPlan) {
     (types, launch)
 }
 
-/// The two sparse-group resource rows (input group 2, output group 0) shared by
-/// the launch-plan setup helpers.
+/// Input group 2 then output group 0, each binding 0 and exactly one four-byte f32 element.
+///
+/// No shape, source-local mapping, or stage I/O contract is attached. Keeping this order tests
+/// that consumers group by explicit group identity rather than resource-vector position.
 fn sparse_group_resources(element_ty: MirType) -> Vec<MirKernelResourceReflection> {
     vec![
         MirKernelResourceReflection {
@@ -481,7 +579,11 @@ fn sparse_group_resources(element_ty: MirType) -> Vec<MirKernelResourceReflectio
 
 // --- WebGPU probe setup (non-unit dispatch) ---
 
-/// Setup a sparse reflection with dispatch (3,2,1) for WebGPU adapter tests.
+/// Construct sparse-group compute reflection with dispatch and workgroup count `(3, 2, 1)`.
+///
+/// Returns the owning arena, its `f32` type, and reflection with a unit-size workgroup. Resources
+/// are the group-2 input/group-0 output pair, each one f32 element; no launch plan, program
+/// validation, host-tool validation, or actual dispatch is performed.
 #[must_use]
 pub fn setup_webgpu_probe_reflection() -> (TypeTable, MirType, MirKernelReflection) {
     let mut types = TypeTable::new();

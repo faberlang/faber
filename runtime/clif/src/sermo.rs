@@ -15,14 +15,58 @@
 //! Norma `IoFault` variant name) and the error path. The platform message
 //! never crosses.
 
+use crate::arena::ArenaPointer;
 use std::sync::Mutex;
 
 use faber_leaf::{self as leaf, Arg, LeafError, LeafErrorKind, Reply};
 
+/// The terminal builtin exit route. The shared `faber_leaf` registry does not
+/// claim it (`leaf::is_route` returns false), so the conversation serves it
+/// in-process exactly as the Rust runtime's builtin dispatch and the MIR
+/// runner's `Host::exit` do: it never replies, it ends the process.
+const EXIT_ROUTE: &str = "processus:exi";
+
+/// The builtin echo route. It is not a leaf either; the MIR runner answers it
+/// as its tier-2 builtin (the opener as one item) and the Rust runtime's
+/// builtin dispatch does the same in-process, so the conversation does too.
+const ECHO_ROUTE: &str = "runtime:echo";
+
+/// Whether the conversation itself serves `route` in-process, without a leaf.
+fn is_builtin_route(route: &str) -> bool {
+    route == EXIT_ROUTE || route == ECHO_ROUTE
+}
+
+/// The reply one echo opener value crosses as.
+///
+/// The runner's builtin answers the opener itself as the one item, so the
+/// reply keeps the argument's shape; a map's string rows cross as string
+/// replies. A conversation opened and never given an opener has no item.
+fn echo_reply(arg: &Arg) -> Reply {
+    match arg {
+        Arg::Nil => Reply::Nil,
+        Arg::Str(value) => Reply::Str(value.clone()),
+        Arg::Int(value) => Reply::Int(*value),
+        Arg::Float(value) => Reply::Float(*value),
+        Arg::Bool(value) => Reply::Bool(*value),
+        Arg::Bytes(value) => Reply::Bytes(value.clone()),
+        Arg::Strs(value) => Reply::Strs(value.clone()),
+        Arg::Map(rows) => Reply::Map(
+            rows.iter()
+                .map(|(name, value)| (name.clone(), Reply::Str(value.clone())))
+                .collect(),
+        ),
+        Arg::List(items) => Reply::List(items.iter().map(echo_reply).collect()),
+    }
+}
+
 /// A run-time opener value.
 ///
-/// The scalar subset a leaf slot reads. A leaf that wants a list, a map or
-/// raw bytes is not yet reachable from a CLIF conversation.
+/// The scalar subset a leaf slot reads, plus the two list shapes the Norma
+/// wrappers cross: a list of strings (`solum:iunge` parts, `processus:genera`
+/// argv) and a list of openers (`[path, data]` write pairs). A leaf that
+/// wants a map or raw bytes positionally reaches it through [`Opener::List`]
+/// (`[path, data]` with byte data) or the whole-opener byte rule in
+/// [`opener_arguments`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Opener {
     /// `nihil`.
@@ -33,6 +77,12 @@ pub enum Opener {
     Bool(bool),
     /// `textus`.
     Str(String),
+    /// A whole `lista<b8>`: one byte argument, not one per byte.
+    Bytes(Vec<u8>),
+    /// A list of strings: one `Strs` argument.
+    Strs(Vec<String>),
+    /// A list of openers: one positional list argument.
+    List(Vec<Opener>),
 }
 
 /// The leaf argument a scalar opener crosses as.
@@ -44,6 +94,9 @@ fn valor_to_arg(value: &Opener) -> Arg {
         Opener::Int(value) => Arg::Int(*value),
         Opener::Bool(value) => Arg::Bool(*value),
         Opener::Str(value) => Arg::Str(value.clone()),
+        Opener::Bytes(value) => Arg::Bytes(value.clone()),
+        Opener::Strs(value) => Arg::Strs(value.clone()),
+        Opener::List(value) => Arg::List(value.iter().map(valor_to_arg).collect()),
     }
 }
 
@@ -102,6 +155,9 @@ impl Fault {
 pub struct Conversation {
     route: String,
     opener: Vec<Arg>,
+    /// A valor opener may itself be a list; the leaf arguments have its outer
+    /// layer flattened, but the echo builtin must return that complete value.
+    echo_list: bool,
     served: Option<Result<Reply, Fault>>,
 }
 
@@ -112,6 +168,7 @@ impl Conversation {
         Self {
             route: route.to_owned(),
             opener: Vec::new(),
+            echo_list: false,
             served: None,
         }
     }
@@ -120,6 +177,7 @@ impl Conversation {
     #[must_use]
     pub fn with_opener(mut self, opener: &[Opener]) -> Self {
         self.opener = opener.iter().map(valor_to_arg).collect();
+        self.echo_list = opener.len() > 1;
         self.served = None;
         self
     }
@@ -128,6 +186,22 @@ impl Conversation {
     #[must_use]
     pub fn route(&self) -> &str {
         &self.route
+    }
+
+    /// The opener arguments this conversation will serve with.
+    #[must_use]
+    pub fn opener_arguments(&self) -> &[Arg] {
+        &self.opener
+    }
+
+    /// Reopen on explicit leaf arguments (the shape the valor opener export
+    /// decodes a boxed payload into).
+    #[must_use]
+    pub fn with_arguments(mut self, arguments: Vec<Arg>) -> Self {
+        self.opener = arguments;
+        self.echo_list = false;
+        self.served = None;
+        self
     }
 
     /// The reply, serving the leaf on the first call.
@@ -148,17 +222,19 @@ impl Conversation {
         }
     }
 
-    /// A unit reply.
+    /// A unit reply, consumed for effects only.
+    ///
+    /// The reply's shape never matters: the MIR runner's vacuum
+    /// materialization drains every content item and keeps `nihil`, so a
+    /// route that answers a value (`processus:lege` answers a carrier map a
+    /// proof deliberately discards) still drains. Only a leaf fault crosses.
     ///
     /// # Errors
     ///
     /// Returns the leaf fault, or a fail-closed fault naming the route when
-    /// the reply is not `nihil`.
+    /// no leaf owns it.
     pub fn unit(&mut self) -> Result<(), Fault> {
-        match self.materialize()? {
-            Reply::Unit => Ok(()),
-            _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
-        }
+        self.materialize().map(|_| ())
     }
 
     /// A `bivalens` reply.
@@ -200,6 +276,42 @@ impl Conversation {
         }
     }
 
+    /// A `lista<b8>` reply.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault naming the route when
+    /// the reply is not a byte list.
+    pub fn bytes(&mut self) -> Result<Vec<u8>, Fault> {
+        match self.materialize()? {
+            Reply::Bytes(value) => Ok(value.clone()),
+            _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
+        }
+    }
+
+    /// A list-of-strings reply.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault naming the route when
+    /// the reply is not a list of strings.
+    pub fn strs(&mut self) -> Result<Vec<String>, Fault> {
+        match self.materialize()? {
+            Reply::Strs(value) => Ok(value.clone()),
+            _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
+        }
+    }
+
+    /// The served reply itself, for open-data materialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault naming the route when
+    /// no leaf owns it.
+    pub fn reply(&mut self) -> Result<Reply, Fault> {
+        self.materialize().cloned()
+    }
+
     /// A `textus` reply.
     ///
     /// # Errors
@@ -209,17 +321,54 @@ impl Conversation {
     pub fn text(&mut self) -> Result<String, Fault> {
         match self.materialize()? {
             Reply::Str(value) => Ok(value.clone()),
+            // The runner expands `Strs` to successive text frames, and text
+            // materialization concatenates those frames without separators.
+            Reply::Strs(values) => Ok(values.concat()),
             _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
         }
     }
 
     /// Serve the route once.
+    ///
+    /// The terminal exit route is the process-ending builtin: the Rust runtime's
+    /// builtin dispatch and the runner's `Host::exit` end the process there,
+    /// so the conversation does too — flush the buffered output first, then
+    /// exit under the opener's code. A non-`numerus` opener fails closed. The
+    /// echo route is the other builtin: it answers in-process as well.
     fn open_reply(&self) -> Result<Reply, Fault> {
+        if self.route == EXIT_ROUTE {
+            return match self.opener.as_slice() {
+                [Arg::Int(code)] => {
+                    super::flush();
+                    #[allow(clippy::cast_possible_truncation)] // the runner's own crossing
+                    std::process::exit(*code as i32);
+                }
+                _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, EXIT_ROUTE)),
+            };
+        }
+        if let Some(reply) = self.open_builtin() {
+            return Ok(reply);
+        }
         match leaf::serve(&self.route, &self.opener) {
             Some(Ok(reply)) => Ok(reply),
             Some(Err(error)) => Err(Fault::from_leaf(&error)),
             None => Err(Fault::closed(LeafErrorKind::Unavailable, &self.route)),
         }
+    }
+
+    /// Serve one of the in-process builtins, `None` when the route is not one.
+    ///
+    /// The echo route answers the opener itself as the one item, exactly as
+    /// the MIR runner's tier-2 builtin and the Rust runtime's builtin dispatch
+    /// do.
+    fn open_builtin(&self) -> Option<Reply> {
+        if self.route == ECHO_ROUTE {
+            if self.echo_list {
+                return Some(Reply::List(self.opener.iter().map(echo_reply).collect()));
+            }
+            return Some(self.opener.first().map_or(Reply::Unit, echo_reply));
+        }
+        None
     }
 }
 
@@ -236,10 +385,16 @@ struct Slot {
 
 /// The process-global conversation table, indexed by its one-based handle.
 //
-// A slot is boxed so its address survives the table growing; every accessor
-// export takes this table shape.
-#[allow(clippy::vec_box)]
-static CONVERSATIONS: Mutex<Vec<Box<Slot>>> = Mutex::new(Vec::new());
+// The table records arena-owned slot addresses, never runtime objects. It is
+// cleared when a new program starts so stale handles cannot cross root arenas.
+static CONVERSATIONS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+pub(crate) fn reset_conversations() {
+    CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+}
 
 /// The slot a one-based handle names.
 ///
@@ -247,9 +402,11 @@ static CONVERSATIONS: Mutex<Vec<Box<Slot>>> = Mutex::new(Vec::new());
 // Read by the accessor exports of the next unit; the tests use it today. The
 // table stays a `Vec` so the open export can append to it.
 #[allow(dead_code, clippy::ptr_arg, clippy::vec_box)]
-fn slot(table: &mut Vec<Box<Slot>>, handle: i64) -> Option<&mut Slot> {
+fn slot(table: &mut Vec<usize>, handle: i64) -> Option<&mut Slot> {
     let index = usize::try_from(handle).ok()?.checked_sub(1)?;
-    table.get_mut(index).map(|slot| &mut **slot)
+    let slot = *table.get(index)? as *mut Slot;
+    // SAFETY: every entry is installed from a `Slot` allocated by the arena.
+    Some(unsafe { &mut *slot })
 }
 
 /// Reopen a slot on the opener values a leaf slot reads.
@@ -261,6 +418,116 @@ fn reopen(slot: &mut Slot, opener: &[Opener]) {
     slot.fault = None;
 }
 
+/// Reopen a slot on explicit leaf arguments (the decoded valor payload).
+fn reopen_arguments(slot: &mut Slot, arguments: Vec<Arg>, echo_list: bool) {
+    slot.conversation = Conversation::open(slot.conversation.route()).with_arguments(arguments);
+    slot.conversation.echo_list = echo_list;
+    slot.fault = None;
+}
+
+/// The positional leaf arguments a boxed opener payload carries.
+///
+/// Mirrors the MIR runner's `opener_leaf_args`: a whole `lista<b8>` payload
+/// (non-empty, every element a `b8` pattern) is one byte argument, any other
+/// list crosses positionally (one argument per element), and every other
+/// payload is its single argument. Elements no leaf argument can carry are
+/// dropped, exactly as the runner's `filter_map` drops them.
+fn opener_arguments(present: &super::Present) -> Vec<Arg> {
+    if present.tag == super::TAG_LIST {
+        let items = list_elements(present.bits);
+        let unboxed = items
+            .iter()
+            .map(|&(tag, bits)| unbox_open_element(tag, bits))
+            .collect::<Option<Vec<_>>>();
+        if let Some(elements) = unboxed.filter(|elements| {
+            !elements.is_empty() && elements.iter().all(|(tag, _)| *tag == super::TAG_BITS)
+        }) {
+            return vec![Arg::Bytes(
+                elements
+                    .iter()
+                    .map(|(_, bits)| u8::try_from(*bits).unwrap_or(0))
+                    .collect(),
+            )];
+        }
+        return items
+            .iter()
+            .filter_map(|(tag, bits)| element_arg(*tag, *bits))
+            .collect();
+    }
+    element_arg(present.tag, present.bits).into_iter().collect()
+}
+
+/// Remove the transparent open-data boxes before applying whole-byte-list detection.
+fn unbox_open_element(mut tag: i32, mut bits: i64) -> Option<(i32, i64)> {
+    while tag == super::TAG_OPT {
+        // SAFETY: a TAG_OPT element is null (nihil) or a live Present box
+        // created by the valor boxing path.
+        let present = unsafe { (bits as *const super::Present).as_ref() }?;
+        (tag, bits) = (present.tag, present.bits);
+    }
+    Some((tag, bits))
+}
+
+/// One leaf argument for a tagged list element (the runner's `value_to_arg`).
+fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
+    match tag {
+        super::TAG_INT => Some(Arg::Int(bits)),
+        super::TAG_BOOL => Some(Arg::Bool(bits != 0)),
+        super::TAG_TEXT => Some(Arg::Str(unsafe {
+            super::text_str(super::text_bytes(bits as *const u8)).into_owned()
+        })),
+        super::TAG_OPT => {
+            // SAFETY: a TAG_OPT element is null (nihil) or a live Present the
+            // valor boxing built; the runner's transparent valor crosses the
+            // same payload as its own value.
+            let present = unsafe { (bits as *const super::Present).as_ref() }?;
+            element_arg(present.tag, present.bits)
+        }
+        super::TAG_LIST => {
+            let items = list_elements(bits);
+            if items.iter().all(|(tag, _)| *tag == super::TAG_TEXT) {
+                return Some(Arg::Strs(
+                    items
+                        .iter()
+                        .map(|(_, bits)| unsafe {
+                            super::text_str(super::text_bytes(*bits as *const u8)).into_owned()
+                        })
+                        .collect(),
+                ));
+            }
+            // A nested list of byte-valued integers is one byte argument
+            // (the runner's `octeti_bytes` rule: `solum:funde` data arrives
+            // boxed inside a write pair).
+            let bytes = items
+                .iter()
+                .map(|(tag, bits)| match *tag {
+                    super::TAG_BITS | super::TAG_INT => u8::try_from(*bits).ok(),
+                    _ => None,
+                })
+                .collect::<Option<Vec<u8>>>();
+            if let Some(bytes) = bytes {
+                return Some(Arg::Bytes(bytes));
+            }
+            let inner = items
+                .iter()
+                .filter_map(|(tag, bits)| element_arg(*tag, *bits))
+                .collect();
+            Some(Arg::List(inner))
+        }
+        _ => None,
+    }
+}
+
+/// The tagged elements of a runtime list payload.
+///
+/// # Safety
+///
+/// `bits` is null or a live runtime list the valor boxing built.
+fn list_elements(bits: i64) -> &'static [(i32, i64)] {
+    // SAFETY: the caller guarantees the handle; a null handle has no elements.
+    unsafe { (bits as *const super::List).as_ref() }.map_or(&[], |list| list.items.as_slice())
+}
+
 /// Open a conversation on `route` and return its one-based handle.
 ///
 /// 0 is the fail-closed "no conversation" value: a null pointer, a negative
@@ -270,7 +537,11 @@ fn reopen(slot: &mut Slot, opener: &[Opener]) {
 ///
 /// When it is not null, `route` must point at `route_len` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn __faber_clif_v1_sermo_open(route: *const u8, route_len: i64) -> i64 {
+pub unsafe extern "C" fn __faber_clif_v1_sermo_open(
+    arena: *const super::Arena,
+    route: *const u8,
+    route_len: i64,
+) -> i64 {
     let Ok(length) = usize::try_from(route_len) else {
         return 0;
     };
@@ -281,16 +552,17 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open(route: *const u8, route_len:
     let Ok(route) = std::str::from_utf8(bytes) else {
         return 0;
     };
-    if !leaf::is_route(route) {
+    if !leaf::is_route(route) && !is_builtin_route(route) {
         return 0;
     }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    table.push(Box::new(Slot {
+    let slot = arena.put(Slot {
         conversation: Conversation::open(route),
         fault: None,
-    }));
+    });
+    table.push(slot as usize);
     i64::try_from(table.len()).unwrap_or(0)
 }
 
@@ -298,7 +570,7 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open(route: *const u8, route_len:
 ///
 /// An unknown handle is a no-op.
 #[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_set_opener_nil(handle: i64) {
+pub extern "C" fn __faber_clif_v1_sermo_set_opener_nil(_arena: *const super::Arena, handle: i64) {
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -312,7 +584,11 @@ pub extern "C" fn __faber_clif_v1_sermo_set_opener_nil(handle: i64) {
 ///
 /// An unknown handle is a no-op.
 #[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_set_opener_i64(handle: i64, value: i64) {
+pub extern "C" fn __faber_clif_v1_sermo_set_opener_i64(
+    _arena: *const super::Arena,
+    handle: i64,
+    value: i64,
+) {
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -321,16 +597,19 @@ pub extern "C" fn __faber_clif_v1_sermo_set_opener_i64(handle: i64, value: i64) 
     }
 }
 
-/// Reopen conversation `handle` with the `valor` payload as its only opener
-/// value. A null or unsupported value becomes `nihil`. An unknown handle is a
+/// Reopen conversation `handle` with the `valor` payload as its opener
+/// value. A null payload becomes `nihil`; a list payload crosses positionally
+/// (one leaf argument per element, a whole byte list as one byte argument);
+/// an unsupported scalar payload becomes `nihil`. An unknown handle is a
 /// no-op.
 ///
 /// # Safety
 ///
-/// `boxed` is null or points to a live `Present`; a `TAG_TEXT` payload must
-/// point to a well-formed runtime text.
+/// `boxed` is null or points to a live `Present`; a tagged payload must
+/// point to a well-formed runtime value of its tag.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
+    _arena: *const super::Arena,
     handle: i64,
     boxed: *const super::Present,
 ) {
@@ -340,21 +619,11 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
     let Some(open) = slot(&mut table, handle) else {
         return;
     };
-    let opener = if boxed.is_null() {
-        Opener::Nil
-    } else {
-        let present = unsafe { &*boxed };
-        match present.tag {
-            super::TAG_INT => Opener::Int(present.bits),
-            super::TAG_BOOL => Opener::Bool(present.bits != 0),
-            super::TAG_TEXT => Opener::Str(
-                unsafe { super::text_str(super::text_bytes(present.bits as *const u8)) }
-                    .into_owned(),
-            ),
-            _ => Opener::Nil,
-        }
+    let (arguments, echo_list) = match unsafe { boxed.as_ref() } {
+        Some(present) => (opener_arguments(present), present.tag == super::TAG_LIST),
+        None => (vec![Arg::Nil], false),
     };
-    reopen(open, &[opener]);
+    reopen_arguments(open, arguments, echo_list);
 }
 
 /// Materialize conversation `handle` as a `numerus`, or reply `fallback`.
@@ -364,7 +633,11 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
 /// leaf fault is recorded on the slot so the `failed` export reports it. An
 /// unknown handle returns `fallback` and records nothing.
 #[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_materialize_i64(handle: i64, fallback: i64) -> i64 {
+pub extern "C" fn __faber_clif_v1_sermo_materialize_i64(
+    _arena: *const super::Arena,
+    handle: i64,
+    fallback: i64,
+) -> i64 {
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -383,11 +656,357 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_i64(handle: i64, fallback: i
     }
 }
 
+/// Run one materialization on `open`, clearing or recording its fault.
+///
+/// The reply value is the caller's to shape; only the fault bookkeeping is
+/// shared, so every materialize export reports failures the same way.
+fn record<T>(
+    open: &mut Slot,
+    materialize: impl FnOnce(&mut Conversation) -> Result<T, Fault>,
+) -> Result<T, Fault> {
+    let served = materialize(&mut open.conversation);
+    match &served {
+        Ok(_) => open.fault = None,
+        Err(fault) => open.fault = Some(fault.clone()),
+    }
+    served
+}
+
+/// Materialize conversation `handle` as a `bivalens`, or reply `fallback`.
+///
+/// A successful call clears any recorded fault; a leaf fault is recorded on
+/// the slot. An unknown handle returns `fallback` and records nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_i8(
+    _arena: *const super::Arena,
+    handle: i64,
+    fallback: i8,
+) -> i8 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(open) = slot(&mut table, handle) else {
+        return fallback;
+    };
+    match record(open, Conversation::bool) {
+        Ok(value) => i8::from(value),
+        Err(_) => fallback,
+    }
+}
+
+/// Materialize conversation `handle` as a `fractus`, or reply `fallback`.
+///
+/// A successful call clears any recorded fault; a leaf fault is recorded on
+/// the slot. An unknown handle returns `fallback` and records nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_f64(
+    _arena: *const super::Arena,
+    handle: i64,
+    fallback: f64,
+) -> f64 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(open) = slot(&mut table, handle) else {
+        return fallback;
+    };
+    match record(open, Conversation::float) {
+        Ok(value) => value,
+        Err(_) => fallback,
+    }
+}
+
+/// Materialize conversation `handle` as a `textus`, or reply `fallback`.
+///
+/// Every element crosses as its text handle, so a caller's `⊥` recovery
+/// crosses as the text it lowered. A leaf fault is recorded on the slot and
+/// answers `fallback` (null is the empty text, the shape a fault-reporting
+/// crossing discards); an unknown handle answers `fallback` and records
+/// nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_text(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *const u8,
+) -> *const u8 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let text = match slot(&mut table, handle) {
+        Some(open) => record(open, Conversation::text).ok(),
+        None => None,
+    };
+    match text {
+        Some(text) => super::text_new(arena, text.as_bytes()),
+        None => fallback,
+    }
+}
+
+/// Materialize conversation `handle` as a `lista<b8>`.
+///
+/// Every element crosses as a `b8` pattern, the element carrier a byte
+/// literal lowers to, so list equality compares a leaf reply against source
+/// literals. A leaf fault is recorded on the slot and answers `fallback`
+/// (null is the empty list); an unknown handle answers `fallback` and
+/// records nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::List,
+) -> *mut super::List {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bytes = match slot(&mut table, handle) {
+        Some(open) => record(open, Conversation::bytes).ok(),
+        None => None,
+    };
+    let Some(bytes) = bytes else {
+        return fallback;
+    };
+    super::list_new_from(
+        arena,
+        &bytes
+            .iter()
+            .map(|byte| (super::TAG_BITS, i64::from(*byte)))
+            .collect::<Vec<(i32, i64)>>(),
+    )
+}
+
+/// Materialize conversation `handle` as a `lista<textus>`.
+///
+/// A leaf fault is recorded on the slot and answers `fallback` (null is the
+/// empty list); an unknown handle answers `fallback` and records nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::List,
+) -> *mut super::List {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let texts = match slot(&mut table, handle) {
+        Some(open) => record(open, Conversation::strs).ok(),
+        None => None,
+    };
+    let Some(texts) = texts else {
+        return fallback;
+    };
+    super::list_new_from(
+        arena,
+        &texts
+            .iter()
+            .map(|text| {
+                (
+                    super::TAG_TEXT,
+                    super::text_new(arena, text.as_bytes()) as i64,
+                )
+            })
+            .collect::<Vec<(i32, i64)>>(),
+    )
+}
+
+/// The tagged element one reply crosses as inside open data.
+///
+/// A `Unit` reply has no element (`None`): the runner's single-value
+/// materialization answers `nihil` when the stream carried no item, and its
+/// map materialization skips the entry. A `Nil` reply (SQL NULL) is a value,
+/// not an absence: it crosses as the none optional, `TAG_OPT` over a null
+/// payload, the shape every clif reader already answers as nihil.
+fn reply_element(arena: *const super::Arena, reply: &Reply) -> Option<(i32, i64)> {
+    // The replies cross as tagged bit patterns; the pointer and float bits
+    // reinterpreted as `i64` are the payload contract.
+    #[allow(clippy::cast_possible_wrap)]
+    match reply {
+        Reply::Unit => None,
+        Reply::Nil => Some((super::TAG_OPT, 0)),
+        Reply::Bool(value) => Some((super::TAG_BOOL, i64::from(*value))),
+        Reply::Int(value) => Some((super::TAG_INT, *value)),
+        Reply::Float(value) => Some((super::TAG_FLOAT, value.to_bits() as i64)),
+        Reply::Str(text) => Some((
+            super::TAG_TEXT,
+            super::text_new(arena, text.as_bytes()) as i64,
+        )),
+        Reply::Bytes(bytes) => Some((super::TAG_LIST, byte_list(arena, bytes) as i64)),
+        Reply::Strs(texts) => Some((super::TAG_LIST, text_list(arena, texts) as i64)),
+        Reply::Map(fields) => Some((super::TAG_MAP, reply_map(arena, fields) as i64)),
+        Reply::List(items) => {
+            let elements = items
+                .iter()
+                .filter_map(|item| {
+                    Some(match reply_element(arena, item)? {
+                        // The nihil element already is the none box; boxing
+                        // it again would cross a present wrapper the
+                        // runner's `Value::Nil` item never carries.
+                        none @ (super::TAG_OPT, 0) => none,
+                        (tag, bits) => (
+                            super::TAG_OPT,
+                            arena.put(super::Present { tag, bits }) as i64,
+                        ),
+                    })
+                })
+                .collect::<Vec<(i32, i64)>>();
+            Some((
+                super::TAG_LIST,
+                super::list_new_from(arena, &elements) as i64,
+            ))
+        }
+    }
+}
+
+fn byte_list(arena: *const super::Arena, bytes: &[u8]) -> *mut super::List {
+    super::list_new_from(
+        arena,
+        &bytes
+            .iter()
+            .map(|byte| (super::TAG_BITS, i64::from(*byte)))
+            .collect::<Vec<(i32, i64)>>(),
+    )
+}
+
+fn text_list(arena: *const super::Arena, texts: &[String]) -> *mut super::List {
+    super::list_new_from(
+        arena,
+        &texts
+            .iter()
+            .map(|text| {
+                (
+                    super::TAG_TEXT,
+                    super::text_new(arena, text.as_bytes()) as i64,
+                )
+            })
+            .collect::<Vec<(i32, i64)>>(),
+    )
+}
+
+fn reply_map(arena: *const super::Arena, fields: &[(String, Reply)]) -> *mut super::Map {
+    let map = super::__faber_clif_v1_map_new(arena, 0);
+    for (key, value) in fields {
+        // A `Unit` value has no element and keeps no entry, matching the
+        // runner's map materialization; a `Nil` value (SQL NULL) keeps its
+        // entry as the nihil element.
+        let Some((tag, bits)) = reply_element(arena, value) else {
+            continue;
+        };
+        let key_text = super::text_new(arena, key.as_bytes());
+        // SAFETY: `map` is a live map this module just created.
+        unsafe {
+            super::__faber_clif_v1_map_set(arena, map, super::TAG_TEXT, key_text as i64, tag, bits);
+        }
+    }
+    map
+}
+
+/// Materialize conversation `handle` as a `valor` (open data).
+///
+/// The reply crosses as its tagged payload; a map reply (`solum:status`,
+/// `processus:captura`, the `processus:lege` carrier) is the runtime map
+/// boxed under the map tag, the shape the `valor ↦ tabula` unboxing reads. A
+/// leaf fault is recorded on the slot and answers `fallback`; an unknown
+/// handle answers `fallback` and records nothing. A `Nil` reply (SQL NULL)
+/// crosses as the none valor regardless of the fallback — NULL is a value,
+/// not a fault.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_valor(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::Present,
+) -> *mut super::Present {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(open) = slot(&mut table, handle) else {
+        return fallback;
+    };
+    match record(open, Conversation::reply) {
+        Ok(reply) => match reply_element(arena, &reply) {
+            // The nihil element (SQL NULL) reads back as the none valor —
+            // the null box, the value the runner's single-value
+            // materialization answers. Boxing it would cross a present
+            // wrapper around a none.
+            Some((super::TAG_OPT, 0)) | None => std::ptr::null_mut(),
+            Some((tag, bits)) => arena.put(super::Present { tag, bits }),
+        },
+        Err(_) => fallback,
+    }
+}
+
+/// A runtime map of `text -> text` entries, the fault record's carrier.
+fn text_map(arena: *const super::Arena, entries: &[(&str, &str)]) -> *mut super::Map {
+    let map = super::__faber_clif_v1_map_new(arena, 0);
+    for (key, value) in entries {
+        let key_text = super::text_new(arena, key.as_bytes());
+        let value_text = super::text_new(arena, value.as_bytes());
+        // SAFETY: `map` is a live map this module just created.
+        unsafe {
+            super::__faber_clif_v1_map_set(
+                arena,
+                map,
+                super::TAG_TEXT,
+                key_text as i64,
+                super::TAG_TEXT,
+                value_text as i64,
+            );
+        }
+    }
+    map
+}
+
+/// The recorded fault of conversation `handle` as the two-entry `kind`/`path`
+/// record, boxed as open data — the crossing record every failable
+/// materialization returns on its error channel.
+///
+/// Answers null when the slot recorded no fault or the handle is unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_fault_record(
+    arena: *const super::Arena,
+    handle: i64,
+) -> *mut super::Present {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(fault) = slot(&mut table, handle).and_then(|open| open.fault.clone()) else {
+        return std::ptr::null_mut();
+    };
+    let map = text_map(
+        arena,
+        &[("kind", fault.kind_name()), ("path", fault.path())],
+    );
+    arena.put(super::Present {
+        tag: super::TAG_MAP,
+        bits: map as i64,
+    })
+}
+
+/// The recorded fault of conversation `handle` as its message text
+/// (`"<kind> <path>"`, or the kind alone when the path is empty) — the same
+/// two facts the MIR runner's fault message joins.
+///
+/// Answers an empty text when the slot recorded no fault or the handle is
+/// unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_fault_message(
+    arena: *const super::Arena,
+    handle: i64,
+) -> *const u8 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let message = match slot(&mut table, handle).and_then(|open| open.fault.clone()) {
+        Some(fault) if fault.path().is_empty() => fault.kind_name().to_owned(),
+        Some(fault) => format!("{} {}", fault.kind_name(), fault.path()),
+        None => String::new(),
+    };
+    super::text_new(arena, message.as_bytes())
+}
+
 /// Drain conversation `handle` as a raw unit reply. A successful call clears
 /// any recorded fault; a leaf fault is recorded on the slot. An unknown handle
 /// is a no-op and records nothing.
 #[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_drain(handle: i64) {
+pub extern "C" fn __faber_clif_v1_sermo_drain(_arena: *const super::Arena, handle: i64) {
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -403,7 +1022,7 @@ pub extern "C" fn __faber_clif_v1_sermo_drain(handle: i64) {
 /// Whether conversation `handle` is in a failed state: 1 when its slot has a
 /// recorded fault, or when the handle is unknown (fail closed), else 0.
 #[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_failed(handle: i64) -> i8 {
+pub extern "C" fn __faber_clif_v1_sermo_failed(_arena: *const super::Arena, handle: i64) -> i8 {
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -436,6 +1055,7 @@ fn raw(bytes: &[u8], out_len: Option<&mut i64>) -> *const u8 {
 /// When it is not null, `out_len` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_sermo_fault_kind(
+    _arena: *const super::Arena,
     handle: i64,
     out_len: *mut i64,
 ) -> *const u8 {
@@ -459,6 +1079,7 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_fault_kind(
 /// When it is not null, `out_len` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_sermo_fault_path(
+    _arena: *const super::Arena,
     handle: i64,
     out_len: *mut i64,
 ) -> *const u8 {

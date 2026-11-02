@@ -91,7 +91,7 @@ incipit {
         .expect("concrete generic backward reduction should analyze cleanly");
 
     let lowered = expect_codegen_ok(
-        lower_mir_with_context_for_target(&mut analysis, false),
+        lower_mir_with_context_for_target(&mut analysis, false, crate::driver::DeviceMode::Explicit),
         "concrete generic backward reduction should finalize after bundle application",
     );
     assert!(
@@ -387,7 +387,7 @@ incipit {
     let mut analysis = analyze_source(&session, "generic_unroll_lane_sum.fab", source, AnalyzeRequest::default())
         .expect("generic full-prefix range must analyze after concrete specialization");
     let lowered = expect_codegen_ok(
-        lower_mir_with_context_for_target(&mut analysis, false),
+        lower_mir_with_context_for_target(&mut analysis, false, crate::driver::DeviceMode::Explicit),
         "generic full-prefix range must reach the concrete backward companion",
     );
     let names = mir_function_names(lowered.validated.program(), &lowered.interner);
@@ -749,7 +749,7 @@ functio inner(tensor<f32, [2,2]> a, tensor<f32, [2,2]> b) → tensor<f32, [2,2]>
     let mut analysis = analyze_source(&session, "local_helper_backward.fab", source, AnalyzeRequest::default())
         .expect("local helper backward should analyze cleanly");
     let lowered = expect_codegen_ok(
-        lower_mir_with_context_for_target(&mut analysis, false),
+        lower_mir_with_context_for_target(&mut analysis, false, crate::driver::DeviceMode::Explicit),
         "local helper backward should lower after bundle application",
     );
     let table = lowered
@@ -876,7 +876,7 @@ incipit {
     let mut analysis = analyze_source(&session, "generic_primal_and_companion.fab", &source, AnalyzeRequest::default())
         .expect("a concrete caller of a generic primal and its companion should analyze");
     let lowered = expect_codegen_ok(
-        lower_mir_with_context_for_target(&mut analysis, false),
+        lower_mir_with_context_for_target(&mut analysis, false, crate::driver::DeviceMode::Explicit),
         "a concrete caller of a generic primal and its companion should lower",
     );
     let names = mir_function_names(lowered.validated.program(), &lowered.interner);
@@ -911,7 +911,7 @@ incipit {
     )
     .expect("a concrete caller of a generic primal and its companion should analyze");
     let lowered = expect_codegen_ok(
-        lower_mir_with_context_for_target(&mut analysis, false),
+        lower_mir_with_context_for_target(&mut analysis, false, crate::driver::DeviceMode::Explicit),
         "a concrete caller of a generic primal and its companion should lower",
     );
     let names = mir_function_names(lowered.validated.program(), &lowered.interner);

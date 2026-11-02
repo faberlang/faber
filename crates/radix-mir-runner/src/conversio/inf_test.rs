@@ -27,7 +27,7 @@ fn textus_to_inf(text: String) -> Result<Value, RunnerError> {
             recovery: None,
             struct_defaults: vec![],
         },
-        Value::Str(text),
+        Value::Str(text.into()),
         Span::default(),
     )
 }

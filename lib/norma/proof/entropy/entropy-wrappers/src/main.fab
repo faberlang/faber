@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # norma:random wrapper routes: seed, random_float and uuid. Only properties
 # that hold for every draw are asserted (range, shape, seeded replay).
 import from "norma:random" random
@@ -15,12 +14,10 @@ main {
     random.seed(11)
     assert random.random_float() ≡ first
     assert random.random_float() ≡ second
-
     let string id ← random.uuid()
     assert id.length() ≡ 36
     assert (id.slice(8, 9) ⊥ "") ≡ "-"
     assert (id.slice(14, 15) ⊥ "") ≡ "4"
     assert id ≢ random.uuid()
-
     print "entropy-wrappers-ok"
 }

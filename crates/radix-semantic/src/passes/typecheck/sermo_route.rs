@@ -1,4 +1,4 @@
-//! `sermo<O, R>` conversation typing (DECISIONS D6.11, D6.12; delivery U10).
+//! `sermo<O, R>` conversation typing.
 //!
 //! A route served by a Faber `@ ad` handler visible to this module (its own
 //! handlers plus those of the files it imports) types its `ad` call site as
@@ -23,6 +23,11 @@
 //! ([`crate::builtins::frame_types::erase_conversation_type`]), so the HIR
 //! every backend reads carries the unchanged `sermo` carrier and frames still
 //! carry `valor` on the wire.
+//!
+//! Input is the module's HIR items plus the resolver's imported-route table;
+//! route collection runs once before body checking, and the call, conversion
+//! and inference checkers then query the shapes through the helpers below.
+//! Failures are named diagnostics; nothing here reads files or runs tools.
 
 use super::TypeChecker;
 use crate::builtins::frame_types;
@@ -31,13 +36,22 @@ use frame_types::SermoShape;
 use radix_hir::{HirExpression, HirItemKind, HirModule};
 use radix_lexer::Symbol;
 
+/// The written opener is not assignable to the handler's parameter type.
 pub(super) const ISSUE_AD_ROUTE_OPENER_TYPE_MISMATCH: &str = "ad_route_opener_type_mismatch";
+/// The handler takes an opener but the call site supplies none.
 pub(super) const ISSUE_AD_ROUTE_OPENER_MISSING: &str = "ad_route_opener_missing";
+/// The call supplies an opener to a handler that takes none.
 pub(super) const ISSUE_AD_ROUTE_OPENER_UNEXPECTED: &str = "ad_route_opener_unexpected";
+/// `sermo<O, R> ↦ T` with `T` neither `R` nor `lista<R>`.
 pub(super) const ISSUE_SERMO_REPLY_TYPE_MISMATCH: &str = "sermo_reply_type_mismatch";
+/// A written `s.tuus<T>()` / `s.meus<T>()` payload that is not the
+/// conversation's `R` / `O`.
 pub(super) const ISSUE_SERMO_VIEW_TYPE_MISMATCH: &str = "sermo_view_type_mismatch";
+/// `meus.sink` toward a Faber handler: handlers cannot read later frames.
 pub(super) const ISSUE_AD_HANDLER_SEND_CLOSED: &str = "ad_handler_send_closed";
+/// A bare `sermo` flowing into a `sermo<O, R>` slot.
 pub(super) const ISSUE_SERMO_TYPED_FROM_UNTYPED: &str = "sermo_typed_from_untyped";
+/// Two typed conversations whose `O`/`R` arguments disagree.
 pub(super) const ISSUE_SERMO_TYPE_ARGUMENTS_MISMATCH: &str = "sermo_type_arguments_mismatch";
 
 /// Conversation types of one tier-1 route, as the caller sees them.
@@ -49,10 +63,13 @@ pub struct AdRouteTypes {
     pub reply: TypeId,
 }
 
-/// Direction of a `sermo` view method on a typed conversation.
+/// Which side of a typed conversation a view method reads: `tuus` carries
+/// the reply payload `R`, `meus` the opener payload `O`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SermoView {
+    /// `s.tuus<T>()`: each item frame back, typed `R`.
     Tuus,
+    /// `s.meus<T>()`: what the caller sends, typed `O`.
     Meus,
 }
 
@@ -85,6 +102,9 @@ impl TypeChecker<'_> {
             else {
                 continue;
             };
+            // A handler without a parameter still opens with `nihil`, and a
+            // handler without a return still replies with `vacuum`, so every
+            // route entry carries both argument types.
             let opener = func.params.first().map_or(nihil, |param| param.ty);
             let reply = func.ret_ty.unwrap_or(vacuum);
             self.ad_routes.insert(route, AdRouteTypes { opener, reply });
@@ -92,6 +112,12 @@ impl TypeChecker<'_> {
     }
 
     /// Type `ad '<route>' (opener)`.
+    ///
+    /// A route with a known handler gets `sermo<O, R>` after the opener is
+    /// checked against `O`. An unknown route keeps bare `sermo`, and its
+    /// opener (when written) is checked against `valor` under the stream
+    /// opener issue. When the `sermo` builtin itself is not registered the
+    /// call reports a missing annotation and types as `ignotum`.
     pub(super) fn check_ad_expr(
         &mut self,
         route: Symbol,
@@ -147,6 +173,8 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Emit a route diagnostic: the issue plus the route's spelling as a
+    /// named argument, so tests assert identity rather than message text.
     fn ad_route_error(&mut self, issue: &'static str, route: Symbol, span: radix_lexer::Span) {
         let mut error = crate::SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
             .with_arg("issue", issue);
@@ -272,8 +300,8 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Named errors for conversation assignability (§2.3): bare `sermo` does
-    /// not flow into `sermo<O, R>`, and two typed conversations must agree.
+    /// Named errors for conversation assignability: bare `sermo` does not
+    /// flow into `sermo<O, R>`, and two typed conversations must agree.
     /// Typed-to-bare falls through to ordinary struct acceptance. Returns
     /// the error type when a diagnostic was emitted.
     pub(super) fn sermo_assign_precheck(

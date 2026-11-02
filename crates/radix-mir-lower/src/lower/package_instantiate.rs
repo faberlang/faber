@@ -1,12 +1,22 @@
-//! Package-link instantiation of leftover generic `Definition` callees.
+//! Specializes generic MIR calls after package identities and arenas have been merged.
 //!
-//! Unit lowering keys instances by [`MirMonomorphizationKey`] `(source,
-//! type_args, shape_args)` and then drops the generic template. Package
-//! linking previously re-identified every instance by `function.source`
-//! alone, so `_sgd_family<[2,2]>` and `_sgd_family<[8,8]>` collapsed and
-//! the caller's arguments were checked against the first signature. This
-//! pass keeps the templates, rebuilds the shape-discriminating index, and
-//! instantiates any shape the defining unit never called.
+//! Unit lowering in `monomorphize` retains generic templates separately from executable functions.
+//! This pass reconstructs existing instance keys from signatures, clones missing type/shape instances,
+//! and rewrites matching `Definition` calls to function IDs. Shape arguments are part of instance
+//! identity: a source `DefId` alone cannot distinguish two specializations of the same template.
+//!
+//! Inputs must already share the merged program's definition, function, type/index, and symbol
+//! namespaces. Ordered generic declarations, struct fields, tensor-policy facts, and device routes
+//! accompany the templates; this file does not perform import resolution or arena remapping. It
+//! finalizes new instances' types and shape constants, resolves available tensor policies, propagates
+//! device metadata, then delegates device-call composition to `crate::fragment_composition`.
+//!
+//! Results are instance records and, for device-aware entry points, imported-device registrations.
+//! They are not a validation token: the caller in `radix-program/src/mir/lower.rs` rebuilds the
+//! validation context and `ValidatedMir`. Empty templates bypass all work, including composition.
+//! Binding, substitution, policy, and composition failures return `MirError` values; mutation of the
+//! program, type table, and metadata is not rolled back on error. No files are read or written and no
+//! tools or program bodies are executed; composition uses its active thread-local/default budget.
 
 use super::{
     MirError, MirGenericParam, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider, MirTensorEdgePolicySelector,
@@ -34,46 +44,40 @@ use radix_semantic::{IndexExpr, IndexId, Primitive, Type, TypeId, TypeTable};
 use radix_types::RuntimeExtentId;
 use std::collections::HashMap;
 
+/// Limit checked before creating a generic instance; existing instances do not consume this budget.
+/// The pending-function count includes synthetic helpers already created during specialization.
 const MAX_PACKAGE_MONOMORPHIZATIONS: usize = 64;
+/// Shared diagnostic for shape constants still present after the final pass over new functions.
 const UNRESOLVED_SHAPE_SIZE_SURVIVOR: &str = "unresolved shape-size constant survives monomorphization";
-/// Named fail-closed reason for a signature-only imported device import
-/// (DFV2-3 (e)): the role fact alone never admits the instance.
+/// Stable issue for a signature-only device import: a role alone cannot supply a composable body.
 const IMPORTED_DEVICE_BODY_MISSING: &str = "imported_device_body_missing";
-/// Named fail-closed reason for an imported device instantiation whose size
-/// bindings cannot be resolved from the use site (SGR-U0): a device entry
-/// admits only concrete instances, so an unbound shape parameter is a
-/// classified rejection, never a silent provider fallback.
+/// Stable issue for an imported device key without resolvable bindings or a formal runtime witness.
+/// Such a failure must not silently fall back to provider dispatch.
 const IMPORTED_DEVICE_BINDINGS_UNRESOLVED: &str = "imported_device_bindings_unresolved";
-/// Named fail-closed reason for a consumer-local role disagreeing with an
-/// imported route's contract on one merged source (CDC-1): the composition
-/// role map is one authority, so a contradictory join is a wiring defect,
-/// never a silent override (same defect class as
-/// `imported_device_entry_role_conflict`, at the composition seam).
+/// Stable issue for contradictory consumer-local and imported roles on the same merged source.
+/// Composition must use one role authority rather than silently overwriting either fact.
 const CONSUMER_DEVICE_ROLE_CONFLICT: &str = "consumer_device_role_conflict";
 
-/// One resolved imported-device route (DFV2-3 transport): the provider-route
-/// identity plus the v2 device contract carried from the exporting module's
-/// file interface through the consumer link.
+/// Provider identity and device contract carried from an export interface into package linking.
 ///
-/// Role and body travel together by construction — the contract carries the
-/// explicit body channel — so the composition unit (DFV2-4) can never observe
-/// a role fact without its body availability.
+/// The contract preserves role, visibility, and explicit body availability together. A route can
+/// describe a missing body; its presence alone does not authorize instantiation. This carrier does
+/// not load or validate a canonical body artifact.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportedDeviceRoute {
-    /// Canonical provider-route identity: product, module path, verb.
+    /// Provider product, ordered module-path segments, and exported function name, not a local ID.
     pub identity: MirExternalFunctionIdentity,
-    /// v2 device fact (role, launch visibility) + explicit body channel.
+    /// Exported role, launch visibility, and body channel; `Missing` is retained for rejection at use.
     pub contract: InterfaceDeviceContract,
 }
 
 impl ImportedDeviceRoute {
-    /// Build the consumer-side routes for one imported module's file
-    /// interface: every function export that carries a device contract.
+    /// Collect routes for all function exports carrying a device contract in `interface`.
     ///
-    /// Non-device exports are not routes. A device export with a missing
-    /// body channel stays a route (carrying [`InterfaceDeviceContract`]'s
-    /// `Missing` state) so the consumer fails closed on it instead of
-    /// silently losing the device fact.
+    /// `product` and `module_segments` identify the provider, not the importing module. Non-function
+    /// and non-device exports are skipped; an empty result means no qualifying exports. Export-map
+    /// iteration order is retained, with no sorting guarantee. Contracts are cloned unchanged,
+    /// including a `Missing` body channel, so later use can fail closed rather than lose the role.
     #[must_use]
     pub fn from_interface(product: &str, module_segments: &[String], interface: &FileInterface) -> Vec<Self> {
         interface
@@ -96,10 +100,11 @@ impl ImportedDeviceRoute {
             .collect()
     }
 
-    /// Whether `interface` exports a device function with an error channel
-    /// (a `⇥` kernel). A unit that imports one must deliver kernel faults at
-    /// handled-block boundaries, exactly as for a `⇥` kernel it declares
-    /// itself; without this, every call to the imported kernel syncs.
+    /// Whether any function export has both a device contract and an alternate-exit type.
+    ///
+    /// Import lowering in `lower/context.rs` uses this to enable handled-block fault delivery,
+    /// avoiding synchronization at every imported failable device call. The predicate does not
+    /// inspect device role, visibility, or body availability; an empty interface returns `false`.
     #[must_use]
     pub fn interface_has_failable_kernel(interface: &FileInterface) -> bool {
         interface.exports.values().any(|export| {
@@ -111,7 +116,10 @@ impl ImportedDeviceRoute {
         })
     }
 
-    /// Stable display key for diagnostics: `product::module::verb`.
+    /// Format the provider route for diagnostics, joining module segments with `::`.
+    ///
+    /// This is display text, not an escaping or identity codec. An empty module path still leaves
+    /// both separators around its empty component.
     #[must_use]
     pub fn display_key(&self) -> String {
         format!(
@@ -123,71 +131,85 @@ impl ImportedDeviceRoute {
     }
 }
 
-/// Consumer-side index of imported device functions, keyed by the merged
-/// program's template source `DefId` (DFV2-3 transport input).
+/// Imported device routes keyed by generic-template source in the merged `DefId` namespace.
 ///
-/// Package linking rewrites each unit's generic-template sources to synthetic
-/// defs; the linking layer joins those defs to routes here. DFV2-3 supplies
-/// the index and the request semantics; DFV2-4 consumes the resolved routes.
+/// The package linker joins import identities to remapped template sources before building this
+/// index. An empty index means no imported device roles are supplied; consumer-local roles remain
+/// separate inputs to composition. This map does not check body availability or role consistency.
 #[derive(Debug, Clone, Default)]
 pub struct ImportedDeviceIndex {
     by_source: FxHashMap<DefId, ImportedDeviceRoute>,
 }
 
 impl ImportedDeviceIndex {
-    /// Index routes by their merged template source def.
+    /// Collect routes whose keys already use the merged program's template-source namespace.
+    ///
+    /// For duplicate sources the last route wins; callers must establish that this is the intended
+    /// route, since conflicting duplicates are not diagnosed here. Empty input builds an empty map.
     #[must_use]
     pub fn from_routes(routes: impl IntoIterator<Item = (DefId, ImportedDeviceRoute)>) -> Self {
         Self { by_source: routes.into_iter().collect() }
     }
 
-    /// The route registered for one imported template source, if any.
+    /// Borrow the route for a merged template source, or `None` when it is not indexed.
+    ///
+    /// `Some` does not imply that the route has a composable body.
     #[must_use]
     pub fn get(&self, source: DefId) -> Option<&ImportedDeviceRoute> {
         self.by_source.get(&source)
     }
 
-    /// All indexed routes with their template sources (composition input).
+    /// Borrow all source/route pairs for composition, in unspecified hash-map order.
     pub fn iter(&self) -> impl Iterator<Item = (&DefId, &ImportedDeviceRoute)> {
         self.by_source.iter()
     }
 }
 
-/// One concrete imported device instance registered for the consumer (DFV2-3
-/// transport output).
+/// Record of an imported device instance selected for a rewritten consumer call.
 ///
-/// Design §6: a concrete instantiation of a generic `@ nucleum` function
-/// registers the instance as a device function of the compiling unit. The
-/// concrete device-call composition (DFV2-4) consumes these as its input; a
-/// `Canonical` body channel rides through unchanged.
+/// Registrations are deduplicated by specialization key within one pass and include reused
+/// instances as well as newly cloned ones. The route is cloned unchanged, including a canonical
+/// body channel. This is provenance, not a validation proof; composition may subsequently prune an
+/// inlined helper from the program.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportedDeviceRegistration {
-    /// Concrete instantiation key (source + type/shape args).
+    /// Merged source plus ordered type and canonicalized shape arguments that identify the instance.
     pub key: MirMonomorphizationKey,
-    /// Concrete instance function in the merged program.
+    /// Function ID selected before composition; an inlined helper need not survive pruning.
     pub function: MirFunctionId,
-    /// The imported-device route the instance was admitted under.
+    /// Imported provider identity and contract used to admit this call's instance.
     pub route: ImportedDeviceRoute,
 }
 
-/// Merged struct metadata for typing projected operands during package
-/// generic instantiation (`layer.ln1` on an applied nominal needs the field
-/// type substituted by the applied size args, not the container type).
+/// Borrowed, merged struct facts used to recover field-projected call-argument types.
+///
+/// All definitions, field/parameter symbols, and types must belong to the same merged namespaces as
+/// the program and its arenas. Applied structs need their arguments substituted into the field
+/// type: using the container type as a generic witness would bind the wrong specialization.
+/// Missing metadata yields no field witness, not a guessed type.
 pub struct PackageStructMetadata<'a> {
+    /// Declared field types by struct definition and field symbol, before applied-argument binding.
     pub struct_fields: &'a HashMap<DefId, HashMap<radix_lexer::Symbol, MirType>>,
+    /// Generic parameter names in declaration order, paired with an applied struct's type/size args.
+    /// An absent entry leaves the declared field type unchanged; an empty list binds no arguments.
     pub struct_type_params: &'a HashMap<DefId, Vec<radix_lexer::Symbol>>,
 }
 
-/// Instantiate remaining generic `Definition` callees in a merged package
-/// program, distinguishing instances by [`MirMonomorphizationKey`] shape args.
+/// Specialize matching generic `Definition` calls without supplying device or tensor-policy facts.
 ///
-/// Existing instances (from the defining unit's own calls) are indexed by
-/// binding the template against their concrete param types. Missing shapes
-/// clone the kept template. New instances are shape-finalized before return.
+/// `program`, retained `templates`, ordered `generic_params`, and optional struct metadata must
+/// already use `types` and `interner` in the merged namespaces. `None` for struct metadata disables
+/// field-projection witnesses. Existing instances with recoverable keys are reused; missing keys
+/// clone templates. The returned records include indexed existing instances, not just new clones,
+/// and their order is not an API guarantee. Unmatched definition callees are left alone.
+///
+/// This wrapper supplies empty device inputs and discards registrations. See
+/// [`instantiate_merged_generic_calls_with_tensor_edge_policy`] for mutation and validation duties.
+/// Empty templates return an empty vector without processing the program.
 ///
 /// # Errors
-/// Returns [`MirError`] when a call site cannot bind, a template is missing,
-/// substitution fails, or a shape-size scalar survives finalization.
+/// Returns collected [`MirError`] values for binding, substitution, finalization, or initial ID
+/// allocation failures. No rollback is provided; failure does not leave a validated program.
 pub fn instantiate_merged_generic_calls(
     program: &mut MirProgram,
     templates: &[MirFunction],
@@ -210,29 +232,22 @@ pub fn instantiate_merged_generic_calls(
     .map(|(monomorphizations, _)| monomorphizations)
 }
 
-/// Device-aware package-link instantiation (DFV2-3 transport + DFV2-4
-/// composition, CDC-1 consumer-local union).
+/// Specialize package generic calls and compose device calls using an initially empty metadata map.
 ///
-/// Beyond [`instantiate_merged_generic_calls`], every concrete instantiation
-/// of an indexed imported device function is registered for the consumer
-/// ([`ImportedDeviceRegistration`]), a signature-only imported device import
-/// fails closed with the named `imported_device_body_missing` reason before
-/// composition (the role bit alone never validates the call), and the merged
-/// program's device calls — imported instance bodies calling other imported
-/// device functions and consumer-local device callers calling imported
-/// instances — compose here, between shape finalization and the caller's
-/// `ValidatedMir` rebuild. The composition's role and launch-entry inputs are
-/// the merged union of the imported routes and the consumer units' own device
-/// roles and public Kernel launch sources (CDC-1, leaf-tail union design
-/// ruling 2026-08-27), so consumer-local-only packages reach compose; a
-/// consumer-local role that disagrees with a route contract on one source
-/// fails closed with `consumer_device_role_conflict`.
+/// Uses the merged input contract of [`instantiate_merged_generic_calls`]. Imported routes and
+/// consumer-local roles are keyed by merged source `DefId`; `consumer_launch_entries` identifies
+/// local launchable sources that composition must retain. Imported public kernels join those
+/// entries. The returned pair contains instance records and deduplicated imported registrations;
+/// either can be empty. Only instances selected by rewritten calls are registered.
+///
+/// This wrapper cannot preserve pre-existing function metadata, including source-less device
+/// closures. Use [`instantiate_merged_generic_calls_with_devices_and_metadata`] when such rows must
+/// cross this boundary. Empty templates bypass composition even if roles were supplied.
 ///
 /// # Errors
-/// Returns [`MirError`] when a call site cannot bind, a template is missing,
-/// substitution fails, a shape-size scalar survives finalization, an
-/// imported device function has no usable body channel, the role union is
-/// contradictory, or composition rejects a cycle or expansion budget.
+/// In addition to binding, substitution, finalization, and initial ID allocation errors, rejects
+/// missing imported bodies, contradictory local/imported roles, and composition failures such as
+/// cycles or exceeded expansion budgets. Mutations are not rolled back.
 #[allow(clippy::type_complexity)]
 pub fn instantiate_merged_generic_calls_with_devices(
     program: &mut MirProgram,
@@ -260,12 +275,22 @@ pub fn instantiate_merged_generic_calls_with_devices(
     )
 }
 
-/// Device-aware package-link instantiation with the lowered function metadata
-/// carrier. Production package linking uses this entry point so source-derived
-/// visibility and source-less synthetic closure identity survive the generic
-/// instantiation/composition boundary.
+/// Specialize and compose with caller-owned device metadata and no portable tensor-policy facts.
+///
+/// Uses the merged input and device-role contracts of [`instantiate_merged_generic_calls_with_devices`].
+/// Metadata keys must share the program/templates' function-ID namespace. Template rows are copied
+/// to source-backed instances that lack a row, and synthetic closure rows remain explicit inputs
+/// to composition. The map is updated in place; it is not rebuilt from role bits.
+///
+/// This wrapper supplies empty tensor-policy metadata with resolution required; it cannot discover
+/// omitted deferred-site facts. Package callers carrying limes metadata must instead use
+/// [`instantiate_merged_generic_calls_with_tensor_edge_policy`]. The returned pair has the same
+/// meaning as the device-aware wrapper; it is not validated MIR.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns the binding, substitution, shape, initial ID allocation, device-admission, role-conflict,
+/// and composition errors of [`instantiate_merged_generic_calls_with_tensor_edge_policy`]. Mutated
+/// state, including metadata, is not rolled back.
 #[allow(clippy::type_complexity)]
 pub fn instantiate_merged_generic_calls_with_devices_and_metadata(
     program: &mut MirProgram,
@@ -295,19 +320,38 @@ pub fn instantiate_merged_generic_calls_with_devices_and_metadata(
     )
 }
 
-/// Package-link instantiation with portable tensor edge-policy facts.
+/// Specialize merged generic calls, resolve portable tensor policies, and compose device calls.
 ///
-/// Early package append steps may defer a custom limes instance until its
-/// provider module is linked. The final package pass sets
-/// `require_tensor_edge_resolution` and fails closed if any concrete limes
-/// site still has no provider or callback target.
+/// All MIR and side tables must already be remapped to one definition/function namespace, type and
+/// index arena, and interner. Each source-backed template needs its ordered generic declaration;
+/// the pass does not diagnose every missing table entry or validate unrelated definition calls.
+/// `struct_metadata == None` disables field witnesses. Device routes, local roles, launch entries,
+/// and function metadata follow [`instantiate_merged_generic_calls_with_devices_and_metadata`].
+///
+/// Tensor-policy metadata identifies template sites by source and destination temporary and
+/// provides checked policy/element/rank matches. With `require_tensor_edge_resolution == false`, a
+/// new instance lacking a provider or linked callback can be deferred without a diagnostic, leaving
+/// its call as a definition callee. This does not suppress malformed-site or ambiguous-provider
+/// errors. An already-concrete instance with a recoverable key cannot defer its recorded policy
+/// sites. The final package pass supplies `true` so missing providers and callbacks are errors too.
+///
+/// On success, new instances have concrete generic types and no surviving shape-size constants.
+/// The first result vector includes reconstructable existing instances and newly created generic
+/// instances; synthetic helpers are not separate monomorphization records. The second registers
+/// imported instances selected by calls, once per key. Ordering is not guaranteed, and composition
+/// may prune inlined functions after these records are made. Empty templates return two empty
+/// vectors without touching the program or composing device calls.
+///
+/// Program bodies, `types`, and device metadata are mutated in place, with no rollback on error.
+/// Successful return is not full MIR validation: the caller must rebuild its validation context and
+/// obtain a fresh `ValidatedMir` before execution or emission.
 ///
 /// # Errors
-/// Returns [`MirError`] when a call site cannot bind, a template is missing,
-/// substitution fails, a shape-size scalar survives finalization, an imported
-/// device function has no usable body channel, the role union is
-/// contradictory, the MIR function id space is exhausted, or composition
-/// rejects a cycle or expansion budget.
+/// Returns [`MirError`] values for incompatible or unresolved witnesses, initial function-ID
+/// allocation exhaustion, substitution failures, unresolved shape constants or deferred vector
+/// operations, missing/ambiguous tensor policies or callbacks, unusable imported bodies, conflicting
+/// device roles, or device composition failures (including cycles and expansion limits). Some
+/// failures stop at a phase boundary rather than collecting diagnostics from all later phases.
 #[allow(clippy::type_complexity)]
 pub fn instantiate_merged_generic_calls_with_tensor_edge_policy(
     program: &mut MirProgram,
@@ -435,14 +479,10 @@ pub fn instantiate_merged_generic_calls_with_tensor_edge_policy(
         .collect::<Vec<_>>();
     device_function_metadata.extend(created_metadata);
 
-    // DFV2-4 merged-pipeline composition: after shapes finalize, imported
-    // device instances are device functions of this program (routes carry
-    // role + launch visibility), so their device calls compose before the
-    // caller rebuilds `ValidatedMir`. CDC-1: the consumer units' own device
-    // roles and public Kernel launch sources join the same inputs — the
-    // leaf-tail union — so a consumer-local device caller's imported-instance
-    // call composes in this one pass, and consumer-local-only packages
-    // (no imported routes) reach compose. Empty union composes nothing.
+    // Compose only after shapes finalize: inlining must see the concrete signatures and bodies.
+    // Imported and consumer-local roles share one map so a local caller of an imported instance
+    // participates in the same pass, even when there are no imported routes. Contradictory facts
+    // are errors, not an invitation to choose one authority. An empty role union needs no work.
     let mut device_roles = consumer_roles
         .iter()
         .map(|(def, role)| (*def, *role))
@@ -509,32 +549,63 @@ fn mir_role(role: InterfaceDeviceRole) -> radix_mir::MirDeviceRole {
     }
 }
 
+/// Mutable workspace for one package specialization pass, not a validated-program carrier.
+///
+/// The entry points above initialize coherent merged arenas and indexes, then index existing
+/// instances, rewrite calls through a worklist, append clones, and finalize before composition.
+/// Direct users of the public fields must preserve those same namespace and index relationships;
+/// in particular, type/index handles are arena-local and newly minted function IDs must not alias
+/// retained templates or metadata. Public helpers append diagnostics and can leave partial edits.
 pub struct PackageInstantiate<'a> {
+    /// Merged semantic type/index arena; finalization and field substitution may intern new entries.
     pub types: &'a mut TypeTable,
+    /// Interner owning every symbol in the templates, generic declarations, and metadata.
     pub interner: &'a Interner,
+    /// Field-typing facts in the merged namespace; `None` disables field-projection witnesses.
     pub struct_metadata: Option<&'a PackageStructMetadata<'a>>,
+    /// Retained source-backed generic bodies keyed by their merged source, not by function ID.
     pub templates: FxHashMap<DefId, MirFunction>,
-    /// Source-less synthetic functions that still contain generic params,
-    /// keyed by their lowered function id.
+    /// Source-less, parameter-bearing helper bodies keyed by original lowered function ID.
+    /// Concrete parents clone these on demand rather than call a still-generic helper.
     pub synthetic_templates: FxHashMap<MirFunctionId, MirFunction>,
+    /// Mixed type/shape declarations in source order for each merged generic source.
     pub generic_params: FxHashMap<DefId, Vec<MirGenericParam>>,
+    /// Deferred limes sites keyed by template source and the template-local destination temp ID.
     pub tensor_limes_templates: FxHashMap<(DefId, radix_mir::MirTempId), MirTensorLimesTemplate>,
+    /// Checked portable policy providers; an empty list supplies no candidates for limes resolution.
     pub tensor_edge_policy_providers: Vec<MirTensorEdgePolicyProvider>,
+    /// Source-to-function lookup captured from the input program for custom policy callbacks.
+    /// This is not an instance index: a generic source can have several concrete functions.
     pub function_ids_by_source: FxHashMap<DefId, MirFunctionId>,
+    /// Whether missing policy providers/callbacks are errors rather than deferrable new instances.
+    /// Ambiguity and malformed sites remain errors regardless of this flag.
     pub require_tensor_edge_resolution: bool,
+    /// Reusable instance IDs indexed by source plus ordered type and canonical shape arguments.
+    /// Only instances whose bindings can be recovered enter this index.
     pub instance_index: FxHashMap<MirMonomorphizationKey, MirFunctionId>,
+    /// Records for indexed existing and newly created generic instances, excluding synthetic helpers.
+    /// Their functions can later be pruned by composition; this vector is not a liveness table.
     pub monomorphizations: Vec<MirMonomorphization>,
+    /// Next candidate function ID, initially above program, template, and metadata keys.
+    /// Direct callers must reserve sufficient ID headroom for all clones made by the pass.
     pub next_id: MirFunctionId,
+    /// Accumulated lowering diagnostics; an empty vector is not proof of whole-program validity.
     pub errors: Vec<MirError>,
+    /// Pending generic instances and specialized synthetic helpers, appended after call rewriting.
+    /// Keeping these separate preserves the input program's function index during the worklist.
     pub created: Vec<MirFunction>,
-    /// Imported device functions indexed by template source (DFV2-3).
+    /// Imported routes keyed by merged template source, used for admission and registration.
     pub imported_devices: ImportedDeviceIndex,
-    /// Concrete imported device instances registered for the consumer.
+    /// Imported instances selected for calls during this pass, with unchanged provider contracts.
     pub device_registrations: Vec<ImportedDeviceRegistration>,
-    /// Registration dedupe guard: one registration per monomorphization key.
+    /// Keys already registered in `device_registrations`; both collections start empty together.
     pub registered_device_keys: FxHashSet<MirMonomorphizationKey>,
 }
 
+/// Function-local types plus assignment-value types seen while scanning call sites.
+///
+/// Each pending call owns a snapshot so later rewriting cannot change its witness environment.
+/// This is a lightweight lookup, not a replacement for the validator's value-order checks.
 #[derive(Clone)]
 struct FunctionTypeScope {
     locals: FxHashMap<radix_mir::MirLocalId, MirType>,
@@ -543,6 +614,7 @@ struct FunctionTypeScope {
 }
 
 impl FunctionTypeScope {
+    /// Seed storage types from local/temp declarations; assignment values are added during scanning.
     fn from_function(function: &MirFunction) -> Self {
         Self {
             locals: function
@@ -560,9 +632,15 @@ impl FunctionTypeScope {
     }
 }
 
+/// Owned call-site snapshot used after borrowing the caller has ended.
+///
+/// The block/statement positions are vector offsets, not MIR IDs. Bodies must not be reordered
+/// between collection and rewrite; only the callee is patched. Destinations supply return/error
+/// witnesses when the argument list alone cannot bind every generic parameter.
 struct PendingCall {
     function: MirFunctionId,
     block_index: usize,
+    /// `Some` identifies a statement call; `None` selects the block's `TryCall` terminator.
     statement_index: Option<usize>,
     destination: Option<MirPlace>,
     error_place: Option<MirPlace>,
@@ -573,18 +651,20 @@ struct PendingCall {
     scope: FunctionTypeScope,
 }
 
-/// A-133: outcome of an explicit size witness lookup in package linking.
-/// `Found` carries the resolved index; `MissingReported` means the lookup
-/// already pushed the more specific diagnostic, so the caller must not repeat
-/// it; `MissingUnreported` leaves the kind-mismatch diagnostic to the caller,
-/// so one failed argument reports exactly once.
+/// Size-witness lookup result separates success from ownership of a failure diagnostic.
+/// This prevents a failed explicit argument from reporting both lookup and kind-mismatch errors.
 enum ExplicitShapeWitness {
+    /// Existing index-arena witness, possibly forwarded from the calling instance.
     Found(radix_semantic::IndexId),
+    /// Lookup already recorded the specific error; the caller must not add another one.
     MissingReported,
+    /// No size marker was recognized; the caller supplies the kind-mismatch diagnostic.
     MissingUnreported,
 }
 
 impl PackageInstantiate<'_> {
+    /// Reconstruct reusable keys from non-generic source-backed functions with retained templates.
+    /// Functions without recoverable keys are skipped, leaving final validity to the caller.
     fn index_existing_instances(&mut self, functions: &[MirFunction]) {
         for function in functions {
             let Some(source) = function.source else {
@@ -605,6 +685,9 @@ impl PackageInstantiate<'_> {
         }
     }
 
+    /// Resolve deferred policies in already-concrete instances before collecting calls.
+    /// Unlike a pending new clone, an unresolved existing body cannot simply be omitted, so even
+    /// a provider deferral without a specific diagnostic becomes a validation error here.
     fn resolve_existing_tensor_limes(&mut self, functions: &mut [MirFunction]) {
         for function in functions {
             let Some(source) = function.source else {
@@ -634,6 +717,9 @@ impl PackageInstantiate<'_> {
         }
     }
 
+    /// Infer a specialization key by binding template parameters and return type to a concrete body.
+    /// `None` means a template/declaration/binding was unavailable or incompatible; no diagnostic is
+    /// added here. Shape parameters must resolve without a parent instance and are canonicalized.
     fn key_from_instance(&mut self, function: &MirFunction) -> Option<MirMonomorphizationKey> {
         let source = function.source?;
         let template = self.templates.get(&source)?.clone();
@@ -677,6 +763,8 @@ impl PackageInstantiate<'_> {
         Some(MirMonomorphizationKey { source, type_args, shape_args })
     }
 
+    /// Visit each concrete input or newly created function once, following newly specialized callees.
+    /// New bodies stay outside `program.functions` until rewriting finishes, keeping its index valid.
     fn rewrite_program(&mut self, program: &mut MirProgram) {
         // One index per scope: `program.functions` is frozen for the whole
         // loop; newly created instances ride `self.created` until the caller
@@ -724,6 +812,8 @@ impl PackageInstantiate<'_> {
         }
     }
 
+    /// Snapshot ordinary and failable definition calls only when their source has a kept template.
+    /// Assignment-value types are recorded before calls are captured; unrelated callees are ignored.
     fn collect_calls(&self, function: &MirFunction) -> Vec<PendingCall> {
         let mut calls = Vec::new();
         let mut scope = FunctionTypeScope::from_function(function);
@@ -776,6 +866,9 @@ impl PackageInstantiate<'_> {
         calls
     }
 
+    /// Combine explicit arguments, concrete return/argument witnesses, and an error-place witness.
+    /// Still-generic actual types cannot improve the binding and are ignored. `None` prevents the
+    /// rewrite; it can mean missing declaration metadata, a diagnostic, or tensor-policy deferral.
     fn instantiate_call(&mut self, call: &PendingCall) -> Option<MirFunctionId> {
         let template = self.templates.get(&call.source)?.clone();
         let params = self.generic_params.get(&call.source)?.clone();
@@ -863,6 +956,9 @@ impl PackageInstantiate<'_> {
         self.ensure_instance(&template, &key, &type_bindings, call.span)
     }
 
+    /// Partition explicit arguments by the size marker, preserving order within each parameter kind.
+    /// An omitted kind is inferred later; a supplied kind must cover every parameter of that kind.
+    /// Returns `false` after recording an arity, unresolved-witness, or kind-mismatch diagnostic.
     fn bind_explicit_type_args(
         &mut self,
         params: &[MirGenericParam],
@@ -877,10 +973,8 @@ impl PackageInstantiate<'_> {
         }
         let type_params: Vec<_> = params.iter().filter(|param| !param.is_shape).collect();
         let shape_params: Vec<_> = params.iter().filter(|param| param.is_shape).collect();
-        // The explicit list binds by marker: a `size` argument (a NATURAL or
-        // shape spelling, or a caller-owned symbolic `Param` the calling
-        // instance's shape bindings resolve, GSF-1) binds the next magnitudo
-        // param, every other argument the next Typus param.
+        // Size markers encode literals, literal shapes, or caller-owned symbolic parameters.
+        // They must bind shape declarations rather than consume slots in the type-argument list.
         let (type_args, size_args): (Vec<MirType>, Vec<MirType>) = explicit
             .iter()
             .copied()
@@ -939,6 +1033,7 @@ impl PackageInstantiate<'_> {
         self.explicit_size_of(concrete).is_some()
     }
 
+    /// Decode a size marker carried as a lowered `Type::Param`; ordinary types yield `None`.
     fn explicit_size_of(&self, concrete: MirType) -> Option<radix_types::ExplicitSize<'_>> {
         let Type::Param(sym) = self.types.get(concrete.semantic_id()) else {
             return None;
@@ -946,13 +1041,10 @@ impl PackageInstantiate<'_> {
         radix_types::parse_explicit_size(self.interner.resolve(*sym))
     }
 
-    /// Index witness of an explicit `size` argument: a NATURAL maps to its
-    /// literal index, a bracketed shape to its tuple of literals, and a
-    /// caller-owned symbolic `size` param resolves through the calling
-    /// instance's shape bindings (GSF-1 forwarding — package instances are
-    /// concretized at creation, so the parent map is authoritative at bind
-    /// time). Anything else fails closed so wrong-kind rejection is
-    /// preserved.
+    /// Resolve an explicit size marker through existing literal/shape indices or parent bindings.
+    /// No new literal index is interned here. The parent instance's binding is authoritative for
+    /// symbolic forwarding; an absent marker leaves reporting to the caller, while a missing
+    /// literal witness or parent binding records its own diagnostic.
     fn explicit_shape_witness(
         &mut self,
         concrete: MirType,
@@ -999,6 +1091,22 @@ impl PackageInstantiate<'_> {
         }
     }
 
+    /// Build an instance key from bindings in the merged type/index arena and interner.
+    ///
+    /// `params` must be the ordered declarations for `source`. Type and shape arguments are emitted
+    /// into separate vectors, each in its declaration order; an empty declaration list gives empty
+    /// argument vectors. Shape bindings resolve through `parent_shapes` and are canonicalized so
+    /// structurally equal arena indices reuse one key.
+    ///
+    /// Runtime shapes naming caller-formal parameter axes retain that identity. Other runtime
+    /// extents use the declaration's stable `runtime_witness`, rather than specializing by a local
+    /// runtime value. This helper checks binding availability, not full type concreteness or MIR
+    /// validity, and does not create an instance or mutate the type arena.
+    ///
+    /// # Errors
+    /// Returns `None` and appends a diagnostic at `span` if a required binding cannot resolve or a
+    /// runtime shape lacks a formal witness. Indexed imports use the
+    /// `imported_device_bindings_unresolved` issue; other sources leave the issue string empty.
     pub fn key_from_bindings(
         &mut self,
         source: DefId,
@@ -1008,9 +1116,8 @@ impl PackageInstantiate<'_> {
         parent_shapes: &MirShapeBindings,
         span: Span,
     ) -> Option<MirMonomorphizationKey> {
-        // SGR-U0 fail-closed classification: an imported device route whose
-        // bindings do not resolve carries the stable issue identity, not the
-        // generic unresolved-parameter prose alone.
+        // Imported routes need a stable failure identity for admission errors, independent of
+        // the diagnostic's prose. Local unresolved bindings keep the generic classification.
         let issue = if self.imported_devices.get(source).is_some() {
             IMPORTED_DEVICE_BINDINGS_UNRESOLVED.to_owned()
         } else {
@@ -1036,16 +1143,10 @@ impl PackageInstantiate<'_> {
                     super::index_contains_runtime_extent(self.types, bound, &mut FxHashSet::default());
                 let concrete = if contains_runtime {
                     if runtime_extents_are_caller_formal_axes(self.types, bound, &mut FxHashSet::default()) {
-                        // A nested size-generic call: package linking pre-resolves
-                        // forwarded size args through the calling instance's shape
-                        // bindings, so the binding already names the caller's own
-                        // formal tensor axes. Key by it — per-caller instances whose
-                        // signatures match the caller's argument types — mirroring
-                        // the same-unit monomorphizer (GSF-1), which keys nested
-                        // calls by the parent-resolved extent. Collapsing to the
-                        // callee's formal witness here would validate every caller
-                        // whose argument sits at a different parameter slot as a
-                        // type mismatch.
+                        // Forwarded shapes already name the calling instance's formal axes.
+                        // Preserve them, as the unit monomorphizer does: replacing them with
+                        // the callee's formal witness would give callers with different
+                        // parameter slots instance signatures that mismatch their arguments.
                         Some(bound)
                     } else {
                         param.runtime_witness
@@ -1078,6 +1179,8 @@ impl PackageInstantiate<'_> {
         Some(MirMonomorphizationKey { source, type_args, shape_args })
     }
 
+    /// Recover the caller's shape environment from its recorded key and ordered declarations.
+    /// A non-instance or a source without declarations has an empty forwarding environment.
     fn instance_shape_bindings(&self, function: MirFunctionId) -> MirShapeBindings {
         let Some(monomorphization) = self
             .monomorphizations
@@ -1097,8 +1200,8 @@ impl PackageInstantiate<'_> {
             .collect()
     }
 
-    /// Concrete shape bindings for one monomorphization key: shape params in
-    /// declaration order paired with the key's shape args.
+    /// Pair declared shape parameters with key arguments, in shape-declaration order.
+    /// Missing declarations return an empty map; missing arguments are left unbound for later checks.
     fn shape_bindings_from_key(&self, key: &MirMonomorphizationKey) -> MirShapeBindings {
         let mut shape_bindings = MirShapeBindings::default();
         let Some(params) = self.generic_params.get(&key.source) else {
@@ -1115,6 +1218,10 @@ impl PackageInstantiate<'_> {
         shape_bindings
     }
 
+    /// Admit an imported body before reusing or cloning an instance, then register selected imports.
+    /// New clones undergo type substitution, helper specialization, policy resolution, and shape
+    /// finalization before entering the key index. `None` leaves the caller unchanged; policy
+    /// deferral can do so without a diagnostic. Allocation/substitution edits are not rolled back.
     fn ensure_instance(
         &mut self,
         template: &MirFunction,
@@ -1122,9 +1229,8 @@ impl PackageInstantiate<'_> {
         type_bindings: &MirGenericBindings,
         span: Span,
     ) -> Option<MirFunctionId> {
-        // DFV2-3 fail-closed gate: an imported device function with no usable
-        // body channel (signature-only, or an incompatible artifact) is never
-        // instantiated — the role bit alone does not validate the call.
+        // Check body availability even for a reusable instance: an indexed function ID must not
+        // bypass the import contract. A role fact alone cannot authorize device composition.
         if let Some(route) = self.imported_devices.get(key.source)
             && !route.contract.is_composable()
         {
@@ -1189,13 +1295,12 @@ impl PackageInstantiate<'_> {
         Some(id)
     }
 
-    /// Specialize call sites whose callee is a synthetic, param-bearing
-    /// helper (`source == None`). `substitute_function` leaves
-    /// `MirCallee::Function(_)` untouched (`substitute_callee` only rewrites
-    /// `Definition` callees), so a generic instance would otherwise call a
-    /// helper whose `Convert` still names `T`. Each offending helper is
-    /// cloned once per instance, substituted, recursively specialized, and
-    /// registered under a fresh id; the original param-bearing helper stays.
+    /// Specialize direct calls to parameter-bearing synthetic helpers (`source == None`).
+    /// Ordinary substitution leaves function-ID callees untouched, which could leave a concrete
+    /// parent calling a helper whose conversion still names a type parameter. A per-body map
+    /// reuses repeated direct targets while each helper clone recursively specializes its own
+    /// callees. Original generic helpers remain in the program. This recursive walk has no
+    /// in-progress cycle guard; acyclicity of generated helper graphs is not verified.
     fn specialize_synthetic_callees(
         &mut self,
         function: &mut MirFunction,
@@ -1220,6 +1325,9 @@ impl PackageInstantiate<'_> {
         true
     }
 
+    /// Redirect one direct helper call, cloning and finalizing the helper when not yet cached.
+    /// Other callee kinds and functions absent from `synthetic_templates` need no rewrite. The cache
+    /// is populated after recursion succeeds, and shape bindings here are empty rather than inherited.
     fn specialize_synthetic_callee(
         &mut self,
         callee: &mut MirCallee,
@@ -1265,6 +1373,10 @@ impl PackageInstantiate<'_> {
         true
     }
 
+    /// Replace each recorded limes site's policy with one uniquely matching portable provider.
+    /// Rank must survive substitution; custom callbacks must already have linked function IDs.
+    /// `false` means diagnostic failure or, when allowed, a missing-provider/callback deferral.
+    /// Earlier sites may already have been rewritten when a later site fails.
     fn resolve_tensor_limes_for_instance(
         &mut self,
         key: &MirMonomorphizationKey,
@@ -1397,9 +1509,8 @@ impl PackageInstantiate<'_> {
         true
     }
 
-    /// Register one concrete imported device instance for the consumer
-    /// (DFV2-3 (b)). No-op for local (non-imported) templates; one
-    /// registration per monomorphization key.
+    /// Record an admitted imported instance once per key; local templates require no registration.
+    /// Existing instances selected by new calls follow the same path as newly created ones.
     fn register_device_instance(&mut self, key: &MirMonomorphizationKey, function: MirFunctionId) {
         let Some(route) = self.imported_devices.get(key.source).cloned() else {
             return;
@@ -1411,6 +1522,20 @@ impl PackageInstantiate<'_> {
             .push(ImportedDeviceRegistration { key: key.clone(), function, route });
     }
 
+    /// Substitute available generic types in a function without performing shape finalization.
+    ///
+    /// `function` and symbol-keyed `bindings` must use this workspace's merged arenas. Updates
+    /// signature/storage/value types, runtime return and conversion payload types, aggregate types,
+    /// and definition-callee type arguments. Direct function-ID callees are not specialized here.
+    /// Marked size arguments remain symbolic for the later call rewrite's parent-shape lookup.
+    ///
+    /// The type arena is read-only during this helper. A well-formed instantiation absent from the
+    /// arena is left unchanged for shape-aware finalization to intern, so `true` does not establish
+    /// that all generic parameters are gone. Neither body validation nor constant folding occurs.
+    ///
+    /// # Errors
+    /// Returns `false` and appends the generic substitution diagnostic at `span` for a failure
+    /// other than missing interned metadata. Prior changes to `function` are not rolled back.
     pub fn substitute_function(
         &mut self,
         function: &mut MirFunction,
@@ -1496,16 +1621,14 @@ impl PackageInstantiate<'_> {
         true
     }
 
+    /// Substitute only definition-callee type arguments; direct function IDs have no payload types.
     fn substitute_callee(&mut self, callee: &mut MirCallee, bindings: &MirGenericBindings, span: Span) -> bool {
         let MirCallee::Definition { type_args, .. } = callee else {
             return true;
         };
         for type_arg in type_args {
-            // GSF-1: a marked size argument stays a symbolic `Param` in
-            // callee type args — the package rewrite resolves it through the
-            // calling instance's shape bindings. Substituting it here would
-            // reject the caller-owned magnitudo symbol as an unresolved type
-            // parameter.
+            // The call rewrite resolves marked sizes through the calling instance's shape map.
+            // Treating the marker as a type parameter here would reject valid symbolic forwarding.
             if self.explicit_arg_is_size(*type_arg) {
                 continue;
             }
@@ -1517,6 +1640,8 @@ impl PackageInstantiate<'_> {
         true
     }
 
+    /// Read-only type substitution; missing interned metadata defers to shape-aware finalization.
+    /// Other generic errors append a diagnostic and return `None`.
     fn substitute_ty(&mut self, ty: MirType, bindings: &MirGenericBindings, span: Span) -> Option<MirType> {
         if !type_contains_param(self.types, ty.semantic_id()) {
             return Some(ty);
@@ -1538,6 +1663,8 @@ impl PackageInstantiate<'_> {
         }
     }
 
+    /// Patch either an input function through the frozen index or a not-yet-appended clone.
+    /// Rewriting only callees preserves the vector offsets saved in every pending call.
     fn apply_rewrite(
         &mut self,
         program: &mut MirProgram,
@@ -1558,6 +1685,8 @@ impl PackageInstantiate<'_> {
         }
     }
 
+    /// Recover a witness type when this scan understands the operand; absence is not a guessed type.
+    /// Missing temp/value entries silently yield `None`; place lookup can add a diagnostic.
     fn operand_ty(&mut self, operand: &MirOperand, scope: &FunctionTypeScope, span: Span) -> Option<MirType> {
         match operand {
             MirOperand::Place(place) => self.place_ty(place, scope, span),
@@ -1567,6 +1696,8 @@ impl PackageInstantiate<'_> {
         }
     }
 
+    /// Follow a storage declaration and supported projections to its witness type.
+    /// An undefined base is diagnosed; unsupported or unresolvable projections return `None`.
     fn place_ty(&mut self, place: &MirPlace, scope: &FunctionTypeScope, span: Span) -> Option<MirType> {
         let mut ty = match place.base {
             MirPlaceBase::Local(id) => scope.locals.get(&id).copied(),
@@ -1594,6 +1725,8 @@ impl PackageInstantiate<'_> {
         }
     }
 
+    /// Use declared struct fields, peeling aliases and substituting applied type/size arguments.
+    /// Missing/non-struct metadata yields no witness; failed applied substitution adds an error.
     fn field_projection_ty(&mut self, base_ty: MirType, field: radix_lexer::Symbol, span: Span) -> Option<MirType> {
         let metadata = self.struct_metadata?;
         match self.types.get(base_ty.semantic_id()) {
@@ -1638,6 +1771,9 @@ impl PackageInstantiate<'_> {
         }
     }
 
+    /// Map literal operands to witness types without interning new numeric types.
+    /// Unsigned/unbounded integers prefer their existing sized types, falling back to `numerus`;
+    /// shape-size placeholders use the floating type, and function constants provide no witness.
     fn constant_ty(&self, constant: &radix_mir::MirConstant) -> Option<MirType> {
         use radix_mir::MirConstant;
         let primitive = match constant {
@@ -1672,12 +1808,15 @@ impl PackageInstantiate<'_> {
         Some(MirType::semantic(self.types.primitive(primitive)))
     }
 
+    /// Render a mismatch type using the merged interner, with numeric placeholders for nominal defs.
     fn format_ty(&self, ty: MirType) -> String {
         radix_semantic::format_faber_type(ty.semantic_id(), self.types, self.interner, &|def_id| {
             format!("def{}", def_id.0)
         })
     }
 
+    /// Re-finalize new keyed instances after call rewriting, then check every new body's constants.
+    /// The survivor scan also covers synthetic helpers, which have no monomorphization record.
     fn finalize_new_instances(&mut self, program: &mut MirProgram, new_ids: &FxHashSet<MirFunctionId>) {
         let function_index = program.function_index();
         let to_finalize: Vec<(MirFunctionId, MirMonomorphizationKey)> = self
@@ -1718,6 +1857,9 @@ impl PackageInstantiate<'_> {
     }
 }
 
+/// Recover a tensor's element and structural rank, rejecting alias cycles and unresolved rank.
+/// A tuple index gives its length; a scalar literal, parameter, runtime, affine, or division index
+/// has rank one. This checks representation rank, not whether every dimension is statically known.
 fn tensor_type_element_and_rank(types: &TypeTable, mut ty: TypeId) -> Option<(TypeId, usize)> {
     let mut seen = FxHashSet::default();
     while let Type::Alias(_, inner) = types.get(ty) {
@@ -1741,12 +1883,12 @@ fn tensor_type_element_and_rank(types: &TypeTable, mut ty: TypeId) -> Option<(Ty
     Some((*element, rank))
 }
 
-/// Whether every runtime extent in an index expression names a *formal*
-/// function-parameter axis (the caller's own parameter slot), as opposed to a
-/// caller-local binding extent. Nested size-generic calls resolved through the
-/// calling instance's shape bindings land here; top-level calls with
-/// runtime-shaped arguments (whose extents are local bindings guarded by a
-/// `TensorShapeCheck` at the call site) do not.
+/// Whether all runtime terms name formal parameter axes, including axes reached through fields.
+///
+/// Caller-formal axes retain their identity in nested specialization keys; local binding extents
+/// instead require a stable declaration witness. Non-runtime leaves impose no restriction, so this
+/// is not a test for concreteness or the presence of a runtime term. `seen` prevents revisiting shared
+/// or cyclic index nodes; the caller separately checks that a runtime extent is present.
 fn runtime_extents_are_caller_formal_axes(types: &TypeTable, index: IndexId, seen: &mut FxHashSet<IndexId>) -> bool {
     if !seen.insert(index) {
         return true;
@@ -1768,6 +1910,9 @@ fn runtime_extents_are_caller_formal_axes(types: &TypeTable, index: IndexId, see
     }
 }
 
+/// Compare policy identity for a candidate whose rank has already been checked by the caller.
+/// Builtins match only their policy tag; custom providers require exact portable identities for
+/// both policy and element types. Alias cycles or absent portable identities cannot match.
 fn tensor_edge_provider_matches(
     types: &TypeTable,
     interner: &Interner,
@@ -1804,6 +1949,9 @@ fn tensor_edge_provider_matches(
     }
 }
 
+/// Replace the callee at a saved vector position, preserving arguments, destinations, and CFG edges.
+/// Stale positions or mismatched statement/terminator kinds are silently ignored, so callers must
+/// keep body structure unchanged between collection and rewriting.
 fn rewrite_call_callee(function: &mut MirFunction, call: &PendingCall, target: MirFunctionId) {
     let Some(block) = function.blocks.get_mut(call.block_index) else {
         return;
@@ -1821,12 +1969,12 @@ fn rewrite_call_callee(function: &mut MirFunction, call: &PendingCall, target: M
     }
 }
 
-/// Repair AIR-generated `ShapeSize` indices that cross a package type-table
-/// merge. Ordinary type ids are remapped at the package seam, but a
-/// `ShapeSize` carries an `IndexId` directly and therefore cannot be repaired
-/// by the type-id rewrite. The reverse-AD mean producer emits the divisor as
-/// the statement immediately after its `TensorMean`; that call's tensor
-/// operand has the authoritative, already-finalized result shape.
+/// Repair mean-adjacent `ShapeSize` indices after types have been merged and finalized.
+///
+/// A shape constant carries an `IndexId` directly, outside ordinary type-ID remapping. For the
+/// adjacent `TensorMean`/shape-constant pattern, the mean's tensor input type supplies the authoritative
+/// shape. Adjacency and equal spans restrict the repair to the producer pattern; unsupported operand
+/// forms leave the constant untouched for the later survivor check.
 fn repair_mean_shape_size_constants(types: &TypeTable, function: &mut MirFunction) {
     let snapshot = function.clone();
     for block in &mut function.blocks {
@@ -1862,6 +2010,8 @@ fn repair_mean_shape_size_constants(types: &TypeTable, function: &mut MirFunctio
     }
 }
 
+/// Read a tensor shape from an unprojected place or temp, including a parameter's local slot.
+/// Values, constants, projected places, non-tensors, and alias cycles yield no shape witness.
 fn tensor_shape_for_operand(
     types: &TypeTable,
     function: &MirFunction,
@@ -1908,6 +2058,12 @@ fn tensor_shape_for_operand(
     }
 }
 
+/// Intern shape/type substitutions throughout a cloned body, then fold shape-dependent operations.
+///
+/// Repairs constants only after their source tensor types are finalized, and folds static shape
+/// checks before expanding deferred vector operations. A type/callee error returns `false` with
+/// partial edits retained. `true` only means the substitution walk completed: expansion may append
+/// errors, and unresolved constants are left for `finalize_new_instances` to reject.
 fn finalize_function(
     types: &mut TypeTable,
     function: &mut MirFunction,
@@ -1997,6 +2153,9 @@ fn finalize_function(
             return false;
         }
     }
+    // Type remapping gives producer tensor shapes authority over embedded source-local indices.
+    // Repair those indices before folding; unresolved terms deliberately survive to the common
+    // post-finalization diagnostic rather than each folding helper reporting its own failure.
     repair_mean_shape_size_constants(types, function);
     let _ = substitute_tensor_from_flat_shape_size_constants(types, function, shape_bindings);
     let _ = substitute_shape_size_constants(types, function, shape_bindings);
@@ -2005,6 +2164,8 @@ fn finalize_function(
     true
 }
 
+/// Finalize definition-callee type arguments, leaving direct function IDs and marked sizes alone.
+/// Size markers still belong to the caller's forwarding environment, not the type-parameter map.
 fn finalize_callee(
     types: &mut TypeTable,
     callee: &mut MirCallee,
@@ -2018,10 +2179,8 @@ fn finalize_callee(
         return true;
     };
     for type_arg in type_args {
-        // GSF-1: a marked size argument is a symbolic `Param` owned by the
-        // caller's shape bindings — the package rewrite resolves it against
-        // the calling instance, so finalization must leave it symbolic
-        // rather than reject it as an unresolved type parameter.
+        // Preserve the marker until call rewriting can use the calling instance's shape key.
+        // Finalizing it as an ordinary type parameter would reject valid size forwarding.
         if let Type::Param(sym) = types.get(type_arg.semantic_id())
             && radix_types::parse_explicit_size(interner.resolve(*sym)).is_some()
         {
@@ -2035,6 +2194,8 @@ fn finalize_callee(
     true
 }
 
+/// Intern a type with both type and shape substitutions, translating generic errors to MIR errors.
+/// `None` records failure at the supplied span; successful substitution can grow the merged arena.
 fn finalize_ty(
     types: &mut TypeTable,
     ty: MirType,
@@ -2052,6 +2213,7 @@ fn finalize_ty(
     }
 }
 
+/// Find the first existing literal witness by arena order; `None` does not intern a missing literal.
 fn find_literal_index(types: &TypeTable, value: u64) -> Option<radix_semantic::IndexId> {
     (0..types.index_count()).find_map(|index| {
         #[expect(clippy::cast_possible_truncation, reason = "IndexId is a u32 arena index by design")]

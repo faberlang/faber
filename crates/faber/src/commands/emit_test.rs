@@ -68,6 +68,7 @@ fn single_file_result(command: &EmitCommand, pack: Option<&LocalePack>) -> radix
         pack,
         command.output_mode,
         command.module_name.as_deref(),
+        None,
     )
 }
 
@@ -108,7 +109,11 @@ fn emit_retry_folds_imported_comptime_for_ts_and_go() {
             issues(&single)
         );
 
-        let retried = emit::retry_single_file_via_package_analysis(&command, pack.as_ref(), single);
+        let retried = emit::retry_single_file_via_package_analysis(
+            emit::PackageAnalysisRetry::from(&command),
+            pack.as_ref(),
+            single,
+        );
         let retry_issues = issues(&retried);
         let output = retried
             .output
@@ -141,7 +146,11 @@ fn emit_retry_skips_package_analysis_for_unrelated_error() {
     );
 
     emit::reset_package_analysis_entries();
-    let retried = emit::retry_single_file_via_package_analysis(&command, pack.as_ref(), single);
+    let retried = emit::retry_single_file_via_package_analysis(
+        emit::PackageAnalysisRetry::from(&command),
+        pack.as_ref(),
+        single,
+    );
     assert_eq!(
         emit::package_analysis_entries(),
         0,
@@ -185,8 +194,11 @@ fn emit_retry_matches_single_file_output_for_plain_imports() {
                     let single = single_file_result(&command, pack.as_ref());
                     let single_issues = issues(&single);
                     let single_code = single.output.map(radix::services::output_code);
-                    let package =
-                        emit::emit_through_package_analysis(&command, pack.as_ref(), &plain);
+                    let package = emit::emit_through_package_analysis(
+                        emit::PackageAnalysisRetry::from(&command),
+                        pack.as_ref(),
+                        &plain,
+                    );
                     let package_issues = issues(&package);
                     let package_code = package.output.map(radix::services::output_code);
 
@@ -236,7 +248,11 @@ fn emit_retry_reports_forbidden_effect_once() {
     );
 
     emit::reset_package_analysis_entries();
-    let retried = emit::retry_single_file_via_package_analysis(&command, pack.as_ref(), single);
+    let retried = emit::retry_single_file_via_package_analysis(
+        emit::PackageAnalysisRetry::from(&command),
+        pack.as_ref(),
+        single,
+    );
     assert_eq!(
         emit::package_analysis_entries(),
         1,
@@ -271,7 +287,11 @@ fn package_analysis_bindings_skip_non_wgsl_targets() {
         "expected the single-file refusal before the retry"
     );
 
-    let retried = emit::retry_single_file_via_package_analysis(&command, pack.as_ref(), single);
+    let retried = emit::retry_single_file_via_package_analysis(
+        emit::PackageAnalysisRetry::from(&command),
+        pack.as_ref(),
+        single,
+    );
     assert!(
         retried.output.is_some(),
         "a non-WGSL target must keep emitting through the retry: {:?}",
@@ -286,7 +306,8 @@ fn package_analysis_config_leaves_file_locale_declarations_in_charge() {
     let command = emit_command(&input, Target::HirTypeScript);
     let pack = code_pack(&command).unwrap_or_else(radix::module::locale::latin_locale_pack);
 
-    let config = emit::package_analysis_config(&command, Some(&pack));
+    let config =
+        emit::package_analysis_config(emit::PackageAnalysisRetry::from(&command), Some(&pack));
     assert!(
         !config.locale_pack_explicit,
         "the retry config must leave each file's frontmatter locale in charge"
@@ -296,7 +317,7 @@ fn package_analysis_config_leaves_file_locale_declarations_in_charge() {
         "the retry config still carries the resolved pack as the fallback"
     );
     assert!(
-        emit::package_analysis_config(&command, None)
+        emit::package_analysis_config(emit::PackageAnalysisRetry::from(&command), None)
             .locale_pack
             .is_none(),
         "without a pack there is no reader pack to carry"
@@ -329,4 +350,89 @@ fn merge_library_target_bindings_on_no_roots_is_empty() {
     assert!(bindings.functions.is_empty(), "no roots bind no functions");
     assert!(bindings.types.is_empty(), "no roots bind no types");
     assert!(diagnostics.is_empty(), "no roots load no diagnostics");
+}
+
+// ── single-file emit honours a declared frontmatter locale on an install ──
+//
+// The emit lane's compile entries used to mint their config without any pack
+// source for the frontmatter locale: an installed binary (no workspace
+// `locale/` tree) failed to resolve `+++ locale = "…" +++` and read the
+// source as English. The lane now hands the compile its locale base — the
+// embedded reader packs — and these tests model the install by clearing the
+// discovered root from that exact base.
+
+/// The emit lane's locale base with no discoverable workspace root: the
+/// installed-binary condition, where only the embedded packs remain.
+fn installed_locale_base() -> radix::driver::Config {
+    let mut base = emit::emit_locale_base();
+    base.locale_root = None;
+    base
+}
+
+const LA_IDENTITY: &str = "+++\nlocale = \"la\"\n+++\n\n@ publica\nfunctio identitas(bivalens valor) → bivalens {\n    redde valor\n}\n";
+
+const LA_HADAMARD: &str = "+++\nlocale = \"la\"\n+++\n\n@ nucleum\n@ publica\nfunctio hadamard(tf32[256] sinistra, tf32[256] dextera) → tf32[256] {\n    redde sinistra ⊙ dextera\n}\n";
+
+#[cfg(feature = "mir-llvm")]
+#[test]
+fn emit_single_file_honours_frontmatter_locale_without_pack_root() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let entry = fixture(dir.path(), "main.fab", LA_IDENTITY);
+    let command = emit_command(&entry, Target::MirLlvm);
+    let pack = code_pack(&command);
+
+    let result = radix::services::compile_cli_input_with_locale_pack(
+        &command.input,
+        command.package,
+        command.target,
+        pack.as_ref(),
+        command.output_mode,
+        command.module_name.as_deref(),
+        Some(&installed_locale_base()),
+    );
+
+    assert!(
+        result.success(),
+        "the installed binary must read the declared Latin locale, diagnostics: {:?}",
+        result.diagnostics
+    );
+    let code = radix::services::output_code(result.output.expect("llvm-text output"));
+    assert!(
+        code.contains("identitas"),
+        "the emitted IR must name the Latin function:\n{code}"
+    );
+}
+
+#[cfg(feature = "mir-wgsl")]
+#[test]
+fn emit_wgsl_route_honours_frontmatter_locale_without_pack_root() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let entry = fixture(dir.path(), "main.fab", LA_HADAMARD);
+    let command = emit_command(&entry, Target::MirWgsl);
+    let pack = code_pack(&command);
+    let resolve = |_roots: &std::collections::BTreeSet<std::path::PathBuf>| {
+        radix::driver::TargetBindings::default()
+    };
+
+    let result = radix::services::compile_cli_input_with_library_bindings(
+        &command.input,
+        command.package,
+        command.target,
+        pack.as_ref(),
+        command.output_mode,
+        command.module_name.as_deref(),
+        &resolve,
+        Some(&installed_locale_base()),
+    );
+
+    assert!(
+        result.success(),
+        "the WGSL route must read the declared Latin locale, diagnostics: {:?}",
+        result.diagnostics
+    );
+    let code = radix::services::output_code(result.output.expect("wgsl-text output"));
+    assert!(
+        code.contains("hadamard"),
+        "the emitted WGSL must name the Latin kernel:\n{code}"
+    );
 }

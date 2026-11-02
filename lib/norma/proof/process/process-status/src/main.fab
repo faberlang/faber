@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # Capture preserves stdout, stderr and nonzero status as route data. The Go
 # route tests assert those bytes and status, including EOF after child exit.
 

@@ -1,33 +1,31 @@
-//! Iteration-order shuffle for `copia`/`tabula` (D19.2, D19.6; ledger O6).
+//! Perturb observable map/set snapshots without changing their underlying hash containers.
 //!
-//! WHY: `copia` and `tabula` iteration order is language-unspecified, not
-//! deliberately random (D19.2). `Value::Map`/`Value::Set` are backed by
-//! `FxHashMap`/`FxHashSet`, which — unlike `std::collections::HashMap` — are
-//! *not* randomized: their iteration order is a fixed function of the keys'
-//! hashes. A program that quietly depends on that order would stay green
-//! forever, even though the language makes no promise, because the runner
-//! never varies it. This module is the perturbation: materialized map/set
-//! snapshots are permuted, ON BY DEFAULT, so a program that depends on hash
-//! order fails in the runner the way it would on a target.
+//! `Value::Map` and `Value::Set` use deterministic hashers. Shuffling their materialized sequences
+//! helps expose accidental dependencies on an iteration order that is not promised. Collection
+//! conversion and display code call `shuffle_unordered`; ordered collections do not use this path.
 //!
-//! [`configure_shuffle_seed`] controls it:
-//! - unconfigured: a random seed per process;
-//! - `n` (n > 0): that seed, reproducing one order;
-//! - `0`: shuffle OFF, the natural hash order.
+//! One process-wide seed is installed by explicit configuration or by the first snapshot read,
+//! whichever happens first. A missing explicit configuration generates a random nonzero seed; flag
+//! value zero disables permutation. A fixed seed reproduces a permutation for the same input
+//! sequence and length, not a canonical key order across different hash-table layouts.
+//!
+//! The only shared mutation is one-time seed initialization (plus thread-local test overrides). No
+//! diagnostics, files or processes are produced. Permutations preserve every element, but are not a
+//! cryptographic randomization or a promise that different seeds always give different orders.
 
 use std::sync::OnceLock;
 
+/// `None` inside an initialized cell disables shuffling; an uninitialized cell defers seed choice.
 static SEED: OnceLock<Option<u64>> = OnceLock::new();
 
 #[cfg(test)]
 thread_local! {
-    /// Per-thread seed override so a test pins its own order instead of
-    /// relying on the process default. `Some(seed)` replaces the cached seed.
+    /// Per-thread override: `None` inherits the process seed, `Some(None)` disables shuffling,
+    /// and `Some(Some(seed))` pins that seed without changing process configuration.
     static OVERRIDE: std::cell::Cell<Option<Option<u64>>> = const { std::cell::Cell::new(None) };
 }
 
-/// Maps a shuffle-seed flag value to a seed: `0` is shuffle off, any other
-/// value is that seed.
+/// Maps a shuffle-seed flag value to a seed: `0` is shuffle off, any other value is that seed.
 pub(crate) fn seed_from_flag(value: u64) -> Option<u64> {
     match value {
         0 => None,
@@ -35,17 +33,19 @@ pub(crate) fn seed_from_flag(value: u64) -> Option<u64> {
     }
 }
 
-/// Configures the process shuffle seed from an explicit caller-supplied value
-/// (`0` = off). Returns `true` when this is the first call; a later call leaves
-/// the seed set by the first in place (first call wins), so a nested
-/// configuration cannot silently re-seed a running process.
+/// Attempt to install the process-wide shuffle seed before the first snapshot is shuffled.
+///
+/// Zero disables shuffling; any other value pins the permutation. Returns `true` only if this call
+/// initializes the seed. Returns `false` without changing it if another configuration call or an
+/// earlier snapshot read already initialized it, even when the requested value is identical.
+/// Configure before running programs: nested callers cannot reseed an existing process. This does
+/// not reorder existing snapshots or guarantee the same input hash-table order across programs.
 #[must_use]
 pub fn configure_shuffle_seed(value: u64) -> bool {
     SEED.set(seed_from_flag(value)).is_ok()
 }
 
-/// A per-process random non-zero seed from the standard library's randomly
-/// keyed hasher.
+/// A per-process random non-zero seed from the standard library's randomly keyed hasher.
 fn random_seed() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let seed = std::collections::hash_map::RandomState::new()
@@ -54,8 +54,8 @@ fn random_seed() -> u64 {
     seed.max(1)
 }
 
-/// Reads the configured seed once per process and caches it; unconfigured
-/// means a random seed per process.
+/// Reads the configured seed once per process and caches it; unconfigured means a random seed per
+/// process.
 fn shuffle_seed() -> Option<u64> {
     #[cfg(test)]
     if let Some(forced) = OVERRIDE.with(std::cell::Cell::get) {
@@ -64,7 +64,8 @@ fn shuffle_seed() -> Option<u64> {
     *SEED.get_or_init(|| Some(random_seed()))
 }
 
-/// Runs `body` with the shuffle seed pinned on this thread (`None` = off).
+/// Run `body` with a thread-local seed override (`None` disables shuffling), restoring the previous
+/// override on normal return. A panic from `body` propagates without restoring it.
 #[cfg(test)]
 pub(crate) fn with_seed<R>(seed: Option<u64>, body: impl FnOnce() -> R) -> R {
     let previous = OVERRIDE.with(|cell| cell.replace(Some(seed)));
@@ -73,9 +74,8 @@ pub(crate) fn with_seed<R>(seed: Option<u64>, body: impl FnOnce() -> R) -> R {
     result
 }
 
-/// splitmix64: a small, fast, well-mixed generator. Not a
-/// security or statistical-quality requirement — determinism per seed is the
-/// only property that matters here.
+/// splitmix64: a small, fast, well-mixed generator. Not a security or statistical-quality
+/// requirement — determinism per seed is the only property that matters here.
 fn splitmix64(state: u64) -> u64 {
     let x = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let z = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -83,12 +83,12 @@ fn splitmix64(state: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Permutes `items` in place via Fisher-Yates under the process shuffle seed
-/// (random unless [`configure_shuffle_seed`] pins it); a no-op when the seed
-/// is `0` (off). Call this at every point a `copia`/`tabula` snapshot becomes an
-/// observable sequence (map/set → array conversion, key/value snapshots,
-/// display formatting) so no corpus exemplum can quietly pin the runner's
-/// otherwise-deterministic `FxHashMap`/`FxHashSet` order.
+/// Permute a materialized unordered snapshot in place using the cached process seed.
+///
+/// Disabled shuffling leaves the input untouched; empty and singleton slices also remain unchanged.
+/// Call at observable map/set sequence boundaries, not on ordered collections. The generator resets
+/// for every call, so equal-length snapshots with the same seed use the same index permutation;
+/// shuffling is not a stream whose state advances across calls.
 pub(crate) fn shuffle_unordered<T>(items: &mut [T]) {
     let Some(seed) = shuffle_seed() else {
         return;
@@ -96,10 +96,11 @@ pub(crate) fn shuffle_unordered<T>(items: &mut [T]) {
     permute(items, seed);
 }
 
-/// Pure Fisher-Yates permutation, seed as a plain argument rather than the
-/// process-wide configured seed. Split out so a unit test can compare two
-/// seeds directly without needing two separate process invocations (the
-/// process seed is cached for the process's lifetime).
+/// Apply a deterministic Fisher-Yates index permutation without reading process configuration.
+///
+/// Unlike the flag API, `seed == 0` is an ordinary seed here, not an off switch. Lengths below two
+/// are unchanged. Taking the seed explicitly lets tests compare permutations without racing to
+/// initialize the process-wide cell; no ordering is promised across algorithm changes.
 pub(crate) fn permute<T>(items: &mut [T], seed: u64) {
     if items.len() < 2 {
         return;
@@ -107,7 +108,8 @@ pub(crate) fn permute<T>(items: &mut [T], seed: u64) {
     let mut state = seed ^ (items.len() as u64).wrapping_mul(0x2545_F491_4F6C_DD1D);
     for i in (1..items.len()).rev() {
         state = splitmix64(state);
-        // The remainder is at most `i`, so the conversion cannot fail; `i` is the identity fallback.
+        // The remainder is at most `i`, so the conversion cannot fail; `i` is the identity
+        // fallback.
         let j = usize::try_from(state % (i as u64 + 1)).unwrap_or(i);
         items.swap(i, j);
     }

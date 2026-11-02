@@ -1,53 +1,87 @@
-//! Typed-HIR admission for iteration-independent `filum` bodies.
+//! Read-only admission of iteration-independent `filum` bodies in typed HIR.
 //!
-//! The proof is private to this pass. Storage roots survive aliases, and view
-//! coordinates are mapped before comparing accesses. Unknown provenance or
-//! effects decline admission; ordinary iteration is not checked.
+//! This module tracks possible storage roots through aliases and views, records lane reads and
+//! writes, and compares their physical affine coordinates. A shared write must belong to its lane;
+//! reads of written storage must name one of the recorded coordinates. Unproved effects are
+//! refused; unknown provenance and exhausted budgets cannot supply missing storage or coordinate
+//! evidence.
+//! Sequential loops alone need no independence proof, but loops inside a lane affect its accesses.
 //!
-//! A call to a kernel (`calls`: any `@ nucleum` function, or instance method
-//! bound statically by its receiver's type, public or private) is analysed as
-//! if inlined (gpu-reset rule 12.7): the callee's parameters, and `ego` with
-//! its tensor fields for a method, map to the caller's argument and receiver
-//! storage and coordinates, and its reads and writes meet the same rules.
+//! `check` receives a successfully typechecked module with the type arena and interner from that
+//! analysis. Definition and symbol IDs remain in that module's namespaces. It constructs private
+//! alias, helper-call, and access tables; no proof token or side table is exported and HIR is not
+//! changed. An empty diagnostic vector means no admission or thread-return-placement rule failed,
+//! not a proof of unrelated type, borrow, or kernel-legality obligations.
+//!
+//! `calls.rs` owns the module-local kernel helper index, argument/receiver substitution, bounded
+//! call-body analysis, and reduction/scan helper-effect checks. `ends.rs` rejects whole-loop exits
+//! from a lane. This file separately checks `redde filum` placement even outside lane bodies.
+//! Typechecking and the later borrow and kernel-legality passes retain their own responsibilities;
+//! this analysis is not scheduling, code generation, or execution.
+//!
+//! The coordinator in `crate::analyze_with_cli` runs this gate for every target only when earlier
+//! diagnostics contain no errors, before module-constant folding and target-sensitive HIR rewrites.
+//! It accumulates structured `TypeMismatch` findings, normally with issue
+//! `filum_independence_unproven` and a reason; reduction effects and invalid exits have their own
+//! issue names. Later semantic checks determine whether analysis can continue. Inputs stay
+//! immutable; only temporary state and a thread-local coordinate-work counter change. No files
+//! are read or written, and no processes are launched.
 
 mod calls;
 mod ends;
 
 use crate::{SemanticError, SemanticErrorKind, Type, TypeId, TypeTable};
+/// Share the helper-call eligibility predicate with typechecking's callable collection.
+/// Its implementation and callable-posture rules live in `calls.rs`.
 pub(crate) use calls::is_inlinable_kernel;
 use calls::{EffectScan, Frame, Module, Receiver};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
-    DefId, HirArrayElement, HirBlock, HirCallArg, HirConversioTarget, HirExpression,
+    DefId, HirArrayElement, HirBinOp, HirBlock, HirCallArg, HirConversioTarget, HirExpression,
     HirExpressionKind, HirFunction, HirLocal, HirModule, HirObjectKey, HirParam, HirParamMode,
-    HirStatement, HirStatementKind,
+    HirRangeKind, HirStatement, HirStatementKind, HirUnOp,
 };
 use radix_intrinsics::{IntrinsicReceiver, IntrinsicReturnKind};
 use radix_lexer::{Interner, Span, Symbol};
 
+/// Default diagnostic issue for a lane whose independence cannot be established.
 const ISSUE: &str = "filum_independence_unproven";
 
+/// One view operation, retained in construction order and undone by `mapped` at an access.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Transform {
+    /// Exchange the trailing two axes; fewer than two coordinates cannot be mapped.
     Transpose,
+    /// First-axis origin and nonzero step, both constant integers.
     Slice(i128, i128),
+    /// Storage identity is known, but the view's coordinate relation is not certifiable here.
     Unknown,
 }
 
+/// One possible backing allocation or conservative parameter-alias class.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Storage {
+    /// Module-local definition used as the identity, not a runtime pointer or an allocation ID.
     root: DefId,
+    /// Empty for direct storage; view operations preserve the root and extend this chain.
     transforms: Vec<Transform>,
 }
 
+/// Flow-insensitive alternatives for storage reached by an expression.
+///
+/// The default empty, known set is the propagation seed, not a guarantee of fresh storage.
+/// Admission explicitly rejects an empty set where a concrete storage identity is required.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Facts {
+    /// Deduplicated possibilities; differing view transforms of the same root remain distinct.
     storage: Vec<Storage>,
+    /// Additional untracked provenance may exist, even if `storage` is nonempty.
     unknown: bool,
 }
 
 impl Facts {
+    /// Start a direct-storage identity for an allocation, value copy, or parameter class.
     fn fresh(root: DefId) -> Self {
         Self {
             storage: vec![Storage {
@@ -58,6 +92,7 @@ impl Facts {
         }
     }
 
+    /// Keep no usable identity and mark that the missing provenance is not merely a seed.
     fn unknown() -> Self {
         Self {
             storage: Vec::new(),
@@ -65,6 +100,7 @@ impl Facts {
         }
     }
 
+    /// Monotonically union alternatives without losing an earlier unknown flag.
     fn merge(&mut self, other: Self) {
         self.unknown |= other.unknown;
         for storage in other.storage {
@@ -78,12 +114,12 @@ impl Facts {
 /// How the parameters of the analysed function get storage roots.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ParamRoots {
-    /// The caller-side rule of [`parameter_roots`]: `ref` and unmarked tensor
+    /// The caller-side rule of `parameter_roots`: `ref` and unmarked tensor
     /// parameters share one class root.
     Classes,
-    /// A helper being analysed as inlined: every tensor parameter keeps its
-    /// own root, which the call maps to the argument's storage. The caller's
-    /// own roots carry any overlap between arguments.
+    /// A helper being analysed as inlined: eligible tensor parameters keep their
+    /// own roots, which the call maps to the arguments' storage. The caller's
+    /// roots carry any overlap between arguments; `own` parameters remain unproved.
     PerParam,
 }
 
@@ -98,18 +134,37 @@ enum ParamRoots {
 /// poison: the proof inlines or declines each one.
 #[derive(Default)]
 struct Aliases {
+    /// Cloned declarations supplying initializer equations and binding mutability.
     bindings: Vec<HirLocal>,
+    /// Assignment equations as (target, source), independent of control-flow order.
     stores: Vec<(HirExpression, HirExpression)>,
+    /// Possible storage for each bound definition; absent paths initially yield empty facts.
     values: FxHashMap<DefId, Facts>,
+    /// Field storage by backing root and field symbol, so aliases share field facts too.
     fields: FxHashMap<(DefId, Symbol), Facts>,
+    /// Initializers of the immutable locals of the analysed body: an affine
+    /// address or a constant bound may resolve through them, because an
+    /// immutable local keeps its initializer's value for its whole life.
+    /// Mutable, awaited and runtime-provided bindings are excluded: their
+    /// value is not their initializer.
+    inits: FxHashMap<DefId, HirExpression>,
+    /// The affine coordinate each immutable local's initializer resolves to,
+    /// computed once per body and memoized here. A local resolves only when
+    /// every binding its initializer names is value-stable (see
+    /// `InitCoords`); anything else keeps the local an opaque variable.
+    init_coords: FxHashMap<DefId, Coordinate>,
     /// Variables a call may rebind (the call's argument variables).
     poisoned_vars: FxHashSet<DefId>,
     /// Roots whose field facts a call may rewrite.
     poisoned_roots: FxHashSet<DefId>,
+    /// Whole-body loss of trust: opaque effects or failure to settle the bounded equations.
     uncertain: bool,
 }
 
 impl Aliases {
+    /// Build storage equations to a bounded fixed point, then resolve stable affine initializers.
+    /// All inputs must share the typed body's definition/type/symbol namespaces.
+    ///
     /// `scan` is `None` for a helper body: every effect in it runs inside the
     /// caller's `filum` body, where the proof inlines or declines it.
     ///
@@ -117,6 +172,23 @@ impl Aliases {
     /// field of it get roots of their own, which a call maps to the storage of
     /// the receiver expression.
     fn build(
+        params: &[HirParam],
+        body: &HirBlock,
+        types: &TypeTable,
+        interner: &Interner,
+        mode: ParamRoots,
+        scan: Option<&Module<'_>>,
+        receiver: Option<&Receiver>,
+    ) -> Self {
+        let mut result = Self::build_aliases(params, body, types, interner, mode, scan, receiver);
+        result.init_coords =
+            InitCoords::resolve(&result.inits, &result.bindings, &result.poisoned_vars);
+        result
+    }
+
+    /// The alias equations of the body, without the initializer-coordinate
+    /// memo (which needs the settled poison sets of `Aliases::build`).
+    fn build_aliases(
         params: &[HirParam],
         body: &HirBlock,
         types: &TypeTable,
@@ -136,10 +208,17 @@ impl Aliases {
         if scan.is_some() {
             effects.visit_block(body);
         }
+        let inits = declarations
+            .bindings
+            .iter()
+            .filter(|local| !local.mutable && !local.is_await && !local.runtime_provided)
+            .filter_map(|local| local.init.clone().map(|init| (local.def_id, init)))
+            .collect();
         let mut result = Self {
             bindings: declarations.bindings,
             stores: declarations.stores,
             values: parameter_roots(params, types, mode),
+            inits,
             ..Self::default()
         };
         if let Some(receiver) = receiver {
@@ -228,6 +307,8 @@ impl Aliases {
         before != (self.poisoned_vars.len(), self.poisoned_roots.len())
     }
 
+    /// Invalidate an argument's reachable field graph and any exposed binding it could rebind.
+    /// Transparent place wrappers must not hide the variable from this invalidation.
     fn poison_argument(&mut self, arg: &HirExpression, types: &TypeTable, interner: &Interner) {
         let facts = self.facts(arg, types, interner);
         for storage in facts.storage {
@@ -266,6 +347,9 @@ impl Aliases {
         }
     }
 
+    /// Recognize allocating initializers and record aggregate field aliases under the new root.
+    /// Everything else inherits expression provenance; a conversion is fresh only for the exact
+    /// list-to-tensor shapes whose lowering constructs a new aggregate.
     fn initializer(
         &mut self,
         expr: &HirExpression,
@@ -275,13 +359,11 @@ impl Aliases {
     ) -> Facts {
         match &expr.kind {
             HirExpressionKind::Vacua | HirExpressionKind::Array(_) => Facts::fresh(root),
-            // `crea` and `strue` are the tensor factories: their contract
-            // (`docs/design/tensor-intrinsics.md`) and every MIR lowering
-            // allocate a new buffer, never a view of the receiver. The
-            // `tf32[…]` constructor spelling reaches this arm as the
-            // synthesized vacua-receiver `crea` call of `lower_construct`;
-            // the retired receiver row no longer backs the registry probe,
-            // so the constructor shape is acknowledged directly.
+            // Factory initialization needs its own root rather than the receiver's aliases.
+            // Typed-zero construction arrives as a synthesized `crea` on a typed `Vacua`
+            // receiver (`lower_construct`). `collection_method_op` in
+            // `radix-mir-lower/src/lower/runtime.rs` lowers that shape to TensorCreate; the
+            // direct shape predicate is needed because there is no ordinary receiver row.
             HirExpressionKind::MethodCall(receiver, name, _, args, _)
                 if matches!(interner.resolve(*name), "crea" | "strue")
                     && (is_access_intrinsic(receiver, *name, args.len(), types, interner)
@@ -338,6 +420,9 @@ impl Aliases {
         }
     }
 
+    /// Query settled provenance, preserving roots through transparent wrappers and known views.
+    /// Unknown view maps may still certify reads from storage that is never written. Unrecognized
+    /// expression forms, poisoned fields, or whole-body uncertainty cannot certify an address.
     fn facts(&self, expr: &HirExpression, types: &TypeTable, interner: &Interner) -> Facts {
         if self.uncertain {
             return Facts::unknown();
@@ -421,9 +506,10 @@ impl Aliases {
 ///   its siblings;
 /// - an `own` parameter gets no root: the call site registers no borrow for a
 ///   non-exclusive argument passed to it, so `k(own a, mut b)` may overlap;
-/// - a parameter that is not a bare tensor (list, genus, map, alias-typed
-///   tensor, optional) gets no root, because the call-site rule is tensor-typed
-///   only. Its accesses keep the unknown-identity decline.
+/// - parameters whose payload after peeling aliases and one access marker is
+///   not a tensor (for example a list, genus, map, or optional) get no root.
+///   This routine does not establish call-site separation for those shapes;
+///   their accesses retain the unknown-identity decline.
 fn parameter_roots(
     params: &[HirParam],
     types: &TypeTable,
@@ -441,7 +527,7 @@ fn parameter_roots(
 }
 
 /// The root a tensor parameter reads and writes through, if it has one. In
-/// [`ParamRoots::PerParam`] mode `ref` and unmarked parameters keep a root of
+/// `ParamRoots::PerParam` mode `ref` and unmarked parameters keep a root of
 /// their own instead of the shared class root.
 fn param_root(
     param: &HirParam,
@@ -493,6 +579,8 @@ fn lowers_lista_to_fresh_tensor(
                 .is_some())
 }
 
+/// Require the typed receiver and argument count to select a compiler-known intrinsic row.
+/// Name spelling alone is insufficient: an identically named user method may have effects.
 fn is_access_intrinsic(
     receiver: &HirExpression,
     name: Symbol,
@@ -507,9 +595,10 @@ fn is_access_intrinsic(
 }
 
 /// The type-expression constructor synthesizes a `crea` call on a vacua
-/// receiver pre-typed with the claimed type (`lower_construct`; the check
-/// lane rewrites its symbol to the canonical spelling). The retired receiver
-/// row no longer backs the registry probe, so the shape is matched directly.
+/// receiver pre-typed with the claimed type (`lower_construct`; typechecking rewrites its
+/// symbol to the canonical spelling). There is no receiver registry row for this shape, so the
+/// predicate recognizes `Vacua`, canonical `crea`, and two arguments directly. It deliberately
+/// does not inspect the receiver type or argument contents; callers rely on prior typechecking.
 pub(super) fn is_construct_call(
     receiver: &HirExpression,
     name: Symbol,
@@ -575,9 +664,8 @@ fn is_aggregate(types: &TypeTable, ty: TypeId) -> bool {
         )
 }
 
-/// `vector` and `matrix` are register-class values, not tensor aliases
-/// (`docs/design/systems-shaped-values.md`): extracting a component reads a
-/// value that an earlier recorded access already produced.
+/// `vector` and `matrix` are register-class values rather than tensor aliases. Extracting a
+/// component reads the already-produced value, so it must not invent another backing-storage read.
 fn is_register_value(ty: Option<TypeId>, types: &TypeTable) -> bool {
     ty.is_some_and(|ty| {
         let (_, ty) = types.peel_access_marker(ty);
@@ -602,6 +690,8 @@ fn is_record_array_field(expr: &HirExpression, types: &TypeTable) -> bool {
     )
 }
 
+/// Collect the whole body's alias equations without selecting a branch or execution order.
+/// Stores and declarations are cloned because propagation revisits them while mutating facts.
 #[derive(Default)]
 struct Declarations {
     bindings: Vec<HirLocal>,
@@ -624,51 +714,425 @@ impl HirVisitor for Declarations {
     }
 }
 
+/// One storage coordinate as an affine address `Σ coefficient · variable +
+/// offset`, each variable named at most once and never with a zero
+/// coefficient. A constant address names no variable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Coordinate {
-    variable: Option<DefId>,
-    scale: i128,
+    terms: Vec<(DefId, i128)>,
     offset: i128,
 }
 
-fn coordinates(expr: &HirExpression) -> Option<Vec<Coordinate>> {
+impl Coordinate {
+    /// An address independent of all definition values.
+    fn constant(offset: i128) -> Self {
+        Self {
+            terms: Vec::new(),
+            offset,
+        }
+    }
+
+    /// A stable definition identity, initially opaque unless an initializer later resolves it.
+    fn variable(def: DefId) -> Self {
+        Self {
+            terms: vec![(def, 1)],
+            offset: 0,
+        }
+    }
+
+    /// The variable the coordinate names exactly: coefficient one, no
+    /// offset, no other term. The lane coordinates of a loop are exactly
+    /// this shape.
+    fn plain_variable(&self) -> Option<DefId> {
+        match self.terms.as_slice() {
+            [(def, 1)] if self.offset == 0 => Some(*def),
+            _ => None,
+        }
+    }
+
+    /// Whether the coordinate names `def` with any coefficient.
+    fn names(&self, def: DefId) -> bool {
+        self.terms.iter().any(|(variable, _)| *variable == def)
+    }
+
+    /// The coefficient of `def`, or `None` when the coordinate does not
+    /// name it.
+    fn coefficient(&self, def: DefId) -> Option<i128> {
+        self.terms
+            .iter()
+            .find(|(variable, _)| *variable == def)
+            .map(|(_, coefficient)| *coefficient)
+    }
+
+    /// The coordinate without the term of `def`: the residual beside a
+    /// lane's own term.
+    fn without(mut self, def: DefId) -> Self {
+        self.terms.retain(|(variable, _)| *variable != def);
+        self
+    }
+
+    /// `self + other`, one term per variable; cancelled terms fold away.
+    /// Checked coefficient/offset overflow returns `None`, losing the proof rather than wrapping.
+    fn plus(self, other: &Self) -> Option<Self> {
+        let mut terms = self.terms;
+        for (variable, coefficient) in &other.terms {
+            if let Some(slot) = terms.iter_mut().find(|(v, _)| v == variable) {
+                slot.1 = slot.1.checked_add(*coefficient)?;
+            } else {
+                terms.push((*variable, *coefficient));
+            }
+        }
+        terms.retain(|(_, coefficient)| *coefficient != 0);
+        Some(Self {
+            terms,
+            offset: self.offset.checked_add(other.offset)?,
+        })
+    }
+
+    /// `self - other`; checked negation or addition overflow returns `None`.
+    fn minus(self, other: &Self) -> Option<Self> {
+        self.plus(&other.clone().scaled(-1)?)
+    }
+
+    /// `self * scale`; a zero scale is the constant zero, and checked overflow returns `None`.
+    fn scaled(mut self, scale: i128) -> Option<Self> {
+        for (_, coefficient) in &mut self.terms {
+            *coefficient = coefficient.checked_mul(scale)?;
+        }
+        self.terms.retain(|(_, coefficient)| *coefficient != 0);
+        self.offset = self.offset.checked_mul(scale)?;
+        Some(self)
+    }
+
+    /// The value interval of the coordinate over the loop binders with
+    /// proven constant ranges; `None` when a term names a variable without
+    /// one, or when checked arithmetic overflows. The interval safely sums
+    /// each term's extremes without assuming correlations between variables; a negative
+    /// coefficient exchanges which bound contributes to the minimum and maximum.
+    fn interval(&self, ranges: &[(DefId, (i128, i128))]) -> Option<(i128, i128)> {
+        let mut lo = self.offset;
+        let mut hi = self.offset;
+        for (variable, coefficient) in &self.terms {
+            let (bound_lo, bound_hi) = ranges
+                .iter()
+                .find(|(def, _)| def == variable)
+                .map(|(_, range)| *range)?;
+            let (term_lo, term_hi) = if *coefficient >= 0 {
+                (
+                    coefficient.checked_mul(bound_lo)?,
+                    coefficient.checked_mul(bound_hi)?,
+                )
+            } else {
+                (
+                    coefficient.checked_mul(bound_hi)?,
+                    coefficient.checked_mul(bound_lo)?,
+                )
+            };
+            lo = lo.checked_add(term_lo)?;
+            hi = hi.checked_add(term_hi)?;
+        }
+        Some((lo, hi))
+    }
+}
+
+/// Resolution of an immutable local's initializer to the affine coordinate
+/// the local keeps for its whole life. A local resolves only when every
+/// binding its initializer names is value-stable across that life: a def no
+/// store, call or rebind of the body can change — a parameter, a loop
+/// binder, a module constant, or another immutable local whose own
+/// initializer is value-stable. An initializer that names a mutable or
+/// call-poisoned binding reads a value later stores may change, so the local
+/// keeps its own opaque variable instead of the source's live identity.
+///
+/// Each initializer is walked once and memoized, so a chain that names a
+/// local twice (`a₁ ← a₀ + a₀`, …) costs one walk per local instead of
+/// doubling with the chain. A total node budget bounds the whole map:
+/// when it runs out, the locals still unresolved keep the opaque-variable
+/// decline, which loses proofs but proves nothing false.
+struct InitCoords;
+
+/// Total initializer nodes one body may expand across all its locals.
+const INIT_COORDINATE_BUDGET: u64 = 8192;
+
+impl InitCoords {
+    /// Resolve locals in definition order for a deterministic shared-budget cutoff.
+    /// Mutable and call-poisoned dependencies prevent substitution of a snapshot's live source.
+    fn resolve(
+        inits: &FxHashMap<DefId, HirExpression>,
+        bindings: &[HirLocal],
+        poisoned: &FxHashSet<DefId>,
+    ) -> FxHashMap<DefId, Coordinate> {
+        let mut unstable: FxHashSet<DefId> = poisoned.iter().copied().collect();
+        unstable.extend(
+            bindings
+                .iter()
+                .filter(|local| local.mutable)
+                .map(|local| local.def_id),
+        );
+        let mut resolver = Resolver {
+            inits,
+            unstable,
+            memo: FxHashMap::default(),
+            visiting: Vec::new(),
+            budget: INIT_COORDINATE_BUDGET,
+        };
+        // Sorted for a deterministic budget cutoff: hash-map order would
+        // decide which locals keep their proofs when the budget runs out.
+        let mut defs: Vec<DefId> = inits.keys().copied().collect();
+        defs.sort_unstable_by_key(|def| def.0);
+        for def in defs {
+            resolver.of(def);
+        }
+        resolver.memo
+    }
+}
+
+/// Memoized initializer expansion with a recursion stack for cycles and a shared node budget.
+/// Failed expansions are memoized as the local's own variable, not as a constant or source alias.
+struct Resolver<'a> {
+    inits: &'a FxHashMap<DefId, HirExpression>,
+    unstable: FxHashSet<DefId>,
+    memo: FxHashMap<DefId, Coordinate>,
+    visiting: Vec<DefId>,
+    budget: u64,
+}
+
+impl Resolver<'_> {
+    /// The coordinate accesses through `def` name: its initializer's
+    /// coordinate when that is value-stable, `def` as an opaque variable
+    /// otherwise.
+    fn of(&mut self, def: DefId) -> Coordinate {
+        if let Some(resolved) = self.memo.get(&def) {
+            return resolved.clone();
+        }
+        if self.visiting.contains(&def) {
+            // A cycle of initializers is a malformed tree; the local keeps
+            // its own opaque variable.
+            return Coordinate::variable(def);
+        }
+        let Some(init) = self.inits.get(&def) else {
+            return Coordinate::variable(def);
+        };
+        self.visiting.push(def);
+        let resolved = self.expr(init);
+        self.visiting.pop();
+        let resolved = resolved.unwrap_or_else(|| Coordinate::variable(def));
+        self.memo.insert(def, resolved.clone());
+        resolved
+    }
+
+    /// Accept affine arithmetic and transparent numeric wrappers only. `None` means unsupported
+    /// syntax, an unstable dependency, overflow, or budget exhaustion; it is not a source error.
+    fn expr(&mut self, expr: &HirExpression) -> Option<Coordinate> {
+        work::count(1);
+        if self.budget == 0 {
+            return None;
+        }
+        self.budget -= 1;
+        if let Some(offset) = super::const_int_value(expr) {
+            return Some(Coordinate::constant(offset));
+        }
+        match &expr.kind {
+            HirExpressionKind::Path(def) => {
+                if self.unstable.contains(def) {
+                    // A mutable or call-poisoned source changes after the
+                    // snapshot; the local is not its live alias.
+                    return None;
+                }
+                Some(self.of(*def))
+            }
+            HirExpressionKind::Widen { operand, .. } => self.expr(operand),
+            HirExpressionKind::Conversio {
+                source,
+                implicit: Some(_),
+                ..
+            } => self.expr(source),
+            HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs) => {
+                self.expr(lhs)?.plus(&self.expr(rhs)?)
+            }
+            HirExpressionKind::Binary(HirBinOp::Sub, lhs, rhs) => {
+                self.expr(lhs)?.minus(&self.expr(rhs)?)
+            }
+            HirExpressionKind::Binary(HirBinOp::Mul, lhs, rhs) => {
+                let lhs = self.expr(lhs)?;
+                let rhs = self.expr(rhs)?;
+                // A product of two variables is not affine: no coefficient.
+                if lhs.terms.is_empty() {
+                    rhs.scaled(lhs.offset)
+                } else if rhs.terms.is_empty() {
+                    lhs.scaled(rhs.offset)
+                } else {
+                    None
+                }
+            }
+            HirExpressionKind::Unary(HirUnOp::Neg, operand) => self.expr(operand)?.scaled(-1),
+            _ => None,
+        }
+    }
+}
+
+/// Operation counter of the coordinate walk, so tests assert expansion work
+/// as a count of visited nodes instead of a timing. The counter is thread-local, persists across
+/// checks until `take`, and counts instrumented coordinate work rather than all analysis work.
+pub(crate) mod work {
+    use std::cell::Cell;
+
+    thread_local! {
+        static NODES: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// Record `nodes` visited expression nodes.
+    pub(crate) fn count(nodes: u64) {
+        NODES.with(|counter| counter.set(counter.get() + nodes));
+    }
+
+    /// Take the recorded node count, resetting the counter.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn take() -> u64 {
+        NODES.with(|counter| counter.replace(0))
+    }
+}
+
+/// Interpret a scalar index as one component, or a tuple/list literal as several components.
+/// Any unsupported component or list spread makes the entire coordinate vector unknown (`None`);
+/// an empty literal yields a known empty vector, not a missing coordinate.
+fn coordinates(aliases: &Aliases, expr: &HirExpression) -> Option<Vec<Coordinate>> {
     match &expr.kind {
         HirExpressionKind::Array(elements) => elements
             .iter()
             .map(|element| match element {
-                HirArrayElement::Expr(expr) => coordinate(expr),
+                HirArrayElement::Expr(expr) => coordinate(aliases, expr),
                 _ => None,
             })
             .collect(),
-        HirExpressionKind::Tuple(elements, _) => elements.iter().map(coordinate).collect(),
-        _ => Some(vec![coordinate(expr)?]),
+        HirExpressionKind::Tuple(elements, _) => elements
+            .iter()
+            .map(|expr| coordinate(aliases, expr))
+            .collect(),
+        _ => Some(vec![coordinate(aliases, expr)?]),
     }
 }
 
-fn coordinate(expr: &HirExpression) -> Option<Coordinate> {
+/// The affine address of one index expression: a constant, a variable, or a
+/// sum, difference or constant product of those. An immutable local
+/// resolves to the coordinate its initializer proved at alias-build time
+/// (`InitCoords`): its own opaque variable when the initializer is not an
+/// address or its dependencies are not value-stable. Anything else is not
+/// an address the proof can name.
+fn coordinate(aliases: &Aliases, expr: &HirExpression) -> Option<Coordinate> {
+    coordinate_at(aliases, expr, 0)
+}
+
+/// Expand one index expression using memoized initializer coordinates and checked arithmetic.
+/// The `depth > 64` entry guard returns `None`; recursive calls currently forward `depth`
+/// unchanged, so an increasing syntactic-depth bound is not established by this implementation.
+fn coordinate_at(aliases: &Aliases, expr: &HirExpression, depth: usize) -> Option<Coordinate> {
+    if depth > 64 {
+        return None;
+    }
+    work::count(1);
     if let Some(offset) = super::const_int_value(expr) {
-        return Some(Coordinate {
-            variable: None,
-            scale: 0,
-            offset,
-        });
+        return Some(Coordinate::constant(offset));
     }
     match &expr.kind {
-        HirExpressionKind::Path(def) => Some(Coordinate {
-            variable: Some(*def),
-            scale: 1,
-            offset: 0,
-        }),
-        HirExpressionKind::Widen { operand, .. } => coordinate(operand),
+        HirExpressionKind::Path(def) => Some(
+            aliases
+                .init_coords
+                .get(def)
+                .cloned()
+                .unwrap_or_else(|| Coordinate::variable(*def)),
+        ),
+        HirExpressionKind::Widen { operand, .. } => coordinate_at(aliases, operand, depth),
         HirExpressionKind::Conversio {
             source,
             implicit: Some(_),
             ..
-        } => coordinate(source),
+        } => coordinate_at(aliases, source, depth),
+        HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs) => {
+            coordinate_at(aliases, lhs, depth)?.plus(&coordinate_at(aliases, rhs, depth)?)
+        }
+        HirExpressionKind::Binary(HirBinOp::Sub, lhs, rhs) => {
+            coordinate_at(aliases, lhs, depth)?.minus(&coordinate_at(aliases, rhs, depth)?)
+        }
+        HirExpressionKind::Binary(HirBinOp::Mul, lhs, rhs) => {
+            let lhs = coordinate_at(aliases, lhs, depth)?;
+            let rhs = coordinate_at(aliases, rhs, depth)?;
+            // A product of two variables is not affine: no coefficient.
+            if lhs.terms.is_empty() {
+                rhs.scaled(lhs.offset)
+            } else if rhs.terms.is_empty() {
+                lhs.scaled(rhs.offset)
+            } else {
+                None
+            }
+        }
+        HirExpressionKind::Unary(HirUnOp::Neg, operand) => {
+            coordinate_at(aliases, operand, depth)?.scaled(-1)
+        }
         _ => None,
     }
 }
 
+/// A constant integer through immutable locals: the shared folding of
+/// `super::const_int_value` plus resolution of a path to an immutable
+/// local's constant initializer.
+fn const_int_through(aliases: &Aliases, expr: &HirExpression) -> Option<i128> {
+    if let Some(value) = super::const_int_value(expr) {
+        return Some(value);
+    }
+    match &expr.kind {
+        HirExpressionKind::Path(def) => aliases
+            .inits
+            .get(def)
+            .and_then(|init| const_int_through(aliases, init)),
+        HirExpressionKind::Widen { operand, .. } => const_int_through(aliases, operand),
+        HirExpressionKind::Conversio {
+            source,
+            implicit: Some(_),
+            ..
+        } => const_int_through(aliases, source),
+        _ => None,
+    }
+}
+
+/// The proven value range `[lo, hi]` (inclusive) of an immutable counted-loop
+/// binder, when both bounds and the step are constants through immutable
+/// locals and the step is positive. The loop yields `lo, lo + step, ..` up to
+/// its end (excluded or included), so every value lies in that interval. A
+/// mutable binder may be reassigned inside the body, and a negative step or a
+/// non-constant bound proves nothing.
+fn counted_range(
+    aliases: &Aliases,
+    binding: DefId,
+    mutable: bool,
+    start: &HirExpression,
+    end: &HirExpression,
+    step: Option<&HirExpression>,
+    kind: HirRangeKind,
+) -> Option<(DefId, (i128, i128))> {
+    if mutable {
+        return None;
+    }
+    let lo = const_int_through(aliases, start)?;
+    let end = const_int_through(aliases, end)?;
+    let step = step.map_or(Some(1), |step| const_int_through(aliases, step))?;
+    if step < 1 {
+        return None;
+    }
+    let hi = match kind {
+        // The last yielded value is below an excluded end.
+        HirRangeKind::Exclusive => end.checked_sub(1)?,
+        HirRangeKind::Inclusive => end,
+    };
+    if lo > hi {
+        return None;
+    }
+    Some((binding, (lo, hi)))
+}
+
+/// Convert view-local components to root-storage coordinates; `None` means an unknown transform,
+/// insufficient axes, or checked arithmetic overflow. With no transforms, preserve even an empty
+/// coordinate vector. Later checks use exact vector equality, not general affine equivalence.
 fn mapped(storage: &Storage, mut coords: Vec<Coordinate>) -> Option<Vec<Coordinate>> {
     // A view maps local coordinates back through each parent, in reverse
     // construction order. Transpose swaps only the trailing pair of axes.
@@ -679,8 +1143,10 @@ fn mapped(storage: &Storage, mut coords: Vec<Coordinate>) -> Option<Vec<Coordina
                 coords.swap(n - 2, n - 1);
             }
             Transform::Slice(start, step) if !coords.is_empty() => {
-                coords[0].scale = coords[0].scale.checked_mul(*step)?;
-                coords[0].offset = coords[0].offset.checked_mul(*step)?.checked_add(*start)?;
+                coords[0] = coords[0]
+                    .clone()
+                    .scaled(*step)?
+                    .plus(&Coordinate::constant(*start))?;
             }
             _ => return None,
         }
@@ -691,15 +1157,24 @@ fn mapped(storage: &Storage, mut coords: Vec<Coordinate>) -> Option<Vec<Coordina
 /// One `filum` loop of a nest: its own coordinates, the defs its body owns,
 /// and the storage its element fetch reads.
 struct LoopCtx {
+    /// Lane coordinate variables in declared axis order; empty means no named coordinates.
     coords: Vec<Coordinate>,
+    /// Definitions introduced by the body and its element binding, extended for inlined helpers.
     owned: FxHashSet<DefId>,
+    /// Provenance of the element source, used to compare writes against the implicit fetch.
     source: Facts,
 }
 
+/// One access snapshot; later checks must use the loop/range context at the access, not at exit.
 struct Access {
+    /// Possible backing roots, already substituted through any helper-call frame.
     facts: Facts,
+    /// Components in caller terms before view transforms. `None` includes a whole-storage read
+    /// with no index, as well as an unsupported index or failed argument-coordinate substitution.
     coords: Option<Vec<Coordinate>>,
+    /// Separates the write-discovery pass from reads checked against all discovered writes.
     write: bool,
+    /// Source location for any decline; no synthetic target-code location is introduced.
     span: Span,
     /// Innermost enclosing `filum` loop (index into `BodyProof::loops`).
     owner: usize,
@@ -707,13 +1182,23 @@ struct Access {
     /// outermost first, form the one coordinate an iteration of the innermost
     /// loop owns.
     depth: usize,
+    /// All enclosing lane axes, outermost first, in their declaration order.
     composed: Vec<Coordinate>,
+    /// Prevents a nested coordinate-less lane loop from disappearing during composition.
     every_loop_has_coordinates: bool,
     /// Read inside a range-loop bound: a bound is evaluated once per lane
     /// and must read nothing the lanes write, at any coordinate.
     bound: bool,
+    /// The counted-loop binder ranges in scope at the access: they bound the
+    /// residual of a flattened lane row.
+    ranges: Vec<(DefId, (i128, i128))>,
 }
 
+/// Access collector shared by lane proofs and helper-effect checks in reduction/scan terms.
+///
+/// `stack` must be nonempty during access collection. Loop entries outlive their stack membership
+/// because recorded accesses retain indices into `loops`. Alias tables and helper frames preserve
+/// module-local identities; only call parameters are substituted, never freshly renumbered here.
 struct BodyProof<'a> {
     aliases: &'a Aliases,
     module: &'a Module<'a>,
@@ -721,12 +1206,19 @@ struct BodyProof<'a> {
     interner: &'a Interner,
     /// Every `filum` loop met so far; `stack` is the chain around the cursor.
     loops: Vec<LoopCtx>,
+    /// Indices of the enclosing lane chain, innermost last.
     stack: Vec<usize>,
+    /// Proven constant value ranges of the immutable binders of counted
+    /// loops around the cursor, innermost last.
+    range_stack: Vec<(DefId, (i128, i128))>,
     /// Helper calls being analysed as inlined, innermost last. Empty while the
     /// cursor is in the body that owns the loop.
     frames: Vec<Frame<'a>>,
+    /// Accesses in visitation order, independent of whether an earlier statement already declined.
     accesses: Vec<Access>,
     errors: Vec<SemanticError>,
+    /// Avoid counting an address receiver as an additional whole-storage read. Explicit indexed
+    /// accesses and effects are still visited; intrinsic arguments restore ordinary read tracking.
     suppress_reads: bool,
     /// Depth of range-loop bounds around the cursor.
     bound_depth: usize,
@@ -737,27 +1229,28 @@ struct BodyProof<'a> {
     skip_arguments: bool,
 }
 
+/// Preserve the declared axis order when turning HIR coordinate bindings into affine variables.
 fn coordinates_of(defs: &[(DefId, Symbol)]) -> Vec<Coordinate> {
     defs.iter()
-        .map(|(def, _)| Coordinate {
-            variable: Some(*def),
-            scale: 1,
-            offset: 0,
-        })
+        .map(|(def, _)| Coordinate::variable(*def))
         .collect()
 }
 
 impl BodyProof<'_> {
     /// Index of the innermost `filum` loop around the cursor; the proof only
     /// records accesses with the loop being proved on the stack.
+    /// Panics if a caller violates that internal nonempty-stack invariant.
     fn current_loop(&self) -> usize {
         *self.stack.last().expect("inside a filum loop")
     }
 
+    /// The context whose owned definitions govern a write at the cursor.
     fn owner(&self) -> &LoopCtx {
         &self.loops[self.current_loop()]
     }
 
+    /// Freeze loop composition, counted-loop bounds, and helper-coordinate substitution now.
+    /// View-to-storage mapping waits until each possible root is considered separately.
     fn push_access(
         &mut self,
         facts: Facts,
@@ -784,6 +1277,7 @@ impl BodyProof<'_> {
                 .iter()
                 .all(|&index| !self.loops[index].coords.is_empty()),
             bound: self.bound_depth > 0,
+            ranges: self.range_stack.clone(),
         });
     }
 
@@ -802,6 +1296,7 @@ impl BodyProof<'_> {
         filum: bool,
         coordinates: &[(DefId, Symbol)],
         binding: DefId,
+        mutable: bool,
         source: &HirExpression,
         body: &HirBlock,
     ) {
@@ -809,7 +1304,10 @@ impl BodyProof<'_> {
         if let (
             false,
             HirExpressionKind::Intervallum {
-                start, end, step, ..
+                start,
+                end,
+                step,
+                kind,
             },
         ) = (filum, &source.kind)
         {
@@ -820,7 +1318,24 @@ impl BodyProof<'_> {
                     .chain(std::iter::once(&**end))
                     .chain(step.as_deref()),
             );
-            self.visit_block(body);
+            // An immutable binder with constant bounds keeps its proven
+            // value range for the whole body: a flattened lane row's
+            // residual is bounded by it.
+            if let Some(range) = counted_range(
+                self.current(),
+                binding,
+                mutable,
+                start,
+                end,
+                step.as_deref(),
+                *kind,
+            ) {
+                self.range_stack.push(range);
+                self.visit_block(body);
+                self.range_stack.pop();
+            } else {
+                self.visit_block(body);
+            }
             return;
         }
         self.fetch(source, coords.clone());
@@ -845,6 +1360,8 @@ impl BodyProof<'_> {
         self.bound_depth -= 1;
     }
 
+    /// Create a persistent context, then put it on the active chain before recording body accesses.
+    /// Body-local definitions are lane-private for direct writes; aliases to outer roots are not.
     fn enter_loop(
         &mut self,
         coords: Vec<Coordinate>,
@@ -863,16 +1380,20 @@ impl BodyProof<'_> {
         self.stack.push(self.loops.len() - 1);
     }
 
+    /// Accumulate a refusal without aborting traversal, preserving other independent findings.
     fn decline(&mut self, span: Span, reason: &str) {
         self.errors.push(issue(self.issue, span, reason));
     }
 
+    /// Select values that can hide backing storage; absent types and register values are excluded.
+    /// Successful typechecking is required so a missing type cannot hide a real storage access.
     fn is_storage(&self, ty: Option<TypeId>) -> bool {
         ty.is_some_and(|ty| {
             !is_register_value(Some(ty), self.types) && is_aggregate(self.types, ty)
         })
     }
 
+    /// Record a storage operation; no index is a whole-value access, not the lane's own index.
     fn access(
         &mut self,
         object: &HirExpression,
@@ -881,9 +1402,12 @@ impl BodyProof<'_> {
         span: Span,
     ) {
         let facts = self.facts_of(object);
-        self.push_access(facts, index.and_then(coordinates), write, span);
+        let coords = index.and_then(|index| coordinates(self.current(), index));
+        self.push_access(facts, coords, write, span);
     }
 
+    /// Visit address construction for nested indices/effects without a spurious whole-value read.
+    /// Restoring the previous flag matters when receiver expressions themselves contain receivers.
     fn receiver(&mut self, object: &HirExpression) {
         let before = self.suppress_reads;
         self.suppress_reads = true;
@@ -891,6 +1415,9 @@ impl BodyProof<'_> {
         self.suppress_reads = before;
     }
 
+    /// Classify a store by its actual target: indexed storage is deferred to coordinate checks,
+    /// while direct local/field mutation must remain within the innermost lane's owned roots.
+    /// Borrowed lane-local bindings do not make their outer backing storage private.
     fn write(&mut self, target: &HirExpression) {
         match &target.kind {
             // A lane store on a register-class value (`s[1] ← x` on a vector)
@@ -1065,6 +1592,7 @@ impl HirVisitor for BodyProof<'_> {
                 filum,
                 coordinates,
                 binding,
+                mutable,
                 iter,
                 body,
                 ..
@@ -1076,10 +1604,11 @@ impl HirVisitor for BodyProof<'_> {
                 filum,
                 coordinates,
                 binding,
+                mutable,
                 iter,
                 body,
                 ..
-            } => self.nested_loop(filum.is_some(), coordinates, *binding, iter, body),
+            } => self.nested_loop(filum.is_some(), coordinates, *binding, *mutable, iter, body),
             // A reduction folds inside the iteration: its accumulator is not
             // loop-carried state, and its pure term reads the source at the
             // reduction's own coordinates, so a written source still fails.
@@ -1135,6 +1664,8 @@ impl HirVisitor for BodyProof<'_> {
     }
 }
 
+/// Definitions introduced anywhere under a body, including nested binders seen by `visit_def`.
+/// This is lexical ownership for the proof, not an allocation or borrow-lifetime analysis.
 #[derive(Default)]
 struct Owned {
     defs: FxHashSet<DefId>,
@@ -1147,18 +1678,72 @@ impl HirVisitor for Owned {
 
 /// A coordinate component that is the same for every lane: a constant, or a
 /// def declared outside the proved loop. Lane coordinates and the locals a lane
-/// body declares differ per lane; rule 10 refuses a body write to any outer
-/// local, so an outer def keeps one value for the whole loop.
+/// body declares differ per lane. Direct writes to outer locals are refused by `BodyProof::write`,
+/// so treating an outer def as invariant does not authorize a body that changes that def.
 fn lane_invariant(loops: &[LoopCtx], coord: &Coordinate) -> bool {
-    let Some(variable) = coord.variable else {
-        return true;
-    };
-    !loops[0].owned.contains(&variable)
-        && !loops
-            .iter()
-            .any(|ctx| ctx.coords.iter().any(|c| c.variable == Some(variable)))
+    coord.terms.iter().all(|(variable, _)| {
+        !loops[0].owned.contains(variable)
+            && !loops
+                .iter()
+                .any(|ctx| ctx.coords.iter().any(|c| c.names(*variable)))
+    })
 }
 
+/// Whether `leading`, the leading storage coordinate of a write of a
+/// one-coordinate lane loop, is that lane's own flattened row: `lane * pitch`
+/// plus a residual whose value interval, over the counted-loop binder ranges
+/// in scope at the write, stays inside `[0, pitch)`. The lane variable must
+/// not be named again by the rest of the address. A stride that does not
+/// cover the residual (`h[[k + j]]` with a wide `j`), an unbounded residual
+/// and a reused lane coordinate all keep the decline. The proved pitch is
+/// returned as part of the common ownership certificate for multiple writes.
+fn flattened_row_pitch(
+    lane_coord: &Coordinate,
+    leading: &Coordinate,
+    rest: &[Coordinate],
+    ranges: &[(DefId, (i128, i128))],
+) -> Option<i128> {
+    let lane = lane_coord.plain_variable()?;
+    if !rest.iter().all(|coord| !coord.names(lane)) {
+        return None;
+    }
+    let pitch = leading.coefficient(lane)?;
+    if pitch < 1 {
+        return None;
+    }
+    leading
+        .clone()
+        .without(lane)
+        .interval(ranges)
+        .is_some_and(|(lo, hi)| lo >= 0 && hi < pitch)
+        .then_some(pitch)
+}
+
+/// Common ownership evidence that lets distinct physical writes share one lane-owned row.
+/// Exact-coordinate writes need no such certificate; differing addresses do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowOwnership {
+    /// The first storage axis is exactly the one-dimensional lane coordinate.
+    Leading(DefId),
+    /// A flattened row has the same positive pitch for every write in the group.
+    Flattened { lane: DefId, pitch: i128 },
+}
+
+/// Addresses written through one backing root, plus the ownership proof common to every write.
+/// The certificate is discarded as soon as any member lacks the same row ownership.
+#[derive(Default)]
+struct WrittenAccesses {
+    coordinates: Vec<Vec<Coordinate>>,
+    ownership: Option<RowOwnership>,
+}
+
+/// Collect a complete outer lane nest, then validate shared writes before shared reads.
+///
+/// Fresh lane-owned roots bypass shared-write coordinate checks. Shared roots need a known physical
+/// address that distinguishes lanes; distinct writes to one root may share a common one-dimensional
+/// row certificate. Reads are checked against the complete set of written physical addresses.
+/// Empty output means this conservative proof found no refusal, not that arbitrary disjoint
+/// addresses were solved: unsupported maps, unknown identities, and incompatible writes decline.
 fn prove(
     body: &HirBlock,
     source: &HirExpression,
@@ -1174,7 +1759,7 @@ fn prove(
     proof.enter_loop(own.clone(), binding, source, body);
     proof.fetch(source, own);
     proof.visit_block(body);
-    let mut writes: FxHashMap<DefId, Vec<Coordinate>> = FxHashMap::default();
+    let mut writes: FxHashMap<DefId, WrittenAccesses> = FxHashMap::default();
     for access in proof.accesses.iter().filter(|a| a.write) {
         if access.facts.unknown || access.facts.storage.is_empty() {
             proof
@@ -1199,6 +1784,59 @@ fn prove(
                     .cloned()
                     .collect::<Vec<_>>()
             });
+            // A single-coordinate lane loop may keep a whole private row in
+            // scratch: once the leading storage coordinate is exactly the
+            // lane coordinate — unchanged, and named by no other coordinate
+            // of the address — inner coordinates only select cells within
+            // that lane's disjoint row. A lane coordinate reused inside the
+            // address (`scratch[[lane, lane]]`) is not row ownership, and
+            // keeps the composed-coordinate proof, as do nests and
+            // multidimensional lane domains, where the leading coordinate
+            // alone may not distinguish every concurrent lane.
+            let lane_variable = access.composed.first().and_then(Coordinate::plain_variable);
+            let leading_lane_coordinate = access.depth == 1
+                && access.composed.len() == 1
+                && physical.as_ref().and_then(|coords| coords.first()) == access.composed.first()
+                && physical.as_ref().is_some_and(|coords| {
+                    coords
+                        .iter()
+                        .skip(1)
+                        .all(|coord| lane_variable.is_none_or(|lane| !coord.names(lane)))
+                });
+            // The same one-coordinate lane loop may keep that row flattened
+            // into one dimension: the leading storage coordinate is then
+            // `lane * pitch + residual`, and once the counted-loop bounds in
+            // scope at the write prove the residual inside `[0, pitch)`, the
+            // lanes address disjoint index runs (row `k` is
+            // `[k * pitch, (k + 1) * pitch)`), exactly as the unchanged
+            // leading coordinate of a 2-D row does. Like the unchanged
+            // leading coordinate, this is a one-coordinate lane loop's rule:
+            // a multidimensional lane domain has concurrent lanes that share
+            // the leading lane coordinate, so its writes must name every
+            // lane coordinate and keep the composed-coordinate proof.
+            let flattened_pitch = if access.depth == 1 && access.composed.len() == 1 {
+                access
+                    .composed
+                    .first()
+                    .zip(physical.as_ref().and_then(|coords| coords.split_first()))
+                    .and_then(|(lane_coord, (leading, rest))| {
+                        flattened_row_pitch(lane_coord, leading, rest, &access.ranges)
+                    })
+            } else {
+                None
+            };
+            let flattened_lane_row = flattened_pitch.is_some();
+            let ownership = if access.depth == 1 {
+                lane_variable.and_then(|lane| {
+                    if leading_lane_coordinate {
+                        Some(RowOwnership::Leading(lane))
+                    } else {
+                        flattened_pitch.map(|pitch| RowOwnership::Flattened { lane, pitch })
+                    }
+                })
+            } else {
+                None
+            };
             // One loop keeps its element fetch as the expected address (a write
             // into the storage the loop reads takes no invariant components).
             // In a nest the address must be the whole chain's composed
@@ -1214,12 +1852,14 @@ fn prove(
                     .collect();
                 !access.composed.is_empty()
                     && lane_part.is_some()
-                    && if expected.is_empty() {
-                        lane_part.as_ref() == Some(&access.composed)
-                    } else {
-                        !source_facts.unknown
-                            && expected.iter().all(|e| e.is_some() && *e == physical)
-                    }
+                    && (leading_lane_coordinate
+                        || flattened_lane_row
+                        || if expected.is_empty() {
+                            lane_part.as_ref() == Some(&access.composed)
+                        } else {
+                            !source_facts.unknown
+                                && expected.iter().all(|e| e.is_some() && *e == physical)
+                        })
             } else {
                 access.every_loop_has_coordinates && lane_part.as_ref() == Some(&access.composed)
             };
@@ -1229,18 +1869,36 @@ fn prove(
                     .push(issue(ISSUE, access.span, "write_not_own_coordinate"));
             }
             if let Some(physical) = physical {
-                if writes
-                    .get(&storage.root)
-                    .is_some_and(|old| *old != physical)
+                let writes_for_root = writes.entry(storage.root).or_default();
+                let had_writes = !writes_for_root.coordinates.is_empty();
+                let differing = writes_for_root
+                    .coordinates
+                    .iter()
+                    .any(|old| *old != physical);
+                if differing
+                    && writes_for_root
+                        .ownership
+                        .is_none_or(|old| Some(old) != ownership)
                 {
                     proof
                         .errors
                         .push(issue(ISSUE, access.span, "inconsistent_written_coordinate"));
                 }
-                writes.insert(storage.root, physical);
+                if !writes_for_root.coordinates.contains(&physical) {
+                    writes_for_root.coordinates.push(physical);
+                }
+                writes_for_root.ownership = if had_writes && writes_for_root.ownership != ownership
+                {
+                    None
+                } else {
+                    ownership
+                };
             }
         }
     }
+    // With no shared writes, unknown read provenance cannot introduce a read/write conflict.
+    // Once a shared root is written, all reads of that root must agree with its recorded address;
+    // reads used as counted-loop bounds are stricter because they select lane control flow.
     for access in proof.accesses.iter().filter(|a| !a.write) {
         if writes.is_empty() {
             continue;
@@ -1262,7 +1920,10 @@ fn prove(
                     .coords
                     .clone()
                     .and_then(|coords| mapped(storage, coords));
-                if physical.as_ref() != Some(written) {
+                if !physical
+                    .as_ref()
+                    .is_some_and(|physical| written.coordinates.contains(physical))
+                {
                     proof
                         .errors
                         .push(issue(ISSUE, access.span, "written_storage_neighbor_read"));
@@ -1281,6 +1942,8 @@ fn issue(issue: &'static str, span: Span, reason: &str) -> SemanticError {
         .with_arg("reason", reason)
 }
 
+/// Find outer `filum` loops under one alias scope. `prove` handles the whole nested lane chain,
+/// so this visitor does not walk a proved body again; exit checks use their own traversal.
 struct Loops<'a> {
     aliases: &'a Aliases,
     module: &'a Module<'a>,
@@ -1318,7 +1981,8 @@ impl HirVisitor for Loops<'_> {
     }
 }
 
-/// Whether a body holds a `filum` loop or a reduction with a term body.
+/// Cheap existence query for a lane loop, a reduction term body, or a scan.
+/// Once found, stop descending: callers only need to know whether building alias facts is useful.
 #[derive(Default)]
 struct NeedsProof(bool);
 impl HirVisitor for NeedsProof {
@@ -1337,6 +2001,9 @@ impl HirVisitor for NeedsProof {
     }
 }
 
+/// Coordinate analysis at function, method, entry, and other visited block boundaries.
+/// Function bodies retain their parameters; nested blocks are handled by that body's proof
+/// visitors rather than rebuilding alias tables without the enclosing parameter roots.
 struct Scopes<'a> {
     module: &'a Module<'a>,
     types: &'a TypeTable,
@@ -1344,6 +2011,8 @@ struct Scopes<'a> {
     errors: Vec<SemanticError>,
 }
 impl Scopes<'_> {
+    /// Build flow-insensitive aliases once for a relevant body, then check lane nests and helper
+    /// calls in standalone reduction/scan terms with the same coherent facts.
     fn check_body(&mut self, params: &[HirParam], body: &HirBlock) {
         let mut finder = NeedsProof::default();
         finder.visit_block(body);
@@ -1400,12 +2069,15 @@ impl HirVisitor for Scopes<'_> {
 /// such a body is itself a valid target.
 #[derive(Default)]
 struct ThreadReturns {
+    /// Nested-body depths captured at active lane entries; last is the nearest candidate target.
     lane_nested_depths: Vec<u32>,
+    /// Closure, reduction, scan, and sort body nesting, independent of sequential-loop nesting.
     nested_body_depth: u32,
     errors: Vec<SemanticError>,
 }
 
 impl ThreadReturns {
+    /// Placement failures have dedicated issue names and need no independence-proof reason.
     fn refuse(&mut self, issue: &'static str, stmt: &HirStatement) {
         self.errors.push(
             SemanticError::structured(SemanticErrorKind::TypeMismatch, stmt.span)
@@ -1423,6 +2095,7 @@ impl HirVisitor for ThreadReturns {
                 body,
                 ..
             } => {
+                // The source executes before this lane exists, so it cannot return from it.
                 self.visit_expr(iter);
                 self.lane_nested_depths.push(self.nested_body_depth);
                 self.visit_block(body);
@@ -1496,11 +2169,28 @@ impl HirVisitor for ThreadReturns {
                 }
             }
         }
+        // Even a forbidden value may contain nested bodies with their own placement errors.
         walk_stmt(self, stmt);
     }
 }
 
-/// All targets share this admission before target-sensitive HIR rewrites.
+/// Check lane independence, reduction/scan helper effects, and `redde filum` placement.
+///
+/// Call after successful typechecking and before target-sensitive rewrites, with the HIR's own
+/// type arena and interner. The semantic coordinator invokes this for every target; it does not
+/// consume a previous proof or modify HIR, type facts, or symbol facts. Alias/helper/access tables
+/// are local to this call; coordinate instrumentation accumulates in `work` until reset.
+///
+/// Returns all structured findings, not a short-circuiting `Result`. An empty vector admits the
+/// checked forms under this pass's rules. Unknown facts and bounded-analysis failure cannot
+/// authorize an access that needs their evidence; unproved effects are refused. Kernel legality
+/// and borrow checks remain separate. Thread-return placement is traversed even when there are
+/// no lane proofs to build.
+///
+/// # Panics
+///
+/// May panic if HIR type IDs do not belong to `types`. Internal access collection requires a
+/// nonempty loop stack, established by the lane and reduction-term entry paths.
 pub(crate) fn check(hir: &HirModule, types: &TypeTable, interner: &Interner) -> Vec<SemanticError> {
     let module = Module::build(hir, types, interner);
     let mut scopes = Scopes {

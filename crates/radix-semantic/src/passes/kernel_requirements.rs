@@ -1,14 +1,41 @@
-//! Per-target kernel requirements and integer range proofs (F9 rulings 18, 27).
+//! Per-target kernel requirements: the integer-range proofs and capability
+//! rows that decide whether a `@ kernel` body or a `fac machina` region
+//! (en `do device`) may run on each portable device backend.
 //!
-//! This pass records portable-device admission facts beside the typed HIR. It
-//! does not change Faber arithmetic or lower runtime checks. Exact integer
-//! intermediates must fit the host's 64-bit integer intermediate range
-//! (ruling 17); a `d64` intermediate uses the 128-bit carrier and traps beyond
-//! it at run time (ruling 19(e)). The operator ruling of 2026-10-28 admits
-//! `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` as kernel values,
-//! so these widths are per-target capability facts in the report, never check
-//! errors. An implicit trapping store that is not proven safe remains an
-//! explicit option-F requirement.
+//! Ownership: this pass records admission facts beside the typed HIR of one
+//! module. Per device target it infers which numeric carriers a body uses,
+//! which exact ranges its integer arithmetic can produce, which stores and
+//! intermediates are proven to fit, and which kernels it reaches, and derives
+//! one verdict per target from those facts. It deliberately does not own
+//! language legality — host effects, kernel-call legality, and the recursion
+//! and call-graph facts consumed here live in `kernel_legality` — nor region
+//! enumeration and capture classification (`device_region`), nor the numeric
+//! model itself: the pass never changes Faber arithmetic and never lowers a
+//! runtime check. The device emitters and the MIR device metadata read the
+//! report and refuse by name.
+//!
+//! Boundary: input is a typechecked module — the HIR tree, type table,
+//! resolver, and interner of one file — plus the legality pass's
+//! recursive-kernel set and kernel call graph, and the typechecker's tensor
+//! edge-policy table (a custom `limes` policy names callback kernels whose
+//! bodies are folded into the caller's rows). Output is a
+//! `KernelRequirementsReport` — one `KernelTargetRequirement` row per
+//! kernel and per region for each entry of `DEVICE_TARGETS` — and, through
+//! `language_errors`, the small failure subset that is a language rule
+//! rather than a capability fact. The pass only constructs data: it mutates
+//! no input, performs no I/O, and never fails; every refusal is a recorded
+//! row.
+//!
+//! The numeric contract being checked is the device scope of
+//! `docs/design/numeric-model.md`: exact integer arithmetic computes the
+//! exact value, and every intermediate must fit the host's 64-bit integer
+//! range on every target; a `d64` intermediate rides a 128-bit carrier and
+//! traps beyond it at run time. Sixty-four-bit integers and `d64` are legal
+//! kernel values, so a device that cannot carry them refuses the kernel as a
+//! per-target capability fact, never as a check error. A trapping store that
+//! is not statically proven safe stays recorded as an explicit requirement:
+//! its device lowering must be a guarded store whose error flag the host
+//! reads, and until that lowering exists the device path stays closed.
 
 use crate::{
     NumericWidth, Primitive, ResolvedTensorEdgePolicy, Resolver, SemanticError, SemanticErrorKind,
@@ -26,13 +53,26 @@ use radix_target::Target;
 use radix_types::{IndexExpr, IndexId, evaluate_index_dimension};
 use serde::{Deserialize, Serialize};
 
-/// The current device backends for which rule 18 defines portable admission.
-/// Owned by [`Target`]; this alias keeps the module's report indexing surface.
+/// The device backends every kernel and device region is reported for.
+/// Owned by [`Target`], in the load-bearing report order; every
+/// `target_reports` list in this module follows it, and `device_target_index`
+/// relies on the membership.
 pub const DEVICE_TARGETS: [Target; 3] = Target::DEVICE_TARGETS;
 
-/// Full analysis result for the kernels declared in one source module.
+/// Full analysis result for the kernels and device regions of one source
+/// module: one [`KernelRequirement`] per kernel function or kernel method, in
+/// module item order, and one [`DeviceRegionRequirement`] per `fac machina`
+/// block.
+///
+/// The report is a side table: nothing in it rewrites the HIR or the types,
+/// and rows exist for refused bodies too — `admitted` carries the verdict.
+/// The analysis runs for every compilation target, not only device ones: the
+/// verdicts name device backends, not the configured output. The `Default`
+/// value is the empty report a module gets when earlier analysis failed and
+/// this pass was skipped.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KernelRequirementsReport {
+    /// The module's kernels, in module item order.
     pub kernels: Vec<KernelRequirement>,
     /// One row per `fac machina` (en `do device`) region of the module's host
     /// code. A local fact: the module artifact and the FHIR wire read
@@ -46,7 +86,13 @@ pub struct KernelRequirementsReport {
 pub struct DeviceRegionRequirement {
     /// The block's source span (the report names it `do device`).
     pub span: Span,
+    /// One admission row per entry of [`DEVICE_TARGETS`], over the block's
+    /// statements. A region has no parameters of its own; captured values
+    /// enter through the captured-size bindings.
     pub target_reports: Vec<KernelTargetRequirement>,
+    /// Capture classification and launch counts. Owned by the
+    /// `device_region` module; carried here beside the rows because the
+    /// `faber check --device` report prints both.
     pub facts: super::device_region::RegionFacts,
     /// Host syncs the block performs. Zero for every region that checks: a
     /// device read at the top of the block is refused by name.
@@ -57,55 +103,103 @@ pub struct DeviceRegionRequirement {
 /// target. A kernel can be legal Faber while a particular device rejects it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelRequirement {
+    /// The kernel's definition. Module-local: it indexes this module's HIR
+    /// and type arenas, and is remapped when a module artifact is loaded.
     pub def_id: DefId,
+    /// The function's (or method's) source name, resolved through the
+    /// module's interner.
     pub name: String,
     /// The tier the author declared (`@ kernel relaxed` / `unsafe`). Under
     /// the safe switch analysis already read it as the default tier, so this
     /// is the tier the emitters will see.
     pub tier: KernelTier,
+    /// One admission row per entry of [`DEVICE_TARGETS`], in that order.
     pub target_reports: Vec<KernelTargetRequirement>,
 }
 
-/// Target-local facts used by reports and product admission.
+/// Target-local facts used by reports and product admission: what one body
+/// needs and why this target can or cannot run it.
+///
+/// `admitted` is exactly `failures.is_empty()`; producers keep that identity
+/// and consumers may rely on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelTargetRequirement {
+    /// The device backend this row describes.
     pub target: Target,
+    /// Whether the body can run on this target: true exactly when `failures`
+    /// is empty.
     pub admitted: bool,
+    /// Whether this kernel, or any kernel it transitively calls, sits on a
+    /// call cycle. Recursion is language-legal; every device row refuses it.
     pub recursive: bool,
     /// Direct and transitive kernel callees. Their individual rows retain
     /// argument-dependent extent conditions without flattening foreign axes.
     pub callees: Vec<DefId>,
+    /// Numeric carriers the signature and body use, with each one's store
+    /// policy.
     pub widths: Vec<KernelWidthRequirement>,
+    /// Launch-time obligations: ranges over tensor extents (or bound kernel
+    /// parameters) that a launch must satisfy for the proven facts to hold.
     pub extent_conditions: Vec<KernelExtentCondition>,
+    /// Stores not proven to fit and not reduced by a word policy; each needs
+    /// the guarded-store device lowering.
     pub trapping_stores: Vec<KernelTrappingStore>,
+    /// Why this target refuses the body, one row per reason.
     pub failures: Vec<KernelRequirementFailure>,
 }
 
 /// A numeric carrier used by the body or signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelWidthRequirement {
+    /// Where the requirement came from: a parameter, local, expression, or
+    /// the synthesized row of a lane-coordinate binder.
     pub span: Span,
+    /// Value family: `Numerus` (integer) or `Fractus` (float).
     pub primitive: Primitive,
+    /// The carrier width (`i32`, `u64`, `f32`, `d64`, …).
     pub width: NumericWidth,
+    /// What happens when a computed value lands in a cell of this width.
     pub policy: KernelNumericPolicy,
 }
 
-/// Store policy attached to an inferred numeric width.
+/// Store policy attached to an inferred numeric width: what a store into a
+/// cell of that width does with a value that does not fit. The policy decides
+/// the range check (a wrapping or saturating cell reduces to its slot range)
+/// and part of the per-target lane capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KernelNumericPolicy {
+    /// A trapping (exact) cell: arithmetic computes the exact value and the
+    /// store checks it against the slot's range.
     Exact,
+    /// A `wrapping<W>` modular word: the exact value reduces modulo the
+    /// carrier once, at the store.
     Wrapping,
+    /// A `saturating<W>` word: the exact value clamps to the carrier bounds
+    /// at the store. Its device store lowering is not built, so every target
+    /// row defers it.
     Saturating,
+    /// A policy-float cell (`Type::PolicyFloat`): a float store with its own
+    /// rounding policy. No device target carries one.
     PolicyFloat,
 }
 
-/// A value range which must fit the portable device integer envelope for the
-/// kernel to be admitted on a target.
+/// A launch-time obligation: `range` — which names at least one symbolic
+/// extent or kernel parameter — must lie inside `[minimum, maximum]` for the
+/// kernel's proven facts to hold on that target.
+///
+/// Recording the condition is this pass's whole job: enforcing it (refusing
+/// a violating launch) belongs to the launcher. A body no launch can satisfy
+/// is not admitted at all.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KernelExtentCondition {
+    /// The source span the condition protects: an index, a store, a shift,
+    /// or a division.
     pub span: Span,
+    /// The symbolic range a launch must bound.
     pub range: KernelValueRange,
+    /// Inclusive lower bound the whole range must fit.
     pub minimum: i128,
+    /// Inclusive upper bound the whole range must fit.
     pub maximum: i128,
 }
 
@@ -113,20 +207,33 @@ pub struct KernelExtentCondition {
 /// type-table index arena as the module's tensor shapes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KernelValueRange {
+    /// Inclusive lower bound.
     pub minimum: KernelRangeExpr,
+    /// Inclusive upper bound.
     pub maximum: KernelRangeExpr,
 }
 
-/// Integer expression used by the launch requirement report.
+/// One endpoint of a [`KernelValueRange`]: an exact integer, a symbolic
+/// term, or arithmetic over both. Serialized in the module artifact's
+/// kernel-requirements wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KernelRangeExpr {
+    /// A value known exactly at check time.
     Constant(i128),
+    /// A tensor axis extent, by its `IndexId` in the module's type-table
+    /// index arena. Its value arrives with the launch.
     Shape(IndexId),
+    /// Sum of the endpoints.
     Add(Box<Self>, Box<Self>),
+    /// Difference of the endpoints.
     Subtract(Box<Self>, Box<Self>),
+    /// Product of the endpoints.
     Multiply(Box<Self>, Box<Self>),
+    /// Floor division, matching Faber `/`.
     FloorDivide(Box<Self>, Box<Self>),
+    /// The smaller endpoint (a `minimus` join or an interval merge).
     Minimum(Box<Self>, Box<Self>),
+    /// The larger endpoint (a `maximus` join or an interval merge).
     Maximum(Box<Self>, Box<Self>),
     /// A kernel parameter named by its definition. The value is unknown at
     /// check time; the term only makes sense inside a launch-time condition.
@@ -134,69 +241,119 @@ pub enum KernelRangeExpr {
 }
 
 /// An implicit trapping store whose value is not statically proven to fit.
-/// N6(c)'s device flag implements this requirement; this pass only records it.
+///
+/// The requirement is explicit because the device must lower such a store as
+/// a guarded one — raising the implicit-store trap through the error flag the
+/// host reads at the launch boundary — instead of wrapping silently. This
+/// pass only records the row; the guarded store is not part of the built
+/// device surface, so such a body keeps every device target closed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelTrappingStore {
+    /// The store's source span.
     pub span: Span,
+    /// The destination cell's width.
     pub width: NumericWidth,
 }
 
-/// Why a device cannot admit the body under the portable profile.
+/// Why a device cannot admit the body under the portable profile. Variants
+/// are facts, not diagnostics: only failures that are impossible on every
+/// target become check-time errors; backend width support remains a
+/// per-target capability fact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KernelRequirementFailure {
+    /// The kernel, or a kernel it transitively calls, sits on a call cycle.
+    /// Recursion is language-legal; every device row refuses it.
     RecursiveCall,
+    /// A kernel this one transitively calls is itself refused on this target
+    /// (or has no row here at all).
     CalleeNotAdmitted {
+        /// The refused kernel's definition.
         callee: DefId,
     },
     /// The target's emitter does not carry this integer or `d64` width, or an
     /// expression needs a lane of that width. A capability refusal by name
-    /// (never a check error): 64-bit integers and `d64` are kernel values
-    /// (ruling 2026-10-28). Metal carries them (`long` / `ulong` lanes, and
-    /// `d64` in a 128-bit carrier); WGSL and AMD refuse them until their
-    /// emitters emulate 64-bit lanes, and CUDA until its unit lands.
+    /// (never a check error): 64-bit integers and `d64` are legal kernel
+    /// values. Metal carries them (`long` / `ulong` lanes, and `d64` in a
+    /// 128-bit carrier); WGSL and AMD refuse them until their emitters
+    /// emulate 64-bit lanes.
     UnsupportedIntegerWidth {
+        /// Where the width is needed.
         span: Span,
+        /// The width no lane of this target carries.
         width: NumericWidth,
     },
+    /// The same target-specific refusal for a float width the target does not carry.
     UnsupportedFloatWidth {
+        /// Where the width is needed.
         span: Span,
+        /// The width no lane of this target carries.
         width: NumericWidth,
     },
+    /// The exact range of an integer intermediate is provably beyond the
+    /// host's 64-bit integer range — or, for `d64`, a constant operation is
+    /// provably beyond its 128-bit carrier. A language rule: no target
+    /// computes it.
     IntermediateOutOfRange {
+        /// The offending expression.
         span: Span,
+        /// The proven-too-wide range.
         range: KernelValueRange,
     },
+    /// A store's value is provably outside the destination cell. A language
+    /// rule: the store traps on every path, so the body is refused.
     StoreOutOfRange {
+        /// The store.
         span: Span,
+        /// The proven-not-fitting range.
         range: KernelValueRange,
     },
+    /// An integer extent has neither a proof that it fits the envelope nor a
+    /// refutation, and names nothing a launch could check — so the body is
+    /// refused rather than admitted on faith. A language rule.
     UnsupportedIntegerRange {
+        /// The unprovable expression.
         span: Span,
     },
+    /// An integer division or remainder (or a tensor `divisa`) has a divisor
+    /// that may be zero and that no launch contract bounds away from zero.
+    /// A capability fact on today's targets, never a check error.
     DivideByZeroPossible {
+        /// The division or remainder.
         span: Span,
     },
+    /// A shift count may be negative; Faber shifts are pure math (`x ⇐ n` is
+    /// `x · 2ⁿ`) and have no negative count. A capability fact.
     NegativeShiftCountPossible {
+        /// The shift.
         span: Span,
     },
+    /// The body uses a `saturating<W>` cell whose device store lowering is
+    /// not built yet. Every target row defers it; the row retires when the
+    /// lowering lands.
     SaturatingLoweringDeferred {
+        /// Where the cell is used.
         span: Span,
+        /// The deferred width.
         width: NumericWidth,
     },
-    /// The store needs the GPU-reset option-F error flag, which is not part of
-    /// K15. The requirement remains explicit and the device path stays closed.
+    /// A store is neither proven to fit nor reduced by a word policy, so the
+    /// device must lower it as a guarded store that raises the implicit-store
+    /// trap through the host-read error flag. That lowering is not part of
+    /// the built device surface, so the requirement stays explicit and the
+    /// device path stays closed.
     OptionFRequired {
+        /// The store.
         span: Span,
+        /// The destination cell's width.
         width: NumericWidth,
     },
     /// A generic limes callback is unresolved until a concrete specialization.
     TensorEdgePolicyDeferred {
+        /// The policy call.
         span: Span,
     },
 }
 
-/// Issue: `f64` is not a kernel value.
-pub const ISSUE_F64: &str = "nucleum_f64";
 /// Issue: an exact intermediate is provably beyond the 64-bit integer range
 /// or, for `d64`, a constant operation is provably beyond the 128-bit carrier.
 pub const ISSUE_WIDE_INTERMEDIATE: &str = "nucleum_wide_intermediate";
@@ -210,9 +367,11 @@ pub const ISSUE_TRAPPING_STORE: &str = "nucleum_trapping_store";
 /// the report still describes what each device refuses, while these rules are
 /// refused on every path (`faber check`, `run`, and every emit target).
 ///
-/// Each kernel's first target row supplies the rows; per-target widths,
-/// wrapping policy, and recursion are not language rules and stay in the
-/// report. Diagnostics are deduplicated by `(issue, span)`.
+/// Each kernel's and each region's first target row supplies the rows;
+/// per-target widths, wrapping policy, and recursion are not language rules
+/// and stay in the report. Diagnostics are deduplicated by `(issue, span)`,
+/// and each carries its `issue` identity and named arguments rather than
+/// message prose.
 #[must_use]
 pub fn language_errors(report: &KernelRequirementsReport) -> Vec<SemanticError> {
     let mut errors = Vec::new();
@@ -257,20 +416,15 @@ struct LanguageDiagnostic {
     args: Vec<(&'static str, String)>,
 }
 
+/// Translate one failure into its language-rule diagnostic, or `None` for a
+/// capability fact (recursion, callee verdicts, division and shift guards,
+/// deferred lowering, width refusals). A `StoreOutOfRange` also needs the
+/// width row its span recorded; without one it stays in the report only.
 fn language_failure(
     failure: &KernelRequirementFailure,
     widths: &[KernelWidthRequirement],
 ) -> Option<LanguageDiagnostic> {
     match failure {
-        KernelRequirementFailure::UnsupportedFloatWidth { span, width }
-            if *width == NumericWidth::F64 =>
-        {
-            Some(LanguageDiagnostic {
-                issue: ISSUE_F64,
-                span: *span,
-                args: vec![("width", width.faber_marker().to_string())],
-            })
-        }
         KernelRequirementFailure::IntermediateOutOfRange { span, range } => {
             Some(LanguageDiagnostic {
                 issue: ISSUE_WIDE_INTERMEDIATE,
@@ -330,7 +484,9 @@ fn extent_label(range: &KernelValueRange) -> String {
 
 /// The declared tier of every kernel function and kernel method of a module,
 /// keyed by definition. A kernel with no tier word maps to
-/// [`KernelTier::Default`].
+/// [`KernelTier::Default`]. The module-artifact loader re-derives this from
+/// the loaded HIR annotations, because the serialized requirement wire
+/// carries no tier.
 #[must_use]
 pub fn declared_kernel_tiers(
     hir: &radix_hir::HirModule,
@@ -362,18 +518,25 @@ pub fn declared_kernel_tiers(
 }
 
 impl KernelRequirementsReport {
-    /// Record each kernel's declared tier on its row.
+    /// Record each kernel's declared tier on its row. The walk itself is
+    /// tier-blind (every row starts at `KernelTier::Default`), so the caller
+    /// stamps tiers afterwards — both after `check` and when a module
+    /// artifact is loaded.
     pub fn apply_tiers(&mut self, tiers: &FxHashMap<DefId, KernelTier>) {
         for kernel in &mut self.kernels {
             kernel.tier = tiers.get(&kernel.def_id).copied().unwrap_or_default();
         }
     }
 
+    /// One kernel's row, by definition. `None` when this module declares no
+    /// such kernel — a host function, or a definition from another module.
     #[must_use]
     pub fn kernel(&self, def_id: DefId) -> Option<&KernelRequirement> {
         self.kernels.iter().find(|kernel| kernel.def_id == def_id)
     }
 
+    /// One kernel's row on one device target; `None` when the kernel is
+    /// unknown or the target is not a device backend.
     #[must_use]
     pub fn target(&self, def_id: DefId, target: Target) -> Option<&KernelTargetRequirement> {
         self.kernel(def_id)?
@@ -383,9 +546,21 @@ impl KernelRequirementsReport {
     }
 }
 
-/// Infer kernel requirements from a typed module. `recursive_kernels` comes
-/// from the existing legality pass, which already computes the complete local
-/// kernel call graph and its strongly connected definitions.
+/// Infer the requirement report for one typechecked module.
+///
+/// `hir` is the module's typed HIR (an expression without a type is treated
+/// as an unknown range, never an error); `resolver`, `types`, and `interner`
+/// are the module's arenas. `recursive_kernels` and `kernel_calls` come from
+/// the legality pass, which already computed the complete local kernel call
+/// graph and its cyclic definitions. `tensor_edge_policies` carries the
+/// resolved `limes` policies, whose custom callbacks are analyzed with their
+/// caller.
+///
+/// The walk never fails: every kernel function and kernel method, and every
+/// top-level `fac machina` region, gets one target row per
+/// [`DEVICE_TARGETS`] entry, refusals included. Inputs are not mutated. A
+/// module with no kernels produces an empty report. Cost is one walk per
+/// kernel body plus the transitive closure of the kernel call graph.
 #[must_use]
 pub fn check(
     hir: &radix_hir::HirModule,
@@ -418,6 +593,8 @@ pub fn check(
             _ => {}
         }
     }
+    // Folded values of the module's immutable constants, by definition: they
+    // seed exact ranges for paths and constant call arguments.
     let const_values: FxHashMap<DefId, i128> = hir
         .items
         .iter()
@@ -510,6 +687,9 @@ pub fn check(
         tensor_edge_policies,
         recursive_kernels,
     );
+    // Custom policy callbacks were folded into their callers' rows with
+    // call-site coordinates above; the call-graph summary below must not
+    // summarize them again from their context-free kernel rows.
     let callback_defs: FxHashSet<DefId> = tensor_edge_policies
         .calls
         .values()
@@ -627,10 +807,18 @@ fn kernel_constant_argument(
 /// Collects the constant integer argument tuple each private kernel callee is
 /// reached with, so an inlined callee can be analyzed with concrete parameters.
 struct KernelCallCollector<'a, 'hir> {
+    /// Every function and method of the module, by definition, so a callee
+    /// can be told a kernel from a host callable.
     callables: &'a FxHashMap<DefId, (&'hir HirFunction, Span)>,
+    /// The module's folded constants, by definition.
     const_values: &'a FxHashMap<DefId, i128>,
+    /// Supplies imported `module.CONST` values.
     resolver: &'a Resolver,
+    /// The module's type table, to find integer-typed parameters.
     types: &'a TypeTable,
+    /// Per kernel callee, one entry per call site: the constant argument
+    /// tuple keyed by parameter definition, or `None` when an integer
+    /// parameter received a non-constant argument.
     sites: FxHashMap<DefId, Vec<Option<FxHashMap<DefId, i128>>>>,
 }
 
@@ -642,6 +830,8 @@ impl HirVisitor for KernelCallCollector<'_, '_> {
             && function.is_kernel
         {
             let mut seed = FxHashMap::default();
+            // A site proves something only while every integer parameter of
+            // the callee received a constant argument.
             let mut complete = true;
             for (position, param) in function.params.iter().enumerate() {
                 if integer_slot(param.ty, self.types).is_none() {
@@ -664,11 +854,13 @@ impl HirVisitor for KernelCallCollector<'_, '_> {
     }
 }
 
-/// Rule 12.7 inlines private kernel helpers at their call sites, so a call
-/// with constant arguments proves the callee's parameter ranges. A callee is
-/// analyzed once per distinct constant argument tuple and those specializations
-/// are merged into its conservative row; a call site with a non-constant
-/// argument for an integer parameter keeps the conservative row instead.
+/// Only kernels carrying the `publica` launch marker are launchable; a
+/// private kernel helper is inlined at its call sites, so a call with
+/// constant arguments proves the callee's parameter ranges. A callee is
+/// analyzed once per distinct constant argument tuple and those
+/// specializations are merged into its conservative row; a call site with a
+/// non-constant argument for an integer parameter keeps the conservative row
+/// instead.
 #[allow(clippy::too_many_arguments)]
 fn seed_constant_kernel_arguments(
     kernels: &mut [KernelRequirement],
@@ -709,6 +901,9 @@ fn seed_constant_kernel_arguments(
         if !private_kernels.contains(&callee) || recursive_kernels.contains(&callee) {
             continue;
         }
+        // One site with a non-constant integer argument keeps the
+        // conservative row: the callee must stay analyzable as if every
+        // parameter were unknown.
         if sites.iter().any(Option::is_none) {
             continue;
         }
@@ -718,6 +913,8 @@ fn seed_constant_kernel_arguments(
                 tuples.push(tuple);
             }
         }
+        // No integer parameters to seed: the conservative row already says
+        // everything a specialization could.
         if tuples.len() == 1 && tuples[0].is_empty() {
             continue;
         }
@@ -868,6 +1065,14 @@ fn same_seeded_failure(lhs: &KernelRequirementFailure, rhs: &KernelRequirementFa
     }
 }
 
+/// Analyze one kernel body (or one custom-policy callback body) into
+/// requirement rows.
+///
+/// `coordinate_ranges` seeds the first parameter with per-axis coordinate
+/// ranges — a `limes` callback's lane binder — and `constant_params` seeds
+/// parameters with constant call-site values from the specialization of a
+/// private callee; both are `None` for a plain kernel. `recursive` is the
+/// legality pass's cycle verdict, folded into every target row.
 fn analyze_kernel(
     def_id: DefId,
     function: &HirFunction,
@@ -965,6 +1170,9 @@ fn analyze_kernel(
 }
 
 /// One requirement row per device target from the facts a body produced.
+/// Target-independent failures land in every row; each row then adds the
+/// target's own refusals — wide intermediates, unsupported widths, and the
+/// deferred saturating store.
 fn target_rows(
     failures: &[KernelRequirementFailure],
     wide_intermediates: &[(Span, KernelValueRange, bool)],
@@ -1082,6 +1290,11 @@ fn analyze_region(
     }
 }
 
+/// Fold the custom `limes` policy callbacks a kernel's body calls into that
+/// kernel's own rows: each callback is analyzed with the coordinate ranges
+/// its call site's shift expression proves (plus the launch conditions that
+/// keep them in the signed coordinate carrier), then unioned into the owner's
+/// per-target rows.
 fn analyze_limes_callbacks(
     owner: &mut KernelRequirement,
     kernel_function: &HirFunction,
@@ -1109,6 +1322,10 @@ fn analyze_limes_callbacks(
     );
 }
 
+/// [`analyze_limes_callbacks`] with a descent guard: `active_callbacks`
+/// holds the callback definitions currently being analyzed, so a callback
+/// that reaches a policy already on the stack is recorded as a
+/// `RecursiveCall` instead of recursing forever.
 fn analyze_limes_callbacks_inner(
     owner: &mut KernelRequirement,
     kernel_function: &HirFunction,
@@ -1157,13 +1374,13 @@ fn analyze_limes_callbacks_inner(
         let callback_defs = std::iter::once(*remap).chain(transform.iter().copied());
         for callback_def in callback_defs {
             if !active_callbacks.insert(callback_def) {
-                add_callback_failure(owner, KernelRequirementFailure::RecursiveCall);
+                add_callback_failure(owner, &KernelRequirementFailure::RecursiveCall);
                 continue;
             }
             let Some((callback, _)) = callables.get(&callback_def).copied() else {
                 add_callback_failure(
                     owner,
-                    KernelRequirementFailure::CalleeNotAdmitted {
+                    &KernelRequirementFailure::CalleeNotAdmitted {
                         callee: callback_def,
                     },
                 );
@@ -1195,7 +1412,7 @@ fn analyze_limes_callbacks_inner(
             } else {
                 add_callback_failure(
                     &mut callback_report,
-                    KernelRequirementFailure::UnsupportedIntegerRange {
+                    &KernelRequirementFailure::UnsupportedIntegerRange {
                         span: call_expr.span,
                     },
                 );
@@ -1252,7 +1469,8 @@ fn analyze_limes_callbacks_inner(
     }
 }
 
-fn add_callback_failure(report: &mut KernelRequirement, failure: KernelRequirementFailure) {
+/// Stamp one failure onto every target row of a report and close admission.
+fn add_callback_failure(report: &mut KernelRequirement, failure: &KernelRequirementFailure) {
     for target in &mut report.target_reports {
         target.failures.push(failure.clone());
         target.failures = dedupe(std::mem::take(&mut target.failures));
@@ -1260,6 +1478,14 @@ fn add_callback_failure(report: &mut KernelRequirement, failure: KernelRequireme
     }
 }
 
+/// The per-axis coordinate ranges a `limes` shift gives the callback's lane
+/// binder, plus the launch conditions that keep them inside the signed
+/// 32-bit coordinate carrier.
+///
+/// `None` means the shift cannot seed coordinates at all — a non-literal or
+/// rank-mismatched offset list, an offset that provably leaves
+/// `[i32::MIN, i32::MAX]`, or a symbolic range with no usable bound — and the
+/// caller refuses the call by extent instead.
 fn callback_coordinate_ranges(
     shape: IndexId,
     shift_expression: &HirExpression,
@@ -1292,6 +1518,8 @@ fn callback_coordinate_ranges(
         };
         let minimum_bounds = symbolic_bounds(&range.minimum);
         let maximum_bounds = symbolic_bounds(&range.maximum);
+        // Provably outside the signed 32-bit carrier on either end: no
+        // launch can satisfy it.
         let impossible = minimum_bounds
             .minimum
             .is_some_and(|minimum| minimum > 2_147_483_647)
@@ -1301,6 +1529,8 @@ fn callback_coordinate_ranges(
             || maximum_bounds
                 .maximum
                 .is_some_and(|maximum| maximum < DEVICE_INTEGER_MIN);
+        // Every symbolic value is already inside the carrier: proven, so no
+        // launch condition is needed.
         let fits = minimum_bounds
             .minimum
             .is_some_and(|minimum| minimum >= DEVICE_INTEGER_MIN)
@@ -1314,6 +1544,10 @@ fn callback_coordinate_ranges(
             return None;
         }
         if !fits {
+            // Unproven but symbolic and still boundable: keep the axis and
+            // let the launch carry the condition. A range that names no
+            // extent, or whose least possible maximum already leaves the
+            // carrier, has nothing a launch could check.
             if !contains_shape(&range)
                 || minimum_bounds
                     .minimum
@@ -1336,10 +1570,18 @@ fn callback_coordinate_ranges(
     Some((ranges, conditions))
 }
 
+/// Collects a function's `limes` policy calls together with the HIR of the
+/// expressions the policy table names (each call and each shift expression),
+/// so the callback analysis can read a shift's exact offset list.
 struct PolicyCallCollector<'a> {
+    /// The module's resolved policy table.
     policies: &'a TensorEdgePolicyTable,
+    /// Cloned HIR of every needed expression, keyed by `HirId`.
     expressions: FxHashMap<HirId, HirExpression>,
+    /// The expression identities worth retaining: every policy call and
+    /// every `limes` shift expression the table names.
     needed_expressions: FxHashSet<HirId>,
+    /// The `HirId` of each policy call seen, in visit order.
     policy_calls: Vec<HirId>,
 }
 
@@ -1363,6 +1605,16 @@ fn device_target_index(target: Target) -> usize {
         .expect("all kernel reports use a device target")
 }
 
+/// Whether a device target carries one width-and-policy lane in kernels.
+///
+/// Integers: every target carries the exact widths up to 32 bits; exact
+/// 64-bit integers and `d64` (a 128-bit carrier) only where
+/// [`Target::supports_wide_kernel_values`] holds; wrapping words only where
+/// [`Target::supports_wrapping_kernel_integers`] holds. A saturating width
+/// passes here but is separately refused by the deferred-lowering row
+/// `target_rows` adds. Floating point has `f32` everywhere and `f16`/`bf16` on device targets.
+/// There is no `f64` in the current portable AMD/Metal/WGSL rows. It is a legal kernel value;
+/// native CUDA and CPU routes do not use these portable rows. No target carries a policy float.
 fn supports_width(target: Target, requirement: &KernelWidthRequirement) -> bool {
     match requirement.primitive {
         Primitive::Numerus => {
@@ -1412,6 +1664,8 @@ fn wide_lane_width(range: &KernelValueRange) -> NumericWidth {
     }
 }
 
+/// The width refusal for one requirement: float or integer flavour, by the
+/// requirement's family.
 fn width_failure(requirement: &KernelWidthRequirement) -> KernelRequirementFailure {
     if requirement.primitive == Primitive::Fractus {
         KernelRequirementFailure::UnsupportedFloatWidth {
@@ -1446,6 +1700,8 @@ fn propagate_callee_requirements(
             })
         })
         .collect();
+    // The transitive closure of each kernel's callees (a DFS over the call
+    // graph), and whether it reaches a kernel on a cycle at any depth.
     let mut requirements = Vec::with_capacity(kernels.len());
     for kernel in kernels.iter() {
         let mut reached = Vec::new();
@@ -1520,27 +1776,41 @@ fn propagate_callee_requirements(
 /// exact integer intermediate beyond it.
 const DEVICE_INTEGER_MIN: i128 = -2_147_483_648;
 const DEVICE_INTEGER_MAX: i128 = 4_294_967_295;
-/// The host's 64-bit integer intermediate range (ruling 17): every exact
-/// integer intermediate must lie in it, on every target.
+/// The host's 64-bit integer intermediate range, the union of the `i64` and
+/// `u64` value ranges: every exact integer intermediate must lie in it, on
+/// every target.
 const WIDE_INTEGER_MIN: i128 = -9_223_372_036_854_775_808;
 const WIDE_INTEGER_MAX: i128 = 18_446_744_073_709_551_615;
 /// Scale of a stored `d64`: an `i64` mantissa at 10⁻⁸.
 const D64_STORE_SCALE: u32 = 8;
 
+/// A `d64` constant as a scaled integer mantissa plus its decimal scale, or
+/// the marker for an operation that provably overflows the carrier. Built
+/// only from constants, by `constant_d64`.
 #[derive(Debug, Clone, Copy)]
 enum D64Constant {
+    /// The value is `mantissa / 10^scale`, with `scale <= D64_STORE_SCALE`.
     Value(i128, u32),
+    /// A constant operation provably exceeds the 128-bit carrier, so check
+    /// time reports it instead of leaving the trap to the device.
     Overflow,
 }
 
+/// One abstract integer interval. `None` is *no known range*: the value may
+/// be anything, including values beyond every carrier. It is the
+/// conservative start for untyped and foreign expressions and the result of
+/// joins the analysis cannot express — not an error, and not merely
+/// "not computed yet".
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AbstractRange(Option<KernelValueRange>);
 
 impl AbstractRange {
+    /// No known bounds.
     fn unknown() -> Self {
         Self(None)
     }
 
+    /// The single exact value `value`.
     fn exact(value: i128) -> Self {
         Self(Some(KernelValueRange {
             minimum: KernelRangeExpr::Constant(value),
@@ -1548,11 +1818,14 @@ impl AbstractRange {
         }))
     }
 
+    /// The declared type's constant range, or unknown for a non-integer
+    /// type.
     fn from_type(ty: TypeId, types: &TypeTable) -> Self {
         type_range(ty, types).map_or_else(Self::unknown, |range| Self(Some(range)))
     }
 }
 
+/// Whether an expression's scalar type is the decimal width `d64`.
 fn is_d64_type(ty: Option<TypeId>, types: &TypeTable) -> bool {
     ty.is_some_and(|ty| {
         matches!(
@@ -1562,6 +1835,8 @@ fn is_d64_type(ty: Option<TypeId>, types: &TypeTable) -> bool {
     })
 }
 
+/// Scale a whole-number constant into the stored `d64` form (a mantissa at
+/// 10⁻⁸); `Overflow` when the scaled mantissa leaves `i128`.
 fn decimal_constant(value: i128) -> D64Constant {
     value
         .checked_mul(10i128.pow(D64_STORE_SCALE))
@@ -1570,10 +1845,14 @@ fn decimal_constant(value: i128) -> D64Constant {
         })
 }
 
+/// Re-scale a mantissa to a finer (larger) scale; `None` on `i128` overflow.
 fn scale_d64_constant(value: i128, from: u32, to: u32) -> Option<i128> {
     value.checked_mul(10i128.checked_pow(to.checked_sub(from)?)?)
 }
 
+/// Strip trailing zeros from a mantissa held at a finer scale than the
+/// store's, so a value carried deeper than 10⁻⁸ is not mistaken for carrier
+/// overflow.
 fn normalize_d64_constant(mut value: i128, mut scale: u32) -> D64Constant {
     while scale > D64_STORE_SCALE && value % 10 == 0 {
         value /= 10;
@@ -1582,20 +1861,49 @@ fn normalize_d64_constant(mut value: i128, mut scale: u32) -> D64Constant {
     D64Constant::Value(value, scale)
 }
 
+/// The flow-sensitive walk over one kernel body or one device-region block.
+/// It computes an [`AbstractRange`] per binding (refined by conditions,
+/// merged at joins), records the widths the body names, and turns every
+/// store and integer intermediate into a proof, a launch condition, or a
+/// refusal row. One instance owns the facts of exactly one body; shared
+/// module state (`types`, `facts`, `const_values`, …) is borrowed read-only.
 struct BodyFacts<'a> {
+    /// The module's type table.
     types: &'a TypeTable,
+    /// Struct and enum member types, so widths record through named types.
     facts: &'a TypeFacts,
+    /// The module's interner, for names.
     interner: &'a Interner,
+    /// Resolved `limes` policies, to recognize deferred (generic) ones.
     tensor_edge_policies: &'a TensorEdgePolicyTable,
+    /// The module's folded constants, by definition.
     const_values: &'a FxHashMap<DefId, i128>,
+    /// Symbol and import resolution, for imported constant values.
     resolver: &'a Resolver,
+    /// The current abstract range per binding, updated as the walk proceeds.
     ranges: FxHashMap<DefId, AbstractRange>,
+    /// The declared type of each kernel parameter: only these can be named
+    /// by a launch-time condition.
     parameter_types: FxHashMap<DefId, TypeId>,
+    /// `let` bindings whose initializer is a bare parameter: a derived value
+    /// still names its parameter.
     parameter_aliases: FxHashMap<DefId, DefId>,
+    /// Bindings holding a launch extent or lane coordinate rather than a
+    /// device value cell: recording their `int` source type would demand a
+    /// 64-bit lane the value does not need.
     range_only_bindings: FxHashSet<DefId>,
+    /// Per-axis coordinate ranges for lane binders and values derived from
+    /// them, keyed by binding.
     coordinate_ranges: FxHashMap<DefId, Vec<AbstractRange>>,
+    /// Per-axis ranges of array-literal expressions, keyed by `HirId`: a
+    /// coordinate vector `t[[a, b]]` is generated address arithmetic.
     expression_vectors: FxHashMap<HirId, Vec<AbstractRange>>,
+    /// Set while analyzing a `limes` callback seeded with signed lane
+    /// coordinates: intermediates are then checked against the signed 32-bit
+    /// envelope instead of the portable 32-bit one.
     has_signed_coordinate_input: bool,
+    /// Refusal reasons found so far. Target-independent: each target row adds
+    /// its own width and recursion refusals on top.
     failures: Vec<KernelRequirementFailure>,
     /// Exact intermediates inside the 64-bit range but beyond the portable
     /// 32-bit envelope. They need a 64-bit lane. The flag is whether the
@@ -1605,13 +1913,20 @@ struct BodyFacts<'a> {
     /// wrapping word observed beyond its carrier) needs a widening that no
     /// emitter performs yet, so each target row refuses it by name.
     wide_intermediates: Vec<(Span, KernelValueRange, bool)>,
+    /// Launch-time extent conditions collected by the checks below.
     conditions: Vec<KernelExtentCondition>,
+    /// Unproven trapping stores, one row each.
     trapping_stores: Vec<KernelTrappingStore>,
+    /// Every numeric carrier the body names, one row each.
     widths: Vec<KernelWidthRequirement>,
+    /// The kernel's declared return type, so `redde` values are store-checked
+    /// against it. `None` for regions, and temporarily inside a reduction
+    /// term body whose `redde` returns the term, not the kernel result.
     return_type: Option<TypeId>,
 }
 
 impl BodyFacts<'_> {
+    /// Walk a block's statements, then its tail expression if any.
     fn visit_block_stateful(&mut self, block: &HirBlock) {
         for stmt in &block.statements {
             self.visit_statement_stateful(stmt);
@@ -1621,6 +1936,7 @@ impl BodyFacts<'_> {
         }
     }
 
+    /// Walk one statement, keeping `ranges` flow-sensitive.
     fn visit_statement_stateful(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
             HirStatementKind::Local(local) => self.visit_local_stateful(local),
@@ -1630,6 +1946,8 @@ impl BodyFacts<'_> {
             HirStatementKind::Redde(value) => {
                 if let Some(value) = value {
                     let range = self.evaluate(value);
+                    // A returned value is a store into the declared return
+                    // type, so it obeys the same fit proof as any slot.
                     if let Some(return_type) = self.return_type {
                         self.check_store(stmt.span, return_type, range);
                     }
@@ -1641,6 +1959,9 @@ impl BodyFacts<'_> {
                 }
             }
             HirStatementKind::IncDec(inc_dec) => {
+                // `x ↑` / `x ↓` is `x ± 1`: the exact intermediate and the
+                // store are both checked, and the binding keeps the stored
+                // range.
                 let target_range = self.evaluate(&inc_dec.target);
                 let delta = match inc_dec.op {
                     HirIncDecOp::Inc => 1,
@@ -1665,23 +1986,32 @@ impl BodyFacts<'_> {
             }
             HirStatementKind::Custodi(custodi) => {
                 for clause in &custodi.clauses {
+                    // Each clause may or may not run: walk it with its
+                    // condition refined true, then join the result with the
+                    // state before the guard.
                     let before = self.ranges.clone();
                     self.evaluate(&clause.cond);
                     self.ranges.clone_from(&before);
                     self.refine_condition(&clause.cond, true);
                     self.visit_block_stateful(&clause.body);
                     let entered = self.ranges.clone();
-                    self.ranges = merge_ranges(before, entered);
+                    self.ranges = merge_ranges(&before, entered);
                 }
             }
             HirStatementKind::Rumpe | HirStatementKind::Perge | HirStatementKind::Tacet => {}
         }
     }
 
+    /// Walk one `let`/`fixum` binding: record the declared width (unless the
+    /// initializer is a range-only value), evaluate the initializer, and
+    /// store-check it into the declared slot.
     fn visit_local_stateful(&mut self, local: &HirLocal) {
         let declared = local
             .ty
             .or_else(|| local.init.as_ref().and_then(|init| init.ty));
+        // A launch-extent-valued initializer into a slot wide enough to hold
+        // any proven sub-range keeps its range fact without recording a
+        // width: for this value the slot is not a device value cell.
         let range_only_init = local.init.as_ref().is_some_and(|init| {
             self.range_only_expression(init)
                 && declared.is_some_and(|ty| is_range_narrowable_type(ty, self.types))
@@ -1711,6 +2041,8 @@ impl BodyFacts<'_> {
                 self.coordinate_ranges.insert(local.def_id, vector_ranges);
             }
         }
+        // A local rebinding a bare parameter keeps the link, so a divisor
+        // derived through it can still name the launch contract's parameter.
         if let Some(init) = &local.init
             && let HirExpressionKind::Path(source) = init.kind
             && let Some(parameter) = self.parameter_of(source)
@@ -1727,6 +2059,16 @@ impl BodyFacts<'_> {
         self.ranges.insert(local.def_id, stored);
     }
 
+    /// Evaluate one expression: recurse over its operands, compute its
+    /// abstract range, and record every requirement it creates — widths,
+    /// intermediate checks, store checks, extent conditions, refusals.
+    ///
+    /// The returned range is the value as it exists *after* any store policy
+    /// applied at this position (a checked narrowing returns the sub-range it
+    /// keeps). The expression's own type becomes a width requirement unless
+    /// an exemption holds: a range-only expression (a launch extent,
+    /// coordinate, or range-proven reduction or scan), or an untyped float
+    /// constant, which joins the width of the float it meets.
     fn evaluate(&mut self, expr: &HirExpression) -> AbstractRange {
         if let Some(ty) = expr.ty
             && !(self.range_only_expression(expr) && is_range_narrowable_type(ty, self.types))
@@ -1784,6 +2126,9 @@ impl BodyFacts<'_> {
             }
             HirExpressionKind::Unary(op, operand) => {
                 let input = self.evaluate(operand);
+                // A wrapping word's unary op reduces at the word's own width,
+                // so its result range is the word's range; the exact value
+                // is checked only when an observer reads it.
                 let modular_ty = expr
                     .ty
                     .filter(|ty| is_modular_unary(Some(*ty), *op, self.types));
@@ -1967,6 +2312,8 @@ impl BodyFacts<'_> {
                 ..
             } => {
                 let value = self.evaluate(source);
+                // An implicit conversion is a store into the target slot: it
+                // applies the slot's policy and keeps the proven sub-range.
                 if implicit.is_some()
                     && let radix_hir::HirConversioTarget::Type(slot) = target
                 {
@@ -2049,6 +2396,8 @@ impl BodyFacts<'_> {
                 then_catch: _,
                 else_block,
             } => {
+                // Each branch is walked with the condition refined to its own
+                // truth value; the join takes the hull of both outcomes.
                 self.evaluate(cond);
                 let before = self.ranges.clone();
                 self.ranges.clone_from(&before);
@@ -2061,18 +2410,20 @@ impl BodyFacts<'_> {
                     self.visit_block_stateful(else_block);
                 }
                 let else_ranges = self.ranges.clone();
-                self.ranges = merge_ranges(then_ranges, else_ranges);
+                self.ranges = merge_ranges(&then_ranges, else_ranges);
                 expr.ty.map_or_else(AbstractRange::unknown, |ty| {
                     AbstractRange::from_type(ty, self.types)
                 })
             }
             HirExpressionKind::Dum(cond, body) => {
+                // A loop body may run zero or many times: only facts the
+                // body leaves unchanged survive the backedge.
                 self.evaluate(cond);
                 let before = self.ranges.clone();
                 self.refine_condition(cond, true);
                 self.visit_block_stateful(body);
                 let after = self.ranges.clone();
-                self.ranges = merge_loop_ranges(before, after);
+                self.ranges = merge_loop_ranges(before, &after);
                 expr.ty.map_or_else(AbstractRange::unknown, |ty| {
                     AbstractRange::from_type(ty, self.types)
                 })
@@ -2081,7 +2432,7 @@ impl BodyFacts<'_> {
                 let before = self.ranges.clone();
                 self.visit_block_stateful(body);
                 let after = self.ranges.clone();
-                self.ranges = merge_loop_ranges(before, after);
+                self.ranges = merge_loop_ranges(before, &after);
                 expr.ty.map_or_else(AbstractRange::unknown, |ty| {
                     AbstractRange::from_type(ty, self.types)
                 })
@@ -2137,7 +2488,7 @@ impl BodyFacts<'_> {
                 }
                 self.visit_block_stateful(body);
                 let after = self.ranges.clone();
-                self.ranges = merge_loop_ranges(before, after);
+                self.ranges = merge_loop_ranges(before, &after);
                 expr.ty.map_or_else(AbstractRange::unknown, |ty| {
                     AbstractRange::from_type(ty, self.types)
                 })
@@ -2149,6 +2500,9 @@ impl BodyFacts<'_> {
                     .map(|argument| self.evaluate(&argument.expr))
                     .collect();
                 let method_name = self.interner.resolve(*method);
+                // `minimus` / `maximus` are monotone in both operands, so
+                // their endpoints join directly; other methods fall through
+                // to their declared result type.
                 if is_integer_value_type(receiver.ty, self.types)
                     && let Some(AbstractRange(Some(right))) = argument_ranges.first()
                     && let AbstractRange(Some(left)) = &receiver_range
@@ -2178,6 +2532,9 @@ impl BodyFacts<'_> {
                         });
                 }
                 let tensor_element = receiver.ty.and_then(|ty| tensor_element(ty, self.types));
+                // The elementwise tensor arithmetic methods run lane-wise:
+                // the lane's range follows the matching scalar operator, and
+                // the tensor's own type places no separate width here.
                 if receiver.ty.is_some_and(|ty| is_tensor_type(ty, self.types))
                     && tensor_element
                         .is_some_and(|element| integer_slot(element, self.types).is_some())
@@ -2269,9 +2626,9 @@ impl BodyFacts<'_> {
 
     /// A reduction. The term body runs with the coordinate binders in
     /// `[0, E)` exactly as a tensor loop does; the result range follows the
-    /// operation, so a narrowing store of an index or a count is proven
-    /// (the proof is the narrowing, F9 ruling 27) instead of read as a full
-    /// 64-bit integer:
+    /// operation, so a narrowing store of an index or a count is proven (the
+    /// store's own narrowing is the proof) instead of read as a full 64-bit
+    /// integer:
     ///
     /// - rank-1 `argmax` / `argmin`: `[0, E0 - 1]` (a symbolic `E0` becomes an
     ///   extent condition at the store, like a lane binder bound);
@@ -2363,6 +2720,10 @@ impl BodyFacts<'_> {
         }
     }
 
+    /// A scan: the term body walks as a tensor loop (its binder is an element
+    /// of the scanned source), and a `count` scan's stored tally is bounded
+    /// by the source extent exactly as the matching reduction's is. Every
+    /// other scan keeps its declared result range.
     fn evaluate_scan(
         &mut self,
         expr: &HirExpression,
@@ -2504,6 +2865,10 @@ impl BodyFacts<'_> {
         })))
     }
 
+    /// Bind one loop's coordinate binders to `[0, extent)` per axis
+    /// (symbolic where the extent is), mark them range-only, and prove the
+    /// lane coordinate itself fits the signed 32-bit carrier — the largest
+    /// coordinate is `extent - 1`.
     fn bind_tensor_coordinates(
         &mut self,
         iter: &HirExpression,
@@ -2536,6 +2901,9 @@ impl BodyFacts<'_> {
         }
     }
 
+    /// Walk one tensor loop: bind the coordinates from the source's shape,
+    /// type the element binding from the source's element type, then walk the
+    /// body with loop-merge semantics.
     fn visit_tensor_loop(
         &mut self,
         iter: &HirExpression,
@@ -2554,7 +2922,7 @@ impl BodyFacts<'_> {
             self.range_only_bindings.insert(binding);
             self.visit_block_stateful(body);
             let after = self.ranges.clone();
-            self.ranges = merge_loop_ranges(before, after);
+            self.ranges = merge_loop_ranges(before, &after);
             return;
         }
         self.bind_tensor_coordinates(iter, coordinates, body.span);
@@ -2570,9 +2938,12 @@ impl BodyFacts<'_> {
         }
         self.visit_block_stateful(body);
         let after = self.ranges.clone();
-        self.ranges = merge_loop_ranges(before, after);
+        self.ranges = merge_loop_ranges(before, &after);
     }
 
+    /// Lockstep loop over several sources: coordinates come from the first
+    /// source's shape, and each element binding is unknown, because the
+    /// sources may disagree.
     fn visit_tensor_loop_many(
         &mut self,
         first: &HirExpression,
@@ -2610,9 +2981,12 @@ impl BodyFacts<'_> {
         }
         self.visit_block_stateful(body);
         let after = self.ranges.clone();
-        self.ranges = merge_loop_ranges(before, after);
+        self.ranges = merge_loop_ranges(before, &after);
     }
 
+    /// Narrow binding ranges under a condition known to hold (`truth`) or
+    /// not hold: descend through `∧`, `∨`, and `¬`, then refine comparisons
+    /// against constant bounds.
     fn refine_condition(&mut self, cond: &HirExpression, truth: bool) {
         match &cond.kind {
             HirExpressionKind::Binary(HirBinOp::And, lhs, rhs) if truth => {
@@ -2661,6 +3035,9 @@ impl BodyFacts<'_> {
         }
     }
 
+    /// The bounds a counted range gives its binder. Only a step of exactly
+    /// one (or no step) is modeled; any other step conservatively yields
+    /// unknown.
     fn range_binding(&self, expr: &HirExpression) -> AbstractRange {
         let HirExpressionKind::Intervallum {
             start,
@@ -2694,6 +3071,10 @@ impl BodyFacts<'_> {
         }))
     }
 
+    /// Refine a path variable's range from a comparison against a constant
+    /// bound, on either side of the operator (normalized so the variable is
+    /// on the left). Non-constant bounds and non-path operands refine
+    /// nothing.
     fn refine_comparison(
         &mut self,
         op: HirBinOp,
@@ -2730,12 +3111,14 @@ impl BodyFacts<'_> {
         let Some(bound) = bound.0 else {
             return;
         };
-        let Some(next) = refine_interval(normalized_op, current, bound, truth) else {
+        let Some(next) = refine_interval(normalized_op, current, &bound, truth) else {
             return;
         };
         self.ranges.insert(def_id, AbstractRange(Some(next)));
     }
 
+    /// A path's range by precedence: the flow fact if present, else a folded
+    /// module constant, else the declared type's range, else unknown.
     fn path_range(&self, def_id: DefId, ty: Option<TypeId>) -> AbstractRange {
         self.ranges
             .get(&def_id)
@@ -2750,6 +3133,9 @@ impl BodyFacts<'_> {
             .unwrap_or_else(AbstractRange::unknown)
     }
 
+    /// Re-derive an expression's range without recording requirements or
+    /// touching flow state — used for operands an observer reads, where the
+    /// check must not double-record the operand's widths.
     fn peek_range(&self, expr: &HirExpression) -> AbstractRange {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.path_range(*def_id, expr.ty),
@@ -2818,15 +3204,19 @@ impl BodyFacts<'_> {
         }
     }
 
+    /// Check generated device arithmetic — addressing, lane coordinates —
+    /// against the portable 32-bit envelope; value intermediates go through
+    /// `check_value_intermediate` instead.
     fn check_intermediate(&mut self, span: Span, range: AbstractRange) {
         self.check_intermediate_with_bounds(span, range, DEVICE_INTEGER_MIN, DEVICE_INTEGER_MAX);
     }
 
-    /// An exact value intermediate: a result of integer arithmetic. It must lie
-    /// in the host's 64-bit intermediate range on every target; one beyond the
-    /// portable 32-bit envelope is also recorded, because it needs a 64-bit
-    /// lane that no device emitter computes yet (each target row refuses it by
-    /// name). Ranges that name launch extents or arrive with signed
+    /// An exact value intermediate: a result of integer arithmetic. It must
+    /// lie in the host's 64-bit intermediate range on every target; one
+    /// beyond the portable 32-bit envelope is also recorded, because it needs
+    /// a 64-bit lane, and each target row judges that by name — a target with
+    /// wide values computes a natively-typed one, every other case is refused
+    /// there. Ranges that name launch extents or arrive with signed
     /// coordinates describe addressing, which stays on the 32-bit device
     /// envelope.
     fn check_value_intermediate(&mut self, span: Span, range: AbstractRange, ty: Option<TypeId>) {
@@ -2858,6 +3248,8 @@ impl BodyFacts<'_> {
         }
         let minimum = symbolic_bounds(&bounds.minimum);
         let maximum = symbolic_bounds(&bounds.maximum);
+        // Provably beyond the 64-bit integer range on either end: an exact
+        // intermediate no target computes.
         let out_of_range = constant(&bounds.minimum).is_some_and(|value| value < WIDE_INTEGER_MIN)
             || constant(&bounds.maximum).is_some_and(|value| value > WIDE_INTEGER_MAX)
             || minimum
@@ -2883,6 +3275,10 @@ impl BodyFacts<'_> {
         } else if !fits(narrow_min, narrow_max)
             && let Some(range) = range.0
         {
+            // "Native" when the expression's own type is already the 64-bit
+            // lane that holds this range: a target with wide values computes
+            // it directly, while every other case needs a widening no emitter
+            // performs, so each target row refuses it by name.
             let native = own.is_some_and(|own| {
                 matches!(
                     (constant(&own.minimum), constant(&own.maximum)),
@@ -2941,7 +3337,6 @@ impl BodyFacts<'_> {
                 };
                 Some(D64Constant::Value(scaled, D64_STORE_SCALE))
             }
-            HirExpressionKind::Literal(radix_hir::HirLiteral::Float(_)) => None,
             HirExpressionKind::Unary(HirUnOp::Neg, operand) => match self.constant_d64(operand)? {
                 D64Constant::Value(value, scale) => value
                     .checked_neg()
@@ -3001,6 +3396,12 @@ impl BodyFacts<'_> {
         }
     }
 
+    /// Check a range against the carrier bounds intersected with the device
+    /// envelope. Outcomes, in order: an unknown range is an unprovable
+    /// extent (generated arithmetic must be bounded); provably outside — or a
+    /// fixed endpoint outside — is `IntermediateOutOfRange`; entirely inside
+    /// is proven; symbolic and extent-shaped becomes a launch condition;
+    /// anything else is `UnsupportedIntegerRange`.
     fn check_intermediate_with_bounds(
         &mut self,
         span: Span,
@@ -3015,6 +3416,10 @@ impl BodyFacts<'_> {
         };
         let minimum = symbolic_bounds(&range.minimum);
         let maximum = symbolic_bounds(&range.maximum);
+        // The allowed window is the carrier intersected with the device
+        // envelope: a wide carrier still cannot address beyond the envelope,
+        // and a body seeded with signed lane coordinates caps the top at
+        // `i32::MAX`.
         let allowed_min = carrier_min.max(DEVICE_INTEGER_MIN);
         let allowed_max = carrier_max.min(if self.has_signed_coordinate_input {
             2_147_483_647
@@ -3050,6 +3455,24 @@ impl BodyFacts<'_> {
         }
     }
 
+    /// Check one value landing in a typed slot, and return the range the slot
+    /// holds afterwards.
+    ///
+    /// A whole-container store carries its element requirements where its
+    /// elements are stored, so the container itself checks nothing here. A
+    /// wrapping or saturating cell reduces to its slot range by its own
+    /// policy. An exact cell either provably fits (the slot keeps the proven
+    /// sub-range, which downstream stores rely on), provably does not fit
+    /// (`StoreOutOfRange`), fits only under launch extents (an extent
+    /// condition), or is unprovable and unknown — recorded as a trapping
+    /// store plus an `OptionFRequired` row.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an integer slot's range has a non-constant endpoint;
+    /// `integer_slot` only yields ranges built from
+    /// `NumericWidth::integer_range`, which is constant for every integer
+    /// width.
     fn check_store(&mut self, span: Span, slot: TypeId, value: AbstractRange) -> AbstractRange {
         if is_numeric_container(slot, self.types) {
             return value;
@@ -3089,6 +3512,9 @@ impl BodyFacts<'_> {
             // The full abstract interval fits the destination cell.
             return AbstractRange(Some(value_range.clone()));
         } else if contains_shape(value_range) {
+            // Symbolic: keep the store only as a launch condition when some
+            // extent values could still fit; a range no extent can fit is a
+            // certain refusal.
             if !could_fit_between(minimum, maximum, slot_min, slot_max) {
                 self.failures
                     .push(KernelRequirementFailure::StoreOutOfRange {
@@ -3170,6 +3596,8 @@ impl BodyFacts<'_> {
         }
     }
 
+    /// Record the widths a type names, once per type and once per struct or
+    /// enum definition (the seen sets guard recursive types).
     fn record_type(&mut self, ty: TypeId, span: Span) {
         let mut seen_types = FxHashSet::default();
         let mut seen_defs = FxHashSet::default();
@@ -3187,6 +3615,9 @@ impl BodyFacts<'_> {
             return;
         }
         match self.types.get(ty) {
+            // An unsized `int` is the 64-bit exact carrier; an unsized
+            // `float` is `f64`, the width device kernels refuse by language
+            // rule.
             Type::Primitive(Primitive::Numerus) => self.widths.push(KernelWidthRequirement {
                 span,
                 primitive: Primitive::Numerus,
@@ -3293,6 +3724,9 @@ impl BodyFacts<'_> {
         }
     }
 
+    /// Whether the expression is built only from float literals and
+    /// arithmetic over them: it carries no width of its own and joins the
+    /// float it meets.
     fn untyped_float_expression(&self, expr: &HirExpression) -> bool {
         let untyped = |operand: &HirExpression| {
             operand
@@ -3335,6 +3769,9 @@ impl BodyFacts<'_> {
         }
     }
 
+    /// A `count` scan over a non-scalar source: the tally is bounded by the
+    /// source extent, so its `int` type is not a 64-bit device value (see
+    /// `evaluate_scan`).
     fn range_proven_scan(&self, expr: &HirExpression) -> bool {
         let HirExpressionKind::Scan { op, source, .. } = &expr.kind else {
             return false;
@@ -3345,6 +3782,12 @@ impl BodyFacts<'_> {
                 .is_some_and(|ty| !shape_dimensions(ty, self.types).is_empty())
     }
 
+    /// Whether an expression denotes a launch extent, lane coordinate, or
+    /// compile-time number rather than a device value cell, so storing it
+    /// into a wide-enough slot adds no width requirement: range-only bindings
+    /// and arithmetic over them, integer literals, coordinate projections,
+    /// tensor shape metadata (`magnitudines`), range-proven reductions and
+    /// scans, and imported constants folded from their file interface.
     fn range_only_expression(&self, expr: &HirExpression) -> bool {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.range_only_bindings.contains(def_id),
@@ -3394,6 +3837,8 @@ impl BodyFacts<'_> {
     }
 }
 
+// Route the generic visitor surface onto the stateful walk, so a shared
+// traversal (a collector's `visit_function`) reaches the same evaluation.
 impl HirVisitor for BodyFacts<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         self.evaluate(expr);
@@ -3412,6 +3857,8 @@ impl HirVisitor for BodyFacts<'_> {
     }
 }
 
+/// The constant range of an integer type: unsized `numerus` is the 64-bit
+/// exact carrier, aliases resolve, and non-integer types have no range.
 fn type_range(ty: TypeId, types: &TypeTable) -> Option<KernelValueRange> {
     let ty = numeric_scalar_type(ty, types);
     let width = match types.get(ty) {
@@ -3429,6 +3876,10 @@ fn type_range(ty: TypeId, types: &TypeTable) -> Option<KernelValueRange> {
     })
 }
 
+/// The storage cell of an integer type as `(width, constant slot range,
+/// wrapping, saturating)`, through tensor-like element projection, refs, and
+/// aliases. `None` for non-integer types and widths with no integer range
+/// (floats, `d64`, `inf`).
 fn integer_slot(
     ty: TypeId,
     types: &TypeTable,
@@ -3454,10 +3905,14 @@ fn integer_slot(
     ))
 }
 
+/// Whether a type is an integer value cell of any policy (exact, wrapping,
+/// or saturating).
 fn is_integer_value_type(ty: Option<TypeId>, types: &TypeTable) -> bool {
     ty.is_some_and(|ty| integer_slot(ty, types).is_some())
 }
 
+/// Whether a type is a whole numeric container (tensor, vector, matrix,
+/// sparsa, list): a store into it is not a scalar store.
 fn is_numeric_container(ty: TypeId, types: &TypeTable) -> bool {
     match types.get(ty) {
         Type::Tensor(..)
@@ -3471,6 +3926,9 @@ fn is_numeric_container(ty: TypeId, types: &TypeTable) -> bool {
     }
 }
 
+/// Whether a slot can hold any proven sub-range without demanding its own
+/// lane: unsized `int` (the 64-bit carrier) or a container of it. A
+/// range-only value stored into such a slot stays range-only.
 fn is_range_narrowable_type(ty: TypeId, types: &TypeTable) -> bool {
     match types.get(ty) {
         Type::Primitive(Primitive::Numerus) => true,
@@ -3486,6 +3944,8 @@ fn is_range_narrowable_type(ty: TypeId, types: &TypeTable) -> bool {
     }
 }
 
+/// Whether a unary operator on a wrapping word reduces at the word's own
+/// width (`-` and `~`), so the result range is the word's range.
 fn is_modular_unary(ty: Option<TypeId>, op: HirUnOp, types: &TypeTable) -> bool {
     ty.is_some_and(|ty| {
         matches!(
@@ -3495,6 +3955,9 @@ fn is_modular_unary(ty: Option<TypeId>, op: HirUnOp, types: &TypeTable) -> bool 
     })
 }
 
+/// Whether a binary operator on a wrapping word reduces at the word's own
+/// width, so the result range is the word's range: the arithmetic and
+/// bitwise set.
 fn is_modular_binary(ty: Option<TypeId>, op: HirBinOp, types: &TypeTable) -> bool {
     if !ty.is_some_and(|ty| {
         matches!(
@@ -3519,6 +3982,7 @@ fn is_modular_binary(ty: Option<TypeId>, op: HirBinOp, types: &TypeTable) -> boo
     )
 }
 
+/// Whether the scalar type is a wrapping word, whatever the operator.
 fn is_modular_type(ty: Option<TypeId>, types: &TypeTable) -> bool {
     ty.is_some_and(|ty| {
         matches!(
@@ -3531,7 +3995,7 @@ fn is_modular_type(ty: Option<TypeId>, types: &TypeTable) -> bool {
 /// The narrow-lane carrier of a wrapping word whose exact intermediates are
 /// checked when an observer reads them. A wrapping word reduces once, at the
 /// store; the exact value in between lives in the host's 64-bit intermediate
-/// range (ruling 17), so an intermediate outside the word's own carrier needs
+/// range, so an intermediate outside the word's own carrier needs
 /// a 64-bit lane. A 64-bit word has no narrower carrier.
 fn modular_carrier_bounds(ty: Option<TypeId>, types: &TypeTable) -> Option<(i128, i128)> {
     let ty = numeric_scalar_type(ty?, types);
@@ -3545,6 +4009,7 @@ fn modular_carrier_bounds(ty: Option<TypeId>, types: &TypeTable) -> Option<(i128
     }
 }
 
+/// Whether a type is a tensor (through refs and aliases).
 fn is_tensor_type(ty: TypeId, types: &TypeTable) -> bool {
     match types.get(ty) {
         Type::Tensor(..) => true,
@@ -3570,6 +4035,10 @@ fn numeric_scalar_type(ty: TypeId, types: &TypeTable) -> TypeId {
     }
 }
 
+/// The operators that read the exact value of their operands rather than
+/// reducing homomorphically modulo a carrier: comparisons, division,
+/// remainder, and right shift. One of these forces every modular
+/// intermediate in its operand trees to fit the carrier.
 fn is_non_homomorphic_observer(op: HirBinOp) -> bool {
     matches!(
         op,
@@ -3595,6 +4064,8 @@ fn is_non_homomorphic_observer(op: HirBinOp) -> bool {
     )
 }
 
+/// The binary operators whose integer result is a new exact value whose
+/// range must itself be checked.
 fn is_integer_value_operator(op: HirBinOp) -> bool {
     matches!(
         op,
@@ -3611,6 +4082,9 @@ fn is_integer_value_operator(op: HirBinOp) -> bool {
     )
 }
 
+/// Interval transfer for unary operators: `-` flips the interval, `~x` is
+/// `-x - 1` (pure math, no width-dependent form), and `!` yields a bool with
+/// no integer range.
 fn unary_range(op: HirUnOp, value: AbstractRange) -> AbstractRange {
     let Some(value) = value.0 else {
         return AbstractRange::unknown();
@@ -3628,6 +4102,12 @@ fn unary_range(op: HirUnOp, value: AbstractRange) -> AbstractRange {
     }
 }
 
+/// Interval transfer for binary operators. Sound but deliberately
+/// incomplete: any case it cannot bound returns unknown rather than a guess.
+/// Division and remainder need a divisor range that excludes zero (both
+/// endpoints the same sign); `⇐`/`⇒` need a constant count; `∧` bounds by a
+/// constant non-negative mask; `∨`/`⊻` bound only when both operands share
+/// one range.
 fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange) -> AbstractRange {
     let (Some(lhs), Some(rhs)) = (lhs.0, rhs.0) else {
         return AbstractRange::unknown();
@@ -3642,6 +4122,7 @@ fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange) -> Abstrac
             maximum: subtract(lhs.maximum, rhs.minimum),
         },
         HirBinOp::Mul => {
+            // The product's endpoints lie among the four corner products.
             let values = [
                 multiply(lhs.minimum.clone(), rhs.minimum.clone()),
                 multiply(lhs.minimum, rhs.maximum.clone()),
@@ -3654,6 +4135,8 @@ fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange) -> Abstrac
                 maximum: rest.iter().cloned().fold(first.clone(), maximum),
             }
         }
+        // `/` and `⇒` share the floor-division shape: a right shift by a
+        // constant n is division by 2ⁿ.
         HirBinOp::Div | HirBinOp::Shr => {
             let divisors = if op == HirBinOp::Shr {
                 let Some(shift) =
@@ -3664,7 +4147,10 @@ fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange) -> Abstrac
                 if constant(&rhs.maximum) != Some(shift) {
                     return AbstractRange::unknown();
                 }
-                let factor = KernelRangeExpr::Constant(1_i128 << shift as u32);
+                let Ok(shift) = u32::try_from(shift) else {
+                    return AbstractRange::unknown();
+                };
+                let factor = KernelRangeExpr::Constant(1_i128 << shift);
                 [factor.clone(), factor.clone()]
             } else {
                 let (Some(divisor_min), Some(divisor_max)) =
@@ -3680,6 +4166,8 @@ fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange) -> Abstrac
                     KernelRangeExpr::Constant(divisor_max),
                 ]
             };
+            // Both divisor endpoints share a sign (checked above), so the
+            // four endpoint quotients bound the floor-division result.
             let values = [
                 floor_divide(lhs.minimum.clone(), divisors[0].clone()),
                 floor_divide(lhs.minimum, divisors[1].clone()),
@@ -3749,6 +4237,8 @@ fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange) -> Abstrac
                 }
             }
         }
+        // `⇐` by a constant n is multiplication by 2ⁿ; any other count is
+        // unmodelled.
         HirBinOp::Shl => {
             let Some(shift) = constant(&rhs.minimum).filter(|shift| *shift >= 0 && *shift < 127)
             else {
@@ -3757,7 +4247,10 @@ fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange) -> Abstrac
             if constant(&rhs.maximum) != Some(shift) {
                 return AbstractRange::unknown();
             }
-            let factor = KernelRangeExpr::Constant(1_i128 << shift as u32);
+            let Ok(shift) = u32::try_from(shift) else {
+                return AbstractRange::unknown();
+            };
+            let factor = KernelRangeExpr::Constant(1_i128 << shift);
             let values = [
                 multiply(lhs.minimum.clone(), factor.clone()),
                 multiply(lhs.maximum.clone(), factor),
@@ -3768,6 +4261,7 @@ fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange) -> Abstrac
                 maximum: rest.iter().cloned().fold(first.clone(), maximum),
             }
         }
+        // `x ∧ mask` with a non-negative constant mask lies in [0, mask].
         HirBinOp::BitAnd => {
             let Some(mask) = constant(&rhs.maximum).filter(|mask| *mask >= 0) else {
                 return AbstractRange::unknown();
@@ -3777,12 +4271,19 @@ fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange) -> Abstrac
                 maximum: KernelRangeExpr::Constant(mask),
             }
         }
+        // A value ored or xored with itself keeps its range; other shapes
+        // have no useful bound here.
         HirBinOp::BitOr | HirBinOp::BitXor if lhs == rhs => lhs,
         _ => return AbstractRange::unknown(),
     };
     AbstractRange(Some(result))
 }
 
+/// Smart-constructor arithmetic for range expressions: fold constants with
+/// checked operations and drop identity elements. Equal values therefore
+/// stay structurally equal, which the report's dedup and equality
+/// comparisons rely on, and a constant that overflows `i128` stays symbolic
+/// instead of silently wrapping into a wrong bound.
 fn add(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> KernelRangeExpr {
     if let (Some(lhs), Some(rhs)) = (constant(&lhs), constant(&rhs))
         && let Some(value) = lhs.checked_add(rhs)
@@ -3795,6 +4296,7 @@ fn add(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> KernelRangeExpr {
     }
 }
 
+/// Subtraction with constant folding and a dropped zero subtrahend.
 fn subtract(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> KernelRangeExpr {
     if let (Some(lhs), Some(rhs)) = (constant(&lhs), constant(&rhs))
         && let Some(value) = lhs.checked_sub(rhs)
@@ -3807,6 +4309,7 @@ fn subtract(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> KernelRangeExpr {
     }
 }
 
+/// Negation as `0 - value`, folded for constants.
 fn negate(value: KernelRangeExpr) -> KernelRangeExpr {
     match constant(&value).and_then(i128::checked_neg) {
         Some(value) => KernelRangeExpr::Constant(value),
@@ -3814,6 +4317,7 @@ fn negate(value: KernelRangeExpr) -> KernelRangeExpr {
     }
 }
 
+/// Multiplication with constant folding and dropped zero/one factors.
 fn multiply(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> KernelRangeExpr {
     if let (Some(lhs), Some(rhs)) = (constant(&lhs), constant(&rhs))
         && let Some(value) = lhs.checked_mul(rhs)
@@ -3830,16 +4334,29 @@ fn multiply(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> KernelRangeExpr {
     }
 }
 
+/// Division constructor: constants fold with floor semantics; a zero or
+/// overflowing constant divisor yields `None` (no bound).
 fn floor_divide(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> Option<KernelRangeExpr> {
     if let (Some(lhs), Some(rhs)) = (constant(&lhs), constant(&rhs)) {
-        if rhs == 0 {
-            return None;
-        }
-        return lhs.checked_div_euclid(rhs).map(KernelRangeExpr::Constant);
+        return checked_floor_quotient(lhs, rhs).map(KernelRangeExpr::Constant);
     }
     Some(KernelRangeExpr::FloorDivide(Box::new(lhs), Box::new(rhs)))
 }
 
+/// Faber integer division floors toward −∞; `None` on a zero divisor or an
+/// `i128` overflow (`i128::MIN / -1`).
+fn checked_floor_quotient(lhs: i128, rhs: i128) -> Option<i128> {
+    let quotient = lhs.checked_div(rhs)?;
+    let remainder = lhs.checked_rem(rhs)?;
+    if remainder != 0 && (lhs < 0) != (rhs < 0) {
+        quotient.checked_sub(1)
+    } else {
+        Some(quotient)
+    }
+}
+
+/// The smaller of two endpoints; equal operands collapse to keep ranges
+/// canonical.
 fn minimum(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> KernelRangeExpr {
     match (constant(&lhs), constant(&rhs)) {
         (Some(lhs), Some(rhs)) => KernelRangeExpr::Constant(lhs.min(rhs)),
@@ -3848,6 +4365,8 @@ fn minimum(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> KernelRangeExpr {
     }
 }
 
+/// The larger of two endpoints; equal operands collapse to keep ranges
+/// canonical.
 fn maximum(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> KernelRangeExpr {
     match (constant(&lhs), constant(&rhs)) {
         (Some(lhs), Some(rhs)) => KernelRangeExpr::Constant(lhs.max(rhs)),
@@ -3856,6 +4375,8 @@ fn maximum(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> KernelRangeExpr {
     }
 }
 
+/// The exact value of a fully constant endpoint; `None` on any symbolic
+/// term or an `i128` overflow during folding.
 fn constant(expr: &KernelRangeExpr) -> Option<i128> {
     match expr {
         KernelRangeExpr::Constant(value) => Some(*value),
@@ -3864,16 +4385,16 @@ fn constant(expr: &KernelRangeExpr) -> Option<i128> {
         KernelRangeExpr::Subtract(lhs, rhs) => constant(lhs)?.checked_sub(constant(rhs)?),
         KernelRangeExpr::Multiply(lhs, rhs) => constant(lhs)?.checked_mul(constant(rhs)?),
         KernelRangeExpr::FloorDivide(lhs, rhs) => {
-            let rhs = constant(rhs)?;
-            (rhs != 0)
-                .then(|| constant(lhs)?.checked_div_euclid(rhs))
-                .flatten()
+            checked_floor_quotient(constant(lhs)?, constant(rhs)?)
         }
         KernelRangeExpr::Minimum(lhs, rhs) => Some(constant(lhs)?.min(constant(rhs)?)),
         KernelRangeExpr::Maximum(lhs, rhs) => Some(constant(lhs)?.max(constant(rhs)?)),
     }
 }
 
+/// Whether either endpoint mentions a symbolic term — an axis extent or a
+/// kernel parameter. Only such a range can be bounded at launch time, which
+/// is what turns a refusal into an extent condition.
 fn contains_shape(range: &KernelValueRange) -> bool {
     fn visit(expr: &KernelRangeExpr) -> bool {
         match expr {
@@ -3890,8 +4411,12 @@ fn contains_shape(range: &KernelValueRange) -> bool {
     visit(&range.minimum) || visit(&range.maximum)
 }
 
+/// Join at a control-flow merge: the convex hull of both sides. A binding
+/// that exists only on one side keeps that side's range (it was defined
+/// inside the branch); a binding whose range is unknown on either side
+/// becomes unknown.
 fn merge_ranges(
-    before: FxHashMap<DefId, AbstractRange>,
+    before: &FxHashMap<DefId, AbstractRange>,
     after: FxHashMap<DefId, AbstractRange>,
 ) -> FxHashMap<DefId, AbstractRange> {
     let mut merged = before.clone();
@@ -3915,6 +4440,8 @@ fn merge_ranges(
     merged
 }
 
+/// The hull of several ranges; any unknown among them makes the result
+/// unknown.
 fn merge_abstract_ranges(ranges: &[AbstractRange]) -> AbstractRange {
     let Some(mut ranges) = ranges
         .iter()
@@ -3938,7 +4465,7 @@ fn merge_abstract_ranges(ranges: &[AbstractRange]) -> AbstractRange {
 /// a backedge.
 fn merge_loop_ranges(
     before: FxHashMap<DefId, AbstractRange>,
-    after: FxHashMap<DefId, AbstractRange>,
+    after: &FxHashMap<DefId, AbstractRange>,
 ) -> FxHashMap<DefId, AbstractRange> {
     before
         .into_iter()
@@ -3954,12 +4481,23 @@ fn merge_loop_ranges(
         .collect()
 }
 
+/// Concrete interval bounds for one symbolic endpoint. `None` on a side
+/// means *no bound known* — not zero and not a neutral element; combining it
+/// with anything stays unknown.
 #[derive(Debug, Clone, Copy)]
 struct SymbolicBounds {
+    /// Least value the endpoint can take, if bounded.
     minimum: Option<i128>,
+    /// Greatest value the endpoint can take, if bounded.
     maximum: Option<i128>,
 }
 
+/// Sound concrete bounds for one endpoint. Constants fold first; an axis
+/// extent is `[0, ∞)`; arithmetic combines endpoint bounds with checked
+/// operations, where an overflow is a missing bound and never a wrong one; a
+/// product needs a constant factor or all four corner products known;
+/// `min`/`max` combine with the asymmetric lattice rules below; division
+/// needs a constant non-zero divisor.
 fn symbolic_bounds(expr: &KernelRangeExpr) -> SymbolicBounds {
     if let Some(value) = constant(expr) {
         return SymbolicBounds {
@@ -4035,19 +4573,19 @@ fn symbolic_bounds(expr: &KernelRangeExpr) -> SymbolicBounds {
                 SymbolicBounds {
                     minimum: numerator
                         .minimum
-                        .and_then(|value| value.checked_div_euclid(divisor)),
+                        .and_then(|value| checked_floor_quotient(value, divisor)),
                     maximum: numerator
                         .maximum
-                        .and_then(|value| value.checked_div_euclid(divisor)),
+                        .and_then(|value| checked_floor_quotient(value, divisor)),
                 }
             } else {
                 SymbolicBounds {
                     minimum: numerator
                         .maximum
-                        .and_then(|value| value.checked_div_euclid(divisor)),
+                        .and_then(|value| checked_floor_quotient(value, divisor)),
                     maximum: numerator
                         .minimum
-                        .and_then(|value| value.checked_div_euclid(divisor)),
+                        .and_then(|value| checked_floor_quotient(value, divisor)),
                 }
             }
         }
@@ -4070,6 +4608,7 @@ fn symbolic_bounds(expr: &KernelRangeExpr) -> SymbolicBounds {
     }
 }
 
+/// Apply `operation` when both bounds exist, propagating a missing one.
 fn checked_binary(
     lhs: Option<i128>,
     rhs: Option<i128>,
@@ -4078,6 +4617,8 @@ fn checked_binary(
     operation(lhs?, rhs?)
 }
 
+/// Scale bounds by a constant factor, swapping the endpoints for a negative
+/// factor.
 fn scale_bounds(bounds: SymbolicBounds, scale: i128) -> SymbolicBounds {
     if scale >= 0 {
         SymbolicBounds {
@@ -4092,6 +4633,7 @@ fn scale_bounds(bounds: SymbolicBounds, scale: i128) -> SymbolicBounds {
     }
 }
 
+/// The tightest bounds over known corner values.
 fn bounds_of_values(values: &[i128]) -> SymbolicBounds {
     let (minimum, maximum) = values
         .iter()
@@ -4105,6 +4647,7 @@ fn bounds_of_values(values: &[i128]) -> SymbolicBounds {
     }
 }
 
+/// `min`'s lower bound needs both lower bounds.
 fn checked_min_lower(lhs: Option<i128>, rhs: Option<i128>) -> Option<i128> {
     match (lhs, rhs) {
         (Some(lhs), Some(rhs)) => Some(lhs.min(rhs)),
@@ -4112,6 +4655,8 @@ fn checked_min_lower(lhs: Option<i128>, rhs: Option<i128>) -> Option<i128> {
     }
 }
 
+/// `min`'s upper bound is known when either upper bound is: the smaller of
+/// the two is at most that one.
 fn checked_min_upper(lhs: Option<i128>, rhs: Option<i128>) -> Option<i128> {
     match (lhs, rhs) {
         (Some(lhs), Some(rhs)) => Some(lhs.min(rhs)),
@@ -4120,6 +4665,7 @@ fn checked_min_upper(lhs: Option<i128>, rhs: Option<i128>) -> Option<i128> {
     }
 }
 
+/// `max`'s lower bound is known when either lower bound is.
 fn checked_max_lower(lhs: Option<i128>, rhs: Option<i128>) -> Option<i128> {
     match (lhs, rhs) {
         (Some(lhs), Some(rhs)) => Some(lhs.max(rhs)),
@@ -4128,6 +4674,7 @@ fn checked_max_lower(lhs: Option<i128>, rhs: Option<i128>) -> Option<i128> {
     }
 }
 
+/// `max`'s upper bound needs both upper bounds.
 fn checked_max_upper(lhs: Option<i128>, rhs: Option<i128>) -> Option<i128> {
     match (lhs, rhs) {
         (Some(lhs), Some(rhs)) => Some(lhs.max(rhs)),
@@ -4135,6 +4682,10 @@ fn checked_max_upper(lhs: Option<i128>, rhs: Option<i128>) -> Option<i128> {
     }
 }
 
+/// Whether a symbolic range could still fit `[slot_min, slot_max]`: no
+/// known lower bound sits above the slot's top, and no known upper bound
+/// sits below its floor. The store check uses this to choose between a
+/// launch condition and a certain refusal.
 fn could_fit_between(
     minimum: SymbolicBounds,
     maximum: SymbolicBounds,
@@ -4145,6 +4696,8 @@ fn could_fit_between(
         && maximum.maximum.is_none_or(|maximum| maximum >= slot_min)
 }
 
+/// Whether a range is proven entirely positive or entirely negative, so it
+/// cannot be a zero divisor.
 fn excludes_zero(range: &AbstractRange) -> bool {
     let Some(range) = &range.0 else {
         return false;
@@ -4155,6 +4708,7 @@ fn excludes_zero(range: &AbstractRange) -> bool {
         || maximum.maximum.is_some_and(|maximum| maximum < 0)
 }
 
+/// Whether a range's minimum is at least zero (a legal shift count).
 fn proves_nonnegative(range: &AbstractRange) -> bool {
     range
         .0
@@ -4163,6 +4717,7 @@ fn proves_nonnegative(range: &AbstractRange) -> bool {
         .is_some_and(|minimum| minimum >= 0)
 }
 
+/// Mirror a comparison so the path variable sits on the left.
 fn reverse_comparison(op: HirBinOp) -> HirBinOp {
     match op {
         HirBinOp::Lt => HirBinOp::Gt,
@@ -4173,10 +4728,14 @@ fn reverse_comparison(op: HirBinOp) -> HirBinOp {
     }
 }
 
+/// Narrow `current` by `var <op> constant` under `truth` (`<`, `≤`, and
+/// their negations). `None` when nothing refines: a non-constant bound, a
+/// non-ordering operator, or an interval the refinement would empty (an
+/// unsatisfiable branch, whose facts are then simply left unchanged).
 fn refine_interval(
     op: HirBinOp,
     current: KernelValueRange,
-    bound: KernelValueRange,
+    bound: &KernelValueRange,
     truth: bool,
 ) -> Option<KernelValueRange> {
     let (Some(bound_min), Some(bound_max)) = (constant(&bound.minimum), constant(&bound.maximum))
@@ -4222,6 +4781,8 @@ fn refine_interval(
     }
 }
 
+/// The per-axis index expressions of a tensor-like type, empty for
+/// non-tensors and for an unspecified shape.
 fn shape_dimensions(ty: TypeId, types: &TypeTable) -> Vec<IndexId> {
     let shape = match types.get(ty) {
         Type::Tensor(_, shape)
@@ -4240,6 +4801,9 @@ fn shape_dimensions(ty: TypeId, types: &TypeTable) -> Vec<IndexId> {
     }
 }
 
+/// The `[0, extent - 1]` coordinate range of one axis: constant for a known
+/// extent, symbolic in the extent for an unknown one, and unknown for a zero
+/// extent or an unevaluable one.
 fn coordinate_range(dimension: IndexId, types: &TypeTable) -> AbstractRange {
     match evaluate_index_dimension(dimension, types) {
         Ok(Some(extent)) if extent > 0 => AbstractRange(Some(KernelValueRange {
@@ -4257,6 +4821,7 @@ fn coordinate_range(dimension: IndexId, types: &TypeTable) -> AbstractRange {
     }
 }
 
+/// The element type of a container type, through refs and aliases.
 fn tensor_element(ty: TypeId, types: &TypeTable) -> Option<TypeId> {
     match types.get(ty) {
         Type::Tensor(element, _)
@@ -4270,6 +4835,8 @@ fn tensor_element(ty: TypeId, types: &TypeTable) -> Option<TypeId> {
     }
 }
 
+/// Order-preserving dedup: requirement rows and failures compare by value,
+/// and the report keeps first-seen order.
 fn dedupe<T: Clone + PartialEq>(values: Vec<T>) -> Vec<T> {
     values.into_iter().fold(Vec::new(), |mut out, value| {
         if !out.contains(&value) {
@@ -4279,12 +4846,17 @@ fn dedupe<T: Clone + PartialEq>(values: Vec<T>) -> Vec<T> {
     })
 }
 
+/// Struct and enum member types of the module, so width recording can see
+/// through named types without re-reading the HIR items.
 #[derive(Debug, Default)]
 struct TypeFacts {
+    /// Member types per definition: a struct's fields, or an enum's common
+    /// fields followed by every variant's.
     fields: FxHashMap<DefId, Vec<TypeId>>,
 }
 
 impl TypeFacts {
+    /// Collect the member types of every struct and enum item.
     fn from_hir(hir: &radix_hir::HirModule) -> Self {
         let mut facts = Self::default();
         for item in &hir.items {

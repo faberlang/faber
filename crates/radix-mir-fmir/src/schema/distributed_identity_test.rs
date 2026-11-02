@@ -229,7 +229,7 @@ fn single_device_wire_program() -> WireDeviceProgram {
                         binding: 0,
                     },
                     access: WireResourceAccess::Read,
-                    generation: 1,
+                    generation: 0,
                     initialization: WireInitializationPolicy::HostProvided,
                 },
                 WireDeviceResource {

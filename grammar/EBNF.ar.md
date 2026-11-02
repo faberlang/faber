@@ -279,324 +279,326 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [134] dum_stmt
 dum_stmt ::= 'طالما' expression (block_stmt | ergo_joint statement) cape_clause?
 # [135] itera_stmt
-itera_stmt ::= 'كرر' ('من' expression (',' expression)* | 'عن' expression | 'نطاق' expression (',' expression)*) apud_clause? filum_clause? ('ليكن' | 'متغير') itera_binding (block_stmt | ergo_joint statement) cape_clause?
-# [136] itera_binding
+itera_stmt ::= 'كرر' (itera_clause ((',' | 'و') itera_clause)* | 'عن' expression) apud_clause? filum_clause? ('ليكن' | 'متغير') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+# [136] itera_clause
+itera_clause ::= ('من' | 'نطاق') expression
+# [137] itera_binding
 itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
-# [137] apud_clause
+# [138] apud_clause
 apud_clause ::= 'عند' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [138] elige_stmt
+# [139] elige_stmt
 elige_stmt ::= 'اختر' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [139] casu_elige_clause
+# [140] casu_elige_clause
 casu_elige_clause ::= 'حالة' expression (block_stmt | ergo_joint statement)
-# [140] ceterum_clause
+# [141] ceterum_clause
 ceterum_clause ::= 'افتراضي' (block_stmt | ergo_joint statement)
-# [141] discerne_stmt
+# [142] discerne_stmt
 discerne_stmt ::= 'طابق' 'الكل'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [142] discriminants
+# [143] discriminants
 discriminants ::= subject_path ('و' subject_path)*
-# [143] subject_path
+# [144] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [144] casu_variant_clause
+# [145] casu_variant_clause
 casu_variant_clause ::= 'حالة' patterns (block_stmt | ergo_joint statement)
-# [145] patterns
+# [146] patterns
 patterns ::= pattern ('و' pattern)*
-# [146] pattern
+# [147] pattern
 pattern ::= pattern_atom ('أو' pattern_atom)*
-# [147] pattern_atom
+# [148] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [148] negated_number
+# [149] negated_number
 negated_number ::= '-' NUMBER
-# [149] type_pattern
+# [150] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [150] ut_pattern
+# [151] ut_pattern
 ut_pattern ::= ('كـ' IDENTIFIER) | (('ليكن' | 'متغير') pattern_binding (',' pattern_binding)*)
-# [151] pattern_binding
+# [152] pattern_binding
 pattern_binding ::= IDENTIFIER ('كـ' IDENTIFIER)?
-# [152] custodi_stmt
+# [153] custodi_stmt
 custodi_stmt ::= 'احرس' '{' si_guard_clause+ '}'
-# [153] si_guard_clause
+# [154] si_guard_clause
 si_guard_clause ::= 'إذا' expression (block_stmt | ergo_joint statement)
-# [154] ex_stmt
+# [155] ex_stmt
 ex_stmt ::= 'من' expression ('ليكن' | 'متغير') extract_fields
-# [155] extract_fields
+# [156] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [156] extract_field
+# [157] extract_field
 extract_field ::= IDENTIFIER ('كـ' IDENTIFIER)?
-# [157] ceteri_field
+# [158] ceteri_field
 ceteri_field ::= 'باقي' IDENTIFIER
-# [158] redde_stmt
+# [159] redde_stmt
 redde_stmt ::= 'أعد' ('خيط' expression? | expression?)
-# [159] reddet_stmt
+# [160] reddet_stmt
 reddet_stmt ::= 'أعد_منتظرا' expression
-# [160] tacebit_stmt
+# [161] tacebit_stmt
 tacebit_stmt ::= 'انتظر' expression
-# [161] cede_stmt
+# [162] cede_stmt
 cede_stmt ::= 'سلم' expression
-# [162] rumpe_stmt
+# [163] rumpe_stmt
 rumpe_stmt ::= 'اكسر'
-# [163] perge_stmt
+# [164] perge_stmt
 perge_stmt ::= 'تابع'
-# [164] tacet_stmt
+# [165] tacet_stmt
 tacet_stmt ::= 'صمت'
-# [165] iace_stmt
+# [166] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [166] iace_expr
+# [167] iace_expr
 iace_expr ::= ('ارم' | 'انهر') expression
-# [167] iace_guarded_expr
+# [168] iace_guarded_expr
 iace_guarded_expr ::= ('ارم' | 'انهر') expression NO_NEWLINE 'إذا' expression
-# [168] cape_clause
+# [169] cape_clause
 cape_clause ::= 'التقط' IDENTIFIER block_stmt
-# [169] adfirma_stmt
+# [170] adfirma_stmt
 adfirma_stmt ::= 'أكد' expression ('انهر' expression)?
-# [170] requirit_stmt
+# [171] requirit_stmt
 requirit_stmt ::= 'يتطلب' expression 'ارم' expression
-# [171] reice_stmt
+# [172] reice_stmt
 reice_stmt ::= 'ارفض' expression 'ارم' expression
-# [172] expression
+# [173] expression
 expression ::= assignment
-# [173] transfer
+# [174] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [174] sink_into
+# [175] sink_into
 sink_into ::= transfer ('⇜' ternary)?
-# [175] value_marker
+# [176] value_marker
 value_marker ::= 'ملك' | 'نسخة'
-# [176] assignment
+# [177] assignment
 assignment ::= sink_into ('←' 'نسخة'? assignment | '↤' assignment via_clause? inline_default?)?
-# [177] inc_dec_stmt
+# [178] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [178] place
+# [179] place
 place ::= call_expr
-# [179] ternary
+# [180] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [180] aut_expr
+# [181] aut_expr
 aut_expr ::= et_expr (('أو') et_expr)*
-# [181] et_expr
+# [182] et_expr
 et_expr ::= equality (('و') equality)*
-# [182] equality
+# [183] equality
 equality ::= comparison equality_tail*
-# [183] equality_tail
+# [184] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('هو' | 'ليس' 'هو') type_annotation
-# [184] comparison
+# [185] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [185] format_expr
+# [186] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [186] bitwise_or_expr
+# [187] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [187] bitwise_xor_expr
+# [188] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [188] bitwise_and_expr
+# [189] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [189] shift_expr
+# [190] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [190] range_expr
+# [191] range_expr
 range_expr ::= additive_expr range_tail?
-# [191] range_tail
+# [192] range_tail
 range_tail ::= ('‥' | '…' | 'قبل' | 'حتى') additive_expr ('كل' additive_expr)?
-# [192] additive_expr
+# [193] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
-# [193] multiplicative_expr
+# [194] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [194] vel_expr
+# [195] vel_expr
 vel_expr ::= unary_expr ('عوض' vel_rhs)*
-# [195] vel_rhs
+# [196] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [196] vel_range_tail
+# [197] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'قبل' | 'حتى') unary_expr ('كل' unary_expr)?
-# [197] unary_expr
+# [198] unary_expr
 unary_expr ::= ('-' | '¬' | 'ليس' | '√' | '∛' | '∜') unary_expr | rounding_expr | finge_expr | cast_expr
-# [198] rounding_expr
+# [199] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [199] gradient_expr
+# [200] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [200] gradient_selection
+# [201] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [201] gradient_place
+# [202] gradient_place
 gradient_place ::= expression
-# [202] cast_expr
+# [203] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
-# [203] conversio_expr
+# [204] conversio_expr
 conversio_expr ::= '↦' (type_annotation | interval_target) via_clause? inline_default?
-# [204] interval_target
+# [205] interval_target
 interval_target ::= range_expr
-# [205] via_clause
+# [206] via_clause
 via_clause ::= 'عبر' IDENTIFIER
-# [206] inline_default
+# [207] inline_default
 inline_default ::= '⊥' unary_expr
-# [207] call_expr
+# [208] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [208] call_suffix
+# [209] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [209] member_suffix
+# [210] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [210] transpose_suffix
+# [211] transpose_suffix
 transpose_suffix ::= 'ᵀ'
-# [211] optional_suffix
+# [212] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [212] non_null_suffix
+# [213] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [213] argument_list
+# [214] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [214] argument
+# [215] argument
 argument ::= template_argument | (call_marker | 'محور')? 'انشر'? expression
-# [215] call_marker
+# [216] call_marker
 call_marker ::= 'عن' | 'متغير' | 'ملك' | 'نسخة'
-# [216] template_argument
+# [217] template_argument
 template_argument ::= 'انشر'? IDENTIFIER ':' expression
-# [217] literal
+# [218] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'صواب' | 'خطأ' | 'غائب' | '∞' | 'nan'
-# [218] regex_literal
+# [219] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [219] primary
+# [220] primary
 primary ::= IDENTIFIER | literal | regex_literal | 'ذات' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [220] ad_expr
+# [221] ad_expr
 ad_expr ::= 'اتصل' ASCII_STRING ad_opener?
-# [221] ad_opener
+# [222] ad_opener
 ad_opener ::= '(' expression ')'
-# [222] array_literal
+# [223] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [223] array_element_list
+# [224] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [224] array_element
+# [225] array_element
 array_element ::= argument | '_'
-# [225] iuncta_expr
+# [226] iuncta_expr
 iuncta_expr ::= 'توبل' type_arguments '[' argument_list? ']'
-# [226] json_literal
+# [227] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [227] json_member
+# [228] json_member
 json_member ::= STRING ':' json_value
-# [228] typed_constructor
+# [229] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [229] field_list
+# [230] field_list
 field_list ::= field_init (',' field_init)*
-# [230] field_init
+# [231] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [231] field_key
+# [232] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [232] construction_source
+# [233] construction_source
 construction_source ::= 'من' call_expr
-# [233] json_value
+# [234] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [234] json_object
+# [235] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [235] json_array
+# [236] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [236] json_string
+# [237] json_string
 json_string ::= STRING
-# [237] json_number
+# [238] json_number
 json_number ::= NUMBER
-# [238] finge_expr
+# [239] finge_expr
 finge_expr ::= 'أنشئ' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [239] qualified_ident
+# [240] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [240] praefixum_expr
+# [241] praefixum_expr
 praefixum_expr ::= 'بادئة' block_stmt
-# [241] scriptum_expr
+# [242] scriptum_expr
 scriptum_expr ::= 'حرر' '(' STRING (',' expression)* ')'
-# [242] lege_expr
+# [243] lege_expr
 lege_expr ::= 'اقرأ' 'سطرا'?
-# [243] reducta_expr
+# [244] reducta_expr
 reducta_expr ::= 'اختزل' 'عبر' reducta_op 'من' expression apud_clause? reducta_group? (filum_clause? reducta_body)? reducta_identity?
-# [244] reducta_op
+# [245] reducta_op
 reducta_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الكل' | 'أي' | 'العدّ' | 'الأول'
-# [245] reducta_group
+# [246] reducta_group
 reducta_group ::= 'حسب' (group_key | '[' expression (',' expression)* ']')
-# [246] group_key
+# [247] group_key
 group_key ::= unary_expr
-# [247] reducta_body
+# [248] reducta_body
 reducta_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
-# [248] reducta_identity
+# [249] reducta_identity
 reducta_identity ::= 'عوض' expression
-# [249] scan_expr
+# [250] scan_expr
 scan_expr ::= 'scan' 'عبر' scan_op ('total' ('inclusive' | 'exclusive'))? 'من' expression apud_clause scan_group? scan_order_clause? filum_clause 'ليكن' IDENTIFIER block_stmt
-# [250] scan_op
+# [251] scan_op
 scan_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'الكل' | 'أي' | 'العدّ'
-# [251] scan_group
+# [252] scan_group
 scan_group ::= 'حسب' expression
-# [252] scan_order_clause
+# [253] scan_order_clause
 scan_order_clause ::= 'order' ('تصاعدي' | 'تنازلي')
-# [253] sort_expr
+# [254] sort_expr
 sort_expr ::= 'رتب' 'عبر' sort_direction ('من' | 'عن') expression sort_body?
-# [254] sort_direction
+# [255] sort_direction
 sort_direction ::= 'تصاعدي' | 'تنازلي'
-# [255] sort_body
+# [256] sort_body
 sort_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
-# [256] filum_clause
+# [257] filum_clause
 filum_clause ::= 'خيط' IDENTIFIER
-# [257] capta_expr
+# [258] capta_expr
 capta_expr ::= 'فخ' block_stmt
-# [258] object_pattern
+# [259] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [259] pattern_property
+# [260] pattern_property
 pattern_property ::= 'باقي'? IDENTIFIER ('كـ' IDENTIFIER)?
-# [260] array_pattern
+# [261] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [261] array_pattern_element
+# [262] array_pattern_element
 array_pattern_element ::= '_' | 'باقي'? IDENTIFIER
-# [262] nota_stmt
+# [263] nota_stmt
 nota_stmt ::= ('اعرض' | 'شاهد' | 'نبه' | 'اكتب') expression (',' expression)*
-# [263] entry_header
+# [264] entry_header
 entry_header ::= ('وسائط' IDENTIFIER)? ('مخرج' expression)?
-# [264] incipit_stmt
+# [265] incipit_stmt
 incipit_stmt ::= 'بداية' entry_header block_stmt
-# [265] incipiet_stmt
+# [266] incipiet_stmt
 incipiet_stmt ::= 'استهلال' entry_header block_stmt
-# [266] probandum_decl
+# [267] probandum_decl
 probandum_decl ::= 'مختبر' STRING proba_modifier* '{' probandum_body '}'
-# [267] probandum_body
+# [268] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [268] proba_stmt
+# [269] proba_stmt
 proba_stmt ::= 'اختبر' STRING proba_modifier* block_stmt
-# [269] proba_modifier
+# [270] proba_modifier
 proba_modifier ::= 'توقع_الفشل' | 'أهمل' STRING | 'مستقبلي' STRING | 'فقط' | 'وسم' STRING | 'زمني' NATURAL | 'قس' | 'معاد' NATURAL | 'هش' NATURAL | 'حصري' STRING
-# [270] praepara_block
+# [271] praepara_block
 praepara_block ::= ('جهز' | 'سيهيئ' | 'لاحق' | 'سيلحق') 'الكل'? block_stmt
-# [271] fac_stmt
+# [272] fac_stmt
 fac_stmt ::= 'افعل' fac_modifier? block_stmt cape_clause? ('طالما' expression)?
-# [272] fac_modifier
-fac_modifier ::= 'الكل' | 'جهاز'
-# [273] IDENTIFIER
+# [273] fac_modifier
+fac_modifier ::= 'الكل' | 'جهاز' | 'مؤهل'
+# [274] IDENTIFIER
 IDENTIFIER ::=
-# [274] NUMBER
+# [275] NUMBER
 NUMBER ::=
-# [275] NATURAL
+# [276] NATURAL
 NATURAL ::=
-# [276] STRING
+# [277] STRING
 STRING ::=
-# [277] ASCII_STRING
+# [278] ASCII_STRING
 ASCII_STRING ::=
-# [278] BACKTICK_STRING
+# [279] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [279] OCTETI_STRING
+# [280] OCTETI_STRING
 OCTETI_STRING ::=
-# [280] REGEX_TYPE_WORD
+# [281] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [281] REGEX_BODY
+# [282] REGEX_BODY
 REGEX_BODY ::=
-# [282] NEWLINE
+# [283] NEWLINE
 NEWLINE ::=
-# [283] WIDTH_MARKER
+# [284] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [284] LISTA_WIDTH_SUGAR
+# [285] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [285] TENSOR_WIDTH_SUGAR
+# [286] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [286] SPARSA_WIDTH_SUGAR
+# [287] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [287] VECTOR_WIDTH_SUGAR
+# [288] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [288] MATRIX_WIDTH_SUGAR
+# [289] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [289] FRONTMATTER_DELIMITER
+# [290] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [290] TOML_LINES
+# [291] TOML_LINES
 TOML_LINES ::=
-# [291] ANNOTATION_NAME
+# [292] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [292] ANNOTATION_FIELD_NAME
+# [293] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [293] NON_NEWLINE_TOKEN
+# [294] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [294] NO_NEWLINE
+# [295] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -761,6 +763,7 @@ NO_NEWLINE ::=
 | [`else_arm`](#else-arm) | `#else-arm` | live |
 | [`dum_stmt`](#dum-stmt) | `#طالما-stmt` | live |
 | [`itera_stmt`](#itera-stmt) | `#كرر-stmt` | live |
+| [`itera_clause`](#itera-clause) | `#كرر-clause` | live |
 | [`itera_binding`](#itera-binding) | `#كرر-binding` | live |
 | [`apud_clause`](#apud-clause) | `#عند-clause` | live |
 | [`elige_stmt`](#elige-stmt) | `#اختر-stmt` | live |
@@ -991,6 +994,7 @@ productions. It is not a second keyword authority.
 | Declarations | `صنف` | class |
 | Error | `ارم` | throw |
 | Error | `يرمي` | throws marker |
+| Control | `مؤهل` | device-eligibility modifier after `افعل` (en `eligible`); contextual |
 | Params | `ثابتة` | immutable modifier |
 | Declarations | `عقد` | interface contract |
 | Genus | `حقق` | implements |
@@ -1715,13 +1719,8 @@ width marker and not a language-wide default. `_` in that slot (`ascii<_>`,
 bounded, and `N` is inferred from a same-family bounded witness. Bare
 `ascii` is not a hole.
 
-Capacities and extents are buffer bounds, so a capacity or extent value may arrive at compile time or at run time (`حجم` means one
-thing everywhere; gpu-reset rule 11). **Admitted, scheduled (FLD K14), not shipped:** today every capacity and extent must be a
-compile-time value or inferred from a witness. Under K14 the same syntax accepts a run-time-origin size, a `_` in a capacity or extent
-position means inferred if possible and otherwise bound at run time, and a size relation that cannot be proven statically is checked at
-the call boundary as a recoverable error, never a silent reshape. Type parameters, element types, numeric widths, tensor rank and
-layout, `vector` and `matrix` register shapes, and `atomic<T>` stay compile-time; a whole-shape `_` must still resolve its rank at
-compile time.
+Capacities and extents are buffer bounds, so their values may arrive at compile time or at run time (`حجم` means one
+thing everywhere; gpu-reset rule 11). Binding-time support depends on the type and target; see the type descriptions here and the target capability matrix rather than treating run-time bounds as universally unavailable. For dense tensor shapes, an explicit `size` lift can bind an extent at run time, and the extent is checked at the store that observes it. Type parameters, element types, numeric widths, tensor rank and layout, `vector` and `matrix` register shapes, and `atomic<T>` stay compile-time; a whole-shape `_` must still resolve its rank at compile time.
 
 **A byte string is `lista<b8>`**: the list of raw
 bytes; it is not a list of numbers, so `lista<b8>` converts to `lista<u8>`
@@ -1869,32 +1868,34 @@ errors, and only when a non-finite value is stored or converted into it.
 integer width. The trapping float cell is not available on device targets.
 
 **Ranged store policies.** A store policy takes a range as a
-second argument after the width: `saturatus<u32, 0‥8>` (en
-`saturating<u32, 0‥8>`) stores into `u32` and clamps into `[0, 8)`;
-`exactus<i32, -2‥3>` (en `trapping<i32, -2‥3>`) traps outside `[-2, 3)`;
-`حلقة<u32, 0‥8>` (en `wrapping<u32, 0‥8>`) reduces modulo the range's
-length, offset by its low end, so `10` stored in `wrapping<u32, 0‥8>` is `2`.
+second argument after the width: `saturatus<u32, 0 ‥ 8>` (en
+`saturating<u32, 0 ‥ 8>`) stores into `u32` and clamps into `[0, 8)`;
+`exactus<i32, -2 ‥ 3>` (en `trapping<i32, -2 ‥ 3>`) traps outside `[-2, 3)`;
+`حلقة<u32, 0 ‥ 8>` (en `wrapping<u32, 0 ‥ 8>`) reduces modulo the range's
+length, offset by its low end, so `10` stored in `wrapping<u32, 0 ‥ 8>` is `2`.
 The range is its own type-argument slot (`range_argument`), told apart from a
-type or a `size` argument by the range glyph after its first bound.
+type or a `size` argument by the range glyph after its first bound. Canonical
+formatting pads `‥` and `…` with spaces on both sides in type positions; the
+parser continues to accept the earlier tight spelling.
 
 - **The width stays explicit.** The representation, the ABI and the kernel index
   envelope are the width's; the range refines inside it and must fit it. Both
-  ends are always written (`0…` alone is `PARSE040 range_bound_required`).
-  `‥` is half-open (`0‥8` holds `0` through `7`) and `…` is inclusive (`0…7`).
-  `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞‥8>`); `∞` stays
+  ends are always written (`0 …` alone is `PARSE040 range_bound_required`).
+  `‥` is half-open (`0 ‥ 8` holds `0` through `7`) and `…` is inclusive (`0 … 7`).
+  `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞ ‥ 8>`); `∞` stays
   illegal as an integer value. Unsigned widths need a low end of at least 0;
-  signed widths take negative ends (`-2‥3`). A range the width cannot hold, an
+  signed widths take negative ends (`-2 ‥ 3`). A range the width cannot hold, an
   empty range, a named or `size` end (not built: `ranged_policy_bound_not_constant`)
   and a float, decimal or `inf` width are named `SEM008` refusals.
-- **The policy word is mandatory.** `u8<0‥8>` is
+- **The policy word is mandatory.** `u8<0 ‥ 8>` is
   `SEM008 ranged_policy_word_required`; the edge behaviour is always visible.
 - **Each existing form is sugar for one explicit form.** `saturating<u8>` is
-  `saturating<u8, 0…255>`, a bare `u8` is `trapping<u8, 0…255>` and `inf` is
-  `trapping<inf, -∞…∞>`. A range that is the whole width is the plain form:
+  `saturating<u8, 0 … 255>`, a bare `u8` is `trapping<u8, 0 … 255>` and `inf` is
+  `trapping<inf, -∞ … ∞>`. A range that is the whole width is the plain form:
   the two spellings are one type, and no existing program changes.
 - **Arithmetic stays unbounded; the store applies the range.** A value read from
   a ranged cell computes as its width, so `cx + 1` is exact and
-  `saturating<u32, 0‥8>` mixes with any other `saturating<u32, ..>` value in
+  `saturating<u32, 0 ‥ 8>` mixes with any other `saturating<u32, ..>` value in
   arithmetic. Only a store into a ranged cell (declaration, assignment, argument,
   return, field, element, `↑` `↓`) applies the policy once; storing a value of
   another range is a store. A constant stored with `←` follows the policy, and a
@@ -1914,14 +1915,14 @@ type or a `size` argument by the range glyph after its first bound.
 
 **List size ranges.** After the `حجم` marker (en
 `size`) the same range slot is the second argument of `lista`:
-`lista<numerus, حجم 4‥8>` (en `list<int, size 4‥8>`) holds four to seven
-elements and `lista<numerus, حجم 1…∞>` is never empty. The marker says the
-range bounds a count: a bare range bounds a value (`exactus<u8, 0…255>`), and
-`lista<T, 4>` or `lista<T, 4‥8>` is retired by name
+`lista<numerus, حجم 4 ‥ 8>` (en `list<int, size 4 ‥ 8>`) holds four to seven
+elements and `lista<numerus, حجم 1 … ∞>` is never empty. The marker says the
+range bounds a count: a bare range bounds a value (`exactus<u8, 0 … 255>`), and
+`lista<T, 4>` or `lista<T, 4 ‥ 8>` is retired by name
 (`SEM008 list_count_needs_size`). A list range is
 trapping only and takes no policy word: `saturatus<lista<T>, …>` and the other
 policy words around a list are `SEM008 ranged_list_policy_word`. `lista<T>` is
-`حجم 0…∞` and `lista<T, حجم N>` is `حجم 0…N`, one type each. A push past the maximum and a
+`حجم 0 … ∞` and `lista<T, حجم N>` is `حجم 0 … N`, one type each. A push past the maximum and a
 removal below the minimum report on `⇥`, a `↦` into a range checks the length
 and takes `⊥`, and `primus` / `ultimus` of a range with a floor of one return
 `T`. Both ends are integer literals or `∞` (`ranged_list_bound_not_constant`),
@@ -2133,7 +2134,7 @@ author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
   (`air_unbounded_integer`).
 - **Collections and loops.** `lista<inf>`, `tabula<inf, V>`, `copia<inf>`,
   tuples, `inf ∪ nihil`, genus fields, variant payloads and generic
-  instantiation at `inf` are ordinary. In `كرر نطاق a‥b` the binder takes the
+  instantiation at `inf` are ordinary. In `كرر نطاق a ‥ b` the binder takes the
   join of the bounds (an `inf` bound gives an `inf` binder).
 - **Display.** `print`, a `§` hole in a template and a composite print show the
   decimal digits with a leading `-` for a negative, with no grouping or suffix;
@@ -2182,19 +2183,19 @@ matrix and the numeric model; this file states only the language.
 | `copia<T>`     | set      |
 | `promissum<T>` | promise  |
 | `cursor<T>`    | iterator |
-| `tensor<T, Figura>` | dense homogeneous buffer whose shape `Figura` is part of the type: element type and rank are static, and each extent is a size that is a compile-time value today (shipped) and may be bound at run time once K14 lands (admitted, scheduled, not shipped); numeric methods require numeric element types |
+| `tensor<T, Figura>` | dense homogeneous buffer whose shape `Figura` is part of the type: element type and rank are static; each extent is a compile-time size or an explicitly lifted run-time size (`size n`), checked at its store; numeric methods require numeric element types |
 | `vector<T, حجم N>` | register-class numeric vector with static width `N` (single dimension, not buffer-backed). The long form writes its lane count after the `حجم` marker, as a list writes its count: a bare `vector<T, 4>` or `vector<T, N>` is retired by name (`SEM008 vector_width_needs_size`, a clean break with no alias). The `vf32[4]` shorthand, a bracketed `vector<T, [4]>` and the `_` hole are unchanged: the brackets already mark an extent |
 | `matrix<T, [R, C]>` | register-class numeric matrix with exactly two static dimensions (not buffer-backed and not a tensor alias) |
 | `atomic<T>` | storage-sensitive atomic cell; v1 accepts `i32` / `u32` elements only and access must go through atomic methods |
-| `sparsa<T, Figura>` | sparse homogeneous buffer whose shape `Figura` is part of the type (element type and rank static; extents compile-time today, run-time-bindable once K14 lands — admitted, scheduled, not shipped); omitted coordinates equal zero; numeric methods require numeric element types |
+| `sparsa<T, Figura>` | sparse homogeneous buffer whose shape `Figura` is part of the type (element type, rank, and extents are compile-time); omitted coordinates equal zero; numeric methods require numeric element types |
 | `trapped<R, T>` | built-in discriminated union of a `فخ` capture boundary: `returned` carries `value: R`, the block's trailing expression, and `thrown` carries `error: T`, the error type or union of error types that can escape; `R` and `T` are separate slots, so a `string` success with a `string` error is legal; read it with an ordinary `طابق` (en `match`) |
 | `erratum<T>` | en `error<T>`; the compiler-owned error carrier: one field `payload: T` and nothing else (no message, origin or cause). It is what `⇥ T` means underneath and what `التقط` binds around; a nested `⇥ erratum<T>` is mechanical expansion. Reader spellings come from the locale packs (`error` in en, `erratum` in la). |
 
-A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape. A spelled lift marks a run-time extent: `size N` (la `حجم N`) takes a name, a natural, or a parenthesized figura term (`size (n - 1)`); the extent binds at run time and its value is checked at the store that observes it.
+`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift `int` explicitly at its checked store: `const size N ← n` captures a named size, while `size n` marks a run-time tensor extent. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
+
+A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape.
 
 An expression shape list can contain `_`, as in `row.expanded([_, 64])`. These structural holes are valid in tensor shape arguments only. A shape witness or the expected tensor type must supply their extents; they do not introduce a scalar placeholder value.
-
-Extents follow the same binding-time rule as capacities (see the capacity paragraph above): an unmarked extent is a compile-time value and a `_` extent infers from a witness; a spelled lift (`size N`, the `spelled_lift` rule) marks a run-time extent, bound at run time and checked at its store. Rank and layout stay static.
 
 `vacua` is the default empty instance of the declared type on the left, whatever that type is. A list, map, or set gets the empty collection. A dense `tensor<T, Figura>`, `vector<T, حجم N>`, or `matrix<T, [R, C]>` gets its zero, so `tf32[2, 3] blank ← vacua` means exactly `tf32[2, 3] blank ← tf32[2, 3] {}`: the shape is the declared shape and every element is zero. That holds wherever the type is known (a declaration, an assignment target, a parameter, a return). Every extent must be resolved, as for the typed zero: a `_` extent, a non-literal vector width or matrix extent, or an affine extent (`[N+1]`) leaves nothing to build and is refused with `SEM011 vacua_requires_resolved_extents`. `vacua` for `tensor<T, []>` produces a rank-0 tensor (one default-initialized element slot, its zero). `vacua` for `sparsa<T, Figura>` (any shape) produces an all-zero sparse tensor with no stored entries.
 `matrix<T, Figura>` requires exactly two dimensions; bare `matrix<T>` and one- or three-axis matrix shapes are rejected.
@@ -2282,25 +2283,23 @@ prefer sugar. Choose per module or file.
 
 
 - `طالما` = while
-- `كرر من...ليكن`/`كرر من...متغير` = for-of (values)
-- `كرر عن...ليكن`/`كرر عن...متغير` = for-in (keys)
-- `كرر نطاق range ليكن/متغير i` = range iteration (e.g. `كرر نطاق 0‥10 كل 2 ليكن i { اعرض i }`; `كل` belongs to the range expression)
+- `كرر` has explicit source clauses: every clause starts with `من` or `نطاق`; comma-separated clauses mean nested loops, while `و` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `كرر نطاق r1, نطاق r2 ليكن i, j { … }` is nested range iteration, while `كرر من a و من b ليكن x, y { … }` walks both sources together. `كرر عن …` remains unary key iteration. `كل` belongs to a range expression, as in `كرر نطاق 0 ‥ 10 كل 2 ليكن i { اعرض i }`.
 - In an `كرر ... خيط` lane body, `أعد خيط` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `أعد` stays forbidden there; `أعد خيط` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `تابع` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `كل`).** The bounds alone pick the
-direction of a range: `a‥b` and `a…b` count up when `a <= b` and count down
+direction of a range: `a ‥ b` and `a … b` count up when `a <= b` and count down
 when `a > b`. The optional `كل` step is a *positive stride* applied in
-whatever direction the range moves, so `10‥0 كل 2` yields `10 8 6 4 2`, `0‥10
-كل 2` yields `0 2 4 6 8`, and `10…0 كل 5` yields `10 5 0`. A step is never
+whatever direction the range moves, so `10 ‥ 0 كل 2` yields `10 8 6 4 2`, `0 ‥ 10
+كل 2` yields `0 2 4 6 8`, and `10 … 0 كل 5` yields `10 5 0`. A step is never
 signed: a zero or negative step is an error, a compile error
 (`range_step_not_positive`) when the step is a literal and a run-time trap
-otherwise. Equal bounds walk the ascending way (`5‥5` is empty, `5…5` is the
+otherwise. Equal bounds walk the ascending way (`5 ‥ 5` is empty, `5 … 5` is the
 single value `5`). The step never changes which endpoint a range includes:
 `…` includes its end only when the progression reaches it.
 
 A range value carries its step in its type: `range<T>` has step 1, and
 `range<T, S>` carries the compile-time constant `S > 0`, as in
-`let range<int, 2> evens ← 0…10 step 2`. A step in a value position must be a
+`let range<int, 2> evens ← 0 … 10 step 2`. A step in a value position must be a
 positive integer literal; a run-time step remains inline in `for range` and
 bracket windows and is rejected elsewhere (`intervallum_value_step_unsupported`).
 A stepped range takes integer bounds only; an `instans` bound takes no step
@@ -2310,7 +2309,7 @@ across different steps, but these are named rejections, never silent drops of
 the step.
 
 A range binder declared `متغير` is a fresh per-iteration copy of the walk's
-counter. A write to it inside the body (`كرر نطاق 0‥6 متغير i { i ← i + 1 }`)
+counter. A write to it inside the body (`كرر نطاق 0 ‥ 6 متغير i { i ← i + 1 }`)
 changes only the body's copy and never steers the loop, so the example visits
 `0 1 2 3 4 5`. In an `كرر نطاق` product each binder is refreshed once per
 iteration of its own axis.
@@ -2419,7 +2418,7 @@ patterns (`حالة u32` over a `numerus`) and length-shaped patterns (`حالة
 lista<numerus, حجم 4>` over a `lista<numerus>`; bounded `textus` and `ascii`; tensor figures). Ask an integer's width or range with an `هو` test,
 and ask a length with `.longitudo()` in a `إذا`.
 
-There are no range patterns (`حالة 1‥5`). Test the range with `إذا` inside the
+There are no range patterns (`حالة 1 ‥ 5`). Test the range with `إذا` inside the
 arm.
 
 A NaN pattern is rejected. NaN never equals itself, so it could never match;
@@ -2624,7 +2623,7 @@ The `↦` glyph (U+21A6, "rightwards arrow from bar") is the runtime value conve
 - `n ↦ ascii<حجم N> عبر Hex|Bin|Oct` — shipped; fixed-width lowercase digits, zero-padded to `N`, with overflow and negative sources rejected.
 - `n ↦ ascii<_> عبر Hex|Bin|Oct` — shipped for const-foldable numerus sources; the hole is solved to the source digit count. Runtime sources leave the hole unsolved and require explicit `N`.
 
-**The `عبر` clause (D11.9).** A convert hint is a clause on the conversion, not a type argument: `"ff" ↦ i32 عبر Hex`, `65 ↦ littera عبر Code`, `lista<b8>[0‥2] ↦ u16 عبر Le ↦ b16 ↦ f16 ↦ f32`. The grammar is `conversio_expr := '↦' type_annotation via_clause? inline_default?` and `via_clause := 'عبر' IDENTIFIER`.
+**The `عبر` clause (D11.9).** A convert hint is a clause on the conversion, not a type argument: `"ff" ↦ i32 عبر Hex`, `65 ↦ littera عبر Code`, `lista<b8>[0 ‥ 2] ↦ u16 عبر Le ↦ b16 ↦ f16 ↦ f32`. The grammar is `conversio_expr := '↦' type_annotation via_clause? inline_default?` and `via_clause := 'عبر' IDENTIFIER`.
 
 - `عبر` is contextual: it is claimed only on the conversion's own line, immediately after the target type. Everywhere else it is an ordinary identifier (radix corpora contain 186 real uses of `عبر` as an identifier: gradus 129, examples 29, inferentia 26, norma 2).
 - The hint (`Hex`, `Bin`, `Oct`, `Be`, `Le`, `Code`) is a compile-time identifier that selects the conversion row. It is not part of the target type and it is not a keyword. The set is exactly those six (there is no `Radix` hint; `Bits` retired, see below). Hint spellings are the same short English identifiers in every locale; the word `عبر` itself is per-locale (`عبر` in en and la).
@@ -2636,18 +2635,18 @@ The `↦` glyph (U+21A6, "rightwards arrow from bar") is the runtime value conve
 The hint selects the conversion row. `Hex` / `Bin` / `Oct` / `Be` / `Le` / `Code` are convert hints in the `عبر` clause, not keywords and not new `baseType` productions. For ascii output, `Hex` / `Bin` / `Oct` select the lowercase fixed-width digit pack; the hint is not part of type identity. Target support is not a grammar production (see Target Support).
 
 - `"ff" ↦ i32 عبر Hex` — shipped; text parse at radix 16 (`Bin` = 2, `Oct` = 8). Hex/Bin/Oct text parse is unchanged by endian hints.
-- `lista<b8>[lo‥hi] ↦ W عبر Be` / `… ↦ W عبر Le` — endian unpack of an exact-width window (`W` is `i16` / `i32` / `i64` / `u16` / `u32` / `u64`; window length 2 / 4 / 8). Shipped on rust, the MIR runner, Go, and TypeScript. TypeScript `i64`/`u64` stay fail-closed (JS number is not exact). A `lista<b8>` itself has no endian; `lista<b8> ↦ u32` without `عبر Be` / `عبر Le` stays rejected. A short window fails (no pad).
-- `lista<b8>[lo‥hi] ↦ f32 عبر Be|Le` / `… ↦ f64 عبر Be|Le` — shipped alongside the integer rows (float endian unpack of an exact-width window, 4 / 8 bytes; same fail rules: exact window required, a short window fails, `عبر Be` / `عبر Le` mandatory).
+- `lista<b8>[lo ‥ hi] ↦ W عبر Be` / `… ↦ W عبر Le` — endian unpack of an exact-width window (`W` is `i16` / `i32` / `i64` / `u16` / `u32` / `u64`; window length 2 / 4 / 8). Shipped on rust, the MIR runner, Go, and TypeScript. TypeScript `i64`/`u64` stay fail-closed (JS number is not exact). A `lista<b8>` itself has no endian; `lista<b8> ↦ u32` without `عبر Be` / `عبر Le` stays rejected. A short window fails (no pad).
+- `lista<b8>[lo ‥ hi] ↦ f32 عبر Be|Le` / `… ↦ f64 عبر Be|Le` — shipped alongside the integer rows (float endian unpack of an exact-width window, 4 / 8 bytes; same fail rules: exact window required, a short window fails, `عبر Be` / `عبر Le` mandatory).
 - `lista<b8> ↦ tensor<E, [d1, …, dk]> عبر Le` / `… عبر Be` — bulk faithful reinterpretation of a byte string as a typed tensor (shipped on the checker and the MIR runner). The source is `lista<b8>` or the bounded `lista<b8, حجم N>`; each target extent is a literal or a run-time size read from an in-scope binding (`size n`, la `حجم n`); `E` is `u8` / `i8` / `i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`, or a genus with a fixed byte layout (a record row, below). The `عبر Le` / `عبر Be` hint is required for every element wider than 8 bits (no hint, or any other hint, is `SEM016` `list_b8_to_tensor_unspecified`; an element outside the set is `list_b8_to_tensor_element_unsupported`) and is forbidden on an 8-bit element (`u8`, `i8`), which has no byte order (a clause written on one is `SEM016` `bits_via_clause_not_allowed`). Element `i` occupies bytes `[i·w, (i+1)·w)` for element width `w`, in row-major order (last index fastest), read in the byte order of the hint. It is pure bit reinterpretation with no numeric conversion: NaN payloads, `-0.0` and subnormals survive exactly, as in the scalar window rows. The byte length must be exactly `product(shape) · w`, with no truncation and no padding; a mismatch is a recoverable error (`التقط`, `⊥` and `⇥` apply, and outside `main` a bare `↦` needs a handler), and a compile error (`SEM016` `list_b8_to_tensor_length_mismatch`) when the source length is statically known (a `|...|` literal or a constant window). A run-time extent (`tensor<f32, [2, size n]>`, with `n` an in-scope binding) is checked when the conversion runs: the byte length must equal `product(shape) · w` for the extent values at that point, with the same recoverable error on a mismatch as for literal extents. On Rust a `size` parameter or an expression extent (`size (n - 1)`) is still declined by name (`rust_list_b8_to_tensor_runtime_extent_unsupported`); read a local binding instead. The reverse is the whole-tensor byte encode, `tensor<E, shape> ↦ lista<b8> عبر Be|Le`: every element, in row-major order, becomes its `E`-width bytes in the byte order of the hint, so the byte count is the element count times the width and a round trip returns the tensor (shipped on the MIR runner and Rust; Go, TypeScript, Swift and several MIR targets decline it by name). The list form `lista<E> ↦ lista<b8> عبر Be|Le` below is its list counterpart. A genus element (`tensor<Block, [n]>`, where `Block` is a non-generic genus whose fields all have a fixed size: sized numerics, register vectors and fixed-size `lista<…, حجم N>`; a nested genus, text or a nullable field has no fixed layout) is a record row: it takes `عبر Le` only, because the row's byte image is the little-endian layout of its fields (`عبر Be` is `SEM016` `list_b8_to_tensor_record_big_endian`, and no hint is `list_b8_to_tensor_unspecified`). The row width comes from that layout, so the byte length must be a whole number of rows and exactly `product(shape) · row width`; the checker cannot see the layout, so every length mismatch is a recoverable run-time failure with a stable issue (`runner_list_b8_to_tensor_record_truncated`, `…_trailing_bytes`, `…_misaligned`, `…_overflow`), and a genus with no fixed layout is refused by name (`list_b8_to_tensor_record_layout_refused`). The runner keeps the rows as the bytes and decodes one only when an element is read; a field store through an element (`t[[i]].f ← v`, also `↑`/`↓`) decodes the row, changes the field and stores the whole element back into the tensor, so the write is never lost. Worked example: `|00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40| ↦ tensor<f32, [2, 3]> عبر Le` prints `[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]`, and `|01 02 03 04| ↦ tensor<u16, [2]> عبر Be` prints `[258, 772]` where `عبر Le` prints `[513, 1027]`.
 - `lista<bN> ↦ lista<E>` / `lista<E> ↦ lista<bN>` — bulk conversion between a raw-bits list and a numeric list (a `عبر Le` / `عبر Be` clause exactly when the bit width changes, and never when it stays the same). A same-width conversion (`lista<b8> ↦ lista<u8>`, `lista<b16> ↦ lista<u16>`, the signed twins, and back) takes no clause at any width, and a clause written on one is `SEM016` `bits_via_clause_not_allowed`. A width change (`lista<b8> ↦ lista<u16>`, `lista<u16> ↦ lista<b8>`, `lista<b8> ↦ lista<b16>`, `lista<b8> ↦ lista<f32>`) requires the clause (`SEM016` `bits_via_clause_required`): each source element is written as width/8 bytes in the byte order of the clause and the byte stream is regrouped at the target width, so `lista<b8> ↦ lista<u16> عبر Le` of `[1, 2, 3, 4]` is `[513, 1027]` and `عبر Be` is `[258, 772]`. A byte total that is not a whole number of target elements is a recoverable run-time error (`bits list length mismatch`). Shipped on the checker and the MIR runner; every emitter refuses the width-changing form by name. The `lista<b8> ↦ tensor<E, [shape]>` row above follows the same rule (no clause on an 8-bit element).
 - `عبر Bits` — **retired**. A bit pattern is a `bN` value (`b8`, `b16`, `b32`, `b64`), and the one rule is: from a number, `↦` converts the value; from bits, `↦` to a same-width type reads those bits as that type. A float to its pattern is `x ↦ b32` (b16 for f16 and bf16, b64 for f64); a pattern to a float is `p ↦ f32`; a number that holds a pattern says so in one step, `u16 ↦ b16 ↦ f16`. `n ↦ f32` on a `u32` stays the value conversion. Every `عبر Bits` spelling is `SEM016` (`conversio_via_bits_retired`), whose help names the `↦ bN` replacement.
-- `W ↦ lista<b8, حجم N> عبر Be` / `… ↦ lista<b8, حجم N> عبر Le` — shipped on the checker, the MIR runner and Rust, for a sized numeric source `W` (`i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`) and a target `lista<b8, حجم N>` whose `N` equals the source element's byte width. The `عبر Le` / `عبر Be` hint is required: no hint, or any other hint, is `SEM016` `numeric_to_octeti_unspecified`, and a wrong `N` is `SEM016` `octeti_endian_width_mismatch`. The row cannot fail — no recovery channel, no `⊥` — and it is bit-exact: two's-complement integers and IEEE-754 bits, so NaN payloads and `-0.0` survive the round trip. An unsized `int` source, an 8-bit source (write `x ↦ b8`, with no clause; there is no `lista<b8, حجم 1>` row) and an unsized `lista<b8>` target keep `numeric_to_octeti_unspecified`. Go declines the row by name (`go_scalar_octeti_conversio_unsupported`), and the other targets refuse bounded `lista<b8, حجم N>`. Register targets take the clause today: `v ↦ lista<b8, حجم 16> عبر Le`, `corpus[0‥16] ↦ vector<u32, حجم 4> عبر Be`.
+- `W ↦ lista<b8, حجم N> عبر Be` / `… ↦ lista<b8, حجم N> عبر Le` — shipped on the checker, the MIR runner and Rust, for a sized numeric source `W` (`i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`) and a target `lista<b8, حجم N>` whose `N` equals the source element's byte width. The `عبر Le` / `عبر Be` hint is required: no hint, or any other hint, is `SEM016` `numeric_to_octeti_unspecified`, and a wrong `N` is `SEM016` `octeti_endian_width_mismatch`. The row cannot fail — no recovery channel, no `⊥` — and it is bit-exact: two's-complement integers and IEEE-754 bits, so NaN payloads and `-0.0` survive the round trip. An unsized `int` source, an 8-bit source (write `x ↦ b8`, with no clause; there is no `lista<b8, حجم 1>` row) and an unsized `lista<b8>` target keep `numeric_to_octeti_unspecified`. Go declines the row by name (`go_scalar_octeti_conversio_unsupported`), and the other targets refuse bounded `lista<b8, حجم N>`. Register targets take the clause today: `v ↦ lista<b8, حجم 16> عبر Le`, `corpus[0 ‥ 16] ↦ vector<u32, حجم 4> عبر Be`.
 - `'A' ↦ u32 عبر Code` — shipped; the code point as a `u32` (`u32` holds every code point, as Rust's `char as u32`); the source must be `littera`. `65 ↦ littera عبر Code` — shipped; builds the character for that code point, failing above U+10FFFF and on a surrogate. `Code` is a `عبر` hint like `Hex`/`Le`; any other hint on these targets, or a source/target type other than `littera`/`u32`, is `SEM016` (`code_hint_pair_mismatch`).
 - `n ↦ textus` / `n ↦ ascii` / `n ↦ littera` — a number's digits (D10.6): `7 ↦ textus` = `"7"`, `7 ↦ ascii` = `"7"`, `7 ↦ littera` = `'7'`; `littera` fails outside 0–9 (`42 ↦ littera` fails, two letters).
 - `littera ↦ numerus` — parses the digit, failing otherwise (as `"22" ↦ numerus` parses).
 - `littera ↦ textus` — the one-letter string; never fails.
 - `textus ↦ littera` — the only letter; fails unless the text is exactly one letter.
-- `lista<b8> ↦ textus` — UTF-8 decode; can fail. `lista<b8> ↦ ascii` — checks every byte is below 128, same bytes; can fail. `lista<b8>[i‥i+1] ↦ ascii` — one byte through a window (mirrors `lista<b8>[lo‥hi] ↦ W عبر Be`).
+- `lista<b8> ↦ textus` — UTF-8 decode; can fail. `lista<b8> ↦ ascii` — checks every byte is below 128, same bytes; can fail. `lista<b8>[i ‥ i+1] ↦ ascii` — one byte through a window (mirrors `lista<b8>[lo ‥ hi] ↦ W عبر Be`).
 
 Explicit integer narrowing is magnitude-checked on every backend:
 `n ↦ u8` converts a value that fits unchanged, and a value out of the
@@ -2656,7 +2655,7 @@ error channel, or the `⊥` default when one is written. Into `حلقة<W>` and
 `saturatus<W>` targets `↦` reduces or clamps and cannot fail. Use `حلقة<W>`
 for wrapping arithmetic.
 
-**Interval clamp (`↦ lo‥hi`).** When the target of `↦` is a range instead of a type, the conversion clamps a number into that interval: `15 ↦ 0‥10` is 9 (the half-open `‥` excludes its end), `15 ↦ 0…10` is 10 (`…` includes it), `wide ↦ 10…50` clamps one `intervallum` value into another range, and a stored `intervallum` value is a legal target too (`x ↦ fines`). The grammar production is `conversio_expr := '↦' (type_annotation | interval_target) via_clause? inline_default?` with `interval_target := range_expr`. The parser reads the operand as an interval, not a type, when it opens with a number literal or a non-type identifier; a capitalized name, a known type word, or a qualified `ns.Type` stays a type. A clamp is total, so it takes no `عبر` hint (`conversio_via_target_takes_no_hint`), no `⊥` default (`intervallum_clamp_recovery_unsupported`) and no `كل` step (`intervallum_value_step_unsupported`); these are semantic rejections of a shape the grammar still admits.
+**Interval clamp (`↦ lo ‥ hi`).** When the target of `↦` is a range instead of a type, the conversion clamps a number into that interval: `15 ↦ 0 ‥ 10` is 9 (the half-open `‥` excludes its end), `15 ↦ 0 … 10` is 10 (`…` includes it), `wide ↦ 10 … 50` clamps one `intervallum` value into another range, and a stored `intervallum` value is a legal target too (`x ↦ fines`). The grammar production is `conversio_expr := '↦' (type_annotation | interval_target) via_clause? inline_default?` with `interval_target := range_expr`. The parser reads the operand as an interval, not a type, when it opens with a number literal or a non-type identifier; a capitalized name, a known type word, or a qualified `ns.Type` stays a type. A clamp is total, so it takes no `عبر` hint (`conversio_via_target_takes_no_hint`), no `⊥` default (`intervallum_clamp_recovery_unsupported`) and no `كل` step (`intervallum_value_step_unsupported`); these are semantic rejections of a shape the grammar still admits.
 
 **Default channel (`⊥`):** `⊥` (U+22A5 UP TACK) supplies a value when a
 conversion or a failable call fails: `ثابت numerus n ← "abc" ↦ numerus ⊥ 0`,
@@ -2849,22 +2848,22 @@ For `textus`, bracket indexing is Unicode-scalar based:
 # Produces "§".
 "Salve, §!"[7]
 # Produces "hello".
-"hello world"[0‥5]
+"hello world"[0 ‥ 5]
 # Produces "hello world".
 "hello world"[0 usque 10]
 # Produces "ace".
-"abcdef"[0‥6 per 2]
+"abcdef"[0 ‥ 6 per 2]
 ```
 
 Text slices accept the full range form, including `كل`.
 
 For `lista<T>`, bracket indexing is a single element or an exclusive window.
-A single-element index must be one integer. A window `xs[lo‥hi]` takes the full
+A single-element index must be one integer. A window `xs[lo ‥ hi]` takes the full
 range form (`‥`, `…`, and `كل`), and the window is a **new list of the same
 elements**: the copy is shallow, so reference-type elements are shared and
-`نسخة` is not read as deep. The range must lie fully inside `0‥length` and run
+`نسخة` is not read as deep. The range must lie fully inside `0 ‥ length` and run
 forward; otherwise the run dies. An empty window at a valid position
-(`xs[0‥0]`, `xs[n‥n]`) is `[]`.
+(`xs[0 ‥ 0]`, `xs[n ‥ n]`) is `[]`.
 
 ```fab
 # Element at position i.
@@ -2872,7 +2871,7 @@ xs[i]
 # Write element at position i.
 xs[i] ← v
 # Exclusive window → a new lista<T>. Fully in bounds or the run dies.
-xs[lo‥hi]
+xs[lo ‥ hi]
 ```
 
 The copy-out methods report on the error channel instead of trimming:
@@ -2913,17 +2912,17 @@ For a `lista<b8>` byte string, bracket indexing is a byte or an exclusive window
 # One byte → u8. O(1). Traps on out-of-bounds.
 buf[i]
 # Exclusive window → lista<b8>. Fully in bounds or fail (no short slice, no pad).
-buf[lo‥hi]
+buf[lo ‥ hi]
 ```
 
 The index must be an integer or a range. A compile-time-provable out-of-range
-index on a `|...|` literal (`|عن اتصل be ef|[0‥5]`) is a structured reject.
+index on a `|...|` literal (`|عن اتصل be ef|[0 ‥ 5]`) is a structured reject.
 Runtime out-of-bounds traps — the same trapping model as
-lista bracket access, not textus short-slice. A lista `[lo‥hi]` is a live window
+lista bracket access, not textus short-slice. A lista `[lo ‥ hi]` is a live window
 (a new list of the same elements), fully in bounds or the run dies.
 
 A `lista<b8>` is the endian host. Parse byte windows on the buffer
-(`buf[lo‥hi] ↦ W عبر Be|Le`). Cross to a numeric list once, for element work,
+(`buf[lo ‥ hi] ↦ W عبر Be|Le`). Cross to a numeric list once, for element work,
 via `lista<b8> ↦ lista<u8>` (representation change only; other element
 types fail closed). The reverse `lista<u8> ↦ lista<b8>` is live. Do not
 detour through `valor`. Lists stay for element work, not endian windows.
@@ -3089,12 +3088,18 @@ comment.
 
 ## Testing
 
-`اختبر` modifiers include `توقع_الفشل` (en `expect_failure`): the case passes only
-when its body escapes through the error channel, and a case that completes
-cleanly fails (strict expected-failure). The other modifiers are `أهمل`,
+`اختبر` modifiers include `توقع_الفشل` (en `expect_failure`): the case passes when
+its body produces a failure captured by the test runner, including a failed
+assertion or a runtime fault/trap; it fails if the body completes cleanly. A
+wall-clock timeout, step-budget exhaustion or blocked/capability outcome does
+not satisfy `توقع_الفشل`, because it does not establish that the body failed. With
+`معاد N`, every run must satisfy `توقع_الفشل`. The other modifiers are `أهمل`,
 `مستقبلي`, `فقط`, `حصري`, `وسم`, `زمني`, `قس`, `معاد`, and
-`هش`. The counts of `زمني`, `معاد` and `هش` are non-negative
-integer literals; a float is `test_modifier_integer`.
+`هش`. `معاد N` runs the case N times and passes only if every run
+satisfies the case's expectations; it does not retry until a pass. `هش N`
+is rejected by `faber test` because flaky retries are not executed, so the case
+body does not run. The counts of `زمني`, `معاد` and `هش` are
+non-negative integer literals; a float is `test_modifier_integer`.
 
 ---
 
@@ -3276,9 +3281,11 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `افعل { ... }` is the explicit `do` block and executes its body once.
 - `افعل { ... } طالما condition` is the post-test loop form; postfix `طالما` attaches only to `افعل`, not arbitrary preceding blocks.
 - `التقط` is an attachment shared by several structured forms, not a semantic mode owned by `افعل`. A plain `افعل` is often used when an otherwise unattached block needs a local handler: `افعل { ... } التقط err { ... }`.
-- The modifier slot directly after `افعل` holds `الكل` (en `do all`) or `جهاز` (en `do device`), never both: a second modifier word is `PARSE020 fac_modifier_redundant` (`device` already delivers every fault once at the block's exit). Both words are contextual and claimed only in this slot, so `let int device ← 1` stays legal.
-- `افعل الكل { ... }` runs its launches under deferred fault delivery: a kernel error reaches the block's `التقط` once, at the block's exit (or, with a `طالما` tail, at each back edge).
-- `افعل جهاز { ... }` (en `do device`) is a checked device-resident region. It is defined as the surface of a private kernel-of-kernels function called once under `افعل الكل` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies). Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `طالما` / `كرر نطاق` loops are unchanged. Captures are classified by writes (a captured `في` scalar or genus is device state). The block's own `التقط` stays outside it and receives faults and `⇥` errors once, at the block's exit; a `طالما` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `افعل جهاز` (`fac_machina_nested`), a `أعد` / `اكسر` / `تابع` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `خيط` loop or `اختزل` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device (`nucleum_region_device_read_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `افعل الكل`, so every device route is unchanged.
+- The modifier slot directly after `افعل` holds at most one of `الكل` (en `do all`), `جهاز` (en `do device`), or `مؤهل` (en `do eligible`). Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `let int eligible ← 1` stays legal.
+- `افعل مؤهل` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `افعل` fault timing and restores surrounding permission on exit. In a trailing-`طالما` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `افعل مؤهل` activates permission when executed.
+- In runner/device execution, `افعل الكل { ... } التقط err { ... }` defers per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
+- With a `طالما` tail, delivery occurs per iteration. Because the `التقط` on `افعل الكل { ... } التقط ... طالما condition` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `طالما` loop can instead let the outer loop continue.
+- `افعل جهاز { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `افعل الكل` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `طالما` / `كرر نطاق` loops are unchanged. A `طالما` loop condition inside the region may depend on device state: the CPU device admits this device-side control, while targets without it report `nucleum_loop_control_not_built`. Captures are classified by writes (a captured `في` scalar or genus is device state). The block's own `التقط` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `طالما` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `افعل جهاز` (`fac_machina_nested`), a `أعد` / `اكسر` / `تابع` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `خيط` loop or `اختزل` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device other than a `طالما` condition (`nucleum_region_device_read_not_built`), or a device-dependent `طالما` condition on a target without device-side loop control (`nucleum_loop_control_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `افعل الكل`, so every device route is unchanged.
 
 ---
 
@@ -3292,7 +3299,7 @@ typing, and lowering work is complete; each row records that state.
 | --------- | ----- |
 | Superscript powers `x²`, `r⁻¹` | planned goal; the lexer rejects the superscript digits (`LEX004`) |
 | Multi-subject `طابق` lowering | parses and is coverage-checked; lowered only by the Rust emitter |
-| Run-time capacities and extents (`[H, W]`, `_`) | admitted (FLD K14); today every extent and capacity is a compile-time value |
+| Run-time capacities for bounded strings and collections | target-dependent; consult the target capability matrix for support |
 
 ---
 

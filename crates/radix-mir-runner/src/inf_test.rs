@@ -738,8 +738,9 @@ fn floats_into_inf_truncate_and_nan_and_infinity_fail() {
 #[test]
 fn text_parses_any_length_in_every_radix_and_formats_back() {
     let textus = Type::Primitive(Primitive::Textus);
-    let parse =
-        |text: &str, params: &[&str]| into_inf(textus.clone(), Value::Str(text.to_owned()), params);
+    let parse = |text: &str, params: &[&str]| {
+        into_inf(textus.clone(), Value::Str(text.to_owned().into()), params)
+    };
     assert_eq!(
         digits(&parse("123456789012345678901234567890", &[]).expect("digits")),
         "123456789012345678901234567890"
@@ -763,7 +764,7 @@ fn text_parses_any_length_in_every_radix_and_formats_back() {
     }
     assert_eq!(
         from_inf(textus_type(), big("-18446744073709551616")).expect("text"),
-        Value::Str("-18446744073709551616".to_owned())
+        Value::Str("-18446744073709551616".into())
     );
 }
 
@@ -875,11 +876,11 @@ fn ascii_pack_renders_inf_digits_with_the_fits_n_check() {
     let beyond = big("18446744073709551616");
     assert_eq!(
         convert_pack(17, beyond.clone()).expect("fits"),
-        Value::Str("10000000000000000".to_owned())
+        Value::Str("10000000000000000".into())
     );
     assert_eq!(
         convert_pack(20, beyond.clone()).expect("padded"),
-        Value::Str("00010000000000000000".to_owned())
+        Value::Str("00010000000000000000".into())
     );
     assert_eq!(
         convert_pack(16, beyond.clone())
@@ -1041,11 +1042,7 @@ fn est_integer_tags_follow_the_carrier_law() {
             "inf {value:?}"
         );
     }
-    for value in [
-        Value::Float(1.5),
-        Value::Str("7".to_owned()),
-        Value::Bool(true),
-    ] {
+    for value in [Value::Float(1.5), Value::Str("7".into()), Value::Bool(true)] {
         assert!(!integer_tag_matches(&value, &int), "{value:?}");
         assert!(!integer_tag_matches(&value, &inf), "{value:?}");
     }
@@ -1067,11 +1064,7 @@ fn valor_to_inf_extracts_every_integer_carrier_and_nothing_else() {
         );
     }
     // The Rust `Magnus::from_valor` accepts only the integer variants.
-    for value in [
-        Value::Float(1.0),
-        Value::Str("7".to_owned()),
-        Value::Bool(true),
-    ] {
+    for value in [Value::Float(1.0), Value::Str("7".into()), Value::Bool(true)] {
         let err = convert(valor_type(), inf_type(), value, &[], None).expect_err("not integer");
         assert_valor_to_numerus_failure(&err);
     }

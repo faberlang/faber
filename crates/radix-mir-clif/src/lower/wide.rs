@@ -1,22 +1,31 @@
-//! Exact integer intermediates (ruling 17a, CTO ruling 2026-10-15).
+//! Wide-carrier integer lowering between MIR values and the native runtime ABI.
 //!
-//! An integer expression computes the exact value, and every operand and
-//! intermediate lies in `[-2^63, 2^64 - 1]`; a value outside it traps. A
-//! variable or slot holds an `i64`, so an expression whose type is the cap
-//! (`int`, `i64`, `u64`) computes in an `i128` carrier instead: `a + 1` of
-//! the largest `int` is a value the next operation can still use, and only the
-//! store into a bounded slot decides whether it fits.
+//! The parent `lower.rs` dispatches integer arithmetic here when the result has a cap type
+//! (`int`, `i64`, or `u64`) or an operand already uses CLIF `I128`. The intended exact interval is
+//! `[-2^63, 2^64 - 1]`: an intermediate can exceed `i64::MAX` without immediately becoming a slot
+//! overflow. Typed store policies and checked narrow-carrier operations remain in the parent;
+//! this file does not change semantic types or decide whether a value fits a declared slot.
 //!
-//! The carrier is a property of the Cranelift value, not of [`Rep`]: a value
-//! of type `I128` is a wide integer. Reading an operand for any consumer that
-//! needs an `i64` ([`FunctionLower::scalar`]) narrows it with a range check;
-//! arithmetic, comparison, display and the implicit store read it wide
-//! ([`FunctionLower::scalar_wide`]). A temporary that only arithmetic defines
-//! is declared `I128` ([`wide_temps`]); every other slot stays `I64`.
+//! Inputs are function-local CLIF integer values in `I64` or `I128`, assumed to lie in the exact
+//! interval, plus MIR types from the matching table for temporary selection. `Rep::Int` alone does
+//! not identify the carrier: `is_wide` reads the CLIF data-flow type. `wide_temps` selects
+//! arithmetic-only temporary candidates; function setup excludes shared cells and environments
+//! before declaring `I128` slots. Integer locals and other integer slots retain the `I64` carrier.
+//! `scalar_wide` in the parent preserves intermediates; `scalar` narrows for consumers needing
+//! `I64`.
 //!
-//! Multiplication of two operands known to come from `i64` is one `imul`; any
-//! other product and every wide division go through the runtime, because
-//! Cranelift lowers neither an `i128` overflow check nor `i128` division.
+//! Emission updates the current function and its `narrow` provenance set, consults the `huge`
+//! literal set populated by constant lowering, and may declare runtime imports and trap-text data.
+//! The hidden arena must already be bound before runtime-call emission. Inline operations use
+//! explicit guards or bounds proofs; general multiplication and division use the two-half ABI in
+//! `abi.rs` and helpers in `runtime/clif/src/lib.rs`. Runtime division returns without a local
+//! range guard; see `wide_arithmetic` for that path's current limitation. A runtime high-half
+//! result uses process-global state and must be consumed before another wide call.
+//!
+//! Unsupported operations, known uncarryable constants at narrowing, and import/emission failures
+//! return `Decline` without diagnostics or rollback. Runtime checks trap when the generated program
+//! executes, not while lowering. No files are written and no tools or generated code run here.
+//! Callers abandon a declined function; the enclosing lowerer seals any blocks created by guards.
 
 use super::{
     Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirFunction, MirOperand,
@@ -25,13 +34,17 @@ use super::{
     resolve, trap_text, types,
 };
 
-/// The lowest exact integer.
+/// Inclusive lower bound of the intended exact interval, the union of `i64` and `u64` ranges.
 const EXACT_MIN: i128 = i64::MIN as i128;
-/// The highest exact integer.
+/// Inclusive upper bound of the intended exact interval; representable in `i128`, not in `i64`.
 const EXACT_MAX: i128 = u64::MAX as i128;
 
-/// Whether `ty` is the cap of the integer range, where an exact intermediate
-/// can leave the `i64` carrier.
+/// Test whether a semantic type selects cap-width integer arithmetic.
+///
+/// Unsized `int` and sized `i64`/`u64` select the wide path because intermediates can leave `i64`
+/// while staying exact. Narrower integer types and modular/saturating words return false, although
+/// the parent can still route an already-wide operand here. Alias chains are resolved; layout IDs
+/// are not consulted. `ty` must belong to `table`; an invalid semantic ID can panic in lookup.
 pub(super) fn cap_int(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         resolve(table, ty.semantic_id()),
@@ -40,7 +53,11 @@ pub(super) fn cap_int(table: &TypeTable, ty: MirType) -> bool {
     )
 }
 
-/// Whether `op` is an integer operation that produces a number.
+/// Recognize integer arithmetic and bit operations that produce an integer, not a comparison.
+///
+/// This classification emits nothing and is independent of operand types. `wide_temps` combines
+/// it with declared types; the parent's integer dispatch combines it with the cap/carrier test.
+/// False means another dispatch path is needed, such as `wide_compare`, not necessarily refusal.
 pub(super) fn arithmetic(op: MirBinOp) -> bool {
     matches!(
         op,
@@ -57,8 +74,21 @@ pub(super) fn arithmetic(op: MirBinOp) -> bool {
     )
 }
 
-/// The temporaries that only integer arithmetic (or a copy of one such
-/// temporary) defines: they hold an `i128`.
+/// Select function-local integer temporaries eligible to retain `I128` intermediates.
+///
+/// A candidate has a cap type with integer representation, and every observed definition must be
+/// unprojected arithmetic, negation/bit-not, or a copy of another candidate. Calls, runtime calls,
+/// construction, projected writes, and either result of a `TryCall` remove the destination's base
+/// temporary. This scans every block, including unreachable ones, without liveness or dominance
+/// analysis. Removals iterate to a fixed point because a disqualified source invalidates its
+/// copies.
+///
+/// The returned IDs belong only to `function`; an empty set means no eligible temporaries, not a
+/// lowering failure. The parent separately excludes captured cells and environment slots before
+/// declaring wide variables. Integer locals and parameters are never selected. This is a carrier
+/// analysis, not a proof of initialization, semantic validity, or runtime range safety.
+/// `function` must use types from `table`; invalid type IDs can panic in lookup. Inputs are not
+/// mutated, and a type whose representation declines is simply excluded from the candidate set.
 pub(super) fn wide_temps(
     table: &TypeTable,
     function: &MirFunction,
@@ -70,10 +100,14 @@ pub(super) fn wide_temps(
         .filter(|temp| cap_int(table, temp.ty) && rep_of(table, temp.ty) == Ok(Rep::Int))
         .map(|temp| temp.id)
         .collect();
+    // Inspect the base even for a projected destination: sharing one carrier for the whole
+    // temporary is unsafe if any write needs an ordinary projected/store representation.
     let temp_of = |place: &MirPlace| match place.base {
         MirPlaceBase::Temp(id) => Some(id),
         MirPlaceBase::Local(_) => None,
     };
+    // Start with all cap-typed candidates so mutually dependent copy chains can survive; only
+    // incompatible definitions remove them. A forward scan alone would depend on block order.
     loop {
         let mut removed = Vec::new();
         for block in &function.blocks {
@@ -85,8 +119,12 @@ pub(super) fn wide_temps(
                             && match &value.kind {
                                 MirValueKind::Binary { op, .. } => arithmetic(*op),
                                 MirValueKind::Unary { op, .. } => {
+                                    // Negation and bit-not compute exact
+                                    // values too, so a temporary they define
+                                    // is still arithmetic-only.
                                     matches!(op, MirUnOp::Neg | MirUnOp::BitNot)
                                 }
+                                // A copy of another candidate keeps the chain.
                                 MirValueKind::Operand(MirOperand::Temp(source)) => {
                                     candidates.contains(source)
                                 }
@@ -119,6 +157,8 @@ pub(super) fn wide_temps(
                 removed.extend(temp_of(error_place));
             }
         }
+        // Removing one candidate can break a later copy that read it, so
+        // repeat until a round removes nothing.
         let before = candidates.len();
         for id in removed {
             candidates.remove(&id);
@@ -130,11 +170,21 @@ pub(super) fn wide_temps(
 }
 
 impl FunctionLower<'_, '_> {
+    /// Test whether a value in the current function has CLIF type `I128`.
+    ///
+    /// MIR types and `Rep::Int` do not distinguish the carrier. The caller must supply a live value
+    /// from this function's data-flow graph; this is neither an integer-kind nor a range check.
     pub(super) fn is_wide(&self, value: Value) -> bool {
         self.builder.func.dfg.value_type(value) == types::I128
     }
 
-    /// An `i64` value as the wide carrier; a wide value stays.
+    /// Sign-extend an `I64` integer to `I128`, or preserve an already-wide value.
+    ///
+    /// The caller supplies an integer from this function with one of those carriers. New extensions
+    /// enter the `narrow` provenance set, proving their mathematical values fit `i64` and allowing
+    /// fast multiplication/division. Existing wide values are returned unchanged, without adding
+    /// that proof even if their runtime values happen to fit. This does not enforce the exact
+    /// range.
     pub(super) fn widen(&mut self, value: Value) -> Value {
         if self.is_wide(value) {
             return value;
@@ -144,6 +194,11 @@ impl FunctionLower<'_, '_> {
         wide
     }
 
+    /// Emit an `I128` constant by joining low and high `I64` halves with `iconcat`.
+    ///
+    /// CLIF `iconst` cannot directly carry an `i128` immediate. The halves preserve all bits,
+    /// independent of host endianness. This accepts any `i128` without a range guard or provenance
+    /// marking; callers decide whether to require exactness or register a known-huge literal.
     pub(super) fn wide_const(&mut self, value: i128) -> Value {
         let bytes = value.to_le_bytes();
         let low = i64::from_le_bytes(std::array::from_fn(|index| bytes[index]));
@@ -152,11 +207,19 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().iconcat(low, high)
     }
 
+    /// Emit zero in `I128` for wide-slot initialization during function setup.
+    ///
+    /// Giving every wide variable an entry definition satisfies CLIF's variable construction on
+    /// every path; it is not a substitute for MIR validation of source initialization.
     pub(super) fn wide_zero(&mut self) -> Value {
         self.wide_const(0)
     }
 
-    /// Traps unless the wide value lies in the exact range.
+    /// Emit a signed inclusive exact-range check for an `I128` value in this function.
+    ///
+    /// Out-of-range execution uses the shared integer-overflow trap text. The value and its carrier
+    /// remain unchanged on the continuation path. Returns `Decline` only if emitting the trap path
+    /// fails; an out-of-range runtime value is not itself a compiler error.
     fn range_guard(&mut self, value: Value) -> Lowered<()> {
         let low = self.wide_const(EXACT_MIN);
         let high = self.wide_const(EXACT_MAX);
@@ -169,8 +232,18 @@ impl FunctionLower<'_, '_> {
         self.trap_if(outside, trap_text::NUMERUS_OVERFLOW)
     }
 
-    /// A wide value as the `i64` carrier, trapping when it does not fit; an
-    /// `i64` value stays.
+    /// Preserve an `I64` integer or emit checked narrowing from `I128` to `I64`.
+    ///
+    /// The caller supplies a function-local integer in one of those carriers. A wide constant in
+    /// `huge` (a literal at or above `2^63`) returns `Decline`: its check could never pass. Other
+    /// wide values produce an overflow trap if sign-extending their low half would change the
+    /// value. This checks the carrier bound, not a destination's declared numeric width or store
+    /// policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Decline` for a known-huge literal or trap-path emission failure. On success the
+    /// returned value has carrier `I64`; a dynamic range violation traps only when executed.
     pub(super) fn narrow(&mut self, value: Value) -> Lowered<Value> {
         if !self.is_wide(value) {
             return Ok(value);
@@ -178,6 +251,7 @@ impl FunctionLower<'_, '_> {
         if self.huge.contains(&value) {
             return Err(Decline::new("integer constant beyond i64"));
         }
+        // The value fits exactly when re-extending the low half reproduces it.
         let low = self.builder.ins().ireduce(types::I64, value);
         let back = self.builder.ins().sextend(types::I128, low);
         let differs = self.builder.ins().icmp(IntCC::NotEqual, back, value);
@@ -185,7 +259,17 @@ impl FunctionLower<'_, '_> {
         Ok(low)
     }
 
-    /// An integer value in the carrier its destination slot holds.
+    /// Adapt an integer to its destination's physical carrier, not its declared store policy.
+    ///
+    /// `wide` must reflect the destination's membership in `wide_slots`: true preserves or widens
+    /// to `I128`, false uses checked `I64` narrowing. The value belongs to this function and must
+    /// already use an integer carrier. Widening adds provenance but no range guard; typed-slot
+    /// width, wrapping, and saturation decisions remain with the parent's store logic.
+    ///
+    /// # Errors
+    ///
+    /// Narrowing can return `Decline` for a known-huge literal or trap emission failure. Dynamic
+    /// narrowing overflow traps when executed, rather than failing compilation.
     pub(super) fn fit_int(&mut self, value: Value, wide: bool) -> Lowered<Value> {
         if wide {
             Ok(self.widen(value))
@@ -194,11 +278,25 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// The two halves of a wide value.
+    /// Split an `I128` value into `(low, high)` `I64` halves for the runtime ABI.
+    ///
+    /// The value must belong to this function and already be wide; no widening or range check is
+    /// performed. The halves are bit patterns, not two independently signed numeric operands.
     pub(super) fn split_wide(&mut self, value: Value) -> (Value, Value) {
         self.builder.ins().isplit(value)
     }
 
+    /// Emit a wide-runtime call followed by high-half retrieval, returning one `I128` value.
+    ///
+    /// `symbol`/`args` must use the ABI in which the ordinary C return is the low `I64` half and
+    /// `WIDE_HI` exposes the high half of that same operation. The hidden arena is added by
+    /// `call_runtime`; it is not part of `args`. Missing results or import failures decline.
+    /// No local range guard is applied to the reassembled value.
+    ///
+    /// The two emitted calls must remain ordered: another wide call would replace the high half.
+    /// That slot is process-global, not arena-local; adjacency alone does not make interleaved or
+    /// concurrent program execution safe. This helper only emits calls; it does not run the
+    /// runtime.
     fn runtime_wide(&mut self, symbol: &RuntimeSymbol, args: &[Value]) -> Lowered<Value> {
         let low = self
             .call_runtime(symbol, args)?
@@ -209,13 +307,35 @@ impl FunctionLower<'_, '_> {
         Ok(self.builder.ins().iconcat(low, high))
     }
 
-    /// One integer operation over exact operands; `None` for a comparison.
+    /// Emit arithmetic or a bit operation on exact `I64`/`I128` integer operands.
+    ///
+    /// Both inputs belong to this function and must already lie in the exact interval. Inline
+    /// results are range-guarded unless their bounds follow directly from the operands. Two values
+    /// recorded as sign-extended `i64` operands can use a single `imul` because their product fits
+    /// `i128`; products without that provenance use `WIDE_MUL`, whose runtime helper checks both
+    /// `i128` overflow and the exact interval.
+    ///
+    /// Division/remainder with two proven-narrow inputs uses `floor_div_exact`, including the valid
+    /// `2^63` quotient of `i64::MIN / -1`. Other inputs use `WIDE_DIV` because CLIF has no `I128`
+    /// division. That runtime result bypasses the local guard; the current runtime helper checks
+    /// zero divisors but not the result's exact range. Thus this path does not establish the same
+    /// output-range invariant as the inline operations.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Decline` for non-arithmetic operators, including comparisons, and for runtime/trap
+    /// emission failures. Overflow, zero division, and negative shifts are generated runtime traps,
+    /// not compiler errors. Comparisons belong to `wide_compare`.
     pub(super) fn wide_arithmetic(&mut self, op: MirBinOp, a: Value, b: Value) -> Lowered<Value> {
         let (a, b) = (self.widen(a), self.widen(b));
+        // `narrow` holds the wide values `widen` produced, so after the two
+        // widens it tells whether both operands are mathematically `i64`s.
         let both_narrow = self.narrow.contains(&a) && self.narrow.contains(&b);
         let result = match op {
             MirBinOp::Add => self.builder.ins().iadd(a, b),
             MirBinOp::Sub => self.builder.ins().isub(a, b),
+            // Two `i64` operands cannot overflow the `i128` product; the
+            // range guard below is the only check it needs.
             MirBinOp::Mul if both_narrow => self.builder.ins().imul(a, b),
             MirBinOp::Mul => {
                 let (alo, ahi) = self.split_wide(a);
@@ -224,6 +344,8 @@ impl FunctionLower<'_, '_> {
             }
             MirBinOp::Div | MirBinOp::Mod => {
                 let remainder = op == MirBinOp::Mod;
+                // In-carrier operands take the exact `i64` floor path; a
+                // wide operand needs the runtime divide.
                 if both_narrow {
                     let a64 = self.builder.ins().ireduce(types::I64, a);
                     let b64 = self.builder.ins().ireduce(types::I64, b);
@@ -245,19 +367,27 @@ impl FunctionLower<'_, '_> {
         Ok(result)
     }
 
-    /// Exact floor division or remainder of two `i64` operands. `i64::MIN / -1`
-    /// is `2^63`, a value of the exact range, so a divisor of `-1` negates in
-    /// the wide carrier instead of going through the hardware divide.
+    /// Emit floor division (`remainder == false`) or floor remainder of two `I64` inputs as `I128`.
+    ///
+    /// The operands belong to this function. Every result fits the exact interval, even `i64::MIN /
+    /// -1 == 2^63`. A stand-in divisor of 1 avoids that hardware overflow before wide negation
+    /// corrects the quotient. Nonzero remainders with opposite operand signs adjust the truncating
+    /// quotient/remainder to floor semantics, so the remainder follows the divisor's sign. Zero
+    /// division emits a trap; only failure to emit that check returns `Decline`.
     fn floor_div_exact(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
         self.trap_if(is_zero, "numerus division failed")?;
         let minus_one = self.builder.ins().iconst(types::I64, -1);
         let is_minus_one = self.builder.ins().icmp(IntCC::Equal, b, minus_one);
+        // Divide by 1 where the divisor is -1: sdiv would trap on i64::MIN,
+        // and the result is put right below.
         let one = self.builder.ins().iconst(types::I64, 1);
         let safe = self.builder.ins().select(is_minus_one, one, b);
         let quotient = self.builder.ins().sdiv(a, safe);
         let rest = self.builder.ins().srem(a, safe);
+        // Truncating division floors by dropping one from the quotient when
+        // a remainder is left and the operands' signs differ.
         let rest_nonzero = self.builder.ins().icmp(IntCC::NotEqual, rest, zero);
         let signs = self.builder.ins().bxor(rest, safe);
         let signs_differ = self.builder.ins().icmp(IntCC::SignedLessThan, signs, zero);
@@ -272,6 +402,8 @@ impl FunctionLower<'_, '_> {
             let chosen = self.builder.ins().select(is_minus_one, zero, floored_rest);
             return Ok(self.builder.ins().sextend(types::I128, chosen));
         }
+        // The quotient of a division by -1 is -a; negated wide, because
+        // -i64::MIN is 2^63.
         let wide_a = self.builder.ins().sextend(types::I128, a);
         let negated = self.builder.ins().ineg(wide_a);
         let wide_floored = self.builder.ins().sextend(types::I128, floored);
@@ -281,8 +413,14 @@ impl FunctionLower<'_, '_> {
             .select(is_minus_one, negated, wide_floored))
     }
 
-    /// `x ⇐ n` is `x · 2ⁿ`; a negative count is an error, and a result past
-    /// the exact range traps.
+    /// Emit exact multiplication by a power of two for `I128` operands in the exact interval.
+    ///
+    /// Negative counts and results outside the exact interval trap. Any count above 64 overflows
+    /// for a nonzero input (even magnitude one reaches at least `2^65`); zero remains zero for any
+    /// nonnegative count. Reducing only that zero-input case to a count of zero avoids CLIF's
+    /// masked shift-count behavior. The result is guarded after a reverse-shift check for lost
+    /// `i128` bits. Returns `Decline` on trap-path emission failure, leaving any earlier emission
+    /// in place.
     fn wide_shift_left(&mut self, a: Value, count: Value) -> Lowered<Value> {
         let zero = self.wide_const(0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
@@ -297,6 +435,10 @@ impl FunctionLower<'_, '_> {
         self.trap_if(too_far, trap_text::NUMERUS_OVERFLOW)?;
         let bounded = self.builder.ins().select(large, zero, count);
         let amount = self.builder.ins().ireduce(types::I64, bounded);
+        // Bits carried past the 128-bit register vanish without a flag, so
+        // the shift is undone and compared: it was exact precisely when the
+        // value round-trips. The range guard after it catches a result that
+        // fits `i128` but not the exact range.
         let moved = self.builder.ins().ishl(a, amount);
         let back = self.builder.ins().sshr(moved, amount);
         let lost = self.builder.ins().icmp(IntCC::NotEqual, back, a);
@@ -305,7 +447,12 @@ impl FunctionLower<'_, '_> {
         Ok(moved)
     }
 
-    /// `x ⇒ n` is `⌊x / 2ⁿ⌋`; a count of 127 or more leaves only the sign.
+    /// Emit floor division by a power of two for `I128` operands in the exact interval.
+    ///
+    /// Negative counts emit a trap; counts above 127 clamp to 127, preserving only the sign rather
+    /// than wrapping the count through CLIF's low-seven-bit masking. A nonnegative arithmetic
+    /// right shift of an exact input stays exact, so no result-range guard is needed.
+    /// Returns `Decline` only on trap-path emission failure.
     fn wide_shift_right(&mut self, a: Value, count: Value) -> Lowered<Value> {
         let zero = self.wide_const(0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
@@ -320,7 +467,12 @@ impl FunctionLower<'_, '_> {
         Ok(self.builder.ins().sshr(a, amount))
     }
 
-    /// An integer comparison; the operands are widened when either is wide.
+    /// Emit a comparison of two function-local integers, returning CLIF's `I8` boolean.
+    ///
+    /// Inputs must have `I64`/`I128` carriers and already be exact. If either is wide, sign-extend
+    /// the other so `icmp` sees equal widths; this can update narrow provenance but emits no trap.
+    /// `cc` is used verbatim. Mathematical ordering over the exact interval requires signed
+    /// conditions, even for values above `i64::MAX` that now live in the positive part of `I128`.
     pub(super) fn wide_compare(&mut self, cc: IntCC, a: Value, b: Value) -> Value {
         let (a, b) = if self.is_wide(a) || self.is_wide(b) {
             (self.widen(a), self.widen(b))
@@ -330,6 +482,15 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().icmp(cc, a, b)
     }
 
+    /// Emit wide negation of a function-local exact `I64`/`I128` integer.
+    ///
+    /// `-i64::MIN == 2^63` fits the exact interval and negation cannot overflow `i128`. Negating a
+    /// positive value above `2^63` does leave the exact interval, so the result still needs a
+    /// guard.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Decline` if guard emission fails; out-of-range execution traps instead.
     pub(super) fn wide_negate(&mut self, value: Value) -> Lowered<Value> {
         let value = self.widen(value);
         let negated = self.builder.ins().ineg(value);
@@ -337,7 +498,14 @@ impl FunctionLower<'_, '_> {
         Ok(negated)
     }
 
-    /// `¬x` is `-x - 1`.
+    /// Emit the infinite two's-complement bit complement of a function-local exact integer.
+    ///
+    /// Inputs use `I64` or `I128`; widening then `bnot` implements `-x - 1`. For an exact input,
+    /// values at or above `2^63` have complements below the lower bound, requiring a result guard.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Decline` if guard emission fails; out-of-range execution traps instead.
     pub(super) fn wide_bit_not(&mut self, value: Value) -> Lowered<Value> {
         let value = self.widen(value);
         let flipped = self.builder.ins().bnot(value);
@@ -345,15 +513,48 @@ impl FunctionLower<'_, '_> {
         Ok(flipped)
     }
 
-    /// Print a wide integer line.
+    /// Emit a runtime call to print an `I128` integer as one output line without narrowing it.
+    ///
+    /// Both values belong to this function; `stream` is `I32` (0 stdout, 1 stderr) and the integer
+    /// is already wide. Passing halves preserves values that `I64` cannot carry. This emits no
+    /// output at compile time; the runtime formats and buffers/writes the line during execution.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Decline` if the runtime import cannot be declared.
+    ///
+    /// # Panics
+    ///
+    /// Panics if function setup has not installed the hidden arena parameter.
     pub(super) fn print_wide(&mut self, stream: Value, value: Value) -> Lowered<()> {
         let (low, high) = self.split_wide(value);
         let reference = self.runtime_ref(&abi::PRINT_WIDE)?;
-        self.builder.ins().call(reference, &[stream, low, high]);
+        self.builder.ins().call(
+            reference,
+            &[
+                self.arena.expect("arena entry parameter"),
+                stream,
+                low,
+                high,
+            ],
+        );
         Ok(())
     }
 
-    /// Render a wide integer as text.
+    /// Emit conversion of a function-local `I128` integer to a runtime text handle.
+    ///
+    /// The input must already be wide; passing halves avoids narrowing values above `i64::MAX`.
+    /// The runtime allocates text in the hidden arena when executed, not while compiling.
+    /// `Some(handle)` is the successful ABI result; `None` is only the generic `call_runtime` shape
+    /// and cannot occur with the current `TEXT_FROM_WIDE` descriptor, which declares one return.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Decline` if runtime import declaration fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if function setup has not installed the hidden arena parameter.
     pub(super) fn text_from_wide(&mut self, value: Value) -> Lowered<Option<Value>> {
         let (low, high) = self.split_wide(value);
         self.call_runtime(&abi::TEXT_FROM_WIDE, &[low, high])
