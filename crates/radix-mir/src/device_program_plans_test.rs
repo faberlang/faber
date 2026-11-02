@@ -5395,16 +5395,27 @@ fn literal_data_flow_sites_still_fail_closed() {
     let mut types = TypeTable::new();
     let runtime = rank2_tensor_ty_mixed(&mut types, [Err(0), Ok(4)]);
 
-    // RMSNorm's gamma peer remains a literal-demanding data-flow resource.
+    // A run-time-shaped gamma may be bound as a resource, but the RMSNorm
+    // recipe still rejects a rank-2 affine peer when it resolves the plan.
     let mut rms = rms_norm_function(&mut types);
     rms.params[1].ty = runtime;
     rms.locals[1].ty = runtime;
     let validation = MirValidationContext::new(&types);
-    let error = transformer_shape_signature(&rms, MirCollectionOp::TensorRmsNorm, &validation)
-        .expect_err("runtime gamma stays literal-demanding");
+    let signature = transformer_shape_signature(&rms, MirCollectionOp::TensorRmsNorm, &validation)
+        .expect("runtime gamma receives a run-time-shaped resource marker");
     assert_eq!(
-        error.message,
-        "kernel collection op requires literal dimensions"
+        signature.extra_inputs[0].element_count,
+        RUNTIME_SHAPED_ELEMENT_COUNT
+    );
+    assert!(
+        CollectionKernelPlan::from_transformer_op(
+            &signature,
+            &rms,
+            &validation,
+            MirCollectionOp::TensorRmsNorm,
+        )
+        .is_none(),
+        "the RMSNorm recipe must still reject a rank-2 gamma peer"
     );
 
     // The batched-attention operand reader also keeps its literal law.
