@@ -41,17 +41,6 @@ fn reader_locale_example_root(locale: &str) -> PathBuf {
         .join(locale)
 }
 
-/// Library home holding Norma: the in-tree `lib/` (`lib/norma/src`).
-fn norma_library_home() -> PathBuf {
-    let home = repo_root().join("lib");
-    assert!(
-        home.join("norma/src").exists(),
-        "could not find lib/norma/src under {}",
-        repo_root().display()
-    );
-    home
-}
-
 fn run_faber(args: &[&str]) -> (String, String, bool) {
     let (stdout, stderr, status) = run_faber_status(args);
     (stdout, stderr, status.success())
@@ -179,51 +168,51 @@ fn run_faber_status_with_env(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .envs(envs.iter().map(|(key, value)| (*key, value)));
-    let mut child = command.spawn().expect("spawn faber run");
+    run_command_with_output(&mut command, None)
+}
 
-    let mut stdout = String::new();
-    child
-        .stdout
-        .take()
-        .expect("stdout")
-        .read_to_string(&mut stdout)
-        .expect("read stdout");
+/// Capture both output streams while the child runs. Reading one pipe to EOF
+/// before the other can deadlock when the child fills the unread pipe; stdin
+/// must also be written concurrently because the child may write output before
+/// it consumes all input.
+fn run_command_with_output(
+    command: &mut Command,
+    stdin: Option<&[u8]>,
+) -> (String, String, std::process::ExitStatus) {
+    let mut child = command.spawn().expect("spawn subprocess");
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let stdout_reader = std::thread::spawn(move || {
+        let mut output = String::new();
+        stdout
+            .read_to_string(&mut output)
+            .expect("read subprocess stdout");
+        output
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let mut output = String::new();
+        stderr
+            .read_to_string(&mut output)
+            .expect("read subprocess stderr");
+        output
+    });
+    let stdin_writer = stdin.map(|bytes| {
+        let mut input = child.stdin.take().expect("piped stdin");
+        let bytes = bytes.to_vec();
+        std::thread::spawn(move || {
+            // A child that exits early may close stdin before consuming all
+            // bytes; its exit status is the useful failure signal in that case.
+            let _ = input.write_all(&bytes);
+        })
+    });
 
-    let mut stderr = String::new();
-    if let Some(mut err) = child.stderr.take() {
-        let _ = err.read_to_string(&mut stderr);
+    let status = child.wait().expect("wait for subprocess");
+    if let Some(writer) = stdin_writer {
+        writer.join().expect("stdin writer thread");
     }
-    let status = child.wait().expect("wait");
+    let stdout = stdout_reader.join().expect("stdout reader thread");
+    let stderr = stderr_reader.join().expect("stderr reader thread");
     (stdout, stderr, status)
-}
-
-fn run_faber_with_env(args: &[&str], envs: &[(&str, &Path)]) -> (String, String, bool) {
-    let (stdout, stderr, status) = run_faber_status_with_env(args, envs);
-    (stdout, stderr, status.success())
-}
-
-fn run_executable(path: &Path, args: &[&str]) -> (String, String, bool) {
-    let mut child = Command::new(path)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn executable");
-
-    let mut stdout = String::new();
-    child
-        .stdout
-        .take()
-        .expect("stdout")
-        .read_to_string(&mut stdout)
-        .expect("read stdout");
-
-    let mut stderr = String::new();
-    if let Some(mut err) = child.stderr.take() {
-        let _ = err.read_to_string(&mut stderr);
-    }
-    let status = child.wait().expect("wait");
-    (stdout, stderr, status.success())
 }
 
 fn write_numeric_package(label: &str) -> TempDir {
@@ -595,16 +584,13 @@ fn build_diagnostics_locale_rejects_unsupported_input_shape() {
     );
 }
 
-/// The single-file build lane reads its input from a path
-/// (`radix::module::Compiler::compile`), so `faber build -` reports the path
-/// `-` as unreadable (exit 66) with or without a locale flag. What a locale
-/// flag can decide is whether the input shape is admitted at all: `--locale`
-/// needs a package or entry file and refuses stdin, while
-/// `--diagnostics-locale` resolves stdin against the embedded packs and must
-/// hand the lane exactly what it would see with no flag.
+/// The single-file build lane accepts stdin as an in-memory source, so `faber build -` can emit
+/// the same artifact as other single-file inputs. A reader-locale override still requires a
+/// package or entry path, while `--diagnostics-locale` resolves stdin against embedded packs
+/// without package discovery.
 #[cfg(feature = "hir-go")]
 #[test]
-fn build_diagnostics_locale_passes_stdin_through_the_shape_gate() {
+fn build_diagnostics_locale_builds_stdin_after_the_shape_gate() {
     let output_dir = temp_dir("build-diagnostics-locale-stdin");
     let out_dir = output_dir.to_str().expect("utf8 output dir");
 
@@ -646,27 +632,40 @@ fn build_diagnostics_locale_passes_stdin_through_the_shape_gate() {
         b"main {}\n",
     );
     assert!(
-        !flagged.1.contains("--diagnostics-locale th-TH requires"),
-        "the diagnostics-locale gate must not refuse stdin:\n{}",
-        flagged.1
+        baseline.2,
+        "stdin build without locale flags failed:\n{}",
+        baseline.1
     );
-    assert_eq!(
-        flagged.2, baseline.2,
-        "diagnostics locale changed whether the stdin build ran:\n{}",
+    assert!(
+        flagged.2,
+        "stdin build with diagnostics locale failed:\n{}",
         flagged.1
     );
     assert_eq!(
         flagged.0, baseline.0,
-        "diagnostics locale changed the stdin build's stdout"
+        "diagnostics locale changed the stdin build's artifact path"
     );
     assert_eq!(
         flagged.1, baseline.1,
-        "diagnostics locale changed the stdin build's stderr"
+        "diagnostics locale changed the successful stdin build's stderr"
+    );
+    let artifact = PathBuf::from(flagged.0.trim());
+    assert!(
+        artifact.exists(),
+        "stdin build did not create its artifact: {}",
+        artifact.display()
+    );
+    assert!(
+        fs::metadata(&artifact)
+            .expect("stdin build artifact metadata")
+            .len()
+            > 0,
+        "stdin build created an empty artifact: {}",
+        artifact.display()
     );
 
-    // A stdin build with an unknown diagnostics locale fails while loading the
-    // embedded pack (exit class 78), proof the flag reached the locale resolver
-    // instead of being turned away by the shape gate.
+    // An unknown diagnostics locale fails while loading the embedded pack (exit class 78), proof
+    // the flag reached the locale resolver instead of being turned away by the shape gate.
     let (_stdout, stderr, ok) = run_faber_with_stdin(
         &[
             "build",
@@ -2734,26 +2733,59 @@ fn run_faber_with_stdin(args: &[&str], stdin: &[u8]) -> (String, String, bool) {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().expect("spawn faber run");
-    {
-        let mut input = child.stdin.take().expect("stdin");
-        input.write_all(stdin).expect("write stdin");
-    }
-
-    let mut stdout = String::new();
-    child
-        .stdout
-        .take()
-        .expect("stdout")
-        .read_to_string(&mut stdout)
-        .expect("read stdout");
-
-    let mut stderr = String::new();
-    if let Some(mut err) = child.stderr.take() {
-        let _ = err.read_to_string(&mut stderr);
-    }
-    let status = child.wait().expect("wait");
+    let (stdout, stderr, status) = run_command_with_output(&mut command, Some(stdin));
     (stdout, stderr, status.success())
+}
+
+#[test]
+fn subprocess_capture_child_writes_before_reading_stdin() {
+    if std::env::var_os("FABER_CAPTURE_TEST_CHILD").is_none() {
+        return;
+    }
+
+    let mut stderr = std::io::stderr().lock();
+    stderr
+        .write_all(b"capture-child-begin:")
+        .expect("write child stderr prefix");
+    stderr
+        .write_all(&vec![b'e'; 1024 * 1024])
+        .expect("write child stderr payload");
+    stderr
+        .write_all(b":capture-child-end\n")
+        .expect("write child stderr suffix");
+    drop(stderr);
+
+    let mut input = Vec::new();
+    std::io::stdin()
+        .read_to_end(&mut input)
+        .expect("read child stdin");
+    writeln!(std::io::stdout(), "received:{}", input.len()).expect("write child stdout");
+}
+
+#[test]
+fn subprocess_capture_drains_output_while_sending_input() {
+    let executable = std::env::current_exe().expect("integration test executable");
+    let mut command = Command::new(executable);
+    command
+        .args([
+            "--exact",
+            "subprocess_capture_child_writes_before_reading_stdin",
+            "--nocapture",
+        ])
+        .env("FABER_CAPTURE_TEST_CHILD", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let input = vec![b'i'; 1024 * 1024];
+    let (stdout, stderr, status) = run_command_with_output(&mut command, Some(&input));
+    assert!(status.success(), "capture child failed:\n{stderr}");
+    assert!(
+        stdout.contains(&format!("received:{}", input.len())),
+        "{stdout}"
+    );
+    assert!(stderr.contains("capture-child-begin:"));
+    assert!(stderr.contains(":capture-child-end"));
 }
 
 #[test]
@@ -2948,6 +2980,35 @@ fn run_accepts_a_fitting_constant_argument_for_a_narrow_parameter() {
 }
 
 #[test]
+fn run_loop_exits_with_resource_scopes_preserves_outer_conversation() {
+    let file = write_single_file(
+        "loop-resource-cleanup",
+        r#"+++
+locale = "la"
++++
+incipit {
+    sit sermo keeper ← ad 'runtime:echo' ("outer")
+    itera ab 0 ‥ 2 sit i {
+        sit sermo iteration ← ad 'runtime:echo' ("inner")
+        si i ≡ 0 {
+            perge
+        }
+        rumpe
+    }
+    nota keeper ↦ textus
+}
+"#,
+    );
+
+    let (stdout, stderr, status) =
+        run_faber_status(&["run", file.to_str().expect("utf8 source path")]);
+    assert!(
+        status.success(),
+        "resource loop exits must run successfully:\n{stderr}"
+    );
+    assert_eq!(stdout, "outer\n");
+}
+#[test]
 fn run_panic_prints_abort_reason_to_stderr_and_exits_seventy() {
     // `faber run` surfaces a runner abort the way the runner's own
     // `StdioHost::abort` does: `abort: <message>` on stderr, exit 70 (the
@@ -3051,10 +3112,10 @@ main {
 }
 "#;
 
-/// The default device route over a kernel program is host-dependent: a host
-/// with an admitted device (Metal) runs the kernel and must print exactly the
-/// CPU device's result; a host without one refuses with exit 1 and prints no
-/// result. It never prints a different result.
+/// The default route for a kernel program is host- and build-dependent: when
+/// it runs, it must print exactly the reference result; when it refuses, it
+/// must print no kernel result. It never produces a different result.
+#[cfg(feature = "runner")]
 fn assert_default_route_matches_cpu_or_refuses(stdout: &str, stderr: &str, code: Option<i32>) {
     match code {
         Some(0) => {
@@ -3075,14 +3136,14 @@ fn assert_default_route_matches_cpu_or_refuses(stdout: &str, stderr: &str, code:
     }
 }
 
+#[cfg(feature = "runner")]
 #[test]
 fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_reference_route() {
     let file = write_single_file("run-kernel-cpu-device", KERNEL_SOURCE);
     let path = file.to_str().expect("utf8 source path");
 
-    // Default route: `auto` over a kernel package takes the device session and
-    // never the CPU: a host with an admitted device runs the kernel there (the
-    // same result), a host without one refuses.
+    // The default route may use an admitted device, or refuse when this host
+    // cannot serve the device path; it never substitutes a different result.
     let (stdout, stderr, status) = run_faber_status(&["run", path]);
     assert_default_route_matches_cpu_or_refuses(&stdout, &stderr, status.code());
     let (stdout, stderr, status) = run_faber_status(&["run", "--device", "auto", path]);
@@ -3097,6 +3158,7 @@ fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_re
     assert_eq!(stdout, "2.0\n");
 }
 
+#[cfg(feature = "runner")]
 #[test]
 fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_with_stats() {
     let package = write_basic_package("run-kernel-package-cpu-device", KERNEL_SOURCE);
@@ -3142,8 +3204,8 @@ fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_wit
         "a manifest `reference` device must run the kernel:\n{stderr}"
     );
     assert_eq!(stdout, "2.0\n");
-    // `--device auto` overrides the manifest's `reference`: the device route, so
-    // it matches the reference result or refuses, never a different result.
+    // `--device auto` overrides the manifest's `reference`; like the default
+    // route it either produces the reference result or refuses.
     let (stdout, stderr, status) = run_faber_status(&["run", "--device", "auto", path]);
     assert_default_route_matches_cpu_or_refuses(&stdout, &stderr, status.code());
 }
@@ -3151,6 +3213,7 @@ fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_wit
 /// The CPU device line every device session reports on stderr.
 const CPU_DEVICE_RECEIPT_PREFIX: &str = "device: selected backend `cpu` on ";
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_stdout_contains_only_program_output() {
     let package = write_basic_package("run-cpu-device-stdout", KERNEL_SOURCE);
@@ -3167,10 +3230,76 @@ fn run_cpu_device_stdout_contains_only_program_output() {
     );
 }
 
+#[cfg(feature = "device-runtime")]
+#[test]
+fn run_cpu_device_reports_a_kernel_form_refusal_without_reference_fallback() {
+    let package = write_basic_package(
+        "run-cpu-device-tail-range-refusal",
+        r#"@ kernel
+@ public
+fn tail_range(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let v {
+        for range 0 ‥ 2 let k {
+            dst[[i]] ← v * ((k + 1) ↦ f32)
+        }
+    }
+    dst[[0]] ← 9.0
+}
+
+main {
+    let tensor<f32, [4]> src ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    do device {
+        tail_range(src, mut dst)
+    }
+    catch err {
+        print err
+    }
+    print dst
+}
+"#,
+    );
+    let path = package.to_str().expect("utf8 package path");
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "cpu", path]);
+
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "the device-form refusal is final:\n{stderr}"
+    );
+    assert!(
+        stdout.is_empty(),
+        "the reference route must not run:\n{stdout}\n{stderr}"
+    );
+    assert!(
+        !stderr.is_empty(),
+        "the CPU route reports a device-form refusal instead of returning to reference execution"
+    );
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn run_cpu_device_keeps_kernel_free_source_on_the_interpreted_route() {
+    let file = write_single_file(
+        "run-cpu-device-kernel-free",
+        "main {\n    print \"kernel-free\"\n}\n",
+    );
+    let path = file.to_str().expect("utf8 source path");
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "cpu", path]);
+
+    assert!(status.success(), "kernel-free source must run:\n{stderr}");
+    assert_eq!(stdout, "kernel-free\n");
+    assert!(
+        !stderr.contains("device: selected backend"),
+        "a kernel-free source stays on the interpreted route:\n{stderr}"
+    );
+}
+
 /// `--device cpu` (gpu-reset rule 16.9): the A2 flood stencil's lane-grid and
 /// single-lane kernels run through the CPU device session on one worker and
 /// on eight, and each run's stdout is exactly the sequential reference output;
 /// device-selection status is reported separately on stderr.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_a2_stencil_matches_the_reference_at_one_and_eight_workers() {
     let path = repo_root().join("acceptance/a2-flood-stencil");
@@ -3202,6 +3331,7 @@ fn run_cpu_device_a2_stencil_matches_the_reference_at_one_and_eight_workers() {
 /// logical CPU device spans N core sets that split the workers, and the A2
 /// flood stencil prints exactly what the reference route prints at one
 /// partition and at three; the spanned receipt names the partition count.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_a2_stencil_matches_the_reference_at_one_and_three_partitions() {
     let path = repo_root().join("acceptance/a2-flood-stencil");
@@ -3465,6 +3595,7 @@ fn run_partitions_outside_the_cpu_device_fails_closed() {
 /// `--device cpu` runs whole-grid reductions (sum, max, argmax, argmin) as one
 /// sequential fold of the reduction node and prints what the reference route
 /// prints.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_grid_reductions_match_the_reference() {
     for (package, args) in [
@@ -3501,6 +3632,7 @@ fn cpu_proba_kernels_package() -> String {
 
 /// A copy of the CPU proba package whose `[device] threads` line is
 /// `threads_line`.
+#[cfg(feature = "device-runtime")]
 fn cpu_proba_kernels_copy(label: &str, threads_line: &str) -> TempDir {
     let source = repo_root().join("acceptance/cpu-proba-kernels");
     let package = temp_dir(label);
@@ -3521,6 +3653,7 @@ fn cpu_proba_kernels_copy(label: &str, threads_line: &str) -> TempDir {
 /// `[device] threads` (gpu-reset rule 16.9): the manifest count drives `faber
 /// run --device cpu`, the `--threads` flag wins over it, the result is what
 /// the reference route prints, and `--device reference` ignores the key.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_manifest_threads_run_and_match_the_reference() {
     let path = cpu_proba_kernels_package();
@@ -3551,6 +3684,7 @@ fn run_cpu_device_manifest_threads_run_and_match_the_reference() {
 
 /// An invalid `[device] threads` fails closed with a diagnostic naming the
 /// key, before any program output.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_invalid_manifest_threads_fail_closed() {
     for (label, line) in [
@@ -3596,6 +3730,7 @@ fn without_case_times(report: &str) -> String {
 /// and reports exactly what `--device reference` reports. The kernel is
 /// dispatched, never run on the MIR runner: the runner's statistics carry a
 /// `twice` row on the reference route and none on the device.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn test_cpu_device_runs_proba_kernels_and_matches_the_reference() {
     let path = cpu_proba_kernels_package();
@@ -3686,6 +3821,7 @@ fn assert_cpu_device_matches_reference(package: &str, args: &[&str]) {
 /// form, as one whole call of the kernel body. `a1-rungs` holds the assign
 /// form of a GEMV (`o ⇇ w · x` rebinds the `mut` parameter) beside a returned
 /// result and lane kernels; it prints what the reference prints.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_matmul_kernels_match_the_reference() {
     assert_cpu_device_matches_reference("acceptance/a1-rungs", &[]);
@@ -3698,6 +3834,7 @@ fn run_cpu_device_matmul_kernels_match_the_reference() {
 /// (faults run to the block exit and reach the handler once; mode 6 is the
 /// clean run); at [9, 6] the lower lanes throw a different site than the
 /// last row, so the delivered text names the first lane in launch order.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_caught_kernel_errors_match_the_reference() {
     for mode in ["1", "2"] {
@@ -3709,17 +3846,47 @@ fn run_cpu_device_caught_kernel_errors_match_the_reference() {
     }
 }
 
-/// The `error:` lines of a failed run's stderr.
-fn error_lines(stderr: &str) -> Vec<&str> {
+/// The error headers of a failed run's stderr, in either plain or packaged form.
+fn error_headers(stderr: &str) -> Vec<&str> {
     stderr
         .lines()
-        .filter(|line| line.starts_with("error:"))
+        .filter(|line| line.starts_with("error:") || line.starts_with("error["))
         .collect()
 }
 
-/// An unhandled kernel fault ends the run once, with the stable code first and
-/// the faulting lane in the text; the wording after the code is only the
-/// rendered diagnostic. The one-lane kernel reads past its row at `1 0 0`.
+/// Default-mode device faults use the expanded packaged diagnostic: identity is
+/// in the header and the faulting lane is in its `message:` detail.
+fn assert_one_packaged_kernel_fault(stderr: &str, lane_detail: &str) {
+    let errors = error_headers(stderr);
+    assert_eq!(errors.len(), 1, "one error header:\n{stderr}");
+    assert!(
+        errors[0].starts_with("error[PKG001:E_DEVICE_KERNEL_FAULT]"),
+        "expected the packaged kernel-fault identity in the header:\n{stderr}"
+    );
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.starts_with("message:") && line.contains(lane_detail)),
+        "expected lane detail {lane_detail:?} in the diagnostic message:\n{stderr}"
+    );
+}
+
+#[test]
+fn error_headers_include_plain_and_packaged_diagnostics() {
+    let stderr = "error[PKG001:E_DEVICE_KERNEL_FAULT] execution file: source\nmessage: lane [0, 0, 0]\nerror: E_DEVICE_KERNEL_FAULT: lane [0, 0, 0]\n";
+    assert_eq!(
+        error_headers(stderr),
+        [
+            "error[PKG001:E_DEVICE_KERNEL_FAULT] execution file: source",
+            "error: E_DEVICE_KERNEL_FAULT: lane [0, 0, 0]",
+        ]
+    );
+}
+
+/// An unhandled kernel fault ends the run once, with the stable code in the
+/// packaged diagnostic header and the faulting lane in its message. The
+/// one-lane kernel reads past its row at `1 0 0`.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_kernel_fault_prints_one_coded_error() {
     let path = repo_root()
@@ -3745,19 +3912,14 @@ fn run_cpu_device_kernel_fault_prints_one_coded_error() {
             .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
         "the cpu device receipt is reported on stderr:\n{stderr}"
     );
-    let errors = error_lines(&stderr);
-    assert_eq!(errors.len(), 1, "one error line:\n{stderr}");
-    assert!(
-        errors[0].starts_with("error: E_DEVICE_KERNEL_FAULT:"),
-        "{stderr}"
-    );
-    assert!(errors[0].contains("lane [0, 0, 0]"), "{stderr}");
+    assert_one_packaged_kernel_fault(&stderr, "lane [0, 0, 0]");
 }
 
 /// The same fatal fault inside the checked region `do device { } catch`: the
 /// handler does not see an index fault, the faults run to the block exit and
 /// the run ends once with the stable code, as `do all` does. The in-range run
 /// (`0 0 3`) completes cleanly.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_region_fault_ends_the_run_once() {
     let path = repo_root()
@@ -3783,13 +3945,7 @@ fn run_cpu_device_region_fault_ends_the_run_once() {
             .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
         "the cpu device receipt is reported on stderr:\n{stderr}"
     );
-    let errors = error_lines(&stderr);
-    assert_eq!(errors.len(), 1, "one error line:\n{stderr}");
-    assert!(
-        errors[0].starts_with("error: E_DEVICE_KERNEL_FAULT:"),
-        "{stderr}"
-    );
-    assert!(errors[0].contains("lane [0, 0, 0]"), "{stderr}");
+    assert_one_packaged_kernel_fault(&stderr, "lane [0, 0, 0]");
 
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
@@ -3842,13 +3998,7 @@ fn assert_single_lane_device_fault_classes_match_reference(
             Some(70),
             "{device} {read} {write} {mode}: {stderr}"
         );
-        let errors = error_lines(&stderr);
-        assert_eq!(errors.len(), 1, "one {device} error line:\n{stderr}");
-        assert!(
-            errors[0].starts_with("error: E_DEVICE_KERNEL_FAULT:"),
-            "{device}: {stderr}"
-        );
-        assert!(errors[0].contains("(lane 0)"), "{device}: {stderr}");
+        assert_one_packaged_kernel_fault(&stderr, "(lane 0)");
 
         let reference_args = [
             "run",
@@ -3877,7 +4027,8 @@ fn assert_single_lane_device_fault_classes_match_reference(
 }
 
 /// [`run_cpu_device_kernel_fault_prints_one_coded_error`] on Metal. The fault
-/// cases must match reference's sysexits class; this test skips without Metal.
+/// cases must match reference's sysexits class and packaged diagnostic;
+/// this test skips without Metal.
 #[test]
 fn run_metal_device_kernel_fault_prints_one_coded_error() {
     if !cfg!(target_os = "macos")
@@ -3905,7 +4056,7 @@ fn run_cuda_device_kernel_fault_exits_with_the_reference_class() {
 
 /// A device run that faults after it started executing still writes its
 /// `--stats-file`, with exit 70 in the artifact, the device section present,
-/// and the one coded error on stderr.
+/// and one packaged kernel-fault diagnostic on stderr.
 fn assert_faulting_device_run_writes_stats(device: &str, receipt_prefix: &str) {
     let path = repo_root()
         .join(SINGLE_LANE_INDEX_FAULT)
@@ -3931,12 +4082,12 @@ fn assert_faulting_device_run_writes_stats(device: &str, receipt_prefix: &str) {
         return;
     }
     assert_eq!(status.code(), Some(70), "{stderr}");
-    let errors = error_lines(&stderr);
-    assert_eq!(errors.len(), 1, "one error line:\n{stderr}");
-    assert!(
-        errors[0].starts_with("error: E_DEVICE_KERNEL_FAULT:"),
-        "{stderr}"
-    );
+    let lane_detail = if device == "cpu" {
+        "lane [0, 0, 0]"
+    } else {
+        "(lane 0)"
+    };
+    assert_one_packaged_kernel_fault(&stderr, lane_detail);
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(&stats).expect("a failed device run writes its stats"))
             .expect("stats file is JSON");
@@ -4016,12 +4167,7 @@ fn run_auto_device_kernel_fault_runs_the_program_once() {
         1,
         "{stderr}"
     );
-    let errors = error_lines(&stderr);
-    assert_eq!(errors.len(), 1, "one error line:\n{stderr}");
-    assert!(
-        errors[0].starts_with("error: E_DEVICE_KERNEL_FAULT:"),
-        "{stderr}"
-    );
+    assert_one_packaged_kernel_fault(&stderr, "(lane 0)");
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(&stats).expect("a failed device run writes its stats"))
             .expect("stats file is JSON");
@@ -4082,6 +4228,7 @@ fn assert_prints_reference_fixture(package: &str, route: &str, printed: &str) {
     }
 }
 
+#[cfg(feature = "device-runtime")]
 fn assert_reference_route_matches_reference_fixture(package: &str) {
     let path = repo_root()
         .join("corpus-product/tensor-fragment")
@@ -4156,16 +4303,19 @@ fn assert_cuda_route_matches_reference_fixture(package: &str) {
     assert_prints_reference_fixture(package, "cuda route", program);
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn tiny_linear_device_reference_route_prints_the_reference_fixture() {
     assert_reference_route_matches_reference_fixture("tiny-linear-device");
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn tiny_linear_device_relu_reference_route_prints_the_reference_fixture() {
     assert_reference_route_matches_reference_fixture("tiny-linear-device-relu");
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn tiny_linear_device_two_matmul_reference_route_prints_the_reference_fixture() {
     assert_reference_route_matches_reference_fixture("tiny-linear-device-two-matmul");

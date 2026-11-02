@@ -1,19 +1,30 @@
-//! Precision markers for `instans<ms>`, `instans<us>`, and `instans<ns>`.
+//! Explicit timestamp precision markers and their assignment ordering.
 //!
-//! Bare `instans` is second precision (Unix epoch default). Named markers are
-//! reserved spellings, not user-defined type parameters.
+//! Resolution/lowering supply syntax type arguments, the matching interner, and a mutable
+//! [`TypeTable`]. [`lower_sized_instans`] returns bare second precision, an explicit sized
+//! timestamp, an inference marker hole, or `Type::Error` after reporting an invalid argument.
+//! The callback owns diagnostic construction; this module only supplies rejection text and
+//! interns types. It performs no I/O or timestamp value conversion.
 //!
-//! EDGE: runtime `faber::InstansPraecisio` also includes `Secunda`; this module
-//! models only the explicit `instans<N>` type-parameter spellings.
+//! `ms`, `us`, and `ns` are fixed marker spellings, not user type parameters. Bare `instans`
+//! is seconds and has no explicit marker in [`InstansPrecision`]. The rank helpers admit
+//! equality and coarse-to-fine assignment; runtime storage, overflow checking, and actual
+//! conversions belong to consumers. Type queries require same-table IDs and terminating
+//! alias chains; they do not resolve inference or unwrap access markers.
 
 use crate::{InferVar, MarkerFamily, Primitive, Type, TypeId, TypeTable};
 use serde::{Deserialize, Serialize};
 
-/// Declared precision for sized `instans<N>` spellings.
+/// Explicit subsecond precision of a sized `instans<N>` type.
+///
+/// Bare second precision is represented by `Primitive::Instans`, not a variant here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum InstansPrecision {
+    /// Millisecond resolution (`ms`, one thousandth of a second).
     Millis,
+    /// Microsecond resolution (`us`, one millionth of a second).
     Micros,
+    /// Nanosecond resolution (`ns`, one billionth of a second).
     Nanos,
 }
 
@@ -27,7 +38,7 @@ pub enum InstansPrecisionError {
 }
 
 impl InstansPrecisionError {
-    /// Diagnostic text for this rejection.
+    /// Fixed English rejection text for lowering callbacks, not a localized diagnostic.
     #[must_use]
     pub fn message(self) -> &'static str {
         match self {
@@ -40,13 +51,18 @@ impl InstansPrecisionError {
 /// Precision rank for bare `instans` (seconds) and sized `instans<N>` markers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InstansPrecisionRank {
+    /// Second resolution of bare `instans`.
     Seconds,
+    /// Millisecond resolution (`ms`, one thousandth of a second).
     Millis,
+    /// Microsecond resolution (`us`, one millionth of a second).
     Micros,
+    /// Nanosecond resolution (`ns`, one billionth of a second).
     Nanos,
 }
 
 impl InstansPrecisionRank {
+    /// Keep the widening relation independent of enum discriminants or serialized order.
     fn rank(self) -> u8 {
         match self {
             Self::Seconds => 0,
@@ -56,7 +72,10 @@ impl InstansPrecisionRank {
         }
     }
 
-    /// Coarse → fine (gain precision) is lossless and assignable.
+    /// Whether precision is unchanged or moves from coarser to finer resolution.
+    ///
+    /// This compares precision ranks only. It does not convert timestamp values or check
+    /// whether a particular runtime carrier can represent the rescaled value.
     #[must_use]
     pub fn is_widening_assignable(from: Self, to: Self) -> bool {
         from.rank() <= to.rank()
@@ -74,7 +93,7 @@ impl InstansPrecision {
         }
     }
 
-    /// Parse a precision marker spelling.
+    /// Parse exactly `ms`, `us`, or `ns`, with no case folding or whitespace trimming.
     ///
     /// # Errors
     ///
@@ -88,7 +107,7 @@ impl InstansPrecision {
         }
     }
 
-    /// Source spelling of this marker.
+    /// Fixed spelling accepted by [`Self::from_marker`]; independent of reader locale.
     #[must_use]
     pub fn faber_marker(self) -> &'static str {
         match self {
@@ -101,9 +120,17 @@ impl InstansPrecision {
 
 /// Lower `instans` with optional precision type arguments.
 ///
-/// Zero arguments lower to bare [`Primitive::Instans`]; one marker or infer
-/// hole lowers to a sized carrier. A rejected argument is reported through
-/// `report` and lowers to [`Type::Error`].
+/// No arguments return the table's bare [`Primitive::Instans`]. A single bare named marker
+/// interns its sized timestamp type; a single `_` interns a `Type::MarkerHole` in the
+/// `Instans` family, keyed by the argument's starting source byte offset. The hole is not
+/// a settled precision. Nested named arguments and other syntax forms are rejected.
+///
+/// Rejection invokes `report` once and returns an interned [`Type::Error`] so analysis can
+/// recover. More than one argument is rejected before individual arguments are inspected.
+/// Symbols must belong to `interner`; no source text or files are read.
+///
+/// # Panics
+/// Panics if a named argument's symbol is outside `interner`. Panics from `report` propagate.
 pub fn lower_sized_instans(
     params: &[radix_syntax::TypeExpr],
     interner: &radix_lexer::Interner,
@@ -118,6 +145,8 @@ pub fn lower_sized_instans(
             return types.intern(Type::Error);
         }
     };
+    // Preserve a contextual precision hole instead of defaulting it to seconds; the span
+    // anchors its inference identity consistently across repeated lowering of this syntax.
     if matches!(param.kind, radix_syntax::TypeExprKind::Infer) {
         return types.intern(Type::MarkerHole {
             family: MarkerFamily::Instans,
@@ -153,7 +182,13 @@ fn precision_marker_from_type_expr<'a>(
 
 /// Effective precision for bare or sized `instans` types.
 ///
-/// Alias layers are transparent; every other carrier yields `None`.
+/// Alias layers are transparent. Returns `None` for every other carrier, including access
+/// wrappers, inference/marker holes, and errors; `None` does not mean second precision.
+/// This query does not mutate or resolve the type arena.
+///
+/// # Panics
+/// Panics for an out-of-bounds visited type handle. Alias chains must terminate; no cycle
+/// detection is performed here.
 #[must_use]
 pub fn effective_instans_precision(types: &TypeTable, ty: TypeId) -> Option<InstansPrecisionRank> {
     match types.get(ty) {
@@ -164,7 +199,14 @@ pub fn effective_instans_precision(types: &TypeTable, ty: TypeId) -> Option<Inst
     }
 }
 
-/// Whether two `instans` carriers are assignable via equality or coarse→fine widening.
+/// Whether two settled timestamp carriers have equal precision or permit coarse-to-fine
+/// widening, following aliases but not access wrappers.
+///
+/// Returns `false` when either type lacks an effective timestamp precision, even if the two
+/// raw handles are equal. This is a precision-specific query, not general type assignment.
+///
+/// # Panics
+/// Panics for an out-of-bounds visited type handle. Alias chains must terminate.
 #[must_use]
 pub fn is_instans_assignable(types: &TypeTable, from: TypeId, to: TypeId) -> bool {
     match (

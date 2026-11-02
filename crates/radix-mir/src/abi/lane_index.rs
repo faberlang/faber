@@ -1,59 +1,32 @@
-//! Proven-index analysis of a lane-form or single-lane kernel (gpu-reset U9-2).
+//! Structural bounds-guard selection for MIR tensor and register accesses.
 //!
-//! A lane-form kernel (`MirParamMode::Lane` parameter) starts with the grid
-//! guard `if lane >= E_0 * E_1 * ... { return }`, so every other block runs
-//! with `lane < E_0 * E_1 * ...`. An `Index` projection on a tensor parameter
-//! is PROVEN in range when its operand is, after row-major recombination, the
-//! lane itself:
+//! Reads a lowered function and its matching validation type/layout/field tables; returns symbolic
+//! proof state, bounds comparisons, and deduplicated fault-site forms. This is not MIR validation:
+//! IDs and semantic carriers must already be coherent. Nothing here emits diagnostics, mutates MIR,
+//! performs I/O, or executes a kernel. Signature construction in `abi/signature.rs` uses the forms
+//! to allocate count/fault resources; device emitters use the guards to check individual accesses.
 //!
-//! - a load `t[lane]` (or `t[i, j]` over the lane binders, whose recombination
-//!   `((i * e1) + j)` simplifies back to `lane`) on a tensor whose axis
-//!   extents are the guard's factors, so `lane < element count of t`;
-//! - a store whose index simplifies to `lane`: the dispatcher's lane-domain
-//!   cover check refuses a written argument smaller than the lane domain.
+//! A recognized lane entry branches on `lane >= total` to an empty return block. On the continuing
+//! path, a flat lane read is accepted when the tensor's extent factors match `total`; a flat lane
+//! store relies instead on the launcher's separate output-cover check. Single-lane functions and
+//! explicitly requested helper proofs have no lane facts. `ProvenIndex` is trusted as an upstream
+//! per-axis proof, not revalidated here. Literal coordinates and the must-dataflow in
+//! `lane_index_counter.rs` provide additional bounds without requiring a lane parameter.
 //!
-//! - an access the checker proved (`MirProjection::ProvenIndex`, need):
-//!   every coordinate was shown `0 <= c < extent` against its own axis from the
-//!   source's interval facts (loop and lane coordinates, clamps, guards). The
-//!   analysis reads that carrier and derives no proof of its own from it.
+//! For rank-two and higher tensors, the analysis recognizes the lowered row-major expression
+//! `((c0 * e1 + c1) * e2 + c2) ...`. A flat check alone would let an overflowing inner coordinate read
+//! the next row, so each unproven inner axis gets its own unsigned comparison. Once inner axes are
+//! bounded, the flat comparison also bounds axis zero. If recombination is not recovered, the
+//! fallback is a flat check, not reconstructed source-level coordinates. Fixed-array fields and
+//! register-vector indexes have separate operand-based fault sites rather than tensor count inputs.
 //!
-//! Everything else (offsets such as `i + 1`, parameters, gathered values) is
-//! UNPROVEN and needs a device bounds compare plus a fault site. The analysis
-//! is purely structural over the lowered MIR, so no carrier is stored on the
-//! function: the emitter asks [`LaneIndexProof::guards`] for each `Index`
-//! place it writes.
-//!
-//! # Per axis (F-07)
-//!
-//! A rank-N (N >= 2) index list lowers to the row-major recombination
-//! `((c0 * e1 + c1) * e2 + c2) ...`. A flat compare against the element count
-//! lets a coordinate past the end of a row that is still inside the tensor
-//! read the next row, and a negative coordinate offset by a larger one slip
-//! through, which the host runner (per-axis) never does. So the analysis
-//! recovers the coordinates from the MIR definitions of that recombination and
-//! guards each unproven axis `k >= 1` against its own extent. Axis 0 is
-//! covered by the flat compare once every other axis holds (`0 <= c0 < e0`
-//! iff `0 <= linear < count` when `0 <= c_k < e_k` for `k >= 1`), so it needs
-//! no extent of its own. A coordinate proven by the lane binders stays
-//! unguarded. A form whose recombination cannot be recovered keeps the flat
-//! compare.
-//!
-//! # Single-lane kernels
-//!
-//! A single-lane kernel ([`MirKernelSignature::is_single_lane_form`]: no
-//! `thread lane` loop, one sequential lane) has no lane and no grid guard, so
-//! no index is proven by the lane binders. It still gets a proof: every index
-//! is unproven except a literal or counter coordinate (below), so its unproven
-//! indexes are checked at run time through the same fault sites as a lane
-//! kernel's, as the checker's WARN033 promises.
-//!
-//! # Literal coordinates and sequential counters
-//!
-//! As the checker proves them, in every kernel form: a coordinate that is an
-//! integer constant `0 <= n < e` on an axis of literal extent `e`, and a
-//! coordinate read from a sequential counter (a `for from t at [i]` loop with
-//! no `thread lane`) whose every read lies below the axis extent (see
-//! the `counter` submodule).
+//! Symbolic evaluation follows only single definitions, has a depth limit, and treats unsupported
+//! arithmetic as opaque. This loses proof precision rather than inventing a bound for a recognized
+//! tensor access. Unsupported function forms, unrecognized places, and unresolved tensor types can
+//! nevertheless produce empty results: emptiness is not a general safety certificate. Callers must
+//! establish the supported ABI and projection forms separately. `lane_index_write_map.rs` reuses
+//! the expression machinery for transfer ranges; those maps do not replace any of these device
+//! guards.
 
 use std::collections::BTreeMap;
 
@@ -70,46 +43,61 @@ use super::signature::ParameterAliases;
 #[path = "lane_index_counter.rs"]
 mod counter;
 
-/// One axis extent of a tensor type: a literal, or a symbolic dimension named
-/// by its interned index expression.
+/// A deliberately small expression language for comparing index and shape expressions.
+///
+/// `Dim` holds an index-arena ID from the proof's validation context, not a runtime extent value.
+/// Equality is structural except for the explicit folding and row-major simplification below.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Sym {
+    /// The recognized lane parameter, before any local definition overrides it.
     Lane,
+    /// Signed integer used for literals and folded arithmetic/product factors.
     Const(i64),
+    /// Identity of a nonliteral tensor axis in the matching index arena.
     Dim(u32),
+    /// An addition not reduced by the row-major identity.
     Add(Box<Sym>, Box<Sym>),
+    /// A product; guard comparisons later sort its factors.
     Mul(Box<Sym>, Box<Sym>),
+    /// A symbolic quotient, without general algebraic normalization.
     Div(Box<Sym>, Box<Sym>),
+    /// A symbolic remainder used to recognize inner lane coordinates.
     Mod(Box<Sym>, Box<Sym>),
+    /// Unsupported, multiply written, over-depth, or otherwise unresolved input.
     Opaque,
 }
 
-/// Which `Index` form needs a fault site: a tensor parameter and whether the
-/// index is stored through or loaded from.
+/// A tensor fault-site identity shared by accesses with the same parameter and direction.
+///
+/// It does not identify an individual instruction or index expression. See
+/// [`LaneIndexProof::unproven`] for ordering and [`LaneIndexProof::guards`] for per-access checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UnprovenIndex {
-    /// The tensor parameter local the index addresses.
+    /// Tensor parameter local in the analyzed function, after parameter-alias resolution.
     pub tensor: MirLocalId,
     /// `true` for a store destination, `false` for a load.
     pub store: bool,
 }
 
-/// The run-time index operand of a register-vector projection that needs a
-/// fatal bounds-fault site. Equal operands share one site because all such
-/// faults have the same fatal identity and are resolved by lowest lane.
+/// An operand-based fatal bounds-fault site for a vector or fixed-array projection.
+///
+/// Equal operands share one site even when used on different containers; widths/capacities remain
+/// per-access checks in the emitter. This is function-local MIR identity, not a source location.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnprovenVectorIndex {
-    /// The index operand used by each guarded vector projection in this form.
+    /// Index operand shared by the guarded projections represented by this site.
     pub index: MirOperand,
 }
 
-/// One device bounds compare an unproven `Index` place needs.
+/// One required device comparison; every returned guard must pass before the access.
+///
+/// Consumers compare unsigned values so negative signed coordinates also fault. A guard describes
+/// operands only: the emitter supplies the comparison, fault recording, and control flow.
 #[derive(Debug, Clone, PartialEq)]
 pub enum IndexGuard {
-    /// The flat index against the tensor's element count (through unsigned,
-    /// so a negative index trips too).
+    /// Compare the payload's flat index with the addressed tensor's runtime element count.
     Flat(MirOperand),
-    /// The coordinate of an axis `>= 1` against that axis's extent.
+    /// Compare an inner-axis coordinate (axis one or later) with its extent.
     Axis {
         /// The coordinate operand.
         coordinate: MirOperand,
@@ -118,14 +106,17 @@ pub enum IndexGuard {
     },
 }
 
-/// A hashable identity of a place base.
+/// Function-local storage identity, keeping local and temporary namespaces distinct.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum BaseKey {
+    /// Numeric `MirLocalId` in this function.
     Local(u32),
+    /// Numeric `MirTempId` in this function.
     Temp(u32),
 }
 
 impl BaseKey {
+    /// Preserve the storage namespace while discarding the wrapper type.
     pub(super) fn of(base: &MirPlaceBase) -> Self {
         match base {
             MirPlaceBase::Local(local) => Self::Local(local.0),
@@ -143,13 +134,16 @@ pub(super) fn operand_key(operand: &MirOperand) -> Option<BaseKey> {
     }
 }
 
-/// How many times each local or temp is written, and the single defining value.
+/// Whole-function write summary; a retained value is usable only if its key is absent from `multi`.
 struct Defs<'a> {
+    /// First projection-free assignment available for symbolic expansion.
     single: BTreeMap<BaseKey, &'a crate::MirValue>,
+    /// Bases with repeated writes, projected writes, or non-assignment destinations.
     multi: std::collections::BTreeSet<BaseKey>,
 }
 
 impl<'a> Defs<'a> {
+    /// Invalidate expansion for partial writes and values produced by calls or construction.
     fn note(&mut self, place: &MirPlace, value: Option<&'a crate::MirValue>) {
         let base = BaseKey::of(&place.base);
         match value {
@@ -163,29 +157,38 @@ impl<'a> Defs<'a> {
     }
 }
 
-/// The proof state for one lane-form function.
+/// Borrowed guard-analysis state for one guarded lane function, single-lane function, or helper.
+///
+/// Construct with [`Self::new`] for ABI recognition or [`Self::for_helper`] to omit lane facts. The
+/// function and validation arenas must describe the same MIR snapshot; construction does not
+/// validate control-flow dominance, semantic carriers, or the launcher's output-cover obligation.
 pub struct LaneIndexProof<'a> {
+    /// Immutable function whose local/temp IDs all analysis keys refer to.
     function: &'a MirFunction,
+    /// Matching type, index, layout, and record-field metadata.
     validation: &'a MirValidationContext<'a>,
+    /// Whole-function definitions, not a cross-block SSA map.
     defs: Defs<'a>,
+    /// Resolves local tensor copies back to their declaring parameters.
     aliases: ParameterAliases<'a>,
-    /// The lane-form kernel's lane id, or `None` for a whole-grid reduction
-    /// term (which has no grid guard).
+    /// Lane ID for a recognized entry guard; `None` for single-lane functions and helper proofs.
     lane: Option<MirLocalId>,
-    /// Factors of the grid guard total, sorted.
+    /// Sorted guard-total factors; empty when no lane guard was used.
     guard_factors: Vec<Sym>,
-    /// The sequential counters every read of which lies below each listed
-    /// bound (see the `counter` submodule).
+    /// The sequential counters every read of which lies below each listed bound (see the `counter`
+    /// submodule).
     counters: BTreeMap<BaseKey, std::collections::BTreeSet<Sym>>,
 }
 
-/// The `Index`-bearing places of a function, with whether each is a store.
+/// Projection-bearing places in visitor order, including checker-proven indexes.
 #[derive(Default)]
 struct IndexPlaces {
+    /// Owned place and `true` for an assignment destination; visitor-read places use `false`.
     found: Vec<(MirPlace, bool)>,
 }
 
 impl MirVisitor for IndexPlaces {
+    // Assignment destinations need store identity, but their index operands are still reads.
     fn visit_stmt(&mut self, stmt: &MirStatement) {
         if let MirStatementKind::Assign { place, value } = &stmt.kind {
             if place.projections.iter().any(|projection| {
@@ -221,6 +224,7 @@ impl MirVisitor for IndexPlaces {
     }
 }
 
+/// Include call and alternate-exit destinations so symbolic expansion cannot reuse a stale value.
 fn collect_writes(function: &MirFunction) -> Defs<'_> {
     let mut writes = Defs {
         single: BTreeMap::new(),
@@ -255,12 +259,15 @@ fn collect_writes(function: &MirFunction) -> Defs<'_> {
 }
 
 impl<'a> LaneIndexProof<'a> {
-    /// The proof state of `function`: a guarded lane-form kernel, or a
-    /// single-lane kernel (no lane: only literal and counter coordinates are
-    /// proven).
-    /// `None` for any other function (a lane-form kernel whose grid guard is
-    /// not the entry block's branch, such as a whole-grid reduction): such a
-    /// kernel carries no fault sites.
+    /// Recognize the entry shape and collect definitions, aliases, and sequential-counter bounds.
+    ///
+    /// With a lane parameter, the first block must branch on a single-definition `lane >= total`
+    /// condition whose true target is an empty `Return(None)` block. Without one, the signature's
+    /// single-lane predicate must accept the function. `validation` must belong to `function`.
+    ///
+    /// Returns `None` for unsupported function/guard shapes or missing entry/exit blocks. This is
+    /// an applicability result, not a diagnostic or proof that the rejected function is safe.
+    /// Accepted functions still rely on lowered control-flow invariants outside this recognizer.
     #[must_use]
     pub fn new(
         function: &'a MirFunction,
@@ -297,6 +304,7 @@ impl<'a> LaneIndexProof<'a> {
             return None;
         };
         let exit = function.block_by_id(*then_block)?;
+        // Only the canonical no-work return arm establishes the continuing path's lane bound.
         if !exit.statements.is_empty()
             || !matches!(exit.terminator.kind, MirTerminatorKind::Return(None))
         {
@@ -317,10 +325,12 @@ impl<'a> LaneIndexProof<'a> {
         Some(proof)
     }
 
-    /// The proof state of a whole-grid reduction's term or group-key helper.
-    /// The helper has no lane and no grid guard. Checker-carried `ProvenIndex`
-    /// reads remain proven; without that carrier, only a literal or sequential
-    /// counter proves a coordinate. Other reads need the kernel's bounds compare.
+    /// Analyze a reduction term or group-key helper without requiring a kernel entry shape.
+    ///
+    /// The caller supplies a function and its matching validation tables. No lane is recognized,
+    /// even if a lane-mode parameter exists. Checker-carried `ProvenIndex`, literal coordinates,
+    /// and sequential counters can still suppress guards. Other recognized accesses require
+    /// comparisons supplied by the enclosing kernel; this method allocates no fault resources.
     #[must_use]
     pub fn for_helper(function: &'a MirFunction, validation: &'a MirValidationContext<'a>) -> Self {
         let mut proof = Self {
@@ -354,6 +364,7 @@ impl<'a> LaneIndexProof<'a> {
         (self.eval_operand(lhs, 0) == Sym::Lane).then(|| self.eval_operand(rhs, 0))
     }
 
+    /// Follow single-definition copies; unknown inputs and chains deeper than 64 become opaque.
     fn eval_operand(&self, operand: &MirOperand, depth: u32) -> Sym {
         if depth > 64 {
             return Sym::Opaque;
@@ -374,6 +385,7 @@ impl<'a> LaneIndexProof<'a> {
         }
     }
 
+    /// Recognize only arithmetic needed by lane linearization and parameter tensor extents.
     fn eval_value(&self, kind: &MirValueKind, depth: u32) -> Sym {
         match kind {
             MirValueKind::Operand(operand) => self.eval_operand(operand, depth),
@@ -383,17 +395,24 @@ impl<'a> LaneIndexProof<'a> {
                 if lhs == Sym::Opaque || rhs == Sym::Opaque {
                     return Sym::Opaque;
                 }
-                // Constants fold, so a literal coordinate list recombines to
-                // literals the per-axis proof can read.
+                // Constants fold, so a literal coordinate list recombines to literals the per-axis
+                // proof can read.
                 if let (Sym::Const(a), Sym::Const(b)) = (&lhs, &rhs) {
                     match op {
                         MirBinOp::Add => return a.checked_add(*b).map_or(Sym::Opaque, Sym::Const),
+                        MirBinOp::Sub => return a.checked_sub(*b).map_or(Sym::Opaque, Sym::Const),
                         MirBinOp::Mul => return a.checked_mul(*b).map_or(Sym::Opaque, Sym::Const),
                         _ => {}
                     }
                 }
                 match op {
                     MirBinOp::Add => simplify_add(lhs, rhs),
+                    MirBinOp::Sub => match rhs {
+                        Sym::Const(value) => value
+                            .checked_neg()
+                            .map_or(Sym::Opaque, |offset| simplify_add(lhs, Sym::Const(offset))),
+                        _ => Sym::Opaque,
+                    },
                     MirBinOp::Mul => Sym::Mul(Box::new(lhs), Box::new(rhs)),
                     MirBinOp::Div => Sym::Div(Box::new(lhs), Box::new(rhs)),
                     MirBinOp::Mod => Sym::Mod(Box::new(lhs), Box::new(rhs)),
@@ -428,24 +447,28 @@ impl<'a> LaneIndexProof<'a> {
         tensor_type_dims(param.ty, self.validation)
     }
 
-    /// Whether the `Index` place `place` (a store when `store`) is in range
-    /// for every lane that passed the grid guard.
+    /// Whether [`Self::guards`] returns no checks for this access (`store` selects a write).
+    ///
+    /// Callers must first establish a supported tensor-parameter access. Unrecognized places also
+    /// return `true`; this predicate is not a general verifier for arbitrary MIR places.
     #[must_use]
     pub fn is_proven(&self, place: &MirPlace, store: bool) -> bool {
         self.guards(place, store).is_empty()
     }
 
-    /// The bounds compares `place` needs; empty when it is proven.
+    /// Select comparisons for a supported tensor-parameter place, resolving parameter aliases.
+    ///
+    /// `store` is `true` for a write. A leading `ProvenIndex` is trusted without re-deriving its
+    /// semantic proof. An empty vector means either no guards are needed or the place was outside
+    /// the recognized projection/type forms; callers must distinguish applicability themselves. No
+    /// MIR is changed and no diagnostics or fault sites are emitted.
     #[must_use]
     pub fn guards(&self, place: &MirPlace, store: bool) -> Vec<IndexGuard> {
         let Some((tensor, index)) = self.addressed_tensor(place) else {
             return Vec::new();
         };
-        // The checker proved every coordinate of this access against its own
-        // axis (`ProvenIndex`, need): it is in range for any lane, so
-        // it needs no compare and no fault site. The proof is read, never
-        // re-derived; an access without it falls through to the structural
-        // analysis below.
+        // The upstream per-axis carrier survives lowering specifically so this phase need not
+        // repeat interval analysis. Ordinary Index projections still require structural analysis.
         if place
             .projections
             .first()
@@ -456,10 +479,15 @@ impl<'a> LaneIndexProof<'a> {
         self.index_guards(tensor, index, store)
     }
 
-    /// The bounds compares an `Index` of tensor parameter `tensor` at flat
-    /// `index` needs (a store when `store`); empty when it is proven. A view
-    /// read that addresses its base parameter's shape asks this before the
-    /// view is resolved onto the base.
+    /// Select guards for flat `index` in the declared shape of tensor parameter `tensor`.
+    ///
+    /// `tensor` must be a parameter ID, not an unresolved alias. `store` permits a flat lane write
+    /// to rely on the launcher's output-cover check; reads require matching grid extent factors. A
+    /// view resolver can query this before mapping view coordinates onto the base parameter.
+    ///
+    /// Returned inner-axis guards precede any flat guard. Empty means a structural proof succeeded
+    /// or the tensor shape could not be resolved, not that arbitrary input was validated. No
+    /// checker carrier is consulted because this API receives an operand rather than a projection.
     #[must_use]
     pub fn index_guards(
         &self,
@@ -478,6 +506,7 @@ impl<'a> LaneIndexProof<'a> {
             return Vec::new();
         }
         if self.eval_operand(index, 0) == Sym::Lane {
+            // Writes use the dispatcher's separate shape-cover law; reads cannot assume it.
             if store || covers_grid {
                 return Vec::new();
             }
@@ -503,9 +532,11 @@ impl<'a> LaneIndexProof<'a> {
         guards
     }
 
-    /// The per-axis coordinates (and, for axes `>= 1`, the extent operand) of
-    /// the row-major recombination `index` is, for a tensor of axis extents
-    /// `dims`; `None` for rank 1 or when `index` is not that recombination.
+    /// Recover declaration-order coordinates from `index` for the tensor dimensions `dims`.
+    ///
+    /// Each result pairs a coordinate with its recombination extent operand; axis zero uses
+    /// `None` because no leading stride multiplies it. Returns `None` for rank below two or any
+    /// expression that does not match the exact row-major add/multiply shape and extent order.
     fn coordinates(
         &self,
         index: &MirOperand,
@@ -519,6 +550,8 @@ impl<'a> LaneIndexProof<'a> {
         for axis in (1..dims.len()).rev() {
             let (scaled, coordinate) = self.binary_parts(&current, |op| op == MirBinOp::Add)?;
             let (prefix, extent) = self.binary_parts(&scaled, |op| op == MirBinOp::Mul)?;
+            // An arbitrary linear expression is not evidence of source coordinates: its stride
+            // must be the addressed tensor's own axis extent before per-axis checks are meaningful.
             if self.eval_operand(&extent, 0) != dims[axis] {
                 return None;
             }
@@ -546,9 +579,10 @@ impl<'a> LaneIndexProof<'a> {
         wanted(*op).then(|| (lhs.clone(), rhs.clone()))
     }
 
-    /// Whether the lane binders bound coordinate `coordinate` of axis `axis`
-    /// in `[0, extent)`: axis `k` is `(lane / e_(k+1) / ... / e_(N-1)) % e_k`
-    /// (axis 0 without the `%`, in range only when the tensor covers the grid).
+    /// Accept literals, bounded counters, or the canonical lane coordinate of this axis.
+    ///
+    /// Lane axis `k` is `(lane / e_(N-1) / ... / e_(k+1)) % e_k`, matching lowering's division
+    /// order. Axis zero omits the remainder and requires the tensor to cover the grid.
     fn axis_proven(
         &self,
         axis: usize,
@@ -574,8 +608,8 @@ impl<'a> LaneIndexProof<'a> {
         self.eval_operand(coordinate, 0) == expected
     }
 
-    /// Whether `operand` reads (directly or through single-definition copies)
-    /// a sequential counter bounded by `extent`.
+    /// Whether `operand` reads (directly or through single-definition copies) a sequential counter
+    /// bounded by `extent`.
     fn counter_below(&self, operand: &MirOperand, extent: &Sym) -> bool {
         let mut current = operand;
         for _ in 0..64 {
@@ -600,10 +634,9 @@ impl<'a> LaneIndexProof<'a> {
         false
     }
 
-    /// The tensor parameter and the index operand of a tensor access. A
-    /// vector-element tensor may then have a constant `VectorLane` or one
-    /// run-time vector `Index`; those projections do not change which tensor
-    /// coordinate is bounds-checked. `None` for other places.
+    /// The tensor parameter and the index operand of a tensor access. A vector-element tensor may
+    /// then have a constant `VectorLane` or one run-time vector `Index`; those projections do not
+    /// change which tensor coordinate is bounds-checked. `None` for other places.
     fn addressed_tensor<'p>(&self, place: &'p MirPlace) -> Option<(MirLocalId, &'p MirOperand)> {
         let (MirProjection::Index(index) | MirProjection::ProvenIndex(index), rest) =
             place.projections.split_first()?
@@ -617,10 +650,9 @@ impl<'a> LaneIndexProof<'a> {
             rest,
             [MirProjection::Index(_) | MirProjection::ProvenIndex(_)]
         );
-        // A record-element tensor read in place: one field of the element,
-        // then optionally an element of a fixed-array field or a lane of a
-        // vector field. The tensor coordinate is the only index checked here;
-        // a run-time fixed-array index is its own site (below).
+        // A record-element tensor read in place: one field of the element, then optionally an
+        // element of a fixed-array field or a lane of a vector field. The tensor coordinate is the
+        // only index checked here; a run-time fixed-array index is its own site (below).
         let record_field = matches!(
             rest,
             [MirProjection::Field(_)]
@@ -642,8 +674,11 @@ impl<'a> LaneIndexProof<'a> {
         Some((local, index))
     }
 
-    /// Every distinct unproven index form of the kernel, in tensor-parameter
-    /// order, loads before stores.
+    /// Return one site form per unproven `(tensor parameter, load/store)` pair.
+    ///
+    /// Forms are sorted by parameter declaration order, loads before stores for each parameter.
+    /// Distinct index expressions on that pair share a site; [`Self::guards`] still checks each
+    /// access. Empty means no recognized tensor access needs a site, not full function validation.
     #[must_use]
     pub fn unproven(&self) -> Vec<UnprovenIndex> {
         let mut places = IndexPlaces::default();
@@ -667,13 +702,17 @@ impl<'a> LaneIndexProof<'a> {
                 .position(|param| param.local == local)
                 .unwrap_or(usize::MAX)
         };
+        // Fault-resource numbering follows parameter order, not the numeric allocation of locals.
         forms.sort_by_key(|form| (order(form.tensor), form.store));
         forms
     }
 }
 
-/// The unproven index forms of `function`; empty for a kernel that is neither
-/// guarded lane form nor single-lane form.
+/// Recognize `function` with [`LaneIndexProof::new`] and return its tensor fault-site forms.
+///
+/// Requires the matching validation tables. Ordering/deduplication follow
+/// [`LaneIndexProof::unproven`]. Empty also represents an unsupported function form, so callers
+/// must not interpret it as proof that all possible indexes are in range.
 #[must_use]
 pub fn unproven_indexes(
     function: &MirFunction,
@@ -682,10 +721,15 @@ pub fn unproven_indexes(
     LaneIndexProof::new(function, validation).map_or_else(Vec::new, |proof| proof.unproven())
 }
 
-/// The distinct run-time register-vector indexes of a guarded lane-form or
-/// single-lane kernel, in first-use MIR order. A vector projection has no
-/// tensor element-count resource; its width is known from the vector type and
-/// the backend compares the operand directly with that width.
+/// Collect operand-based vector and fixed-array fault sites in first-use MIR visitor order.
+///
+/// Requires the function's matching type/layout/record-field tables. Equal operands share a site.
+/// Device-vector `Index` and `ProvenIndex` projections are collected; fixed arrays of literal
+/// capacity omit `ProvenIndex` and directly in-range signed/unsigned literals. Each access still
+/// uses its own width/capacity in the emitter, with no tensor count resource for that projection.
+///
+/// Empty also represents rejection by [`LaneIndexProof::new`] or unresolved projection types. This
+/// collection does not validate a function or establish bounds for omitted unknown types.
 #[must_use]
 pub fn unproven_vector_indexes(
     function: &MirFunction,
@@ -707,10 +751,13 @@ pub fn unproven_vector_indexes(
         .collect()
 }
 
-/// The register-vector `Index` operands found while walking one function.
+/// Vector and fixed-array index operands found while walking one function's projection types.
 struct VectorIndexPlaces<'a, 'v> {
+    /// Source of local and temporary base types.
     function: &'a MirFunction,
+    /// Layout and field metadata for projection-by-projection type recovery.
     validation: &'a MirValidationContext<'v>,
+    /// First-use order, deduplicated by operand equality across containers.
     found: Vec<MirOperand>,
 }
 
@@ -734,10 +781,9 @@ impl MirVisitor for VectorIndexPlaces<'_, '_> {
             {
                 self.found.push(index.clone());
             }
-            // An element of a fixed-array record field: the run-time index is
-            // compared with the field's literal capacity, the same fatal
-            // identity as a register-vector index. A literal inside the
-            // capacity is proven by value; a checker-proven coordinate
+            // An element of a fixed-array record field: the run-time index is compared with the
+            // field's literal capacity, the same fatal identity as a register-vector index. A
+            // literal inside the capacity is proven by value; a checker-proven coordinate
             // (`ProvenIndex`) needs no site.
             if let (Some(base_ty), MirProjection::Index(index)) = (ty, projection)
                 && let Some(capacity) = fixed_array_capacity(base_ty, self.validation)
@@ -752,9 +798,10 @@ impl MirVisitor for VectorIndexPlaces<'_, '_> {
     }
 }
 
-/// The type after an index or constant vector-lane projection. Other
-/// projections stop this small shape walk; the lane backends only admit the
-/// supported vector/index projection forms they can emit.
+/// Follow aliases and one tensor, vector, fixed-array, or record-field projection.
+///
+/// Unsupported projections and absent field metadata return `None`, stopping subsequent type
+/// recognition. Alias acyclicity and valid arena IDs are upstream type-table invariants.
 fn projected_index_type(
     ty: MirType,
     projection: &MirProjection,
@@ -827,8 +874,7 @@ fn literal_in_capacity(index: &MirOperand, capacity: u64) -> bool {
     }
 }
 
-/// Whether `coordinate` is a literal `n` with `0 <= n < extent` on a literal
-/// `extent`.
+/// Whether `coordinate` is a literal `n` with `0 <= n < extent` on a literal `extent`.
 fn literal_in_range(coordinate: &Sym, extent: &Sym) -> bool {
     matches!((coordinate, extent), (Sym::Const(n), Sym::Const(e)) if (0..*e).contains(n))
 }
@@ -846,7 +892,9 @@ fn simplify_add(lhs: Sym, rhs: Sym) -> Sym {
     Sym::Add(Box::new(lhs), Box::new(rhs))
 }
 
-/// The multiplicative factors of `sym`, constants folded into one, sorted.
+/// Sort product factors for shape equality, combining literals with saturating multiplication.
+///
+/// This is not an overflow check; callers rely on admitted shape/guard products being meaningful.
 fn factors(sym: &Sym) -> Vec<Sym> {
     fn collect(sym: &Sym, out: &mut Vec<Sym>, constant: &mut i64) {
         match sym {
@@ -868,6 +916,7 @@ fn factors(sym: &Sym) -> Vec<Sym> {
     out
 }
 
+/// Normalize a dimension list like `factors`, without building a product expression first.
 fn factor_product(dims: &[Sym]) -> Vec<Sym> {
     let mut out = Vec::new();
     let mut constant = 1_i64;
@@ -884,8 +933,11 @@ fn factor_product(dims: &[Sym]) -> Vec<Sym> {
     out
 }
 
-/// The axis extents of a tensor type: literals as constants, anything else as
-/// a symbolic dimension. `None` when `ty` is not a ranked tensor.
+/// Resolve tensor aliases to declaration-order dimensions in the validation context's index arena.
+///
+/// Rank-one shapes use one dimension; tuples preserve each axis. Nonliteral dimensions retain their
+/// index IDs. `None` means a non-tensor type or a literal too large for signed symbolic arithmetic.
+/// Alias acyclicity is assumed rather than checked here.
 fn tensor_type_dims(ty: MirType, validation: &MirValidationContext<'_>) -> Option<Vec<Sym>> {
     match validation.types.get(ty.semantic_id()) {
         Type::Tensor(_, shape) => match validation.types.get_index(*shape) {
@@ -897,9 +949,9 @@ fn tensor_type_dims(ty: MirType, validation: &MirValidationContext<'_>) -> Optio
                     _ => Some(Sym::Dim(dim.0)),
                 })
                 .collect(),
-            // A rank-1 dynamic extent (a generic helper formal that kept its
-            // size parameter after specialization) is one opaque dimension:
-            // an unproven read of it faults, like any other dynamic bound.
+            // A rank-1 dynamic extent (a generic helper formal that kept its size parameter after
+            // specialization) is one opaque dimension: an unproven read of it faults, like any
+            // other dynamic bound.
             _ => Some(vec![Sym::Dim(shape.0)]),
         },
         Type::Alias(_, target) => tensor_type_dims(MirType::semantic(*target), validation),
@@ -909,4 +961,9 @@ fn tensor_type_dims(ty: MirType, validation: &MirValidationContext<'_>) -> Optio
 
 #[path = "lane_index_write_map.rs"]
 mod write_map;
+/// Transfer-slice facts and recognition owned by `lane_index_write_map.rs`.
 pub use write_map::{LaneWriteMap, LaneWriteSelector, lane_write_maps};
+
+#[path = "lane_index_read_map.rs"]
+mod read_map;
+pub use read_map::{LaneReadMap, lane_identity_sum, lane_read_maps};

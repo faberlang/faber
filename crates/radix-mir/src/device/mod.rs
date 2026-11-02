@@ -1,13 +1,24 @@
-//! Shared MIR device roles and device-safe lowerability gate.
+//! Shared device identity, composition checks, and conservative MIR lowerability policy.
 //!
-//! TARGET: device-facing MIR consumers (`metal-text`, future `wgsl-text`,
-//! NVVM/PTX, and LLVM's device-entry proof comments).
+//! HIR-derived definition roles and explicit per-function metadata enter through `roles`; consumers
+//! must keep them in the same identity namespace as the MIR program. A role describes device work,
+//! not necessarily a launchable entry: visibility and metadata determine launch admission
+//! separately. `safe` classifies validated MIR with its validation/layout context and device facts,
+//! returning lowerability gaps for unsupported host-only or device shapes before target-specific
+//! emission. Passing that gate does not prove backend availability or successful device execution.
 //!
-//! WHY: device roles were first extracted inside `llvm_text`, while `metal_text`
-//! carried a duplicate role context and local rejection policy. MIR GPU Stage 1
-//! hoists the role context and adds one conservative pre-emission gate so
-//! device emitters reject host-only MIR shapes before target-specific printing.
+//! `companion` owns the primal-to-derivative relation map; the lossless row and selection types are
+//! defined in `crate::device_semantics`. `fragments` reports calls or symbols left after
+//! composition for role-aware validation and emission guards. Missing roles cannot be reconstructed
+//! by those guards; callers must carry them across lowering and linking. CFG pattern matching lives
+//! in `crate::control`, composition in `radix-mir-lower`, and launch/resource construction in
+//! `crate::device_program`, not in this facade.
+//!
+//! These APIs inspect or construct in-memory facts; they do not launch kernels, invoke toolchains,
+//! or write files. Rejection is returned as gap/error data except for the explicitly panicking
+//! companion insertion convenience method. Each re-export retains its owning module's contract.
 
+/// Lossless relation rows and derivative selections owned by `crate::device_semantics`.
 pub use crate::device_semantics::{
     LosslessMirCompanionEntry, MirCompanionSelectedInput, MirCompanionSelectedOutput,
 };
@@ -17,12 +28,16 @@ mod fragments;
 mod roles;
 mod safe;
 
+/// Owned companion map, compact routing rows, derivative kinds, and insertion errors.
 pub use companion::*;
+/// Composition-survivor records, stable issue identity, and role-aware rejection scans.
 pub use fragments::{
     FragmentSurvivor, FragmentSurvivorKind, NUCLEUM_FRAGMENT_SURVIVED,
     first_surviving_fragment_call, reject_nucleum_fragment_survivors, surviving_nucleum_fragments,
 };
+/// Device roles, metadata contexts, and HIR/imported-entry role selection, defined in `roles`.
 pub use roles::*;
+/// Conservative lowerability classifiers for ordinary and target-entry policy, defined in `safe`.
 pub use safe::*;
 
 #[cfg(test)]

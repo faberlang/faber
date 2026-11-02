@@ -29,6 +29,7 @@ impl KeywordSurface for LaSurface {
             TypeBindingKind::Primitive(Primitive::Numerus) => "numerus",
             TypeBindingKind::TrappingWord => "exactus",
             TypeBindingKind::SaturatingWord => "saturatus",
+            TypeBindingKind::ModularWord => "modulus",
             TypeBindingKind::Collection(CollectionKind::Lista) => "lista",
             other => panic!("unexpected type binding: {other:?}"),
         }
@@ -47,11 +48,19 @@ impl KeywordSurface for EnSurface {
         }
     }
 
+    fn contextual_keyword(&self, latin_key: &'static str) -> &str {
+        match latin_key {
+            "modulus" => "wrapping",
+            other => other,
+        }
+    }
+
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
             TypeBindingKind::Primitive(Primitive::Numerus) => "int",
             TypeBindingKind::TrappingWord => "trapping",
             TypeBindingKind::SaturatingWord => "saturating",
+            TypeBindingKind::ModularWord => "wrapping",
             TypeBindingKind::Collection(CollectionKind::Lista) => "list",
             other => panic!("unexpected type binding: {other:?}"),
         }
@@ -66,6 +75,11 @@ struct Fixture {
     /// `saturating<u8, 0 … 255>`: the whole width, so the witness is the bare
     /// policy word and only the authored form keeps the range.
     saturating_word: TypeId,
+    /// `wrapping<u32, 0 ‥ 6>`: the third policy word, with witness ends `0..=5`.
+    wrapping_cell: TypeId,
+    /// `trapping<u64, 1 … 18446744073709551615>` (written `1‥∞`): the witness
+    /// ends touch the top of the width, so no exclusive spelling exists.
+    top_u64_cell: TypeId,
     /// `list<int, size 1 … 8>`.
     ranged_list: TypeId,
     /// `list<int, size 1 … ∞>`.
@@ -78,6 +92,13 @@ impl Fixture {
         let mut types = TypeTable::new();
         let trapping_cell = types.ranged_int(IntPolicy::Trapping, NumericWidth::I32, -2, 2);
         let saturating_word = types.ranged_int(IntPolicy::Saturating, NumericWidth::U8, 0, 255);
+        let wrapping_cell = types.ranged_int(IntPolicy::Wrapping, NumericWidth::U32, 0, 5);
+        let top_u64_cell = types.ranged_int(
+            IntPolicy::Trapping,
+            NumericWidth::U64,
+            1,
+            i128::from(u64::MAX),
+        );
         let plain_int = types.primitive(Primitive::Numerus);
         let ranged_list = types.ranged_array(plain_int, 1, Some(8));
         let open_list = types.ranged_array(plain_int, 1, None);
@@ -86,6 +107,8 @@ impl Fixture {
             interner: Interner::new(),
             trapping_cell,
             saturating_word,
+            wrapping_cell,
+            top_u64_cell,
             ranged_list,
             open_list,
             plain_int,
@@ -233,6 +256,39 @@ fn authored_exclusive_and_named_bounds_print_space_padded() {
             )
             .expect("renders"),
         "trapping<i32, 0 ‥ W>"
+    );
+}
+
+/// A wrapping cell prints the third policy word with its padded half-open
+/// range: `0 ‥ 6` for the witness ends `0..=5`.
+#[test]
+fn canonical_wrapping_policy_prints_space_padded() {
+    let fx = Fixture::new();
+    let codegen = fx.codegen();
+    assert_eq!(
+        codegen.type_to_faber(fx.wrapping_cell, &FxHashMap::default(), &EnSurface),
+        "wrapping<u32, 0 ‥ 6>"
+    );
+    assert_eq!(
+        codegen.type_to_faber(fx.wrapping_cell, &FxHashMap::default(), &LaSurface),
+        "modulus<u32, 0 ‥ 6>"
+    );
+}
+
+/// A range whose witness ends touch the top of the width (`1‥∞` over `u64`)
+/// has no exclusive spelling: the fallback printer keeps the inclusive glyph
+/// instead of printing a `hi + 1` end the width could not store.
+#[test]
+fn the_u64_top_fallback_prints_the_inclusive_glyph() {
+    let fx = Fixture::new();
+    let codegen = fx.codegen();
+    assert_eq!(
+        codegen.type_to_faber(fx.top_u64_cell, &FxHashMap::default(), &EnSurface),
+        "trapping<u64, 1 … 18446744073709551615>"
+    );
+    assert_eq!(
+        codegen.type_to_faber(fx.top_u64_cell, &FxHashMap::default(), &LaSurface),
+        "exactus<u64, 1 … 18446744073709551615>"
     );
 }
 

@@ -1,26 +1,28 @@
-//! Shared fab text-literal byte rendering for MIR text backends.
+//! Decode preserved Faber text payloads for emitters that need literal contents.
 //!
-//! The lexer preserves a fab `textus` literal's source escapes verbatim in
-//! the interner payload. HIR-direct Rust emit re-processes those escapes at
-//! rustc time, but raw-byte backends (LLVM text globals, Wasm linear-memory
-//! literal tables) must decode the payload to real bytes before emission.
+//! The input is the raw interner payload without source delimiters, not a target-language quoted
+//! string. The owned output is decoded UTF-8 text, possibly containing NUL; target quoting and
+//! byte layout remain the emitter's responsibility. The C emitter also uses this for literal
+//! fragments of interpolation. No interner or other side table is accessed here.
 //!
-//! The function is deliberately pure so every MIR text backend can share one
-//! decoding authority (lifted from the LLVM leaf; WE2-flagged shared-hub change
-//! landing with W11). The `\u{H…}` scalar escape goes through the lexer's
-//! decoder, so the accepted forms cannot drift from the typechecker's.
+//! This is a permissive, pure renderer, not source validation: unknown escapes and malformed
+//! Unicode prefixes are retained rather than diagnosed. Unicode scalar acceptance is delegated
+//! to `radix_lexer::textus_literal::try_decode_textus_literal`; delimiter-specific validation
+//! belongs upstream. There is no I/O, shared state mutation or process execution.
 
 use radix_lexer::textus_literal::try_decode_textus_literal;
 
-/// Decode the C-style escapes a fab `textus` literal keeps verbatim in its
-/// interner payload.
+/// Decode one layer of escapes from a raw `textus` payload into an owned string.
 ///
-/// Handles the escapes a Rust string literal accepts (`\\`, `\"`, `\'`,
-/// `\n`, `\t`, `\r`) plus `\u{H…}` (a NUL byte is written `\u{0}`), and also
-/// decodes a literal's own delimiter: `\»` in a `«…»` block, ``\` `` in a
-/// backtick template, matching `radix_lexer::textus_literal::decode_textus_literal`.
-/// Unknown escape pairs and a malformed `\u` are preserved verbatim so a
-/// payload that is not a working fab-to-Rust string still emits faithfully.
+/// Pass literal contents, not surrounding quotes and not an already decoded value. Empty input
+/// yields an empty string. This function accepts all supported escaped delimiters regardless of
+/// the authored delimiter and additionally decodes an escaped apostrophe.
+///
+/// Decodes `\\`, `\"`, `\'`, `\n`, `\t`, `\r`, `\»`, an escaped backtick and `\u{H…}`.
+/// Unicode acceptance uses the lexer's scalar decoder; this helper does not apply the lexer's
+/// delimiter-specific escape validation. Unknown escape pairs and malformed `\u` prefixes are
+/// retained, as is a trailing backslash. `\0` stays two characters; use `\u{0}` for NUL. Later
+/// valid escapes are still decoded after malformed prefixes. The operation returns no diagnostics.
 #[must_use]
 pub fn unescape_faber_text(raw: &str) -> String {
     let mut decoded = String::new();
@@ -44,6 +46,9 @@ pub fn unescape_faber_text(raw: &str) -> String {
             't' => decoded.push('\t'),
             'r' => decoded.push('\r'),
             'u' => match unicode_escape(&mut chars) {
+                // A rejected prefix leaves the iterator untouched, so the
+                // brace body is copied verbatim by later iterations instead
+                // of being swallowed with the backslash.
                 Some(scalar) => decoded.push(scalar),
                 None => decoded.push_str("\\u"),
             },
@@ -58,11 +63,14 @@ pub fn unescape_faber_text(raw: &str) -> String {
 
 /// Read `{H…}` after `\u`; `chars` advances only when the escape is well formed.
 fn unicode_escape(chars: &mut std::str::Chars<'_>) -> Option<char> {
-    // `{`, at most six hex digits, `}`: eight characters bound the scan.
+    // `{`, at most six hex digits, `}`: eight characters bound the scan. Work from the remaining
+    // slice so rejection leaves the iterator untouched and the caller can preserve the prefix.
     let rest = chars.as_str();
     let (close, _) = rest.char_indices().take(8).find(|&(_, ch)| ch == '}')?;
     let decoded = try_decode_textus_literal(&format!("\\u{}", &rest[..=close])).ok()?;
     *chars = rest[close + 1..].chars();
+    // An accepted `\u{…}` is exactly one scalar, so extracting after the
+    // advance cannot strand the iterator past an empty payload.
     decoded.chars().next()
 }
 

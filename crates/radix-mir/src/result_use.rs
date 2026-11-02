@@ -6,7 +6,9 @@
 //! is only sound when no same-kernel consumer reads the result by per-element
 //! index, because such a read could observe an element its owner has not
 //! written yet. This is the target-neutral proof of that condition; the
-//! backends decide separately whether the restructuring pays.
+//! backends decide separately whether the restructuring pays. The whole-row
+//! rewriters (the Metal recipe emitter and the LLVM row-softmax path) and the
+//! shared kernel-plan builder are the consumers.
 
 use crate::visit::{MirVisitor, walk_operand, walk_stmt, walk_terminator};
 use crate::{

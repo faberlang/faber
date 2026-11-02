@@ -58,6 +58,49 @@ fn a_bounded_list_conversion_with_recovery_takes_the_fallback() {
 }
 
 #[test]
+fn bounded_list_recovery_effects_sequence_sibling_conversions() {
+    let code = emitted(
+        "fn recover_left() → list<int, size 2> {\n    print \"left recovery\"\n    return [7, 8]\n}\nfn recover_right() → list<int, size 2> {\n    print \"right recovery\"\n    return [6, 5]\n}\nfn combine(list<int, size 2> left, list<int, size 2> right) → int {\n    return left.length() + right.length()\n}\nmain {\n    let list<int> left ← [1]\n    let list<int> right ← [2]\n    print combine(left ↦ list<int, size 2> ⊥ recover_left(), right ↦ list<int, size 2> ⊥ recover_right())\n}",
+    );
+    let left = code
+        .find("f_recover_left(faber_a)")
+        .unwrap_or_else(|| panic!("left recovery missing:\n{code}"));
+    let right = code
+        .find("f_recover_right(faber_a)")
+        .unwrap_or_else(|| panic!("right recovery missing:\n{code}"));
+    let combine = code
+        .find("f_combine(faber_a, faber_t2, faber_t3);")
+        .unwrap_or_else(|| panic!("ordered call missing:\n{code}"));
+    assert!(left < right && right < combine, "{code}");
+    assert!(
+        code.contains("faber_list_i64 *faber_t2 = (__extension__")
+            && code.contains("faber_list_i64 *faber_t3 = (__extension__"),
+        "both conversions are bound before the call:\n{code}"
+    );
+}
+
+#[test]
+fn conversion_recovery_effect_is_sequenced_with_its_sibling() {
+    let code = emitted(
+        "fn recover() → int {\n    print \"recovery\"\n    return 7\n}\nfn sibling() → int {\n    print \"sibling\"\n    return 8\n}\nfn combine(int left, int right) → int {\n    return left\n}\nmain {\n    print combine(\"x\" ↦ int ⊥ recover(), sibling())\n}",
+    );
+    let conversion = code
+        .find("int64_t faber_t1 = (__extension__")
+        .unwrap_or_else(|| panic!("{code}"));
+    let sibling = code
+        .find("int64_t faber_t2 = f_sibling();")
+        .unwrap_or_else(|| panic!("{code}"));
+    let combine = code
+        .find("f_combine(faber_t1, faber_t2);")
+        .unwrap_or_else(|| panic!("{code}"));
+    assert!(conversion < sibling && sibling < combine, "{code}");
+    assert!(
+        code.contains("f_recover()"),
+        "the fallback remains lazy:\n{code}"
+    );
+}
+
+#[test]
 fn a_radix_hint_reads_digits_of_that_radix() {
     let code = emitted("main {\n    print \"ff\" ↦ i32 via Hex\n}");
     assert!(code.contains("faber_try_text_int(\"ff\", 16,"), "{code}");
@@ -103,4 +146,99 @@ fn an_ascii_pack_is_the_fixed_width_radix() {
     );
     assert!(code.contains("faber_try_ascii_pack(faber_a,"), "{code}");
     assert!(code.contains(", 16, 8,"), "{code}");
+}
+
+/// `↦ d64` is the store (decimal-widths D11.7): inside a failure frame the
+/// out-of-range store leaves through the function's channel, never a
+/// silently unstored carrier (the runner's ruling for the pinned
+/// short-circuit exemplum).
+#[test]
+fn a_decimal_store_in_a_failable_function_takes_the_channel() {
+    let code = emitted(
+        "fn checked(d64 top) → bool ⇥ string {\n    return ((top + 1.0) ↦ d64) ≻ top\n}\nmain {\n    print \"ready\"\n}",
+    );
+    assert!(
+        code.contains("faber_dec_try_store(faber_dec_add("),
+        "the store range-checks the exact sum:\n{code}"
+    );
+    assert!(
+        code.contains(
+            "*faber_e = (faber_chan){true, (const void *)(\"textus to numerus conversion out of range\")}; goto faber_fail;"
+        ),
+        "{code}"
+    );
+}
+
+/// Inside a `cape` frame the failure forwards to the frame's own channel,
+/// so the handler runs. (The frame carries a failable call so the catch
+/// binding resolves; a bare conversio alone leaves it `ignotum`, which the
+/// C target refuses by name.)
+#[test]
+fn a_decimal_store_in_a_handler_forwards_to_the_local_channel() {
+    let code = emitted(
+        "fn widen(int n) → d64 ⇥ string {\n    return n ↦ d64\n}\nmain {\n    do {\n        print widen(5)\n        let d64 top ← 92233720368.54775807\n        let bool seen ← ((top + 1.0) ↦ d64) ≻ top\n        print seen\n    }\n    catch err {\n        print \"caught\"\n    }\n}",
+    );
+    assert!(
+        code.contains(
+            "= (faber_chan){true, (const void *)(\"textus to numerus conversion out of range\")}; goto faber_c"
+        ),
+        "{code}"
+    );
+    assert!(code.contains("_handler:;"), "{code}");
+}
+
+/// Without a channel the store traps with the runner's text.
+#[test]
+fn a_decimal_store_without_a_frame_traps() {
+    let code = emitted(
+        "main {\n    let d64 top ← 92233720368.54775807\n    let bool seen ← ((top + 1.0) ↦ d64) ≻ top\n    print seen\n}",
+    );
+    assert!(
+        code.contains("faber_trap(\"textus to numerus conversion out of range\")"),
+        "{code}"
+    );
+}
+
+/// A `⊥` arm recovers the failed store inline.
+#[test]
+fn a_decimal_store_recovery_takes_the_failed_store() {
+    let code = emitted(
+        "main {\n    let d64 top ← 92233720368.54775807\n    let d64 x ← (top + 1.0) ↦ d64 ⊥ (-1.0)\n    print x\n}",
+    );
+    assert!(
+        code.contains("faber_dec_try_store(faber_dec_add("),
+        "{code}"
+    );
+    assert!(code.contains(" ? faber_dec_of(faber_v"), "{code}");
+}
+
+#[test]
+fn decimal_store_recovery_effect_is_sequenced_with_its_sibling() {
+    let code = emitted(
+        "fn backup() → d64 {\n    print \"recovery\"\n    return -1.0\n}\nfn combine(d64 left, d64 right) → d64 {\n    return left + right\n}\nmain {\n    let d64 top ← 1.0\n    let d64 other ← 2.0\n    combine((top + 1.0) ↦ d64 ⊥ (backup()), other)\n}",
+    );
+    assert!(
+        code.contains("f_backup()"),
+        "the fallback remains in the store:\n{code}"
+    );
+    assert!(
+        code.contains("faber_dec faber_t1 = (__extension__"),
+        "the effectful conversion is bound before the sibling argument:\n{code}"
+    );
+    assert!(
+        code.contains("faber_dec faber_t2 = l_other; f_combine(faber_t1, faber_t2);"),
+        "the call consumes the ordered temporaries:\n{code}"
+    );
+}
+
+/// An integer `↦ d64` stores too: the scaled carrier is range-checked,
+/// never a silent scale-0 value (the runner's widen row, pinned end to end
+/// by the decimal channel exemplum).
+#[test]
+fn an_integer_wide_store_is_range_checked() {
+    let code = emitted("main {\n    let d64 x ← 92233720369 ↦ d64 ⊥ (-1.0)\n    print x\n}");
+    assert!(
+        code.contains("faber_dec_try_store(faber_dec_int((faber_i128)INT64_C(92233720369))"),
+        "{code}"
+    );
 }

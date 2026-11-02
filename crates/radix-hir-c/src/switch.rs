@@ -1,13 +1,24 @@
-//! Value dispatch (`switch` / `elige`, `discerne`) as a statement.
+//! Statement-position pattern dispatch over analyzed HIR scrutinees.
 //!
-//! The scrutinees are evaluated once, in order, into temporaries; each arm
-//! becomes one `if` / `else if` test over them and the first arm that matches
-//! runs, as in Faber. One integer subject whose arms are all literal tests
-//! becomes C's own `switch` instead, so the compiler can build a jump table
-//! for wide dispatches; its `break` closes the case, and no Faber break can
-//! be caught by it because a body holding one keeps the if-chain. Text
-//! subjects, several subjects, and every other pattern stay on the chain: C's
-//! `switch` takes neither text nor several subjects.
+//! `stmt.rs` delegates `Discerne` here; expression-position dispatch is not owned
+//! by this module. Scrutinee expressions, arm patterns, and their definition/type
+//! IDs must use the emitter's module catalogs and arenas. Scrutinees are evaluated
+//! once in source order into temporaries before any arm tests. Binding declarations
+//! appear only in their selected branch; the emitter's local table retains them by
+//! module-unique definition ID as bodies are emitted. Tests precede bindings so
+//! variant payload fields are read only after the tag matches.
+//!
+//! The default shape is a first-match `if`/`else if` chain. A conservative plan can
+//! select a C `switch` for one integer subject with disjoint literal labels and an
+//! optional final catch-all. Any source break found anywhere in an arm retains the
+//! chain, preventing C's switch from capturing a break meant for another scope.
+//! Selecting a switch permits, but does not guarantee, a host-compiler jump table.
+//!
+//! Unsupported patterns, class mismatches, and missing catalog entries return named
+//! `CodegenError` values. Failure leaves partial source/state; the enclosing emission
+//! must discard it. This module claims names and requests runtime/literal support
+//! but performs no file I/O or tool execution. `expr.rs` owns operand evaluation,
+//! `enumeration.rs` the variant catalog, and `stmt.rs` arm bodies and exit targets.
 
 use crate::Emitter;
 use crate::Local;
@@ -24,29 +35,49 @@ use radix_hir::{
 };
 use radix_lexer::Symbol;
 
-/// One scrutinee, held in a temporary.
+/// One evaluated scrutinee, held for reuse by every arm test and binding.
 struct Subject {
+    /// C temporary expression; truth operands include their own parentheses.
     name: String,
+    /// Expression carrier used to choose literal comparisons.
     value: Value,
+    /// Storage class used when a pattern binds the entire subject.
     ty: Ty,
 }
 
-/// What matching one arm needs: the tests that must all hold and the names it
-/// binds to the subjects.
+/// One arm's conjunction of tests and the bindings performed only after success.
 struct Arm {
+    /// Parenthesized test expressions; an empty vector means an unconditional match.
     tests: Vec<String>,
+    /// Ordered declarations for the selected arm, possibly empty.
     binds: Vec<Bind>,
 }
 
-/// One name an arm binds: the C expression it reads and that value's class.
+/// A pending arm-local binding, without evaluating its source expression yet.
 struct Bind {
+    /// Module-local HIR definition used for subsequent body reads.
     def_id: DefId,
+    /// Source symbol resolved through the emitter's interner/name catalog.
     name: Symbol,
+    /// Stored class of the new binding, already determined from the subject or field.
     ty: Ty,
+    /// C read expression, either a held subject or one of its variant fields.
     text: String,
 }
 
 impl Emitter<'_> {
+    /// Append a scoped first-match dispatch, evaluating all scrutinees before testing.
+    ///
+    /// Exact integer subjects must fit the ordinary integer carrier. Each planned
+    /// arm must have one pattern per subject; arm order is significant, and the
+    /// if-chain stops emitting after an unconditional arm. An empty arm list still
+    /// evaluates and holds the subjects, then executes no body. Bodies are emitted
+    /// for effect, with no result storage for the dispatch as a whole.
+    ///
+    /// # Errors
+    /// Rejects subjects without a supported class, malformed reached-arm counts,
+    /// unsupported patterns, and catalog/class mismatches. Propagates operand,
+    /// temporary-binding, and arm-body failures; no rollback is provided.
     pub(crate) fn switch(
         &mut self,
         out: &mut String,
@@ -139,10 +170,14 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// The chosen dispatch as a C `switch`: one `case` label per matched
-    /// literal, the arm body under them, and a C `break` closing each case.
-    /// The plan has already settled that no body holds a Faber break, so the
-    /// break can only mean the case.
+    /// Emit a previously selected integer dispatch plan as C case groups.
+    ///
+    /// Requires the one-subject, aligned-plan invariants of `jump_table_plan`;
+    /// direct indexing would panic for an empty subject slice. Arm bindings are
+    /// recomputed through `plan_arm`, so the optimization does not bypass pattern
+    /// validation. Each group adds a C break to prevent fallthrough; source breaks
+    /// must already have been excluded by the planner. Leaves the switch's final
+    /// closing brace to `switch`, just as the if-chain path does.
     fn jump_table(
         &mut self,
         out: &mut String,
@@ -193,6 +228,10 @@ impl Emitter<'_> {
         Ok(())
     }
 
+    /// Check subject/pattern arity and build one arm's conjunction and pending binds.
+    ///
+    /// This plans tests but writes no branch or declarations. Recursive pattern
+    /// emission can still request literal/runtime support before a later failure.
     fn plan_arm(
         &mut self,
         subjects: &[Subject],
@@ -211,6 +250,13 @@ impl Emitter<'_> {
         Ok(arm)
     }
 
+    /// Add one subject-pattern's tests and bindings to an arm plan.
+    ///
+    /// Aliases bind the whole subject and then test the inner pattern. Or-patterns
+    /// combine alternative conjunctions but reject any alternative that binds a
+    /// name; a test-free alternative makes the entire or-pattern unconditional.
+    /// Type-test patterns are refused. Callers must supply nonempty alternative
+    /// lists; this helper does not validate that structural invariant.
     fn pattern(
         &mut self,
         subject: &Subject,
@@ -275,7 +321,12 @@ impl Emitter<'_> {
         }
     }
 
-    /// `subject == literal`, by the class of the subject.
+    /// Format a parenthesized literal comparison appropriate to the subject carrier.
+    ///
+    /// Text uses decoded literal bytes and `strcmp`, not pointer identity. Numeric
+    /// negation changes the literal's sign, not equality into inequality. Integer,
+    /// text, truth, binary64, and binary32 matches are implemented; other pairings
+    /// return a class-mismatch rejection.
     fn literal_test(
         &mut self,
         subject: &Subject,
@@ -317,7 +368,11 @@ impl Emitter<'_> {
         }
     }
 
-    /// `const T l_name = subject;`, registered as a local.
+    /// Claim an immutable arm-local declaration and register it for body reads.
+    ///
+    /// Requires the binding definition in the name catalog. Pointer classes copy
+    /// the pointer, not the object. Constant propagation is deliberately absent:
+    /// the source is a subject temporary or a payload read, not a folded initializer.
     fn bind_subject(&mut self, out: &mut String, bind: &Bind) -> Result<(), CodegenError> {
         let (def_id, name) = (bind.def_id, bind.name);
         let Some(kind) = self.names.binding_kind(def_id) else {
@@ -341,8 +396,12 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `casu Circ const r`: the tag test, then each sub-pattern binds the
-    /// variant's field at its position. Only names and wildcards nest.
+    /// Add a variant tag test and pending bindings for its positional payload fields.
+    ///
+    /// Requires the pattern's variant to resolve in the current enum catalog and
+    /// the subject to have that enum's genus class. Only wildcard and binding
+    /// subpatterns are supported. Payload arity is an upstream obligation: this
+    /// helper zips parts with fields without checking their lengths.
     fn variant_pattern(
         &mut self,
         subject: &Subject,
@@ -386,11 +445,13 @@ enum Cases {
     Other,
 }
 
-/// The per-arm plan for a C `switch`, when the statement admits one: exactly
-/// one integer subject, every arm either literal labels or a final catch-all,
-/// no literal matched twice (Faber keeps the first arm; C rejects the label),
-/// and no arm body holding a Faber break, which a C `break` inside the switch
-/// would no longer deliver to the loop around it.
+/// Select C-switch labels only when they preserve first-match and break semantics.
+///
+/// `Some` is an arm-aligned plan for exactly one integer subject and nonempty arms.
+/// Labels must fit signed 64 bits and be disjoint across arms; duplicates within
+/// an arm are harmless and deduplicated. A default must be final and follow at
+/// least one label. `None` means use the if-chain, not that the HIR is unsupported.
+/// This probe has no emitter effects and does not replace full pattern validation.
 fn jump_table_plan(subjects: &[Subject], arms: &[HirCasuArm]) -> Option<Vec<Cases>> {
     let [subject] = subjects else {
         return None;
@@ -431,7 +492,11 @@ fn jump_table_plan(subjects: &[Subject], arms: &[HirCasuArm]) -> Option<Vec<Case
     Some(plans)
 }
 
-/// Classify one pattern against one integer subject, without side effects.
+/// Classify one pattern for an integer switch without changing emitter state.
+///
+/// Signed literal labels, label-only alternatives, and aliases around them are
+/// considered; wildcard/binding patterns are catch-alls. Returning `Default` from
+/// an or-pattern is only provisional: full planning still checks binding legality.
 fn case_plan(subject: &Subject, pattern: &HirPattern) -> Cases {
     let label = |magnitude: u64, negated: bool| {
         let value = i128::from(magnitude);
@@ -466,8 +531,13 @@ fn case_plan(subject: &Subject, pattern: &HirPattern) -> Cases {
     }
 }
 
-/// Whether a Faber break (`rumpe`) sits anywhere inside the expression.
+/// Conservative scan for any source break inside an arm expression.
+///
+/// Nested loops and breakable blocks are traversed too; the scan does not resolve
+/// which target each break names. Refusing those cases costs an optimization but
+/// avoids needing a second break-target analysis in the C-switch planner.
 struct BreakFinder {
+    /// Monotonic flag set on the first `Rumpe` statement; traversal still continues.
     found: bool,
 }
 

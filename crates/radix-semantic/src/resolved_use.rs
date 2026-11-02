@@ -1,7 +1,25 @@
-//! Target-neutral resolved definition and import-use facts.
+//! Target-neutral definition references and import-binding facts collected from HIR.
 //!
-//! These facts feed package graphs and target emission needs so backends do not
-//! rediscover uses by scanning HIR or rendered text independently.
+//! `analyze_resolved_uses` borrows typed HIR, its `TypeTable`, and qualified identities from
+//! the same analysis. Definition and type IDs are local to that analysis; a qualified identity
+//! supplies a portable display key without replacing the use site's local binding ID. The
+//! result owns an ordered record vector and local/portable lookup maps; snapshots carry only
+//! the vector and rebuild the maps on load. Import declarations are recorded before traversal
+//! but do not count as local references merely because they introduce a binding.
+//!
+//! This is a reference inventory, not a complete call graph or a validation pass. Expression
+//! records can repeat, while type-arena traversal is deduplicated across the entire module;
+//! a type's recorded owner is therefore the first declaration or body that reaches it. Method
+//! calls contribute nested expression uses but no resolved method identity. Tuple type children
+//! are currently not traversed. Missing optional types are skipped, and missing qualified
+//! identities fall back to local keys; neither case produces diagnostics. Out-of-range type
+//! IDs panic through `TypeTable::get`. Inputs are not mutated; no files or processes are used.
+//!
+//! `analyzed_application::AnalyzedApplication::build` carries these facts into the analyzed
+//! snapshot. Package and emission consumers use them to find referenced bindings, while
+//! `def_id_closure` compares those bindings with the definitions an emitter can name. The
+//! index is a snapshot, not a live HIR view: after rewriting or remapping definitions/types,
+//! callers must rebuild or coherently remap these records rather than reuse old lookups.
 
 use crate::qualified_identity::QualifiedIdentityTable;
 use crate::{Type, TypeId, TypeTable};
@@ -12,59 +30,110 @@ use radix_hir::{
 };
 use serde::{Deserialize, Serialize};
 
-/// One resolved use of a definition or portable import.
+/// Lookup identity for a definition reference or an import declaration.
+///
+/// Analysis uses a portable key whenever the qualified-identity table has a row for the
+/// definition, otherwise a local key. A portable key can still have an associated local
+/// binding in [`ResolvedUse::local`]; it is not a replacement for that binding's identity.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ResolvedUseKey {
-    /// Unit-local definition.
+    /// Definition in the analyzed module's ID namespace, with no qualified identity available.
     Local(DefId),
-    /// Portable import identity display key.
+    /// Exact `QualifiedIdentity::display_key` string, independent of a local import alias.
+    ///
+    /// Lookup uses string equality; this module does not parse, normalize, or validate the key.
+    /// Display keys omit declaration kind and do not escape separators, so equal keys need
+    /// not mean structurally equal qualified identities.
     Portable(String),
 }
 
-/// Use-site classification for downstream needs collectors.
+/// Why a reference was recorded, rather than an exclusive classification of a source site.
+///
+/// A direct path call contributes both `Call` and `Path` records. Consumers counting
+/// dependencies should deduplicate identities instead of treating record count as site count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ResolvedUseKind {
+    /// Resolved expression path or enum/union variant pattern, including a direct call's callee.
     Path,
+    /// Direct path callee or registered function selected by a conversion route.
+    ///
+    /// Calls through other expression shapes do not get a callee identity from this analysis.
     Call,
+    /// Method-call identity category retained in snapshots; the current analyzer never emits it.
     MethodCall,
+    /// Nominal type or alias reached through type traversal, or an explicit struct constructor.
+    ///
+    /// Type traversal is deduplicated by `TypeId` module-wide; explicit constructors can
+    /// add further records for the same definition.
     TypeRef,
+    /// One declared import member, even if never referenced by an expression or type.
+    ///
+    /// Direct analysis leaves `local` unset so declaring an import does not mark it used.
     ImportBinding,
 }
 
-/// One recorded use.
+/// One reference or import-declaration fact retained in analyzed-HIR snapshots.
 ///
-/// F9: included in wire shape because codegen backends consume the
-/// resolved-use list to decide which imports and type paths need
-/// to be emitted without re-scanning HIR.
+/// Records carry no source span or HIR node ID and are not unique source-site identities.
+/// The key can be portable while `local` still names the importing module's binding, allowing
+/// emitters to match imported paths to HIR without resolving names again. Deserialization
+/// alone does not validate that the key, local binding, kind, and enclosing owner agree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedUse {
+    /// Definition or qualified display key used for identity-based lookup.
     pub key: ResolvedUseKey,
+    /// Reason this record exists; several kinds can describe the same source expression.
     pub kind: ResolvedUseKind,
-    /// Enclosing function/method def, when the use is inside a body.
-    pub enclosing: Option<DefId>,
-    /// Unit-local definition the site resolves to, when one exists.
+    /// Traversal owner in the analyzed module's definition namespace, not necessarily a function.
     ///
-    /// Import-binding records leave this `None` (a binding site is never
-    /// itself a local use), so a loaded index can rebuild `by_local` exactly
-    /// like direct analysis: a portable key still names its local binding
-    /// here, and no import is counted as used merely for being declared.
+    /// Functions and struct methods use their own IDs, including for signatures and defaults.
+    /// Struct fields, enum variants, interface signatures, aliases, and schema columns use
+    /// the enclosing item's ID. Closures inherit the current owner. Import declarations,
+    /// constants, and module entry use `None`. A deduplicated type record retains only the
+    /// owner that first reached that `TypeId`, not every owner that mentions the type.
+    pub enclosing: Option<DefId>,
+    /// Local binding referenced by the site, even when `key` is portable.
+    ///
+    /// Direct analysis sets this for references but leaves it `None` for `ImportBinding`
+    /// records, which are declaration facts rather than evidence of use. A restored portable
+    /// record with `None` has no local association; a non-binding local key can supply the
+    /// fallback association when [`ResolvedUseIndex::from_snapshot`] rebuilds the lookup maps.
     pub local: Option<DefId>,
 }
 
-/// Index of resolved uses for one analyzed unit.
+/// Owned reference records and derived lookup maps for one analyzed module.
+///
+/// The default is empty. Records retain insertion order and duplicates, not a sorted source
+/// order; each lookup follows the same relative order as [`Self::uses`]. Index positions
+/// always refer into that vector because construction and insertion build both together.
+/// No public mutation can invalidate the maps. IDs must still be interpreted with the
+/// original module or remapped together with its HIR when composing modules. Derived equality
+/// compares stored vectors and lookup maps, not unordered dependency sets: traversal order and
+/// duplicate records matter even if `locals_used()` would return the same set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResolvedUseIndex {
+    /// Canonical stored records; snapshots copy this vector, not the lookup maps.
     uses: Vec<ResolvedUse>,
+    /// Local binding to record positions; direct analysis excludes import declarations.
     by_local: FxHashMap<DefId, Vec<usize>>,
+    /// Exact display key to record positions, including portable import declarations.
     by_portable: FxHashMap<String, Vec<usize>>,
 }
 
 impl ResolvedUseIndex {
+    /// Borrow all records in insertion order, including declarations and duplicates.
+    ///
+    /// An empty slice means no records were collected or restored, not proof that HIR was valid.
     #[must_use]
     pub fn uses(&self) -> &[ResolvedUse] {
         &self.uses
     }
 
+    /// Borrow records associated with a local definition, in insertion order.
+    ///
+    /// The ID must belong to this module. Both local-keyed and portable-keyed references
+    /// can match; import declarations from direct analysis do not. An unknown ID yields
+    /// an empty iterator rather than an error.
     pub fn uses_of_local(&self, def_id: DefId) -> impl Iterator<Item = &ResolvedUse> {
         self.by_local
             .get(&def_id)
@@ -72,6 +141,10 @@ impl ResolvedUseIndex {
             .flat_map(|idxs| idxs.iter().map(|&i| &self.uses[i]))
     }
 
+    /// Borrow records with this exact qualified display key, in insertion order.
+    ///
+    /// Includes `ImportBinding` records, so a nonempty result does not prove an import is
+    /// referenced. Local-only keys are not searched; an absent string yields no records.
     pub fn uses_of_portable(&self, key: &str) -> impl Iterator<Item = &ResolvedUse> {
         self.by_portable
             .get(key)
@@ -79,31 +152,42 @@ impl ResolvedUseIndex {
             .flat_map(|idxs| idxs.iter().map(|&i| &self.uses[i]))
     }
 
-    /// Return local definition identities used by non-binding sites.
+    /// Collect the local lookup's distinct definition IDs into a new, unordered set.
     ///
-    /// This remains local-identity based even when the corresponding
-    /// [`ResolvedUse`] key is portable. Backends need the local `DefId` to match
-    /// uses back to HIR import bindings before rendering target paths.
+    /// For direct analysis these are references, not import declarations. Portable-keyed
+    /// references still contribute their local binding, allowing emitters to match HIR imports.
+    /// An empty local lookup yields an empty set. Restored data must follow the same
+    /// non-binding association convention to retain this meaning.
     #[must_use]
     pub fn locals_used(&self) -> FxHashSet<DefId> {
         self.by_local.keys().copied().collect()
     }
 
+    /// Count stored records, including import declarations and repeated identities.
+    ///
+    /// This is neither the number of unique definitions nor the number of source sites.
     #[must_use]
     pub fn len(&self) -> usize {
         self.uses.len()
     }
 
+    /// Whether the stored record vector is empty, regardless of semantic validity or coverage.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.uses.is_empty()
     }
 
-    /// Rebuild lookup indexes from a pre-serialized uses vector (F9, F20).
+    /// Take ownership of snapshot records and rebuild both lookup maps without validation.
     ///
-    /// Reconstructs the `by_local` and `by_portable` hash maps that were
-    /// excluded from the serialized wire shape (CTM E.2). The `uses` vector
-    /// is set directly.
+    /// Order and duplicates are preserved; an empty vector produces an empty index. Every
+    /// portable key enters the portable lookup. For local lookup, an explicit `local` wins;
+    /// otherwise a non-binding `Local` key supplies the definition. This fallback supports
+    /// local-keyed snapshots that did not carry the separate association field.
+    ///
+    /// Callers must supply coherent IDs/keys and leave import declarations' `local` unset.
+    /// An explicit `local` is indexed even on an `ImportBinding` record; no kind/identity
+    /// consistency check or remapping occurs. The records themselves are stored unchanged,
+    /// so a fallback lookup association does not fill the record's `local` field.
     #[must_use]
     pub fn from_snapshot(uses: Vec<ResolvedUse>) -> Self {
         let mut by_local: FxHashMap<DefId, Vec<usize>> = FxHashMap::default();
@@ -113,12 +197,9 @@ impl ResolvedUseIndex {
             if let ResolvedUseKey::Portable(key) = &use_site.key {
                 by_portable.entry(key.clone()).or_default().push(idx);
             }
-            // ImportBinding records are declaration facts, not uses: direct
-            // analysis indexes them only under `by_portable` (their `local`
-            // is `None`), so the rebuilt index must not count every import
-            // as used. A use site carries its local def even when its key
-            // is portable; a local key without a carried def names the same
-            // definition directly.
+            // The explicit association is authoritative, even for a declaration in a malformed
+            // snapshot. Kind filtering applies only to the fallback for older local-key records;
+            // loading builds indexes but deliberately does not validate snapshot semantics.
             let local = use_site.local.or(match &use_site.key {
                 ResolvedUseKey::Local(def) if use_site.kind != ResolvedUseKind::ImportBinding => {
                     Some(*def)
@@ -137,24 +218,29 @@ impl ResolvedUseIndex {
         }
     }
 
-    /// Return the wire-format snapshot: the `uses` vector only.
+    /// Clone the record vector for serialization, preserving its order and duplicates.
     ///
-    /// F9 / F10: `by_local` and `by_portable` lookup maps are excluded from
-    /// the serialized wire shape. They are rebuilt on load by
-    /// `from_snapshot()` (U2.2).
+    /// Derived lookup maps are omitted and rebuilt by [`Self::from_snapshot`]. This performs
+    /// no I/O and does not make local definition IDs portable or validate their namespace.
     #[must_use]
     pub fn to_snapshot(&self) -> Vec<ResolvedUse> {
         self.uses.clone()
     }
 
+    /// Append a declaration record with no local-use association, even for a local key.
     fn push(&mut self, use_site: ResolvedUse) {
         self.push_with_local(None, use_site);
     }
 
+    /// Append a reference with its local binding independently of the key's portability.
     fn push_local(&mut self, local_def: DefId, use_site: ResolvedUse) {
         self.push_with_local(Some(local_def), use_site);
     }
 
+    /// Append one record and index its position, overwriting the carried local association.
+    ///
+    /// Centralizing the stamp keeps snapshot reconstruction equivalent to live collection;
+    /// the optional argument is authoritative rather than inferred from the identity key.
     fn push_with_local(&mut self, local_def: Option<DefId>, use_site: ResolvedUse) {
         let idx = self.uses.len();
         // `push` only receives `ImportBinding` uses and `push_local` always
@@ -172,7 +258,27 @@ impl ResolvedUseIndex {
     }
 }
 
-/// Build the resolved-use index from typed HIR and qualified import identities.
+/// Build reference and import-declaration facts from typed HIR and qualified identities.
+///
+/// `hir`, `types`, and `qualified` must share one analysis's ID namespaces. The type table
+/// must contain every referenced `TypeId`; missing qualified rows instead select local keys.
+/// Imports are recorded first, then item signatures, defaults, initializers, bodies, and
+/// module entry are traversed. Unset optional type fields are skipped without diagnostics,
+/// so a result does not certify that typechecking ran or that every dependency was found.
+///
+/// Direct path calls record both `Call` and `Path`; registered conversion functions record
+/// `Call`. Method identities are not resolved here. Nominal and alias types are followed
+/// through the supported type constructors, but tuple types are currently leaves. Each
+/// `TypeId` is expanded only once module-wide, so `enclosing` is not an exhaustive per-owner
+/// dependency relation. Records have traversal order, not canonical or source-position order.
+/// Inputs are borrowed without mutation; the returned index owns all its records and keys.
+/// Traversal includes bodies regardless of reachability and does not follow calls into other
+/// declarations. This is a syntactic/semantic reference inventory, not a liveness analysis.
+///
+/// # Panics
+///
+/// Panics if a visited `TypeId`, including a recursively reached child, is outside `types`.
+/// Definition IDs and qualified keys are not checked for validity or namespace agreement.
 #[must_use]
 pub fn analyze_resolved_uses(
     hir: &HirModule,
@@ -181,7 +287,8 @@ pub fn analyze_resolved_uses(
 ) -> ResolvedUseIndex {
     let mut index = ResolvedUseIndex::default();
 
-    // Import bindings are uses of portable identity at the declaration site.
+    // Keep declarations visible for portable lookup without inserting them into the local
+    // reference set: merely importing a member must not count as using its binding.
     for item in &hir.items {
         if let HirItemKind::Import(import) = &item.kind {
             for import_item in &import.items {
@@ -207,6 +314,9 @@ pub fn analyze_resolved_uses(
         visited_types: FxHashSet::default(),
     };
 
+    // Item-specific traversal supplies type references the generic HIR walker cannot see.
+    // Keep each signature/default and its body under the same owner; constants and entry
+    // deliberately have no enclosing declaration in this index.
     for item in &hir.items {
         match &item.kind {
             HirItemKind::Function(func) => {
@@ -283,15 +393,24 @@ pub fn analyze_resolved_uses(
     index
 }
 
+/// Traverse HIR children and separately expand type-arena edges using one shared type-visit set.
 struct UseVisitor<'a> {
+    /// Output accumulator; all insertion paths keep its lookup maps synchronized.
     index: &'a mut ResolvedUseIndex,
+    /// Current item or method; nested closures inherit this context.
     enclosing: Option<DefId>,
+    /// Definition-to-portable-key mapping from the same analyzed module.
     qualified: &'a QualifiedIdentityTable,
+    /// Arena owning every type handle encountered in HIR or another type.
     types: &'a TypeTable,
+    /// Module-wide expansion guard, not reset when `enclosing` changes.
     visited_types: FxHashSet<TypeId>,
 }
 
 impl UseVisitor<'_> {
+    /// Prefer the qualified display key while retaining the local binding for emitter lookup.
+    ///
+    /// No existence check occurs here: HIR resolution is responsible for definition validity.
     fn record_local(&mut self, def_id: DefId, kind: ResolvedUseKind) {
         let key = match self.qualified.get(def_id) {
             Some(identity) => ResolvedUseKey::Portable(identity.display_key()),
@@ -310,6 +429,9 @@ impl UseVisitor<'_> {
         );
     }
 
+    /// Include ordinary and CLI parameters, their defaults, and normal/alternate result types.
+    ///
+    /// Bodyless declarations still have dependencies through these signature types.
     fn record_function_signature(&mut self, function: &radix_hir::HirFunction) {
         for param in &function.params {
             self.visit_param(param);
@@ -325,11 +447,20 @@ impl UseVisitor<'_> {
         }
     }
 
+    /// Expand supported type children once and record nominal and alias definition references.
+    ///
+    /// Primitive, tuple, parameter, inference, marker, and error forms terminate this traversal;
+    /// size/index arguments do not contribute definition references here. The visit set also
+    /// bounds recursive type-arena cycles; it does not diagnose them or validate their legality.
     fn record_type(&mut self, ty: TypeId) {
+        // Mark before recursion to bound shared/cyclic arena traversal. This also means that
+        // repeated mentions in another function do not add a new owner-specific type record.
         if !self.visited_types.insert(ty) {
             return;
         }
 
+        // Own the child handles before recursive calls borrow the visitor mutably. Nominal
+        // declarations are recorded by ID, not expanded through their declaration bodies.
         let children = match self.types.get(ty).clone() {
             Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => {
                 self.record_local(def_id, ResolvedUseKind::TypeRef);
@@ -397,6 +528,8 @@ impl UseVisitor<'_> {
             | Type::BoundedAscii { .. }
             | Type::BoundedOcteti { .. }
             | Type::TensorEdgePolicy(_)
+            // Tuple elements are not expanded by this match. This is a coverage limitation
+            // of the inventory, not evidence that tuple elements cannot name types.
             | Type::Tuple(_)
             | Type::Param(_)
             | Type::Infer(_)
@@ -412,6 +545,7 @@ impl UseVisitor<'_> {
 }
 
 impl HirVisitor for UseVisitor<'_> {
+    /// Parameters contribute type-arena edges as well as dependencies in default expressions.
     fn visit_param(&mut self, param: &HirParam) {
         self.record_type(param.ty);
         if let Some(default) = &param.default {
@@ -419,6 +553,7 @@ impl HirVisitor for UseVisitor<'_> {
         }
     }
 
+    /// Add the local's optional type edge; the HIR walker handles bindings and initializers only.
     fn visit_local(&mut self, local: &HirLocal) {
         if let Some(ty) = local.ty {
             self.record_type(ty);
@@ -426,6 +561,10 @@ impl HirVisitor for UseVisitor<'_> {
         walk_local(self, local);
     }
 
+    /// Collect attached types and explicit semantic operands before walking expression children.
+    ///
+    /// The generic walker cannot follow semantic side tables, so these hooks supplement it
+    /// rather than replace recursive traversal of executable subexpressions.
     fn visit_expr(&mut self, expr: &HirExpression) {
         if let Some(ty) = expr.ty {
             self.record_type(ty);
@@ -439,11 +578,13 @@ impl HirVisitor for UseVisitor<'_> {
                 if let HirExpressionKind::Path(def_id) = &callee.kind {
                     self.record_local(*def_id, ResolvedUseKind::Call);
                 }
-                // Full walk records nested expression uses (including callee path as Path).
+                // Keep walking the callee: a direct call is both an invocation and a path
+                // dependency, and nested arguments may introduce unrelated references.
                 walk_expr(self, expr);
             }
             HirExpressionKind::MethodCall(_, _, _, _, _) => {
-                // Method resolution identity is effect-table owned; still walk nested exprs.
+                // This expression carries no resolved method DefId. Do not infer one from
+                // its name; receiver and argument dependencies are still discoverable.
                 walk_expr(self, expr);
             }
             HirExpressionKind::Struct(def_id, fields) => {
@@ -460,7 +601,8 @@ impl HirVisitor for UseVisitor<'_> {
                 if let radix_hir::HirConversioTarget::Type(target) = target {
                     self.record_type(*target);
                 }
-                // D9.3: the registered `@ conversio` function is called.
+                // A registered conversion function is a real call dependency even though
+                // the source expression is not an ordinary Call node.
                 if let Some(radix_hir::HirConversioRoute::Function { def_id, .. }) = route {
                     self.record_local(*def_id, ResolvedUseKind::Call);
                 }
@@ -476,11 +618,14 @@ impl HirVisitor for UseVisitor<'_> {
         }
     }
 
+    /// Treat resolved variant patterns as path dependencies, then visit nested patterns.
+    ///
+    /// Binding patterns introduce definitions rather than reference them; type-test targets
+    /// are not recorded by this hook or the generic pattern walker.
     fn visit_pattern(&mut self, pattern: &HirPattern) {
         if let HirPattern::Variant(def_id, _) = pattern {
-            // Importer-local union/enum variant paths are resolved references.
-            // NameCatalog does not visit them; emit must register them or
-            // resolve_def reports CODEGEN001.
+            // Pattern-only variants may never appear as expression paths. Retain them so
+            // emitters can register their importer-local identities before rendering names.
             self.record_local(*def_id, ResolvedUseKind::Path);
         }
         walk_pattern(self, pattern);

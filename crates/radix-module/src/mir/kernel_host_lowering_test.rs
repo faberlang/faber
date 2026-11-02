@@ -68,6 +68,21 @@ fn run_on_default_route(source: &str) -> Result<Vec<String>, RunSourceError> {
     run_source(&session, "kernel-device-run.fab", &english(source), &mut host).map(|()| host.stdout_lines)
 }
 
+#[test]
+fn cpu_route_runs_f64_kernel_natively() {
+    let source = r"
+@ kernel
+@ public
+fn add_half(f64 value) → f64 {
+    return value + 0.5
+}
+main {
+    print add_half(1.25)
+}
+";
+    assert_eq!(run_on_cpu(source), ["1.75"]);
+}
+
 const TENSOR_READ_KERNEL: &str = r"
 @ kernel
 @ public
@@ -174,6 +189,82 @@ main {
 }
 ";
     assert_eq!(run_on_cpu(source), ["5.0"]);
+}
+
+#[test]
+fn host_kernel_lowering_keeps_coordinates_when_the_first_use_widens() {
+    for declarations in [
+        "let i64 wide ← i\n        let i32 narrow ← i",
+        "let i32 narrow ← i\n        let i64 wide ← i",
+    ] {
+        let source = format!(
+            r"
+@ kernel
+@ public
+fn k<size N>(tensor<f32, [N]> a, mut tensor<f32, [N]> out) → void {{
+    for from a at [i] thread lane let value {{
+        {declarations}
+        out[i] ← value + (wide ↦ f32) + (narrow ↦ f32)
+    }}
+}}
+main {{
+    let tf32[4] a ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
+    mut tf32[4] out ← tf32[4] {{}}
+    k(a, mut out)
+    print out[0]
+    print out[3]
+}}
+"
+        );
+        let _device = dump(&source, KernelLowering::Device);
+        assert_eq!(run_on_cpu(&source), ["1.0", "10.0"]);
+    }
+}
+
+#[test]
+fn host_kernel_lowering_keeps_both_coordinates_when_their_first_uses_widen() {
+    let source = r"
+@ kernel
+@ public
+fn k<size H, size W>(tensor<f32, [H, W]> a, mut tensor<f32, [H, W]> out) → void {
+    for from a at [i, j] thread lane let value {
+        let i64 row ← i
+        let i64 col ← j
+        out[[i, j]] ← value + (row ↦ f32) + (col ↦ f32)
+    }
+}
+main {
+    let tf32[3, 4] a ← tf32[3, 4] {}.fill(1.5)
+    mut tf32[3, 4] out ← tf32[3, 4] {}
+    k(a, mut out)
+    print out[[0, 0]]
+    print out[[2, 3]]
+}
+";
+    let _device = dump(source, KernelLowering::Device);
+    assert_eq!(run_on_cpu(source), ["1.5", "6.5"]);
+}
+
+#[test]
+fn host_kernel_lowering_keeps_an_unused_coordinate() {
+    // A read-only lane body needs no coordinate use or scatter writes. Its
+    // declaration carrier must still be available to sequential lowering.
+    let source = r"
+@ kernel
+@ public
+fn k(tf32[4] values) → void {
+    for from values at [unused] thread lane let value {
+        let f32 _ ← value * 2.0
+    }
+}
+main {
+    let tf32[4] values ← tf32[4] {}.fill(1.5)
+    k(values)
+    print 42.0
+}
+";
+    let _device = dump(source, KernelLowering::Device);
+    assert_eq!(run_on_cpu(source), ["42.0"]);
 }
 
 #[test]

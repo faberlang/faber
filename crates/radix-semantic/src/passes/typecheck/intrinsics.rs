@@ -1,12 +1,24 @@
-//! Type-checking for compiler-owned receiver intrinsics via the shared registry.
+//! Catalog-backed typechecking for compiler-owned receiver methods.
 //!
-//! COMPILER PHASE: Semantic typecheck
-//! INPUT: Resolved receiver type and method name for compiler-owned intrinsic
-//! calls on lista, tabula, tensor, matrix, vector, atomic, intervallum, sparsa,
-//! octeti, modulus, and numeric receivers
-//! OUTPUT: Checked argument/return types via the intrinsic registry; structured
-//! diagnostics for type mismatches, unsupported receivers, or non-numeric element
-//! requirements on arithmetic intrinsics
+//! `call` supplies an already-checked receiver, its arena-local type, authored method
+//! symbol, explicit type arguments, and mutable HIR arguments. `radix-intrinsics` owns
+//! method identities and signature recipes; this module interprets those recipes in
+//! the checker's type arena, applies receiver/mutability gates, and handles signatures
+//! requiring element, callback, or shape inference. Nominal user-method lookup remains
+//! in `call`; detailed tensor shape relations live in `tensor_index`.
+//!
+//! Receiver, argument, resolver, and interner identities must come from the same
+//! analysis. Catalog generic and canonical method names must already be interned by
+//! semantic setup. Non-Latin reader packs authorize surface spellings before lookup;
+//! a recognized method is canonicalized in HIR for later analyses and MIR lowering.
+//! A lookup miss returns `None`; a recognized or explicitly rejected call returns
+//! `Some(type)`, which may be `error_type` or a recovery result with diagnostics.
+//!
+//! Effects are type/index interning, inference, argument annotation, method-symbol
+//! rewriting, and checker diagnostics/facts. Tensor shifts and edge-policy calls also
+//! record provenance keyed by the active call's HIR ID in `tensor_edge_policies`;
+//! `expr` supplies that active ID. No files or processes are accessed. The enclosing
+//! typecheck result, not a non-error return type here, gates analyzed HIR consumers.
 
 use super::TypeChecker;
 use crate::tensor_type_directed::{complete_tensor_type, is_tensor_type};
@@ -29,22 +41,20 @@ const ISSUE_BITWISE_METHOD_REQUIRES_NUMERUS_RECEIVER: &str =
 const ISSUE_DENSATA_REQUIRES_SPARSA_RECEIVER: &str = "densata_requires_sparsa_receiver";
 const ISSUE_ARGUMENT_TYPE_MISMATCH: &str = "argument_type_mismatch";
 const ISSUE_NUMERIC_LISTA_ELEMENTS_REQUIRED: &str = "numeric_lista_elements_required";
-/// The list join `extende` grows its receiver in place, so a fixed-capacity or
-/// length-ranged list (which `appende` reports on `⇥`) is refused by name.
+/// The list join `extende` grows its receiver in place, so only an unbounded
+/// list/byte receiver is admitted; bounded and length-ranged lists are refused.
 const ISSUE_EXTEND_REQUIRES_PLAIN_LIST: &str = "extend_requires_plain_list";
 const ISSUE_ORDINA_KEY_NOT_ORDERED: &str = "ordina_key_not_ordered";
-/// Need (ruling O2): the keyed `.sorted(key)` / `.ordinata(key)` is
-/// retired in favour of the sort expression.
-// FABER-2-SUNSET: delete with the retired-word diagnostics.
+/// Keyed copy-sort methods are rejected in favor of the sort expression.
 const ISSUE_SORTED_KEY_RETIRED: &str = "sorted_key_retired";
 const ISSUE_TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
     "tensor_arithmetic_numeric_element_required";
-/// K5: a lifted transcendental math function (`radix`, `exponentia`, ...)
-/// over a non-float tensor element. The scalar function takes `fractus`
-/// only, so an integer element crosses with an explicit `↦`.
+/// Lifted transcendental math requires float elements rather than an implicit
+/// integer-to-float conversion.
 const ISSUE_TENSOR_MATH_FLOAT_ELEMENT_REQUIRED: &str = "tensor_math_float_element_required";
 const ISSUE_MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
     "matrix_arithmetic_numeric_element_required";
+/// Issue for a tensor index vector whose elements do not fit the integer boundary.
 pub(super) const ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS: &str =
     "tensor_index_vector_integer_elements";
 const ISSUE_TENSOR_MEDIA_DECIMAL: &str = "tensor_media_decimal_rejected";
@@ -58,25 +68,40 @@ const ISSUE_TENSOR_FORMATA_ELEMENT_COUNT_MISMATCH: &str = "tensor_formata_elemen
 const ISSUE_TENSOR_TYPE_ARG_INCOMPLETE: &str = "tensor_type_arg_incomplete";
 const ISSUE_TENSOR_SHIFT_NULLABLE_SOURCE_UNSUPPORTED: &str =
     "tensor_shift_nullable_source_unsupported";
+/// Issue for an unresolved shifted view used where a resolved tensor is required.
 pub(super) const ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION: &str =
     "tensor_edge_view_requires_resolution";
 const ISSUE_TENSOR_LIMES_REQUIRES_SHIFTED_VIEW: &str = "tensor_limes_requires_shifted_view";
 const ISSUE_TENSOR_LIMES_POLICY_INVALID: &str = "tensor_limes_policy_invalid";
 const ISSUE_TENSOR_SHIFT_OFFSET_RANK_MISMATCH: &str = "tensor_shift_offset_rank_mismatch";
+/// Issue for an atomic operator method applied to a non-atomic receiver.
 pub(super) const ISSUE_ATOMIC_METHOD_REQUIRES_ATOMIC_RECEIVER: &str =
     "atomic_method_requires_atomic_receiver";
+/// Issue for an unrecognized method on the closed atomic receiver surface.
 pub(super) const ISSUE_UNSUPPORTED_ATOMIC_METHOD: &str = "unsupported_atomic_method";
 
-/// Receiver element types needed to resolve intrinsic param/return shapes.
+/// Receiver-derived substitutions for catalog parameter and return recipes.
+///
+/// IDs refer to the checker's type arena. Missing family components are `None`,
+/// not inference holes; recipes that require them generally return `error_type`.
 #[derive(Debug, Clone, Copy)]
 struct IntrinsicTypeContext {
+    /// Collection element, interval bound, atomic payload, or buffer index element.
     inner: Option<TypeId>,
+    /// Map/ledger key type; absent for non-keyed receivers.
     key: Option<TypeId>,
+    /// Map/ledger value type; absent for non-keyed receivers.
     value: Option<TypeId>,
+    /// Resolved receiver, always `Some` for `from_receiver_type` results.
     receiver_ty: Option<TypeId>,
 }
 
 impl IntrinsicTypeContext {
+    /// Extract family components after resolving aliases and substitutions.
+    ///
+    /// The caller supplies the value payload, without an access marker. Byte
+    /// buffers may intern `numerus<u8>`; bounded text/ASCII use `ascii<1>` for
+    /// catalog element recipes, independently of their `littera` iteration type.
     fn from_receiver_type(checker: &mut TypeChecker<'_>, receiver_ty: TypeId) -> Self {
         let resolved = checker.resolve_inferred_type(receiver_ty);
         let bounded_cord = matches!(
@@ -118,8 +143,8 @@ impl IntrinsicTypeContext {
                 value: Some(*value),
                 receiver_ty: Some(resolved),
             },
-            // WHY: `octeti` unifies with `lista<numerus<u8>>` (DEFER-029). Its
-            // element type for intrinsic param/return resolution is `numerus<u8>`.
+            // Byte buffers expose the same numeric element to intrinsic recipes
+            // as a list of unsigned eight-bit integers.
             Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
                 let u8 = checker
                     .types
@@ -146,11 +171,11 @@ impl IntrinsicTypeContext {
     }
 }
 
-/// Intrinsic receiver families for a resolved receiver type.
+/// Intrinsic receiver families for a resolved, access-marker-free value type.
 ///
-/// A ledger (`tabulae<K, V>`) is the insertion-ordered twin of a map
-/// (`tabula<K, V>`): it shares the map's `Tabula` registry rows, so it keeps
-/// every method name and per-family locale word without a second table.
+/// An empty slice means no catalog family, not a failed analysis. A ledger uses
+/// its map twin's `Tabula` rows, sharing method identities and locale spellings.
+/// This function does not resolve aliases or consult a locale pack.
 pub(super) fn receiver_families(receiver_ty: &Type) -> &'static [IntrinsicReceiver] {
     match receiver_ty {
         Type::Ledger(..) => &[IntrinsicReceiver::Tabula],
@@ -158,15 +183,21 @@ pub(super) fn receiver_families(receiver_ty: &Type) -> &'static [IntrinsicReceiv
     }
 }
 
-/// Whether the receiver type can ever host compiler-owned intrinsics.
+/// Whether a normalized value type has at least one compiler-owned method family.
+///
+/// This is not a method-name or arity check. `call` uses it to make registry
+/// misses on builtin receivers explicit errors instead of inferred calls.
 pub(super) fn receiver_supports_intrinsics(receiver_ty: &Type) -> bool {
     !receiver_families(receiver_ty).is_empty()
 }
 
-/// Intern catalog generic names into GPD descriptors.
+/// Translate catalog generic declarations into semantic parameter descriptors.
 ///
-/// Names are pre-interned during analysis setup. A missing symbol is a
-/// programming error in that setup, not a caller-facing unknown-method miss.
+/// Preserves declaration order and sort, uses unconstrained type bounds, and
+/// translates the catalog's `Valor` default into this arena's primitive type.
+/// An empty catalog produces an empty vector. Names must be pre-interned by
+/// analysis setup: a missing interner or name silently falls back to `Symbol(0)`
+/// rather than emitting a diagnostic, so callers must establish that precondition.
 pub(super) fn interned_catalog_generics(
     checker: &mut TypeChecker<'_>,
     generic: &[CatalogGenericParam],
@@ -190,6 +221,11 @@ pub(super) fn interned_catalog_generics(
     out
 }
 
+/// Find a receiver row, retaining generic rows for explicit arity diagnostics.
+///
+/// Primary lookup includes value arity. On a miss, only a generic row may be
+/// recovered by name so `reject_catalog_arity` can report its contract rather
+/// than letting it become an unknown method. `None` is a nondiagnostic miss.
 fn lookup_intrinsic_row(
     receiver_ty: &Type,
     method: &str,
@@ -212,12 +248,25 @@ fn lookup_intrinsic_row(
     })
 }
 
+/// Look up a pre-interned catalog name without mutating the interner.
+///
+/// `None` means either no interner was supplied or setup omitted the name.
 fn interned_catalog_name(checker: &TypeChecker<'_>, name: &str) -> Option<Symbol> {
     let interner = checker.interner?;
     interner.lookup(name)
 }
 
-/// Catalog-driven generic/value arity. Returns true when the call is rejected.
+/// Reject missing/excess explicit generic arguments or values on a zero-value row.
+///
+/// `arg_count` is the catalog's declared value arity; nonzero arities are left to
+/// later signature checking. Required generics are those without defaults. The
+/// optional issue strings select specialized diagnostics, otherwise ordinary
+/// wrong-arity issues are used. `diagnostic_method`, when present, adds the method
+/// argument to an excess-generic diagnostic.
+///
+/// A rejection checks all value expressions for recovery and returns `true`.
+/// `false` means only these prechecks passed: it does not prove value argument
+/// types, nonzero value arity, or generic sorts are valid.
 pub(super) fn reject_catalog_arity(
     checker: &mut TypeChecker<'_>,
     generic: &[CatalogGenericParam],
@@ -269,12 +318,12 @@ pub(super) fn reject_catalog_arity(
     false
 }
 
-/// Type-check a promoted intrinsic method call when the receiver type matches.
+/// Probe whether a localized float method has a receiver-preserving result.
 ///
-/// Whether `name` with `arg_count` arguments is a float intrinsic that returns
-/// its receiver's own float type (`SameAsReceiver`: `cbrt`, `sqrt`, `abs`,
-/// `sin`, ...), resolved through the reader pack exactly as
-/// [`check_intrinsic_method_call`] resolves it. Pure: a miss reports nothing.
+/// Uses a bare-`fractus` receiver and the same pack-authorized lookup as method
+/// checking. Missing interner, spelling, arity, or return recipe yields `false`
+/// without diagnostics or HIR rewriting. The probe may intern `fractus`; it does
+/// not check a call or establish that a particular receiver is valid.
 pub(super) fn is_float_same_as_receiver_method(
     checker: &mut TypeChecker<'_>,
     name: Symbol,
@@ -297,16 +346,21 @@ pub(super) fn is_float_same_as_receiver_method(
         .is_some_and(|entry| matches!(entry.return_kind, IntrinsicReturnKind::SameAsReceiver))
 }
 
-/// Lookup is pack-authoritative (db54b442): under any non-la reader pack, a
-/// localized surface spelling (e.g. en `contains`) is resolved through the
-/// pack's family-scoped surface→canonical cache to the unchanged canonical
-/// registry name (`continet`) before matching; the canonical Latin spelling
-/// itself is a miss and a compile error (no Latin fallback, no registry
-/// bypass). Under the la pack or no pack, lookup is registry-direct (canonical
-/// Latin identity). When the canonical entry resolves, `name` is rewritten on
-/// the HIR so lint and MIR lowering keep seeing canonical names without
-/// threading the pack into them. A miss keeps the surface spelling (identity)
-/// and today's miss behavior.
+/// Check a compiler-owned method after ordinary receiver expression checking.
+///
+/// Receiver and argument IDs/types and `name` belong to this analysis. Non-Latin
+/// reader packs map family-scoped surface spellings to canonical catalog names;
+/// a recognized canonical spelling not authorized by the pack is rejected rather
+/// than used as a fallback. Latin or absent packs use the registry directly.
+/// On a localized match, the pre-interned canonical symbol replaces `name` before
+/// argument validation, even if the call is subsequently rejected.
+///
+/// `None` is a lookup miss for the caller to diagnose or dispatch elsewhere.
+/// `Some(error_type)` normally denotes a refusal; `Some(other_type)` may still
+/// accompany argument, shape, or failable-call diagnostics. No result alone proves
+/// the call valid. Recognized calls may annotate arguments, solve inference,
+/// intern types, and update shape/edge-policy facts. Argument recovery varies by
+/// rejection path; callers must not assume every refused call checked all values.
 pub(super) fn check_intrinsic_method_call(
     checker: &mut TypeChecker<'_>,
     receiver: &HirExpression,
@@ -316,8 +370,8 @@ pub(super) fn check_intrinsic_method_call(
     args: &mut [HirCallArg],
     span: radix_lexer::Span,
 ) -> Option<TypeId> {
-    // S0-G2: applied aliases are value-transparent — an alias receiver
-    // dispatches on its substituted builtin carrier.
+    // Applied aliases dispatch on their substituted builtin carrier rather
+    // than acquiring a separate compiler-owned method surface.
     let receiver_resolved = checker.value_carrier_type(receiver_ty);
     let (_, payload_ty) = checker.types.peel_access_marker(receiver_resolved);
     let method_name = checker.interner.map_or_else(
@@ -373,9 +427,8 @@ pub(super) fn check_intrinsic_method_call(
         *name = canonical_symbol;
     }
     let entry = entry?;
-    // WHY: on modular receivers `subtrahe` is the value-returning wrapping
-    // twin of `subtracta` (the R3 width vector table), not the in-place
-    // numerus mutation; both names wrap at the declared width.
+    // On modular receivers `subtrahe` is a value-returning wrapping operation,
+    // not the in-place numeric mutation; use `subtracta`'s signature recipe.
     let entry = if is_modular && effective_name == "subtrahe" {
         lookup_method(IntrinsicReceiver::Numeric, "subtracta", args.len()).unwrap_or(entry)
     } else {
@@ -438,11 +491,9 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
     let resolved = checker.types.get(payload_ty);
-    // Ruling 2026-10-17 (bounded `lista<T, magnitudo N>`): the sink operator `⇜` dies on
-    // overflow, its method form reports. `appende` and `immerge` are two names
-    // for one append op on a bounded receiver (the `immerge` registry row lowers
-    // to `collection Append`), so both carry the `⇥ textus` alternate exit.
-    // Unbounded `lista<T>` / `set<T>` stay infallible.
+    // Bounded append methods report capacity overflow through a text error
+    // channel, unlike the trapping sink operator. Both append spellings lower
+    // to the same collection operation; unbounded receivers remain infallible.
     let bounded_appende = matches!(entry.faber_name, "appende" | "immerge")
         && matches!(
             resolved,
@@ -510,8 +561,8 @@ pub(super) fn check_intrinsic_method_call(
     // like a reassignment. Tensor elementwise `subtracta`/`multiplicata` share
     // names with the numeric perfect forms but return `SameAsReceiver`, so
     // the registry predicate alone is the gate. Non-path receivers keep the
-    // shallow mutability-engine D-1 behavior: a `fixum` field's contents stay
-    // mutable through calls.
+    // shallow binding rule: a fixed field's contents can remain mutable through
+    // calls even though the field itself cannot be reassigned.
     if let HirExpressionKind::Path(binding_id) = &place.kind
         && is_mutating_receiver(entry)
         && !checker.path_binding_is_mutable(place)
@@ -537,9 +588,9 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
 
-    // `const` is deep: a mutating intrinsic on a field or
-    // element reached through a const local rewrites state reachable from that
-    // name, exactly what a `ref` view refuses.
+    // `const` is deep: a mutating intrinsic on a field or element reached
+    // through a const local rewrites state reachable from that name, exactly
+    // what a shared-reference view refuses.
     if is_mutating_receiver(entry)
         && !checker.expr_is_ref_view(place)
         && let Some(root) = const_local_projection_root(checker, place)
@@ -586,10 +637,9 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
 
-    // `coercere`, `inter` and `union` do not yet have a ruled meaning on a
-    // stepped receiver: the runtime helpers publish a step-one result, which
-    // would silently drop the stride. Refuse them by name. The query helpers
-    // `continet` and `longitudo` read the stride and stay accepted.
+    // Stepped intersection, union, and coercion cannot use helpers that publish
+    // a unit-stride result: that would silently discard the receiver's stride.
+    // Query methods read the stride without constructing such a result.
     if matches!(
         entry.receiver,
         radix_intrinsics::IntrinsicReceiver::Intervallum
@@ -612,18 +662,16 @@ pub(super) fn check_intrinsic_method_call(
         return Some(check_matrix_applica(checker, receiver_ty, args, span));
     }
 
-    // Vector `multiplicata`: elementwise multiply by a same-shape peer or by a
-    // scalar of the element type (S0-G8 scalar splat — the scalar operand
-    // broadcasts across the lanes; the result keeps the receiver shape).
+    // A scalar operand broadcasts across vector lanes; both it and a peer
+    // vector preserve the receiver shape, unlike a generic binary signature.
     if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Vector)
         && entry.faber_name == "multiplicata"
     {
         return Some(check_vector_multiplicata(checker, receiver_ty, args, span));
     }
 
-    // Tensor, vector and matrix `maximus`/`minimus` (`⤒`/`⤓`): the elementwise
-    // extremum against a scalar of the element type or a same-shape peer (K4
-    // lift; the same rule applies to the registers).
+    // Tensor and register extrema accept either an element scalar or a peer;
+    // the specialized checker relates the peer shape to the receiver.
     if matches!(
         entry.receiver,
         radix_intrinsics::IntrinsicReceiver::Tensor
@@ -651,8 +699,8 @@ pub(super) fn check_intrinsic_method_call(
         return Some(check_list_extend(checker, ctx.inner, args, span));
     }
 
-    // RX-5 (RD-5): a closure in the replacement slot selects the closure form;
-    // any other argument is checked as the literal `textus` replacement below.
+    // A syntactic closure selects callback replacement. Other expressions use
+    // the catalog's text replacement expectation, not a callable union type.
     if entry.params.contains(&IntrinsicParamKind::TextusOrReplacer)
         && args
             .get(1)
@@ -671,10 +719,8 @@ pub(super) fn check_intrinsic_method_call(
             let sig = simple_sig(vec![mapper_ty], mapped);
             checker.check_call_args(&sig, args, span);
             let ret = checker.resolve_inferred_type(mapped);
-            // F2-SET-MAP admissibility gate: `types.set` IS the existing
-            // set-element admissibility relation (total over element types —
-            // the same constructor every other set-construction site rides).
-            // `set<U>` publishes only through it; no coercion, no new rule.
+            // Use the ordinary set constructor only after resolving the
+            // callback result; a set result remains a set, not a list.
             match entry.return_kind {
                 IntrinsicReturnKind::MapperSet => Some(checker.types.set(ret)),
                 _ => Some(checker.types.array(ret)),
@@ -709,9 +755,17 @@ pub(super) fn check_intrinsic_method_call(
     }
 }
 
-/// Resolve and check one registered intrinsic row whose params and return
-/// shape are published from the receiver's element types (every row except
-/// the mapper and reducer rows routed to their own signatures above).
+/// Check an ordinary catalog row after receiver gates and special dispatch.
+///
+/// `ctx` must describe this row's receiver in the checker arena. Generic rows use
+/// signature instantiation; tensor-family rows use structural index-vector checks;
+/// remaining rows use known parameter types. `bounded_appende` adds a text error
+/// channel for capacity/minimum-length violations, including ranged removals.
+///
+/// Failable rows require an error sink unless the applicable static access proof
+/// discharges failure. Axis markers, generic tensor targets, integer result ranges,
+/// and tensor shape relations are checked after the call signature. The returned
+/// type remains available after many diagnostics so shape analysis can continue.
 fn check_registered_intrinsic(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -725,17 +779,13 @@ fn check_registered_intrinsic(
 ) -> TypeId {
     let params = resolve_param_types(checker, entry, &ctx);
     let ret = resolve_return_type(checker, entry, &ctx, span);
-    // WHY: tensor `NumerusArray` slots accept `lista<integer>` values
-    // that fit the runtime i64 boundary (DEFER-064) so GPU/KIR source
-    // can pass `lista<u32>` index vectors without a bare-`numerus`
-    // detour. The generic unify path forces
-    // `lista<numerus>` and rejects sized-integer lists under the v1
-    // widening lattice; route tensor calls through a structural checker
-    // instead of widening that lattice globally.
+    // Tensor index-vector slots accept integer lists whose values fit i64.
+    // Structural checking preserves sized integer elements; ordinary assignment
+    // to `lista<numerus>` would reject them or force a different element type.
     let result = if !entry.generic.is_empty() {
-        // Declared catalog generics use GPD's binder. Empty rows keep
-        // the rigid/tensor paths below so receiver-owned shape params
-        // stay unsolved.
+        // Catalog generics use the shared signature binder. Nongeneric rows
+        // retain the specialized paths so receiver-owned shape parameters are
+        // not mistaken for call-local variables.
         let type_params = interned_catalog_generics(checker, entry.generic);
         let sig = FuncSig {
             type_params,
@@ -754,14 +804,9 @@ fn check_registered_intrinsic(
     ) {
         let value_ty = check_tensor_method_args(checker, entry, &params, args, ret, span);
         if entry.failable {
-            // A registry row that declares `⇥` is a failable call: the
-            // same handler / `⊥` default / enclosing `⇥` rule (D17.8)
-            // as a user function with a `⇥ textus` signature. A call
-            // whose index argument is statically proven in range
-            // cannot fail (the rule `numeric_conversio_can_fail`
-            // applies to a literal that fits) and needs no handler; a
-            // provably out-of-range index is the compile-time
-            // `index_provably_out_of_bounds`, as the index form gives.
+            // A statically in-range access needs no error sink; an out-of-range
+            // access is a compile-time error. Only an unknown range requires the
+            // normal handler/default/enclosing alternate-exit contract.
             let range = entry
                 .range_checked_arg
                 .and_then(|position| args.get(position))
@@ -795,16 +840,10 @@ fn check_registered_intrinsic(
         }
         value_ty
     } else if entry.failable {
-        // need: the `at` read (la `apud`) on `lista`, `tabula`
-        // and `textus` is a failable call: an out-of-range index or a
-        // missing key is reported on `⇥ textus`, so the call needs a
-        // handler, a `⊥` default or an enclosing `⇥` (D17.8).
-        //
-        // need (slice 5): a list/text `at` or `slice` whose range is
-        // proven (`0 ≤ i < len`; `0 ≤ start ≤ end ≤ len`) cannot fail and
-        // needs none of those. A `⊥` default or `cape` already written on it
-        // stays legal (the proof is the checker's strength, not the
-        // program's), so a local handler still takes the error type.
+        // Bounds/key failure uses a text error channel. A proven list/text read
+        // or slice can omit a sink, but an explicitly written local handler must
+        // still receive its error type: stronger compiler proofs must not make
+        // existing recovery syntax ill-typed.
         let value_ty = checker.check_known_method_args(args, params, ret, span);
         if !checker.list_text_access_proven(entry, receiver, args) || checker.has_local_error_sink()
         {
@@ -821,8 +860,8 @@ fn check_registered_intrinsic(
         }
         value_ty
     } else if bounded_appende {
-        // D6: bounded `appende` is a typed recoverable alternate exit.
-        // Unbounded `lista<T>.appende` stays vacuum with no error channel.
+        // Capacity/minimum-length violations are recoverable method failures;
+        // do not give these calls the infallible unbounded-list signature.
         let err = checker.textus_type();
         let sig = FuncSig {
             type_params: Vec::new(),
@@ -836,9 +875,8 @@ fn check_registered_intrinsic(
     } else {
         checker.check_known_method_args(args, params, ret, span)
     };
-    // need: a built-in row's `axis_arg` slot takes the `axis` marker
-    // word. A bare argument there is refused; a marker on any other argument
-    // is refused too.
+    // The marker is part of the slot contract, not a property of its numeric
+    // value: require it at the declared axis position and reject it elsewhere.
     for (index, arg) in args.iter().enumerate() {
         let declared = entry.axis_arg == Some(index);
         checker.check_axis_marker(arg, declared);
@@ -869,9 +907,12 @@ fn check_registered_intrinsic(
     result
 }
 
-/// `regex.muta(text, closure)` (RX-5): the closure takes the match and returns
-/// the replacement `textus`, taken literally. The match type has no source
-/// name (RD-3), so the closure's parameter is typed from this signature.
+/// Check callback replacement with a compiler-supplied match parameter type.
+///
+/// The closure receives `Primitive::Match` and must return literal replacement
+/// text. Checks the two value arguments through an owned, synchronous signature
+/// and returns `textus` even after argument diagnostics. Also interns the match
+/// and text array carriers that MIR lowering looks up through a read-only arena.
 fn check_regex_replace_closure(
     checker: &mut TypeChecker<'_>,
     args: &mut [HirCallArg],
@@ -890,11 +931,13 @@ fn check_regex_replace_closure(
     textus
 }
 
-/// `ordina(key)` (D1.7): the key selector maps an element to a value that is
-/// ordered today — a number or `textus`. The keyed in-place sort returns
-/// vacuum. The keyed `ordinata(key)` form is retired (need, ruling
-/// O2): the sort expression `sort via asc from <source> const x { return key }`
-/// replaces it, so it is refused by name.
+/// Infer an in-place sort key and require a numeric or text result.
+///
+/// `inner` is the receiver element; `None` returns `error_type` without a new
+/// diagnostic. The callback's inferred key type is checked after argument typing
+/// and its array carrier is interned for lowering. A valid in-place row returns
+/// `vacuum`. Retired copy-sort rows emit `sorted_key_retired` and retain an array
+/// result for recovery rather than cascading through an unusable result type.
 fn check_sort_by_key(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -910,7 +953,8 @@ fn check_sort_by_key(
     let vacuum = checker.vacuum_type();
     checker.check_call_args(&simple_sig(vec![key_fn], vacuum), args, span);
     if !matches!(entry.return_kind, IntrinsicReturnKind::Vacuum) {
-        // FABER-2-SUNSET: delete with the retired-word diagnostics.
+        // Preserve the historical result shape only for error recovery; the
+        // diagnostic prevents this retired form from becoming analyzed output.
         checker.invalid_operand_types(ISSUE_SORTED_KEY_RETIRED, span);
         // The result stays the copy's `lista` so the refusal does not cascade.
         return checker.types.array(inner);
@@ -926,7 +970,10 @@ fn check_sort_by_key(
     vacuum
 }
 
-/// Deferred tensor arithmetic intrinsics require a numeric element type.
+/// Enforce numeric elements for sparse rows and numeric tensor operations.
+///
+/// Unaffected rows return `true`. Missing element context returns `false`
+/// silently; a present but unsupported element emits the tensor numeric issue.
 fn tensor_numeric_element_allowed(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -949,10 +996,10 @@ fn tensor_numeric_element_allowed(
     false
 }
 
-/// The lifted float-only math functions (rule 15) take float elements.
+/// Enforce float elements for catalog tensor operations marked float-only.
 ///
-/// The set is the registry's own: every tensor row whose MIR op is a
-/// `TensorMath` function that is float-only.
+/// Other rows pass unchanged. A missing or non-float element emits the dedicated
+/// tensor math issue and returns `false`, without introducing a conversion.
 fn tensor_float_element_allowed(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -977,6 +1024,10 @@ fn tensor_float_element_allowed(
     false
 }
 
+/// Require numeric elements for matrix catalog rows.
+///
+/// Non-matrix rows pass. Missing element context fails silently; a nonnumeric
+/// matrix element emits the matrix arithmetic issue and returns `false`.
 fn matrix_numeric_element_allowed(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -996,8 +1047,11 @@ fn matrix_numeric_element_allowed(
     false
 }
 
-/// Monomorphic owned-param call signature — the shape every intrinsic-built
-/// closure and checked call in this file shares.
+/// Build a synchronous, infallible, monomorphic signature with required owned slots.
+///
+/// Used to give higher-order arguments their expected callback types. Empty
+/// `params` means zero arguments; no optional, implicit, async, or error channels
+/// are added. All supplied type IDs must belong to the checker arena.
 fn simple_sig(params: Vec<TypeId>, ret: TypeId) -> FuncSig {
     FuncSig {
         type_params: Vec::new(),
@@ -1017,6 +1071,10 @@ fn simple_sig(params: Vec<TypeId>, ret: TypeId) -> FuncSig {
     }
 }
 
+/// Expand each catalog parameter recipe into a required owned semantic slot.
+///
+/// Preserves catalog order, including an empty parameter list. Type resolution
+/// can intern callback, list, or tensor types and allocate fresh inference holes.
 fn resolve_param_types(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -1034,6 +1092,13 @@ fn resolve_param_types(
         .collect()
 }
 
+/// Interpret one parameter recipe against receiver-derived component types.
+///
+/// Missing required components produce `error_type` without a diagnostic. `Inner`
+/// falls back to the whole receiver for scalar rows. Peer tensors get independent
+/// shape holes so later broadcast/contraction constraints, not assignment alone,
+/// relate them. Reducer/accumulator recipes are handled by specialized dispatch
+/// and return the error sentinel if they reach this resolver.
 fn resolve_param_kind(
     checker: &mut TypeChecker<'_>,
     kind: IntrinsicParamKind,
@@ -1056,10 +1121,8 @@ fn resolve_param_kind(
             checker.types.array(inner)
         }
         IntrinsicParamKind::TensorIndexIds => {
-            // WHY: the gather ids are a rank-1 `tensor<u32, [n]>`. The extent
-            // `n` is a fresh hole unified with the argument's extent, so it
-            // travels with the value (rule 11) and is read back as the
-            // result's row count by the gather shape constraint.
+            // Gather IDs are rank-one u32 tensors. A fresh extent hole lets the
+            // argument supply its own length for the gather result constraint.
             let u32_ty = checker
                 .types
                 .sized_numeric(crate::Primitive::Numerus, crate::NumericWidth::U32);
@@ -1143,6 +1206,13 @@ fn optional_of(checker: &mut TypeChecker<'_>, inner: TypeId) -> TypeId {
     }
 }
 
+/// Interpret a result recipe, interning any collection/cursor carriers it needs.
+///
+/// `ctx` and `entry` must agree on receiver family. Missing required components
+/// return `error_type`; unsupported numeric reductions can also emit diagnostics.
+/// Shape-changing tensor rows publish fresh holes for `tensor_index` to constrain
+/// after argument checking, not final dimensions. Higher-order mapper/reducer rows
+/// have separate dispatch and return `error_type` if they reach this resolver.
 fn resolve_return_type(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -1186,11 +1256,9 @@ fn resolve_return_type(
             optional_of(checker, inner)
         }
         IntrinsicReturnKind::OptionNumerus => {
-            // LSR-W0: the argmax/argmin index-or-nihil shape. The index is
-            // `numerus`; the element must be ordered numeric (the scan
-            // compares values), and the empty source yields `nihil` —
-            // composing with `vel`/`coalesce` through the nullable plumbing,
-            // never a −1 sentinel.
+            // An empty source has no extremum index. Encode absence as an
+            // option so coalescing uses ordinary nullable typing, not a sentinel
+            // index that might be mistaken for a valid position.
             let Some(inner) = ctx.inner else {
                 return checker.error_type;
             };
@@ -1215,12 +1283,9 @@ fn resolve_return_type(
                     | radix_intrinsics::IntrinsicReceiver::Sparsa
             ) && entry.faber_name == "magnitudines"
             {
-                // WHY: K14 gives a tensor a static rank with run-time extents,
-                // so the shape list has a compile-time length — the rank — and
-                // is the bounded `lista<numerus, magnitudo R>` whose elements are the
-                // run-time dimension values. A receiver without a static rank
-                // (an inference hole, or a bare `size` parameter standing for a
-                // whole shape of any rank) keeps the unbounded list.
+                // A known rank fixes the shape list's capacity even when the
+                // dimension values are runtime data. A whole-shape parameter or
+                // unresolved rank must keep the unbounded list result.
                 let numerus = checker.numerus_type();
                 let rank = ctx
                     .receiver_ty
@@ -1278,11 +1343,9 @@ fn resolve_return_type(
             checker.types.option(receiver_ty)
         }
         IntrinsicReturnKind::FractusFromElement => {
-            // WHY: tensor `media` reduces to a float to dodge integer division;
-            // the width follows the goal's dtype table (f64 for numerus, matching
-            // width for fractus). Numeric element is pre-gated by
-            // `tensor_method_requires_numeric_element`, so a missing width is a
-            // typecheck contract violation worth surfacing.
+            // Mean uses a float result to avoid integer division. The shared
+            // width helper selects its carrier; unsupported widths need a
+            // diagnostic rather than a guessed floating-point type.
             let Some(inner) = ctx.inner else {
                 return checker.error_type;
             };
@@ -1292,9 +1355,8 @@ fn resolve_return_type(
                 checker.types.get(checker.resolve_inferred_type(inner)),
                 Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal()
             ) {
-                // decimal-widths D2 (wildcard audit): decimal elements are the
-                // named tensor-media reject — teaching issue, not the generic
-                // numeric-element one.
+                // Decimal elements have a dedicated refusal so the diagnostic
+                // identifies the unsupported mean carrier, not generic arithmetic.
                 checker.invalid_operand_types(ISSUE_TENSOR_MEDIA_DECIMAL, span);
                 checker.error_type
             } else {
@@ -1350,12 +1412,9 @@ fn resolve_return_type(
             }
         }
         IntrinsicReturnKind::GatherShape => {
-            // CCI-1: `gather` returns `tensor<same element, [T, last-of-receiver]>`
-            // where T is the id-vector length. The typecheck admits a fresh
-            // shape hole (the args are already checked as an i64-fit
-            // `lista<integer>`); the concrete `[T, last-of-receiver]` shape
-            // fact is carried by the HIR→AIR `validate_gather_contract` static
-            // contract and the MIR `TensorGather` op.
+            // The result keeps the receiver element but needs dimensions derived
+            // from the gather arguments. Do not reuse the receiver's shape here;
+            // tensor_index constrains the fresh result hole after argument checks.
             let Some(inner) = ctx.inner else {
                 return checker.error_type;
             };
@@ -1378,6 +1437,17 @@ fn resolve_return_type(
     }
 }
 
+/// Validate a generic tensor target and return its normalized tensor type.
+///
+/// `result` must resolve to a tensor with statically evaluable natural dimensions
+/// fitting i64; otherwise emits `tensor_type_arg_incomplete` and returns `error_type`. When
+/// `receiver_ty` resolves directly to a tensor, its element must equal the target
+/// element. If both complete shapes have representable element counts, unequal
+/// counts are diagnosed. Nonstatic or overflowing counts are not compared here.
+///
+/// Namespace constructors pass a non-tensor dummy receiver to skip receiver
+/// checks. Success interns the target's element/shape carrier; it does not prove
+/// a dynamic reshape has the right runtime element count.
 pub(super) fn validate_generic_typus_tensor(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -1404,9 +1474,8 @@ pub(super) fn validate_generic_typus_tensor(
         );
         return checker.error_type;
     }
-    // Q-X10: when both receiver and target shapes are static, the reshape must
-    // keep the element count. A run-time receiver extent emits nothing here;
-    // the runner's ERR_FORMA_RESHAPE_COUNT failure stands for that case.
+    // Only representable static counts can be compared here. Dynamic receiver
+    // extents retain a runtime reshape obligation instead of a guessed count.
     if let Some(receiver_complete) = complete_tensor_type(recv, checker.types)
         && let Some(receiver_count) = tensor_element_count(&receiver_complete.dims)
         && let Some(target_count) = tensor_element_count(&complete.dims)
@@ -1424,20 +1493,25 @@ pub(super) fn validate_generic_typus_tensor(
         .tensor_with_shape(complete.elem, complete.shape)
 }
 
-/// Product of the static dimensions of a complete tensor shape, or `None` when
-/// the product overflows or any extent is negative.
+/// Multiply the expected nonnegative static dimensions with checked i64 arithmetic.
+///
+/// An empty shape has product one. Overflow or a negative final product returns
+/// `None`, so the caller skips the static count comparison. This helper does not
+/// independently validate each extent; dimensions come from complete tensor types.
 fn tensor_element_count(dims: &[i64]) -> Option<i64> {
     dims.iter()
         .try_fold(1_i64, |count, dim| count.checked_mul(*dim))
         .filter(|count| *count >= 0)
 }
 
-/// Typecheck `matrix.applica(vector)`: peer width must equal matrix columns;
-/// result is a vector of width = matrix rows with the same element type.
+/// Check matrix application as `matrix[R,C]` times `vector[C]`, yielding `vector[R]`.
 ///
-/// S0-G9: literal shapes keep the exact register widths and the CPU subset
-/// bound; dimension-neutral (parametric) shapes publish their column/row
-/// terms as the peer/result widths, which unifies inside a size-generic body.
+/// The element type is preserved. When both axes are literal u8 values, either
+/// exceeding four diagnoses the CPU register subset limit. Other shapes must
+/// expose a two-term tuple; its raw column/row terms become peer/result widths
+/// without that limit check. Wrong arity or unusable shape returns `error_type`;
+/// peer mismatches retain the result vector after a diagnostic. A non-matrix
+/// receiver fails silently.
 fn check_matrix_applica(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -1464,8 +1538,9 @@ fn check_matrix_applica(
                 .intern_index(crate::IndexExpr::Literal(u64::from(rows))),
         )
     } else {
-        // Matrix shapes are always two-dim tuples; a parametric shape
-        // carries the column and row terms directly.
+        // Keep raw terms when the literal-u8 probe fails, so symbolic row and
+        // column parameters survive in the peer/result widths. This fallback
+        // does not independently distinguish symbolic terms from larger literals.
         let Some((rows, columns)) = super::tensor_index::matrix_shape_dims(checker, shape) else {
             checker.invalid_operand_types("matrix_applica_requires_literal_shape", span);
             return checker.error_type;
@@ -1482,10 +1557,11 @@ fn check_matrix_applica(
     checker.types.vector_with_width(element_ty, result_width)
 }
 
-/// Typecheck `matrix.transpone()`: a zero-argument method returning the
-/// receiver's shape with rows and columns swapped — `[R, C] → [C, R]`,
-/// literal or parametric. Shape holes pass through unchanged, mirroring the
-/// tensor transpose shape constraint.
+/// Return a matrix with row and column terms swapped, preserving the element.
+///
+/// The caller's catalog lookup owns the zero-argument contract. A shape that
+/// does not expose a two-term tuple is returned unchanged for later resolution;
+/// a non-matrix receiver returns `error_type`. Neither case emits a diagnostic.
 fn check_matrix_transpone(checker: &mut TypeChecker<'_>, receiver_ty: TypeId) -> TypeId {
     let resolved = checker.value_carrier_type(receiver_ty);
     let Type::Matrix(element_ty, shape) = checker.types.get(resolved).clone() else {
@@ -1500,9 +1576,14 @@ fn check_matrix_transpone(checker: &mut TypeChecker<'_>, receiver_ty: TypeId) ->
     checker.types.matrix_with_shape(element_ty, shape)
 }
 
-/// Typecheck `xs.extende(other)`: `other` is any list of the receiver's element
-/// type, including a fixed-capacity or length-ranged list (a bounded byte
-/// buffer `list<b8, size N>` carries `b8` elements). The call returns nothing.
+/// Check the source of an in-place list extension after receiver admission.
+///
+/// `inner` is the target element; `None` returns `error_type` silently. Exactly
+/// one argument is required. List literals inherit that element expectation;
+/// other expressions keep their own capacity/range type. Matching list elements
+/// (including bounded byte buffers' bit elements) pass structurally; other types
+/// use ordinary assignment checking against an unbounded list. Returns `vacuum`
+/// after element diagnostics, but `error_type` on wrong arity.
 fn check_list_extend(
     checker: &mut TypeChecker<'_>,
     inner: Option<TypeId>,
@@ -1542,9 +1623,12 @@ fn check_list_extend(
     vacuum
 }
 
-/// Typecheck `vector.multiplicata(operand)`: same-shape peer multiply, or a
-/// scalar of the element type splat-multiplied across the lanes (S0-G8).
-/// The result keeps the receiver shape at any width, parametric included.
+/// Check vector multiplication by an element scalar or a same-type peer vector.
+///
+/// Returns the resolved receiver, preserving literal or parametric width even
+/// after a peer mismatch diagnostic. A non-vector receiver returns `error_type`
+/// silently; wrong arity diagnoses and returns `error_type` before indexing args.
+/// The operand is synthesized without an expected type to distinguish scalars.
 fn check_vector_multiplicata(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -1568,14 +1652,17 @@ fn check_vector_multiplicata(
     resolved
 }
 
-/// Validate tensor method call arguments under the DEFER-064 index-vector policy.
+/// Check tensor-family arguments without forcing index lists to bare `numerus`.
 ///
-/// `NumerusArray` slots accept `lista<integer>` values that fit the runtime i64
-/// boundary (validated structurally instead of forced to `lista<numerus>`); all
-/// other slots use the normal expected-type unify path. Arity is checked once.
-/// Returns the intrinsic's declared return type regardless of per-argument
-/// diagnostics so downstream shape constraints still see the published result
-/// shape.
+/// `params` must be the expansion of `entry.params` in the same order. Integer
+/// list slots use structural i64-boundary admission; selected shape slots admit
+/// holes; bare symbolic size paths are accepted at numeric index slots only.
+/// Other slots use expected-type assignment checks. The enclosing shape argument
+/// and return contexts are suspended during checking and restored afterward.
+///
+/// Arity errors are diagnosed, but traversal continues over the zipped catalog,
+/// parameter, and argument slices; extra arguments are not checked by this loop.
+/// Always returns `ret` so later constraints can inspect its shape after errors.
 fn check_tensor_method_args(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -1617,12 +1704,9 @@ fn check_tensor_method_args(
         } else if *kind == IntrinsicParamKind::NumerusIndex
             && arg_is_symbolic_size(checker, &arg.expr)
         {
-            // WHY (SGR-C1): a body-visible `magnitudo` parameter names its
-            // compile-time size at an index slot. Lowering types it as the
-            // rigid symbolic-size marker `Type::Param`; checked without an
-            // expected type the marker stays rigid. Admission is slot-local:
-            // the same marker in any other value position keeps failing
-            // ordinary unification.
+            // A body-visible size parameter carries a rigid Type::Param marker.
+            // Checking without an expected runtime type preserves that identity;
+            // this exception is local to numeric index slots, not general values.
             checker.check_expr(&mut arg.expr);
         } else {
             let arg_ty = checker.check_expr_with_expected(&mut arg.expr, Some(param.ty));
@@ -1634,10 +1718,17 @@ fn check_tensor_method_args(
     ret
 }
 
-/// A shifted tensor remains a lazy optional view until `limes` or tensor
-/// coalescing resolves its edge cells. The semantic element type records that
-/// fact as `T ∪ nihil`; the side table tracks which such tensors carry the
-/// unresolved physical edge descriptor.
+/// Type a shift as a tensor of optional elements with the original shape.
+///
+/// Arguments have already been checked against the catalog signature. Rejects
+/// non-tensors, already-shifted or optional-element receivers, unknown rank, and
+/// a plain literal offset array of the wrong length. Failures diagnose and return
+/// `error_type`. Nonliteral offset lengths are not proven here.
+///
+/// When an active call ID and offset argument exist, records the shifted marker,
+/// source shape, and offset expression ID for later edge resolution. Without that
+/// context the type is still returned but no provenance entry is made. The view
+/// stays unresolved until an edge policy or tensor coalescing handles its cells.
 fn check_tensor_shift(
     checker: &mut TypeChecker<'_>,
     receiver: &HirExpression,
@@ -1704,9 +1795,17 @@ fn check_tensor_shift(
     result
 }
 
-/// Resolve `limes<Policy>()` only on a tensor known to carry an unresolved
-/// shifted descriptor. Builtins are compiler identities; user policies are
-/// structurally checked ordinary methods on a zero-instance-field class.
+/// Resolve an edge policy on a tensor carrying recorded shifted-view provenance.
+///
+/// The caller checks catalog generic arity. This helper requires no value args,
+/// one available policy type, a known rank, and exactly one optional element layer.
+/// Builtin policies use compiler identities; parameters constrained as edge
+/// policies are deferred; concrete user policies use structural callback validation.
+/// Refusals emit an issue and return `error_type`.
+///
+/// Success removes the optional element layer and preserves shape. With an active
+/// call ID it also records the resolved/deferred policy and original shift context
+/// in `tensor_edge_policies`; it does not remove the source's shifted marker.
 fn check_tensor_limes(
     checker: &mut TypeChecker<'_>,
     receiver: &HirExpression,
@@ -1809,6 +1908,13 @@ fn static_shape_rank(types: &crate::TypeTable, shape: IndexId) -> Option<usize> 
     }
 }
 
+/// Read rank from the outer index-expression form without solving its dimensions.
+///
+/// Tuples yield their length (including zero); scalar literal, symbolic, runtime,
+/// affine, and divided terms yield one. Inference and unspecified shapes return
+/// `None`. A bare shape parameter is treated as rank one here; callers needing
+/// the whole-shape-parameter interpretation use `static_shape_rank` instead.
+/// `shape` must belong to `types`; no diagnostics or arena mutation occur.
 pub(super) fn tensor_shape_rank_from_index(
     types: &crate::TypeTable,
     shape: IndexId,
@@ -1824,6 +1930,16 @@ pub(super) fn tensor_shape_rank_from_index(
     }
 }
 
+/// Recognize a zero-instance-field nominal class as an edge policy for this element/rank.
+///
+/// Requires collected field counts and method signatures plus interned callback
+/// names. `remap` is mandatory; `transform` is optional. Applied class arguments
+/// are substituted before signature checking, and both callbacks must agree on
+/// the coordinate type. A missing optional transform remains `None` in the policy.
+///
+/// Returns `None` on missing metadata or any structural/signature mismatch, without
+/// diagnosing; the caller chooses the policy-invalid issue. Substitution may intern
+/// types, but this helper does not record a policy-call side-table entry.
 pub(super) fn check_custom_tensor_edge_policy(
     checker: &mut TypeChecker<'_>,
     policy_type: TypeId,
@@ -1864,6 +1980,11 @@ pub(super) fn check_custom_tensor_edge_policy(
     })
 }
 
+/// Substitute a policy class's applied type/size arguments into a callback.
+///
+/// Method-level generics are refused. Only struct/applied nominal carriers with
+/// exactly as many arguments as collected class parameters are accepted. `None`
+/// is a silent structural failure; an empty parameter/argument pair is valid.
 fn instantiate_edge_policy_method(
     checker: &mut TypeChecker<'_>,
     nominal: TypeId,
@@ -1901,6 +2022,13 @@ fn instantiate_edge_policy_method(
     Some(checker.substitute_func_sig(signature, &mut type_vars, Some(&mut shape_vars)))
 }
 
+/// Validate a synchronous, infallible, nongenerator policy callback signature.
+///
+/// Remap takes and returns one integer coordinate vector of width `rank`;
+/// transform takes that coordinate plus an element and returns the element.
+/// All slots must be required and owned. Returns the coordinate type so the
+/// caller can compare callbacks, or `None` silently on a mismatch. Does not
+/// check method-level generics; instantiation owns that restriction.
 fn validate_edge_policy_callback_signature(
     checker: &TypeChecker<'_>,
     signature: &FuncSig,
@@ -1949,6 +2077,10 @@ fn validate_edge_policy_callback_signature(
     }
 }
 
+/// Whether this canonical method/zero-based argument slot admits shape holes.
+///
+/// Only shape operands of reshape, expansion, and dynamic constructors qualify;
+/// accepting holes in arbitrary numeric lists would leave ordinary values untyped.
 fn tensor_shape_hole_argument(method: &str, arg_index: usize) -> bool {
     matches!(
         (method, arg_index),
@@ -1956,11 +2088,21 @@ fn tensor_shape_hole_argument(method: &str, arg_index: usize) -> bool {
     )
 }
 
+/// Detect a direct array literal containing at least one shape-inference element.
+///
+/// Does not recurse into nested expressions or treat an empty array as a hole.
 fn hir_array_has_shape_hole(expr: &HirExpression) -> bool {
     matches!(&expr.kind, HirExpressionKind::Array(elements)
         if elements.iter().any(|element| matches!(element, HirArrayElement::Infer(_))))
 }
 
+/// Check concrete shape entries while leaving inference entries for constraints.
+///
+/// Integer scalar entries are required; spreads are checked for nested errors
+/// and then refused. The outer array is annotated as `lista<numerus>` even after
+/// diagnostics, rather than inferring an ordinary list from its holes. A non-array
+/// recovery input delegates to expression checking. The caller decides whether
+/// this method slot is permitted to contain holes at all.
 fn check_tensor_shape_hole_argument(checker: &mut TypeChecker<'_>, arg: &mut HirCallArg) {
     let HirExpressionKind::Array(elements) = &mut arg.expr.kind else {
         // The shape-hole probe only admits array expressions; check anything
@@ -1994,9 +2136,11 @@ fn check_tensor_shape_hole_argument(checker: &mut TypeChecker<'_>, arg: &mut Hir
     arg.expr.ty = Some(checker.types.array(numerus));
 }
 
-/// True when the argument is a bare reference to a body-visible `magnitudo`
-/// parameter, lowered as a `Path` to a `Param`-kind symbol typed
-/// `Type::Param(name)`. Purely a peek: no diagnostics, no inference.
+/// Detect a bare path whose resolver type is a rigid `Type::Param` marker.
+///
+/// Lowering uses this representation for body-visible size parameters; this
+/// predicate only inspects the path and symbol type, not the symbol kind or
+/// generic parameter declaration. It performs no diagnostics or inference.
 fn arg_is_symbolic_size(checker: &TypeChecker<'_>, expr: &HirExpression) -> bool {
     let HirExpressionKind::Path(def_id) = &expr.kind else {
         return false;
@@ -2008,34 +2152,25 @@ fn arg_is_symbolic_size(checker: &TypeChecker<'_>, expr: &HirExpression) -> bool
         .is_some_and(|ty| matches!(checker.types.get(ty), Type::Param(_)))
 }
 
-/// Typecheck a tensor index-vector argument and validate it is an i64-fit
-/// `lista<integer>`.
+/// Typecheck an integer-list argument against the runtime i64 index boundary.
 ///
-/// The argument is checked without an expected type so inline literals like
-/// `[`id`]` infer their natural element width (`lista<u32>`, …) rather than being
-/// coerced toward `lista<numerus>`. Accepts integer element widths that fit the
-/// runtime `i64` boundary; rejects `u64`, non-integer lists, and non-list types
-/// with a deliberate diagnostic.
+/// Nonempty expressions synthesize their element width rather than being forced
+/// to `lista<numerus>`; structural validation accepts unbounded, bounded, and
+/// length-ranged integer lists. Unsigned 64-bit, unbounded integer, decimal,
+/// noninteger, and non-list carriers are rejected by the shared numeric predicate.
+/// An empty literal instead receives the canonical `lista<numerus>` expectation
+/// so it does not leave an unresolved element variable.
 ///
-/// An **empty** literal `[]` is admitted as `lista<numerus>`: an empty vector
-/// has no elements, so no element can violate the i64 boundary. Its element
-/// type resolves from the `NumerusArray` index position (the slot's canonical
-/// `lista<numerus>` param type) instead of staying an unresolved inference
-/// variable — the empty case is part of the frozen gather contract
-/// (`gather([])` → `[0,D]`).
+/// Annotates the argument and emits the index-vector issue at the supplied call
+/// `span` on structural failure; does not prove individual index values in range.
 fn check_integer_index_vector_arg(
     checker: &mut TypeChecker<'_>,
     arg: &mut HirCallArg,
     span: radix_lexer::Span,
 ) {
-    // WHY (empty literal): without an expected type an empty literal is typed
-    // `lista<?infer>` (`check_array`), and the structural check below must
-    // reject an unresolved element type — so the empty case could never be
-    // spelled. The empty vector is compatible with the shared `NumerusArray`
-    // boundary (no elements to exceed it), so check `[]` against the slot's
-    // canonical `lista<numerus>`: the element type resolves to `numerus`
-    // (`i64`) from the index position. Non-empty literals stay on the
-    // expected-free path so `[id]` with a `u32` id keeps its natural width.
+    // An empty literal has no element from which to infer a width. Give it the
+    // canonical index-list expectation so structural checking does not reject an
+    // unresolved element variable. Nonempty values keep their natural widths.
     let arg_ty = if matches!(&arg.expr.kind, HirExpressionKind::Array(elements) if elements.is_empty())
     {
         let numerus = checker.numerus_type();
@@ -2049,8 +2184,11 @@ fn check_integer_index_vector_arg(
     }
 }
 
-/// The const local at the root of a field/index/deref projection chain, when
-/// `place` is such a projection (a bare path is the binding-level rule).
+/// Find a const-local root through a nonempty field/index/deref projection chain.
+///
+/// A bare path is deliberately excluded because the caller's binding-level gate
+/// owns it. `None` also covers non-place expressions and roots absent from the
+/// checker's `const_locals`; this is syntactic provenance, not alias analysis.
 fn const_local_projection_root(
     checker: &TypeChecker<'_>,
     place: &HirExpression,

@@ -30,7 +30,10 @@ incipit {
 "#;
 
 fn temp_fixture(name: &str, source: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(name);
+    // The process id keeps concurrent test binaries from clobbering one
+    // another's fixture in the shared temp directory.
+    let stem = name.strip_suffix(".fab").unwrap_or(name);
+    let path = std::env::temp_dir().join(format!("{stem}-{}.fab", std::process::id()));
     fs::write(&path, source).expect("write range-spacing fixture");
     path
 }

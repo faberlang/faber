@@ -1,12 +1,33 @@
-//! Typed check service: normalized diagnostics, no print/exit.
+//! Single-source semantic checking with normalized diagnostics and recovery policy.
+//!
+//! Accept raw source, its diagnostic name, optional reader/import context, and a
+//! permissive-check flag. Peel frontmatter, resolve the reader, lex/parse, analyze
+//! CLI annotations, then run semantic analysis without code generation. Parser
+//! recovery can retain independent items for more diagnostics, but parse errors
+//! always make the check fail. Common checking does not select a backend;
+//! callers may explicitly request backend-dependent semantic refusals.
+//! Permissive mode downgrades only the semantic kinds
+//! selected by `SemanticErrorKind::is_permissive_check_downgrade`.
+//!
+//! An existing file name enables import-contract discovery, which can read
+//! providers, manifests, and library locale packs; other names keep an empty
+//! import context. Locale resolution may use the configured root/product loader.
+//! There is no output-file writing, program execution, terminal printing, or
+//! process exit here. Diagnostics use the peeled body for phase spans/locations.
+//! Returned success is check policy, not emitted-output or MIR-lowerability proof;
+//! callers apply warning-denial policy separately. `driver::analyze_source` is
+//! the adjacent API for consumers that need a coherent analyzed module.
 
 use crate::diagnostics::DiagnosticConvert;
 use crate::driver::MISSING_PARSE_PROGRAM_MESSAGE;
 
 const PERMISSIVE_DOWNGRADE_MESSAGE: &str = "permissive mode downgraded unresolved/import-driven semantic errors";
 
+/// Semantic-only counts after permissive policy, excluding earlier phase failures.
 struct CheckErrorTally {
+    /// Error diagnostics that still block acceptance after allowed downgrades.
     fatal_errors: usize,
+    /// Selected semantic diagnostics converted to warnings, for the summary note.
     downgraded: usize,
 }
 
@@ -15,23 +36,41 @@ fn source_path_for_import_contract(name: &str) -> Option<std::path::PathBuf> {
     let path = std::path::PathBuf::from(name);
     if path.is_file() { Some(path) } else { None }
 }
-/// Result of running check through normalized diagnostics.
+/// Check-policy decision and diagnostics accumulated before the service stopped.
+///
+/// Failure may include diagnostics from recovered syntax and later semantics;
+/// this carrier contains neither HIR nor generated output.
 #[derive(Debug)]
 pub struct CheckDiagnosticsResult {
-    /// Normalized diagnostics collected before check completion.
+    /// Ordered normalized diagnostics, possibly empty or warning-only on success.
+    /// Locale advisories may be hoisted; this is not a source-position sort.
     pub diagnostics: Vec<crate::diagnostics::Diagnostic>,
 
-    /// Whether check policy accepts the input after diagnostics are considered.
+    /// Whether lex/parse/CLI and the selected semantic check policy accept input.
+    /// Permissive mode can accept downgraded unresolved/import-related errors.
+    /// This does not include the caller's subsequent warning-denial policy.
     pub success: bool,
 }
 
-/// Run single-file check and collect normalized diagnostics without exiting.
+/// Check one raw source using the default locale configuration and no path templates.
+///
+/// `name` is diagnostic identity and, when it names an existing file, the base
+/// for import discovery. `source` is still the supplied text, not reread input.
+/// `permissive` allows selected semantic downgrades, never lex/parse recovery
+/// acceptance. Failures return `success == false` with diagnostics; no output
+/// is printed and no program or target toolchain is run.
 #[must_use]
 pub fn check_diagnostics_for_source(name: &str, source: &str, permissive: bool) -> CheckDiagnosticsResult {
     check_diagnostics_for_source_with_locale_pack(name, source, permissive, None, None)
 }
 
-/// Run single-file check with an optional reader pack and collect normalized diagnostics without exiting.
+/// Check one source with an optional explicit reader pack and import-path templates.
+///
+/// `code_pack == None` lets frontmatter/default reader policy select the pack;
+/// `templates == None` leaves semantic import templates unset. A supplied pack
+/// overrides the document's locale declaration. Uses the default driver config
+/// for pack loading; use `check_diagnostics_for_source_with_config` for a product
+/// loader/root. Returns load and phase failures as diagnostics, not process exit.
 #[must_use]
 pub fn check_diagnostics_for_source_with_locale_pack(
     name: &str,
@@ -56,6 +95,22 @@ pub fn check_diagnostics_for_source_with_locale_pack(
 /// declared `+++ locale = "\u{2026}" +++` frontmatter resolves through (faber
 /// installs its embedded reader packs here, so an installed binary checks a
 /// declared locale with no workspace `locale/` tree beside it).
+///
+/// Reader precedence is `code_pack`, an explicit configured pack, frontmatter,
+/// a configured default pack, then the product default. An unresolvable declared
+/// locale fails rather than silently reading another surface. `templates` is
+/// cloned into the consumer's semantic/import context; `None` leaves its
+/// semantic templates unset. The config also accompanies import discovery, but
+/// its build target does not qualify the consumer. Common checking never infers
+/// a backend from imports or implicitly selects Rust. Use
+/// `check_diagnostics_for_source_with_backend` for backend-dependent refusals.
+///
+/// Source-load, locale, lexing, CLI, import-locale, and semantic failures return
+/// diagnostics in the result. Recovered parse errors remain fatal even if the
+/// surviving items analyze successfully. Locale suggestions are filtered against
+/// the final errors and `LOCALE002` advisories are deduplicated. No warning-denial
+/// policy or code emission is applied; an existing `name` can cause filesystem
+/// reads during import discovery.
 #[must_use]
 pub fn check_diagnostics_for_source_with_config(
     name: &str,
@@ -64,6 +119,29 @@ pub fn check_diagnostics_for_source_with_config(
     code_pack: Option<&crate::locale::LocalePack>,
     templates: Option<&std::collections::BTreeMap<String, String>>,
     locale_config: &crate::driver::Config,
+) -> CheckDiagnosticsResult {
+    check_diagnostics_for_source_with_backend(name, source, permissive, code_pack, templates, locale_config, None)
+}
+
+/// Check common semantics and optionally qualify backend-dependent checks.
+///
+/// `backend == None` has the same contract as `check_diagnostics_for_source_with_config`.
+/// `Some(target)` explicitly enables native-import binding, target availability,
+/// resource-capability checks, and the legacy Rust borrow policy when applicable.
+/// FHIR keeps its existing artifact policy, including deferred native-import binding.
+/// The target is never inferred from source or taken from `locale_config.target`.
+/// Locale/import discovery and permissive policy otherwise match common checking.
+/// This semantic-only qualification emits no code and does not prove backend
+/// availability, MIR lowerability, or successful target-toolchain compilation.
+#[must_use]
+pub fn check_diagnostics_for_source_with_backend(
+    name: &str,
+    source: &str,
+    permissive: bool,
+    code_pack: Option<&crate::locale::LocalePack>,
+    templates: Option<&std::collections::BTreeMap<String, String>>,
+    locale_config: &crate::driver::Config,
+    backend: Option<crate::codegen::Target>,
 ) -> CheckDiagnosticsResult {
     // Reader-locale suggestions wait until the check result is known: an
     // edit-distance guess is shown only where an error sits at its span.
@@ -75,6 +153,7 @@ pub fn check_diagnostics_for_source_with_config(
         code_pack,
         templates,
         locale_config,
+        backend,
         &mut locale_candidates,
     );
     let kept = crate::diagnostics::Diagnostic::filter_locale_suggestions(locale_candidates, &result.diagnostics);
@@ -93,7 +172,10 @@ pub fn check_diagnostics_for_source_with_config(
 }
 
 /// Keep one LOCALE002 note per file and hoist those notes ahead of the other
-/// diagnostics.
+/// diagnostics. Relative order is preserved within kept notes and within all
+/// other records. Deduplication keys on `Diagnostic::file`, so records without
+/// a file share one bucket; the first `LOCALE002` in each bucket wins. Empty
+/// input returns an empty vector. Severity is not otherwise changed.
 ///
 /// WHY: the wrong-locale reading explains the very errors it hides behind, so
 /// it must be reported once, first; a second keyword-level LOCALE002 for the
@@ -118,7 +200,10 @@ pub fn normalize_locale002_notes(
     notes
 }
 
-/// Whether `source` declares its reader locale in `+++` frontmatter.
+/// Whether valid peeled frontmatter contains a `locale` key, even of the wrong type.
+///
+/// Returns false for absent frontmatter, an absent key, or a peeling/TOML error.
+/// It does not require a string value or resolve/load the declared pack.
 ///
 /// WHY: the wrong-locale advisory may only claim the source "has no declared
 /// locale" when that is true. Callers that assemble diagnostics outside this
@@ -135,6 +220,11 @@ pub fn source_declares_locale(name: &str, source: &str) -> bool {
     })
 }
 
+/// Run the phase pipeline while deferring suggestions until error spans are known.
+///
+/// Lex/load failures stop immediately; recovered parse items can still produce
+/// semantic diagnostics. `locale_candidates` is advisory output to be filtered
+/// by the outer wrapper, not part of the success tally.
 fn check_source_deferring_locale(
     name: &str,
     source: &str,
@@ -142,6 +232,7 @@ fn check_source_deferring_locale(
     code_pack: Option<&crate::locale::LocalePack>,
     templates: Option<&std::collections::BTreeMap<String, String>>,
     locale_config: &crate::driver::Config,
+    backend: Option<crate::codegen::Target>,
     locale_candidates: &mut Vec<crate::diagnostics::Diagnostic>,
 ) -> CheckDiagnosticsResult {
     let mut diagnostics = Vec::new();
@@ -226,18 +317,10 @@ fn check_source_deferring_locale(
         return CheckDiagnosticsResult { diagnostics, success: false };
     }
 
-    // A program bound to a target by a target-native import is checked for
-    // that target: `check` has no build target of its own to compare.
-    let check_target = program
-        .statements
-        .iter()
-        .find_map(|stmt| match &stmt.kind {
-            crate::syntax::StmtKind::Import(decl) => decl.target.as_ref(),
-            _ => None,
-        })
-        .and_then(|word| crate::codegen::Target::from_import_word(interner.resolve(word.name)))
-        .unwrap_or(crate::codegen::Target::HirRust);
-    let mut pass_config = crate::semantic::PassConfig::for_target(check_target);
+    let mut pass_config = backend.map_or_else(
+        crate::semantic::PassConfig::for_checking,
+        crate::semantic::PassConfig::for_target,
+    );
     // WHY: same pack seam as `cmd_check` — the resolved reader pack must reach
     // the semantic passes so localized intrinsic surfaces resolve to their
     // canonical registry names instead of falling through the unknown-method
@@ -269,7 +352,8 @@ fn check_source_deferring_locale(
             );
             return CheckDiagnosticsResult { diagnostics, success: false };
         }
-        // D7.7: default-named imports bind their targets' `regio` names.
+        // Binding-keyed semantic import tables must use the provider's declared
+        // region name, not the parser's provisional path-segment default.
         crate::program::apply_default_import_names(&mut program, &mut interner, &contract.default_import_names);
         pass_config.namespace_exports = contract.namespace_exports;
         pass_config.namespace_seams = contract.namespace_seams;
@@ -277,6 +361,10 @@ fn check_source_deferring_locale(
         pass_config.file_interfaces = contract.file_interfaces;
     }
     pass_config.locale_pack.clone_from(&resolved_pack);
+    // The compilation policy reaches the typed passes: eligible mode admits
+    // proved local helpers through the same seam the AIR advisory report and
+    // the analysis driver use (PassConfig::infer_kernel_helpers).
+    pass_config.infer_kernel_helpers = locale_config.device_mode == crate::driver::DeviceMode::Eligible;
     let semantic_result =
         crate::semantic::analyze_with_cli(&program, &pass_config, &mut interner, cli_analysis.program.as_ref());
 
@@ -295,6 +383,7 @@ fn check_source_deferring_locale(
     }
 }
 
+/// Lex with the already-resolved reader; the `None` branch uses the raw lexer.
 fn lex_check_source(source: &str, code_pack: Option<&crate::locale::LocalePack>) -> crate::lexer::LexResult {
     match code_pack {
         Some(pack) => crate::lexer::lex_with_locale_pack(source, pack),
@@ -302,6 +391,7 @@ fn lex_check_source(source: &str, code_pack: Option<&crate::locale::LocalePack>)
     }
 }
 
+/// Keep speculative locale suggestions separate from unconditional mixed-script advisories.
 fn collect_locale_diagnostics(
     diagnostics: &mut Vec<crate::diagnostics::Diagnostic>,
     locale_candidates: &mut Vec<crate::diagnostics::Diagnostic>,
@@ -323,6 +413,7 @@ fn collect_locale_diagnostics(
     );
 }
 
+/// Convert lexer errors against the same peeled body that supplied their spans.
 fn collect_lex_diagnostics(
     diagnostics: &mut Vec<crate::diagnostics::Diagnostic>,
     name: &str,
@@ -336,6 +427,7 @@ fn collect_lex_diagnostics(
     );
 }
 
+/// Retain parser diagnostics even when independent recovered items will be analyzed.
 fn collect_parse_diagnostics(
     diagnostics: &mut Vec<crate::diagnostics::Diagnostic>,
     name: &str,
@@ -349,6 +441,9 @@ fn collect_parse_diagnostics(
     );
 }
 
+/// Extract recovered syntax with its interner or report a missing-program invariant failure.
+///
+/// A missing AST is an internal diagnostic, not permission to check an empty program.
 fn parsed_check_program(
     parse_result: crate::parser::ParseResult,
     diagnostics: &mut Vec<crate::diagnostics::Diagnostic>,
@@ -372,6 +467,7 @@ fn parsed_check_program(
     Some((program, interner))
 }
 
+/// Normalize CLI-annotation failures before later semantic analysis.
 fn collect_cli_diagnostics(
     diagnostics: &mut Vec<crate::diagnostics::Diagnostic>,
     name: &str,
@@ -385,6 +481,10 @@ fn collect_cli_diagnostics(
     );
 }
 
+/// Convert semantic diagnostics while counting errors not excused by permissive policy.
+///
+/// Consult the semantic kind, not localized wording, to decide which records can
+/// become warnings. Parse and CLI errors never pass through this downgrade path.
 fn collect_semantic_check_diagnostics(
     diagnostics: &mut Vec<crate::diagnostics::Diagnostic>,
     name: &str,
@@ -409,6 +509,7 @@ fn collect_semantic_check_diagnostics(
     CheckErrorTally { fatal_errors, downgraded }
 }
 
+/// Make policy-induced acceptance visible with a tool warning and a structured count.
 fn push_permissive_downgrade_diagnostic(
     diagnostics: &mut Vec<crate::diagnostics::Diagnostic>,
     name: &str,

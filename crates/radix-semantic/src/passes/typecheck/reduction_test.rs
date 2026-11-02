@@ -42,7 +42,7 @@ functio maximum<magnitudo N>(tensor<f32, [N]> xs) → f32 {
 }
 
 #[test]
-fn filum_placement_and_alignment_are_checked() {
+fn filum_placement_is_checked() {
     assert_accepts(
         r"
 @ nucleum
@@ -59,14 +59,21 @@ functio k(tensor<f32, [32]> xs) → f32 {
 ",
         "reducta_filum_requires_nucleum_kernel",
     );
-    assert_rejects_with_issue(
+}
+
+#[test]
+fn filum_admits_partial_literal_and_generic_extents() {
+    assert_accepts(
         r"
 @ nucleum
-functio k(tensor<f32, [33]> xs) → f32 {
+functio partial(tensor<f32, [33]> xs) → f32 {
+    redde reducta via summa ex xs apud [i] filum f sit s { redde s }
+}
+@ nucleum
+functio generic<magnitudo N>(tensor<f32, [N]> xs) → f32 {
     redde reducta via summa ex xs apud [i] filum f sit s { redde s }
 }
 ",
-        "reducta_tail_not_aligned",
     );
 }
 
