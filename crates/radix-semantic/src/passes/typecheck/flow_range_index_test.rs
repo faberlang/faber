@@ -426,6 +426,99 @@ fn a_range_loop_past_the_extent_is_not_proven() {
     assert_eq!(tally(source), (0, 2));
 }
 
+fn flattened_kernel(node_range: &str, component_range: &str, body: &str) -> String {
+    format!(
+        "@ nucleum\nfunctio k(tensor<f32, [12]> src) → vacuum {{\n    itera ab {node_range} sit node {{\n        itera ab {component_range} sit component {{\n{body}\n        }}\n    }}\n}}"
+    )
+}
+
+#[test]
+fn flattened_three_component_index_is_proven() {
+    let source = flattened_kernel(
+        "0‥4",
+        "0‥3",
+        "            sit f32 direct ← src[3 * node + component]\n            sit numerus index ← 3 * node + component\n            sit f32 indirect ← src[index]\n            sit f32 commuted ← src[component + node * 3]",
+    );
+    assert_eq!(proofs(&source), vec![true, true, true]);
+}
+
+#[test]
+fn finite_device_multiplication_requires_a_width_fit() {
+    for (max_node, expected) in [(1, true), (3, false)] {
+        let source = format!(
+            "@ nucleum\nfunctio k(tensor<f32, [512]> src, i8 node) → vacuum {{\n    si node ≥ 0 et node ≤ {max_node} {{\n        sit f32 value ← src[node * 100]\n    }}\n}}"
+        );
+        assert_eq!(proofs(&source), vec![expected], "node ≤ {max_node}");
+    }
+}
+
+#[test]
+fn unsafe_flattened_ranges_keep_their_checks() {
+    for (nodes, components) in [
+        ("-1‥4", "0‥3"),
+        ("0‥4", "-1‥3"),
+        ("0‥4", "0…3"),
+        ("0…4", "0‥3"),
+    ] {
+        let source = flattened_kernel(
+            nodes,
+            components,
+            "            sit numerus index ← 3 * node + component\n            sit f32 value ← src[index]",
+        );
+        assert_eq!(proofs(&source), vec![false], "{nodes}, {components}");
+    }
+}
+
+#[test]
+fn a_one_past_flattened_index_keeps_its_check() {
+    let source = flattened_kernel(
+        "0‥4",
+        "0‥3",
+        "            sit f32 value ← src[3 * node + component + 1]",
+    );
+    assert_eq!(proofs(&source), vec![false]);
+}
+
+#[test]
+fn flattened_index_mutation_does_not_reuse_initializer_facts() {
+    let source = flattened_kernel(
+        "0‥4",
+        "0‥3",
+        "            varia numerus index ← 3 * node + component\n            index ← 12\n            sit f32 value ← src[index]",
+    );
+    assert_eq!(proofs(&source), vec![false]);
+
+    let mutated_binder = r"
+@ nucleum
+functio k(tensor<f32, [12]> src) → vacuum {
+    itera ab 0‥4 varia node {
+        node ← 4
+        itera ab 0‥3 sit component {
+            sit f32 value ← src[3 * node + component]
+        }
+    }
+}
+";
+    assert_eq!(proofs(mutated_binder), vec![false]);
+}
+
+#[test]
+fn a_flattened_proof_cannot_be_borrowed_by_another_axis() {
+    let source = r"
+@ nucleum
+functio k(tensor<f32, [12, 3]> src) → vacuum {
+    itera ab 0‥4 sit node {
+        itera ab 0‥3 sit component {
+            sit numerus index ← 3 * node + component
+            sit f32 matching ← src[[index, component]]
+            sit f32 swapped ← src[[component, index]]
+        }
+    }
+}
+";
+    assert_eq!(proofs(source), vec![true, false]);
+}
+
 // ── effects between a guard and its use ───────────────────
 //
 // A length fact dies at every effect that can change the length. The guard's

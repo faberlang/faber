@@ -124,7 +124,7 @@ report. It checks the runtime first: `faber.h` compiles on its own and
 
 other float widths (`f16`, `bf16`), policy floats, absent
 options, sized integers, `inf`, text comparison, nested lists,
-other list methods, lists of genus, lists of `saturating` words,
+other list methods, lists of `saturating` words,
 `ref` / `mut` on scalars, generic genera,
 contracts, shorthand object-literal fields,
 bitwise operators, shifts, other `for` loops (lockstep, map and text sources), generic, async, device, error-channel
@@ -132,6 +132,33 @@ and command functions, parameter access markers, capturing closures, async entri
 annotations, imports, and every other expression and statement
 kind. Each is an `unsupported(<construct>)` site; the construct name tables are
 in `expr.rs` and `ty.rs`.
+
+## Genus-list differential regression subset
+
+`tests/genus-list-corpus.txt` lists six corpus pass sources covering callee
+lifetimes, returned-list stores, nested mutation, bounded lists, and element
+aliasing through both locals and fields. The same manifest drives emission
+assertions in `genus_list_test.rs` and the differential harness; the default
+`diffcheck` includes these sources alongside its fixtures.
+
+For only this regression subset and `genus_list_storage.fab`, from the repository
+root:
+
+```sh
+cargo test -p radix-hir-c genus_list_test
+python3 crates/radix-hir-c/scripta/diffcheck_test.py
+crates/radix-hir-c/scripta/diffcheck --genus-lists
+```
+
+The focused mode always uses the strict C11 warnings and ASan/UBSan flags above,
+even if `CFLAGS` is set. Each corpus source must emit, compile, run without a
+sanitizer report, and match both `faber run` (stdout and exit status) and its
+independent `.expected` stdout with exit 0. Missing sources and an empty manifest
+fail before toolchain lookup. The Python tests exercise harness selection and
+failure handling with stand-ins, not a real compiler or runner; the Rust tests
+prove emission only. Only a real differential run proves C build/run equivalence.
+This six-case regression subset is not a complete genus-list corpus census or an
+acceptance result for all genus-list operations.
 
 ## Fixtures
 

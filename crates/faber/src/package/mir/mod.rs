@@ -157,7 +157,7 @@ fn device_section_builder(
         &semantics,
         &lowered.validated,
         &lowered.interner,
-        super::device::DeviceSectionBuild {
+        &super::device::DeviceSectionBuild {
             selection,
             inputs: &device_inputs,
             ptx_target: super::device::ptx_target_for(None),
@@ -984,7 +984,7 @@ impl DeviceRunPhases {
                     entry: entry.clone(),
                     kind: class.kind().as_str(),
                     avoidable: class.name(),
-                    detail: class.detail(),
+                    detail: Some(class.detail()),
                 })
                 .collect(),
         }

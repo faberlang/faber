@@ -1,9 +1,33 @@
-//! Discerne (`casu` / `elige`) pattern-match lowering: the literal
-//! switch subset, type tests, unit-variant and multi-subject matches,
-//! and the pattern-binding helpers they share.
+//! Lower analyzed pattern matches into literal switches and ordered decision chains.
+//!
+//! `expr.rs` dispatches HIR `Discerne` expressions here, including normalized `elige`.
+//! Literal and negated-literal alternatives share switch targets; variant and type-test
+//! arms use branches. Non-type-test matches must have a `vacuum` result. Type-test matches
+//! can also write block results into a shared temp. General nested patterns are not lowered.
+//!
+//! Scrutinee/arm types and binding IDs must belong to the builder's analyzed module.
+//! Variant probes require member types pre-interned by `lower.rs`, plus enum membership,
+//! field order/types, parent definitions, and generic-parameter maps from `context.rs`.
+//! Semantic analysis owns pattern legality, binding consistency, and exhaustiveness;
+//! the coverage helper is reused here to identify dead fallthrough edges, not to diagnose.
+//!
+//! Subjects are evaluated once in source order. Tests precede payload reads, and normally
+//! completing arms jump to a join; terminated arms need no extra edge. Cross-block results
+//! and bindings use storage rather than block-local value IDs. `Some(Unit)` is a statement
+//! result, not proof of an open join; `None` may indicate failure or no surviving arm path.
+//!
+//! Unsupported shapes and missing metadata generally append `MirError`s, but some absent
+//! types/maps and failed children propagate `None` without another diagnostic. Partial CFG
+//! and binding mutations are retained. No files are read, processes launched, or pattern
+//! tests executed by the compiler. `lower.rs` rejects recorded errors and validates MIR
+//! before handing it to interpreter, image, or native consumers.
 
 use super::*;
 
+/// Recognize a block containing a direct return statement for result-slot selection.
+///
+/// This is a syntactic test, not a recursive control-flow or reachability analysis. Empty
+/// blocks and returns nested only in child expressions do not satisfy it.
 fn arm_body_returns(arm: &HirCasuArm) -> bool {
     matches!(
         &arm.body.kind,
@@ -15,6 +39,9 @@ fn arm_body_returns(arm: &HirCasuArm) -> bool {
     )
 }
 
+/// Whether a nonempty alternative list can become case constants for one switch target.
+///
+/// A mixed literal/variant list is not accepted by this classifier.
 fn is_literal_alternatives(alternatives: &[HirPattern]) -> bool {
     !alternatives.is_empty()
         && alternatives
@@ -22,8 +49,10 @@ fn is_literal_alternatives(alternatives: &[HirPattern]) -> bool {
             .all(|alternative| matches!(alternative, HirPattern::Literal(_) | HirPattern::NegatedLiteral(_)))
 }
 
-/// Variant alternatives (`casu A aut B`): every alternative is a variant
-/// pattern (optionally aliased), so one arm body serves them all.
+/// Whether a nonempty alternative list consists of variants, optionally aliased once.
+///
+/// Payload legality and consistent binding identities across alternatives come from analysis;
+/// this classifier only selects the shared-body variant path.
 fn is_variant_alternatives(alternatives: &[HirPattern]) -> bool {
     !alternatives.is_empty()
         && alternatives.iter().all(|alternative| match alternative {
@@ -33,6 +62,11 @@ fn is_variant_alternatives(alternatives: &[HirPattern]) -> bool {
         })
 }
 
+/// Append binding IDs inside bindings, aliases, and variant payloads to `defs`.
+///
+/// Used on individual variant alternatives to discard stale local mappings before sharing
+/// locals across their success edges. Other pattern forms are deliberately not traversed;
+/// duplicates are harmless because callers remove the collected keys from a map.
 fn collect_pattern_binding_defs(pattern: &HirPattern, defs: &mut Vec<DefId>) {
     match pattern {
         HirPattern::Binding(def_id, _) => defs.push(*def_id),
@@ -50,11 +84,19 @@ fn collect_pattern_binding_defs(pattern: &HirPattern, defs: &mut Vec<DefId>) {
 }
 
 impl FunctionBuilder<'_> {
-    /// Lower the literal `elige` subset into a MIR switch.
+    /// Select switch, variant-chain, multi-subject, or type-test lowering for a match.
     ///
-    /// HIR represents `elige` as `Discerne` with one scrutinee and literal
-    /// patterns. Destructuring, enum variants, guards, multi-subject matching,
-    /// and value-producing matches remain explicit later-phase work.
+    /// Direct type-test patterns select the single-subject type-test path before the result
+    /// type check. Other matches require `vacuum`: one subject first attempts a literal
+    /// switch, while multiple subjects use ordered variant/wildcard probes. Subjects and
+    /// bindings must already be analyzed; this does not repeat pattern legality checks.
+    /// A unit operand can be returned even when every arm terminates and the join is sealed.
+    ///
+    /// # Errors
+    ///
+    /// Unsupported result/pattern shapes and multiple literal defaults record `MirError`s.
+    /// Missing types and child failures can also return `None`. An empty literal match
+    /// returns `None` without a diagnostic. No partial builder mutations are undone.
     pub(super) fn lower_discerne_expr(
         &mut self,
         scrutinees: &[HirExpression],
@@ -127,6 +169,8 @@ impl FunctionBuilder<'_> {
                     return None;
                 }
                 _ => {
+                    // No switch terminator or arm body has been emitted yet. The fallback
+                    // reuses the evaluated subject and reexamines the complete arm list.
                     return self.lower_unit_variant_discerne(&value, scrutinee, arms, expr);
                 }
             }
@@ -182,8 +226,10 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 
-    /// Whether semantic coverage proves every scrutinee value matches an arm,
-    /// so a match with no default arm has no fallthrough edge.
+    /// Reuse semantic coverage to decide whether a missing default has a dead edge.
+    ///
+    /// `false` means coverage was not established by this helper, not that this module has
+    /// diagnosed a non-exhaustive source match. Enum membership uses the collected context.
     fn discerne_is_total(&self, scrutinees: &[HirExpression], arms: &[HirCasuArm]) -> bool {
         radix_semantic::passes::exhaustive::discerne_definitely_covered(
             scrutinees,
@@ -193,6 +239,14 @@ impl FunctionBuilder<'_> {
         )
     }
 
+    /// Emit ordered single-subject type probes, optionally joining block values in a temp.
+    ///
+    /// Missing subject/result types return `None` directly. A `vacuum` result, or a direct
+    /// return in every arm according to `arm_body_returns`, suppresses the destination;
+    /// otherwise every accepted value arm must be a block. A wildcard/binding pattern or
+    /// a type equal to the static subject type ends the chain as an unconditional arm.
+    /// No default means sealing proven-total fallthrough or preserving an open join edge.
+    /// Unsupported arm shapes record errors; nested lowering may fail after CFG mutation.
     fn lower_type_test_discerne_expr(
         &mut self,
         scrutinee: &HirExpression,
@@ -205,6 +259,8 @@ impl FunctionBuilder<'_> {
             self.materialize_operand_place(value.clone(), MirType::semantic(scrutinee_ty), scrutinee.span);
         let result_ty = expr.ty?;
         let all_arms_return = arms.iter().all(arm_body_returns);
+        // A shared place can be read after any arm edge; a block-local value ID cannot.
+        // Direct-return arms need no normal result slot, even if the enclosing match is typed.
         let destination = if all_arms_return || self.is_vacuum(MirType::semantic(result_ty)) {
             None
         } else {
@@ -235,6 +291,8 @@ impl FunctionBuilder<'_> {
                 return None;
             };
 
+            // Type equality makes this arm unconditional; probing dynamically would add
+            // a spurious miss edge for a case already established by the static type.
             if self.types.equals(*ty, scrutinee_ty) {
                 has_default = true;
                 if let Some((def_id, name)) = binding {
@@ -268,10 +326,8 @@ impl FunctionBuilder<'_> {
         }
 
         if !has_default {
-            // Semantic exhaustiveness owns the missing-member diagnostic. Keep
-            // the MIR CFG total for the runner by routing the statically
-            // unreachable fallthrough to the join rather than emitting a
-            // runner-unsupported `Unreachable` terminator.
+            // Exhaustiveness diagnostics belong to semantic analysis. Proven-total matches
+            // have a dead miss edge; otherwise preserve fallthrough without diagnosing here.
             if self.discerne_is_total(std::slice::from_ref(scrutinee), arms) {
                 // Every member is matched by an arm above, so the last probe's
                 // else edge is dead; it must not reach the join.
@@ -292,6 +348,10 @@ impl FunctionBuilder<'_> {
             .or(Some(MirOperand::Constant(MirConstant::Unit)))
     }
 
+    /// Bind a successful type-test subject to a fresh immutable local of `bound_ty`.
+    ///
+    /// The caller must already have established membership, statically or on the taken
+    /// probe edge. This copies from the materialized subject; it does not perform a cast.
     fn bind_type_test_family(
         &mut self,
         def_id: DefId,
@@ -314,6 +374,11 @@ impl FunctionBuilder<'_> {
         );
     }
 
+    /// Lower a type-test arm for effects or into its shared value destination.
+    ///
+    /// `destination == None` discards the arm's operand. With a destination, the body must
+    /// be a block whose completing paths supply `result_ty`; other body shapes are diagnosed.
+    /// `None` propagates nested failure or divergence, not a rollback of arm construction.
     fn lower_type_test_arm_body(
         &mut self,
         arm: &HirCasuArm,
@@ -333,6 +398,13 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
+    /// Emit single-subject variant tests and shallow payload bindings in arm order.
+    ///
+    /// Despite the name, payload-bearing variants are supported through field metadata.
+    /// `value` is already evaluated; `scrutinee` supplies its type/span, not another evaluation.
+    /// An optional wildcard ends the chain. Without one, the final miss is sealed unreachable,
+    /// relying on upstream exhaustiveness. Returns unit at an open join, or `None` if no arm
+    /// reaches it; missing metadata, unsupported patterns, and child failures can also fail.
     fn lower_unit_variant_discerne(
         &mut self,
         value: &MirOperand,
@@ -421,13 +493,15 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Lower a multi-subject variant `discerne` (`match a and b { case X and Y }`)
-    /// to a decision chain over the tuple of tags.
+    /// Lower a statement-like multi-subject match to a decision chain over variant tags.
     ///
-    /// Every subject is a closed set (semantic step M2), evaluated once and left
-    /// in a place. Each arm probes its columns left to right: a miss falls to the
-    /// next arm, a full hit binds the payloads and runs the body. Arm order and
-    /// the all-wildcard default arm keep their source meaning.
+    /// Subjects are evaluated once, left to right, and given places for payload access.
+    /// Each arm must have one pattern per subject: variants, single aliases of variants,
+    /// wildcards, or aliased wildcards. A failed column skips to the next arm; bindings
+    /// are written only after every column succeeds. An all-wildcard arm ends the chain.
+    /// With no default, only proven-total fallthrough is sealed unreachable.
+    /// Returns unit at a surviving join, or `None` for no normal arm path or failed lowering;
+    /// unsupported pattern/arity cases record errors. Empty input is not rejected here.
     fn lower_multi_subject_discerne(
         &mut self,
         scrutinees: &[HirExpression],
@@ -493,6 +567,8 @@ impl FunctionBuilder<'_> {
                     }
                 }
             }
+            // Delay every payload read until the complete row matches. A successful
+            // early column alone does not justify binding the selected arm's variables.
             for (pattern, place, ty) in hits {
                 if let HirPattern::Alias(alias_def, alias_name, inner) = pattern
                     && matches!(inner.as_ref(), HirPattern::Wildcard)
@@ -528,8 +604,10 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Shared prelude for the discerne switch loops: reject multi-pattern arms
-    /// with their standing diagnostic, or yield the arm's single pattern.
+    /// Borrow the sole pattern of a single-subject arm without cloning its bindings.
+    ///
+    /// Zero or multiple patterns record an unsupported error and return `None`. This does
+    /// not reject an `Or` pattern: its alternatives still occupy one subject column.
     fn discerne_switch_arm_pattern<'a>(&mut self, arm: &'a HirCasuArm) -> Option<&'a HirPattern> {
         let [pattern] = arm.patterns.as_slice() else {
             self.errors.push(MirError::unsupported(
@@ -541,11 +619,11 @@ impl FunctionBuilder<'_> {
         Some(pattern)
     }
 
-    /// Lower one unit-variant arm: probe the scrutinee, branch on equality with
-    /// the constructed variant, bind the payload, and route to the join block.
+    /// Probe one variant's tag, bind its payload on success, then lower its arm body.
     ///
-    /// `payload_pattern` is the whole arm pattern (a `Variant` or an `Alias`
-    /// wrapping one) so an alias binding layers on before the variant payload.
+    /// `payload_pattern` is the whole variant pattern or an alias wrapping it. A normally
+    /// completing body updates `reaches_join` and jumps to `join_id`; a return needs no edge.
+    /// Leaves the miss block open for the next arm. Probe/binding failures return `None`.
     fn lower_unit_variant_arm(
         &mut self,
         variant: DefId,
@@ -574,8 +652,13 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
-    /// Lower an `aut` arm of unit-variant alternatives: each alternative
-    /// probes the scrutinee in turn and a hit jumps to the one shared body.
+    /// Probe variant alternatives in order and join their bindings at one shared arm body.
+    ///
+    /// Analysis must supply a nonempty list of variants and give corresponding bindings the
+    /// same definition IDs and compatible types. Old mappings for those IDs are removed so
+    /// the first hit allocates the shared locals. Each hit assigns them before jumping to the
+    /// body; all misses leave an open block for the next arm. Errors return `None` without
+    /// restoring partial binding state.
     fn lower_variant_alternatives_arm(
         &mut self,
         alternatives: &[HirPattern],
@@ -595,6 +678,8 @@ impl FunctionBuilder<'_> {
         for def_id in stale {
             self.bindings.remove(&def_id);
         }
+        // Alternative edges enter the same body, so they must initialize the same slots,
+        // not allocate independent locals that only one edge would have written.
         let previous_shared = std::mem::replace(&mut self.shared_pattern_bindings, true);
         for (index, alternative) in alternatives.iter().enumerate() {
             let variant_pattern = match alternative {
@@ -645,7 +730,8 @@ impl FunctionBuilder<'_> {
     /// payload failed its own probe and lowering reached the sealed
     /// `Unreachable` fallthrough. Payload binding stays on the taken branch
     /// through `bind_variant_payload`; the member type itself is interned
-    /// before body lowering by `ensure_discerne_variant_member_types`.
+    /// before body lowering by `ensure_discerne_variant_member_types`. A missing member type
+    /// records a missing-type error and returns `None`; no replacement type is synthesized.
     fn variant_probe_condition(&mut self, variant: DefId, value: &MirOperand, span: Span) -> Option<MirOperand> {
         let Some(member_ty) = self.types.find_struct(variant) else {
             self.errors
@@ -661,6 +747,11 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Bind a recognized variant's fields, including any whole-value alias wrappers.
+    ///
+    /// `scrutinee` must hold the variant already selected by the tag test. Aliases copy the
+    /// whole subject before field binding; other non-variant leaves are diagnosed. Failure
+    /// retains any aliases/locals already allocated.
     fn bind_variant_payload(
         &mut self,
         pattern: &HirPattern,
@@ -685,6 +776,12 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Bind shallow payload fields using declaration order, never payload equality.
+    ///
+    /// Requires field-name and field-type maps even for an empty field-pattern list. Empty
+    /// means no payload bindings; otherwise arity must match. Bindings and field aliases
+    /// copy one projected field, wildcards read nothing, and other nested forms are refused.
+    /// Generic field types are instantiated against the subject's applied enum type.
     fn bind_variant_fields(
         &mut self,
         variant: DefId,
@@ -738,6 +835,12 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
+    /// Resolve generic payload parameters using a matching applied parent enum, if present.
+    ///
+    /// Concrete fields pass through. A non-applied or mismatched subject also leaves the
+    /// field type unchanged; this helper does not prove the subject belongs to the variant.
+    /// Missing parent/parameter maps or size arguments return `None` without a diagnostic;
+    /// unavailable substituted types record a validation error. No types are interned here.
     fn instantiate_variant_field_ty(
         &mut self,
         variant: DefId,
@@ -776,8 +879,11 @@ impl FunctionBuilder<'_> {
             .ok()
     }
 
-    /// The local a pattern binding lives in: a fresh one, or (inside
-    /// `casu A aut B`) the one the first alternative already declared.
+    /// Choose a local for one analyzed pattern binding.
+    ///
+    /// In shared-alternative mode, an existing definition mapping reuses its local without
+    /// rechecking the supplied type/name. Otherwise a fresh immutable local replaces that
+    /// mapping. Semantic analysis must establish compatible alternative bindings.
     fn pattern_binding_local(&mut self, def_id: DefId, name: Symbol, ty: MirType, span: Span) -> MirLocalId {
         if self.shared_pattern_bindings
             && let Some(existing) = self.bindings.get(&def_id)
@@ -791,6 +897,10 @@ impl FunctionBuilder<'_> {
         local
     }
 
+    /// Copy one selected variant field into its pattern-binding local.
+    ///
+    /// `ty == None` records a missing-type error and returns `None`. The caller must have
+    /// established the variant tag before this `VariantField` projection can be read.
     fn bind_variant_field_payload(
         &mut self,
         def_id: DefId,
@@ -815,7 +925,11 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
-    /// The switch constant for one literal or negated-literal pattern.
+    /// Form a case constant from one literal or negated-literal pattern.
+    ///
+    /// `scrutinee_ty` selects exact decimal scaling when available; `None` uses the ordinary
+    /// literal carrier. Other pattern kinds, unsupported literals, or unrepresentable
+    /// negations record errors and return `None`.
     fn literal_pattern_switch_constant(
         &mut self,
         pattern: &HirPattern,
@@ -835,6 +949,12 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Preserve the literal's switch carrier, using decimal source text when required.
+    ///
+    /// Upper-half `u64` magnitudes stay unsigned, and larger integer text stays exact.
+    /// A decimal-typed `FloatText` requires the matching interner and a representable scaled
+    /// carrier; otherwise it is diagnosed. Without a decimal type it uses its float payload.
+    /// Byte, JSON, and regex patterns are unsupported and return `None` with an error.
     fn literal_switch_constant(
         &mut self,
         literal: &HirLiteral,
@@ -848,9 +968,8 @@ impl FunctionBuilder<'_> {
                 // the upper half of u64; carry them exactly as `UInt`.
                 Err(_) => Some(MirConstant::UInt(*value)),
             },
-            // decimal-widths D1 successor: a decimal-typed
-            // text pattern carries the exact scaled carrier, so the case
-            // compares against the same Int carrier the scrutinee stores.
+            // Decimal patterns must use the same exact scaled carrier as their subject;
+            // passing through binary floating point would change case equality.
             HirLiteral::FloatText { text, .. } if let Some(width) = self.decimal_literal_width(scrutinee_ty) => {
                 let carrier = self.context.interner.and_then(|interner| {
                     radix_codegen_shared::decimal::decimal_text_to_carrier(interner.resolve(*text), width)
@@ -869,7 +988,7 @@ impl FunctionBuilder<'_> {
             HirLiteral::Ascii(symbol) => Some(MirConstant::Ascii(*symbol)),
             HirLiteral::Bool(value) => Some(MirConstant::Bool(*value)),
             HirLiteral::Nil => Some(MirConstant::Nil),
-            // A case on an `inf` subject beyond `u64` (ruling 43).
+            // Unbounded-integer subjects retain patterns beyond the u64 carrier exactly.
             HirLiteral::BigInt(digits) => Some(super::inf_literal_constant(digits)),
             HirLiteral::Octeti(_) | HirLiteral::JsonValor(_) | HirLiteral::Regex(_, _) => {
                 self.errors
@@ -879,10 +998,12 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Negate a number switch constant for a `casu -N` pattern (D22.2).
+    /// Negate a numeric switch constant without truncating the minimum signed magnitude.
     ///
-    /// Integer magnitudes negate from their unsigned carrier so `i64::MIN`
-    /// (whose magnitude arrives as `UInt`) stays representable.
+    /// Integer magnitudes negate from their unsigned carrier so `i64::MIN` stays
+    /// representable. Floats negate directly; arbitrary-precision integers are parsed and
+    /// canonicalized exactly. Overflow, nonnumeric constants, or invalid integer text record
+    /// an unsupported error and return `None`.
     fn negated_switch_constant(&mut self, constant: MirConstant, span: Span) -> Option<MirConstant> {
         let negated = match constant {
             MirConstant::Int(value) => value.checked_neg().map(MirConstant::Int),
