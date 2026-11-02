@@ -992,6 +992,8 @@ pub const SERMO_READ_AS: RuntimeItem = sermo_row("read_as", RuntimeKind::Fn);
 pub const SERMO_READ_AS_RESULT: RuntimeItem = sermo_row("read_as_result", RuntimeKind::Fn);
 /// `sermo.drain_result`: Go fallible conversation draining entry, paired with `drain`.
 pub const SERMO_DRAIN_RESULT: RuntimeItem = sermo_row("drain_result", RuntimeKind::Fn);
+/// `sermo.read_all`: Go process-stdin whole-input reader entry; spelling the row does not read stdin.
+pub const SERMO_READ_ALL: RuntimeItem = sermo_row("read_all", RuntimeKind::Fn);
 /// `sermo.read_line`: Go process-stdin line reader entry; spelling the row does not read stdin.
 pub const SERMO_READ_LINE: RuntimeItem = sermo_row("read_line", RuntimeKind::Fn);
 
@@ -1512,6 +1514,7 @@ pub const TABLE: &[RuntimeItem] = &[
     SERMO_READ_AS,
     SERMO_READ_AS_RESULT,
     SERMO_DRAIN_RESULT,
+    SERMO_READ_ALL,
     SERMO_READ_LINE,
     TRAP_TEXT_WINDOW,
     TEXT_SPLIT,

@@ -4,6 +4,8 @@
 //! `expr.rs` dispatches here with the mutable source expressions and body.
 //! Definition IDs, types, and symbols must belong to the checker's current HIR,
 //! arena, and interner. Sources are checked before the binder scope is installed.
+//! Tensor sources receive an evidence-only equal-shape preflight; they still
+//! retain the carrier refusal until storage and lowering obligations are met.
 //!
 //! Admission requires one binder per source, at most one shared coordinate, and
 //! list carriers after access-marker peeling. Only non-spread array literals in
@@ -72,6 +74,7 @@ pub(super) fn check_lockstep_expr(
     let numerus = checker.numerus_type();
     let mut element_tys = Vec::with_capacity(bindings.len());
     let mut literal_lengths: Vec<Option<u64>> = Vec::with_capacity(sources.len());
+    let mut tensor_shapes = Vec::new();
     for source in sources.iter_mut() {
         let source_ty = checker.check_expr(source);
         let dispatch_ty = checker
@@ -98,6 +101,18 @@ pub(super) fn check_lockstep_expr(
                 };
                 (*element, literal)
             }
+            Type::Tensor(_, shape) => {
+                tensor_shapes.push((*shape, source.span));
+                // Shape evidence alone cannot admit tensor walks. Keep the
+                // carrier refusal until storage independence and tensor
+                // lockstep lowering are available together.
+                checker.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LISTA,
+                    source.span,
+                );
+                (checker.error_type, None)
+            }
             _ => {
                 checker.error_issue(
                     SemanticErrorKind::TypeMismatch,
@@ -110,6 +125,8 @@ pub(super) fn check_lockstep_expr(
         element_tys.push(element);
         literal_lengths.push(literal_length);
     }
+
+    super::lockstep_shape::check_tensor_shapes(checker, &tensor_shapes);
 
     // Compare known witnesses even when an earlier source has unknown length.
     // Unknown lengths defer to the MIR admission guard; bounded capacities alone

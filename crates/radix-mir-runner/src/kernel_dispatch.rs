@@ -1,10 +1,12 @@
 //! Kernel-dispatch interface and shared tensor-residency bookkeeping for the MIR runner.
 //!
 //! Under `RunnerKernelPolicy::Dispatch`, call routing in `lib.rs` sends compute-stage functions
-//! and functions claimed by the dispatcher here instead of interpreting their bodies. Calls
-//! receive evaluated [`Value`] arguments and a program-local [`MirFunctionId`]; results and
-//! mutable-argument replacements return to the ordinary call/write-back path. Device lowering,
-//! kernel availability, transport and allocation belong to the dispatcher, not this module.
+//! here, and sends ordinary synchronous functions only within active eligibility permission when
+//! claimed by the dispatcher. Calls receive evaluated [`Value`] arguments and a program-local
+//! [`MirFunctionId`]; results and mutable-argument replacements return to the ordinary caller
+//! write-back path. Device lowering, kernel availability, transport and allocation belong to the
+//! dispatcher, not this module. Tensor values attach the resulting residency markers through
+//! `TensorValue::mark_device_resident` in `value.rs`.
 //!
 //! A dispatch can queue work: host reads, effect boundaries and program end are delivery points.
 //! Fatal failures return [`RunnerError`]; recoverable faults carry a launch-owner tag for routing
@@ -14,9 +16,10 @@
 //! physical backing ranges are host-current and whether the device copy remains current. A host
 //! write first preserves the whole backing, then invalidates the device copy. Callers must pair
 //! tokens with their owning hook, provide valid backing ranges, and avoid reentrant hook borrows.
-//! Download and busy-hook errors are retained for host accessors to retrieve; no diagnostic is
-//! emitted here. Hooks can perform device I/O, while the bookkeeping itself only mutates shared,
-//! single-threaded `Rc<RefCell<_>>` state.
+//! Download and busy-read-hook errors are retained for host accessors to retrieve; no diagnostic
+//! is emitted here. Hooks can perform device I/O, while the bookkeeping itself only mutates shared,
+//! single-threaded `Rc<RefCell<_>>` state. Dropping/replacing a marker does not explicitly free its
+//! token; dispatcher implementations own buffer lifetime and teardown.
 
 use crate::{RunnerError, Value};
 use radix_lexer::Span;
@@ -43,8 +46,10 @@ pub type ElementRange = Range<usize>;
 /// Shared, single-threaded dispatcher handle retained by tensor residency markers.
 ///
 /// Clones share one mutable dispatcher; a marker's token must belong to that dispatcher. Runner
-/// entry points use fallible borrowing so reentrant access becomes an error rather than a
-/// `RefCell` panic. Implementations must not rely on callbacks reborrowing the same hook.
+/// entry points use fallible dispatcher borrowing so reentrant access becomes an error rather
+/// than a `RefCell` panic. The pre-write invalidation callback is an exception: a busy dispatcher
+/// currently skips that notification. Implementations must not rely on callbacks reborrowing the
+/// same hook; retaining a hook retains the dispatcher object, not a distinct buffer reference.
 pub type ResidencyHook = Rc<RefCell<dyn KernelDispatcher>>;
 
 /// Recoverable kernel failure already surfaced by a delivery point, awaiting handler routing.
@@ -96,26 +101,33 @@ pub trait KernelDispatcher {
         span: Span,
     ) -> Result<Option<Value>, RunnerError>;
 
-    /// Whether a precompiled device candidate exists for an ordinary function.
-    /// The runner consults this only within active eligibility permission.
-    /// Explicit compute-stage calls use their existing dispatch route.
-    /// Override [`Self::claims_dispatch_for_call`] when selection needs guards
-    /// on evaluated arguments; this default hook carries no argument guards.
+    /// Whether a precompiled device candidate exists for an ordinary synchronous function.
+    ///
+    /// The runner consults this only within active eligibility permission; async/generator calls
+    /// are not candidates. Explicit compute-stage calls bypass the claim probe. `false` keeps an
+    /// ordinary call on the interpreter; the default always declines. A `true` result from this
+    /// unguarded hook must suffice for every admitted argument set unless
+    /// [`Self::claims_dispatch_for_call`] is overridden to apply value-dependent guards.
     fn claims_dispatch(&mut self, _function: MirFunctionId) -> bool {
         false
     }
 
     /// Select a precompiled candidate after evaluating the receiver and arguments.
-    /// The runner probes ordinary calls only while eligibility permission is active.
-    /// A claim must establish all guards before dispatch performs any work.
+    ///
+    /// The runner probes ordinary calls only while eligibility permission is active. A claim must
+    /// establish all guards before dispatch performs any work; declining must leave the call safe
+    /// to interpret without duplicating kernel effects. There is no error result on this probe.
+    /// The default delegates to [`Self::claims_dispatch`] and ignores argument values.
     fn claims_dispatch_for_call(&mut self, function: MirFunctionId, _args: &[Value]) -> bool {
         self.claims_dispatch(function)
     }
 
-    /// How many physical launch stages the last [`Self::dispatch`] ran, when
-    /// it expanded the call into several stages; `None` for a call that was one
-    /// launch. Read by the kernel trace (the C3 comparator) right after a
-    /// dispatch; never needed to run a program.
+    /// Physical launch-stage count for the most recent [`Self::dispatch`], when reported.
+    ///
+    /// Multi-stage implementations can expose their expansion to the kernel trace without changing
+    /// execution. `None` conventionally denotes a single launch or no reported expansion; the
+    /// default reports nothing and cannot prove an actual launch occurred. The runner reads this
+    /// immediately after a traced dispatch. It does not validate the count or use it to run MIR.
     fn last_call_stages(&mut self) -> Option<u32> {
         None
     }
@@ -143,6 +155,8 @@ pub trait KernelDispatcher {
 
     /// Make the host backing copy current for `token`'s physical element `range` before a read.
     ///
+    /// Both token ownership and range validity are caller obligations: no length/layout metadata
+    /// accompanies this call. The range is in backing elements, including for a strided view.
     /// Success must make those elements readable, including completing any producer work and
     /// delivering its faults as required. The residency slot caches successful ranges and can
     /// suppress repeat calls. The default succeeds without copying, so an implementation that
@@ -232,7 +246,7 @@ impl PartialEq for ResidencySlot {
     }
 }
 
-/// Test containment in a single cached range; [`insert_range`] coalesces adjacent coverage.
+/// Test containment in a single cached range; `insert_range` coalesces adjacent coverage.
 fn covered(ranges: &[ElementRange], want: &ElementRange) -> bool {
     ranges
         .iter()
@@ -261,6 +275,8 @@ impl ResidencySlot {
     ///
     /// The device copy starts current. `host_current` means the whole host backing agrees;
     /// `0..usize::MAX` is an internal whole-buffer coverage sentinel, never a download request.
+    /// Replacing a marker does not flush or release the previous token; its lifetime belongs to
+    /// the dispatcher. All views sharing this slot observe the replacement immediately.
     pub(crate) fn mark(&self, token: DeviceToken, hook: ResidencyHook, host_current: bool) {
         *self.0.borrow_mut() = Some(Residency {
             token,
@@ -299,7 +315,7 @@ impl ResidencySlot {
 
     /// Host read of `range`: download it once if the device copy is the
     /// current one. Returns `false` when the download failed (the error is
-    /// retained for [`Self::take_error`]). Host-only storage, a stale device copy or already
+    /// retained for `take_error`). Host-only storage, a stale device copy or already
     /// covered ranges need no callback. A busy hook becomes a retained runner error.
     pub(crate) fn ensure_host(&self, range: ElementRange) -> bool {
         let (token, hook) = {
@@ -343,13 +359,15 @@ impl ResidencySlot {
     ///
     /// `len` must be the whole backing length, not a view's length, so untouched device elements
     /// survive invalidation. Returns `false` if preservation fails; the caller must not write
-    /// and can retrieve the error with [`Self::take_error`]. Repeated writes after invalidation
+    /// and can retrieve the error with `take_error`. Repeated writes after invalidation
     /// need no further synchronization. Notification is attempted once; a busy hook currently
     /// skips `host_wrote` without returning an error.
     pub(crate) fn before_write(&self, len: usize) -> bool {
         if self.0.borrow().is_none() {
             return true;
         }
+        // Preserve untouched backing elements before abandoning the device copy: synchronizing
+        // only the element being changed would lose the remaining device-produced values.
         if !self.ensure_host(0..len) {
             return false;
         }
