@@ -64,6 +64,109 @@ fn a_loop_bounded_list_read_is_proven() {
 }
 
 #[test]
+fn a_kernel_generic_range_binder_proves_tensor_reads_at_the_matching_extent() {
+    let source = r"
+@ nucleum
+functio matmul<magnitudo M, magnitudo K, magnitudo N>(tensor<f32, [M, K]> left, tensor<f32, [K, N]> right, tensor<f32, [M, N]> output) → vacuum {
+    itera ex output apud [i, j] filum lane sit cell {
+        itera ab 0‥K sit k {
+            sit f32 product ← left[[i, k]] * right[[k, j]]
+        }
+    }
+}
+";
+    assert_eq!(proofs(source), vec![true, true]);
+}
+
+#[test]
+fn a_kernel_keeps_mismatched_or_mutated_generic_range_indexes_checked() {
+    let different_extent = r"
+@ nucleum
+functio k<magnitudo N, magnitudo K>(tensor<f32, [N]> src) → vacuum {
+    itera ab 0‥K sit i {
+        sit f32 value ← src[i]
+    }
+}
+";
+    assert_eq!(proofs(different_extent), vec![false]);
+
+    let one_past = r"
+@ nucleum
+functio k<magnitudo K>(tensor<f32, [K]> src) → vacuum {
+    itera ab 0‥K sit i {
+        sit f32 value ← src[i + 1]
+    }
+}
+";
+    assert_eq!(proofs(one_past), vec![false]);
+
+    let mutated = r"
+@ nucleum
+functio k<magnitudo K>(tensor<f32, [K]> src) → vacuum {
+    itera ab 0‥K varia i {
+        i ← K
+        sit f32 value ← src[i]
+    }
+}
+";
+    assert_eq!(proofs(mutated), vec![false]);
+
+    let inclusive = r"
+@ nucleum
+functio k<magnitudo K>(tensor<f32, [K]> src) → vacuum {
+    itera ab 0…K sit i {
+        sit f32 value ← src[i]
+    }
+}
+";
+    assert_eq!(proofs(inclusive), vec![false]);
+}
+
+#[test]
+fn tensor_index_proofs_follow_the_direction_of_extent_inclusion() {
+    let smaller_iteration = r"
+@ nucleum
+functio k(tensor<f32, [4]> small, tensor<f32, [8]> big) → vacuum {
+    itera ex small apud [i] filum lane sit v {
+        sit f32 value ← big[i]
+    }
+}
+";
+    assert_eq!(proofs(smaller_iteration), vec![true]);
+
+    let larger_iteration = r"
+@ nucleum
+functio k(tensor<f32, [4]> small, tensor<f32, [8]> big) → vacuum {
+    itera ex big apud [i] filum lane sit v {
+        sit f32 value ← small[i]
+    }
+}
+";
+    assert_eq!(proofs(larger_iteration), vec![false]);
+}
+
+#[test]
+fn tensor_index_proof_uses_a_runtime_let_point_but_not_an_unknown_copy() {
+    let fixed_point = r"
+@ nucleum
+functio k(tensor<f32, [8]> src) → vacuum {
+    sit numerus i ← 2
+    sit f32 value ← src[i]
+}
+";
+    assert_eq!(proofs(fixed_point), vec![true]);
+
+    let unknown_copy = r"
+@ nucleum
+functio k(tensor<f32, [8]> src, i32 j) → vacuum {
+    sit i32 i ← j
+    sit f32 value ← src[i]
+}
+";
+    assert_eq!(proofs(unknown_copy), vec![false]);
+}
+
+#[test]
 fn an_unbounded_list_read_keeps_its_check() {
     let source = list_fn("lista<numerus> s, numerus x", "    n ← s[x]");
     assert_eq!(proofs(&source), vec![false]);

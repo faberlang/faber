@@ -1,16 +1,25 @@
-//! Concrete instance planning for generic AIR functions.
+//! Concrete HIR instance materialization for generic AIR-lane functions.
 //!
-//! Typechecking deliberately keeps generic bodies symbolic. AIR does not: its
-//! tensor shapes, loop bounds, and intrinsic payloads are concrete facts. This
-//! pass is the boundary between those two contracts. It clones each reachable
-//! direct generic AIR call whose complete binding vector is concrete, rewrites
-//! its HIR types and indices, and retargets the call to the clone before
-//! `air_unroll`, `air_purity`, or HIR→AIR lowering runs.
+//! Typechecking retains symbolic templates and records generic-call witnesses in
+//! `TypeTable::resolved_generic_calls`. This pass reads that table, typed HIR, and matching
+//! lane/interner state, then appends non-generic clones for direct AIR calls with concrete
+//! witnesses. Package planners may supply additional roots through `specialize_requested`;
+//! package call discovery and cross-module identity remapping live in `radix-program`.
 //!
-//! The pass is intentionally demand-driven. Generic templates remain in HIR as
-//! source/FHIR templates and are never added to the executable AIR route. A
-//! missing or symbolic witness is left to the ordinary generic/MIR route; the
-//! typechecker has already diagnosed genuinely unresolved calls.
+//! Work is driven by syntactic direct calls throughout the module, not entry-point reachability.
+//! A worklist also discovers calls in new clones after substituting the enclosing witnesses.
+//! The per-invocation key is a template `DefId` plus ordered arena-local witnesses. Source
+//! templates are retained; selected calls are retargeted to clones or their backward companions.
+//! Signature/body type rewriting, new item/expression/statement IDs, and lane/backward rows
+//! are produced here. Bound definition IDs and source spans are copied, not globally remapped;
+//! resolver, presentation, and other semantic side tables are not rebuilt.
+//!
+//! Entry requires coherent, successfully typechecked state and valid arena handles. Missing
+//! templates or non-concrete witnesses are skipped without diagnostics; success of this pass
+//! alone does not certify an executable call. Reports enumerate only instances created in this
+//! invocation, and deduplication is not retained across invocations. There is no file/process I/O
+//! or rollback of mutations. The semantic coordinator runs this on selected MIR-backed routes
+//! before `air_unroll` and `air_purity`, which own concrete control-flow and subset admission.
 
 use crate::{
     GenericWitness, IndexExpr, IndexId, RadixLane, RadixLaneMetadata, ResolvedGenericBinding,
@@ -24,45 +33,65 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Span, Symbol};
 
-/// Stable key for one concrete AIR instance.
+/// Deduplication identity for one template/witness combination within a module analysis.
+///
+/// Equality uses the witness handles and their order, not cross-arena structural equivalence.
+/// Binding names and inference sources are omitted because the template fixes parameter order.
+/// The key is neither a portable identity nor stable across independently constructed arenas.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AirInstanceKey {
+    /// Source generic AIR function in the module being specialized, not an instance definition.
     pub template: DefId,
+    /// Concrete witnesses in the template's declared generic-parameter order.
+    /// Type and index handles belong to the template module's `TypeTable`.
     pub witnesses: Vec<GenericWitness>,
 }
 
-/// Facts emitted by the planner for tests and downstream diagnostics.
+/// Instances created by one specialization invocation, in first-materialization order.
+///
+/// Repeated requests/calls with equal keys contribute one entry. Empty vectors mean no clone
+/// was created, not that all calls were proven non-generic or every request was satisfied.
+/// These facts do not certify purity or lowering support; callers must run the later gates.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AirSpecializationReport {
+    /// Unique created keys, parallel to `instance_defs`; order follows worklist discovery.
     pub instances: Vec<AirInstanceKey>,
-    /// Concrete HIR identity paired with each key, in the same order as
-    /// `instances`. Package linking uses this to connect a source-owned clone
-    /// to its package synthetic source identity.
+    /// Each created key paired with its concrete, module-local HIR definition identity.
+    /// Keys match `instances` in the same order. Package linking uses these pairs to assign
+    /// package-owned synthetic identities; the returned `DefId`s are not already package IDs.
     pub instance_defs: Vec<(AirInstanceKey, DefId)>,
 }
 
-/// A concrete generic binding requested by a package-level caller.
+/// A callee-owned generic binding vector requested by a package-level caller.
 ///
-/// Same-module calls are discovered from HIR by [`specialize`]. Package
-/// linking discovers namespace calls before namespace rewriting and supplies
-/// those roots through this request shape so the callee's own module remains
-/// the owner of substitution and AIR preparation.
+/// Same-module direct calls are discovered from HIR by `specialize`. Package linking discovers
+/// namespace calls before namespace rewriting and supplies these extra roots, keeping
+/// substitution and subsequent AIR preparation in the callee module. This is not a call-site
+/// rewrite request: package callers still arrange their own call retargeting from the report.
 #[derive(Debug, Clone)]
 pub struct AirSpecializationRequest {
+    /// Generic AIR function identity in the HIR module passed to `specialize_requested`.
+    /// An absent or non-template identity is silently ignored.
     pub template: DefId,
+    /// Complete bindings in declared parameter order, with matching names and witness sorts.
+    /// Handles and symbols must already be rehomed into the callee's arenas/interner. Empty or
+    /// partial vectors are not valid for a generic template; this API does not fully validate
+    /// request length/names. Non-concrete witnesses cause the request to be skipped.
     pub bindings: Vec<ResolvedGenericBinding>,
 }
 
+/// Snapshot of a generic AIR declaration before calls and clones mutate the live HIR.
 #[derive(Clone)]
 struct GenericAirTemplate {
     function: HirFunction,
     span: Span,
-    /// The template item's annotations: an instance carries the same
-    /// visibility (`@ public`) as its template, so a concrete kernel instance
-    /// is a launchable entry exactly when the authored kernel is.
+    /// Preserve authored visibility and other declaration metadata on each concrete item,
+    /// rather than making a public template's instances implicitly private.
     annotations: Vec<radix_hir::HirAnnotation>,
 }
 
+/// Direct call identity plus enough source context to recover its generic witness row.
+/// Clone ownership disambiguates bodies that intentionally retain template source spans.
 #[derive(Clone)]
 struct GenericCallSite {
     callee: DefId,
@@ -79,9 +108,18 @@ struct GenericCallSite {
     owner: Option<DefId>,
 }
 
-/// Plan and materialize concrete HIR instances for reachable generic AIR
-/// functions. The caller runs this only on MIR-backed analyses; FHIR/source
-/// targets retain the template HIR unchanged.
+/// Materialize concrete generic AIR instances discovered from direct calls in `hir`.
+///
+/// Supply one successfully typechecked module and its matching arenas/lane metadata. Resolved
+/// generic-call rows provide inferred/defaulted arguments; the explicit-argument fallback is
+/// narrower. All syntactic direct calls are considered, including calls in unused functions.
+/// Missing or symbolic binding evidence is skipped without returning an error.
+///
+/// Appends clones, interns substituted types/indices/names as needed, adds AIR/backward metadata,
+/// and retargets selected calls. Templates remain present. Returns only this invocation's new
+/// instances; calling again does not reuse a persistent instance cache. No diagnostics or I/O
+/// are produced. The caller must run concrete unrolling/purity afterward and use this mutation
+/// only where specialized HIR is appropriate; the coordinator selects MIR-backed routes.
 pub fn specialize(
     hir: &mut HirModule,
     lanes: &mut RadixLaneMetadata,
@@ -91,12 +129,17 @@ pub fn specialize(
     specialize_with_requests(hir, lanes, types, interner, &[])
 }
 
-/// Materialize concrete instances requested by a package-level planner.
+/// Materialize local direct-call instances plus additional package-requested instances.
 ///
-/// The request bindings must use the callee module's type/index table. The
-/// function also walks direct generic calls nested in each newly materialized
-/// instance, so nested AIR generics use the same deduplication and identity
-/// rules as local calls.
+/// Has the same state, mutation, and diagnostic policy as `specialize`; an empty `requests`
+/// slice is equivalent to that entry point. Requests must contain complete, correctly named
+/// and ordered bindings in the callee module's type/index table and interner, as described on
+/// `AirSpecializationRequest`. Unknown templates and non-concrete witnesses are skipped, not
+/// diagnosed. Package callers must check that required keys occur in the returned report.
+///
+/// Local calls are queued before requests; both share deduplication and recursively discover
+/// calls in new clones. A request has no local call site to retarget: cross-module call rewriting
+/// remains the package planner's responsibility. This does not run unrolling or purity checks.
 pub fn specialize_requested(
     hir: &mut HirModule,
     lanes: &mut RadixLaneMetadata,
@@ -107,6 +150,8 @@ pub fn specialize_requested(
     specialize_with_requests(hir, lanes, types, interner, requests)
 }
 
+/// Shared worklist engine; `planned` lives for this invocation only.
+/// New nested calls extend the queue rather than recursing into specialization on the stack.
 fn specialize_with_requests(
     hir: &mut HirModule,
     lanes: &mut RadixLaneMetadata,
@@ -216,6 +261,8 @@ fn specialize_with_requests(
             let nested =
                 collect_function_calls(&function, instance, &type_map, &index_map, types, interner);
             work.extend(nested.into_iter().map(SpecializationWork::Call));
+            // Publish the key before nested calls are processed. A recursive call with
+            // the same witnesses must reuse this clone rather than make another one.
             planned.insert(key.clone(), instance);
             report.instances.push(key.clone());
             report.instance_defs.push((key, instance));
@@ -249,12 +296,14 @@ fn specialize_with_requests(
     report
 }
 
+/// A discovered local call needs retargeting; an external request only needs materialization.
 #[derive(Clone)]
 enum SpecializationWork {
     Call(GenericCallSite),
     Request(AirSpecializationRequest),
 }
 
+/// Copy only generic top-level AIR functions, preserving authored annotations for each clone.
 fn collect_templates(
     hir: &HirModule,
     lanes: &RadixLaneMetadata,
@@ -282,12 +331,15 @@ fn collect_templates(
         .collect()
 }
 
+/// Collect syntactic direct calls across the module, without call-graph reachability filtering.
 fn collect_calls(hir: &HirModule) -> Vec<GenericCallSite> {
     let mut collector = CallCollector::default();
     collector.visit_program(hir);
     collector.calls
 }
 
+/// Discover nested instance calls and substitute the enclosing witnesses into their binder rows.
+/// Only the function body is scanned here; `owner` confines later retargeting to this clone.
 fn collect_function_calls(
     function: &HirFunction,
     owner: DefId,
@@ -307,6 +359,7 @@ fn collect_function_calls(
     collector.calls
 }
 
+/// Traversal-order call collector; indirect callees and methods are not specialization roots.
 #[derive(Default)]
 struct CallCollector {
     calls: Vec<GenericCallSite>,
@@ -330,6 +383,10 @@ impl HirVisitor for CallCollector {
     }
 }
 
+/// Prefer inherited concrete bindings, then matching resolved rows, then explicit fallback.
+/// Resolved vectors must match parameter count, names, sorts, and concreteness. Explicit
+/// fallback vectors still need the caller's concreteness check before materialization.
+/// `None` leaves the call untouched; it is not itself an unresolved-call diagnostic.
 fn binding_vector(
     site: &GenericCallSite,
     template: &GenericAirTemplate,
@@ -349,9 +406,9 @@ fn binding_vector(
         return Some(bindings.clone());
     }
     let mut candidates = Vec::new();
-    // Resolved vectors are authoritative for inferred and defaulted slots.
-    // Matching by both direct identity and either recorded span supports old
-    // FHIR artifacts whose identity field was absent before this pass landed.
+    // Resolved vectors are authoritative for inferred and defaulted slots. Legacy rows
+    // without callee identity remain eligible by span; an explicit conflicting identity
+    // is never used as evidence for this call.
     for row in &types.resolved_generic_calls {
         if row.callee.is_some_and(|callee| callee != site.callee) || !same_call_span(row, site) {
             continue;
@@ -382,6 +439,8 @@ fn binding_vector(
     explicit_binding_vector(params, &site.explicit_args, types, interner)
 }
 
+/// Recover a nested call's original row by callee and either source span, then substitute it.
+/// `None` means no matching row; the later binding lookup may still use explicit arguments.
 fn inherited_bindings(
     site: &GenericCallSite,
     type_map: &FxHashMap<Symbol, TypeId>,
@@ -416,10 +475,14 @@ fn inherited_bindings(
     )
 }
 
+/// Accept either span convention used for resolved-call evidence: whole call or callee only.
 fn same_call_span(row: &ResolvedGenericCall, site: &GenericCallSite) -> bool {
     row.call_span == site.span || row.call_span == site.callee_span
 }
 
+/// Compatibility fallback for all-type or all-size explicit argument vectors.
+/// Empty, mixed-sort, partial, or unrepresentable size vectors return `None`; defaults and
+/// inference require resolved-call evidence rather than being reconstructed here.
 fn explicit_binding_vector(
     params: &[HirTypeParam],
     explicit_args: &[TypeId],
@@ -473,6 +536,8 @@ fn explicit_binding_vector(
     )
 }
 
+/// Decode a legacy natural-size spelling stored as `Type::Param` into an existing index ID.
+/// Names/shapes and a literal not already in the index arena yield `None`; no arena is mutated.
 fn explicit_size_index(ty: TypeId, types: &TypeTable, interner: &Interner) -> Option<IndexId> {
     let Type::Param(symbol) = types.get(ty) else {
         return None;
@@ -492,10 +557,11 @@ fn explicit_size_index(ty: TypeId, types: &TypeTable, interner: &Interner) -> Op
 // already-interned literal rather than minting a new index.
 fn find_or_intern_literal(value: u64, types: &TypeTable) -> Option<IndexId> {
     (0..types.index_count())
-        .map(|ordinal| IndexId(ordinal as u32))
+        .filter_map(|ordinal| u32::try_from(ordinal).ok().map(IndexId))
         .find(|id| matches!(types.get_index(*id), IndexExpr::Literal(found) if *found == value))
 }
 
+/// Check witness sorts for zipped slots only; callers must separately establish arity/names.
 fn bindings_have_declared_sorts(
     bindings: &[ResolvedGenericBinding],
     params: &[HirTypeParam],
@@ -514,6 +580,9 @@ fn bindings_have_declared_sorts(
     })
 }
 
+/// Require compatible sorts and witnesses without unresolved type/index structure.
+/// This helper does not enforce binding length or names. Nominal type definitions are opaque,
+/// and recovery `Type::Error` is not considered unresolved: this is not a type-validity proof.
 fn bindings_are_concrete(
     params: &[HirTypeParam],
     bindings: &[ResolvedGenericBinding],
@@ -530,6 +599,9 @@ fn bindings_are_concrete(
         })
 }
 
+/// Recognize literal/evaluable dimensions and tuples thereof, refusing symbolic/runtime indices.
+/// `seen` is shared across tuple siblings; any repeated index ID is refused, not just a cycle.
+/// Affine/divide terms delegate evaluation and require a known value without an evaluation error.
 fn concrete_index(index: IndexId, types: &TypeTable, seen: &mut FxHashSet<IndexId>) -> bool {
     if !seen.insert(index) {
         return false;
@@ -547,6 +619,9 @@ fn concrete_index(index: IndexId, types: &TypeTable, seen: &mut FxHashSet<IndexI
     }
 }
 
+/// Search structural type children for holes/parameters and non-concrete capacity/shape indices.
+/// Repeated type IDs terminate traversal as already inspected, unlike index concreteness.
+/// Struct/enum/interface bodies are not expanded; interval step indices are not examined here.
 fn contains_unresolved_type(
     type_id: TypeId,
     types: &TypeTable,
@@ -635,6 +710,8 @@ fn contains_unresolved_type(
     }
 }
 
+/// Split the ordered vector into symbol-keyed type and size substitutions.
+/// Duplicate names overwrite earlier entries, so well-formed parameter binding names are required.
 fn binding_maps(
     bindings: &[ResolvedGenericBinding],
 ) -> (FxHashMap<Symbol, TypeId>, FxHashMap<Symbol, IndexId>) {
@@ -653,6 +730,9 @@ fn binding_maps(
     (type_map, index_map)
 }
 
+/// Substitute the callable signature, then rewrite supported body type slots and HIR identities.
+/// Generic parameters have already been cleared. Parameter/local `DefId`s and spans are retained;
+/// this is not definition rebinding or a rerun of typechecking and its semantic side tables.
 fn substitute_function(
     function: &mut HirFunction,
     type_map: &FxHashMap<Symbol, TypeId>,
@@ -683,6 +763,9 @@ fn substitute_function(
     rewriter.visit_function_mut(function);
 }
 
+/// Mutable clone walker for expression/local/parameter types and explicit call type arguments.
+/// Only expressions/statements get fresh node IDs here; other embedded type payloads use the
+/// generic HIR walk rather than a universal type-slot visitor.
 struct InstanceRewriter<'a> {
     type_map: &'a FxHashMap<Symbol, TypeId>,
     index_map: &'a FxHashMap<Symbol, IndexId>,
@@ -743,6 +826,10 @@ impl HirVisitorMut for InstanceRewriter<'_> {
     }
 }
 
+/// Rebuild supported structural types with type/size substitutions, interning the result.
+/// Unmapped parameters and opaque leaf types remain unchanged. Size arguments encoded as type
+/// parameters preserve their plain/marked numeric spelling when a scalar literal is available.
+/// Nominal definition bodies are not expanded and cyclic structural types are not guarded here.
 fn substitute_type(
     type_id: TypeId,
     type_map: &FxHashMap<Symbol, TypeId>,
@@ -939,6 +1026,9 @@ fn substitute_type(
     types.intern(replacement)
 }
 
+/// Substitute symbolic size names and fold supported affine/division expressions when possible.
+/// Failed composition/evaluation preserves an expression term rather than producing a diagnostic;
+/// callers must not equate substitution alone with proof that a dimension is concrete.
 fn substitute_index(
     index: IndexId,
     index_map: &FxHashMap<Symbol, IndexId>,
@@ -974,6 +1064,9 @@ fn substitute_index(
     }
 }
 
+/// Retarget matching direct calls by old definition and either source-span convention.
+/// `Some(owner)` restricts the walk to that clone; a missing/non-function owner yields no rewrite.
+/// `None` walks the whole live module, including templates and already appended clones.
 fn retarget_call(
     hir: &mut HirModule,
     old: DefId,
@@ -982,6 +1075,7 @@ fn retarget_call(
     callee_span: Span,
     owner: Option<DefId>,
 ) {
+    /// Rewrite only the callee path, leaving type arguments, spans, and resolved-call rows intact.
     struct Retarget {
         old: DefId,
         new: DefId,
@@ -1017,12 +1111,15 @@ fn retarget_call(
     }
 }
 
+/// Allocate above scanned HIR definitions and node IDs, assuming u32 identity space remains.
+/// Saturating increments do not detect exhaustion or reserve IDs used only by external tables.
 struct IdAllocator {
     next_def_id: u32,
     next_hir_id: u32,
 }
 
 impl IdAllocator {
+    /// Seed cursors after introduced definitions, item IDs, and expression/statement IDs in HIR.
     fn from_module(hir: &HirModule) -> Self {
         let mut scan = IdScan::default();
         scan.visit_program(hir);
@@ -1036,23 +1133,27 @@ impl IdAllocator {
         }
     }
 
+    /// Consume a definition cursor value; allocation is module-local, not package-global.
     fn next_def(&mut self) -> DefId {
         let id = DefId(self.next_def_id);
         self.next_def_id = self.next_def_id.saturating_add(1);
         id
     }
 
+    /// Consume a node cursor value shared with the clone's expression/statement rewriter.
     fn next_hir(&mut self) -> HirId {
         HirId(next_id(&mut self.next_hir_id))
     }
 }
 
+/// Advance without wraparound; at `u32::MAX` the cursor remains saturated and would repeat IDs.
 fn next_id(next: &mut u32) -> u32 {
     let id = *next;
     *next = (*next).saturating_add(1);
     id
 }
 
+/// Observe definitions and executable-node identities, not IDs that occur only in side tables.
 #[derive(Default)]
 struct IdScan {
     max_def: u32,

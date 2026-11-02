@@ -24,7 +24,10 @@
 
 use radix::module::codegen::coverage::{HirCoverageTarget, classify_hir_coverage};
 use radix::module::driver::{AnalyzeRequest, Config, Session, analyze_source};
-use radix::module::mir::{CapabilityGap, Lowerability, classify_run_tier, lower_analyzed_unit};
+use radix::module::mir::{
+    CapabilityGap, Lowerability, MirCoverageTarget, MirDeviceContext, classify_mir_coverage,
+    device_roles_from_hir, lower_analyzed_unit,
+};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -117,10 +120,21 @@ fn runner_cell(session: &Session, file: &Path) -> Result<String, String> {
     let Ok(analysis) = radix::program::analyze_prepared_program_path(session, file, &source) else {
         return Ok("n/a".to_owned());
     };
+    // Keep the public measurement on the shared matrix classifier: the runner
+    // target executes compute kernels sequentially, unlike the default run-tier
+    // probe which refuses them.
+    let device_roles = device_roles_from_hir(&analysis.hir);
     let Ok(lowered) = lower_analyzed_unit(analysis.application_view(), Default::default()) else {
         return Ok("n/a".to_owned());
     };
-    match classify_run_tier(&lowered.validated) {
+    let mut device = MirDeviceContext::from_hir_roles(device_roles);
+    device.attach_program(lowered.validated.program());
+    match classify_mir_coverage(
+        MirCoverageTarget::Runner,
+        &lowered.validated,
+        &device,
+        &lowered.interner,
+    ) {
         Lowerability::Capable => Ok("capable".to_owned()),
         Lowerability::Rejected(gaps) => {
             if let Some(CapabilityGap::RuntimePanic { shape, .. }) = gaps

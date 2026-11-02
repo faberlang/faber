@@ -4836,6 +4836,138 @@ fn runtime_affine_call_and_return_require_the_matching_derived_witness() {
     );
 }
 
+#[test]
+fn runtime_shape_facts_preserve_two_axes_across_calls_and_returns() {
+    let mut types = TypeTable::new();
+    let mut program = runtime_shape_call_program(&mut types, true, 0, None, false);
+    let element = match types.get(program.functions[0].locals[0].ty.semantic_id()) {
+        Type::Tensor(element, _) => *element,
+        other => panic!("expected tensor type, got {other:?}"),
+    };
+    let runtime_axis = |types: &mut TypeTable, parameter, axis| {
+        types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+            parameter,
+            axis,
+        }))
+    };
+    let formal_dims = [
+        runtime_axis(&mut types, 0, 0),
+        runtime_axis(&mut types, 0, 1),
+    ];
+    let formal_shape = types.intern_index(IndexExpr::Tuple(formal_dims.to_vec()));
+    let formal = MirType::semantic(types.tensor_with_shape(element, formal_shape));
+    let actual_dims = [
+        types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+            700,
+        )))),
+        types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+            702,
+        )))),
+    ];
+    let other_dims = [
+        types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+            701,
+        )))),
+        types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+            703,
+        )))),
+    ];
+    let tensor = |types: &mut TypeTable, dims: [radix_types::IndexId; 2]| {
+        let shape = types.intern_index(IndexExpr::Tuple(dims.to_vec()));
+        MirType::semantic(types.tensor_with_shape(element, shape))
+    };
+    let first = tensor(&mut types, actual_dims);
+    let second = tensor(&mut types, other_dims);
+    program.functions[0].locals[0].ty = first;
+    program.functions[0].locals[1].ty = second;
+    program.functions[0].locals.push(MirLocal {
+        id: MirLocalId(2),
+        name: None,
+        ty: first,
+        mutable: false,
+        span: Span::default(),
+    });
+    for param in &mut program.functions[1].params {
+        param.ty = formal;
+    }
+    program.functions[1].return_ty = formal;
+    program.functions[1].blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace {
+            base: MirPlaceBase::Local(MirLocalId(0)),
+            projections: Vec::new(),
+        })));
+    let MirStatementKind::Call { destination, .. } =
+        &mut program.functions[0].blocks[0].statements[1].kind
+    else {
+        unreachable!()
+    };
+    *destination = Some(MirPlace::local(MirLocalId(2)));
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut program.functions[0].blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    let axis_expr = |argument, axis| crate::MirShapeExpr::TensorAxis { argument, axis };
+    let axis0 = axis_expr(0, 0);
+    let axis1 = axis_expr(0, 1);
+    let MirIntrinsic::TensorShapeCheck(check) = &mut call.intrinsic else {
+        unreachable!()
+    };
+    check.size_bindings = vec![
+        crate::MirShapeBinding {
+            parameter: 0,
+            witness: axis0.clone(),
+        },
+        crate::MirShapeBinding {
+            parameter: 0,
+            witness: axis1.clone(),
+        },
+    ];
+    check.relations = vec![
+        crate::MirShapeRelation {
+            left: axis0,
+            right: axis_expr(1, 0),
+        },
+        crate::MirShapeRelation {
+            left: axis1,
+            right: axis_expr(1, 1),
+        },
+    ];
+
+    assert!(validate(&program, &types).is_empty());
+
+    let mut missing_axis_fact = program.clone();
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut missing_axis_fact.functions[0].blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    let MirIntrinsic::TensorShapeCheck(check) = &mut call.intrinsic else {
+        unreachable!()
+    };
+    check.relations.pop();
+    assert!(
+        validate(&missing_axis_fact, &types)
+            .iter()
+            .any(|message| message.contains("call argument type mismatch")),
+        "axis 1 needs its own equality fact"
+    );
+
+    let mut wrong_return_axis = program.clone();
+    let wrong_axis = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+        704,
+    ))));
+    let wrong_shape = types.intern_index(IndexExpr::Tuple(vec![actual_dims[0], wrong_axis]));
+    wrong_return_axis.functions[0].locals[2].ty =
+        MirType::semantic(types.tensor_with_shape(element, wrong_shape));
+    assert!(
+        validate(&wrong_return_axis, &types)
+            .iter()
+            .any(|message| message.contains("destination type mismatch")),
+        "the return destination must preserve the independently mapped second axis"
+    );
+}
+
 // -----------------------------------------------------------------------
 // Call destination with an expression-origin runtime axis
 // -----------------------------------------------------------------------

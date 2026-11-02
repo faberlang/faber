@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # norma:fs/path called directly: join, parent, file_name, extension, resolve,
 # home and temp_dir. Only environment-independent facts are asserted (the temp
 # directory and home are non-empty absolute paths; the projections are exact).
@@ -14,7 +13,6 @@ main {
     print path.file_name(joined)
     print path.extension(joined)
     print path.extension(path.join(["alpha", "noext"])).length()
-
     let string tmp ← path.temp_dir()
     assert tmp.length() ≻ 0
     assert (tmp.slice(0, 1) ⊥ "") ≡ "/"

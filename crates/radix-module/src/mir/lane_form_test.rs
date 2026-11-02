@@ -375,3 +375,379 @@ fn coordinate_float_conversions_use_checked_views_of_int_binders() {
             .all(|conversion| conversion.source_ty.semantic_id() == i32_ty)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Lane-region identity: an inner loop at a lane body's tail is never the
+// lane region. The HIR lowerer builds nested `Itera` nodes from a stale
+// `current_span`, so a tail inner loop can carry the same span as its
+// enclosing lane loop; the region is therefore keyed by node identity
+// (`LaneRegion::id`), never by span.
+// ---------------------------------------------------------------------------
+
+/// One lane writing several columns of its own row through a serial inner
+/// `for from` loop that is the last statement of the lane body.
+const ROW_LOOPED: &str = r"
+@ kernel
+@ public
+fn row_looped(tensor<f32, [6]> src, tensor<f32, [4]> cols, mut tensor<f32, [6, 4]> out) → void {
+    for from src at [s] thread lane let v {
+        for from cols at [c] let cv {
+            out[[s, c]] ← v * cv
+        }
+    }
+}
+main {}
+";
+
+/// A serial inner `for range` loop that is the last statement of the lane
+/// body (the store sits inside it), and the same kernel with the store after
+/// the loop.
+const SUM_INSIDE: &str = r"
+@ kernel
+@ public
+fn sum_inside(tensor<f32, [6]> src, mut tensor<f32, [6]> out) → void {
+    for from src at [s] thread lane let v {
+        mut f32 acc ← 0.0
+        for range 0 ‥ 4 let k {
+            acc ← acc + v * ((k + 1) ↦ f32)
+            out[[s]] ← acc
+        }
+    }
+}
+main {}
+";
+
+const SUM_AFTER: &str = r"
+@ kernel
+@ public
+fn sum_after(tensor<f32, [6]> src, mut tensor<f32, [6]> out) → void {
+    for from src at [s] thread lane let v {
+        mut f32 acc ← 0.0
+        for range 0 ‥ 4 let k {
+            acc ← acc + v * ((k + 1) ↦ f32)
+        }
+        out[[s]] ← acc
+    }
+}
+main {}
+";
+
+/// `blocks_of_f0` with the runtime-call `-> ty#N` suffixes also dropped, so
+/// lines with calls compare by op name and operands only.
+fn op_blocks(dump: &str) -> Vec<String> {
+    blocks_of_f0(dump)
+        .into_iter()
+        .map(|line| {
+            line.split(" -> ty#")
+                .next()
+                .unwrap_or(&line)
+                .trim_end()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn a_tail_inner_from_loop_lowers_as_an_ordinary_loop() {
+    let (dump, modes) = lower(ROW_LOOPED, KernelLowering::Device)
+        .unwrap_or_else(|errors| panic!("the tail inner loop must not be taken for the lane region: {errors:?}"));
+    assert_eq!(
+        modes,
+        [
+            MirParamMode::Owned,
+            MirParamMode::Owned,
+            MirParamMode::MutRef,
+            MirParamMode::Lane
+        ],
+        "exactly one lane parameter: the region"
+    );
+    // The lane region is the outer loop over `src`: the guard reads the lane
+    // against src's extent (6), the element binder is src[lane], and the
+    // inner loop over `cols` is an ordinary counted loop reading through
+    // `tensor_get` — never a second lane form over the outer lane id.
+    let expected = [
+        "  bb0:",
+        "    %0 = _3 >= const int 6",
+        "    branch %0 bb1 bb2",
+        "  bb1:",
+        "    return",
+        "  bb2:",
+        "    _4 = _3",
+        "    _5 = _0[_3]",
+        "    _7 = const int 0",
+        "    goto bb5",
+        "  bb3:",
+        "    return",
+        "  bb4:",
+        "    goto bb3",
+        "  bb5:",
+        "    %1 = _7 < const int 4",
+        "    branch %1 bb6 bb8",
+        "  bb6:",
+        "    %2 = construct array",
+        "    %3 = runtime collection tensor_get(_1, %2)",
+        "    %4 = option unwrap_assume(%3)",
+        "    _6 = %4",
+        "    %5 = _4 * const int 4",
+        "    %6 = %5 + _7",
+        "    %7 = _5 * _6",
+        "    _2[%6] = %7",
+        "    goto bb7",
+        "  bb7:",
+        "    %8 = _7 + const int 1",
+        "    _7 = %8",
+        "    goto bb5",
+        "  bb8:",
+        "    goto bb4",
+    ];
+    assert_eq!(op_blocks(&dump), expected, "{dump}");
+}
+
+#[test]
+fn a_tail_inner_range_loop_lowers_as_an_ordinary_loop() {
+    // The same computation with the store after the inner loop lowers today;
+    // the tail placement must not change which loop is the lane region.
+    for source in [SUM_INSIDE, SUM_AFTER] {
+        let (dump, modes) = lower(source, KernelLowering::Device).unwrap_or_else(|errors| {
+            panic!("a tail inner range loop must not be taken for the lane region: {errors:?}")
+        });
+        assert_eq!(
+            modes,
+            [MirParamMode::Owned, MirParamMode::MutRef, MirParamMode::Lane],
+            "exactly one lane parameter: the region"
+        );
+        assert!(dump.contains(">= const int 6"), "the guard reads src's extent: {dump}");
+        assert!(
+            dump.contains("const int 4"),
+            "the inner range loop keeps its counted bound: {dump}"
+        );
+        assert!(
+            !dump.contains("construct"),
+            "a range loop materializes no coordinate array: {dump}"
+        );
+        assert!(dump.contains("_1[_3] = "), "the store writes the lane's own cell: {dump}");
+    }
+}
+
+#[test]
+fn lane_coordinate_clamp_lowers_direct_receivers_and_arguments_at_both_ranks() {
+    let rank_one = r#"
+@ kernel
+@ public
+fn clamp(
+    tensor<i32, [4]> src,
+    mut tensor<i32, [4]> minimum,
+    mut tensor<i32, [4]> maximum,
+    mut tensor<i32, [4]> chained,
+    mut tensor<i32, [4]> argument,
+    mut tensor<i32, [4]> edge
+) → void {
+    for from src at [i] thread lane let value {
+        minimum[[i]] ← i.minimum(2)
+        maximum[[i]] ← i.maximum(2)
+        chained[[i]] ← i.maximum(1).minimum(2)
+        argument[[i]] ← i.maximum(i)
+        edge[[i]] ← i.maximum(2147483647)
+    }
+}
+main {}
+"#;
+    let (rank_one_dump, _) = lower(rank_one, KernelLowering::Device)
+        .expect("rank-one device lowering validates direct min/max receivers and arguments");
+    assert_eq!(
+        rank_one_dump.matches("runtime collection maximum").count(),
+        4,
+        "{rank_one_dump}"
+    );
+    assert_eq!(
+        rank_one_dump.matches("runtime collection minimum").count(),
+        2,
+        "{rank_one_dump}"
+    );
+
+    let rank_two = r#"
+@ kernel
+@ public
+fn clamp(
+    tensor<i32, [2, 2]> src,
+    mut tensor<i32, [2, 2]> maximum,
+    mut tensor<i32, [2, 2]> minimum,
+    mut tensor<i32, [2, 2]> chained
+) → void {
+    for from src at [i, j] thread lane let value {
+        maximum[[i, j]] ← i.maximum(j)
+        minimum[[i, j]] ← j.minimum(i)
+        chained[[i, j]] ← i.maximum(j).minimum(1)
+    }
+}
+main {}
+"#;
+    let (rank_two_dump, _) = lower(rank_two, KernelLowering::Device)
+        .expect("rank-two device lowering validates coordinate receiver and argument carriers");
+    assert_eq!(
+        rank_two_dump.matches("runtime collection maximum").count(),
+        2,
+        "{rank_two_dump}"
+    );
+    assert_eq!(
+        rank_two_dump.matches("runtime collection minimum").count(),
+        2,
+        "{rank_two_dump}"
+    );
+}
+
+/// The host form (the sequential oracle) prints one tensor line per call.
+#[cfg(feature = "runner")]
+fn host_form_lines(source: &str) -> Vec<String> {
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirTypeScript)
+            .with_host_kernels(),
+    );
+    let mut host = crate::mir::BufferHost::default();
+    crate::mir::run_source(&session, "lane-form-run.fab", &english(source), &mut host)
+        .unwrap_or_else(|error| panic!("the host form must run: {error:?}"));
+    host.stdout_lines
+}
+
+#[cfg(feature = "runner")]
+fn device_form_lanes(source: &str, args: Vec<radix_mir_runner::Value>, grid: u32) -> Vec<radix_mir_runner::Value> {
+    use radix_mir_runner::kernel_lanes::run_device_form_lanes;
+    let unit = analyze(source);
+    let options = MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() };
+    let lowered = lower_analyzed_unit(unit.application_view(), options)
+        .unwrap_or_else(|errors| panic!("device lowering: {errors:?}"));
+    let validated = &lowered.validated;
+    let function = &validated.program().functions[0];
+    let lane_param = function
+        .params
+        .iter()
+        .find(|param| param.mode == MirParamMode::Lane)
+        .expect("the lane parameter");
+    let builtins = [radix_mir::MirKernelBuiltinInput {
+        local: lane_param.local,
+        source_name: None,
+        builtin: radix_mir::MirKernelBuiltin::GlobalInvocationX,
+        ty: lane_param.ty,
+    }];
+    let mut host = crate::mir::BufferHost::default();
+    let lanes = (0..grid + 2).map(|lane| [lane, 0, 0]);
+    run_device_form_lanes(validated, function.id, &mut host, &args, &builtins, lanes)
+        .unwrap_or_else(|failure| panic!("lane run: {:?}", failure.errors));
+    args
+}
+
+#[cfg(feature = "runner")]
+fn tensor_argument(values: &[f32], shape: &[i64]) -> radix_mir_runner::Value {
+    use radix_mir_runner::value::TensorValue;
+    let data = values
+        .iter()
+        .map(|value| radix_mir_runner::Value::Float(f64::from(*value)))
+        .collect();
+    radix_mir_runner::Value::Tensor(std::rc::Rc::new(std::cell::RefCell::new(
+        TensorValue::try_contiguous(data, shape.to_vec()).expect("contiguous tensor"),
+    )))
+}
+
+#[cfg(feature = "runner")]
+fn tensor_contents(argument: &radix_mir_runner::Value) -> Vec<f32> {
+    let radix_mir_runner::Value::Tensor(tensor) = argument else {
+        panic!("not a tensor");
+    };
+    tensor
+        .borrow()
+        .data
+        .to_values()
+        .iter()
+        .map(|element| match element {
+            radix_mir_runner::Value::Float(value) => *value as f32,
+            other => panic!("non-float element {other:?}"),
+        })
+        .collect()
+}
+
+/// Row `s` of the expected output: `(s + 1) * [1, 2, 3, 4]`.
+#[cfg(feature = "runner")]
+fn row_major_rows() -> Vec<f32> {
+    (1..=6)
+        .flat_map(|row| [1, 2, 3, 4].map(|column| row as f32 * column as f32))
+        .collect()
+}
+
+#[cfg(feature = "runner")]
+#[test]
+fn row_write_device_form_matches_the_host_form_lane_by_lane() {
+    let source = ROW_LOOPED.replace(
+        "main {}",
+        r"
+main {
+    let tensor<f32, [6]> src ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [6]>
+    let tensor<f32, [4]> cols ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [6, 4]> out ← tf32[6, 4] {}
+    do device {
+        row_looped(src, cols, mut out)
+    }
+    catch err {
+        print err
+    }
+    print out
+}",
+    );
+    let oracle = host_form_lines(&source);
+    assert_eq!(oracle.len(), 1, "one printed row-major tensor: {oracle:?}");
+
+    let src = tensor_argument(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], &[6]);
+    let cols = tensor_argument(&[1.0, 2.0, 3.0, 4.0], &[4]);
+    let out = tensor_argument(&[0.0; 24], &[6, 4]);
+    let args = device_form_lanes(&source, vec![src, cols, out.clone()], 6);
+    let expected = row_major_rows();
+    assert_eq!(tensor_contents(&args[2]), expected, "every lane wrote its whole row");
+    let printed: Vec<f32> = oracle[0]
+        .trim_matches(|c| c == '[' || c == ']')
+        .split(", ")
+        .map(|value| {
+            value
+                .parse()
+                .unwrap_or_else(|_| panic!("runner value {value:?}"))
+        })
+        .collect();
+    assert_eq!(tensor_contents(&args[2]), printed, "device form equals the host form");
+}
+
+#[cfg(feature = "runner")]
+#[test]
+fn tail_range_loop_device_form_matches_the_host_form_lane_by_lane() {
+    let source = SUM_INSIDE.replace(
+        "main {}",
+        r"
+main {
+    let tensor<f32, [6]> src ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [6]>
+    mut tensor<f32, [6]> out ← tf32[6] {}
+    do device {
+        sum_inside(src, mut out)
+    }
+    catch err {
+        print err
+    }
+    print out
+}",
+    );
+    let oracle = host_form_lines(&source);
+    assert_eq!(oracle.len(), 1, "one printed tensor: {oracle:?}");
+
+    let src = tensor_argument(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], &[6]);
+    let out = tensor_argument(&[0.0; 6], &[6]);
+    let args = device_form_lanes(&source, vec![src, out.clone()], 6);
+    let expected: Vec<f32> = (1..=6).map(|value| 10.0 * value as f32).collect();
+    assert_eq!(tensor_contents(&args[1]), expected, "10 * v per lane");
+    let printed: Vec<f32> = oracle[0]
+        .trim_matches(|c| c == '[' || c == ']')
+        .split(", ")
+        .map(|value| {
+            value
+                .parse()
+                .unwrap_or_else(|_| panic!("runner value {value:?}"))
+        })
+        .collect();
+    assert_eq!(tensor_contents(&args[1]), printed, "device form equals the host form");
+}

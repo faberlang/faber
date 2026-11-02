@@ -1,20 +1,29 @@
-//! Single-scalar `textus`/`ascii` proofs for ordering (`<`/`≤`/…) and interval bounds.
+//! Single-scalar `textus`/`ascii` proofs for ordering (`<`/`≤`/…) and
+//! interval bounds.
 //!
-//! Seam B-lite: literals, unit `sectio`, unary-`textus` predicate params, and
-//! chorda interval bound parameters and predicate helpers under both the
-//! canonical Latin names (`retenta` / `expurgata`) and the English canonicals
-//! (`keep_between` / `drop_between`, `keep_if` / `drop_if`).
+//! A single-scalar text value is one that provably holds exactly one
+//! character: a one-character literal, a unit `sectio` span, a predicate
+//! closure's `textus` parameter, or an interval helper's bound parameter.
+//! The proofs here feed two consumers: relational compare, which orders two
+//! such scalars by code point, and the chorda interval helpers (`retenta` /
+//! `expurgata` and their English canonicals `keep_between` / `drop_between`,
+//! `keep_if` / `drop_if`), whose text bound parameters must be single
+//! scalars. Bindings remember the proof (`BindingInfo::scalar_text`), so the
+//! fact survives past the initializing expression.
 //!
-//! After BB-2, `'x'` is `BoundedAscii{1}`. Relational compare accepts that
-//! char pair (and bare `ascii` / `ascii<1>`) by code-point order. Mixed
-//! char/string still uses the single-scalar convention; full cords stay
-//! rejected.
+//! `'x'` is `BoundedAscii{1}`. Relational compare accepts that char pair
+//! (and bare `ascii` / `ascii<1>`) by code-point order. Mixed char/string
+//! still uses the single-scalar convention; full cords stay rejected.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
 use radix_hir::{HirBinOp, HirExpression, HirExpressionKind, HirLiteral};
 
+/// Interval helper methods, under the canonical Latin names and the English
+/// canonicals. A `textus` parameter of one of these at a bound position is
+/// proven single-scalar, and the arguments there are validated against the
+/// same proof.
 const SCALAR_INTERVAL_METHODS: &[&str] = &[
     "retenta",
     "expurgata",
@@ -25,15 +34,24 @@ const SCALAR_INTERVAL_METHODS: &[&str] = &[
     "drop_if",
     "drop_between",
 ];
+/// Value-argument positions (zero-based) that carry interval bounds in an
+/// interval helper call: the helper's low and high bounds, after the receiver.
 const INTERVAL_BOUND_PARAM_INDICES: [usize; 2] = [1, 2];
+/// An interval helper's bound argument is not provably a single character.
 const ISSUE_INTERVAL_BOUND_SINGLE_SCALAR: &str = "interval_bound_single_scalar";
+/// An ordering operand is text-family but not provably a single character.
 const ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED: &str = "scalar_text_operands_required";
 
 impl TypeChecker<'_> {
+    /// Whether `name` (already resolved to its string) is one of the interval
+    /// helper methods, in either the Latin or the English canonical spelling.
     pub fn is_interval_bound_helper_name(&self, name: &str) -> bool {
         SCALAR_INTERVAL_METHODS.contains(&name)
     }
 
+    /// The symbol form of [`Self::is_interval_bound_helper_name`], for a
+    /// method name that is still interned. Answers `false` when no interner
+    /// is available, since nothing can be proven about the spelling then.
     pub fn marks_scalar_predicate_context(&self, method_name: Symbol) -> bool {
         let Some(interner) = self.interner else {
             return false;
@@ -41,10 +59,21 @@ impl TypeChecker<'_> {
         SCALAR_INTERVAL_METHODS.contains(&interner.resolve(method_name))
     }
 
+    /// Arm the one-shot flag that marks the next checked closure's first
+    /// parameter as single-scalar text.
+    ///
+    /// The call checker arms this immediately before checking an interval
+    /// helper's arguments; the closure check consumes and clears it when the
+    /// predicate closure's parameters are inserted. The predicate is the
+    /// first closure among the arguments, which is the helper's own shape.
     pub fn set_chorda_scalar_closure_context(&mut self, method: Symbol) {
         self.mark_chorda_scalar_closure_param = self.marks_scalar_predicate_context(method);
     }
 
+    /// Whether a function's `param_idx`-th parameter is a text interval bound
+    /// of an interval helper (bound positions are 1 and 2) declared `textus`.
+    /// Parameter-binding insertion uses this to give the parameter the
+    /// single-scalar proof for the whole body.
     pub fn interval_bound_param_is_scalar_text(
         &self,
         func_name: &str,
@@ -56,12 +85,20 @@ impl TypeChecker<'_> {
             && self.is_textus(param_ty)
     }
 
+    /// Display spelling of a definition, for diagnostics that name a callee.
+    /// `None` when the resolver does not know the def or no interner is
+    /// available.
     pub fn function_display_name(&self, def_id: radix_hir::DefId) -> Option<String> {
         let symbol = self.resolver.get_symbol(def_id)?;
         self.interner
             .map(|interner| interner.resolve(symbol.name).to_owned())
     }
 
+    /// Validate the already-checked arguments of an interval helper call:
+    /// every present bound argument (positions 1 and 2) must be provably
+    /// single-scalar text, by name (`interval_bound_single_scalar`). Skipped
+    /// when the call is not an interval helper or its bound parameters are
+    /// not `textus`.
     pub fn validate_interval_bound_call_args(
         &mut self,
         method_name: radix_lexer::Symbol,
@@ -90,6 +127,13 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether `expr` provably evaluates to exactly one character.
+    ///
+    /// Admitted proofs: a one-character `ascii` or `textus` literal, a path
+    /// to a binding that carries the `scalar_text` fact, and a unit `sectio`
+    /// span (`s.sectio(c, c+1)` in either the literal or path form). An
+    /// expression already typed as the error type answers `false` so an
+    /// earlier diagnostic is not re-reported as a bounds failure.
     pub fn is_provably_single_scalar_text(&mut self, expr: &HirExpression) -> bool {
         if expr
             .ty
@@ -105,12 +149,14 @@ impl TypeChecker<'_> {
             HirExpressionKind::MethodCall(_, name, _, args, _) if args.len() == 2 => {
                 self.interner
                     .is_some_and(|interner| interner.resolve(*name) == "sectio")
-                    && self.is_unit_sectio_span(&args[0].expr, &args[1].expr)
+                    && Self::is_unit_sectio_span(&args[0].expr, &args[1].expr)
             }
             _ => false,
         }
     }
 
+    /// Literal case of the single-scalar proof: decode the payload and count
+    /// its characters. Non-text literals answer `false`.
     fn literal_is_single_scalar_text(&mut self, lit: &HirLiteral) -> bool {
         match lit {
             HirLiteral::Ascii(sym) => self.ascii_literal_payload_is_single_scalar(*sym),
@@ -119,6 +165,8 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// An `ascii` literal is single-scalar when its decoded payload holds
+    /// exactly one character; an undecodable payload is not.
     fn ascii_literal_payload_is_single_scalar(&mut self, sym: Symbol) -> bool {
         let Some(interner) = self.interner else {
             return false;
@@ -128,6 +176,8 @@ impl TypeChecker<'_> {
             .is_ok_and(|decoded| decoded.chars().count() == 1)
     }
 
+    /// A `textus` literal is single-scalar when its decoded payload holds
+    /// exactly one character.
     fn textus_literal_payload_is_single_scalar(&mut self, sym: Symbol) -> bool {
         let Some(interner) = self.interner else {
             return false;
@@ -138,12 +188,15 @@ impl TypeChecker<'_> {
             == 1
     }
 
-    fn is_unit_sectio_span(&mut self, start: &HirExpression, end: &HirExpression) -> bool {
+    /// A `sectio` span is unit-width when it selects exactly one position:
+    /// either `p .. p+1` for a path start, or two integer literals one apart.
+    /// Anything wider or symbolic-but-unknown is not proven.
+    fn is_unit_sectio_span(start: &HirExpression, end: &HirExpression) -> bool {
         match (&start.kind, &end.kind) {
             (
                 HirExpressionKind::Path(start_id),
                 HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs),
-            ) if self.paths_same(*start_id, lhs) => {
+            ) if Self::paths_same(*start_id, lhs) => {
                 matches!(&rhs.kind, HirExpressionKind::Literal(HirLiteral::Int(1)))
             }
             (
@@ -154,30 +207,34 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn paths_same(&self, left: DefId, rhs: &HirExpression) -> bool {
+    /// Whether `rhs` is a path to the same definition as `left`.
+    fn paths_same(left: DefId, rhs: &HirExpression) -> bool {
         matches!(&rhs.kind, HirExpressionKind::Path(right) if *right == left)
     }
 
+    /// The whole-value text family: `textus` cords, `ascii` arrays and the
+    /// one-character `BoundedAscii{1}`. Classification of list/text sources
+    /// (flow length facts) and loop sources uses this, not each spelling.
     pub fn is_text_family(&self, ty: TypeId) -> bool {
         self.is_textus(ty) || self.is_ascii(ty) || self.is_bounded_ascii_one(ty)
     }
 
     /// Char-order types: `BoundedAscii{1}`, `ascii<1>`, and bare `ascii`.
     ///
-    /// WHY: BB-2 types `'x'` as `BoundedAscii{1}`. Relational compare is
-    /// code-point order for those pairs; multi-char ascii literals stay
-    /// rejected by [`Self::char_order_operand_ok`].
+    /// WHY: a one-letter literal types as `BoundedAscii{1}`. Relational
+    /// compare is code-point order for those pairs; multi-char ascii
+    /// literals stay rejected by [`Self::char_order_operand_ok`].
     pub fn is_char_order_type(&self, ty: TypeId) -> bool {
         self.is_bounded_ascii_one(ty) || self.is_ascii(ty) || self.is_littera(ty)
     }
 
     /// Check a comparison's operands so a one-letter literal facing a
-    /// `littera` types as that scalar (D10.5 `ascii<1> → littera`): `c ≡ 'o'`
-    /// and `'a' ≤ c` compare two `littera`s, and backends emit a character
-    /// literal. With `decimal_constants` (ordering; F9 ruling 30) an untyped
-    /// constant beside a `d64` operand joins the decimal family; `≡` stays
-    /// exact-type and passes `false`. Any other operand pair is checked
-    /// unchanged.
+    /// `littera` types as that scalar (`ascii<1> → littera`): `c ≡ 'o'` and
+    /// `'a' ≤ c` compare two `littera`s, and backends emit a character
+    /// literal. With `decimal_constants` set (the ordering operators), an
+    /// untyped constant beside a `d64` operand joins the decimal family;
+    /// `≡` stays exact-type and passes `false`. Any other operand pair is
+    /// checked unchanged.
     pub fn check_littera_operands(
         &mut self,
         lhs: &mut HirExpression,
@@ -211,6 +268,7 @@ impl TypeChecker<'_> {
         (lhs_ty, rhs_ty)
     }
 
+    /// `BoundedAscii` with a literal capacity of exactly one.
     fn is_bounded_ascii_one(&self, ty: TypeId) -> bool {
         match self.types.get(self.resolve_inferred_type(ty)) {
             Type::BoundedAscii { capacity } => {
@@ -220,6 +278,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// One operand's side of the char-order admission: `BoundedAscii{1}` and
+    /// `littera` always pass, `ascii` passes unless it is a literal, and an
+    /// `ascii` literal passes only when provably one character (a multi-char
+    /// `'ab'` stays rejected).
     fn char_order_operand_ok(&mut self, expr: &HirExpression, ty: TypeId) -> bool {
         if self.is_bounded_ascii_one(ty) || self.is_littera(ty) {
             return true;
@@ -234,6 +296,15 @@ impl TypeChecker<'_> {
         false
     }
 
+    /// Admission for ordering two text operands as single scalars. Returns
+    /// whether the pair is compared under the single-scalar convention; a
+    /// pair that is text-family but not provably single-scalar is reported
+    /// here by name, so the caller does not add a numeric mismatch on top.
+    ///
+    /// Char-order types are admitted first (code-point order). A whole
+    /// `textus` cord never orders against an `ascii` char. Inference
+    /// variables on either side are unified to `textus` so the store that
+    /// receives the comparison still gets a concrete type.
     pub fn scalar_ordered_text_bin(
         &mut self,
         lhs: &HirExpression,
@@ -286,6 +357,7 @@ impl TypeChecker<'_> {
     }
 }
 
+/// An `ascii` literal expression (`'…'`).
 fn is_ascii_literal(expr: &HirExpression) -> bool {
     matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Ascii(_)))
 }

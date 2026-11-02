@@ -1,32 +1,26 @@
-//! Stateful scanner for Faber tokens.
+//! Stateful UTF-8 token scanning and per-result string storage.
 //!
-//! This module turns the cursor and token definitions into the lexer. It owns
-//! the tokenization state machine, line-start comment policy, literal parsing,
-//! identifier NFKC interning, and the lexical recovery boundary. Parser recovery
-//! starts after this module emits tokens; scanner recovery is limited to
-//! consuming enough source to produce the next plausible token.
+//! Accepts an already selected source body and an optional borrowed reader keyword pack.
+//! Source loading, frontmatter, and locale-pack loading belong to the caller. The source
+//! must fit in `u32` byte offsets; cursor operations preserve UTF-8 boundaries. Output is
+//! one [`LexResult`] containing source-ordered tokens, their [`Interner`], lexical errors,
+//! non-fatal locale/script advisories, and keyword/type identity and display-spelling maps.
+//! Symbols are local to that interner; spans refer to the original body, never NFKC text.
 //!
-//! TOKENIZATION POLICY
-//! ===================
-//! - Language keywords lex as identifiers. The scanner records latin identity
-//!   keys for registered spellings; the parser claims them by identity.
-//!   Annotation attachment boundaries are enforced in the parser, not via a
-//!   lexer line mode.
-//! - Identifier and keyword-lookup payloads are interned after Unicode NFKC
-//!   normalization so visually equivalent identifier spellings share a symbol.
-//!   Literal and comment payloads are interned as source bytes without NFKC
-//!   (PRP-013). Spans always point at the original, unnormalized source.
-//! - Numeric literals are parsed during lexing so later phases receive typed
-//!   values, but invalid numbers remain lexical diagnostics instead of panics.
-//! - Newlines reset line-scoped modes, update line state, and are emitted as
-//!   explicit `TokenKind::Newline` trivia for leading-trivia attachment.
+//! Identifier identity uses NFKC; literal payloads retain escapes without normalization,
+//! and comment payloads omit the hash and trailing whitespace. Keyword words remain
+//! identifiers, with identity tables supporting parser-owned claims. Numeric scanning
+//! parses bounded magnitudes and floats while retaining text for large integers and
+//! decimal precision. Delimiter-aware escape checks live in `textus_literal`; decoding,
+//! ASCII/byte validation, template interpretation, and type selection happen elsewhere.
 //!
-//! ERROR STRATEGY
-//! ==============
-//! A malformed token emits a structured [`LexError`](super::LexError), often
-//! paired with `TokenKind::Error`, and scanning continues. The scanner does not
-//! synthesize missing syntax for the parser or reinterpret later bytes to hide
-//! an earlier lexical failure.
+//! Scanning accumulates structured errors and continues to EOF, sometimes emitting an
+//! `Error` token and sometimes a partial literal. A terminal, empty-span EOF is always
+//! emitted within the size bounds. A complete stream is not admission to parsing:
+//! `radix_parser::parse_with_options` and the module driver stop on lexical errors.
+//! This module mutates only owned in-memory state, returns diagnostics rather than
+//! rendering them, and performs no file or process I/O. Token data lives in `token.rs`,
+//! character traversal in `cursor.rs`, and keyword identities in `keywords.rs`.
 
 use super::cursor::Cursor;
 use super::keywords::{keyword_specs, keyword_token_kind};
@@ -40,38 +34,45 @@ use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
 use unicode_script::UnicodeScript;
 
-/// Lexer issue when `#` follows other tokens on the same logical line.
-/// Stable `issue` fact for inline `#` comments after code (tests + catalogs).
+/// Stable `issue` argument for a hash comment following code on the same line.
+///
+/// Used with `LexErrorKind::InlineComment`; the rejected tail becomes one error
+/// token, and the following newline remains available to reset line state.
 pub const INLINE_COMMENT_ISSUE: &str = "inline_hash_after_code";
 
-/// Lexer issue for a rejected glyph with a canonical operator/method hint.
-/// Stable `issue` fact shared by the lexer tests and diagnostic catalog.
+/// Stable `issue` argument for a rejected lookalike glyph with a spelling hint.
+///
+/// Used with `LexErrorKind::CharacterUnexpected` and `char`/`suggestion` facts;
+/// the hint does not normalize the glyph into an accepted operator.
 pub const HOMOGLYPH_ISSUE: &str = "homoglyph_did_you_mean";
 
-/// String interner for lexer-produced symbols.
+/// Owned string table giving lexer and later phases compact [`Symbol`] handles.
 ///
-/// The interner is part of the lexer contract, not a global table. Symbol ids
-/// are stable only inside one [`LexResult`](super::LexResult).
+/// Handles are append-only indices local to this table, not global names or
+/// persistent source identities. Cloning preserves existing handles; subsequent
+/// insertions into the copies are independent. Keep tokens and syntax paired
+/// with their originating table or an index-preserving reconstruction.
 ///
-/// Two intern paths exist (PRP-013):
-/// - [`Interner::intern`] — NFKC-normalizes for **identifier** / keyword-lookup
-///   identity so visually equivalent Faber identifiers share a symbol. NFKC
-///   subsumes NFC and applies compatibility decompositions (full-width Latin,
-///   superscripts/subscripts, ligatures).
-/// - [`Interner::intern_raw`] — stores **literal and comment** payloads as
-///   source bytes with no Unicode normalization, so string values and comment
-///   text are not silently rewritten.
+/// [`Interner::intern`] applies NFKC for identifier identity, including Unicode
+/// compatibility forms. [`Interner::intern_raw`] preserves the supplied bytes for
+/// literal and comment data. Both share one byte-exact deduplication map: an
+/// identifier and a raw payload with identical stored text can share a handle.
+/// Normalization here avoids repeating equivalence work in semantic lookup;
+/// original authored spelling still requires the token span and source buffer.
 ///
-/// TRADE-OFF: identifier normalization adds scanner cost, but it prevents later
-/// semantic phases from having to reason about canonically equivalent spellings.
-/// Literal source preservation keeps program data and diagnostics faithful.
+/// The table is in-memory only. Callers must keep each newly allocated index
+/// representable as `u32`; insertion does not check exhaustion of that namespace.
 #[derive(Clone)]
 pub struct Interner {
+    // The reverse map deduplicates exact stored bytes; `strings` defines IDs.
     map: FxHashMap<String, Symbol>,
     strings: Vec<String>,
 }
 
 impl Interner {
+    /// Create an empty table; the first distinct stored string receives index zero.
+    ///
+    /// Empty text is an ordinary internable value, not a missing-symbol sentinel.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -105,12 +106,17 @@ impl Interner {
 
     /// Intern payload text without Unicode normalization.
     ///
-    /// Use for delimited literal contents and comment text so source bytes are
-    /// preserved in the resolved symbol.
+    /// Use for delimited literal contents and comment text so the supplied bytes
+    /// are preserved in the resolved symbol. Reuses an existing handle on an exact
+    /// byte match, including matches originally inserted by identifier interning.
     pub fn intern_raw(&mut self, s: &str) -> Symbol {
         self.intern_exact(s.to_owned())
     }
 
+    /// Deduplicate a prepared spelling and append only genuinely new entries.
+    ///
+    /// Keeping vector order as identity makes reverse lookup and serialization
+    /// independent of hash-map iteration order.
     fn intern_exact(&mut self, key: String) -> Symbol {
         if let Some(&sym) = self.map.get(&key) {
             return sym;
@@ -125,7 +131,13 @@ impl Interner {
     /// Resolve a symbol back to its interned string content.
     ///
     /// Identifier symbols resolve to the NFKC form; literal and comment symbols
-    /// resolve to the source payload as stored.
+    /// resolve to the payload as stored. The borrow lasts no longer than `self`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the numeric index is out of bounds. A foreign table's in-range
+    /// handle is not detected and can resolve to unrelated text; callers must
+    /// supply a handle from this table or an index-preserving copy.
     #[must_use]
     pub fn resolve(&self, sym: Symbol) -> &str {
         &self.strings[sym.0 as usize]
@@ -134,41 +146,43 @@ impl Interner {
     /// Look up the symbol for a byte-exact interned string.
     ///
     /// Read-only reverse lookup over the intern table: no normalization, no
-    /// insertion. Returns `None` for text that was never interned.
+    /// insertion. Returns `None` if these exact bytes are absent, even when an
+    /// NFKC-equivalent identifier was interned under different stored bytes.
     #[must_use]
     pub fn lookup(&self, s: &str) -> Option<Symbol> {
         self.map.get(s).copied()
     }
 
-    /// Return interned strings in symbol-id order.
+    /// Borrow all stored strings in symbol-index order, empty for a fresh table.
+    ///
+    /// Each position is the corresponding handle's numeric value. This view does
+    /// not distinguish identifiers from raw payloads or reconstruct authored text.
     #[must_use]
     pub fn strings(&self) -> &[String] {
         &self.strings
     }
 
-    /// Return interned strings in symbol-id order as an owned table.
+    /// Copy the stored strings in symbol-index order for transport or persistence.
     ///
-    /// # Wire contract
-    ///
-    /// - `strings: Vec<String>` is the serialized wire shape.
-    /// - `Symbol(u32)` is the index into this vec (`strings[idx]`).
-    /// - The lookup `map: FxHashMap<String, Symbol>` is **not** serialized.
-    ///   It is rebuilt on load by calling `Interner::from_strings()` (or
-    ///   equivalent) which re-interns each entry without re-normalizing.
-    /// - NFKC normalization for identifiers is applied at intern time, so
-    ///   the stored strings are already in canonical form. Rebuilding the
-    ///   map on load is `O(n)` and produces the same `String → Symbol`
-    ///   mapping as the original interner.
+    /// The vector, including an empty vector for a fresh table, is the wire shape;
+    /// the reverse map is not serialized. Entries are byte-distinct, with NFKC
+    /// already applied to identifier insertions but not to raw payloads. Rebuild
+    /// with [`Interner::from_string_table`] without sorting or normalizing entries
+    /// to retain handle identity. This method itself performs no serialization I/O.
     #[must_use]
     pub fn to_string_table(&self) -> Vec<String> {
         self.strings.clone()
     }
 
-    /// Rebuild an interner from strings stored in symbol-id order.
+    /// Rebuild a table by raw-interning entries in the supplied order.
     ///
-    /// Entries are already-resolved payloads (NFKC for identifiers, source
-    /// bytes for literals/comments). Re-intern without re-normalizing so raw
-    /// literal forms survive round-trips.
+    /// For index-preserving reconstruction, supply byte-distinct entries in the
+    /// original symbol order, as produced by [`Interner::to_string_table`]. Empty
+    /// input constructs an empty table. No normalization or validity check is
+    /// performed: duplicates are silently deduplicated, compacting later indices.
+    /// Callers loading external tables must establish uniqueness before relying
+    /// on serialized handles. Entries retain any already normalized identifiers
+    /// and byte-exact literal/comment payloads.
     #[must_use]
     pub fn from_strings(strings: Vec<String>) -> Self {
         let mut interner = Self::new();
@@ -180,8 +194,9 @@ impl Interner {
 
     /// Rebuild an interner from the serialized string table.
     ///
-    /// Alias for [`Self::from_strings`] that matches the wire-contract
-    /// terminology used by the HIR artifact loader.
+    /// Alias for [`Self::from_strings`] used by the HIR artifact loader. The same
+    /// uniqueness and ordering preconditions apply when preserving symbol indices;
+    /// this does not independently validate an artifact or its handles.
     #[must_use]
     pub fn from_string_table(strings: Vec<String>) -> Self {
         Self::from_strings(strings)
@@ -198,30 +213,45 @@ impl Default for Interner {
 // LEXER STATE
 // =============================================================================
 
-/// Scanner state for one Faber source buffer.
+/// Single-use scanner borrowing one source body and, optionally, a reader pack.
 ///
-/// A lexer instance owns its cursor, token buffer, diagnostics, and interner so
-/// the output cannot accidentally mix symbols from another source. Construct a
-/// fresh lexer per source buffer.
+/// Owns its token buffers, diagnostics, advisory/identity tables, and interner;
+/// [`Lexer::lex`] transfers them together so handles remain interpretable. The
+/// source body must contain at most `u32::MAX` UTF-8 bytes. No length check or
+/// frontmatter removal is done here; direct callers must enforce that bound.
+/// Construct a fresh scanner for each source body.
 pub struct Lexer<'a> {
     cursor: Cursor<'a>,
+    /// `None` selects direct Latin-registry lookup; `Some` supplies reader spellings.
     locale_pack: Option<&'a dyn KeywordPack>,
+    /// Parser claim policy, derived from the pack ID rather than diagnostic locale.
     keyword_surface: crate::KeywordSurfaceMode,
+    /// Explicit permission for canonical Latin type fallback, separate from keyword claims.
     has_latin_fallback: bool,
     interner: Interner,
     tokens: Vec<Token>,
     errors: Vec<LexError>,
     locale_suggestions: Vec<LocaleSuggestion>,
     mixed_script_advisories: Vec<MixedScriptAdvisory>,
+    /// Encountered normalized spelling to Latin keyword identity; not a token-index map.
     reader_keyword_latin_keys: HashMap<String, String>,
+    /// Pack-wide reverse keyword spellings used by downstream diagnostics.
     reader_keyword_surfaces: HashMap<String, String>,
+    /// Encountered normalized spelling to pack-declared type identity.
     reader_type_latin_keys: HashMap<String, String>,
+    /// Pack-wide reverse type spellings, even for types absent from the source.
     reader_type_surfaces: HashMap<String, String>,
-    /// True once any non-trivia token has been emitted on the current line.
+    /// Code has been emitted since the last separately scanned line break.
+    /// Literal-internal newlines are not trivia and do not reset this flag.
     line_has_code: bool,
 }
 
 impl<'a> Lexer<'a> {
+    /// Borrow a source body and initialize empty scanner-owned output buffers.
+    ///
+    /// Uses the direct Latin keyword registry until [`Lexer::with_locale_pack`]
+    /// is called. The source must fit in `u32` bytes; construction does not check
+    /// its length or scan any tokens. Empty source is valid and lexes to EOF only.
     #[must_use]
     pub fn new(source: &'a str) -> Self {
         Self {
@@ -242,7 +272,14 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// Activate reader-pack keyword recognition for this lexer instance.
+    /// Configure reader spellings and parser claim policy before scanning.
+    ///
+    /// Borrows `pack` for the scanner lifetime and snapshots its reverse keyword
+    /// and type surfaces for diagnostics. The pack ID selects registry-direct or
+    /// pack-authoritative claiming; explicit Latin type fallback is recorded
+    /// separately. This neither loads a pack nor changes diagnostic locale.
+    /// Configure once per scanner: repeated calls replace the active pack but
+    /// merge reverse maps without clearing spellings omitted by the later pack.
     #[must_use]
     pub fn with_locale_pack(mut self, pack: &'a dyn KeywordPack) -> Self {
         self.locale_pack = Some(pack);
@@ -262,9 +299,19 @@ impl<'a> Lexer<'a> {
 
     /// Consume the source and return all lexer products together.
     ///
-    /// The method always emits EOF after scanning the source, even if earlier
-    /// tokens produced diagnostics. This keeps parser entrypoints simple and
-    /// makes lexical failure non-fatal to syntax recovery.
+    /// Within the documented size bounds, emits source-ordered tokens including
+    /// trivia and one final empty-span EOF, even after lexical errors. Empty
+    /// input produces only EOF and an empty interner. Partial literals can remain
+    /// literal tokens alongside errors, so inspecting token kinds is not enough
+    /// to establish lexical success. Check `LexResult::errors` (or `success`)
+    /// before parsing; the normal parser and driver refuse lexical failures.
+    /// Advisories and locale suggestions alone are non-fatal.
+    ///
+    /// # Panics
+    ///
+    /// A source exceeding `u32::MAX` bytes violates the cursor representation
+    /// bound and can panic during arithmetic or slicing, not produce a lexical
+    /// diagnostic. The caller must enforce this bound before scanning.
     #[must_use]
     pub fn lex(mut self) -> LexResult {
         while !self.cursor.is_eof() {
@@ -286,6 +333,8 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// Attach the consumed byte range and update the hash-comment admission state.
+    /// `start` must be a boundary in this cursor's source, no later than its position.
     fn emit_token(&mut self, kind: TokenKind, start: u32) {
         if Self::token_counts_as_line_code(&kind) {
             self.line_has_code = true;
@@ -294,10 +343,13 @@ impl<'a> Lexer<'a> {
             .push(Token::new(kind, Span::new(start, self.cursor.pos())));
     }
 
+    /// Only explicit newline and hash-comment trivia leave line-start admission open.
+    /// Error tokens count as code so recovery cannot admit a second inline comment.
     fn token_counts_as_line_code(kind: &TokenKind) -> bool {
         *kind != TokenKind::Newline && !matches!(kind, TokenKind::LineComment(_))
     }
 
+    /// Record an error over the consumed range without deciding its recovery token.
     fn emit_error(&mut self, kind: LexErrorKind, start: u32, args: Vec<DiagnosticArg>) {
         self.errors.push(LexError {
             kind,
@@ -306,10 +358,13 @@ impl<'a> Lexer<'a> {
         });
     }
 
+    /// Supply a stable issue fact when no additional diagnostic arguments are needed.
     fn emit_issue_error(&mut self, kind: LexErrorKind, start: u32, issue: &'static str) {
         self.emit_error(kind, start, vec![DiagnosticArg::new("issue", issue)]);
     }
 
+    /// Classify an already consumed operator scalar, extending only `!`/`?` joints.
+    /// `None` leaves lookahead untouched so rejected-glyph diagnostics can run next.
     fn scan_operator(&mut self, c: char) -> Option<TokenKind> {
         let kind = match c {
             '.' => TokenKind::Dot,
@@ -385,9 +440,9 @@ impl<'a> Lexer<'a> {
             '←' => TokenKind::Assign,
             '≡' => TokenKind::EqEq,
             '≢' => TokenKind::BangEq,
-            // FABER-2-SUNSET: U+2260 is retired (ruling 6b5c1c615); `≢` is the
-            // one negation of `≡`. It lexes to its own token so the parser can
-            // record `PARSE030 neq_glyph_retired` and keep parsing.
+            // U+2260 is retired in favor of `≢`, the negation of `≡`.
+            // A distinct recovery token lets the parser report
+            // `PARSE030 neq_glyph_retired` and keep parsing.
             '≠' => TokenKind::BangEqRetired,
             '≅' => TokenKind::ApproxEq,
             '≇' => TokenKind::ApproxNotEq,
@@ -397,12 +452,12 @@ impl<'a> Lexer<'a> {
             '≥' => TokenKind::GtEq,
             '→' => TokenKind::Arrow,
             '⇥' => TokenKind::ExitArrow,
-            // D17.7 default channel: `↦ T ⊥ value`. Same glyph in every locale.
+            // Default channel: `↦ T ⊥ value`. Same glyph in every locale.
             '⊥' => TokenKind::UpTack,
-            // D4.5 value conditional `c ✓ a ✗ b`. Same glyphs in every locale.
+            // Value conditional `c ✓ a ✗ b`. Same glyphs in every locale.
             '✓' => TokenKind::Check,
             '✗' => TokenKind::Ballot,
-            // D2.1 format operator `value ¶ "spec"`. Same glyph in every locale.
+            // Format operator `value ¶ "spec"`. Same glyph in every locale.
             '¶' => TokenKind::Pilcrow,
             '?' => {
                 if self.cursor.eat('.') {
@@ -421,11 +476,14 @@ impl<'a> Lexer<'a> {
         Some(kind)
     }
 
+    /// Reopen hash-comment admission before emitting non-code newline trivia.
     fn emit_line_break(&mut self, start: u32) {
         self.line_has_code = false;
         self.emit_token(TokenKind::Newline, start);
     }
 
+    /// Recognize LF, CR, or CRLF outside literals; CRLF shares one source span.
+    /// Return `false` for other consumed characters without changing line state.
     fn scan_line_break(&mut self, start: u32, c: char) -> bool {
         match c {
             '\n' => {
@@ -443,6 +501,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// Remove separators before numeric parsing; separator placement is not validated.
     fn clean_numeric_text(text: &str) -> String {
         text.chars().filter(|&c| c != '_').collect()
     }
@@ -461,6 +520,9 @@ impl<'a> Lexer<'a> {
         false
     }
 
+    /// Scan after a consumed two-byte radix prefix using its valid-digit predicate.
+    /// Empty digits or an adjacent invalid ASCII alphanumeric tail produce one
+    /// error token; a valid magnitude beyond `u64` retains text instead of failing.
     fn scan_radix_int<P>(&mut self, start: u32, radix: u32, predicate: P, issue: &'static str)
     where
         P: Fn(char) -> bool,
@@ -488,8 +550,8 @@ impl<'a> Lexer<'a> {
         if let Ok(n) = u64::from_str_radix(&clean, radix) {
             self.emit_token(TokenKind::Integer(n), start);
         } else if !clean.is_empty() {
-            // inf track (ruling 34): a digit string beyond `u64` is a big
-            // literal; the digits were validated by the radix predicate. The
+            // A digit string beyond `u64` is still a valid big-integer literal:
+            // the radix predicate already validated its digits. The
             // spelling keeps its radix prefix so consumers re-parse exactly.
             let prefix = self.cursor.slice(start, start + 2).to_ascii_lowercase();
             self.emit_big_integer(&format!("{prefix}{clean}"), start);
@@ -506,7 +568,12 @@ impl<'a> Lexer<'a> {
         self.emit_token(TokenKind::BigInteger(text), start);
     }
 
-    /// Intern a delimited literal payload after the closing delimiter is found or recovery ends.
+    /// Intern raw contents after a closing delimiter or a recovery boundary.
+    ///
+    /// `start` points to the opener; lengths are delimiter byte lengths, not scalar
+    /// counts. The opener and, when `terminated`, the closer must already have
+    /// been consumed. Only a consumed closer is stripped, so unterminated tokens
+    /// retain the entire available tail. All slice endpoints must be UTF-8 boundaries.
     fn finish_delimited_literal(
         &mut self,
         start: u32,
@@ -518,7 +585,7 @@ impl<'a> Lexer<'a> {
         let content_start = start + open_len;
         let content_end = self.cursor.pos().saturating_sub(suffix_len);
         let text = self.cursor.slice(content_start, content_end);
-        // Literal payloads preserve source bytes (PRP-013); do not NFKC.
+        // Normalizing program data here would change its value before decoding.
         self.interner.intern_raw(text)
     }
 
@@ -527,7 +594,8 @@ impl<'a> Lexer<'a> {
     ///
     /// Only terminated literals are checked: recovery text has no reliable
     /// payload boundary, and the unterminated literal already has its own
-    /// diagnostic. The token is still emitted either way.
+    /// diagnostic. The diagnostic covers the whole consumed literal rather than
+    /// the payload-relative offending offset. The token is still emitted either way.
     fn check_literal_escapes(
         &mut self,
         start: u32,
@@ -551,7 +619,8 @@ impl<'a> Lexer<'a> {
         );
     }
 
-    /// Skip one shallow escape sequence (`\` plus the next source character).
+    /// Keep escaped delimiters out of the closing-delimiter search.
+    /// Consumes a backslash plus one scalar if present; EOF after `\` is harmless.
     fn skip_escaped_char(&mut self) {
         self.cursor.advance();
         self.cursor.advance();
@@ -559,8 +628,8 @@ impl<'a> Lexer<'a> {
 
     /// Skip one escape inside a single-line literal.
     ///
-    /// WHY (PRP-014): `\<newline>` must not consume the newline inside the
-    /// escape skip. Advance past just the backslash so the next loop iteration
+    /// A backslash before a newline must not turn a single-line literal into
+    /// a multiline one. Advance past just the backslash so the next loop iteration
     /// hits the newline rejection branch.
     fn skip_single_line_escape(&mut self) {
         if matches!(self.cursor.peek_next(), Some('\n' | '\r')) {
@@ -661,12 +730,14 @@ impl<'a> Lexer<'a> {
         self.cursor.eat_while(|c| !matches!(c, '\n' | '\r'));
 
         let text = self.cursor.slice(start + 1, self.cursor.pos());
-        // Comment payloads preserve source bytes (PRP-013); do not NFKC.
+        // Preserve authored spelling, but omit trailing whitespace from trivia data;
+        // the span still covers the entire comment for source-based presentation.
         let sym = self.interner.intern_raw(text.trim_end());
 
         self.emit_token(TokenKind::LineComment(sym), start);
     }
 
+    /// Quarantine an invalid comment tail as one error, leaving its newline to scan.
     fn reject_inline_hash_comment(&mut self, start: u32) {
         self.cursor.eat_while(|c| !matches!(c, '\n' | '\r'));
         self.emit_issue_error(LexErrorKind::InlineComment, start, INLINE_COMMENT_ISSUE);
@@ -679,9 +750,9 @@ impl<'a> Lexer<'a> {
     /// trivia. Emitting two `Slash` tokens leaves the parser reporting a useless
     /// "expected expression" at statement boundaries.
     ///
-    /// Ruling d381ae56: when the previous emitted token is the regex type word
-    /// or `_`, the slash opens a raw regex body instead of dividing. The empty
-    /// body check runs before the C-style comment branch so `regex //` reports
+    /// When the previous emitted token is the regex type word or `_`, the slash
+    /// opens a raw regex body instead of dividing. The empty-body check runs
+    /// before the C-style comment branch so `regex //` reports
     /// `empty_regex_literal`, not a line comment.
     fn scan_slash(&mut self, start: u32) {
         if self.previous_token_is_regex_type_word() {
@@ -723,8 +794,9 @@ impl<'a> Lexer<'a> {
 
     /// Whether the token immediately before the current `/` opens a regex body.
     ///
-    /// Only the regex type word or `_` qualifies. The type word is resolved
-    /// through the active pack: with a pack, its Latin identity must be
+    /// Only the immediately preceding emitted token qualifies; trivia is not
+    /// skipped, so a newline or comment prevents this interpretation. The type word
+    /// is resolved through the active pack: with a pack, its Latin identity must be
     /// `regex`; without one, the spelling itself must be `regex`. An identifier
     /// preceded by `.` is a member access, not the type word.
     fn previous_token_is_regex_type_word(&self) -> bool {
@@ -800,7 +872,9 @@ impl<'a> Lexer<'a> {
     // STRING SCANNERS
     // =========================================================================
 
-    /// Scan a single-line `ascii` literal delimited by single quotes.
+    /// Preserve a single-quoted ASCII payload, recovering before newline or at EOF.
+    /// Even an unterminated payload becomes `AsciiString` alongside its error.
+    /// Escape vocabulary and ASCII range checks belong to `ascii_literal`, not here.
     fn scan_ascii_string(&mut self, start: u32) {
         let mut terminated = false;
         loop {
@@ -840,8 +914,9 @@ impl<'a> Lexer<'a> {
     /// Scan a captured `forma` template literal delimited by backticks.
     ///
     /// Backtick templates may span multiple lines. Escape handling follows the
-    /// same shallow skip policy as [`scan_string`]: the scanner skips a
-    /// backslash plus the next character so delimiter search stays correct.
+    /// same shallow delimiter-search skip as `scan_string`. Terminated payloads
+    /// also receive delimiter-aware escape validation; template placeholders are
+    /// not interpreted here. EOF retains a partial token and an error.
     fn scan_backtick_string(&mut self, start: u32) {
         let mut terminated = false;
         loop {
@@ -873,8 +948,11 @@ impl<'a> Lexer<'a> {
 
     /// Scan a compile-time `octeti` literal delimited by ASCII pipes.
     ///
-    /// Interior content is raw hex text plus whitespace. `||` is the empty
-    /// literal. Validation of hex pairs happens during semantic analysis.
+    /// Captures any contents until `|`; the expected hex/whitespace vocabulary is
+    /// not checked here. `||` is empty. Newlines are retained, and backslashes have
+    /// no special role.
+    /// EOF retains a partial token alongside an error. Hex-pair validation belongs
+    /// to `octeti_literal`, used by semantic analysis, rather than to tokenization.
     fn scan_octeti_string(&mut self, start: u32) {
         let mut terminated = false;
         loop {
@@ -905,9 +983,9 @@ impl<'a> Lexer<'a> {
     /// Scan a single-line string literal delimited by double quotes.
     ///
     /// Single-line strings recover at newline or EOF. Escape handling is
-    /// intentionally shallow here: the scanner skips a backslash plus the next
-    /// character so delimiter search stays correct, but it does not validate an
-    /// escape vocabulary.
+    /// shallow during delimiter search, then delimiter-aware validation checks a
+    /// terminated payload without decoding it. A bad escape or missing terminator
+    /// still emits `String` alongside the diagnostic, not an `Error` token.
     fn scan_string(&mut self, start: u32) {
         let mut terminated = false;
         loop {
@@ -948,7 +1026,10 @@ impl<'a> Lexer<'a> {
     /// Scan a block `textus` literal delimited by guillemets `«` and `»`.
     ///
     /// Block strings may contain newlines and unescaped `"` characters. Backslash
-    /// escapes follow the same shallow skip policy as [`scan_string`].
+    /// escapes use shallow delimiter search, followed by escape validation only
+    /// when terminated. Delimiter lengths are UTF-8 bytes, unlike ASCII quotes.
+    /// EOF retains a partial `String` and an error; internal newlines are payload,
+    /// not separately emitted trivia.
     fn scan_guillemet_block_string(&mut self, start: u32) {
         let mut terminated = false;
 
@@ -990,8 +1071,12 @@ impl<'a> Lexer<'a> {
     /// Scan a numeric literal and store its parsed value in the token.
     ///
     /// Faber accepts decimal integers/floats, exponent forms, radix-prefixed
-    /// integers, and `_` separators. A `.` starts a float only when followed by
-    /// a digit, preserving member access and range tokens after integers.
+    /// integers, and `_` separators, whose placement is not checked. Signs are
+    /// separate operators except inside exponents. A `.` starts a float only when
+    /// followed by a digit, preserving member access after integers. Large valid
+    /// integers retain digit text; decimal floats retain text plus an `f64`.
+    /// Malformed floats, infinity from decimal overflow, and nonzero significands
+    /// rounded to zero produce diagnostics and `Error`; nonzero subnormals pass.
     fn scan_number(&mut self, start: u32, first: char) {
         if first == '0' {
             match self.cursor.peek() {
@@ -1066,8 +1151,8 @@ impl<'a> Lexer<'a> {
                     self.emit_token(TokenKind::Error, start);
                 }
                 Ok(n) => {
-                    // decimal-widths D1: carry the digit text alongside the f64
-                    // re-derivation so decimal widths never lose exactness (R0).
+                    // Keep decimal spelling as well as its binary approximation:
+                    // later decimal-width consumers must not reconstruct it from f64.
                     let text = self.interner.intern_raw(&clean);
                     self.emit_token(TokenKind::FloatText { value: n, text }, start);
                 }
@@ -1083,7 +1168,7 @@ impl<'a> Lexer<'a> {
         } else if let Ok(n) = clean.parse::<u64>() {
             self.emit_token(TokenKind::Integer(n), start);
         } else if !clean.is_empty() && clean.bytes().all(|b| b.is_ascii_digit()) {
-            // A decimal digit string beyond `u64` (inf track, ruling 34).
+            // Valid digits beyond `u64` must survive for later type-specific bounds.
             self.emit_big_integer(&clean, start);
         } else {
             self.emit_issue_error(LexErrorKind::NumberInvalid, start, "invalid_integer");
@@ -1122,7 +1207,7 @@ impl<'a> Lexer<'a> {
         }
         let normalized: String = text.nfkc().collect();
         let span = Span::new(start, self.cursor.pos());
-        // Non-fatal advisory (S-A5): the identifier still lexes normally.
+        // Report suspicious script mixing without changing identifier acceptance.
         if let Some(scripts) = mixed_script_names(&normalized) {
             self.mixed_script_advisories.push(MixedScriptAdvisory {
                 spelling: normalized.clone(),
@@ -1136,23 +1221,24 @@ impl<'a> Lexer<'a> {
 
     /// Resolve keyword spellings under the active source surface, or intern identifier text.
     ///
-    /// `text` is already NFKC-normalized by [`Lexer::scan_identifier`]. Identifier
-    /// paths use [`Interner::intern_normalized`] so NFKC runs once per token.
+    /// `text` is already NFKC-normalized by `scan_identifier`. Identifier paths
+    /// use `intern_normalized` so NFKC runs once per token.
     ///
-    /// Keyword tokens are never emitted: every keyword lexes as an identifier
-    /// with its latin identity recorded in [`Lexer::reader_keyword_latin_keys`],
-    /// and the parser claims keywords by identity through the registry. This is
-    /// locale-independent — pack spellings resolve to the same latin identity.
+    /// Returns `Underscore` for `_`, otherwise `Ident`, never a keyword token.
+    /// Without a pack, only registry rows with a token identity are recorded;
+    /// parser registry lookup handles tokenless rows. With a pack, declared
+    /// keyword and type identities are recorded independently, and undeclared
+    /// names may receive a non-fatal spelling suggestion. Neither path rewrites
+    /// the identifier payload into its Latin identity.
     fn keyword_or_ident(&mut self, text: &str, span: Span) -> TokenKind {
         if text == "_" {
             return TokenKind::Underscore(self.interner.intern_normalized(text));
         }
 
         let Some(pack) = self.locale_pack else {
-            // Normal (Latin) surface: every registered keyword lexes as an
-            // identifier; the parser claims it by identity. Recording the
-            // latin key (== source text here) keeps parser-side resolution
-            // uniform with pack modes.
+            // Record token-bearing registry rows for uniform parser lookup.
+            // Tokenless contextual rows stay absent here; the direct-registry
+            // parser path can still claim them in their owning grammar slots.
             if keyword_token_kind(text).is_some() {
                 self.reader_keyword_latin_keys
                     .insert(text.to_string(), text.to_string());
@@ -1161,7 +1247,7 @@ impl<'a> Lexer<'a> {
         };
 
         // Pack surface. Declared keyword/type spellings lex as identifiers
-        // with their latin key recorded; the parser claims them by identity.
+        // with their Latin key recorded; the parser claims them by identity.
         let mut declared = false;
         if let Some(latin_key) = pack.keyword_latin_key(text) {
             self.reader_keyword_latin_keys
@@ -1178,7 +1264,7 @@ impl<'a> Lexer<'a> {
         // An exact declared keyword/type spelling is not a near-miss. It lexes
         // as an identifier and is claimed by the parser (keywords in grammar
         // slots) or canonicalized through `reader_type_latin_keys` (types), so
-        // it must skip the LOCALE002 suggestion and fallback passes.
+        // it must not receive a near-miss suggestion.
         if declared {
             return TokenKind::Ident(self.interner.intern_normalized(text));
         }
@@ -1196,6 +1282,9 @@ impl<'a> Lexer<'a> {
     }
 }
 
+/// Check raw identifier spelling before NFKC can erase a rejected glyph distinction.
+/// `None` leaves the name to ordinary identifier handling; this is not a general
+/// Unicode confusable detector.
 fn homoglyph_identifier_suggestion(text: &str) -> Option<&'static str> {
     // U+1D57 normalizes to plain `t`, but is not the admitted modifier-capital
     // T operator. Reject the source token with the same locale-invariant
@@ -1204,13 +1293,14 @@ fn homoglyph_identifier_suggestion(text: &str) -> Option<&'static str> {
 }
 
 /// Classify the distinct visible Unicode scripts of `text` (already
-/// NFKC-normalized by [`Lexer::scan_identifier`]).
+/// NFKC-normalized by `scan_identifier`).
 ///
 /// Common and Inherited characters — digits, `_`, combining marks — carry no
 /// script of their own and never count toward the mix, so `α_1` stays a
 /// single-script name. Unassigned codepoints (`Script::Unknown`) are skipped
 /// for the same reason. Returns `Some` only when the name spans two or more
-/// scripts: the mixed-script confusable shape.
+/// scripts, sorted by name. This is an advisory screen, not a proof that the name
+/// is visually confusable with another identifier.
 fn mixed_script_names(text: &str) -> Option<Vec<String>> {
     let mut scripts: Vec<&'static str> = Vec::new();
     for c in text.chars() {
@@ -1235,10 +1325,12 @@ fn mixed_script_names(text: &str) -> Option<Vec<String>> {
     Some(scripts.into_iter().map(str::to_owned).collect())
 }
 
+/// Return a locale-independent hint for explicitly recognized operator lookalikes.
+/// `None` selects the generic unexpected-character diagnostic, not acceptance.
 fn homoglyph_suggestion(c: char) -> Option<&'static str> {
     match c {
-        // `∘` is reserved for a future fusion surface; `⊙` is the live
-        // Hadamard product glyph.
+        // `∘` is not an admitted product operator; suggest the exact Hadamard
+        // glyph instead of treating visual similarity as equivalence.
         '∘' => Some("⊙"),
         // Norms remain method-shaped. Keep the hint independent of any
         // reader-locale pack so lexer behavior is stable across locales.
@@ -1255,13 +1347,14 @@ fn homoglyph_suggestion(c: char) -> Option<&'static str> {
         '⤉' | '⤊' | '⇡' | '⇑' | '↥' => Some("⤒"),
         // U+27C2 PERPENDICULAR looks like the `⊥` (U+22A5) default glyph.
         '⟂' => Some("⊥"),
-        // Heavy dingbat variants of the D4.5 conditional glyphs.
+        // Heavy dingbat variants are not the exact conditional operator scalars.
         '✔' => Some("✓"),
         '✘' => Some("✗"),
         _ => None,
     }
 }
 
+/// Make invisible controls explicit rather than embedding them in diagnostic prose.
 fn diagnostic_char(c: char) -> String {
     if c.is_control() || is_bidi_control(c) {
         format!("U+{:04X}", c as u32)
@@ -1270,6 +1363,7 @@ fn diagnostic_char(c: char) -> String {
     }
 }
 
+/// Include directional format controls that `char::is_control` does not classify.
 fn is_bidi_control(c: char) -> bool {
     matches!(
         c,

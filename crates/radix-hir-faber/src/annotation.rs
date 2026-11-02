@@ -1,6 +1,6 @@
-//! Canonical braced `@`-annotation re-emission for Faber surface form.
+//! Re-emit normalized HIR annotations as Faber source through a keyword surface.
 //!
-//! Owns the re-emission of normalized [`HirAnnotation`] records back
+//! Owns the re-emission of normalized `HirAnnotation` records back
 //! to Faber source syntax. Handles field-based and raw-token annotation
 //! bodies; keyword surface dispatch goes through [`KeywordSurface`].
 //! Emission only — annotation analysis belongs in semantic phases.
@@ -20,6 +20,12 @@ use radix_lexer::{Symbol, Token, TokenKind, lookup_keyword_spec};
 mod annotation_test;
 
 impl super::FaberCodegen<'_> {
+    /// Append an annotation list in its stored order, ending each record with a newline.
+    ///
+    /// `owner` identifies the carrying declaration for authored type-form lookup, not the
+    /// annotation contract. `None`, as used for entry annotations, disables site lookup.
+    /// `names` must describe the same HIR as the generator's arenas and presentation. Empty
+    /// input writes nothing. Rendering failures are deferred to `FaberCodegen::generate`.
     pub(super) fn write_hir_annotations(
         &self,
         annotations: &[HirAnnotation],
@@ -41,8 +47,55 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    // Entry point for one annotation: `owner` and `annotation_ordinal` name
-    // the site its type-valued fields are re-emitted against.
+    /// Append a function's annotation list, optionally omitting every kernel marker.
+    ///
+    /// The caller must set `skip_kernel_marker` consistently with the declaration head: the
+    /// keyword head represents the omitted marker. Owner and name-table requirements match
+    /// `write_hir_annotations`; empty input writes nothing. Filtering preserves original
+    /// annotation ordinals so later type-valued fields still address their authored sites.
+    /// Each retained record ends with a newline; rendering errors remain deferred.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn write_function_annotations(
+        &self,
+        annotations: &[HirAnnotation],
+        skip_kernel_marker: bool,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        owner: Option<DefId>,
+        writer: &mut CodeWriter,
+    ) {
+        for (annotation_ordinal, annotation) in annotations.iter().enumerate() {
+            if skip_kernel_marker && self.is_nucleum_annotation(annotation) {
+                continue;
+            }
+            self.write_hir_annotation(
+                annotation,
+                owner,
+                self.slot_ordinal(annotation_ordinal, "annotation count"),
+                names,
+                surface,
+                writer,
+            );
+            writer.newline();
+        }
+    }
+
+    /// Test the canonical family spelling for `@ nucleum`, without validating its payload.
+    ///
+    /// The family symbol must belong to the generator's interner. Contract identity, tier,
+    /// and presentation do not affect this predicate.
+    pub(super) fn is_nucleum_annotation(&self, annotation: &HirAnnotation) -> bool {
+        self.interner.resolve(annotation.family) == "nucleum"
+    }
+
+    /// Append one annotation without a terminating newline or leading trivia.
+    ///
+    /// `annotation_ordinal` is its zero-based position in the original annotation list, even
+    /// when earlier records were omitted. `owner` is the carrying definition, or `None` when
+    /// there is no definition-backed type site. Route and kernel-tier sugar take precedence
+    /// over generic fields/raw arguments; callers supply normalized, validated records.
+    /// Empty markers retain authored braces except for the always-bare conversion marker.
+    /// Type-rendering failures record an error for `FaberCodegen::generate`, not a return value.
     pub(super) fn write_hir_annotation(
         &self,
         annotation: &HirAnnotation,
@@ -89,6 +142,8 @@ impl super::FaberCodegen<'_> {
 
         if !annotation.fields.is_empty() {
             writer.write(" { ");
+            // Lowering counts only type-valued fields in authored type-site keys. Counting
+            // all fields here would attach the wrong spelling after a scalar-valued field.
             let mut type_field_ordinal = 0;
             for (index, field) in annotation.fields.iter().enumerate() {
                 if index > 0 {
@@ -125,10 +180,10 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Project a Latin annotation family/field symbol through the active pack.
+    /// Project a canonical annotation family or field symbol through the active surface.
     ///
-    /// Registered keyword identities use [`KeywordSurface::contextual_keyword`];
-    /// unknown / user contract names pass through unchanged.
+    /// Registered keyword identities use [`KeywordSurface::contextual_keyword`]; unregistered
+    /// spellings pass through unchanged. This is a spelling lookup, not contract resolution.
     fn annotation_surface_spelling(&self, symbol: Symbol, surface: &impl KeywordSurface) -> String {
         let spelling = self.symbol_to_string(symbol);
         if let Some(spec) = lookup_keyword_spec(&spelling) {
@@ -138,8 +193,11 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    // Site-threaded authored-form emission carries owner/slot beside the
-    // shared rendering context; the arity is the policy, not an accident.
+    /// Append one named field, forwarding the type site's identity to value emission.
+    ///
+    /// `field_ordinal` counts type-valued fields only; `None` means this field has no type
+    /// site. The caller owns record delimiters and separators. Carrying owner and ordinals
+    /// travel together because a semantic type ID alone cannot recover an authored spelling.
     #[allow(clippy::too_many_arguments)]
     fn write_hir_annotation_field(
         &self,
@@ -164,6 +222,13 @@ impl super::FaberCodegen<'_> {
         );
     }
 
+    /// Append a field value without surrounding separators.
+    ///
+    /// Text uses the shared literal policy, bare symbols keep their spelling, and boolean/null
+    /// values use the keyword surface. Float values retain float syntax even when integral.
+    /// Type values use an authored site only when both `owner` and `field_ordinal` are present;
+    /// otherwise they use canonical rendering. Site errors are recorded for the outer
+    /// generation result while a placeholder keeps local writing possible.
     #[allow(clippy::too_many_arguments)]
     fn write_hir_annotation_value(
         &self,
@@ -206,6 +271,10 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Append an expression-valued field, keeping string payloads on the text-literal path.
+    ///
+    /// Other expressions delegate to `crate::expr` with the same resolved name table and
+    /// keyword surface; this helper neither evaluates nor validates the expression.
     fn write_hir_annotation_expr(
         &self,
         expr: &HirExpression,
@@ -220,6 +289,13 @@ impl super::FaberCodegen<'_> {
         self.write_expr(expr, names, surface, writer);
     }
 
+    /// Append one retained raw argument token; the caller supplies its preceding space.
+    ///
+    /// String delimiter kinds normalize to the shared text-literal policy. Big integers retain
+    /// their stored text, but floats use the stored numeric value rather than authored text.
+    /// Only tokenless keyword identities in identifier payloads are localized here. Kinds
+    /// outside the explicit cases use debug text, so arbitrary token streams do not have a
+    /// source-round-trip guarantee and unsupported kinds do not produce a diagnostic.
     fn write_annotation_token(
         &self,
         token: &Token,
@@ -234,15 +310,15 @@ impl super::FaberCodegen<'_> {
             }
             TokenKind::Integer(value) => writer.write(&value.to_string()),
             TokenKind::BigInteger(text) => writer.write(self.interner.resolve(*text)),
-            // decimal-widths D1: emit paths stay byte-identical (f64 spelling).
+            // Raw float arguments use numeric formatting, unlike typed float fields; the
+            // original FloatText payload is not consulted on this path.
             TokenKind::Float(value) | TokenKind::FloatText { value, .. } => {
                 writer.write(&value.to_string());
             }
             TokenKind::Ident(sym) | TokenKind::Underscore(sym) => {
                 let spelling = self.interner.resolve(*sym);
-                // Tokenless keyword values (e.g. `verum` since Batch C) still
-                // emit through the localized surface, matching the old
-                // token-shaped path.
+                // Contextual keyword values arrive as identifiers rather than dedicated
+                // keyword tokens, but still need projection through the output surface.
                 if let Some(spec) = lookup_keyword_spec(spelling)
                     && spec.token_kind.is_none()
                 {

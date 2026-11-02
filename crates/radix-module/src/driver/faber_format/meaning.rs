@@ -1,22 +1,23 @@
-//! Meaning fingerprint for the formatter's preservation proof (D8.9).
+//! Canonical HIR fingerprints used by checked Faber source re-emission.
 //!
-//! `faber format` and `faber convert` must never change a program's meaning:
-//! they prove the emitted program is unchanged or refuse to write. The proof
-//! compares the analyzed HIR of the input with the analyzed HIR of the
-//! emitted output. HIR is already trivia-free and locale-neutral (keywords
-//! lower to one node shape in every reader locale), so what remains is to
-//! erase the analysis-local identities that differ between two analyses:
+//! Takes one analyzed module with its own interner and type/index arenas and
+//! returns ordered text segments. HIR is cloned for local shape normalization;
+//! the input and its side tables are not mutated. Item kinds and annotations,
+//! entry annotations, entry body, argument binding, and async posture participate.
+//! Presentation and other semantic side tables are not independently compared.
 //!
-//! - `Span` byte ranges are dropped;
-//! - `Symbol` handles resolve to their interned text;
-//! - `TypeId` / `IndexId` handles render as the type or index expression
-//!   they name (recursively);
-//! - `DefId`, `HirId`, and the other arena ids are renumbered by first
-//!   occurrence, so equal structure yields equal numbering.
+//! Debug renderings avoid a second field-by-field HIR walker, but make Debug
+//! spelling part of this internal comparison protocol. Spans and source anchors
+//! are erased; symbols resolve to text, type/index handles expand by content,
+//! and selected identity families are renumbered across the whole fingerprint.
+//! Only explicit shape and spelling normalizations are applied. Equality is the
+//! result of this comparison policy, not a general proof of runtime equivalence.
 //!
-//! The fingerprint is built from the `Debug` form of the HIR so that every
-//! field of every node participates without a hand-maintained walker that
-//! could silently skip a new field.
+//! Unknown arena entries, unresolved symbols, and recursive arena expansion use
+//! sentinel text rather than diagnostics; this is not an analyzed-state validator.
+//! `compile::revalidate_emitted_output` owns re-analysis and turns a difference
+//! into a refusal to return output, alongside authored-form and syntax checks.
+//! This module performs no I/O and emits no diagnostics itself.
 
 use crate::driver::AnalyzedModule;
 use handroll::FxHashMap;
@@ -25,50 +26,68 @@ use radix_hir::{HirExpression, HirExpressionKind, HirLiteral};
 use radix_types::{Primitive, Type, TypeId, TypeTable};
 use std::fmt::Write as _;
 
-/// Renumbered id families. Each family gets its own first-occurrence counter.
+/// Identity namespaces whose raw numbers differ between analyses.
+/// Each family gets an independent first-occurrence counter, shared by all segments.
 const RENUMBERED_IDS: &[&str] = &["DefId", "HirId", "InferVar", "IndexVar"];
 
 /// Presentation anchors carried inside HIR for trivia placement. They record
 /// where authored text sat, not what the program does, so they are erased.
 const ERASED_IDS: &[&str] = &["HirSourceAnchorId"];
 
-/// Declared spelling aliases the formatter canonicalizes on purpose. Each row
-/// maps an alias's HIR rendering to its canonical one; both lower to the same
-/// runtime behavior, so the proof treats them as equal. Keep this list short
-/// and justified: every row is a formatter policy, not a tolerance.
+/// Text patterns treated as equivalent by the fingerprint after ID rewriting.
+///
+/// These substitutions are applied to the complete rendered text, not parsed
+/// Debug tokens. Keep the list explicit: each entry broadens accepted equality.
 const ALIAS_NORMALIZATIONS: &[(&str, &str)] = &[
-    // `scribe` is an alias of `nota` (same output channel in every backend).
+    // Canonical re-emission spells the output operation as `nota` rather than `scribe`.
     ("Scribe(Scribe, ", "Scribe(Nota, "),
-    // Structural block-end anchors are trivia hooks (erased ids above); a
-    // block that lost or gained its anchor still does the same thing.
+    // After anchor IDs and spans are erased, structural block-end markers
+    // carry only presentation information and need not agree with `None`.
     ("Some(HirBlockEnd { id: _, span: _ })", "None"),
 ];
 
-/// One labeled, canonical segment of an analyzed program.
+/// One ordered comparison segment; its label is only for locating a mismatch.
 #[derive(Debug, Clone)]
 pub(crate) struct MeaningSegment {
-    /// Human label for diagnostics (`item 3 (Color)`, `entry`).
+    /// Human label such as `item 3 (Color)` or `entry`; not compared for equality.
+    /// An unrecognized item name is shown as `?`.
     pub label: String,
-    /// Canonical, span-free, id-free rendering of the segment.
+    /// Comparison text with spans erased and recognized identities normalized.
+    /// Not source code, an artifact format, or a persistent hash.
     pub text: String,
 }
 
-/// First place where two meaning fingerprints disagree.
+/// First differing ordered segment, with bounded UTF-8 excerpts for diagnostics.
 #[derive(Debug, Clone)]
 pub(crate) struct MeaningDifference {
     /// Segment label where the difference starts.
     pub segment: String,
-    /// Excerpt of the input's canonical form at the first difference.
+    /// Excerpt of the input's canonical form, or `<missing>` for an extra output segment.
     pub expected: String,
-    /// Excerpt of the output's canonical form at the first difference.
+    /// Excerpt of the output's canonical form, or `<missing>` for a dropped segment.
     pub actual: String,
 }
 
-/// Canonical meaning fingerprint of one analyzed module.
+/// Build comparison segments from coherent analyzed HIR and its owning arenas.
+///
+/// Returns items in HIR order, then entry annotations and entry state. Even a
+/// module with no items or entry produces the last two segments. A single
+/// canonicalizer preserves identity relationships across segment boundaries;
+/// callers must not reorder or independently canonicalize pieces for comparison.
+/// Analysis and recovery-error rejection must have happened before this call.
+///
+/// # Panics
+///
+/// The float-normalization visitor indexes expression types directly and can
+/// panic if they do not belong to `analysis.types`. Alias chains inspected there
+/// must terminate. Later textual arena expansion has its own unknown/recursive
+/// sentinels; they do not make malformed analyzed input safe.
 pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegment> {
     let mut hir = analysis.hir.clone();
     HandledBodyFlattener.visit_program_mut(&mut hir);
     BinaryFloatLiteralSpelling { types: &analysis.types }.visit_program_mut(&mut hir);
+    // Keep renumbering state across all items and the entry so a reference to
+    // an earlier definition cannot be compared as a new independent identity.
     let mut canon = Canonicalizer::new(analysis);
     let mut segments = Vec::with_capacity(hir.items.len() + 2);
     for (index, item) in hir.items.iter().enumerate() {
@@ -85,16 +104,17 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     segments
 }
 
-/// Structural no-ops that lowering produces from equivalent source forms.
+/// Remove a handled body's statement-free wrapper around a tail block.
 ///
-/// A `fac { … } cape` body lowers to a handled block whose only content is a
-/// tail block; attached handlers (`cura … cape`) lower the same body without
-/// the wrapper. The wrapper adds no statement, binding, or value, so both
-/// shapes are the same program.
+/// Standalone handled blocks and attached handlers can lower the same body with
+/// different wrapper shapes. Only the empty-statement, tail-is-block case is
+/// flattened; handlers and surrounding expression facts remain in the clone.
 struct HandledBodyFlattener;
 
 impl HirVisitorMut for HandledBodyFlattener {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        // Normalize children first so nested handled expressions are compared
+        // under the same policy before this body's wrapper is removed.
         walk_expr_mut(self, expr);
         if let HirExpressionKind::Handled { body, .. } = &mut expr.kind
             && body.statements.is_empty()
@@ -122,6 +142,8 @@ struct BinaryFloatLiteralSpelling<'a> {
 }
 
 impl BinaryFloatLiteralSpelling<'_> {
+    /// Follow aliases to the two binary-float carriers accepted for text erasure.
+    /// IDs must be valid and aliases acyclic; decimal and other types return false.
     fn is_binary_float(&self, mut ty: TypeId) -> bool {
         loop {
             match self.types.get(ty) {
@@ -144,7 +166,12 @@ impl HirVisitorMut for BinaryFloatLiteralSpelling<'_> {
     }
 }
 
-/// Compare two fingerprints; `None` means the meaning is unchanged.
+/// Compare segment text in order, ignoring labels except when reporting a difference.
+///
+/// `None` means equal segment counts and byte-identical normalized text, including
+/// two empty slices. It does not independently validate either fingerprint.
+/// The first mismatch or missing segment wins; excerpts show surrounding text,
+/// with ellipses for truncation and `<missing>` for a segment absent on one side.
 pub(crate) fn first_meaning_difference(
     expected: &[MeaningSegment],
     actual: &[MeaningSegment],
@@ -173,6 +200,8 @@ pub(crate) fn first_meaning_difference(
     })
 }
 
+/// Extract a best-effort declaration name from normalized Debug text, or `?`.
+/// This is diagnostic decoration, not an identity or part of the equality test.
 fn item_name(text: &str) -> &str {
     // Declarations render as `Kind(HirX { name: Symbol("Foo"), ... })`.
     text.split_once("name: Symbol(\"")
@@ -180,6 +209,8 @@ fn item_name(text: &str) -> &str {
         .map_or("?", |(name, _)| name)
 }
 
+/// Locate the first unequal byte or shared-prefix end, backed up to a UTF-8
+/// boundary in `left` so diagnostic excerpts do not start within a character.
 fn first_divergent_byte(left: &str, right: &str) -> usize {
     let mut at = left
         .bytes()
@@ -192,6 +223,8 @@ fn first_divergent_byte(left: &str, right: &str) -> usize {
     at
 }
 
+/// Show up to 60 bytes before and 100 after a difference, extending the window
+/// to UTF-8 boundaries. `at` must be within the text; omitted context gets ellipses.
 fn excerpt(text: &str, at: usize) -> String {
     const BEFORE: usize = 60;
     const AFTER: usize = 100;
@@ -208,15 +241,23 @@ fn excerpt(text: &str, at: usize) -> String {
     format!("{prefix}{}{suffix}", &text[start..end])
 }
 
+/// Per-fingerprint state for resolving arena contents and preserving ID equality.
+/// Debug names recognized by `try_rewrite` are a protocol, not Rust reflection.
 struct Canonicalizer<'a> {
+    /// Coherent owner of all symbol, type, and index handles being rendered.
     analysis: &'a AnalyzedModule,
+    /// Original identity to first-occurrence number, separately for each family.
     renumbered: FxHashMap<(&'static str, u64), usize>,
+    /// Next available number in each identity family.
     counters: FxHashMap<&'static str, usize>,
+    /// Completed expansions keyed by `(is_type, arena_index)`; false denotes an index.
     arena_text: FxHashMap<(bool, u32), String>,
+    /// Active expansions; re-entry yields `<recursive>` rather than infinite descent.
     in_progress: Vec<(bool, u32)>,
 }
 
 impl<'a> Canonicalizer<'a> {
+    /// Start fresh numbering and expansion caches for one complete module.
     fn new(analysis: &'a AnalyzedModule) -> Self {
         Self {
             analysis,
@@ -227,6 +268,7 @@ impl<'a> Canonicalizer<'a> {
         }
     }
 
+    /// Normalize recognized IDs first, then apply whole-text alias substitutions.
     fn canonicalize(&mut self, debug: &str) -> String {
         let mut out = self.canonicalize_ids(debug);
         for (alias, canonical) in ALIAS_NORMALIZATIONS {
@@ -237,6 +279,8 @@ impl<'a> Canonicalizer<'a> {
         out
     }
 
+    /// Scan Debug text at UTF-8 boundaries, rewriting only outside double-quoted
+    /// strings. Backslash escape tracking keeps embedded quotes from ending a string.
     fn canonicalize_ids(&mut self, debug: &str) -> String {
         let mut out = String::with_capacity(debug.len());
         let mut index = 0;
@@ -249,7 +293,8 @@ impl<'a> Canonicalizer<'a> {
             }
             out.push(ch);
             index += ch.len_utf8();
-            // String literal content is copied verbatim, never rewritten.
+            // ID-looking text inside a quoted payload is data, not an arena
+            // reference. Only this ID-scanning step preserves it verbatim.
             if in_string {
                 if escaped {
                     escaped = false;
@@ -265,7 +310,12 @@ impl<'a> Canonicalizer<'a> {
         out
     }
 
-    /// Rewrite an id token or span starting at `index`; return bytes consumed.
+    /// Rewrite a recognized span or unsigned numeric handle at a word boundary.
+    ///
+    /// `index` must point to a nonempty suffix at a UTF-8 boundary outside a
+    /// quoted string. Returns bytes consumed, or `None` for unmatched forms,
+    /// unrecognized families, or numbers outside the accepted integer range.
+    /// Unknown forms remain literal text rather than being silently erased.
     fn try_rewrite(&mut self, debug: &str, index: usize, out: &mut String) -> Option<usize> {
         let rest = &debug[index..];
         let starts_word = index == 0 || {
@@ -331,7 +381,11 @@ impl<'a> Canonicalizer<'a> {
         Some(consumed)
     }
 
-    /// Render a type (`is_type`) or index expression by content, memoized.
+    /// Expand a type (`is_type == true`) or index expression using its own arena.
+    ///
+    /// Completed expansions are memoized. Re-entering an active key yields
+    /// `<recursive>`; an out-of-range key yields `<unknown>`. These sentinels
+    /// participate in equality and do not themselves reject malformed input.
     fn arena_text(&mut self, is_type: bool, id: u32) -> String {
         let key = (is_type, id);
         if let Some(text) = self.arena_text.get(&key) {
@@ -374,6 +428,8 @@ impl<'a> Canonicalizer<'a> {
         } else {
             return "<unknown>".to_owned();
         };
+        // Register before descending into referenced handles. Cache only a
+        // completed expansion so cycles cannot masquerade as finished entries.
         self.in_progress.push(key);
         let text = self.canonicalize(&debug);
         self.in_progress.pop();

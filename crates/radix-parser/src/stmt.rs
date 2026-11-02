@@ -1,33 +1,41 @@
-//! Executable statement grammar for Faber blocks and entrypoints.
+//! Executable statement parsing over the shared lexer token stream.
 //!
-//! This module owns the non-declaration statement forms that can appear inside
-//! blocks or at file scope: conditionals, loops, dispatch, transfer, diagnostics,
-//! entrypoints, resource scopes, and destructuring statements. It shares
-//! `StmtKind` construction with `decl.rs`, but keeps executable grammar separate
-//! so declaration syntax and runtime control-flow syntax do not blur.
-//! Statement-level `ad` is rejected here in favor of the expression form.
+//! Owns branches, loops, value and pattern dispatch, transfers, error handling, output,
+//! entry blocks, and extraction. `decl.rs` owns statement dispatch, declaration grammar,
+//! braced-block recovery, and the outer `Stmt` ID, span, annotations, and leading trivia.
+//! `expr.rs`, `pattern.rs`, and `types.rs` own the embedded subgrammars. Successful results
+//! here are untyped `radix_syntax` nodes, not checked control flow or executable actions.
 //!
-//! Statement bodies deliberately use a small set of shapes: braced blocks for
-//! scoped bodies, `ergo` for single-statement bodies, and `fac { ... } cape ...`
-//! for structured error handling. The parser records surface intent and leaves
-//! reachability, exhaustiveness, ownership, and endpoint semantics to later
-//! phases.
+//! Statement parsers enter at the introducer and consume through their own body or payload;
+//! shared tail helpers document when the introducer has already been consumed. Tokens must
+//! come from the enclosing parser's EOF-terminated stream and interner. Constructed symbols,
+//! parse-local node IDs, and source byte spans belong to that parse. Optional clauses use
+//! `None` for authored absence; empty vectors mean no entries, except lists that explicitly
+//! require a first element. Branch-link trivia stays with its `sin` or `secus` clause.
 //!
-//! - `sin` is the canonical else-if spelling; `secus si` is diagnosed instead
-//!   of being accepted as an alias.
-//! - `elige` is value dispatch, while `discerne` is pattern dispatch. Their AST
-//!   shapes stay separate for later exhaustiveness and codegen decisions.
-//! - Optional `cape` parsing is centralized so catch clauses attach consistently
-//!   to statements that support them.
+//! A returned `ParseError` does not rewind the cursor: the program or block loop
+//! accumulates it and synchronizes. Some migration checks instead append to
+//! `Parser::errors` and return recovered syntax, so `Ok` does not prove a clean parse.
+//! Shared expression/block nesting guards also apply, but not every local recursive helper
+//! charges a level. Effects are limited to parser state, interning, allocation, and diagnostic
+//! collection; parsing output or throw statements does not perform I/O or execute them.
+//!
+//! `radix-semantic` collects, resolves, and lowers this syntax to HIR, then checks types and
+//! control-flow laws such as valid transfer contexts, coverage, ownership, and entry legality.
+//! Those facts are deliberately not inferred from the syntax nodes built here.
 
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_lexer::{Span, TokenKind};
 #[allow(clippy::wildcard_imports)]
 use radix_syntax::*;
 
-/// Retired allocator-scope statement keyword (DECISIONS D8.2).
+/// Exact old allocator-scope introducer, retained only for a targeted migration error.
+///
+/// It is not a current keyword: only the old `cura STRING` statement shape is claimed.
 pub(super) const RETIRED_CURA: &str = "cura";
-/// Retired allocator-requirement function modifier (DECISIONS D8.2).
+/// Exact old allocator-requirement modifier, retained only for a migration diagnostic.
+///
+/// The function declaration parser recognizes its old post-parameter shape.
 pub(super) const RETIRED_CURATA: &str = "curata";
 
 // CONDITIONAL STATEMENTS
@@ -35,19 +43,31 @@ pub(super) const RETIRED_CURATA: &str = "curata";
 impl Parser {
     /// Parse `si` / `sin` / `secus` branching.
     ///
-    /// GRAMMAR:
-    ///   si-stmt := `si` expr if-body [`cape` ident block] [`secus` secus-clause | `sin` si-stmt]
-    ///   if-body := block | `ergo` stmt   (`∴` is clausura-only; not accepted)
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// si-stmt := `si` branch-tail
+    /// branch-tail := expr if-body [cape-clause] [else-tail]
+    /// else-tail := `secus` secus-clause | `sin` branch-tail
+    /// secus-clause := if-body [cape-clause]
+    /// if-body := block | `ergo` stmt   (`∴` is closure-only; not accepted)
+    /// ```
     ///
     /// Branch bodies accept either a block or `ergo` single statement. `cape`
     /// attaches to the branch body being parsed, which preserves error-handling
-    /// scope for nested `sin` chains.
+    /// scope for nested `sin` chains. An absent `secus` or `sin` leaves `else_` as `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a missing condition/body, invalid tail, or malformed catch.
     pub(super) fn parse_si_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Si)?;
         Ok(StmtKind::Si(self.parse_si_tail()?))
     }
 
-    /// Parse the shared condition/body/catch/tail shape for `si` and `sin`.
+    /// Parse the shared condition/body/catch/tail after `si` or `sin` has been consumed.
+    ///
+    /// Each catch belongs to the immediately preceding branch, not the whole chain.
     fn parse_si_tail(&mut self) -> Result<SiStmt, ParseError> {
         let cond = Box::new(self.parse_expression()?);
         let then = self.parse_ergo_body()?;
@@ -84,7 +104,9 @@ impl Parser {
 
     /// Parse a statement body that can be braced or introduced by `ergo`.
     ///
-    /// `∴` is not accepted here (clausura joint only) — wrong-context error.
+    /// `∴` belongs to closure syntax, so accepting it here would erase a context error.
+    /// An `ergo` body is one full `Stmt`, including that statement's own optional clauses;
+    /// this makes a catch on a nested statement bind before a catch on the outer branch.
     fn parse_ergo_body(&mut self) -> Result<IfBody, ParseError> {
         if self.check(&TokenKind::LBrace) {
             Ok(IfBody::Block(self.parse_block()?))
@@ -97,6 +119,10 @@ impl Parser {
         }
     }
 
+    /// Parse an already-consumed `secus` with the trivia captured at its branch link.
+    ///
+    /// Reject `secus si` rather than silently treating two statements as a `sin` alias.
+    /// The result retains `leading_trivia` for either the braced or single-statement shape.
     fn parse_secus_stmt(&mut self, leading_trivia: Vec<Trivia>) -> Result<SecusClause, ParseError> {
         if self.check_keyword_ident(TokenKind::Si) {
             return Err(self.expected_statement_error("secus_si_else_if"));
@@ -125,12 +151,14 @@ impl Parser {
         }
     }
 
+    /// Report the two legal statement-body introducers without consuming the unexpected token.
     fn missing_block_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::BlockAbsent, self.current_span())
             .with_arg("block", "{ ... }")
             .with_arg("ergo", "ergo")
     }
 
+    /// Distinguish a closure joint in statement position from a missing brace.
     fn therefore_wrong_context_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::ThereforeWrongContext, self.current_span())
     }
@@ -139,8 +167,14 @@ impl Parser {
 
     /// Parse `dum`.
     ///
-    /// GRAMMAR:
-    ///   dum-stmt := `dum` expr if-body [`cape` ident block]
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// dum-stmt := `dum` expr if-body [cape-clause]
+    /// ```
+    ///
+    /// Records a pre-test loop; condition typing and legal transfers are checked later.
+    /// Missing conditions, bodies, or catch components return a `ParseError`.
     pub(super) fn parse_dum_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Dum)?;
 
@@ -153,17 +187,28 @@ impl Parser {
 
     /// Parse an `itera` loop and its ownership mode.
     ///
-    /// GRAMMAR:
-    ///   itera-stmt := `itera` ((`ex`|`ab`) expr (`,` expr)* | `de` expr) [apud-clause] [filum-clause] (`fixum`|`varia`) itera-binding if-body [`cape` ident block]
-    ///   apud-clause := `apud` `[` IDENTIFIER (`,` IDENTIFIER)* `]`
-    ///   filum-clause := `filum` IDENTIFIER
-    ///   itera-binding := array-pattern | object-pattern | IDENTIFIER (`,` IDENTIFIER)*
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// itera-stmt := `itera` source-series [apud-clause] [filum-clause]
+    ///               (`sit`|`varia`) itera-binding if-body [cape-clause]
+    /// source-series := (`ex`|`ab`) expr (`,` expr)* | `de` expr
+    /// apud-clause := `apud` `[` IDENTIFIER (`,` IDENTIFIER)* `]`
+    /// filum-clause := `filum` IDENTIFIER
+    /// itera-binding := array-pattern | object-pattern | IDENTIFIER (`,` IDENTIFIER)*
+    /// ```
     ///
     /// The parser records the source preposition mode; later phases validate
     /// the semantic source shape for that mode. `ex` and `ab` admit the
     /// comma-separated source series (`ex` lockstep zip, `ab` Cartesian range
     /// product); `de` stays unary. Source/binder arity and range membership
-    /// are semantic laws, not parse decisions.
+    /// are semantic laws, not parse decisions. Sources and bindings are nonempty;
+    /// omitted `apud` yields an empty vector and omitted `filum` yields `None`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a missing mode/binder/body or writable `de` binder. Retired binder words
+    /// and direct sort/reduce sources append diagnostics while preserving the loop node.
     pub(super) fn parse_itera_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Itera)?;
 
@@ -186,8 +231,8 @@ impl Parser {
         let sources = self.parse_itera_sources(mode);
         self.sort_body_barred_at = previous_sort_bar;
         let sources = sources?;
-        // A bare sort or reduce expression is never a loop source: bind it
-        // to a name first (operator ruling 2026-10-10, need).
+        // A bare sort or reduce source requires a prior name binding, so its
+        // computation is kept separate from the loop head.
         // Parenthesised expressions stay loop sources; only the direct
         // expression kind is refused. The loop still parses so one file
         // reports every site.
@@ -205,9 +250,9 @@ impl Parser {
             Vec::new()
         };
         // The lane-binder clause rides the shared itera head, in the same
-        // position as `summa`'s (`filum` is claimed by registry identity
-        // only here). The binder is declared metadata; lowering owns what
-        // it binds and the runner lowers the plain loop.
+        // position as `summa`'s. Registry identity, rather than raw spelling,
+        // keeps this contextual claim locale-aware. The parser records the
+        // name; semantic lowering owns the binding's meaning.
         let filum = if matches!(
             self.peek().kind,
             TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("filum")
@@ -262,7 +307,10 @@ impl Parser {
         }))
     }
 
-    /// Parse the comma-separated source list of an `itera` head.
+    /// Parse at least one source; only `ex` and `ab` may claim further comma entries.
+    ///
+    /// The caller installs the sort-body barrier before entering and restores it even
+    /// on failure, so a loop binder cannot be consumed as a sort expression's key body.
     fn parse_itera_sources(&mut self, mode: IteraMode) -> Result<Vec<Expr>, ParseError> {
         let mut sources = vec![self.parse_expression()?];
         if matches!(mode, IteraMode::Ex | IteraMode::Ab) {
@@ -273,7 +321,11 @@ impl Parser {
         Ok(sources)
     }
 
-    /// Parse the bracketed coordinate names claimed by an `apud` clause.
+    /// Parse a nonempty bracketed coordinate list after `apud` has been consumed.
+    ///
+    /// Shared with expression constructs. Preserves source order without checking name
+    /// uniqueness or rank agreement; a missing name or closing bracket returns an error.
+    /// A comma always requires another name, so a trailing comma is not accepted.
     pub(super) fn parse_apud_clause(&mut self) -> Result<Vec<Ident>, ParseError> {
         self.expect_issue(&TokenKind::LBracket, "apud_coordinates_start")?;
 
@@ -289,14 +341,19 @@ impl Parser {
 
     /// Parse value-based `elige` dispatch.
     ///
-    /// GRAMMAR:
-    ///   elige-stmt := `elige` expr '{' casu-case* [ceterum-default] '}' [`cape` ident block]
-    ///   casu-case := `casu` expr if-body
-    ///   ceterum-default := `ceterum` if-body
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// elige-stmt := `elige` expr '{' casu-case* [ceterum-default] '}' [`cape` ident block]
+    /// casu-case := `casu` expr if-body
+    /// ceterum-default := `ceterum` if-body
+    /// ```
     ///
     /// `elige` cases are expressions, not patterns. Keeping this separate from
     /// `discerne` prevents destructuring-only syntax from leaking into value
-    /// dispatch.
+    /// dispatch. Cases remain in source order; an empty case list is allowed and
+    /// `default = None` means no authored `ceterum`. The default must be last because
+    /// parsing then requires `}`. Missing bodies, closers, or arm introducers fail.
     pub(super) fn parse_elige_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Elige)?;
 
@@ -339,10 +396,15 @@ impl Parser {
 
     /// Parse pattern-based `discerne` dispatch.
     ///
-    /// GRAMMAR:
-    ///   discerne-stmt := `discerne` [`omnia`] subject-path (`et` subject-path)* '{' arm* [`default`] '}'
-    ///   subject-path := ident ('.' ident)*
-    ///   arm := `casu` pattern (`et` pattern)* if-body
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// discerne-stmt := `discerne` [omnia-marker] subject-path (`et` subject-path)*
+    ///                  '{' arm* [ceterum-default] '}'
+    /// subject-path := ident ('.' ident)*
+    /// arm := `casu` pattern (`et` pattern)* if-body
+    /// ceterum-default := `ceterum` if-body
+    /// ```
     ///
     /// `omnia` is the exhaustive marker only where a subject path follows it
     /// (`discerne omnia a et b`); before `{`, `.` or the separator it is the
@@ -350,7 +412,10 @@ impl Parser {
     /// named like one. `omnia` is only recorded here; later phases own the
     /// exhaustive-coverage check because they know the subject types and
     /// variant sets. A comma between subjects, and a subject that is not a
-    /// path, are named migration diagnostics.
+    /// path, are named migration diagnostics. Subjects are nonempty, but arms may be
+    /// empty; `default = None` means no authored default. This form has no catch tail.
+    /// Missing arm bodies or delimiters return errors; migrated subjects are retained
+    /// with accumulated diagnostics for recovery, not certified as valid paths.
     pub(super) fn parse_discerne_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Discerne)?;
 
@@ -394,7 +459,7 @@ impl Parser {
         }))
     }
 
-    /// Eat the exhaustive marker only when a subject path follows it (D-10).
+    /// Claim `omnia` only when another subject word follows; otherwise leave it as a name.
     fn eat_discerne_exhaustive_marker(&mut self) -> bool {
         if !self.check_keyword_ident(TokenKind::Omnia) {
             return false;
@@ -508,6 +573,7 @@ impl Parser {
         Ok(path)
     }
 
+    /// Name both legal dispatch-arm introducers at the current token without consuming it.
     fn invalid_casu_arm_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::CasuArmInvalid, self.current_span())
             .with_arg("casu", "casu")
@@ -516,8 +582,14 @@ impl Parser {
 
     /// Parse `custodi`.
     ///
-    /// GRAMMAR:
-    ///   custodi-stmt := `custodi` '{' (`si` expr if-body)+ '}'
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// custodi-stmt := `custodi` '{' (`si` expr if-body)* '}'
+    /// ```
+    ///
+    /// Clauses retain source order. The loop also accepts an empty body; nonempty
+    /// coverage is not established here. Missing `si`, conditions, bodies, or `}` fail.
     pub(super) fn parse_custodi_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Custodi)?;
         self.expect_issue(&TokenKind::LBrace, "custodi_body_start")?;
@@ -540,8 +612,11 @@ impl Parser {
 
     /// Parse `fac`, the canonical block form for do/try-style execution.
     ///
-    /// GRAMMAR:
-    ///   fac-stmt := `fac` [`omnia` | `machina`] block [`cape` ident block] [`dum` expr]
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// fac-stmt := `fac` [`omnia` | `machina`] block [`cape` ident block] [`dum` expr]
+    /// ```
     ///
     /// At statement level, a trailing `dum` turns `fac` into a do-while form.
     /// Closure bodies call the shared construct with `allow_while = false` so
@@ -550,6 +625,16 @@ impl Parser {
         Ok(StmtKind::Fac(self.parse_fac_construct(true)?))
     }
 
+    /// Parse the shared `fac` block at its keyword for a statement or closure body.
+    ///
+    /// `allow_while` is true only for the statement route. `FacModifier::None`, `catch = None`,
+    /// and `while_ = None` record absent syntax, not semantic defaults computed here.
+    ///
+    /// # Errors
+    ///
+    /// Rejects repeated or combined modifiers, malformed blocks/catches/conditions, a trailing
+    /// `dum` in a closure body, and `cape` after `dum`. Catch must precede the loop condition
+    /// so it unambiguously belongs to the block rather than a following statement.
     pub(super) fn parse_fac_construct(&mut self, allow_while: bool) -> Result<FacStmt, ParseError> {
         self.expect_keyword_ident(TokenKind::Fac)?;
 
@@ -557,15 +642,18 @@ impl Parser {
             FacModifier::Omnia
         } else if self.eat_keyword_ident(TokenKind::Machina) {
             FacModifier::Machina
+        } else if self.eat_keyword_ident(TokenKind::Idonea) {
+            FacModifier::Idonea
         } else {
             FacModifier::None
         };
         if modifier != FacModifier::None
             && (self.check_keyword_ident(TokenKind::Omnia)
-                || self.check_keyword_ident(TokenKind::Machina))
+                || self.check_keyword_ident(TokenKind::Machina)
+                || self.check_keyword_ident(TokenKind::Idonea))
         {
-            // `do all device` and `do device all` (and a repeat): `device`
-            // already delivers every fault once at the block's exit.
+            // Composition uses nesting; any combined or repeated modifier
+            // would conflate separate execution permissions and fault timing.
             return Err(ParseError::structured(
                 ParseErrorKind::StatementInvalid,
                 self.current_span(),
@@ -608,13 +696,18 @@ impl Parser {
 
     /// Parse `redde` or `redde filum`.
     ///
-    /// GRAMMAR:
-    ///   redde-stmt := `redde` [`expr`]
-    ///   redde-filum-stmt := `redde` `filum` [`expr`]
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// redde-stmt := `redde` [`expr`]
+    /// redde-filum-stmt := `redde` `filum` [`expr`]
+    /// ```
     ///
     /// The value must start on the statement's line. A newline ends a bare
     /// return (or a bare thread return), so a following statement cannot be
-    /// swallowed as its payload.
+    /// swallowed as its payload. `value = None` means no authored return value,
+    /// including before EOF, `}`, or `;`; no terminator is consumed by this helper.
+    /// A present but malformed expression fails. Return-context legality is checked later.
     pub(super) fn parse_redde_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Redde)?;
 
@@ -652,8 +745,14 @@ impl Parser {
 
     /// Parse `rumpe` (loop break).
     ///
-    /// GRAMMAR:
-    ///   rumpe-stmt := `rumpe`
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// rumpe-stmt := `rumpe`
+    /// ```
+    ///
+    /// Keeps the keyword's byte span; no enclosing-loop check occurs here.
+    /// Returns an error if the expected introducer is absent.
     pub(super) fn parse_rumpe_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let span = self.current_span();
         self.expect_keyword_ident(TokenKind::Rumpe)?;
@@ -662,8 +761,14 @@ impl Parser {
 
     /// Parse `perge` (loop continue).
     ///
-    /// GRAMMAR:
-    ///   perge-stmt := `perge`
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// perge-stmt := `perge`
+    /// ```
+    ///
+    /// Keeps the keyword's byte span; no enclosing-loop check occurs here.
+    /// Returns an error if the expected introducer is absent.
     pub(super) fn parse_perge_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let span = self.current_span();
         self.expect_keyword_ident(TokenKind::Perge)?;
@@ -674,7 +779,9 @@ impl Parser {
     ///
     /// The AST keeps the historical `ExprKind::Cede` carrier so HIR lowering can
     /// produce the canonical `Yield` operation, but expression parsing no longer
-    /// accepts `cede` in initializer, argument, or return-value positions.
+    /// accepts `cede` in initializer, argument, or return-value positions. Allocates an
+    /// expression ID for that carrier; the outer statement ID belongs to `parse_stmt`.
+    /// Missing or malformed yield values return an error; generator legality is later.
     pub(super) fn parse_cede_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Cede)?;
@@ -694,15 +801,24 @@ impl Parser {
 
     /// Parse recoverable throw (`iace`).
     ///
-    /// GRAMMAR:
-    ///   iace-stmt := `iace` expr [`si` expr]
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// iace-stmt := `iace` expr [`si` expr]
+    /// ```
     ///
     /// The optional `si` guard is parser sugar. When a guard is present the
     /// parser desugars to a `si` block so downstream passes see a uniform
     /// conditional shape:
     ///
-    ///   iace val          →  iace val               (unchanged)
-    ///   iace val si cond  desugars to  si cond { iace val }
+    /// ```text
+    /// iace val          →  iace val               (unchanged)
+    /// iace val si cond  desugars to  si cond { iace val }
+    /// ```
+    ///
+    /// The synthetic inner statement gets a fresh parse-local ID and no annotations or
+    /// trivia; the outer dispatcher retains the authored statement's attachments.
+    /// A missing value or malformed same-line guard fails; error-channel typing is later.
     pub(super) fn parse_iace_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Iace)?;
@@ -741,14 +857,23 @@ impl Parser {
 
     /// Parse unrecoverable panic (`mori`).
     ///
-    /// GRAMMAR:
-    ///   mori-stmt := `mori` expr [`si` expr]
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// mori-stmt := `mori` expr [`si` expr]
+    /// ```
     ///
     /// The optional `si` guard is parser sugar. When a guard is present the
     /// parser desugars to a `si` block:
     ///
-    ///   mori `"msg"`          →  mori `"msg"`             (unchanged)
-    ///   mori `"msg"` si cond  desugars to  si cond { mori `"msg"` }
+    /// ```text
+    /// mori `"msg"`          →  mori `"msg"`             (unchanged)
+    /// mori `"msg"` si cond  desugars to  si cond { mori `"msg"` }
+    /// ```
+    ///
+    /// As for guarded `iace`, the synthetic inner statement has a fresh ID and empty
+    /// attachments. Missing values or malformed same-line guards return a parse error;
+    /// parsing this node does not itself panic or execute its payload.
     pub(super) fn parse_mori_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Mori)?;
@@ -784,7 +909,9 @@ impl Parser {
         }
     }
 
-    /// Parse `tacet`.
+    /// Parse a payload-free `tacet`, retaining the keyword's byte span.
+    ///
+    /// Fails only if the introducer is absent; contextual legality belongs to analysis.
     pub(super) fn parse_tacet_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let span = self.current_span();
         self.expect_keyword_ident(TokenKind::Tacet)?;
@@ -795,15 +922,20 @@ impl Parser {
 
     /// Parse `adfirma`.
     ///
-    /// GRAMMAR:
-    ///   adfirma-stmt := `adfirma` expr ['mori' expr]
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// adfirma-stmt := `adfirma` expr ['mori' expr]
+    /// ```
     ///
     /// `mori` (en `panic`) introduces the optional failure payload. Leftover
     /// `secus` / `else` on this statement is rejected — the particle names
     /// the action. A comma would collide with the grammar's homogeneous
     /// list separator. A string literal on the same line right after the
     /// condition is a message missing its `mori` particle; it is rejected
-    /// rather than parsed as a separate statement that silently drops it.
+    /// rather than parsed as a separate statement that silently drops it. `message = None`
+    /// means no authored failure payload. Malformed conditions or messages also fail;
+    /// the parser records assertion syntax without evaluating it.
     pub(super) fn parse_adfirma_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Adfirma)?;
 
@@ -833,8 +965,14 @@ impl Parser {
 
     /// Parse `requirit` / `require`.
     ///
-    /// GRAMMAR:
-    ///   requirit-stmt := `requirit` expr 'iace' expr
+    /// `iace` payload typing and legal error channels are checked later. Missing conditions,
+    /// particles, or error expressions return a parse error.
+    ///
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// requirit-stmt := `requirit` expr 'iace' expr
+    /// ```
     ///
     /// The `iace` particle (en `throw`) names the recoverable action. The
     /// error expression is mandatory — the guard always names its payload.
@@ -860,8 +998,14 @@ impl Parser {
 
     /// Parse `reice` / `reject`.
     ///
-    /// GRAMMAR:
-    ///   reice-stmt := `reice` expr 'iace' expr
+    /// `iace` payload typing and legal error channels are checked later. Missing conditions,
+    /// particles, or error expressions return a parse error.
+    ///
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// reice-stmt := `reice` expr 'iace' expr
+    /// ```
     ///
     /// The boolean opposite of `requirit`: fail when the condition holds.
     /// Same `iace` particle and mandatory error payload as `requirit`.
@@ -888,8 +1032,15 @@ impl Parser {
 
     /// Parse `scribe` / `vide` / `mone` / `nota`.
     ///
-    /// GRAMMAR:
-    ///   scribe-stmt := (`scribe`|`vide`|`mone`|`nota`) expr (',' expr)*
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// scribe-stmt := (`scribe`|`vide`|`mone`|`nota`) expr (',' expr)*
+    /// ```
+    ///
+    /// Keeps a nonempty ordered argument list and the selected output kind. Parsing has
+    /// no output side effect. The dispatcher leaves keyword-plus-`(` forms to user calls.
+    /// Missing separators, trailing commas at statement boundaries, or invalid values fail.
     pub(super) fn parse_scribe_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let kind = if self.eat_keyword_ident(TokenKind::Scribe) {
             ScribeKind::Scribe
@@ -922,10 +1073,16 @@ impl Parser {
 
     /// Parse `incipit` / `incipiet`.
     ///
-    /// GRAMMAR:
-    ///   incipit-stmt := (`incipit`|`incipiet`) [`argumenta` ident] [`exitus` expr] block
+    /// Grammar (canonical spellings):
     ///
-    /// `incipit` is the sync entry point; `incipiet` is the async form.
+    /// ```text
+    /// incipit-stmt := (`incipit`|`incipiet`) [`argumenta` ident] [`exitus` expr] block
+    /// ```
+    ///
+    /// `incipit` records a synchronous entry; `incipiet` records an asynchronous one.
+    /// `args` and `exitus` are `None` when their clauses are absent, and the body must be
+    /// braced, not `ergo`. Missing clause payloads or the body fail; this helper does not
+    /// enforce top-level placement, uniqueness, or the type of the exit expression.
     pub(super) fn parse_incipit_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let is_async = if self.eat_keyword_ident(TokenKind::Incipit) {
             false
@@ -963,9 +1120,8 @@ impl Parser {
 
     /// Whether the current word opens the retired `cura` allocator scope.
     ///
-    /// `cura` was removed (DECISIONS D8.2). The old statement shape was
-    /// `cura STRING …`; only that shape is diagnosed, so `cura` stays an
-    /// ordinary identifier everywhere else. Matching the canonical Latin
+    /// The old statement shape was `cura STRING …`; only that shape is diagnosed, so `cura`
+    /// stays an ordinary identifier everywhere else. Matching the canonical Latin
     /// spelling is deliberate: the keyword no longer has pack rows.
     pub(super) fn at_retired_cura_stmt(&self) -> bool {
         self.current_ident_is(RETIRED_CURA) && matches!(self.peek_at(1).kind, TokenKind::String(_))
@@ -979,18 +1135,26 @@ impl Parser {
         self.current_ident_is(RETIRED_CURATA) && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
     }
 
+    /// Compare the next non-trivia identifier's interned source spelling exactly.
+    ///
+    /// Does not canonicalize through the locale pack or consume input; non-identifiers fail.
     pub(super) fn current_ident_is(&self, text: &str) -> bool {
         matches!(self.peek().kind, TokenKind::Ident(sym) if self.interner.resolve(sym) == text)
     }
 
-    /// Migration diagnostic for the removed allocator surface (`cura`/`curata`).
+    /// Build the removed-allocator diagnostic at the current token without consuming it.
+    ///
+    /// `keyword` is the retired source word selected by the caller's shape check.
     pub(super) fn allocator_surface_removed_error(&self, keyword: &'static str) -> ParseError {
         ParseError::structured(ParseErrorKind::Unexpected, self.current_span())
             .with_arg("issue", "allocator_surface_removed")
             .with_arg("keyword", keyword)
     }
 
-    /// Statement-level `ad` is not a valid statement form; use expression-form `ad`.
+    /// Consume statement-initial `ad` and always reject it in favor of expression syntax.
+    ///
+    /// The diagnostic points at the introducer rather than any route payload. This helper
+    /// never produces a statement; it does not try to reinterpret or recover the route.
     pub(super) fn parse_ad_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let keyword_span = self.current_span();
         self.expect_keyword_ident(TokenKind::Ad)?;
@@ -1001,6 +1165,7 @@ impl Parser {
         ))
     }
 
+    /// Build the `ad`-specific rejection with a replacement form and caller-selected span.
     fn invalid_statement_error_at(
         span: Span,
         statement: &'static str,
@@ -1014,9 +1179,18 @@ impl Parser {
 
     /// Parse `ex` destructuring.
     ///
-    /// GRAMMAR:
-    ///   ex-stmt := `ex` expr (`fixum`|`varia`) field (',' field)* [`ceteri` ident]
-    ///   field := ident [`ut` ident]
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// ex-stmt := `ex` expr (`sit`|`varia`) entry (',' entry)*
+    /// entry := ident [alias] | `ceteri` ident
+    /// alias := `ut` ident
+    /// ```
+    ///
+    /// `ceteri` must be last and may be the only entry. `fields` can therefore be empty;
+    /// `is_rest = None` means no rest binding, and each absent alias keeps the field name.
+    /// Missing names/binders or a comma after rest fail. Source typing and duplicate field
+    /// legality are not checked here; retired binder words recover with diagnostics.
     pub(super) fn parse_extract_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Ex)?;
@@ -1063,9 +1237,16 @@ impl Parser {
 
     /// Parse a bare expression as a statement, or postfix increment/decrement.
     ///
-    /// GRAMMAR:
-    ///   incDecStmt := place ('↑' | '↓')
-    ///   exprStmt   := expression
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// incDecStmt := place ('↑' | '↓')
+    /// exprStmt   := expression
+    /// ```
+    ///
+    /// Consumes at most one postfix update marker after the expression. The syntax parser
+    /// does not establish that the target is an assignable place; analysis must do that.
+    /// Expression errors propagate, and absence of an update marker is an ordinary `ExprStmt`.
     pub(super) fn parse_expr_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let expr = self.parse_expression()?;
         match self.peek().kind {
@@ -1101,14 +1282,22 @@ impl Parser {
     /// Parse the required binder word shared by iteration binders, `ex`
     /// destructuring, pattern bindings, and sort/reduce bodies.
     ///
-    /// GRAMMAR:
-    ///   binder-word := `sit` | `varia`          (en `let` | `mut`)
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// binder-word := `sit` | `varia`          (en `let` | `mut`)
+    /// ```
     ///
     /// A binder names a value per iteration or match, so it is a write-once
     /// (`sit`) or re-assignable (`varia`) name. The retired `fixum` binder is
     /// `PARSE010 binder_fixum_retired` and `de` (`ref`) is `PARSE010
     /// ref_binder_refused`; both are recorded and read as an immutable binder
     /// so recovery resumes after the head.
+    ///
+    /// # Errors
+    ///
+    /// An absent or unrecognized binder word returns an error without consuming it.
+    /// A recovered immutable result must still be accompanied by the accumulated errors.
     pub(super) fn parse_binder_mutability(&mut self) -> Result<AstMutability, ParseError> {
         if self.eat_keyword_ident(TokenKind::Sit) {
             return Ok(AstMutability::Immutable);
@@ -1141,21 +1330,28 @@ impl Parser {
         Ok(AstMutability::Immutable)
     }
 
+    /// Build a statement expectation at the current token without changing parser state.
     fn expected_statement_error(&self, issue: &'static str) -> ParseError {
         Self::expected_statement_error_at(issue, self.current_span())
     }
 
+    /// Attach a stable issue identity to a caller-selected expectation span.
     fn expected_statement_error_at(issue: &'static str, span: Span) -> ParseError {
         ParseError::structured(ParseErrorKind::Expected, span).with_arg("issue", issue)
     }
 
     /// Try to parse an optional `cape` clause.
     ///
-    /// GRAMMAR:
-    ///   cape-clause := `cape` ident block
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// cape-clause := `cape` ident block
+    /// ```
     ///
     /// Centralizing this grammar keeps catch binding and body spans consistent
-    /// across branches, loops, resource scopes, and `fac`.
+    /// across branches, loops, and `fac`. `Ok(None)` consumes nothing when no catch keyword
+    /// follows; once `cape` is consumed, a missing binding or braced body returns an error.
+    /// The stored span starts at the binding, not at `cape`, and ends after the handler body.
     fn try_parse_cape_stmt(&mut self) -> Result<Option<CapeClause>, ParseError> {
         if !self.eat_keyword_ident(TokenKind::Cape) {
             return Ok(None);

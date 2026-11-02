@@ -1,138 +1,191 @@
-//! Wire mirrors for the separately versioned executor-plan section.
+//! Serializable executor-plan selections and explicit runtime binding facts.
+//!
+//! Projects target-neutral MIR plan records into owned FMIR wire records. Static selections
+//! describe library entries or generated-kernel fallbacks; the separate v2 payload adds
+//! fixed-capacity allocations, bounded views, and tagged invocation-state sources. These
+//! records do not own kernel bodies, actual invocation values, device handles, or execution.
+//! `schema/device.rs` owns their section carriers and outer version fields.
+//!
+//! Projection preserves producer order and data without admission. Layout and scalar enums
+//! become their Rust debug spellings; kernel indices that exceed `u32` become `u32::MAX`,
+//! rather than causing a panic. Consumers must check versions, index shape, and ranges before
+//! use. `schema/executor_plan_admission.rs` owns focused v2 structural admission; static
+//! device-section selection checks live in `schema/admit.rs`. Deserializing a record alone
+//! proves neither semantic correctness nor backend support. All work here is in-memory
+//! cloning/conversion, with no diagnostics, I/O, allocation on a device, or process launch.
 
 use super::wire::{
     WireBinding, WireBufferLifetime, WireBufferRole, WireInitializationPolicy, WireStorageLayout,
 };
 use serde::{Deserialize, Serialize};
 
-/// One executor-plan selection row.
+/// One ordered selection of a library body or a generated-kernel fallback.
+///
+/// The associated section must supply one row per program kernel in index order. This wire
+/// record can represent malformed data; construction and deserialization do not enforce the
+/// section's shape, validate bindings, or prove that a named library body is available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireExecutorPlan {
-    /// Ordered kernel/schedule index.
+    /// Zero-based program-kernel or compiled-schedule index; section rows must be in this order.
     pub kernel_index: u32,
-    /// Optional library entry; `None` means generated fallback.
+    /// Selected logical library entry; `None` retains the generated-kernel fallback.
+    ///
+    /// An empty `Some` string is not normalized to `None` by projection or focused v2 admission.
     pub library_entry: Option<String>,
-    /// Logical signature independent of emitted syntax.
+    /// Logical operation and ordered input/output view names for this selection.
     pub logical_signature: WireLogicalSignature,
-    /// Primary launch bind, including layout and grid.
+    /// Primary dimensions, element strides, layout, and workgroup grid for the selected body.
     pub primary_bind: WireBindDescriptor,
-    /// Named buffer binds.
+    /// Named device-program view binds in producer order; empty means no additional rows.
     pub binds: Vec<WireLibraryBind>,
-    /// Uniform values/facts.
+    /// Named scalar bit patterns in producer order; empty means no scalar rows.
     pub uniforms: Vec<WireUniformBinding>,
-    /// Explicit offsets and strides.
+    /// Explicit named view offsets and element strides; empty means none are declared.
     pub offsets: Vec<WireOffsetBinding>,
-    /// Optional scratch workspace.
+    /// Scratch requirement; `None` declares no workspace, not a missing computation.
     pub workspace: Option<WireWorkspaceBinding>,
-    /// Backend capability requirements.
+    /// Capabilities the executor must resolve before dispatch; empty declares no requirements.
     pub backend_requirements: Vec<WireBackendRequirement>,
-    /// Recognition provenance.
+    /// Pass, rule revision, and producer graph nodes that justified the selection.
     pub provenance: WirePlanProvenance,
 }
 
-/// Logical library signature mirror.
+/// Operation and ordered logical view names, independent of emitted kernel syntax.
+///
+/// Names describe the producer's logical interface, not buffer IDs. Empty input or output
+/// lists represent no views on that side; individual names must not be empty on the static
+/// device-section admission path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireLogicalSignature {
-    /// Stable operation name.
+    /// Nonempty logical operation name on the static section path, not an emitted symbol.
     pub operation: String,
-    /// Logical inputs.
+    /// Logical input view names in signature order; an empty list declares no inputs.
     pub inputs: Vec<String>,
-    /// Logical outputs.
+    /// Logical output view names in signature order; an empty list declares no outputs.
     pub outputs: Vec<String>,
 }
 
-/// Primary dimensions/strides/layout/grid bind mirror.
+/// Primary shape, element strides, layout spelling, and workgroup counts for a selection.
+///
+/// The static device-section gate requires nonempty equal-rank dimensions and strides, all
+/// positive, plus a nonempty layout and nonzero grid components. It does not parse the
+/// layout string into a layout enum. Projection alone does not run those checks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireBindDescriptor {
-    /// Logical dimensions.
+    /// Logical element extents in outer-to-inner axis order.
     pub dims: Vec<u64>,
-    /// Physical strides.
+    /// Physical element strides in the same axis order as `dims`, not byte strides.
     pub strides: Vec<u64>,
-    /// Closed layout-family spelling.
+    /// Producer layout debug spelling, for example `RowMajor`; admission only checks nonemptiness.
     pub layout: String,
-    /// Workgroup grid.
+    /// Workgroup counts `[x, y, z]`, not workgroup size or total invocation counts.
     pub grid: [u64; 3],
 }
 
-/// Named buffer bind mirror.
+/// Named logical buffer view bound to one device-program binding slot.
+///
+/// Dimensions and element strides describe the view, not allocation capacity. The static
+/// section gate checks names and positive equal-rank shape vectors, but this record does
+/// not itself establish that the slot exists in the companion device program.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireLibraryBind {
-    /// Logical view name.
+    /// Logical view name used by the selected body, not an allocation ID.
     pub name: String,
-    /// Binding group.
+    /// Device-program binding group containing this slot.
     pub group: u32,
-    /// Binding slot.
+    /// Binding slot within `group`.
     pub binding: u32,
-    /// Logical dimensions.
+    /// Logical element extents in outer-to-inner axis order.
     pub dims: Vec<u64>,
-    /// Physical strides.
+    /// Physical element strides in the same axis order as `dims`.
     pub strides: Vec<u64>,
-    /// Base element offset.
+    /// Base offset from the allocation start in elements; zero begins at the allocation base.
     pub offset_elements: u64,
 }
 
-/// Uniform mirror.
+/// Named scalar bit pattern supplied by a static selection.
+///
+/// The static section gate accepts `F32`, `F16`, `U32`, and `I32` spellings. This is not a
+/// tagged runtime cursor; dynamic invocation sources use `WireExecutorPlanSource`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireUniformBinding {
-    /// Uniform name.
+    /// Nonempty logical scalar name on the static section path.
     pub name: String,
-    /// Closed scalar type spelling.
+    /// Case-sensitive producer scalar debug spelling (`F32`, `F16`, `U32`, or `I32`).
     pub ty: String,
-    /// Raw scalar bits.
+    /// Raw scalar bit pattern in a `u32` carrier, not a numeric conversion of a float.
     pub bits: u32,
 }
 
-/// Offset/stride mirror.
+/// Explicit base offset and element strides for a named logical view.
+///
+/// The static section gate requires a nonempty name and nonempty positive strides. It
+/// does not cross-check this row against a `WireLibraryBind` or an allocation's capacity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireOffsetBinding {
-    /// Logical view name.
+    /// Logical view name to which these offset/stride facts apply.
     pub name: String,
-    /// Base element offset.
+    /// Base offset from the allocation start in elements; zero selects the base.
     pub offset_elements: u64,
-    /// Physical strides.
+    /// Physical element strides in logical axis order; static admission requires positive entries.
     pub strides: Vec<u64>,
 }
 
-/// Workspace mirror.
+/// Scratch storage requirement, not an allocated buffer or device handle.
+///
+/// The static section gate requires nonzero alignment and a byte size divisible by it;
+/// it does not require power-of-two alignment or a nonzero byte size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireWorkspaceBinding {
-    /// Required byte size.
+    /// Scratch byte count; zero is representable and accepted with valid alignment.
     pub bytes: u64,
-    /// Required alignment.
+    /// Required byte alignment; static admission rejects zero and nondivisible byte counts.
     pub alignment: u32,
 }
 
-/// Backend requirement mirror.
+/// Backend capability declared by a selected library body.
+///
+/// Static section admission checks that both strings are nonempty, not that the backend
+/// implements the feature. The executor must resolve support before dispatch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireBackendRequirement {
-    /// Backend identity.
+    /// Backend identity spelling, such as `metal`; not resolved by this record.
     pub backend: String,
-    /// Capability/feature identity.
+    /// Required capability spelling in that backend's namespace.
     pub feature: String,
 }
 
-/// Provenance mirror.
+/// Producer recognition provenance retained for auditing a selection.
+///
+/// Node IDs belong to the producer's canonical graph, not MIR function IDs or wire buffer
+/// IDs. Static section admission requires a pass name and at least one source node; it
+/// does not interpret the revision or prove that the recognition rule was correct.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WirePlanProvenance {
-    /// Compiler pass name.
+    /// Nonempty name of the compiler pass that made the selection.
     pub pass: String,
-    /// Recognition-rule revision.
+    /// Producer recognition-rule revision; not the FMIR section or payload version.
     pub revision: u32,
-    /// Canonical graph node ids.
+    /// Canonical producer-graph node IDs in producer order; static admission rejects an empty list.
     pub source_nodes: Vec<u32>,
 }
 
 impl WireExecutorPlan {
-    /// Project one target-neutral selection to the wire mirror.
+    /// Project one target-neutral selection, preserving all list order and scalar bits.
+    ///
+    /// Clones owned strings and vectors and spells layout/uniform enums with Rust debug
+    /// formatting. A kernel index outside `u32` is encoded as `u32::MAX`, without an error or
+    /// panic. Callers must ensure indices fit and run section admission before using the
+    /// result; this conversion does not validate names, bindings, or backend requirements.
     #[must_use]
     pub fn from_mir(selection: &radix_mir::LibrarySelection) -> Self {
         Self {
@@ -205,25 +258,26 @@ impl WireExecutorPlan {
 }
 
 // ---------------------------------------------------------------------------
-// Executor-plan v2 (KV-B)
+// Executor-plan v2: explicit allocation, view, and runtime-source facts
 // ---------------------------------------------------------------------------
 
-/// The executor-plan ABI version that carries runtime binding facts.
+/// Payload ABI version accepted for records carrying explicit runtime binding facts.
 ///
-/// This is the producer payload version from
-/// `radix_mir::EXECUTOR_PLAN_RUNTIME_BIND_ABI_VERSION`. The outer FMIR
-/// section carrier has its own ratchet, owned by A4V. A v1
-/// [`WireExecutorPlan`] remains a legacy static plan; its constant bits are
-/// never decoded as a runtime cursor.
+/// Tracks `radix_mir::EXECUTOR_PLAN_RUNTIME_BIND_ABI_VERSION`. It is not the outer FMIR
+/// section version, even though their current numbers agree. Static selections never
+/// acquire runtime meaning merely because a section version changes.
 pub const EXECUTOR_PLAN_V2_VERSION: u16 = 2;
-/// Outer FMIR executor-plan section version paired with the v2 payload.
+/// Outer FMIR section version accepted for the v2 runtime-binding carrier.
+///
+/// Checked separately from the payload's `abi_version` by the version-aware admission helper.
 pub const EXECUTOR_PLAN_SECTION_V2_VERSION: u32 = 2;
 
-/// One typed invocation-state field that may drive a v2 binding.
+/// Typed invocation-state field selected by a runtime launch binding.
 ///
-/// `Unknown` is representable so a decoder can preserve the delivered payload
-/// long enough for the focused admission helper to reject it. It is not a
-/// compatibility arm and must never be lowered to a guessed cursor.
+/// Known fields carry `u32` values in the producer's invocation-state contract and serialize
+/// with snake-case names. This record selects a field, not its current value. `Unknown`
+/// explicitly preserves an unsupported name for rejection; arbitrary unknown serialized enum
+/// tags do not automatically decode into that variant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireRuntimeSource {
@@ -235,17 +289,24 @@ pub enum WireRuntimeSource {
     QueryRows,
     /// Monotonic sequence/reset epoch.
     SequenceEpoch,
-    /// A source name not known by this reader.
+    /// Unsupported source spelling retained as the variant's string payload for admission
+    /// rejection.
+    ///
+    /// This is not a compatibility fallback and must not be replaced by a guessed cursor.
     Unknown(String),
 }
 
-/// A source tag for a v2 launch binding.
+/// Explicit scalar-source tag for a v2 launch binding.
+///
+/// A constant contains its type spelling and raw bits; a runtime arm selects an invocation
+/// field. Focused admission rejects unknown runtime fields but does not validate constant
+/// type strings or reinterpret legacy static uniforms as runtime state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireExecutorPlanSource {
     /// A compile-time scalar value.
     Constant {
-        /// The source's scalar type spelling.
+        /// Case-sensitive scalar debug spelling; focused v2 admission does not check this string.
         ty: String,
         /// Raw scalar bits.
         bits: u32,
@@ -257,95 +318,123 @@ pub enum WireExecutorPlanSource {
     },
 }
 
-/// One fixed-capacity device allocation used by a v2 executor plan.
+/// Program-local identity and residency posture of a fixed-capacity allocation.
+///
+/// The numeric ID, not the name, joins allocation facts to views and launch bindings.
+/// Focused v2 admission requires a nonzero unique ID and a nonempty name. These fields
+/// are declarations, not a physical device allocation or an ownership token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireAllocationIdentity {
-    /// Program-local allocation identity.
+    /// Nonzero allocation ID, unique within the v2 payload; not a physical device handle.
     pub id: u32,
-    /// Logical allocation name.
+    /// Nonempty logical allocation name; identity joins use `id`, not this string.
     pub name: String,
-    /// Program-level role.
+    /// Program-level input/output access posture, independent of initialization policy.
     pub role: WireBufferRole,
-    /// Storage residency.
+    /// Declared storage layout/residency marker, not proof of backend support.
     pub storage: WireStorageLayout,
-    /// Allocation lifetime.
+    /// Allocation lifetime; must equal the enclosing allocation fact's repeated lifetime.
     pub lifetime: WireBufferLifetime,
 }
 
-/// Typed fixed-capacity storage facts for one allocation.
+/// Declared capacity, dtype, lifetime, and initialization of one allocation.
+///
+/// Capacity must be positive and the repeated lifetime must agree with `buffer.lifetime`.
+/// The dtype is checked against the supported byte-width table when validating a view;
+/// a fact with no associated view currently receives only the nonempty-string check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireAllocationFact {
-    /// Stable program-level buffer identity.
+    /// Identity and residency facts joined to views and launch bindings by `buffer.id`.
     pub buffer: WireAllocationIdentity,
-    /// Element dtype spelling.
+    /// Case-sensitive element spelling; view validation accepts `F16`, `BF16`, `F32`, `U32`, `I32`.
     pub dtype: String,
-    /// Physical allocation capacity in bytes, distinct from every view span.
+    /// Positive fixed allocation capacity in bytes, distinct from any logical view span.
     pub capacity_bytes: u64,
-    /// Repeated allocation lifetime fact.
+    /// Repeated lifetime fact; focused admission requires equality with `buffer.lifetime`.
     pub lifetime: WireBufferLifetime,
-    /// How the allocation reaches its first defined state.
+    /// Declared route to the first defined state; admission does not perform initialization.
     pub initialization: WireInitializationPolicy,
 }
 
-/// A bounded logical view over an allocation.
+/// Bounded strided logical view over a declared allocation.
+///
+/// Focused admission requires nonempty equal-rank positive dimensions and strides. It
+/// computes the addressed element span, scales it by dtype width, and requires it to fit
+/// `maximum_span`. After scaling the static element base to bytes, base plus declared span
+/// must fit allocation capacity with checked arithmetic. Overlapping views are not prohibited;
+/// duplicate `(allocation, static_base, maximum_span)` keys are rejected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireViewFact {
-    /// Allocation identity shared by this view and sibling views.
+    /// ID of an allocation in the same v2 payload; sibling views may share this ID.
     pub allocation: u32,
-    /// Logical dimensions in outer-to-inner order.
+    /// Positive logical element extents in outer-to-inner order; empty shapes are rejected.
     pub logical_dims: Vec<u64>,
-    /// Element strides in the same order as [`Self::logical_dims`].
+    /// Positive element strides in the same axis order and with the same rank as `logical_dims`.
     pub strides: Vec<u64>,
-    /// Static base element offset in the allocation.
+    /// Static base offset in elements; zero starts at the allocation base.
     pub static_base: u64,
-    /// Maximum byte span from the static base, not allocation capacity.
+    /// Positive byte span from `static_base`; may exceed the addressed span but must fit capacity.
     pub maximum_span: u64,
 }
 
-/// Compatibility aliases for consumers that name these records by their
-/// allocation/view nouns rather than their producer `Fact` suffix.
+/// Compatibility name for `WireAllocationFact`; it has the same representation and admission rules.
 pub type WireAllocation = WireAllocationFact;
+/// Compatibility name for `WireViewFact`; it denotes a bounded view, not allocation capacity.
 pub type WireAllocationView = WireViewFact;
 
-/// One v2 launch binding.
+/// One kernel binding slot exposing a byte range of a declared allocation.
+///
+/// Focused admission requires an in-range kernel, a unique `(kernel, group, binding)` key,
+/// a known allocation, and a positive span fitting capacity without overflow. The range
+/// is checked directly against the allocation, not matched to a `WireViewFact`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireLaunchBinding {
-    /// Kernel selection receiving this binding.
+    /// Zero-based selection index; projection uses `u32::MAX` if a producer index does not fit.
     pub kernel_index: u32,
-    /// Allocation handle/identity bound by the launch.
+    /// Allocation ID in this payload, not a backend handle or a view index.
     pub handle: u32,
-    /// Target-neutral binding index.
+    /// Target-neutral group/slot; unique per kernel within the launch-binding list.
     pub binding: WireBinding,
-    /// Byte offset from the allocation base.
+    /// Static byte offset from the allocation base; zero begins at the base.
     pub byte_offset: u64,
-    /// Byte span exposed to this launch.
+    /// Positive byte span exposed to this launch; offset plus span must not exceed capacity.
     pub view_span: u64,
-    /// Typed constant or invocation-state source for the binding.
+    /// Tagged constant or invocation-state field; never inferred from names or constant bits.
     pub runtime_source: WireExecutorPlanSource,
 }
 
-/// The FMIR mirror of `radix_mir::ExecutorPlanExtensionV2`.
+/// Runtime-binding payload mirrored from the target-neutral MIR v2 executor plan.
+///
+/// The payload ABI version is separate from its outer section version. Focused admission
+/// requires ordered selections matching the caller's kernel count and at least one tagged
+/// runtime source. Empty views are allowed; allocations need not all be referenced. This
+/// record carries static descriptors and source tags, never current invocation values.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireExecutorPlanV2 {
-    /// V2 producer payload version.
+    /// Payload ABI version, required to equal `EXECUTOR_PLAN_V2_VERSION` at focused admission.
     pub abi_version: u16,
-    /// The same ordered library/fallback selections as the static plan.
+    /// One selection per companion program kernel, ordered by contiguous zero-based kernel index.
     pub selections: Vec<WireExecutorPlan>,
-    /// Allocation facts shared by all views and launches.
+    /// Allocation facts with unique nonzero IDs; unreferenced allocation rows are allowed.
     pub allocations: Vec<WireAllocationFact>,
-    /// Bounded logical views over those allocations.
+    /// Bounded logical views; empty declares none and does not suppress launch-range checks.
     pub views: Vec<WireViewFact>,
-    /// Launch bindings carrying byte ranges and tagged sources.
+    /// Per-kernel byte ranges and source tags; admission requires at least one runtime source.
     pub launch_bindings: Vec<WireLaunchBinding>,
 }
 
 impl WireExecutorPlanV2 {
-    /// Project the typed v2 producer payload onto the FMIR mirror.
+    /// Project a typed v2 payload without changing its version or admitting its facts.
+    ///
+    /// Preserves list order, allocation IDs, ranges, initialization, and source tags. Enum
+    /// spellings use debug formatting, and oversized selection or launch kernel indices
+    /// become `u32::MAX`. The caller must validate the result and supply the outer section
+    /// version separately; no version is stamped or inferred here.
     #[must_use]
     pub fn from_mir(plan: &radix_mir::device_program_plans::ExecutorPlanExtensionV2) -> Self {
         Self {
@@ -366,6 +455,7 @@ impl WireExecutorPlanV2 {
     }
 }
 
+/// Preserve capacity and the repeated lifetime; dtype spelling is checked later by view admission.
 fn wire_allocation(
     allocation: &radix_mir::device_program_plans::AllocationFact,
 ) -> WireAllocationFact {
@@ -384,6 +474,7 @@ fn wire_allocation(
     }
 }
 
+/// Copy the producer's bounded view; never infer capacity or dimensions from a flattened span.
 fn wire_view(view: &radix_mir::device_program_plans::ViewFact) -> WireViewFact {
     WireViewFact {
         allocation: view.allocation.0,
@@ -394,6 +485,7 @@ fn wire_view(view: &radix_mir::device_program_plans::ViewFact) -> WireViewFact {
     }
 }
 
+/// Preserve byte ranges and tagged sources; oversized host indices use the same selection sentinel.
 fn wire_launch_binding(
     binding: &radix_mir::device_program_plans::LaunchBinding,
 ) -> WireLaunchBinding {
@@ -410,6 +502,7 @@ fn wire_launch_binding(
     }
 }
 
+/// Keep the source discriminant explicit so constants cannot become runtime cursors by convention.
 fn wire_source(
     source: radix_mir::device_program_plans::ExecutorPlanSource,
 ) -> WireExecutorPlanSource {
@@ -428,6 +521,7 @@ fn wire_source(
     }
 }
 
+/// Map known invocation fields exhaustively; the producer has no unknown-source fallback.
 fn wire_runtime_source(
     source: radix_mir::device_program_plans::RuntimeSource,
 ) -> WireRuntimeSource {
@@ -443,6 +537,7 @@ fn wire_runtime_source(
     }
 }
 
+/// Preserve access posture independently of initialization and observation facts.
 fn wire_buffer_role(role: radix_mir::BufferRole) -> WireBufferRole {
     match role {
         radix_mir::BufferRole::Input => WireBufferRole::Input,
@@ -451,15 +546,17 @@ fn wire_buffer_role(role: radix_mir::BufferRole) -> WireBufferRole {
     }
 }
 
+/// Preserve every storage marker without claiming that the consuming backend can execute it.
 fn wire_storage_layout(storage: radix_mir::MirTensorStorageLayout) -> WireStorageLayout {
     match storage {
         radix_mir::MirTensorStorageLayout::HostOwned => WireStorageLayout::HostOwned,
         radix_mir::MirTensorStorageLayout::DeviceHandle => WireStorageLayout::DeviceHandle,
-        // MLC-4: carried as the sparse marker; never coerced to a host/device row.
+        // Preserve sparse residency rather than silently presenting a dense host/device layout.
         radix_mir::MirTensorStorageLayout::Sparse => WireStorageLayout::Sparse,
     }
 }
 
+/// Retain the producer lifetime rather than deriving it from a view or binding.
 fn wire_buffer_lifetime(lifetime: radix_mir::BufferLifetime) -> WireBufferLifetime {
     match lifetime {
         radix_mir::BufferLifetime::PerProgram => WireBufferLifetime::PerProgram,
@@ -468,6 +565,7 @@ fn wire_buffer_lifetime(lifetime: radix_mir::BufferLifetime) -> WireBufferLifeti
     }
 }
 
+/// Retain how storage becomes defined without performing initialization or inferring it from role.
 fn wire_initialization(
     initialization: radix_mir::device_semantics::InitializationPolicy,
 ) -> WireInitializationPolicy {

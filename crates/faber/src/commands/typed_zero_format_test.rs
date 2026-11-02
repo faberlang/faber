@@ -101,7 +101,7 @@ fn format_optional_ranged_list_keeps_authored_bounds_and_is_idempotent() {
         OPTIONAL_RANGED_LIST_SOURCE,
     );
     assert!(
-        output.contains("list<int, size 0…3> ∪ none"),
+        output.contains("list<int, size 0 … 3> ∪ none"),
         "format must retain the list range beneath the optional union:\n{output}"
     );
 }

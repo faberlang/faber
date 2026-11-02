@@ -1,7 +1,28 @@
-//! `faber format` — canonical HIR re-emit at the source's own locale
-//! (frontmatter → package `[locale]` → product default `en`). Keyword and
-//! type vocabulary stay on that surface. Reader-locale conversion lives in
-//! `faber convert` (`commands/convert.rs`).
+//! Product workflow for `faber format` and shared source-rewrite policy.
+//!
+//! The driver `reemit_faber` owns analysis, coherent HIR/presentation handling, source re-emission,
+//! and its preservation checks. This module supplies paths, reader sessions, optional wrap width,
+//! original frontmatter, and command modes. Formatting retains each file's reader surface:
+//! frontmatter, then package locale, then product default `en`. Explicit reader conversion is
+//! dispatched by `commands/convert.rs`, which shares the single-document and reporting helpers
+//! here.
+//!
+//! Inputs are complete UTF-8 documents and optional filesystem context. Successful helpers return
+//! complete documents ready for comparison/write/stdout, not just emitted bodies. The compiler
+//! driver keeps HIR, presentation, and semantic arenas coherent internally; this layer never
+//! recombines them. Formatting keeps the raw frontmatter prefix; conversion updates its locale to
+//! match the output surface. Changed width wrapping is accepted only if another re-emission
+//! produces the same canonical body. This equality check is the implemented guard, not a general
+//! proof of semantic equivalence for arbitrary text.
+//!
+//! Default/check mode reports drift and writes nothing; stdout/stdin modes emit one document.
+//! Write mode applies only successfully rewritten, changed files via direct writes, not atomic
+//! replacement or a batch transaction. Diagnostics go to stderr; per-file failures are counted
+//! while later files continue. Refusal status wins over drift or write-failure status. Each file
+//! also reconfigures ambient library-home policy so earlier inputs cannot choose its import
+//! environment. Without `hir-faber`, single-document helpers print unavailability and return its
+//! status. Path discovery and reporting are also reused by `field_modifier_codemod`, whose
+//! insertion-only service does not use the HIR emitter.
 
 use faber_cli::exit_status;
 use radix::module::codegen::Target;
@@ -11,22 +32,44 @@ use std::io::Read;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
-/// Arguments for `faber format`.
+/// Normalized formatter inputs; callers should preserve clap's exclusive mode constraints.
+///
+/// With no mode flag, the command reports files that would change and exits 1 on drift. Direct
+/// callers that bypass clap get stdin first, then stdout; otherwise `check` or an unset `write`
+/// selects report-only mode. The record itself does not enforce exclusivity.
 #[derive(Debug, Clone)]
 pub struct FormatCommand {
+    /// Select compact or expanded compiler diagnostics; does not change the source reader locale.
     pub diagnostic_mode: radix::services::DiagnosticMode,
+    /// Files/directories to format; empty uses the current directory unless `stdin` is selected.
     pub paths: Vec<PathBuf>,
+    /// Explicit report-only mode; does not write successfully formatted output.
     pub check: bool,
+    /// Print one resolved file with no report summary; multiple files are refused.
     pub stdout: bool,
+    /// Write changed files in place; false defaults to reporting rather than mutation.
     pub write: bool,
+    /// Read one document from stdin, print it, and ignore path discovery and package width.
     pub stdin: bool,
-    /// `--width N`; wins over the package manifest `[format] width`. `None`
-    /// from both sources means no wrapping.
+    /// Positive display-column limit, including indentation; wins over manifest `[format] width`.
+    /// `None` uses the manifest, or disables wrapping if that is absent too. Protected tokens/spans
+    /// can exceed the limit; it is not a maximum byte or character count.
     pub width: Option<NonZeroU32>,
+    /// `--normalize-kernel-heads`: re-emit every kernel with the keyword
+    /// declaration head instead of its authored `@ kernel fn` form.
+    pub normalize_kernel_heads: bool,
 }
 
-/// Effective wrap width for one file: `--width` > manifest `[format] width` >
-/// none. `Err(status)` means a diagnostic was already printed.
+/// Effective wrap width for one file: `--width` > manifest `[format] width` > none.
+///
+/// The path supplies manifest context; the stdin route deliberately bypasses this helper. A found
+/// manifest is read and its width validated even when the CLI width takes precedence, so an invalid
+/// package setting cannot be hidden by passing a flag.
+///
+/// # Errors
+///
+/// Prints an invalid/unreadable manifest-width diagnostic in the requested mode and returns its
+/// classified exit status. `Ok(None)` means wrapping is disabled, not that resolution failed.
 pub(super) fn effective_width(
     command: &FormatCommand,
     path: &Path,
@@ -41,10 +84,18 @@ pub(super) fn effective_width(
     })
 }
 
+/// Format resolved files or one stdin document according to the selected output mode.
+///
+/// Reads source/package/locale context, prints diagnostics, and may update ambient library-home
+/// selection per file. Stdout never rewrites files; write mode skips byte-identical results and
+/// writes changed ones directly. No files exits with `NO_INPUT`; multiple stdout files with
+/// `USAGE`. Per-file failures do not stop later files. A classed refusal takes final precedence,
+/// followed by drift (report mode, exit 1) or write failure (`CANT_CREATE`). Stdin/stdout success
+/// prints only the document, without a summary. Invalid input is reported rather than returned as
+/// a `Result`; this command can terminate the process through the exit-status helpers.
 pub fn cmd_format(command: &FormatCommand) {
-    // --stdin: read exactly one source document from stdin and print the
-    // formatted result to stdout (implies stdout; no path arguments — enforced
-    // at the CLI parse boundary). The diagnostic source name is `<stdin>`.
+    // Stdin bypasses filesystem discovery and manifest width. The CLI rules out paths and other
+    // modes here, so the output is one document rather than a concatenated report.
     if command.stdin {
         let mut source = String::new();
         if let Err(err) = std::io::stdin().read_to_string(&mut source) {
@@ -53,7 +104,13 @@ pub fn cmd_format(command: &FormatCommand) {
         }
         let path = Path::new("<stdin>");
         // No package context on stdin: only the flag applies.
-        match format_single_doc(path, &source, command.width, command.diagnostic_mode) {
+        match format_single_doc(
+            path,
+            &source,
+            command.width,
+            command.diagnostic_mode,
+            command.normalize_kernel_heads,
+        ) {
             Ok(formatted) => {
                 print!("{formatted}");
                 return;
@@ -92,6 +149,13 @@ pub fn cmd_format(command: &FormatCommand) {
     let mut tally = RewriteTally::new(RewriteVerb::FORMAT);
 
     for path in &files {
+        // Each file resolves its own library home: several inputs may sit
+        // under different manifests whose `[paths] library_home` values
+        // disagree, and the process-wide setting installed by dispatch (the
+        // first input's) must not decide a later file's imports. Format is a
+        // gated command, so a file whose manifest selects no home keeps the
+        // embedded Norma home a single-input run would use.
+        faber_cli::library::reconfigure_library_home_for_input(path, true);
         let source = match fs::read_to_string(path) {
             Ok(source) => source,
             Err(err) => {
@@ -108,7 +172,13 @@ pub fn cmd_format(command: &FormatCommand) {
                 continue;
             }
         };
-        let formatted = match format_single_doc(path, &source, width, command.diagnostic_mode) {
+        let formatted = match format_single_doc(
+            path,
+            &source,
+            width,
+            command.diagnostic_mode,
+            command.normalize_kernel_heads,
+        ) {
             Ok(formatted) => formatted,
             Err(status) => {
                 tally.refuse(status);
@@ -122,7 +192,8 @@ pub fn cmd_format(command: &FormatCommand) {
             continue;
         }
 
-        // One predicate for report and write: the file's bytes would change.
+        // Compare complete documents: dropping frontmatter or normalizing the baseline would hide
+        // real byte changes from both report-only and write mode.
         if formatted == source_for_compare(path, &source) {
             continue;
         }
@@ -180,16 +251,19 @@ pub(super) struct RewriteVerb {
 }
 
 impl RewriteVerb {
+    /// Report vocabulary for canonical formatting.
     pub(super) const FORMAT: Self = Self {
         imperative: "reformat",
         past: "reformatted",
         applied: "formatted",
     };
+    /// Report vocabulary for explicit reader-locale conversion.
     pub(super) const CONVERT: Self = Self {
         imperative: "convert",
         past: "converted",
         applied: "converted",
     };
+    /// Report vocabulary for insertion-only field rewriting.
     pub(super) const CODEMOD: Self = Self {
         imperative: "codemod",
         past: "codemodded",
@@ -200,21 +274,27 @@ impl RewriteVerb {
 /// Per-run counters and summary lines shared by the three in-place rewriters
 /// (`format`, `convert`, `field-modifier-codemod`):
 /// report by default, `--write` applies.
+///
+/// Callers increment changed/write-failure counters only after the corresponding comparison/write.
+/// Summaries do not choose or perform process exits, and refused files are never counted as
+/// changed.
 #[derive(Debug)]
 pub(super) struct RewriteTally {
+    /// Formatting/conversion/codemod vocabulary; does not affect status classification.
     verb: RewriteVerb,
     /// Files whose bytes would change (report) or were written (`--write`).
     pub(super) changed: usize,
-    /// Files refused (unreadable, or a diagnostic was printed); never written.
+    /// Files refused during reading/configuration/rewriting; never written by the caller.
     pub(super) refused: usize,
     /// Exit status for the refusals: the first classed refusal's status, else
-    /// [`exit_status::FAILURE`].
+    /// `exit_status::FAILURE` (the unclassed refusal sentinel).
     pub(super) refusal_status: i32,
     /// Files that rewrote but could not be written.
     pub(super) write_failed: usize,
 }
 
 impl RewriteTally {
+    /// Start an empty tally with an unclassed refusal status; no files have been processed yet.
     pub(super) fn new(verb: RewriteVerb) -> Self {
         Self {
             verb,
@@ -225,7 +305,8 @@ impl RewriteTally {
         }
     }
 
-    /// Count one refused file whose refusal has exit `status`.
+    /// Count one refusal, retaining the first status other than the `FAILURE` sentinel.
+    /// Passing `FAILURE` leaves a later classed refusal free to choose the final status.
     pub(super) fn refuse(&mut self, status: i32) {
         self.refused += 1;
         if self.refusal_status == exit_status::FAILURE {
@@ -243,6 +324,7 @@ impl RewriteTally {
         format!("{} {}", self.verb.applied, path.display())
     }
 
+    /// Add refusal context without implying successfully changed files were rolled back.
     fn refused_clause(&self) -> String {
         if self.refused == 0 {
             String::new()
@@ -251,7 +333,8 @@ impl RewriteTally {
         }
     }
 
-    /// Last stdout line of report mode.
+    /// Describe drift/refusals over the caller's total input count, including unchanged files.
+    /// Does not mutate counts or decide an exit status.
     pub(super) fn report_summary(&self, total: usize) -> String {
         if self.changed > 0 {
             format!(
@@ -267,7 +350,7 @@ impl RewriteTally {
         }
     }
 
-    /// Last stdout line of `--write` mode.
+    /// Describe successful writes and both failure counts; no exit or write is performed here.
     pub(super) fn write_summary(&self, total: usize) -> String {
         let failed = if self.write_failed == 0 {
             String::new()
@@ -283,11 +366,19 @@ impl RewriteTally {
     }
 }
 
-/// Convert ONE source document to an explicit target locale surface
-/// (`faber convert --to <LOCALE>`). Same HIR round-trip as the former
-/// reader-locale conversion mode (canonical HIR surface).
-/// `Err(status)` means a diagnostic was already printed; `status` is the exit
-/// status its class gives.
+/// Re-emit one complete source document in an explicitly selected target reader locale.
+///
+/// `path` supplies import/package context; `source` is authoritative document text. `from == None`
+/// selects frontmatter, manifest, then product default; an explicit override wins over frontmatter.
+/// The target must resolve to an embedded conversion pack. Success returns the canonical body with
+/// updated/inserted locale frontmatter and normalized final newline, without writing it. Unlike
+/// formatting, this route does not preserve imported parameter access markers.
+///
+/// # Errors
+///
+/// Prints diagnostics and returns their classified status for session/target-pack failures; absent
+/// emission output or failed frontmatter reconstruction returns `DATA_ERROR`. Re-emission warnings
+/// are printed but do not themselves prevent output.
 #[cfg(feature = "hir-faber")]
 pub(super) fn convert_single_doc(
     path: &Path,
@@ -295,9 +386,10 @@ pub(super) fn convert_single_doc(
     from: Option<&str>,
     source: &str,
     diagnostic_mode: radix::services::DiagnosticMode,
+    normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
     let name = path.display().to_string();
-    let session = match format_session(path, from, source) {
+    let mut session = match format_session(path, from, source) {
         Ok(session) => session,
         Err(diagnostic) => {
             faber_cli::postprocess::print_diagnostics(
@@ -308,6 +400,15 @@ pub(super) fn convert_single_doc(
             return Err(exit_status::status_for_diagnostic(&diagnostic));
         }
     };
+    // Conversion remains a file-at-a-time operation: it does not claim the
+    // whole-package import contract that `check` has. Keep its established
+    // refusal for imported kernel calls whose mutability is only known from
+    // the sibling declaration. Formatter re-emission opts into those access
+    // markers separately, because it must validate and preserve source calls.
+    session.config.preserve_imported_param_access_markers = false;
+    if normalize_kernel_heads {
+        session.config.normalize_kernel_heads = true;
+    }
     let emit_pack = match faber_cli::package::embedded_conversion_locale_pack(to) {
         Ok(pack) => pack,
         Err(diagnostic) => {
@@ -352,21 +453,28 @@ pub(super) fn convert_single_doc(
     }
 }
 
-/// Format ONE source document through canonical HIR emit at the source's own
-/// locale, printing diagnostics and returning the formatted output ready for
-/// write/stdout (frontmatter preserved). `Err(())` means a diagnostic was
-/// already printed.
+/// Refuse formatting when the Faber source emitter is not compiled in.
+///
+/// # Errors
+///
+/// Always prints the missing-feature message and returns `UNAVAILABLE`; performs no source I/O.
 #[cfg(not(feature = "hir-faber"))]
 pub(super) fn format_single_doc(
     _path: &Path,
     _source: &str,
     _width: Option<NonZeroU32>,
     _diagnostic_mode: radix::services::DiagnosticMode,
+    _normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
     eprintln!("error: formatting requires a faber build with feature `hir-faber`");
     Err(exit_status::UNAVAILABLE)
 }
 
+/// Refuse locale conversion without the Faber source emitter.
+///
+/// # Errors
+///
+/// Always prints the missing-feature message and returns `UNAVAILABLE`; performs no source I/O.
 #[cfg(not(feature = "hir-faber"))]
 pub(super) fn convert_single_doc(
     _path: &Path,
@@ -374,26 +482,39 @@ pub(super) fn convert_single_doc(
     _from: Option<&str>,
     _source: &str,
     _diagnostic_mode: radix::services::DiagnosticMode,
+    _normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
     eprintln!("error: reader-locale conversion requires a faber build with feature `hir-faber`");
     Err(exit_status::UNAVAILABLE)
 }
 
+/// Re-emit one complete document at its resolved source locale, without writing it.
 ///
-/// With a `width`, the canonical body is then wrapped at legal token breaks
-/// ([`radix_hir_faber::wrap_faber_source`]). The wrapped text is re-emitted
-/// and must equal the unwrapped canonical body; a wrap that would change the
-/// program is refused, never written. Without a width the output is exactly
-/// the canonical re-emit.
+/// Uses the source file's package/import context when it exists, or an in-memory name for stdin.
+/// Frontmatter stays byte-identical and the emitted body gets a normalized trailing newline.
+/// With `width`, `radix_hir_faber::wrap_faber_source` wraps legal token breaks, allowing protected
+/// spans to overflow. Changed wrapping must pass the canonical re-emission equality guard before
+/// output is returned. `None` width leaves the emitted body unwrapped. `normalize_kernel_heads`
+/// explicitly opts out of retaining authored annotation-style kernel heads. Neither this helper nor
+/// the wrap guard writes the supplied path; the caller decides whether to persist a replacement.
+///
+/// # Errors
+///
+/// Prints diagnostics and returns a classified session failure, `SOFTWARE` for an unexpectedly
+/// absent reader pack, or `DATA_ERROR` for missing emission output, failed wrap validation, or
+/// frontmatter reconstruction. These refusals return no replacement document to the write loop.
 #[cfg(feature = "hir-faber")]
 pub(super) fn format_single_doc(
     path: &Path,
     source: &str,
     width: Option<NonZeroU32>,
     diagnostic_mode: radix::services::DiagnosticMode,
+    normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
     let name = path.display().to_string();
-    let session = match format_session(path, None, source) {
+    let context_path = format_context_path(path);
+    let context_name = context_path.display().to_string();
+    let mut session = match format_session(&context_path, None, source) {
         Ok(session) => session,
         Err(diagnostic) => {
             faber_cli::postprocess::print_diagnostics(
@@ -404,6 +525,13 @@ pub(super) fn format_single_doc(
             return Err(exit_status::status_for_diagnostic(&diagnostic));
         }
     };
+    // Formatter re-emission checks imported calls against their producer's
+    // parameter access markers; omitting them turns valid `mut` calls into
+    // read-only refusals.
+    session.config.preserve_imported_param_access_markers = true;
+    if normalize_kernel_heads {
+        session.config.normalize_kernel_heads = true;
+    }
     let Some(emit_pack) = session.config.locale_pack.as_ref() else {
         // format_session always installs a resolved reader pack; reaching this
         // means the session invariant broke, so fail closed as a diagnostic.
@@ -419,7 +547,7 @@ pub(super) fn format_single_doc(
         );
         return Err(exit_status::SOFTWARE);
     };
-    let result = radix::module::driver::reemit_faber(&session, emit_pack, &name, source);
+    let result = radix::module::driver::reemit_faber(&session, emit_pack, &context_name, source);
 
     let had_error = result
         .diagnostics
@@ -438,6 +566,8 @@ pub(super) fn format_single_doc(
         return Err(exit_status::DATA_ERROR);
     };
 
+    // Wrapping runs after the driver's preservation checks and can change token adjacency.
+    // Re-emit changed text against the unwrapped canonical body before allowing it to escape.
     let body = match width {
         None => output.code,
         Some(width) => {
@@ -448,7 +578,7 @@ pub(super) fn format_single_doc(
             );
             if wrapped != output.code
                 && !wrap_preserves_program(
-                    path,
+                    &context_path,
                     source,
                     &session,
                     emit_pack,
@@ -475,8 +605,13 @@ pub(super) fn format_single_doc(
     }
 }
 
-/// Whether `wrapped` re-emits to exactly the `canonical` body: the wrap moved
-/// only whitespace between tokens and the program reads the same.
+/// Test the wrap guard using the same session/reader pack and the original frontmatter prefix.
+///
+/// Reconstruction failure, absent output, or a different canonical body returns false. Secondary
+/// diagnostics are not printed here; the caller reports one wrapping refusal. This checks emitted
+/// equality, not an independent equivalence relation over all source programs. `session` and
+/// `emit_pack` must be the same source/target reader pair that produced `canonical`; using another
+/// pair would test a different transformation.
 #[cfg(feature = "hir-faber")]
 fn wrap_preserves_program(
     path: &Path,
@@ -486,14 +621,44 @@ fn wrap_preserves_program(
     canonical: &str,
     wrapped: &str,
 ) -> bool {
+    let context_path = format_context_path(path);
     let Ok(wrapped_source) = formatted_source_for_write(path, source, wrapped) else {
         return false;
     };
-    let name = path.display().to_string();
+    let name = context_path.display().to_string();
     let again = radix::module::driver::reemit_faber(session, emit_pack, &name, &wrapped_source);
     again.output.is_some_and(|output| output.code == canonical)
 }
 
+/// Resolve an existing relative input against the CLI's working directory
+/// before package/import discovery. Discovery needs an absolute path to locate
+/// the package root; passing `src/main.fab` directly loses that context and
+/// silently treats relative imports as unresolved. Absolute and non-file labels pass through;
+/// failure to obtain the working directory also keeps the original path. This is lexical joining,
+/// not symlink canonicalization.
+#[cfg(feature = "hir-faber")]
+fn format_context_path(path: &Path) -> PathBuf {
+    if path.is_absolute() || !path.is_file() {
+        return path.to_path_buf();
+    }
+    std::env::current_dir()
+        .map(|cwd| cwd.join(path))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Resolve the reader of one complete document and construct its Faber-target session.
+///
+/// `source_override` is an explicit source locale, not an output-locale choice. Without it, a
+/// string frontmatter locale wins; existing paths then use package/default policy, while in-memory
+/// paths use embedded packs and default `en`. Success installs a resolved, explicit reader pack
+/// and an embedded loader for imports. Reads package/pack context but does not analyze `source`.
+/// Peeling still runs before applying an override: a source override can bypass a non-string
+/// locale value, but cannot repair malformed frontmatter delimiters or invalid TOML.
+///
+/// # Errors
+///
+/// Returns boxed diagnostics without printing for source peeling, malformed locale frontmatter
+/// (unless overridden), package/pack loading, or unresolved reader selection.
 pub(super) fn format_session(
     path: &Path,
     source_override: Option<&str>,
@@ -553,6 +718,7 @@ pub(super) fn format_session(
     ))
 }
 
+/// Diagnostic-only reader label; the sentinel exposes a missing session pack rather than guessing.
 fn source_locale_id(session: &Session) -> &str {
     session
         .config
@@ -561,6 +727,16 @@ fn source_locale_id(session: &Session) -> &str {
         .map_or("<unresolved>", |pack| pack.metadata.id.as_str())
 }
 
+/// Combine a canonical body with the original raw prefix through the frontmatter closing line.
+///
+/// No-frontmatter input returns only the normalized body; this function never writes despite its
+/// name. Callers must supply a body emitted from this document, not frontmatter-inclusive output.
+/// Empty/newline-only bodies normalize to empty; nonempty bodies end with exactly one `\n`.
+/// This normalizes LF bytes only: trailing spaces and CR bytes remain part of the body.
+///
+/// # Errors
+///
+/// Returns a path-prefixed message when raw frontmatter cannot be split; prints nothing.
 pub(super) fn formatted_source_for_write(
     path: &Path,
     raw: &str,
@@ -574,13 +750,23 @@ pub(super) fn formatted_source_for_write(
         return Ok(body);
     }
 
+    // The splitter supplies byte coordinates in this exact raw document. Taking the prefix from
+    // raw, rather than serializing parsed TOML, preserves delimiter spelling and line endings.
     let body_start = split.body_byte_offset as usize;
     Ok(format!("{}{}", &raw[..body_start], body))
 }
 
-/// Write converted output with a frontmatter locale that matches its target
-/// body surface. Ordinary `format` deliberately preserves the source prefix;
-/// conversion is the one path that changes the code locale.
+/// Reconstruct converted text with a locale matching its target body surface, without writing it.
+///
+/// Ordinary `format` preserves the source prefix. Conversion instead sets a frontmatter locale
+/// matching its target body surface and creates a frontmatter block when none exists.
+///
+/// `target_locale` must already be a validated reader ID suitable for a quoted TOML value; this
+/// helper interpolates it without escaping. No file is written.
+///
+/// # Errors
+///
+/// Returns reconstruction/splitting messages without printing if frontmatter is malformed.
 pub(super) fn converted_source_for_write(
     path: &Path,
     raw: &str,
@@ -591,8 +777,13 @@ pub(super) fn converted_source_for_write(
     rewrite_frontmatter_locale(&formatted, target_locale)
 }
 
-/// Replace or insert the locale key in a source frontmatter block. The
-/// conversion output always declares the target surface.
+/// Textually replace top-level-looking `locale =` lines, or insert a locale line/block.
+///
+/// Preserves other lines, indentation of replaced keys, and their CRLF endings. This is not a TOML
+/// serializer: callers supply a validated locale ID, and key recognition is line-based rather than
+/// table-aware: a matching key inside a table is also replaced, and a missing key is appended at
+/// the end of the frontmatter regardless of the active table. Returns splitting errors or an
+/// unterminated opening-delimiter message.
 fn rewrite_frontmatter_locale(source: &str, locale: &str) -> Result<String, String> {
     let split = split_frontmatter(source).map_err(|error| error.to_string())?;
     let Some(frontmatter) = split.frontmatter_text else {
@@ -652,10 +843,14 @@ fn rewrite_frontmatter_locale(source: &str, locale: &str) -> Result<String, Stri
     ))
 }
 
+/// Keep the complete authored document as the drift baseline, including frontmatter and newlines.
+/// The path is intentionally unused; no normalization or I/O occurs.
 pub(super) fn source_for_compare(_path: &Path, raw: &str) -> String {
     raw.to_owned()
 }
 
+/// Remove trailing LF bytes only, then add one LF for a nonempty remainder.
+/// Spaces and CR bytes are preserved; empty or all-LF text returns an empty string.
 pub(super) fn normalize_trailing_newline(text: &str) -> String {
     let trimmed = text.trim_end_matches('\n');
     if trimmed.is_empty() {
@@ -670,10 +865,19 @@ pub(super) fn normalize_trailing_newline(text: &str) -> String {
 /// is not a `.fab` file is a `USAGE` error) and the message.
 pub(super) type PathError = (i32, String);
 
+/// Share the formatter's sorted, lexically deduplicated `.fab` discovery with other rewriters.
+///
+/// # Errors
+///
+/// Returns a classified status and message for invalid explicit roots or current-directory failure.
+/// Recursive directory-entry failures are skipped; this function does not print diagnostics.
 pub(super) fn resolve_convert_paths(paths: &[PathBuf]) -> Result<Vec<PathBuf>, PathError> {
     resolve_format_paths(paths)
 }
 
+/// Resolve roots before rewriting anything; an invalid explicit root rejects the entire list.
+/// An empty root list means the current directory. Deduplication compares path spellings, not file
+/// identity.
 fn resolve_format_paths(paths: &[PathBuf]) -> Result<Vec<PathBuf>, PathError> {
     let roots: Vec<PathBuf> = if paths.is_empty() {
         vec![std::env::current_dir().map_err(|err| (exit_status::NO_INPUT, err.to_string()))?]
@@ -707,6 +911,10 @@ fn resolve_format_paths(paths: &[PathBuf]) -> Result<Vec<PathBuf>, PathError> {
     Ok(files)
 }
 
+/// Recurse best-effort, skipping build/VCS/dependency directories encountered beneath a root.
+///
+/// Unreadable entries are ignored. `is_dir` follows directory symlinks, with no visited-directory
+/// set or canonical containment check. Explicit roots are not subject to the skip-name filter.
 fn collect_fab_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -725,12 +933,14 @@ fn collect_fab_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Avoid common generated/dependency trees without imposing a general hidden-directory rule.
 fn should_skip_dir(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| matches!(name, "target" | ".git" | "node_modules"))
 }
 
+/// Match the exact lowercase extension; recursive callers rely on this rather than parsing content.
 fn is_fab_file(path: &Path) -> bool {
     path.extension().and_then(|ext| ext.to_str()) == Some("fab")
 }

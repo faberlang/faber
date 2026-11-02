@@ -1,8 +1,18 @@
-//! Diagnostic-code lookup for `faber explain`.
+//! Diagnostic-code reference lookup and rendering for `faber explain`.
 //!
-//! Language reference lookup is backed by the embedded exempla reference. Diagnostic
-//! lookup is backed by reader packs because human diagnostic prose is locale
-//! data, not compiler transport data.
+//! Unlike language-term lookup in `explain`, this reads message/help templates from locale packs,
+//! not exempla. A trimmed code or `code.issue` query selects exactly one row; a missing issue does
+//! not fall back to the code row or another locale. Placeholders remain literal because there is no
+//! diagnostic instance supplying arguments. The original query and supplying pack ID accompany the
+//! owned explanation so renderers need no compiler arenas or source spans.
+//!
+//! Supplied-pack lookup is pure. Embedded lookup uses `package/embedded_locale.rs` to clone a
+//! cached pack or decode and cache a successful load; concurrent misses can decode more than once.
+//! It defaults to `en` and reports invalid locale/load/identity failures as `ExplainError`;
+//! syntax or row misses return `None`. This module never performs compiler analysis or formats
+//! a live diagnostic. No files, processes, or terminal output are involved. The binary's
+//! `commands/explain.rs` selects `--diagnostics-locale`, prints output, and chooses exit status;
+//! `--locale` controls language-term lookup instead. The renderers here only return strings.
 
 use crate::explain::ExplainError;
 use crate::io_buf::writeln_buf;
@@ -10,15 +20,24 @@ use crate::package::{EMBEDDED_LOCALE_IDS, load_embedded_locale_pack};
 use radix::module::locale::{DiagnosticTemplate, LocalePack};
 use serde::Serialize;
 
+/// Diagnostic reference default, independent of package reader-locale discovery.
 const DEFAULT_READER_LOCALE: &str = "en";
 
+/// Validated, trimmed transport key; code/issue spelling is never case-normalized.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DiagnosticLookupKey {
+    /// Case-sensitive code matching the uppercase-ASCII/digit transport grammar.
     code: String,
+    /// One exact child-row key; `None` requests the code row, never an implicit default issue.
     issue: Option<String>,
 }
 
-/// Renderable diagnostic explanation resolved from one reader pack row.
+/// Owned diagnostic reference templates resolved from one exact locale-pack row.
+///
+/// Lookup constructors preserve placeholders rather than formatting a diagnostic instance. The
+/// query is retained as supplied, but code and issue come from the trimmed lookup key. Public
+/// fields may also be supplied directly; renderers do not revalidate them or escape terminal
+/// control characters in plain output. JSON serialization escapes strings normally.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DiagnosticExplanation {
     /// Original query supplied by the user.
@@ -27,23 +46,27 @@ pub struct DiagnosticExplanation {
     /// Stable diagnostic code such as `SEM010`.
     pub code: String,
 
-    /// Optional issue row selected under the code.
+    /// Exact issue row selected under the code; `None` means the code-level row was requested.
+    /// Omitted from JSON when absent, rather than serialized as null.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issue: Option<String>,
 
-    /// Reader locale pack that supplied this explanation.
+    /// ID of the reader pack supplying the message catalog, not a source file's reader locale
+    /// or a locale inferred from the query.
     pub locale: String,
 
-    /// Pack-owned message template. Placeholder braces are kept when the
-    /// explanation is not tied to a concrete diagnostic instance.
+    /// Pack-owned message template. Placeholder braces are kept when the explanation is not tied to
+    /// a concrete diagnostic instance.
     pub message: String,
 
-    /// Pack-owned help template, if the row defines one.
+    /// Help template copied from the selected row; `None` means that row defines no help. Issue
+    /// lookup does not inherit help from the parent code row. `None` is omitted from JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
 }
 
 impl DiagnosticExplanation {
+    /// Copy the chosen row and its provenance before releasing the decoded pack.
     fn from_template(
         query: &str,
         key: DiagnosticLookupKey,
@@ -60,6 +83,11 @@ impl DiagnosticExplanation {
         }
     }
 
+    /// Reconstruct `code.issue`, or just `code` when no issue was selected.
+    ///
+    /// Rebuilds from `code` and `issue` without reading `query` or validating public fields.
+    /// In particular, a manually constructed `Some("")` issue produces a trailing dot rather
+    /// than reverting to a code-only key.
     pub fn lookup_key(&self) -> String {
         match self.issue.as_deref() {
             Some(issue) => format!("{}.{}", self.code, issue),
@@ -68,17 +96,31 @@ impl DiagnosticExplanation {
     }
 }
 
-/// Return whether `query` has diagnostic-code lookup syntax.
+/// Return whether `query` has diagnostic-code lookup syntax, not whether a row exists.
+///
+/// Surrounding whitespace is ignored. A code starts with an ASCII uppercase letter, contains at
+/// least one ASCII digit, and otherwise contains only uppercase ASCII letters/digits. One optional
+/// `.` introduces a nonempty issue of lowercase ASCII letters, digits, and underscores; another
+/// dot is invalid. Issues may start with a digit or underscore. No fixed prefix or code length is
+/// required, and matching syntax does not validate the selected locale.
 pub fn is_diagnostic_query(query: &str) -> bool {
     DiagnosticLookupKey::parse(query).is_some()
 }
 
 /// Resolve a diagnostic explanation from an embedded reader pack.
 ///
+/// `locale: None` selects `en`, not the current package's reader locale. Explicit locale text is
+/// trimmed. `Ok(None)` means invalid query syntax or no exact row; invalid syntax returns before
+/// loading or validating the locale. A missing issue never falls back to the code-level row.
+/// Success returns owned templates and preserves the original, untrimmed query. Embedded IDs
+/// are exact and case-sensitive after trimming; aliases and fallback packs are not consulted.
+/// Successful pack loads may populate the process cache, but explanations themselves are not
+/// cached. No package discovery or filesystem reads occur.
+///
 /// # Errors
 ///
-/// Returns [`ExplainError`] if the reader locale is empty or its embedded pack
-/// cannot be loaded.
+/// Returns [`ExplainError`] if the reader locale is empty or its embedded pack cannot be loaded, or
+/// the loaded pack ID differs from the requested locale.
 pub fn lookup_embedded_diagnostic(
     query: &str,
     locale: Option<&str>,
@@ -91,12 +133,18 @@ pub fn lookup_embedded_diagnostic(
     Ok(resolve_diagnostic_row(query, &pack, &key))
 }
 
-/// Resolve a diagnostic explanation from an already loaded reader pack.
+/// Resolve an exact diagnostic row from an already loaded reader pack, without I/O.
+///
+/// `None` means invalid query syntax, missing code, or missing issue. Does not consult pack
+/// fallback locales or inherit code-level templates for issue queries. Copies templates and the
+/// pack's ID; the caller is responsible for providing the intended pack. Unlike embedded lookup,
+/// no comparison between a requested locale ID and `pack.metadata.id` is possible here.
 pub fn lookup_diagnostic_in_pack(query: &str, pack: &LocalePack) -> Option<DiagnosticExplanation> {
     let key = DiagnosticLookupKey::parse(query)?;
     resolve_diagnostic_row(query, pack, &key)
 }
 
+/// Require a child row when an issue was requested; broader prose would hide a misspelled key.
 fn resolve_diagnostic_row(
     query: &str,
     pack: &LocalePack,
@@ -115,7 +163,12 @@ fn resolve_diagnostic_row(
     ))
 }
 
-/// Render one diagnostic explanation for terminal output.
+/// Render a manual-page-style diagnostic explanation without terminal styling or I/O.
+///
+/// Keeps message/help placeholders literal, with four-space indentation on each physical line.
+/// Help is omitted only for `None`; `Some("")` still produces a HELP section. Lines are split
+/// with `str::lines`, so CRLF is normalized and trailing line terminators are not copied verbatim.
+/// Does not substitute arguments or wrap prose; returns a newline-terminated page.
 pub fn render_plain(explanation: &DiagnosticExplanation) -> String {
     let mut out = String::new();
     header(&mut out, &explanation.lookup_key());
@@ -142,7 +195,10 @@ pub fn render_plain(explanation: &DiagnosticExplanation) -> String {
     out
 }
 
-/// Render one diagnostic explanation as JSON.
+/// Render one diagnostic explanation as pretty JSON, without a trailing newline or I/O.
+///
+/// Preserves the original query, selected code/issue, pack ID, and unexpanded templates. Absent
+/// issue/help fields are omitted according to [`DiagnosticExplanation`]'s serialization rules.
 ///
 /// # Errors
 ///
@@ -152,6 +208,9 @@ pub fn render_json(explanation: &DiagnosticExplanation) -> Result<String, Explai
         .map_err(|err| ExplainError::new(format!("failed to render diagnostic JSON: {err}")))
 }
 
+/// Reject blank/unknown locales and verify identity so explanations cannot silently use a
+/// differently identified pack. Unknown IDs fail without falling back to English. Lists available
+/// embedded IDs in load-error guidance; trimming happens here, not in the shared loader.
 fn load_embedded_reader_pack(locale: &str) -> Result<LocalePack, ExplainError> {
     if locale.trim().is_empty() {
         return Err(ExplainError::new("--locale must not be empty"));
@@ -174,11 +233,14 @@ fn load_embedded_reader_pack(locale: &str) -> Result<LocalePack, ExplainError> {
 }
 
 impl DiagnosticLookupKey {
+    /// Reject malformed keys without consulting a catalog; keep the code/issue namespaces exact.
     fn parse(query: &str) -> Option<Self> {
         let query = query.trim();
         if query.is_empty() {
             return None;
         }
+        // Split only once: validation of the entire remainder rejects extra dots rather than
+        // treating nested issue paths as an alternate lookup or falling back to a parent.
         let (code, issue) = match query.split_once('.') {
             Some((code, issue)) if !issue.is_empty() => (code, Some(issue)),
             Some(_) => return None,
@@ -199,6 +261,7 @@ impl DiagnosticLookupKey {
     }
 }
 
+/// Recognize the shared uppercase/digit code shape without hard-coding a compiler phase prefix.
 fn is_diagnostic_code(code: &str) -> bool {
     let mut chars = code.chars();
     let Some(first) = chars.next() else {
@@ -211,12 +274,15 @@ fn is_diagnostic_code(code: &str) -> bool {
             .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())
 }
 
+/// Check issue characters; the key parser separately excludes an empty issue.
 fn is_diagnostic_issue(issue: &str) -> bool {
     issue
         .chars()
         .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
 }
 
+/// Center a byte-counted manual-page heading when it fits; long keys use a compact fallback rather
+/// than underflowing the padding calculation. This is not Unicode display-width layout.
 fn header(out: &mut String, lookup_key: &str) {
     let page = format!("{}(7)", lookup_key.to_uppercase());
     let center = "Faber Diagnostic Reference";
@@ -245,6 +311,7 @@ fn header(out: &mut String, lookup_key: &str) {
     out.push('\n');
 }
 
+/// Indent every physical line while retaining blank separators between manual sections.
 fn section<I, S>(out: &mut String, title: &str, lines: I)
 where
     I: IntoIterator<Item = S>,

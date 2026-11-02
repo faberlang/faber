@@ -1,23 +1,31 @@
-//! `faber cost` — static runtime-cost report over lowered MIR.
+//! Product policy and rendering for `faber cost`, a static report over validated MIR.
 //!
-//! Compiles a package to [`ValidatedMir`] through the same discovery/config
-//! front half as `faber check`, then classifies conversion and uncosted-extern
-//! sites. No emit. Cost units are relative classes, not time.
+//! Package discovery, reader configuration, semantic analysis, linking, and MIR lowering belong
+//! to the package APIs. This module borrows the resulting `ValidatedMir` and matching interner
+//! inside `with_lowered_package_mir`, then copies classified sites and resolved function names
+//! into an owned report. `radix_mir::cost_sites` and `cost_rollups` classify and count sites;
+//! this layer owns the threshold, deterministic presentation order, and text/JSON output. It
+//! neither emits target code nor executes the program. Cost units are relative classes, not time.
 //!
-//! **Span rendering (U2 decider):** v1 has no multi-file def→path map. Site
-//! identity is function id + optional [`DefId`] + statement span. File context
-//! is attached from the package entry source when the span falls inside that
-//! buffer — not a new package-relative span type. Site `source_line` values
-//! are length-capped and interned per unique line so a hostile long line
-//! cannot amplify report memory with site count.
+//! Version 1 has no definition-to-file map. Site identity is the lowered program's function ID,
+//! optional source `DefId`, block ID, and byte span, not a persistent or path-bearing identity.
+//! Display context comes from a best-effort read of the raw package entry source whenever both
+//! span endpoints fit that buffer. The site's actual file provenance and frontmatter alignment
+//! are not verified by that bounds check. Source lines are UTF-8-capped and interned per line
+//! offset so repeated sites cannot multiply retained copies of a long line.
 //!
-//! JSON contract (version 1) — stable key set:
-//! - root: `version`, `legend`, `min_class`, `package`, `functions`, `sites`
-//! - `package`: `input`, `dominant`, `histogram`, `foldable`, `uncosted`, `hot`, `sites`
-//! - `functions[]`: `id`, `name`, `source`, `dominant`, `histogram`, `foldable`, `uncosted`, `hot`
-//! - `sites[]`: `function`, `name`, `source`, `block`, `span`, `kind`, `family`, `tag`, `hot`, `element_count`, `file`, `source_line`
-//! - `span`: `start`, `end`
-//! - `histogram[]`: `class`, `count`
+//! Filtering precedes every roll-up, so totals describe visible sites only. Numeric sites sort
+//! by descending class, then uncosted and foldable sites; functions without visible sites vanish.
+//! Package/configuration/lowering failures return diagnostics; optional source-context reads fail
+//! silently. The CLI prints to stdout, reports failures to stderr, and exits with a classified
+//! status. Without the `runner` feature it reports unavailability rather than attempting analysis.
+//! Source and support-file reads, and any embedded support-cache materialization, belong to the
+//! package path; this module writes no report files and launches no external tools.
+//!
+//! JSON version 1 uses `CostReport` and its nested records below; absent optional fields serialize
+//! as `null`, not omitted keys. The classification contract is in
+//! `crates/radix-mir/src/cost_analysis.rs`; package orchestration is reached through
+//! `faber_cli::package::with_lowered_package_mir`.
 
 use crate::cli::CostArgs;
 use faber_cli::package;
@@ -44,66 +52,109 @@ pub(crate) const COST_REPORT_VERSION: u32 = 1;
 pub(crate) const SOURCE_LINE_CAP: usize = 256;
 
 /// Versioned cost report shared by the human renderer and `--json`.
+///
+/// `build_report` constructs coherent counts and ordering; these public fields do not enforce
+/// those relationships on manually constructed values. Empty site/function lists are valid and
+/// mean no reportable sites remain, not that package lowering failed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CostReport {
+    /// Schema revision; constructed with `COST_REPORT_VERSION`.
     pub version: u32,
+    /// Interpretation warning shared with human output.
     pub legend: String,
+    /// Requested numeric threshold as `C` followed by its base-ten exponent.
     pub min_class: String,
+    /// Aggregate over the filtered sites, not every operation in the program.
     pub package: CostPackageJson,
+    /// Roll-ups for functions with visible sites, sorted by dominant class, name, then ID.
     pub functions: Vec<CostFunctionJson>,
+    /// Visible sites in report order; empty means no sites survived selection.
     pub sites: Vec<CostSiteJson>,
 }
 
 /// Package-level roll-up.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CostPackageJson {
+    /// Display spelling of the input path; not necessarily a canonical filesystem path.
     pub input: String,
+    /// Greatest visible numeric class, or `None` if only F/U sites or no sites remain.
     pub dominant: Option<String>,
+    /// Nonempty numeric buckets in descending class order; F/U are counted separately.
     pub histogram: Vec<CostHistogramBin>,
+    /// Number of visible sites tagged F (foldable), not a count of eliminated instructions.
     pub foldable: usize,
+    /// Number of visible sites tagged U (no numeric cost classification).
     pub uncosted: usize,
+    /// Visible sites in loop-member blocks; overlaps the numeric, F, and U counts.
     pub hot: usize,
+    /// Total visible sites, including F and U.
     pub sites: usize,
 }
 
 /// Per-function roll-up.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CostFunctionJson {
+    /// MIR function ID within this lowered program, not a vector index or persistent identity.
     pub id: u32,
+    /// Name resolved with the lowering interner, or `None` for unnamed/unmapped functions.
     pub name: Option<String>,
+    /// Source definition ID from the first visible site, scoped to this lowered program.
+    /// `None` means that site has no source definition; MIR IDs are not portable source IDs.
     pub source: Option<u32>,
+    /// Greatest visible numeric class, or `None` when this function has only F/U sites.
     pub dominant: Option<String>,
+    /// Numeric class counts in descending order, excluding F/U sites.
     pub histogram: Vec<CostHistogramBin>,
+    /// Number of visible F sites in this function.
     pub foldable: usize,
+    /// Number of visible U sites in this function.
     pub uncosted: usize,
+    /// Number of visible sites in loop-member blocks, regardless of tag.
     pub hot: usize,
 }
 
 /// One histogram bucket (`C3×1`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CostHistogramBin {
+    /// Numeric class spelling, such as `C3`.
     pub class: String,
+    /// Number of visible sites in this class; not an execution frequency.
     pub count: usize,
 }
 
 /// One classified site.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CostSiteJson {
+    /// Owning MIR function ID in the lowered program.
     pub function: u32,
+    /// Resolved function label, or `None` when the name map has no entry.
     pub name: Option<String>,
+    /// Optional source definition ID of the owning function; not a file ID.
     pub source: Option<u32>,
+    /// MIR block ID scoped to the owning function.
     pub block: u32,
+    /// Statement or terminator byte range; carries no file identity.
     pub span: CostSpanJson,
+    /// Origin label: `convert` or `extern-call`.
     pub kind: String,
+    /// Stable report spelling of the classified conversion family or `unknown-extern`.
     pub family: String,
+    /// Numeric class (`C` plus exponent), F for foldable, or U for uncosted.
+    /// Size amplification can produce numeric classes beyond the CLI's C0..C3 threshold choices.
     pub tag: String,
+    /// Whether the classifier placed this site in a loop-member block; not profile data.
     pub hot: bool,
+    /// Static shape/capacity element count used by classification, or `None` if unavailable.
     pub element_count: Option<u64>,
+    /// Raw entry-file display path when both span endpoints fit its buffer; not verified origin.
     pub file: Option<String>,
+    /// UTF-8 prefix of the entry-buffer line at span start, capped at `SOURCE_LINE_CAP` bytes.
+    /// Sites with the same line offset share storage; `None` means no display context was attached.
     #[serde(serialize_with = "serialize_opt_arc_string")]
     pub source_line: Option<Arc<String>>,
 }
 
+/// Serialize shared line storage as an ordinary nullable JSON string, without exposing `Arc`.
 fn serialize_opt_arc_string<S: Serializer>(
     value: &Option<Arc<String>>,
     serializer: S,
@@ -117,10 +168,16 @@ fn serialize_opt_arc_string<S: Serializer>(
 /// Statement span as a half-open byte range — not a path-bearing type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CostSpanJson {
+    /// Inclusive source byte offset.
     pub start: u32,
+    /// Exclusive source byte offset.
     pub end: u32,
 }
 
+/// Report the first path argument; reject stdin and invalid numeric thresholds before analysis.
+///
+/// Writes pretty JSON or human text to stdout. Configuration/lowering diagnostics determine the
+/// failure status; JSON serialization failure exits with `SOFTWARE`. Extra inputs are not visited.
 #[cfg(feature = "runner")]
 pub(super) fn cmd_cost(args: CostArgs) {
     if args.input.is_empty() || args.input[0] == "-" {
@@ -161,12 +218,27 @@ pub(super) fn cmd_cost(args: CostArgs) {
     }
 }
 
+/// Refuse cost reporting with `UNAVAILABLE` when package MIR support is not compiled in.
 #[cfg(not(feature = "runner"))]
 pub(super) fn cmd_cost(_args: CostArgs) {
     super::exit_runner_feature_unavailable("cost");
 }
 
-/// Compile a package to validated MIR and build the cost report.
+/// Lower a path-shaped package input and copy a self-contained report out of its MIR callback.
+///
+/// Relative inputs are made absolute. `locale` selects the reader override; `diagnostics_locale`
+/// selects message rendering independently. `None` delegates either choice to package policy.
+/// Uses `HirRust` as the configuration target, but requests MIR rather than source emission or
+/// backend-availability proof. Local imports are linked; external library calls remain
+/// provider-backed instead of incorporating library bodies. CLI planning receives no runtime
+/// arguments, so required operands can reject the request even though no entry is executed.
+/// A failed optional entry-source read only removes display context, not classified sites.
+///
+/// # Errors
+///
+/// Returns diagnostics for package/locale discovery, analysis, qualification, CLI planning,
+/// linking, specialization, device configuration, or MIR lowering/validation. Reads package
+/// sources and may evaluate compile-time expressions, but does not print or execute the entry.
 #[cfg(feature = "runner")]
 pub(crate) fn cost_report_for_input(
     input: &Path,
@@ -184,6 +256,8 @@ pub(crate) fn cost_report_for_input(
                 return Err(vec![*diag]);
             }
         };
+    // The callback's interner and MIR share an identity scope. Resolve names while both are
+    // borrowed, so the returned report needs neither the lowering arenas nor a live proof token.
     let (sites, names) = package::with_lowered_package_mir(&config, &input_path, |lowered| {
         let sites = cost_sites(&lowered.validated);
         let mut names = BTreeMap::new();
@@ -205,7 +279,19 @@ pub(crate) fn cost_report_for_input(
     ))
 }
 
-/// Build a report from already-walked sites (command path and tests).
+/// Build an owned report from sites and names belonging to the same lowered program.
+///
+/// The numeric threshold never hides F/U sites. All counts are recomputed after filtering.
+/// Sites sort by tag rank, hotness, function ID, and span; equal keys retain their input order.
+/// Function roll-ups sort by descending dominant class, optional name, then ID. `names` may omit
+/// synthetic functions. Missing either entry context argument suppresses both path and line.
+/// This is a pure transformation; it performs no I/O or validation of source identities.
+///
+/// # Panics
+///
+/// With overflow checks enabled, comparing numeric class exponents 254 or 255 can panic because
+/// the presentation rank adds two in `u8` arithmetic. Callers supplying synthetic sites must keep
+/// exponents at most 253.
 pub(crate) fn build_report(
     input: &Path,
     sites: Vec<CostSite>,
@@ -214,6 +300,8 @@ pub(crate) fn build_report(
     entry_file: Option<&str>,
     entry_source: Option<&str>,
 ) -> CostReport {
+    // Roll up only visible sites: otherwise the summary could claim a dominant class or counts
+    // that the report's site list does not contain. F/U survive the numeric threshold on purpose.
     let mut sites: Vec<_> = sites
         .into_iter()
         .filter(|site| site_visible(site, min_class))
@@ -246,7 +334,11 @@ pub(crate) fn build_report(
     }
 }
 
-/// Human report: legend, sorted sites, per-function roll-ups, package roll-up.
+/// Render the report's existing order as legend, sites, functions, and package roll-up.
+///
+/// Empty lists get explicit `(none)` markers. Control characters are removed from source-derived
+/// labels and paths on this text surface; JSON preserves them as escaped string contents.
+/// Returns newline-terminated text without writing it.
 pub(crate) fn render_human(report: &CostReport) -> String {
     let mut out = String::new();
     out.push_str(&report.legend);
@@ -299,12 +391,21 @@ pub(crate) fn render_human(report: &CostReport) -> String {
     out
 }
 
-/// Compact JSON (tests pin this form; CLI prints pretty).
+/// Serialize compact JSON for contract tests; unlike the CLI, adds no whitespace or final newline.
+///
+/// # Errors
+///
+/// Propagates `serde_json` serialization failures.
 #[cfg(test)]
 pub(crate) fn render_json_compact(report: &CostReport) -> Result<String, serde_json::Error> {
     serde_json::to_string(report)
 }
 
+/// Accept trimmed `C0` through `C3`, their lowercase forms, or bare digits 0 through 3.
+///
+/// # Errors
+///
+/// Returns a usage message for any other spelling, including the nonnumeric F/U tags.
 pub(crate) fn parse_min_class(raw: &str) -> Result<CostClass, String> {
     let normalized = raw.trim();
     let log10 = match normalized {
@@ -321,6 +422,7 @@ pub(crate) fn parse_min_class(raw: &str) -> Result<CostClass, String> {
     Ok(CostClass::from_log10(log10))
 }
 
+/// Keep nonnumeric side buckets even when a caller asks to hide cheap numeric sites.
 fn site_visible(site: &CostSite, min_class: CostClass) -> bool {
     match site.tag {
         CostTag::Class(class) => class.log10() >= min_class.log10(),
@@ -328,6 +430,8 @@ fn site_visible(site: &CostSite, min_class: CostClass) -> bool {
     }
 }
 
+/// Sort numeric tags by descending exponent, then U, then F; prefer hot sites within each tag.
+/// Function ID and ascending span endpoints break ties deterministically; exact ties stay stable.
 fn sort_sites(sites: &mut [CostSite]) {
     sites.sort_by(|left, right| {
         tag_rank(right.tag)
@@ -339,6 +443,7 @@ fn sort_sites(sites: &mut [CostSite]) {
     });
 }
 
+/// Order numeric classes above U and F without treating either side bucket as a numeric cost.
 fn tag_rank(tag: CostTag) -> u8 {
     match tag {
         CostTag::Class(class) => 2 + class.log10(),
@@ -347,6 +452,7 @@ fn tag_rank(tag: CostTag) -> u8 {
     }
 }
 
+/// Rank a rendered dominant class; missing or unparsable labels sort below numeric classes.
 fn class_rank_opt(tag: Option<&str>) -> u8 {
     tag.and_then(|name| name.strip_prefix('C'))
         .and_then(|digits| digits.parse::<u8>().ok())
@@ -354,6 +460,7 @@ fn class_rank_opt(tag: Option<&str>) -> u8 {
         .unwrap_or(0)
 }
 
+/// Resolve a roll-up's name and take its optional source definition from the first matching site.
 fn function_json(
     rollup: &CostFunctionRollup,
     sites: &[CostSite],
@@ -372,6 +479,7 @@ fn function_json(
     }
 }
 
+/// Sum already-filtered function buckets and choose the greatest numeric class across them.
 fn package_json(
     input: &Path,
     rollups: &[CostFunctionRollup],
@@ -408,6 +516,7 @@ fn package_json(
     }
 }
 
+/// Reverse the analysis layer's ascending buckets for descending report presentation.
 fn histogram_json(histogram: &[(CostClass, usize)]) -> Vec<CostHistogramBin> {
     histogram
         .iter()
@@ -419,6 +528,7 @@ fn histogram_json(histogram: &[(CostClass, usize)]) -> Vec<CostHistogramBin> {
         .collect()
 }
 
+/// Copy arena-independent site facts and attach only the optional entry-buffer display context.
 fn site_json(
     site: &CostSite,
     names: &BTreeMap<u32, String>,
@@ -444,15 +554,25 @@ fn site_json(
     }
 }
 
-/// Interns capped source lines so sites on one physical line share one copy.
+/// Cache lines by their start byte offset in one entry buffer, not by line text.
+///
+/// The cached ranges include the terminating newline's byte position for lookup, but the stored
+/// text excludes it. Each retained string is capped before allocation; repeated sites on a long
+/// line cannot multiply its retained text. Offsets refer only to the borrowed entry buffer, not a
+/// package-wide source map.
 struct SourceLineInterner<'a> {
+    /// Entry display path; context is suppressed unless `source` is also present.
     file: Option<&'a str>,
+    /// Raw entry buffer; `None` suppresses line/path context without dropping any cost sites.
     source: Option<&'a str>,
+    /// Shared, capped line prefixes keyed by byte offset, not by text content.
     by_start: HashMap<usize, Arc<String>>,
+    /// Discovered line intervals, including the newline position or the final end-of-buffer.
     ranges: Vec<(usize, usize)>,
 }
 
 impl<'a> SourceLineInterner<'a> {
+    /// Start without scanning the source; ranges and capped strings are discovered on demand.
     fn new(file: Option<&'a str>, source: Option<&'a str>) -> Self {
         Self {
             file,
@@ -462,6 +582,8 @@ impl<'a> SourceLineInterner<'a> {
         }
     }
 
+    /// Attach entry context only when both endpoints fit; this does not establish file provenance.
+    /// Neither frontmatter offsets nor imported-file identity are translated into this buffer.
     fn context(&mut self, site: &CostSite) -> (Option<String>, Option<Arc<String>>) {
         let (Some(file), Some(source)) = (self.file, self.source) else {
             return (None, None);
@@ -474,6 +596,7 @@ impl<'a> SourceLineInterner<'a> {
         (Some(file.to_owned()), Some(self.intern_line(source, start)))
     }
 
+    /// Reuse a cached physical line, or compute its bounds and retain only its capped prefix.
     fn intern_line(&mut self, source: &str, offset: usize) -> Arc<String> {
         for &(start, end) in &self.ranges {
             if offset >= start
@@ -491,6 +614,7 @@ impl<'a> SourceLineInterner<'a> {
     }
 }
 
+/// Find the line excluding its newline; clamp the offset and snap backward to a UTF-8 boundary.
 fn line_bounds(source: &str, offset: usize) -> (usize, usize) {
     let offset = snap_char_boundary(source, offset.min(source.len()));
     let start = source[..offset].rfind('\n').map_or(0, |i| i + 1);
@@ -500,6 +624,7 @@ fn line_bounds(source: &str, offset: usize) -> (usize, usize) {
     (start, end)
 }
 
+/// Snap an in-bounds byte offset backward so subsequent string slicing cannot split a character.
 fn snap_char_boundary(source: &str, mut offset: usize) -> usize {
     while offset > 0 && !source.is_char_boundary(offset) {
         offset -= 1;
@@ -507,6 +632,7 @@ fn snap_char_boundary(source: &str, mut offset: usize) -> usize {
     offset
 }
 
+/// Bound retained bytes without creating invalid UTF-8; truncation adds no ellipsis.
 fn capped_source_line(line: &str) -> &str {
     if line.len() <= SOURCE_LINE_CAP {
         return line;
@@ -518,10 +644,13 @@ fn capped_source_line(line: &str) -> &str {
     &line[..end]
 }
 
+/// Keep terminal control characters out of human-readable source labels and paths.
 fn strip_controls(input: &str) -> String {
     input.chars().filter(|ch| !ch.is_control()).collect()
 }
 
+/// Best-effort raw entry-file context; discovery/read failures do not invalidate the cost report.
+/// Frontmatter remains in this buffer, unlike the peeled source indexed by parser spans.
 fn entry_source_context(input: &Path) -> (Option<String>, Option<String>) {
     let Ok(spec) = package::discover_package(input) else {
         return (None, None);
@@ -533,6 +662,7 @@ fn entry_source_context(input: &Path) -> (Option<String>, Option<String>) {
     }
 }
 
+/// Render identity and classification on one line; retained source text is JSON-only.
 fn render_site_line(site: &CostSiteJson) -> String {
     let mut line = String::new();
     line.push_str(&site.tag);
@@ -561,6 +691,7 @@ fn render_site_line(site: &CostSiteJson) -> String {
     line
 }
 
+/// Omit zero side buckets and use `no sites` when no class or count can be displayed.
 fn render_rollup_body(
     dominant: Option<&str>,
     histogram: &[CostHistogramBin],
@@ -597,10 +728,12 @@ fn render_rollup_body(
     }
 }
 
+/// Encode the class exponent rather than estimating elapsed time or instruction count.
 fn class_name(class: CostClass) -> String {
     format!("C{}", class.log10())
 }
 
+/// Give numeric and side-bucket tags the same spelling on both report surfaces.
 fn tag_name(tag: CostTag) -> String {
     match tag {
         CostTag::F => "F".to_owned(),
@@ -609,6 +742,7 @@ fn tag_name(tag: CostTag) -> String {
     }
 }
 
+/// Translate the MIR origin enum to the versioned report's kebab-case labels.
 fn kind_name(kind: CostSiteKind) -> &'static str {
     match kind {
         CostSiteKind::Convert => "convert",
@@ -616,6 +750,7 @@ fn kind_name(kind: CostSiteKind) -> &'static str {
     }
 }
 
+/// Keep serialized family labels independent of Rust enum/debug spellings.
 fn family_name(family: CostFamily) -> &'static str {
     match family {
         CostFamily::Cast => "cast",
@@ -634,7 +769,14 @@ fn family_name(family: CostFamily) -> &'static str {
     }
 }
 
-/// Test helper: a convert site at `function` with the given tag.
+/// Make a synthetic site with the supplied classification, block zero, and no static size.
+///
+/// Uses `function + 100` for a source definition and `start..start + 10` for its span.
+///
+/// # Panics
+///
+/// With overflow checks enabled, panics if either addition exceeds `u32`; test callers must keep
+/// both inputs in range.
 #[cfg(test)]
 pub(crate) fn test_site(
     function: u32,
@@ -661,6 +803,7 @@ pub(crate) fn test_site(
     }
 }
 
+/// Return a fixed display-only fixture path; no file is created or required there.
 #[cfg(test)]
 pub(crate) fn test_input_path() -> std::path::PathBuf {
     std::path::PathBuf::from("/tmp/cost-fixture")

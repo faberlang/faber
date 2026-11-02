@@ -34,3 +34,121 @@ fn compile_analyzed_matches_compile() {
         );
     }
 }
+
+#[cfg(any(feature = "mir-metal", feature = "mir-sexp"))]
+const DEVICE_HELPER_SOURCE: &str = r#"+++
+locale = "en"
++++
+
+fn helper(f32 value) → f32 {
+    return value * 2.0
+}
+
+@ kernel
+@ public
+fn transform(f32 value) → f32 {
+    return helper(value)
+}
+"#;
+
+#[cfg(any(feature = "mir-metal", feature = "mir-sexp"))]
+fn device_mode_emit_targets() -> Vec<crate::codegen::Target> {
+    vec![
+        #[cfg(feature = "mir-metal")]
+        crate::codegen::Target::MirMetal,
+        #[cfg(feature = "mir-sexp")]
+        crate::codegen::Target::MirSexp,
+    ]
+}
+
+#[cfg(any(feature = "mir-metal", feature = "mir-sexp"))]
+fn assert_device_mode_host_call_rejected(result: &super::CompileResult) {
+    assert!(result.output.is_none(), "a required-device refusal must precede output");
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == Some("SEM008") && diagnostic.issue() == Some("nucleum_host_call") }),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[cfg(any(feature = "mir-metal", feature = "mir-sexp"))]
+#[test]
+fn device_mode_compile_analyzed_threads_policy_into_direct_emit() {
+    use super::DeviceMode;
+    for target in device_mode_emit_targets() {
+        let eligible = Session::new(
+            Config::default()
+                .with_target(target)
+                .with_device_mode(DeviceMode::Eligible),
+        );
+        let analysis = analyze_source(&eligible, "device-mode.fab", DEVICE_HELPER_SOURCE, AnalyzeRequest::default())
+            .unwrap_or_else(|diagnostics| panic!("{target:?}: {diagnostics:?}"));
+        let output = compile_analyzed(&eligible, "device-mode.fab", DEVICE_HELPER_SOURCE, analysis);
+        assert!(output.success(), "{target:?}: {:?}", output.diagnostics);
+        assert!(output.output.is_some(), "{target:?}");
+
+        let explicit = Session::new(
+            Config::default()
+                .with_target(target)
+                .with_device_mode(DeviceMode::Explicit),
+        );
+        let refused = compile(
+            &explicit,
+            "device-mode.fab",
+            DEVICE_HELPER_SOURCE,
+            ModuleCompileRequest::default(),
+        );
+        assert_device_mode_host_call_rejected(&refused);
+    }
+}
+
+#[cfg(all(feature = "hir-fhir", any(feature = "mir-metal", feature = "mir-sexp")))]
+#[test]
+fn device_mode_loaded_hir_obeys_consumer_policy_at_direct_emit() {
+    use super::DeviceMode;
+    let producer = Session::new(
+        Config::default()
+            .with_target(crate::codegen::Target::HirFhir)
+            .with_device_mode(DeviceMode::Eligible),
+    );
+    let analysis = analyze_source(&producer, "device-mode.fab", DEVICE_HELPER_SOURCE, AnalyzeRequest::default())
+        .unwrap_or_else(|diagnostics| panic!("eligible producer: {diagnostics:?}"));
+    let artifact = crate::hir::serialize::from_analyzed(&analysis, "device-mode-source", "device-mode.fab");
+    let bytes = radix_hir_fhir::encode(&artifact).expect("encode eligible HIR");
+    for target in device_mode_emit_targets() {
+        for mode in [DeviceMode::Explicit, DeviceMode::Eligible] {
+            let loaded = crate::hir::artifact::load_fhir(&bytes).expect("load eligible HIR");
+            let consumer = Session::new(Config::default().with_target(target).with_device_mode(mode));
+            let result = compile_analyzed(&consumer, "device-mode.fab", DEVICE_HELPER_SOURCE, loaded);
+            match mode {
+                DeviceMode::Explicit => assert_device_mode_host_call_rejected(&result),
+                DeviceMode::Eligible => {
+                    assert!(result.success(), "{target:?}: {:?}", result.diagnostics);
+                    assert!(result.output.is_some());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "mir-metal")]
+#[test]
+fn device_mode_compile_analyzed_inspection_honors_config_policy() {
+    use super::DeviceMode;
+    let config = Config::default()
+        .with_target(crate::codegen::Target::MirMetal)
+        .with_device_mode(DeviceMode::Eligible);
+    let output = crate::services::mir_output_for_source_with_config("device-mode.fab", DEVICE_HELPER_SOURCE, config);
+    assert!(output.is_ok(), "{output:?}");
+    let refused = crate::services::mir_output_for_source_with_config(
+        "device-mode.fab",
+        DEVICE_HELPER_SOURCE,
+        Config::default()
+            .with_target(crate::codegen::Target::MirMetal)
+            .with_device_mode(DeviceMode::Explicit),
+    );
+    assert!(refused.is_err());
+}

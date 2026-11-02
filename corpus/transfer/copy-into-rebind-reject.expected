@@ -1,2 +1,0 @@
-# a kernel parameter is a device buffer with no binding to rebind, so a whole-tensor `←` into a `mut` tensor parameter of a kernel is rejected; `⇇` is the one write.
-SEM057:mut_tensor_param_rebind

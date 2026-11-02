@@ -1,23 +1,29 @@
-//! Deterministic MIR text rendering.
+//! Human-readable inspection of the MIR storage model.
 //!
-//! The dump format is an inspection and regression surface for the MIR model,
-//! not a parser contract. It renders IDs, type IDs, layout IDs, blocks,
-//! statements, terminators, runtime intrinsics, aggregates, and option
-//! operations in stable storage order so `radix mir` output is comparable across
-//! runs. Symbol names are deliberately rendered as symbol IDs because this layer
-//! does not own interner presentation policy.
+//! [`dump_program`] borrows a [`MirProgram`] and builds an owned string for developer commands
+//! such as `faber mir` and regression assertions. It needs no interner, type arena, layout table,
+//! or validation context: symbols and semantic/layout references remain numeric IDs in their
+//! original namespaces. Their meaning still depends on the producer's matching companion tables.
 //!
-//! INVARIANTS
-//! ==========
-//! - Rendering follows MIR vector order; no sorting is applied by the dumper.
-//! - Numeric IDs are printed in their MIR namespace (`f`, `bb`, `_`, `%`, `v`).
-//! - The dump should expose structure and type identity without implying that
-//!   it is valid target code.
+//! Rendering follows function, declaration, block, statement, argument, and field vector order;
+//! it neither sorts IDs nor follows control-flow edges. Identical stored input renders identically,
+//! but equivalent programs with reordered storage or renumbered IDs need not have equal dumps.
+//! This is a lossy inspection view, not target code, a parser contract, or the FMIR wire format.
+//! Names, spans, much function metadata, and some operation payload details are absent.
+//!
+//! No validation or reference resolution occurs, so invalid MIR can still be inspected. Success
+//! does not establish well-formedness or backend support; `crate::validate` owns those structural
+//! checks, and consumers apply their own capability checks. This module only allocates text and
+//! temporary strings/vectors: it emits no diagnostics, writes no files, and executes no intrinsics.
+//! MIR nodes live in `crate::nodes` and storage traversal in `crate::visit`. HIR-to-MIR lowering's
+//! validated dump entry point is `lower::dump_analyzed_unit` in `radix-mir-lower`.
 
 use crate::MirGradientOp;
 use crate::text::{push_fmt, push_line};
 use crate::visit::MirVisitor;
 
+// Prefixes distinguish ID namespaces without looking up declarations or assigning display IDs.
+// Blocks, locals, and temps are function-local; computed value uses are scoped to their block.
 const DUMP_FUNCTION_PREFIX: &str = "f";
 const DUMP_BLOCK_PREFIX: &str = "bb";
 const DUMP_LOCAL_PREFIX: &str = "_";
@@ -35,9 +41,20 @@ use crate::{
 
 /// Render a MIR program into deterministic, human-readable inspection text.
 ///
-/// This is the public dump boundary used by developer commands and tests. It
-/// accepts already-built MIR and does not validate it; callers that need
-/// structural guarantees should run `validate_program` before dumping.
+/// The caller supplies already-built MIR; no validation token or companion arenas are required.
+/// The program is not mutated, references are not resolved, and malformed MIR produces text rather
+/// than structured errors. Call `crate::validate_program` separately when a validated program is
+/// required; dumping is not a substitute for that boundary.
+///
+/// Functions and their contents retain vector order, including unreachable blocks. An empty
+/// program returns an empty string. Otherwise each function ends with a newline and successive
+/// functions are separated by one blank line. Empty parameter/local/temporary sections are omitted.
+/// No files are written and runtime calls are described, not executed.
+///
+/// The view is incomplete: for example, value uses print `vN`, but assigned
+/// computations do not print their defining `MirValueId`; byte constants expose only length and
+/// regex constants omit flags. Equal text therefore does not prove equal MIR. The format is useful
+/// for inspection and pinned output tests, not round-trip serialization or persistent identity.
 #[must_use]
 pub fn dump_program(program: &MirProgram) -> String {
     let mut dumper = MirDumper { out: String::new() };
@@ -45,13 +62,23 @@ pub fn dump_program(program: &MirProgram) -> String {
     dumper.out
 }
 
+/// Per-call text accumulator; all semantic decisions remain in the borrowed nodes.
+///
+/// The visitor's program walker supplies function order. Overrides below own complete lines and
+/// recurse explicitly where needed, rather than letting default child walkers print a node twice.
 struct MirDumper {
+    /// Output collected so far; empty until the first function header is rendered.
     out: String,
 }
 
 impl MirVisitor for MirDumper {
+    /// Render signature types, nonempty declaration sections, and blocks without resolving names.
+    ///
+    /// `error_ty == None` omits the alternate-exit suffix; this says nothing about backend support.
+    /// Default declaration hooks are bypassed because their text belongs in these sections.
     fn visit_function(&mut self, function: &MirFunction) {
-        // `out` is empty only before the first function; separates functions.
+        // The previous function already ends in a newline; one more creates a blank separator
+        // without a leading blank line before the first function.
         if !self.out.is_empty() {
             self.out.push('\n');
         }
@@ -98,6 +125,10 @@ impl MirVisitor for MirDumper {
         self.out.push_str("}\n");
     }
 
+    /// Emit each stored block once, with its terminator after its statements.
+    ///
+    /// Successor IDs are printed as references, not visited, so loops cannot recurse through CFG
+    /// edges and unreachable blocks remain visible for debugging producers.
     fn visit_block(&mut self, block: &MirBlock) {
         push_line!(self.out, "  {}:", block_id(block.id));
         for stmt in &block.statements {
@@ -106,12 +137,14 @@ impl MirVisitor for MirDumper {
         self.visit_terminator(&block.terminator);
     }
 
+    /// Place one complete statement on an indented line, omitting its source span.
     fn visit_stmt(&mut self, stmt: &MirStatement) {
         self.out.push_str("    ");
         self.out.push_str(&stmt_kind(&stmt.kind));
         self.out.push('\n');
     }
 
+    /// Place one complete terminator on an indented line without walking successor blocks.
     fn visit_terminator(&mut self, terminator: &MirTerminator) {
         self.out.push_str("    ");
         self.out.push_str(&terminator_kind(&terminator.kind));
@@ -119,6 +152,9 @@ impl MirVisitor for MirDumper {
     }
 }
 
+/// Render a statement's explicit destination, computation, or call in operand storage order.
+///
+/// Destination-less calls still appear because discarding a result does not discard call effects.
 fn stmt_kind(kind: &MirStatementKind) -> String {
     match kind {
         MirStatementKind::Assign { place, value } => {
@@ -156,6 +192,11 @@ fn stmt_kind(kind: &MirStatementKind) -> String {
     }
 }
 
+/// Describe control-flow edges and exit values without checking that targets or types are valid.
+///
+/// `Return(None)` has no operand; try-calls retain both continuations and the error destination.
+/// Switch cases retain stored order. Even `ReturnThread`, rejected by structural validation, is
+/// printable so inspection does not hide a producer's unsupported intermediate shape.
 fn terminator_kind(kind: &MirTerminatorKind) -> String {
     match kind {
         MirTerminatorKind::Return(Some(value)) => format!("return {}", operand(value)),
@@ -214,12 +255,19 @@ fn terminator_kind(kind: &MirTerminatorKind) -> String {
     }
 }
 
+/// Prefix a result-producing call with its destination; `None` means no result is stored.
+///
+/// The empty prefix does not imply that the call returns unit or is free of effects.
 fn destination_prefix(destination: Option<&MirPlace>) -> String {
     destination
         .map(|place| format!("{} = ", place_fmt(place)))
         .unwrap_or_default()
 }
 
+/// Render a computation and its result type, but not its defining value ID or source span.
+///
+/// Operand value references use `vN` elsewhere; this abbreviated assignment view is not a complete
+/// definition/use listing and cannot reconstruct all `MirValue` fields.
 fn value_fmt(value: &MirValue) -> String {
     match &value.kind {
         MirValueKind::Operand(operand_value) => {
@@ -251,6 +299,7 @@ fn value_fmt(value: &MirValue) -> String {
     }
 }
 
+/// Describe an intrinsic, ordered arguments, and its declared return type without invoking it.
 fn runtime_call(call: &MirRuntimeCall) -> String {
     format!(
         "{}({}) -> {}",
@@ -260,6 +309,10 @@ fn runtime_call(call: &MirRuntimeCall) -> String {
     )
 }
 
+/// Retain aggregate kind, semantic/layout type identity, and the supplied field representation.
+///
+/// Struct/variant and closure-environment IDs stay explicit because field spelling alone cannot
+/// identify the constructed nominal value or capture environment.
 fn aggregate_fmt(aggregate: &MirAggregate) -> String {
     let kind = match aggregate.kind {
         MirAggregateKind::Tuple => "tuple".to_owned(),
@@ -289,6 +342,10 @@ fn aggregate_fmt(aggregate: &MirAggregate) -> String {
     )
 }
 
+/// Preserve ordered, named, and keyed field forms without sorting or resolving symbols.
+///
+/// Ordered fields use brackets; named/keyed fields use braces. Empty forms remain visible as `[]`
+/// or `{}`, though the latter does not distinguish empty named from empty keyed fields.
 fn aggregate_fields(fields: &MirAggregateFields) -> String {
     match fields {
         MirAggregateFields::Ordered(items) => {
@@ -318,6 +375,7 @@ fn aggregate_fields(fields: &MirAggregateFields) -> String {
     }
 }
 
+/// Mark spreads explicitly so an ordered aggregate does not look like ordinary element insertion.
 fn aggregate_item(item: &MirAggregateItem) -> String {
     match item {
         MirAggregateItem::Operand(value) => operand(value),
@@ -325,14 +383,19 @@ fn aggregate_item(item: &MirAggregateItem) -> String {
     }
 }
 
+/// Use the field's symbol ID rather than guessing a name from an unrelated interner.
 fn named_operand(field: &MirNamedOperand) -> String {
     format!("sym#{}: {}", field.name.0, operand(&field.value))
 }
 
+/// Keep key and value operand roles distinct within a keyed aggregate entry.
 fn key_value_operand(entry: &MirKeyValueOperand) -> String {
     format!("{} => {}", operand(&entry.key), operand(&entry.value))
 }
 
+/// Distinguish MIR function, semantic definition, closure environment, and operand callees.
+///
+/// Definition calls expose only the source definition ID; their type arguments are not printed.
 fn callee_fmt(callee: &MirCallee) -> String {
     match callee {
         MirCallee::Function(id) => function_id(*id),
@@ -347,10 +410,12 @@ fn callee_fmt(callee: &MirCallee) -> String {
     }
 }
 
+/// Join operands in evaluation/storage order; an empty slice contributes no argument text.
 fn operands(args: &[MirOperand]) -> String {
     args.iter().map(operand).collect::<Vec<_>>().join(", ")
 }
 
+/// Retain storage/value/constant namespaces without looking up a declaration or evaluating a read.
 fn operand(value: &MirOperand) -> String {
     match value {
         MirOperand::Place(place) => place_fmt(place),
@@ -360,6 +425,11 @@ fn operand(value: &MirOperand) -> String {
     }
 }
 
+/// Extend a local/temp base with projections in their stored order.
+///
+/// Variant and capture projections keep nominal/environment IDs so equal field symbols do not
+/// suggest equal storage. `Index` and `ProvenIndex` share a spelling: this view shows
+/// the addressed location, not whether bounds safety was proven.
 fn place_fmt(place: &MirPlace) -> String {
     let mut out = match place.base {
         MirPlaceBase::Local(id) => local_id(id),
@@ -394,6 +464,11 @@ fn place_fmt(place: &MirPlace) -> String {
     out
 }
 
+/// Describe literal kind and immediate data without interner or shape-table access.
+///
+/// Text/ASCII/regex payloads are symbol IDs; regex flags are omitted. Byte strings expose length
+/// only. Float debug formatting is inspection text, not a portable numeric serialization. For a
+/// shape-size constant, `axis == None` is printed explicitly and denotes total element count.
 fn constant(value: &MirConstant) -> String {
     match value {
         MirConstant::Int(value) => format!("const int {value}"),
@@ -414,6 +489,11 @@ fn constant(value: &MirConstant) -> String {
     }
 }
 
+/// Map every intrinsic variant to inspection text and selected embedded metadata.
+///
+/// Exhaustive matching makes a new intrinsic require a rendering decision, not an execution
+/// implementation here. Some rich payloads are summarized by counts or Rust debug text, so this
+/// spelling table must not be treated as a stable runtime ABI or complete serialization.
 fn intrinsic(value: &MirIntrinsic) -> String {
     match value {
         MirIntrinsic::Diagnostic(kind) => format!("diagnostic {}", diagnostic_kind(*kind)),
@@ -434,6 +514,10 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         MirIntrinsic::ReadLine => "read_line".to_owned(),
         MirIntrinsic::ReadAll => "read_all".to_owned(),
         MirIntrinsic::Cede => "cede".to_owned(),
+        MirIntrinsic::EligibilityScope(op) => match op {
+            crate::MirEligibilityScopeOp::Enter => "eligibility_scope enter".to_owned(),
+            crate::MirEligibilityScopeOp::Exit => "eligibility_scope exit".to_owned(),
+        },
         MirIntrinsic::DeviceBlock(op) => device_block_spelling(*op),
         MirIntrinsic::GpuBuiltin(builtin) => format!("gpu_builtin {}", builtin.spelling()),
         MirIntrinsic::CursorStream(cursor) if cursor.stepped => {
@@ -453,6 +537,8 @@ fn intrinsic(value: &MirIntrinsic) -> String {
             format!("tensor_shape_size {expression:?}")
         }
         MirIntrinsic::TensorLimes(policy) => format!("tensor_limes {}", edge_policy(policy)),
+        // Optional metadata is abbreviated, not a round-trip encoding: no term binder is
+        // rendered as 0, and the scan below uses 0 axes for an absent grouping description.
         MirIntrinsic::FilumReduce(op) => format!(
             "filum_reduce op={} form={} lane_width={} term_binder={} coordinates={}{}{}",
             op.op.name(),
@@ -492,6 +578,9 @@ fn intrinsic(value: &MirIntrinsic) -> String {
     }
 }
 
+/// Identify builtin policies or a custom policy's definition, remap, and optional transform.
+///
+/// A missing custom transform prints `none`; no policy or function is executed to form the text.
 fn edge_policy(policy: &crate::MirEdgePolicy) -> String {
     match policy {
         crate::MirEdgePolicy::Builtin(crate::MirBuiltinEdgePolicy::Clamp) => "clamp".to_owned(),
@@ -510,6 +599,7 @@ fn edge_policy(policy: &crate::MirEdgePolicy) -> String {
     }
 }
 
+/// Select the gradient-state action label used inside a runtime intrinsic description.
 fn gradient_op(op: MirGradientOp) -> &'static str {
     match op {
         MirGradientOp::Create => "create",
@@ -519,6 +609,10 @@ fn gradient_op(op: MirGradientOp) -> &'static str {
     }
 }
 
+/// Expose option construction, tests, unwrap posture, and explicit fallback/chain operands.
+///
+/// A coalesce fallback is rendered as supplied; this function neither evaluates it nor infers its
+/// eagerness from the text. `MirOptionOp::None` is an option operation, not a missing dump field.
 fn option_op(op: &MirOptionOp) -> String {
     match op {
         MirOptionOp::None => "none".to_owned(),
@@ -537,6 +631,7 @@ fn option_op(op: &MirOptionOp) -> String {
     }
 }
 
+/// Distinguish checked assertions from assumed-valid unwraps without validating either claim.
 fn option_unwrap_mode(mode: MirOptionUnwrapMode) -> &'static str {
     match mode {
         MirOptionUnwrapMode::Assert => "assert",
@@ -544,6 +639,7 @@ fn option_unwrap_mode(mode: MirOptionUnwrapMode) -> &'static str {
     }
 }
 
+/// Describe the field, variant field, index, or call performed by an option-chain link.
 fn option_chain_link(link: &MirOptionChainLink) -> String {
     match link {
         MirOptionChainLink::Field(field) => format!(".sym#{}", field.0),
@@ -557,6 +653,7 @@ fn option_chain_link(link: &MirOptionChainLink) -> String {
     }
 }
 
+/// Retain the MIR diagnostic operation's label rather than choosing localized output text.
 fn diagnostic_kind(kind: MirDiagnosticKind) -> &'static str {
     match kind {
         MirDiagnosticKind::Nota => "nota",
@@ -566,6 +663,10 @@ fn diagnostic_kind(kind: MirDiagnosticKind) -> &'static str {
     }
 }
 
+/// Retain conversion flavor, source/target types, hints, recovery operand, and struct defaults.
+///
+/// Empty hint/default lists and `recovery == None` omit their suffixes. Supplied hints/defaults
+/// retain vector order, including the order of fields within each nominal default record.
 fn conversion_intrinsic(conversion: &MirConversion) -> String {
     let params = if conversion.params.is_empty() {
         String::new()
@@ -617,6 +718,7 @@ fn conversion_intrinsic(conversion: &MirConversion) -> String {
     )
 }
 
+/// Distinguish cast, runtime, and proven conversion paths without rechecking their legality.
 fn conversion_flavor(flavor: MirConversionFlavor) -> &'static str {
     match flavor {
         MirConversionFlavor::Cast => "cast",
@@ -625,6 +727,7 @@ fn conversion_flavor(flavor: MirConversionFlavor) -> &'static str {
     }
 }
 
+/// Give math primitives tensor-specific labels so elementwise and scalar calls stay distinct.
 fn tensor_math_dump_name(function: radix_types::MirMathFunction) -> &'static str {
     use radix_types::MirMathFunction;
     match function {
@@ -640,6 +743,7 @@ fn tensor_math_dump_name(function: radix_types::MirMathFunction) -> &'static str
     }
 }
 
+/// Give the same math primitive set scalar-specific labels, independent of tensor spellings.
 fn scalar_math_dump_name(function: radix_types::MirMathFunction) -> &'static str {
     use radix_types::MirMathFunction;
     match function {
@@ -655,6 +759,10 @@ fn scalar_math_dump_name(function: radix_types::MirMathFunction) -> &'static str
     }
 }
 
+/// Name each collection operation explicitly, delegating parameterized math to its own labels.
+///
+/// These are current inspection spellings, including mixed hyphens/underscores, not locale surface
+/// names. Keep the match exhaustive so new operations cannot disappear behind a fallback label.
 fn collection_op(op: MirCollectionOp) -> &'static str {
     match op {
         MirCollectionOp::ArrayAdd => "array_add",
@@ -792,6 +900,10 @@ fn collection_op(op: MirCollectionOp) -> &'static str {
     }
 }
 
+/// Render kernel providers by module name, and package providers by symbol-ID path.
+///
+/// Empty package module paths omit the separator. Kernel providers take their module from the kind
+/// payload and do not print the package module vector; neither form resolves a provider or host.
 fn provider_intrinsic(provider: &MirProvider) -> String {
     match provider.kind {
         MirProviderKind::Package => {}
@@ -812,6 +924,7 @@ fn provider_intrinsic(provider: &MirProvider) -> String {
     }
 }
 
+/// Use familiar operator tokens where unambiguous, retaining words for logical/coalesce operators.
 fn binop(op: MirBinOp) -> &'static str {
     match op {
         MirBinOp::Add => "+",
@@ -836,6 +949,7 @@ fn binop(op: MirBinOp) -> &'static str {
     }
 }
 
+/// Select unary operation labels without inferring scalar width or target instructions.
 fn unop(op: MirUnOp) -> &'static str {
     match op {
         MirUnOp::Neg => "neg",
@@ -853,6 +967,10 @@ fn unop(op: MirUnOp) -> &'static str {
     }
 }
 
+/// Always print semantic type identity; append a layout ID only when one is present.
+///
+/// `None` means this MIR type carries no layout handle, not that this renderer should infer one.
+/// Neither handle is dereferenced or checked against an arena.
 fn ty(value: MirType) -> String {
     match value.layout_id() {
         Some(layout) => format!("ty#{} layout#{}", value.semantic_id().0, layout.0),
@@ -860,30 +978,39 @@ fn ty(value: MirType) -> String {
     }
 }
 
+/// Render a program-local function ID, preserving its number rather than its storage position.
 fn function_id(id: MirFunctionId) -> String {
     format!("{DUMP_FUNCTION_PREFIX}{}", id.0)
 }
 
+/// Render a closure-environment ID without consulting environment layout metadata.
 fn closure_env_id(id: MirClosureEnvironmentId) -> String {
     format!("env{}", id.0)
 }
 
+/// Render a function-local block ID, including sparse or unresolved target references.
 fn block_id(id: MirBlockId) -> String {
     format!("{DUMP_BLOCK_PREFIX}{}", id.0)
 }
 
+/// Render a function-local addressable local slot without its optional source name.
 fn local_id(id: MirLocalId) -> String {
     format!("{DUMP_LOCAL_PREFIX}{}", id.0)
 }
 
+/// Render a function-local temporary slot distinctly from locals and computed value IDs.
 fn temp_id(id: MirTempId) -> String {
     format!("{DUMP_TEMP_PREFIX}{}", id.0)
 }
 
+/// Render a computed value reference; this spelling does not prove same-block availability.
 fn value_id(id: MirValueId) -> String {
     format!("{DUMP_VALUE_PREFIX}{}", id.0)
 }
 
+/// Preserve device-block enter/exit/delivery posture without performing synchronization.
+///
+/// Enter handlers use the current `bN` spelling, distinct from ordinary CFG targets' `bbN`.
 fn device_block_spelling(op: MirDeviceBlockOp) -> String {
     match op {
         MirDeviceBlockOp::Enter { omnia, handler } => {

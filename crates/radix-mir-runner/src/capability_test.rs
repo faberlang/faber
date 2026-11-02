@@ -146,7 +146,7 @@ fn every_runtime_family_has_a_runner_ledger_status() {
     // family) is a deliberate change visible in this test and in
     // docs/factory/stepper-alignment/stepper-runtime-ledger.md.
     use RunnerDispatchStatus::*;
-    let expected: [(MirRuntimeAbiFamily, RunnerDispatchStatus); 25] = [
+    let expected: [(MirRuntimeAbiFamily, RunnerDispatchStatus); 26] = [
         (MirRuntimeAbiFamily::RuntimeDiagnostic, Implement),
         (MirRuntimeAbiFamily::RuntimeAssert, Implement),
         (MirRuntimeAbiFamily::RuntimeFormat, Implement),
@@ -158,6 +158,7 @@ fn every_runtime_family_has_a_runner_ledger_status() {
         (MirRuntimeAbiFamily::RuntimeProvider, HostDelegate),
         (MirRuntimeAbiFamily::RuntimeCede, Implement),
         (MirRuntimeAbiFamily::RuntimeDeviceBlock, Implement),
+        (MirRuntimeAbiFamily::RuntimeEligibilityScope, Implement),
         (MirRuntimeAbiFamily::RuntimeCursorStream, Implement),
         (MirRuntimeAbiFamily::RuntimeSermo, Implement),
         // S5-U1: gradient handles dispatch in-process via runtime.rs
@@ -186,8 +187,8 @@ fn every_runtime_family_has_a_runner_ledger_status() {
     ];
     assert_eq!(
         expected.len(),
-        25,
-        "ledger must cover all twenty-five runtime families"
+        26,
+        "ledger must cover all twenty-six runtime families"
     );
     for (family, want) in expected {
         assert_eq!(

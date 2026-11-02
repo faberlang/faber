@@ -1,23 +1,38 @@
-//! Canonical Faber format entry: analyze + HIR re-emit.
+//! Analyze, re-emit, and check Faber source for the format/convert workflow.
 //!
-//! The reader-locale system has no single canonical language surface, only
-//! locale surfaces. This HIR-backed Faber re-emitter is shared by `faber
-//! format` and `faber convert` with source and output packs kept separate.
+//! Input arrives as source text, a display/path name, a source session, and a separately chosen
+//! output locale pack. Names that identify existing files may prepare package/import contracts
+//! and read companion files; other names retain the single-module contract. The prepared session
+//! preserves authored constants and selects the Faber target so analysis does not replace authored
+//! compile-time bodies with evaluated values. Semantic analysis, not this file, constructs HIR.
 //!
-//! Owns the format-compilation workflow. Delegates lexing, parsing, and
-//! analysis to their respective subsystems; this module integrates them and
-//! produces Faber output. Does not own emit internals.
+//! Re-emission consumes coherent analyzed HIR, its type/interner arenas, and normalized
+//! presentation witnesses. Resolver spellings keep imported nominal/contract names and generated
+//! companions printable. The emitter owns text layout and keyword spelling; this file owns
+//! preparation, side-table handoff, and acceptance of its output.
+//!
+//! Before returning text, the full workflow analyzes it under the output pack and compares
+//! variant spellings, selected authored-type facts, and the canonical HIR fingerprint from
+//! sibling `meaning`. A subsequent parse-only inventory check detects counted constructs lost
+//! in HIR lowering. These are preservation gates, not a general proof of runtime equivalence;
+//! expression-owned type sites are count-only and field sites are omitted from the type gate.
+//!
+//! Preparation, analysis, or emission failure returns diagnostics without output; preservation
+//! refusals use `CODEGEN006`. This file does not write formatted files, print diagnostics, or
+//! launch tools. Product callers decide whether to write the returned source. The loose
+//! `emit_from_analyzed` entry deliberately bypasses preparation, presentation, and revalidation.
 
 use crate::codegen::{CodegenError, Target};
 use crate::driver::source_inventory::{LostConstruct, lost as lost_constructs, parse_inventory};
 use crate::driver::{
-    AnalyzeRequest, AnalyzedModule, Session, adjust_diagnostic_lines_for_body, analyze_source, peel_raw_source,
+    AnalyzeRequest, AnalyzedModule, PackageKernelTemplateAdmissions, Session, adjust_diagnostic_lines_for_body,
+    analyze_source_with_kernel_template_admissions, peel_raw_source,
 };
 use crate::locale::{KeywordSurface, LocalePack, latin_locale_pack};
 use crate::program::compile::prepare_program_module_for_name;
 use crate::{Diagnostic, FaberOutput};
 use handroll::FxHashMap;
-use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_function};
+use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_function, walk_item};
 use radix_hir::{
     HirExpression, HirExpressionKind, HirItem, HirItemKind, HirOwnerRef, HirTypeForm, HirTypeFormArg, HirTypeFormHead,
     HirTypeSlot,
@@ -25,18 +40,29 @@ use radix_hir::{
 use radix_syntax::TypeFormLevel;
 use radix_types::{AppliedArg, BitsWidth, Primitive, Type, TypeId};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
-/// Output and diagnostics from one Faber HIR re-emission invocation.
+/// Owned output and diagnostics from one checked Faber re-emission invocation.
+///
+/// Use `success` rather than diagnostic emptiness: warnings do not prevent success, while a
+/// result without output is failure even if its diagnostic vector is empty. Public field
+/// construction does not enforce the workflow's preservation checks.
 #[derive(Debug)]
 pub struct FaberReemitResult {
-    /// Faber source when emission succeeded.
+    /// Checked source from the full workflow; `None` means preparation, analysis, emission,
+    /// or a preservation gate failed. No partial source is returned on those paths.
     pub output: Option<FaberOutput>,
-    /// Ordered diagnostics accumulated across compiler phases.
+    /// Input-analysis diagnostics in their existing order, optionally followed by an emission
+    /// or preservation refusal. Successful output reanalysis does not append its diagnostics;
+    /// an empty vector alone is not proof of successful output.
     pub diagnostics: Vec<Diagnostic>,
 }
 
 impl FaberReemitResult {
-    /// Return true when emission produced output and no error diagnostics remain.
+    /// Return true only when output is present and no diagnostic has error severity.
+    ///
+    /// Empty diagnostics permit success only with output; warnings and info do not block it.
+    /// This inspects the result fields without rerunning analysis or preservation checks.
     pub fn success(&self) -> bool {
         self.output.is_some()
             && !self
@@ -49,33 +75,54 @@ impl FaberReemitResult {
 /// Analyze source under `source_session` and re-emit it through `emit_pack`.
 ///
 /// The source session owns peeling, lexing, parsing, imports, semantic
-/// analysis, and HIR construction. The emit pack is used only for the Faber
-/// keyword surface and for revalidation of the emitted body.
+/// analysis, and HIR construction. `emit_pack` selects the keyword surface and the reader for
+/// emitted-text reanalysis and inventory parsing; it need not match the source locale.
+///
+/// `source` is the complete input document, including any frontmatter. `name` supplies
+/// diagnostic context and, when it names an existing file, package/import resolution context.
+/// The workflow preserves authored constants and selects the Faber target in its prepared
+/// session, normalizes presentation witnesses, and carries imported/generated spellings into
+/// the emitter.
+/// It does not write output, print diagnostics, or launch external tools; source preparation
+/// may inspect package files and populate session memos.
+///
+/// # Errors
+///
+/// Failure is represented by `output: None` and diagnostics, not a `Result`. Preparation and
+/// analysis failures return directly; emitter failures append a codegen diagnostic. Reanalysis,
+/// spelling/type/HIR differences, and inventory loss append a `CODEGEN006` refusal. Success
+/// retains input-analysis diagnostics but not warnings from successful output reanalysis.
 #[must_use]
 pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str, source: &str) -> FaberReemitResult {
-    // Path-shaped names enter the program/discovery helper; in-memory names
-    // keep empty contracts. Module analysis itself never walks the filesystem.
+    // Discovery runs only for names that identify existing files: those may carry package
+    // export context. Other names keep empty contracts; analysis still covers this module only.
     let prepared = match prepare_program_module_for_name(name, source, source_session) {
         Ok(prepared) => prepared,
-        Err(diagnostic) => return FaberReemitResult { output: None, diagnostics: vec![*diagnostic] },
+        Err(diagnostic) => {
+            return FaberReemitResult { output: None, diagnostics: vec![*diagnostic] };
+        }
     };
     let mut session = prepared.session;
-    // Re-emit prints the author's text: constant expressions stay unfolded
-    // (F9 ruling 31), here and in the revalidation session cloned from this one.
+    // Preserve expressions rather than their folded values: the output check clones this
+    // session and must compare the same authored forms on both sides.
     session.config.keep_authored_constants = true;
     // Re-emission is the HirFaber path whichever session the caller passed:
     // the driver evaluates `comptime` bodies only for other targets, and a
     // block-level body keeps no authored copy, so evaluating here would print
     // its literal value in place of the author's body.
     session.config.target = Target::HirFaber;
-    let mut analysis = match analyze_source(
+    let admissions = package_kernel_template_admissions(&session, name, source);
+    let mut analysis = match analyze_source_with_kernel_template_admissions(
         &session,
         name,
         source,
         AnalyzeRequest { cli_program: None, contract: prepared.contract },
+        &admissions,
     ) {
         Ok(analysis) => analysis,
-        Err(diagnostics) => return FaberReemitResult { output: None, diagnostics },
+        Err(diagnostics) => {
+            return FaberReemitResult { output: None, diagnostics };
+        }
     };
 
     // Reconcile finalized HIR witnesses before the emitter indexes authored
@@ -102,8 +149,14 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
             .resolver
             .generated_companion_spellings(&analysis.interner),
     );
+    by_def.extend(imported_contract_spellings(
+        &analysis.hir,
+        &analysis.resolver,
+        &analysis.interner,
+    ));
     match crate::codegen::faber::FaberCodegen::new(&analysis.types, &analysis.interner)
         .with_imported_spellings(&imported_spellings.by_type, &by_def, &imported_spellings.by_def_pattern)
+        .with_kernel_head_normalization(session.config.normalize_kernel_heads)
         .generate(
             &analysis.hir,
             &analysis.presentation,
@@ -134,11 +187,96 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
     }
 }
 
+/// Carry a package module's own exported declarations into format analysis.
+///
+/// Package analysis supplies this same export surface before its per-module
+/// orphan check. A path outside a manifest-backed package, or malformed
+/// source from which no surface can be recovered, keeps the empty fail-closed
+/// admission used by ordinary single-module analysis.
+fn package_kernel_template_admissions(session: &Session, name: &str, source: &str) -> PackageKernelTemplateAdmissions {
+    let path = Path::new(name);
+    if !path.is_file() || crate::program::find_package_root_with_session(session, path).is_none() {
+        return PackageKernelTemplateAdmissions::default();
+    }
+
+    let Ok(peeled) = peel_raw_source(name, source) else {
+        return PackageKernelTemplateAdmissions::default();
+    };
+    let mut diagnostics = Vec::new();
+    let mut locale_candidates = Vec::new();
+    let Ok(parsed) = super::super::parse_frontend_source_deferring_locale(
+        session,
+        name,
+        &peeled,
+        &mut diagnostics,
+        &mut locale_candidates,
+    ) else {
+        return PackageKernelTemplateAdmissions::default();
+    };
+    let exports = crate::program::program_export_surface(&parsed.program, &parsed.interner);
+    PackageKernelTemplateAdmissions::from_export_surface(&exports)
+}
+
+/// Collect the reader-visible spellings of imported contracts appearing in
+/// declaration bounds. Contract refs carry only definition identities, while
+/// the ordinary HIR name table contains definitions owned by this module; an
+/// imported contract would otherwise fall through to the synthetic `def_N`
+/// spelling.
+fn imported_contract_spellings(
+    hir: &radix_hir::HirModule,
+    resolver: &crate::semantic::Resolver,
+    interner: &crate::lexer::Interner,
+) -> FxHashMap<radix_hir::DefId, String> {
+    // Resolver/interner identities must stay paired while collecting otherwise unnameable
+    // contract references from the declaration-bound positions visited below.
+    struct Collector<'a> {
+        resolver: &'a crate::semantic::Resolver,
+        interner: &'a crate::lexer::Interner,
+        spellings: FxHashMap<radix_hir::DefId, String>,
+    }
+
+    impl Collector<'_> {
+        /// Missing resolver entries contribute no spelling; the emitter retains its normal
+        /// fallback rather than inventing a name for an unknown definition.
+        fn add_contracts(&mut self, contracts: &[radix_types::ContractRef]) {
+            for contract in contracts {
+                if let Some(symbol) = self.resolver.get_symbol(contract.contract) {
+                    self.spellings
+                        .insert(contract.contract, self.interner.resolve(symbol.name).to_owned());
+                }
+            }
+        }
+    }
+
+    impl HirVisitor for Collector<'_> {
+        // Implementation clauses are carried on structs, separate from generic bounds.
+        fn visit_item(&mut self, item: &HirItem) {
+            if let HirItemKind::Struct(strukt) = &item.kind {
+                self.add_contracts(&strukt.implements);
+            }
+            walk_item(self, item);
+        }
+
+        // The default type-parameter walker does not expose these contract refs as names.
+        fn visit_type_param(&mut self, type_param: &radix_hir::HirTypeParam) {
+            if let radix_hir::HirTypeParamConstraint::Implet(contracts) = &type_param.constraint {
+                self.add_contracts(contracts);
+            }
+            self.visit_def(type_param.def_id, type_param.name);
+        }
+    }
+
+    let mut collector = Collector { resolver, interner, spellings: FxHashMap::default() };
+    collector.visit_program(hir);
+    collector.spellings
+}
+
 /// Refuse output that drops a source construct HIR cannot represent.
 ///
 /// Counts top-level statements and test-suite members in the source and in the
-/// emitted text and fails when any count shrinks. Both sides are parsed, never
-/// analyzed, so the check sees surface structure that HIR lowering discards.
+/// emitted text and fails when any count shrinks. Extra occurrences are allowed by this check;
+/// it is not an AST-equivalence comparison. Both sides are parsed, never analyzed, so the check
+/// sees surface structure that HIR lowering discards.
 /// The source side uses the prepared session (source locale); the output side
 /// uses the emit pack, as revalidation does.
 ///
@@ -183,7 +321,11 @@ fn check_structure(
 }
 
 /// `CODEGEN006` / `ast_construct_dropped`: the emitted text carries fewer of a
-/// construct than the source, so nothing is written.
+/// construct than the source, so the caller withholds output.
+///
+/// Attaches all losses as named facts and locates the first with peeled-body byte coordinates
+/// plus a physical-document line adjustment. If peeling fails, only the filename is attached;
+/// the helper itself never writes files.
 fn structure_loss(name: &str, source: &str, first: &LostConstruct, all: &[LostConstruct]) -> Diagnostic {
     let location = if first.suite.is_empty() {
         String::new()
@@ -228,17 +370,28 @@ fn structure_loss(name: &str, source: &str, first: &LostConstruct, all: &[LostCo
 }
 
 /// Re-analyze emitted Faber and compare the source facts that the emitter must
-/// preserve. The emitted body is prepared again so path-shaped names rebuild
+/// preserve. The emitted body is prepared again so names identifying existing files rebuild
 /// their import contract instead of reusing the input analysis.
 ///
 /// The incoming reader pack is made explicit for this pass. The first analysis
 /// may have selected a source frontmatter pack, while the output is written in
-/// the caller-selected pack captured by `emit_pack`.
+/// the caller-selected pack captured by `emit_pack`. `input` must be the coherent input analysis
+/// whose presentation witnesses were already normalized. The caller supplies the authored-
+/// constant/Faber-target configuration; this helper clones it and changes only the reader pack.
+/// Both analyses resolve symbols/types through their own arenas, never by comparing raw IDs.
+///
+/// Variant paths compare as spelling multisets. Named/local authored type sites compare by
+/// structural owner and slot; extra output keys are allowed for materialized inferred signatures.
+/// Expression or unresolved owners compare counts, and field slots are skipped. The final
+/// canonical HIR fingerprint checks a broader representation, not runtime behavior. Preparation
+/// may read imports/package context; no output is written or printed. Output-analysis warnings
+/// are discarded on success.
 ///
 /// # Errors
 ///
-/// Returns `CODEGEN006` when the emitted body cannot be analyzed or when an
-/// authored source fact differs from the input analysis.
+/// Returns one boxed `CODEGEN006` diagnostic for preparation/reanalysis failure, variant-path
+/// divergence, selected authored-type differences, or the first canonical HIR difference.
+/// This does not run the parse-inventory check; the full workflow runs it afterward.
 pub(crate) fn revalidate_emitted_output(
     session: &Session,
     name: &str,
@@ -263,11 +416,13 @@ pub(crate) fn revalidate_emitted_output(
             None,
         ))
     })?;
-    let reanalysis = analyze_source(
+    let admissions = package_kernel_template_admissions(&prepared.session, name, emitted);
+    let reanalysis = analyze_source_with_kernel_template_admissions(
         &prepared.session,
         name,
         emitted,
         AnalyzeRequest { cli_program: None, contract: prepared.contract },
+        &admissions,
     );
     let mut reanalysis = match reanalysis {
         Ok(reanalysis) if reanalysis.diagnostics.iter().any(Diagnostic::is_error) => {
@@ -332,9 +487,9 @@ pub(crate) fn revalidate_emitted_output(
         )));
     }
 
-    // D8.9: the formatter never changes meaning. The narrower checks above
-    // name the known emitter-debt families; this one proves the whole
-    // analyzed program is unchanged.
+    // Keep spelling/type refusals above this broader HIR comparison so known presentation
+    // differences get precise issues. Canonicalization removes analysis-local identities and
+    // recognized representation aliases; only the remaining canonical HIR is compared here.
     let expected_meaning = super::meaning::meaning_fingerprint(input);
     let actual_meaning = super::meaning::meaning_fingerprint(&reanalysis);
     if let Some(difference) = super::meaning::first_meaning_difference(&expected_meaning, &actual_meaning) {
@@ -344,7 +499,8 @@ pub(crate) fn revalidate_emitted_output(
 }
 
 /// `CODEGEN006` / `hir_meaning_diverged`: the emitted program analyzes to a
-/// different HIR than the input, so the formatter refuses to write it.
+/// different canonical HIR fingerprint than the input, so the caller withholds output.
+/// The first difference carries a segment and excerpts, not a reconstructed source span.
 fn meaning_divergence(name: &str, difference: &super::meaning::MeaningDifference) -> Diagnostic {
     Diagnostic::error(format!(
         "canonical Faber output failed re-validation: the emitted program means something else; first difference in {}: expected `{}`, emitted `{}`",
@@ -366,16 +522,25 @@ fn meaning_divergence(name: &str, difference: &super::meaning::MeaningDifference
 /// per slot rather than by a false cross-analysis HIR id.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct AuthoredTypeFormFingerprint {
+    /// Structural owner/slot to form signature; one value per key, with later inserts replacing
+    /// earlier ones. Ordered keys make comparisons independent of hash iteration order.
     keyed: BTreeMap<String, String>,
+    /// Counts by slot (or unresolved-definition slot); no form signature is retained here.
     unkeyed: BTreeMap<String, usize>,
 }
 
 impl AuthoredTypeFormFingerprint {
+    /// Count keyed sites plus all unkeyed occurrences for diagnostic context, not equivalence.
     fn total(&self) -> usize {
         self.keyed.len() + self.unkeyed.values().sum::<usize>()
     }
 }
 
+/// Extract the subset of authored type facts that can be matched across two fresh analyses.
+///
+/// Field forms are omitted. Resolvable definition owners retain form signatures; expression
+/// owners and definitions without a structural path retain counts only. This intentionally
+/// avoids treating analysis-local IDs as cross-analysis identities.
 fn authored_type_form_fingerprint(analysis: &AnalyzedModule) -> AuthoredTypeFormFingerprint {
     let owners = StructuralOwnerIndex::build(&analysis.hir, &analysis.interner);
     let mut fingerprint = AuthoredTypeFormFingerprint::default();
@@ -404,7 +569,7 @@ fn authored_type_form_fingerprint(analysis: &AnalyzedModule) -> AuthoredTypeForm
             }
             HirOwnerRef::Hir(_) => {
                 // HIR ids are analysis-local. Expression-owned sites are
-                // therefore count-only per slot, as required by §10.
+                // therefore count-only per slot, rather than matched by unstable node IDs.
                 *fingerprint.unkeyed.entry(slot).or_default() += 1;
             }
         }
@@ -412,12 +577,18 @@ fn authored_type_form_fingerprint(analysis: &AnalyzedModule) -> AuthoredTypeForm
     fingerprint
 }
 
+/// Cross-analysis location for a definition, derived from traversal and source spellings.
 #[derive(Debug, Clone)]
 enum StructuralOwner {
+    /// Named declaration path, including the class/interface prefix for methods.
     Named(String),
+    /// Value binding distinguished from same-name bindings by its per-function occurrence.
     Local {
+        /// Enclosing function, entry, or closure path.
         function: String,
+        /// Resolved source spelling, not a raw `Symbol` handle.
         name: String,
+        /// Zero-based occurrence among bindings of this name within the function frame.
         ordinal: usize,
     },
 }
@@ -431,26 +602,39 @@ impl std::fmt::Display for StructuralOwner {
     }
 }
 
+/// Traversal-local counters: nested functions/closures must not consume their parent's ordinals.
 #[derive(Debug)]
 struct FunctionOwnerFrame {
+    /// Structural path used as the prefix of local owner keys.
     path: String,
+    /// Next occurrence ordinal per value-binding spelling.
     occurrences: BTreeMap<String, usize>,
+    /// Next zero-based closure ordinal in this frame.
     closures: usize,
 }
 
+/// Map definition IDs in one HIR snapshot to reproducible spelling/occurrence paths.
+///
+/// The visitor handles declaration contexts explicitly so methods and entry bindings cannot
+/// be mistaken for top-level locals. It is an identity aid, not a resolver or scope checker.
 struct StructuralOwnerIndex<'a> {
+    /// Interner paired with the traversed HIR.
     interner: &'a crate::lexer::Interner,
+    /// Definition-local lookup whose values may be compared across separate analyses.
     owners: FxHashMap<crate::hir::DefId, StructuralOwner>,
+    /// Active lexical function/closure frames; empty outside executable bodies/signatures.
     functions: Vec<FunctionOwnerFrame>,
 }
 
 impl<'a> StructuralOwnerIndex<'a> {
+    /// Walk one coherent HIR/interner pair; traversal order defines shadowing/closure ordinals.
     fn build(hir: &crate::hir::HirModule, interner: &'a crate::lexer::Interner) -> Self {
         let mut index = Self { interner, owners: FxHashMap::default(), functions: Vec::new() };
         index.visit_program(hir);
         index
     }
 
+    /// Bracket signature/body traversal with independent binding and closure counters.
     fn visit_function_in_context(&mut self, path: String, function: &crate::hir::HirFunction) {
         self.functions
             .push(FunctionOwnerFrame { path, occurrences: BTreeMap::new(), closures: 0 });
@@ -458,12 +642,14 @@ impl<'a> StructuralOwnerIndex<'a> {
         self.functions.pop();
     }
 
+    /// Use `<module>` only when no function frame is active, such as a top-level initializer.
     fn current_function_path(&self) -> String {
         self.functions
             .last()
             .map_or_else(|| "<module>".to_owned(), |frame| frame.path.clone())
     }
 
+    /// Prefix method paths with the owning class and visit annotations before its function body.
     fn visit_struct_method(&mut self, parent: &str, method: &crate::hir::HirMethod) {
         let path = format!("{parent}.{}", self.interner.resolve(method.func.name));
         self.owners
@@ -476,6 +662,7 @@ impl<'a> StructuralOwnerIndex<'a> {
 }
 
 impl HirVisitor for StructuralOwnerIndex<'_> {
+    /// Give entry bindings their own frame so their ordinals cannot collide with declarations.
     fn visit_program(&mut self, program: &crate::hir::HirModule) {
         for item in &program.items {
             self.visit_item(item);
@@ -494,6 +681,8 @@ impl HirVisitor for StructuralOwnerIndex<'_> {
         }
     }
 
+    /// Establish declaration paths explicitly rather than letting generic `visit_def` classify
+    /// named functions, methods, or imports as local value bindings.
     fn visit_item(&mut self, item: &HirItem) {
         for annotation in &item.annotations {
             self.visit_annotation(annotation);
@@ -566,6 +755,7 @@ impl HirVisitor for StructuralOwnerIndex<'_> {
         }
     }
 
+    /// Number closures within their enclosing frame and isolate the closure's own bindings.
     fn visit_expr(&mut self, expr: &HirExpression) {
         if let HirExpressionKind::Clausura(..) = &expr.kind {
             let parent = self.current_function_path();
@@ -584,6 +774,8 @@ impl HirVisitor for StructuralOwnerIndex<'_> {
         }
     }
 
+    /// Distinguish shadowed same-name bindings by occurrence, without cross-analysis raw IDs.
+    /// Definitions outside an active function frame are left unindexed by this hook.
     fn visit_def(&mut self, def_id: crate::hir::DefId, name: crate::lexer::Symbol) {
         let name = self.interner.resolve(name).to_owned();
         let Some(frame) = self.functions.last_mut() else {
@@ -601,6 +793,7 @@ impl HirVisitor for StructuralOwnerIndex<'_> {
     fn visit_type_param(&mut self, _type_param: &crate::hir::HirTypeParam) {}
 }
 
+/// Encode the authored-type slot and its ordinals without relying on debug text or arena IDs.
 fn type_slot_key(slot: &HirTypeSlot) -> String {
     match slot {
         HirTypeSlot::Declared => "declared".to_owned(),
@@ -609,7 +802,9 @@ fn type_slot_key(slot: &HirTypeSlot) -> String {
         HirTypeSlot::Return => "return".to_owned(),
         HirTypeSlot::Error => "error".to_owned(),
         HirTypeSlot::Field(ordinal) => format!("field:{ordinal}"),
-        HirTypeSlot::AnnotationField { annotation, field } => format!("annotation-field:{annotation}:{field}"),
+        HirTypeSlot::AnnotationField { annotation, field } => {
+            format!("annotation-field:{annotation}:{field}")
+        }
         HirTypeSlot::ClosureParameter(ordinal) => format!("closure-parameter:{ordinal}"),
         HirTypeSlot::TupleTypeArgument(ordinal) => format!("tuple-type-argument:{ordinal}"),
         HirTypeSlot::AscriptionTarget => "ascription-target".to_owned(),
@@ -623,8 +818,9 @@ fn type_slot_key(slot: &HirTypeSlot) -> String {
 
 /// The level the canonical emitter writes for an authored form. The retired
 /// long numeric forms (`numerus<u8>` / `fractus<f32>`, LONG) re-emit as the
-/// bare width marker (SHORT), so both spellings share one fingerprint level
-/// (N7c); every other form keeps its authored level.
+/// bare width marker (SHORT), so both spellings share one fingerprint level;
+/// every other form keeps its authored level. This records emitter normalization, not a new
+/// source-language acceptance rule.
 fn emitted_level(analysis: &AnalyzedModule, form: &HirTypeForm, level: TypeFormLevel) -> TypeFormLevel {
     let sized_numeric = matches!(
         analysis.types.get(form.ty),
@@ -637,11 +833,14 @@ fn emitted_level(analysis: &AnalyzedModule, form: &HirTypeForm, level: TypeFormL
     }
 }
 
+/// Fingerprint an authored form with its spelling head, canonical semantic shape, and arguments.
+///
+/// Symbols and size expressions resolve through this analysis. Selected numeric/byte-buffer
+/// aliases normalize to what the emitter writes; this is not a general type-equivalence test.
 fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String {
-    // WHY: ruling d477c76d retires `octeti` / `octeti<N>`; `lista<b8>` is the
-    // only spelling (bounded: `lista<b8, magnitudo N>`). The authored retired word and
-    // its canonical `list<b8>` spelling lower to the same type, so both share
-    // one fingerprint regardless of head level or authored arguments.
+    // Byte-buffer forms re-emit using the list-of-bytes surface. Compare their shared
+    // representation rather than a historical head spelling or argument layout, so the
+    // preservation gate accepts the normalization already performed by the emitter.
     match analysis.types.get(form.ty) {
         Type::BoundedOcteti { capacity } => {
             return format!(
@@ -688,7 +887,9 @@ fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String 
         .args
         .iter()
         .map(|arg| match arg {
-            HirTypeFormArg::Type(child) => format!("type({})", type_form_signature(analysis, child)),
+            HirTypeFormArg::Type(child) => {
+                format!("type({})", type_form_signature(analysis, child))
+            }
             HirTypeFormArg::Size(index) => format!(
                 "size({})",
                 crate::semantic::format_figura(*index, &analysis.types, &analysis.interner)
@@ -718,6 +919,12 @@ fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String 
     format!("{head}[{args}]")
 }
 
+/// Render a comparison shape without leaking analysis-local type IDs.
+///
+/// Resolve nominal names through the analysis, sort record/union/intersection members whose
+/// order is irrelevant to this fingerprint, and retain positional tuple/function argument order.
+/// `active` tracks only the current recursion path: a cycle emits `<recursive>`, while a shared
+/// acyclic type is expanded each time. This helper does not validate types or all layout facts.
 fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut BTreeSet<u32>) -> String {
     if !active.insert(type_id.0) {
         return "<recursive>".to_owned();
@@ -819,16 +1026,22 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
         ),
         Type::Atomic(element) => format!("atomic<{}>", canonical_type_shape(analysis, *element, active)),
         Type::Intervallum(bound, _) => format!("intervallum<{}>", canonical_type_shape(analysis, *bound, active)),
-        Type::SizedNumeric(primitive, width) => format!("sized-numeric:{primitive:?}:{}", width.faber_marker()),
+        Type::SizedNumeric(primitive, width) => {
+            format!("sized-numeric:{primitive:?}:{}", width.faber_marker())
+        }
         Type::ModularWord(width) => format!("modular-word:{}", width.faber_marker()),
         Type::RangedInt { policy, width, lo, hi } => {
             format!("ranged-int:{}:{}:{lo}:{hi}", policy.word(), width.faber_marker())
         }
         Type::Bits(width) => format!("bits:{}", width.faber_marker()),
         Type::SaturatingWord(width) => format!("saturating-word:{}", width.faber_marker()),
-        Type::PolicyFloat(policy, width) => format!("policy-float:{}:{}", policy.word(), width.faber_marker()),
+        Type::PolicyFloat(policy, width) => {
+            format!("policy-float:{}:{}", policy.word(), width.faber_marker())
+        }
         Type::SizedInstans(precision) => format!("sized-instans:{precision:?}"),
-        Type::Option(inner) => format!("option<{}>", canonical_type_shape(analysis, *inner, active)),
+        Type::Option(inner) => {
+            format!("option<{}>", canonical_type_shape(analysis, *inner, active))
+        }
         Type::Ref(mutability, inner) => {
             format!("ref:{mutability:?}<{}>", canonical_type_shape(analysis, *inner, active))
         }
@@ -907,6 +1120,8 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
     shape
 }
 
+/// Prefer resolver spelling, then imported spelling, then `<external>` for unknown declarations.
+/// The fallback deliberately avoids comparing an analysis-local definition number.
 fn declaration_name(analysis: &AnalyzedModule, def_id: crate::hir::DefId) -> String {
     analysis
         .resolver
@@ -927,7 +1142,9 @@ fn declaration_name(analysis: &AnalyzedModule, def_id: crate::hir::DefId) -> Str
 ///
 /// The `DefId` is deliberately omitted: each analysis allocates identities in
 /// its own namespace, while the authored spelling is the stable comparison
-/// fact for this gate. Sorting preserves duplicate references as a multiset.
+/// fact for this gate. Sorting preserves duplicate references as a multiset. The presentation
+/// and interner must come from the same analysis; an empty vector means no variant-path
+/// witnesses were carried, not an analysis failure. This does not resolve variant identities.
 pub(crate) fn variant_path_spelling_multiset(
     presentation: &crate::hir::HirPresentation,
     interner: &crate::lexer::Interner,
@@ -948,6 +1165,8 @@ pub(crate) fn variant_path_spelling_multiset(
     paths
 }
 
+/// Attach one preservation refusal with count context; `None` means no actual count was available,
+/// as on analysis failure, and omits that named argument rather than inventing a zero.
 fn revalidation_failure(
     name: &str,
     issue: &str,
@@ -967,6 +1186,7 @@ fn revalidation_failure(
     diagnostic
 }
 
+/// Join normalized messages in order for failure detail; does not localize or render source spans.
 fn diagnostics_summary(diagnostics: &[Diagnostic]) -> String {
     diagnostics
         .iter()
@@ -975,11 +1195,21 @@ fn diagnostics_summary(diagnostics: &[Diagnostic]) -> String {
         .join("; ")
 }
 
-/// Map codegen errors for callers that already hold analyzed state.
+/// Emit trivia-free Faber from an already-analyzed HIR/type/interner triple.
+///
+/// All three inputs must belong to the same analysis; this helper does not analyze, validate,
+/// resolve imports, or repair missing type facts. It supplies an empty presentation sidecar and
+/// the built-in Latin keyword surface, without imported-spelling or kernel-head options.
+/// Authored trivia and presentation-only distinctions are therefore unavailable.
+///
+/// Unlike `reemit_faber`, this returns emitter output directly: no emitted-text reanalysis,
+/// authored-form/HIR comparison, or source-inventory check is performed. It prints and writes
+/// nothing and runs no external tools.
 ///
 /// # Errors
 ///
-/// Returns [`CodegenError`] if canonical Faber emission fails.
+/// Returns `CodegenError` unchanged when the Faber emitter rejects the supplied HIR. Success
+/// means emission completed, not that the result passed the full format workflow's gates.
 pub fn emit_from_analyzed(
     hir: &crate::hir::HirModule,
     types: &crate::semantic::TypeTable,

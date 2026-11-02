@@ -9,7 +9,9 @@ use handroll::FxHashMap;
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::{MirProgram, MirType, MirValidationContext};
-use radix_types::{Type, TypeTable};
+use radix_types::{Primitive, Type, TypeTable};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 const FRAME: DefId = DefId(1);
 const STATUS: DefId = DefId(2);
@@ -65,9 +67,9 @@ fn field(frame: &Value, interner: &Interner, name: &str) -> Value {
 
 fn assert_full_echo_frame(frame: &Value, fixture: &Fixture) {
     let get = |name| field(frame, &fixture.interner, name);
-    assert_eq!(get("data"), Value::Str("salve".to_owned()));
-    assert_eq!(get("call"), Value::Str("runtime:echo".to_owned()));
-    assert_eq!(get("parent_id"), Value::Str("1".to_owned()));
+    assert_eq!(get("data"), Value::Str("salve".into()));
+    assert_eq!(get("call"), Value::Str("runtime:echo".into()));
+    assert_eq!(get("parent_id"), Value::Str("1".into()));
     let Value::EnumVariant(item, _) = get("status") else {
         panic!("status is not an enum variant");
     };
@@ -85,7 +87,7 @@ fn open_echo<H: Host + ?Sized>(runner: &mut Runner<'_, H>) -> Rc<RefCell<SermoVa
         panic!("sermo_open did not return a sermo");
     };
     runner
-        .sermo_set_opener(&sermo, Value::Str("salve".to_owned()), Span::default())
+        .sermo_set_opener(&sermo, Value::Str("salve".into()), Span::default())
         .expect("set opener");
     sermo
 }
@@ -148,7 +150,7 @@ fn sermo_materialization_failure_carries_fault_args() {
         panic!("sermo_open did not return a sermo");
     };
     runner
-        .sermo_set_opener(&sermo, Value::Str(PATH.to_owned()), Span::default())
+        .sermo_set_opener(&sermo, Value::Str(PATH.to_owned().into()), Span::default())
         .expect("set opener");
     let error = runner
         .sermo_first_item(&sermo, Span::default())
@@ -186,6 +188,62 @@ fn sermo_materialization_failure_carries_fault_args() {
 }
 
 #[test]
+fn database_fault_args_reconstruct_complete_dynamic_record() {
+    let mut fields = FxHashMap::default();
+    fields.insert(
+        MapKey::Str("kind".to_owned()),
+        Value::Str("Constraint".into()),
+    );
+    fields.insert(
+        MapKey::Str("operation".to_owned()),
+        Value::Str("db:execute".into()),
+    );
+    fields.insert(
+        MapKey::Str("source".to_owned()),
+        Value::Str("fixture".into()),
+    );
+    fields.insert(MapKey::Str("row".to_owned()), Value::Int(7));
+    fields.insert(MapKey::Str("primary_code".to_owned()), Value::Int(19));
+    fields.insert(
+        MapKey::Str("column".to_owned()),
+        Value::Str(String::new().into()),
+    );
+    fields.insert(MapKey::Str("extended_code".to_owned()), Value::Int(2067));
+    fields.insert(
+        MapKey::Str("message".to_owned()),
+        Value::Str("constraint failed".into()),
+    );
+    let facts = crate::sermo::database_error_facts(&Value::Map(Rc::new(RefCell::new(fields))))
+        .expect("database fault record");
+    let value = crate::failure_channel_value(
+        &Primitive::Valor,
+        None,
+        Some(facts),
+        "database failure".to_owned(),
+    );
+    let Value::Map(value) = value else {
+        panic!("database alternate must be a map");
+    };
+    let value = value.borrow();
+    assert_eq!(
+        value.get(&MapKey::Str("primary_code".to_owned())),
+        Some(&Value::Int(19))
+    );
+    assert_eq!(
+        value.get(&MapKey::Str("extended_code".to_owned())),
+        Some(&Value::Int(2067))
+    );
+    assert_eq!(
+        value.get(&MapKey::Str("row".to_owned())),
+        Some(&Value::Int(7))
+    );
+    assert_eq!(
+        value.get(&MapKey::Str("operation".to_owned())),
+        Some(&Value::Str("db:execute".into()))
+    );
+}
+
+#[test]
 fn failed_leaf_reply_carries_kind_and_path_facts() {
     const ROUTE: &str = "solum:lege";
     const PATH: &str = "/nonexistent/radix-error-channel/x";
@@ -199,7 +257,7 @@ fn failed_leaf_reply_carries_kind_and_path_facts() {
         panic!("sermo_open did not return a sermo");
     };
     runner
-        .sermo_set_opener(&sermo, Value::Str(PATH.to_owned()), Span::default())
+        .sermo_set_opener(&sermo, Value::Str(PATH.to_owned().into()), Span::default())
         .expect("set opener");
     let error = runner
         .sermo_first_item(&sermo, Span::default())
@@ -219,5 +277,27 @@ fn failed_leaf_reply_carries_kind_and_path_facts() {
         error
             .args
             .contains(&("fault_path".to_owned(), PATH.to_owned()))
+    );
+}
+
+#[test]
+fn database_fault_preserves_empty_strings_separately_from_null() {
+    let facts = vec![
+        ("kind".to_owned(), "Admission".to_owned()),
+        ("operation".to_owned(), "db:next".to_owned()),
+        ("column".to_owned(), String::new()),
+    ];
+    let value = crate::database_fault_value(&facts);
+    let Value::Map(fields) = value else {
+        panic!("expected fault map")
+    };
+    let fields = fields.borrow();
+    assert_eq!(
+        fields.get(&MapKey::Str("column".to_owned())),
+        Some(&Value::Str(String::new().into()))
+    );
+    assert_eq!(
+        fields.get(&MapKey::Str("row".to_owned())),
+        Some(&Value::Nil)
     );
 }

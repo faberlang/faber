@@ -102,6 +102,7 @@ lege = "读取"
 lineam = "行"
 omnia = "全部"
 machina = "设备"
+idonea = "合格"
 scriptum = "格式化"
 sparge = "展开"
 ut = "作为"
@@ -772,6 +773,14 @@ help = "把层级写在 `@ {nucleum}` 函数声明上，或删除它"
 message = "`@ nucleum` fragment 与图形 fragment annotation 冲突"
 help = "移除其中一个 fragment annotation"
 
+[diagnostics.PARSE018.issues.nucleum_double_head]
+message = "该声明同时带有 `@ {nucleum}` 注解和 `{nucleum}` 声明头"
+help = "只保留一个声明头：`@ {nucleum}` 注解或 `{nucleum}` 声明头"
+
+[diagnostics.PARSE018.issues.conversio_kernel_head]
+message = "`@ {conversio}` 表示主机端转换；`{nucleum}` 声明头表示设备内核"
+help = "删除 `@ {conversio}` 或 `{nucleum}` 声明头；转换行是主机函数"
+
 [diagnostics.PARSE019]
 message = "重复修饰符"
 help = "删除重复的修饰符"
@@ -958,7 +967,7 @@ help = "写 `{bare}`，不要写 `{form}`；宽度标记本身就是类型"
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "范围需要两个端点"
-help = "写出两个端点，例如 0‥8 或 0…7；某一侧无界时用 ∞ 或 -∞"
+help = "写出两个端点，例如 0 ‥ 8 或 0 … 7；某一侧无界时用 ∞ 或 -∞"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "类型 '{type}' 未在此读者语言界面上声明"
@@ -1258,19 +1267,19 @@ help = "使用单独的宽度标记，例如 u8 或 i64"
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "范围需要存储策略词；单独的宽度标记不能带范围"
-help = "先写策略词，例如 saturating<u32, 0‥8>、trapping<i32, -2‥3> 或 wrapping<u32, 0‥8>"
+help = "先写策略词，例如 saturating<u32, 0 ‥ 8>、trapping<i32, -2 ‥ 3> 或 wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "范围端点必须是整数字面量或 ∞"
-help = "两个端点都写成整数字面量，例如 0‥8；命名端点或 size 端点尚未支持"
+help = "两个端点都写成整数字面量，例如 0 ‥ 8；命名端点或 size 端点尚未支持"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "带范围的存储策略接受一个宽度，然后是一个范围"
-help = "写成 policy<W, lo‥hi>，例如 saturating<u32, 0‥8>"
+help = "写成 policy<W, lo ‥ hi>，例如 saturating<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "该范围不包含任何值"
-help = "lo‥hi 的低端必须小于高端；lo…hi 的低端不能大于高端"
+help = "lo ‥ hi 的低端必须小于高端；lo … hi 的低端不能大于高端"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "范围端点超出了宽度"
@@ -1290,15 +1299,15 @@ help = "在 kernel 内使用普通宽度，在主机端应用范围"
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "kernel 不能使用没有大小上限的列表 ({site})；kernel 会展开直到上限的每个槽位"
-help = "给列表一个有限的常量大小，例如 {lista}<int, {magnitudo} 1…8>"
+help = "给列表一个有限的常量大小，例如 {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "列表长度范围的端点必须是非负整数字面量或 ∞"
-help = "两个端点都写成整数字面量，例如 {lista}<int, {magnitudo} 1‥8>；命名端点或 size 端点尚未支持"
+help = "两个端点都写成整数字面量，例如 {lista}<int, {magnitudo} 1 ‥ 8>；命名端点或 size 端点尚未支持"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "该列表长度范围不包含任何长度"
-help = "lo‥hi 的低端必须小于高端；lo…hi 的低端不能大于高端"
+help = "lo ‥ hi 的低端必须小于高端；lo … hi 的低端不能大于高端"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "列表长度范围的端点不能为负"
@@ -1306,11 +1315,11 @@ help = "长度是计数：让范围从 0 或更大开始"
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "列表长度范围不接受存储策略词"
-help = "把范围写在列表上，例如 {lista}<int, {magnitudo} 1…8>；它总是陷阱，saturating、trapping 和 wrapping 只接受数字宽度"
+help = "把范围写在列表上，例如 {lista}<int, {magnitudo} 1 … 8>；它总是陷阱，saturating、trapping 和 wrapping 只接受数字宽度"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "列表的元素个数写在 `{magnitudo}` 之后"
-help = "写 `{lista}<int, {magnitudo} 4>` 表示最多 4 个元素，或 `{lista}<int, {magnitudo} 1…8>` 表示一个范围；裸范围限定的是值，不是个数"
+help = "写 `{lista}<int, {magnitudo} 4>` 表示最多 4 个元素，或 `{lista}<int, {magnitudo} 1 … 8>` 表示一个范围；裸范围限定的是值，不是个数"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "容量写在 `{magnitudo}` 之后"
@@ -1673,8 +1682,12 @@ message = "'{fac} {machina}' 区域暂不能分配 tensor ({construct})"
 help = "在区域之前分配 tensor，再在区域内使用"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{fac} {machina}' 区域中的 '{construct}' 读取了设备上计算的值；设备端循环控制尚未实现"
-help = "条件、边界和标量实参只用区域之前已知的值，并在区域之后读取设备结果"
+message = "'{construct}' 在 '{fac} {machina}' 区域中读取设备上计算的值；区域内的主机同步尚未实现"
+help = "使用区域前已知的值，并在区域之后读取设备结果"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "此目标尚未实现 '{fac} {machina}' 区域中的设备依赖循环控制"
+help = "使用区域前已知的循环条件，或选择支持设备端循环控制的目标"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "kernel intermediate extent {extent} 超出 portable integer range"
@@ -2030,10 +2043,6 @@ help = "使表达式类型与期望类型一致"
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "intervallum clamp operand 类型不匹配"
-help = "使表达式类型与期望类型一致"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra 需要一个 intervallum range"
 help = "使表达式类型与期望类型一致"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
@@ -2641,8 +2650,8 @@ message = "textus index 必须是 numerus 或 range"
 help = "用 numerus 或整数 range 索引 textus"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "窗口 [lo‥hi] 需要列表"
-help = "只能对 lista、textus 或 {lista}<b8> 取窗口 [lo‥hi]"
+message = "窗口 [lo ‥ hi] 需要列表"
+help = "只能对 lista、textus 或 {lista}<b8> 取窗口 [lo ‥ hi]"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "array index 必须是 numerus"
@@ -2715,6 +2724,10 @@ help = "调用 function 或 closure"
 [diagnostics.SEM012.issues.callee_not_callable]
 message = "callee 不可调用"
 help = "调用 function、closure 或可调用值"
+
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "module 命名空间不可调用"
+help = "通过 import 绑定访问成员 (`m.f(...)`)，或直接导入成员 (`{importa} {ex} \"./util\" {fixum} f`)"
 
 [diagnostics.SEM013]
 message = "参数数量错误"
@@ -3316,6 +3329,10 @@ help = "在 caller 与 callee 之间对齐 parameter modes"
 message = "不能把 `de` parameter 传给 `in` 或 `ex` position"
 help = "在 caller 与 callee 之间对齐 parameter modes"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "kernel argument {position}{?binding| (`|`)} 可写，且与 argument {overlap} 共享存储"
+help = "kernel 会写入它的 `{in}` 和 `{own}` argument，而每个 argument 在整个 launch 期间都保持存活，所以任何两个 argument 都不能指向同一存储；请传入互不重叠的 tensor，或先用 `← {copy}` / `materialize()` 绑定一份独立副本"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "不能把 `ref` 值传给 `mut` 或 `own` position"
 help = "传入 `mut` 或 `own` 值，或通过 `copy` 绑定"
@@ -3462,7 +3479,7 @@ help = "保持 v1 AIR subset 纯净：仅限 immutable locals、pure expressions
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "@ radix lane \"{lane}\" 拒绝没有大小上限的列表：反向 AD 会展开直到上限的每个槽位"
-help = "给列表一个有限的常量大小，例如 {lista}<int, {magnitudo} 1…8>，或把列表移出该 lane"
+help = "给列表一个有限的常量大小，例如 {lista}<int, {magnitudo} 1 … 8>，或把列表移出该 lane"
 
 [diagnostics.SEM059.issues.assignment_mutation]
 message = "@ radix lane \"{lane}\" 拒绝此函数体：assignment 是 mutation，不在 v1 AIR subset 之内"
@@ -3612,6 +3629,14 @@ help = "写 `{varia} {name} ← {copy} {binding}` 得到独立的值，或写 `{
 message = "`{name}` 会把只读值 `{binding}` 共享为可写名称（`{fixum}` 是深层的）"
 help = "写 `{varia} {name} ← {copy} {binding}` 得到独立的值，或写 `{varia} {name} ← {own} {binding}` 接管它"
 
+[diagnostics.SEM066]
+message = "拒绝 `copy`：{head} 不可复制{?path|——成员路径为 `|`}"
+help = "{head} 是有身份的资源：请不带 `{copy}` 地共享该值，或在使用者可拥有它时用 `{own}` 接管"
+
+[diagnostics.SEM066.issues.copy_nonduplicable_member]
+message = "拒绝 `copy`：{head} 不可复制{?path|——成员路径为 `|`}"
+help = "{head} 是有身份的资源：请不带 `{copy}` 地共享该值，或在使用者可拥有它时用 `{own}` 接管"
+
 [diagnostics.WARN001]
 message = "未使用变量"
 help = "删除该变量，或加 '_' 前缀"
@@ -3731,6 +3756,15 @@ help = "请为每个占位符编号（`§0`、`§1`……），让它们各自�
 [diagnostics.WARN035.issues.mixed_plain_numbered_template_holes]
 message = "此模板混用了普通占位符和带编号占位符；普通占位符读取 {reads}"
 help = "请为每个占位符编号（`§0`、`§1`……），让它们各自读取你想要的参数"
+
+
+[diagnostics.WARN036]
+message = "此 {capta} 边界内部没有任何可能失败的东西：它的错误通道为空"
+help = "去掉该边界，或在其中调用可能失败的内容"
+
+[diagnostics.WARN036.issues.trap_error_channel_empty]
+message = "此 {capta} 边界内部没有任何可能失败的东西：它的错误通道为空"
+help = "去掉该边界，或在其中调用可能失败的内容"
 
 [llm]
 system_prompt_snippet = "Emit Simplified Chinese reader-locale Faber using Chinese keywords for declarations, control flow, loops, returns, booleans, common primitive types, and list/map collections. Keep Faber glyph syntax unchanged. 当字符串包含引号字符（\" 或 '）时，请用 «…» 书写：法式引号无需任何转义。"
@@ -4300,6 +4334,58 @@ help = "参数后用 ')' 闭合 `{scriptum}` 调用。"
 [diagnostics.PKG001]
 message = "包构建失败"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "集群配置无效：{detail}"
+help = "请检查工作节点身份、设备类别、分区数量和资源预算。"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host 不支持主机 {arch}-{os}"
 help = "llvm-host 仅在 aarch64 或 x86_64 的 macOS 和 Linux 上原生构建；请换用受支持的主机或选择其他目标"
@@ -4332,6 +4418,48 @@ help = "请将 LLVM 的 opt 安装在 llvm-as 旁或 PATH 中，然后重新构�
 message = "clang 链接 {path} 失败：{detail}"
 help = "请确认 clang 可正常运行且运行时归档与本编译器匹配；详情为 clang 自身的输出"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "这些内核相互依赖：`{writer}` 写入而 `{reader}` 读取{?buffer| 同一个 `|`}。"
+help = "{?writer_at|写入位于 |。}{?reader_at|读取位于 |。}在两次调用之间为该值分配独立的 tensor，或调整调用顺序，使读取先于其后的写入。"
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "内核在 `{buffer}` 存入任何值之前读取它"
+help = "传入一个值，或在读取之前先用更早的内核调用填充 tensor"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "内核 `{kernel}` 使用了 {device} 设备无法启动的形式"
+help = "对照所选设备支持的形式检查内核的参数和主体，或选择其他设备"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "内核 `{kernel}` 混合了 {device} 设备无法分开启动的操作"
+help = "拆分内核，使每次调用只覆盖一个操作，或在支持该组合的设备上运行包"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "{device} 设备拒绝此程序：{reason}"
+help = "原因指明了设备的限制；修改程序或选择其他设备"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "{device} 设备在运行此程序时失败：{reason}"
+help = "原因指明设备返回的内容；检查设备和内核的输入，然后重新运行"
+
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "构建 C 软件包需要 PATH 上有 C 编译器（`cc`、`gcc` 或 `clang`），但未找到任何一个"
+help = "请安装 GCC 或 Clang，或确保 `cc`、`gcc`、`clang` 之一位于 PATH 上，然后重新构建"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "无法实例化内嵌的 C 运行时：{detail}"
+help = "本 faber 二进制内嵌了 C 运行时头文件；请将此失败作为打包缺陷报告"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "使用 '{compiler}' 进行{step}失败：{detail}"
+help = "C 编译器拒绝了生成的编译单元；详情为编译器自身的输出"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "使用 '{compiler}' 进行{step}失败：{detail}"
+help = "C 编译器无法链接二进制文件；详情为链接器自身的输出"
+
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
@@ -4353,6 +4481,18 @@ help = "'⇇' 现在会将右侧的值复制到左侧现有的 tensor 存储中�
 [diagnostics.SEM018.issues.radix_contract_sinking_shape]
 message = "sinking 合约必须在一个类型参数上准确声明 `sink(T) → vacuum ⇥ E` 和 `flush() → vacuum ⇥ E`"
 help = "声明 `{implendum} Sink<T>`，并包含 `{functio} sink(T res) → vacuum ⇥ E` 和 `{functio} flush() → vacuum ⇥ E`"
+
+[diagnostics.SEM018.issues.contract_annotation_invalid]
+message = "编译器 contract 标注无效：{reason}"
+help = '在一个类上写 `@ contract { target = "evm" }`'
+
+[diagnostics.SEM018.issues.evm_contract_unsupported]
+message = "不支持的实验性 EVM 合约形状：{reason}"
+help = "使用一个无字段的类，带标量方法和显式的公开条目"
+
+[diagnostics.PKG001.issues.contract_target_mismatch]
+message = "合约需要目标 `{required}`，但选定的目标是 `{target}`"
+help = "选择合约要求的执行目标；源码格式化与 HIR 序列化会保留该标注"
 
 [diagnostics.INFO001]
 message = "内核 `{kernel}` 在 {device} 设备上串行运行"
@@ -4380,3 +4520,19 @@ help = "检查原因，并使用所选设备支持的内核形式。"
 [diagnostics.INFO001.issues.avoidable_sync]
 message = "内核 `{kernel}`：其跨 {partitions} 个分区的 {kind} 是可以避免的：{avoidable}（{reason}）"
 help = "根据审计原因查找依赖。尽可能让分区读写保持在各自车道内，并使用匹配的缓冲区布局。"
+
+[diagnostics.INFO001.issues.device_eligibility]
+message = "函数 `{function}`（定义 {function_id}）：设备资格 {status}；原因 [{reasons}]；依赖 [{dependencies}]"
+help = "资格描述的是已存储的证明，与编译模式无关。只有当所选模式和活动作用域允许时，已证明的函数才会在设备上运行。"
+
+[diagnostics.SEM008.issues.region_facts_not_built]
+message = "尚不能为 '{construct}' 构建借用区域事实；借用检查器直接报错而不做近似"
+help = "该构造的借用判定需要区域推断；请报告以便区域引擎覆盖它"
+
+[diagnostics.PKG001.issues.evm_unsupported]
+message = "EVM 试验拒绝 {shape}（{reason}）"
+help = "只使用有界的标量 evm_entry 子集；这个实验性目标没有包或执行面。"
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "此目标尚未实现原生资源租约"
+help = "用 runner 或生成的 Rust 执行资源作用域"

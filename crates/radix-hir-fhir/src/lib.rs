@@ -1,23 +1,38 @@
-//! Portable analyzed-HIR artifact (`FHIR`) format crate.
+//! Portable analyzed-HIR snapshots, codecs, and load-time integrity checks.
 //!
-//! Owns the wire/schema contract for the serialized analyzed-HIR artifact:
-//! portable schema types, the unit codec (`postcard` for unit artifacts, the
-//! named-field `MessagePack` codec for the live `.fhirpkg` package envelope
-//! since the FPF-5 switch), schema/version checks, and fail-closed
-//! referential-integrity validation.
+//! A unit artifact carries one module's HIR together with matching type/index arenas,
+//! ordered symbols, presentation, resolver imports, and persisted semantic side tables.
+//! HIR alone is not proof of completed analysis: producers must assemble coherent
+//! analyzed state. The wire records in [`artifact`] are public data, not validation tokens.
 //!
-//! This is a format crate, not a compiler driver: `AnalyzedModule`
-//! reconstruction and driver orchestration stay in `radix-module`, which
-//! calls [`decode`] and rebuilds arenas from the returned [`HirArtifact`].
-//! Schema evolution and package/library requirements remain the authority of
-//! the `hir-artifact-fhir` campaign.
+//! [`encode`] writes a unit as positional `postcard` without validating or updating its
+//! header. [`decode()`] checks the exact schema version and derived wire-shape hash,
+//! deserializes exactly one unit, and rejects integrity violations before returning
+//! [`HirArtifact`]. These checks do not rerun semantic analysis, authenticate source,
+//! or establish target support. IDs remain module-local, and carried provider modules
+//! have their own arenas. The shape hash describes the schema, not payload content.
+//!
+//! Package envelopes have an independent schema: [`encode_package_msgpack`] and
+//! [`decode_package_msgpack`] implement the live named-field `MessagePack` format.
+//! [`encode_package`] and [`decode_package`] expose the legacy postcard envelope;
+//! the live decoder does not fall back to it. Package structure and errors live in
+//! [`package`], separately from the unit contract.
+//!
+//! This crate works on in-memory data, returning structured errors rather than emitting
+//! diagnostics, reading source files, launching tools, or executing programs. Snapshot
+//! assembly and live-arena reconstruction belong to `radix-module/src/hir/serialize.rs`
+//! and `radix-module/src/hir/artifact.rs`; package graph assembly belongs to
+//! `radix-program/src/fhir.rs`. Reconstruction can reject further structural errors;
+//! downstream HIR consumers and MIR lowering still apply their own admission checks.
 
 mod validate;
 
+/// Unit snapshot schema and portable semantic fact records.
 pub mod artifact;
 mod decode;
 mod error;
 mod msgpack;
+/// Independently versioned package envelope, metadata, and legacy postcard codec.
 pub mod package;
 mod shape;
 
@@ -37,14 +52,21 @@ mod test_support;
 #[cfg(test)]
 mod widen_node_test;
 
+/// Code-locale display words defined with the unit wire schema.
 pub use artifact::DisplayTokensWire;
+/// Unit wire records; their contracts are documented in [`artifact`].
 pub use artifact::*;
+/// Positional postcard unit codec and integrity-checked decoding boundary.
 pub use decode::{decode, encode};
+/// Structured unit decode, integrity, and reconstruction failures.
 pub use error::HirArtifactError;
+/// Derived serialized-shape fingerprint implemented in `shape.rs`.
 pub use shape::wire_shape_hash;
-// FPF-5: the MessagePack package codecs are the live `.fhirpkg` wire
-// (package schema v2); the postcard package codec is the legacy v1 path.
+// The MessagePack package codecs are the live `.fhirpkg` wire; the postcard
+// package codec below is the legacy path.
+/// Live named-field `MessagePack` package codec, implemented in `msgpack.rs`.
 pub use msgpack::{MsgpackError, decode_package_msgpack, encode_package_msgpack};
+/// Package metadata and legacy postcard codec, defined in [`package`].
 pub use package::{
     DecodedFhirPackage, DecodedFhirPackageModule, FhirPackage, FhirPackageError, FhirPackageModule,
     LEGACY_PACKAGE_SCHEMA_VERSION, LibraryImportWire, LocalLinkWire, PACKAGE_SCHEMA_VERSION,
