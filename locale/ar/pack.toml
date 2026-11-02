@@ -1638,8 +1638,12 @@ message = "لا تستطيع منطقة '{fac} {machina}' تخصيص tensor بع
 help = "خصص الـ tensor قبل المنطقة واستخدمه داخلها"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' في منطقة '{fac} {machina}' يقرأ قيمة حُسبت على الجهاز؛ التحكم بالحلقات على الجهاز لم يُبنَ بعد"
-help = "اجعل الشروط والحدود والوسائط العددية من قيم معروفة قبل المنطقة، واقرأ نتائج الجهاز بعدها"
+message = "'{construct}' في منطقة '{fac} {machina}' يقرأ قيمة حُسبت على الجهاز؛ مزامنة المضيف داخل المنطقة غير مبنية"
+help = "استخدم قيما معروفة قبل المنطقة واقرأ نتائج الجهاز بعدها"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "التحكم بالحلقات المعتمد على الجهاز في منطقة '{fac} {machina}' غير مبني لهذا الهدف"
+help = "استخدم شرط حلقة معروفا قبل المنطقة أو اختر هدفا يدعم التحكم بالحلقات على الجهاز"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "امتداد القيمة الوسيطة للنواة {extent} يتجاوز مدى الأعداد الصحيحة المحمول"

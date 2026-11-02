@@ -1682,8 +1682,12 @@ message = "'{fac} {machina}' 区域暂不能分配 tensor ({construct})"
 help = "在区域之前分配 tensor，再在区域内使用"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{fac} {machina}' 区域中的 '{construct}' 读取了设备上计算的值；设备端循环控制尚未实现"
-help = "条件、边界和标量实参只用区域之前已知的值，并在区域之后读取设备结果"
+message = "'{construct}' 在 '{fac} {machina}' 区域中读取设备上计算的值；区域内的主机同步尚未实现"
+help = "使用区域前已知的值，并在区域之后读取设备结果"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "此目标尚未实现 '{fac} {machina}' 区域中的设备依赖循环控制"
+help = "使用区域前已知的循环条件，或选择支持设备端循环控制的目标"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "kernel intermediate extent {extent} 超出 portable integer range"

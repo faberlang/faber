@@ -1650,8 +1650,12 @@ message = "'{fac} {machina}' क्षेत्र अभी tensor आवंट
 help = "tensor को क्षेत्र से पहले आवंटित करें और अंदर उपयोग करें"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{fac} {machina}' क्षेत्र में '{construct}' डिवाइस पर गणना किया मान पढ़ता है; डिवाइस-पक्ष लूप नियंत्रण अभी बना नहीं है"
-help = "शर्तें, सीमाएँ और स्केलर तर्क क्षेत्र से पहले ज्ञात मानों तक रखें, और डिवाइस परिणाम क्षेत्र के बाद पढ़ें"
+message = "'{fac} {machina}' क्षेत्र में '{construct}' उपकरण पर गणना किया गया मान पढ़ता है; क्षेत्र के भीतर host synchronization अभी निर्मित नहीं है"
+help = "क्षेत्र से पहले ज्ञात मानों का उपयोग करें और उपकरण के परिणाम बाद में पढ़ें"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "'{fac} {machina}' क्षेत्र में उपकरण-निर्भर loop control इस लक्ष्य के लिए निर्मित नहीं है"
+help = "क्षेत्र से पहले ज्ञात loop condition उपयोग करें या उपकरण-side loop control समर्थित लक्ष्य चुनें"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "कर्नेल intermediate extent {extent} पोर्टेबल पूर्णांक श्रेणी से अधिक है"

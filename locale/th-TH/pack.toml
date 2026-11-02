@@ -1650,8 +1650,12 @@ message = "ขอบเขต '{fac} {machina}' ยังจัดสรร tens
 help = "จัดสรร tensor ก่อนขอบเขตแล้วใช้ภายใน"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' ในขอบเขต '{fac} {machina}' อ่านค่าที่คำนวณบนอุปกรณ์ การควบคุมลูปบนอุปกรณ์ยังไม่ได้สร้าง"
-help = "ให้เงื่อนไข ขอบเขต และอาร์กิวเมนต์สเกลาร์ใช้ค่าที่รู้ก่อนขอบเขต และอ่านผลจากอุปกรณ์หลังขอบเขต"
+message = "'{construct}' ในบริเวณ '{fac} {machina}' อ่านค่าที่คำนวณบนอุปกรณ์; ยังไม่มีการสร้างการซิงโครไนซ์โฮสต์ภายในบริเวณ"
+help = "ใช้ค่าที่ทราบก่อนเข้าบริเวณ และอ่านผลจากอุปกรณ์หลังจากนั้น"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "ยังไม่มี loop control ที่ขึ้นกับอุปกรณ์ในบริเวณ '{fac} {machina}' สำหรับเป้าหมายนี้"
+help = "ใช้เงื่อนไขลูปที่ทราบก่อนเข้าบริเวณ หรือเลือกเป้าหมายที่รองรับ loop control บนอุปกรณ์"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "extent ตัวกลางของเคอร์เนล {extent} เกินช่วงจำนวนเต็มที่ย้ายพอร์ตได้"

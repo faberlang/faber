@@ -904,13 +904,14 @@ pub fn analyze_with_cli(
     // Kernel legality needs trustworthy typed bodies in their original shape,
     // before AIR transforms can erase the constructs it must classify.
     if !diagnostics.iter().any(SemanticError::is_error) {
-        let legality = passes::kernel_legality::check_with_eligible_helpers(
+        let legality = passes::kernel_legality::check_with_eligible_helpers_for_target(
             &hir,
             &resolver,
             &types,
             interner,
             &tensor_edge_policies,
             &eligible_helpers,
+            config.target,
         );
         // Constants are folded on the original HIR between independence and
         // requirements. Refresh the proof view rather than using stale bodies.
