@@ -8,7 +8,7 @@
 //! in `lib.rs` accept validated MIR; `radix-mir-lower` produces it from analyzed HIR.
 //!
 //! Entry requires MIR and the matching type table, interner, and validation context carried by the
-//! runner. TypeIds, Symbols, definition IDs, and closure metadata must refer to that same program;
+//! runner. `TypeIds`, Symbols, definition IDs, and closure metadata must refer to that same program;
 //! value IDs refer to the current frame/block. Declared result types select optional-read behavior,
 //! display widths, and element stores. Values use `Nil` for absence and `Unit` for effect-only
 //! results. Shared aggregate cells and tensor views retain aliases unless an operation explicitly
@@ -147,7 +147,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     ///
     /// # Panics
     ///
-    /// Assert/panic/nil-unwrap paths call `Host::abort`: BufferHost panics, StdioHost exits. Tensor
+    /// Assert/panic/nil-unwrap paths call `Host::abort`: `BufferHost` panics, `StdioHost` exits. Tensor
     /// helpers retain direct-index assumptions and debug assertions noted below.
     pub(crate) fn eval_runtime_call(
         &mut self,
@@ -1746,8 +1746,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .collect();
                 Ok(Value::Array(Rc::new(RefCell::new(sorted))))
             }
-            MirCollectionOp::Uppercase => self.map_str_arg(args, span, |text| text.to_uppercase()),
-            MirCollectionOp::Lowercase => self.map_str_arg(args, span, |text| text.to_lowercase()),
+            MirCollectionOp::Uppercase => self.map_str_arg(args, span, str::to_uppercase),
+            MirCollectionOp::Lowercase => self.map_str_arg(args, span, str::to_lowercase),
             MirCollectionOp::Trim => self.map_str_arg(args, span, |text| text.trim().to_owned()),
             MirCollectionOp::StartsWith => {
                 self.str_pair_bool(args, span, |left, right| left.starts_with(right))
@@ -3640,7 +3640,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     }
 
     /// Compute the Euclidean norm in f64. Float storage/boxed float cells return Float; U64 storage
-    /// casts to UInt, and other integer storage casts to Int, potentially truncating the norm.
+    /// casts to `UInt`, and other integer storage casts to Int, potentially truncating the norm.
     fn tensor_norm(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "tensor norm arity"));
@@ -4546,7 +4546,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     /// Rotate `[input, position, dim, table]` using table cosine/sine entries; position is
     /// validated but unused. Dim must be positive, even, and within the last axis. A rank-one/two
-    /// input requires table shape `[batch, dim/2, 3]`; rotate_half pairs halves instead of adjacent
+    /// input requires table shape `[batch, dim/2, 3]`; `rotate_half` pairs halves instead of adjacent
     /// cells.
     fn tensor_rope(
         &mut self,
@@ -6282,8 +6282,8 @@ fn require_rank1_extent(
     Ok(())
 }
 
-/// Test integer carrier tags, not bounded-width ranges. Inf targets accept Int, UInt, and Magnus;
-/// bounded Numerus targets accept Int and UInt fitting i64, with target widths erased. Noninteger
+/// Test integer carrier tags, not bounded-width ranges. Inf targets accept Int, `UInt`, and Magnus;
+/// bounded Numerus targets accept Int and `UInt` fitting i64, with target widths erased. Noninteger
 /// values/targets return false; aliases must already be resolved by the caller.
 pub(crate) fn integer_tag_matches(value: &Value, target: &Type) -> bool {
     let unbounded = matches!(
@@ -6345,7 +6345,7 @@ fn tensor_value_kind(
     Ok(Value::Tensor(Rc::new(RefCell::new(tensor))))
 }
 
-/// Use the element's dense kind when lossless; `None`/nondense types keep boxed cells. TypeIds
+/// Use the element's dense kind when lossless; `None`/nondense types keep boxed cells. `TypeIds`
 /// belong to `types`; callers ensure shape/backing count agreement, which is not checked here.
 ///
 /// # Errors
@@ -6469,7 +6469,7 @@ fn interval_step(step: Option<&Value>, span: Span) -> Result<i64, RunnerError> {
     })
 }
 
-/// Count with positive stride, saturating at i64::MAX; zero/negative steps violate caller
+/// Count with positive stride, saturating at `i64::MAX`; zero/negative steps violate caller
 /// invariants.
 fn interval_member_count(start: i64, end: i64, inclusive: bool, step: i64) -> i64 {
     let span = (i128::from(end) - i128::from(start)).unsigned_abs();
@@ -6819,7 +6819,7 @@ fn extract_i64s(data: &[Value]) -> Option<Vec<i64>> {
     Some(out)
 }
 
-/// Extract UInt cells without coercion; other carriers yield `None`.
+/// Extract `UInt` cells without coercion; other carriers yield `None`.
 fn extract_u64s(data: &[Value]) -> Option<Vec<u64>> {
     let mut out = Vec::with_capacity(data.len());
     for value in data {

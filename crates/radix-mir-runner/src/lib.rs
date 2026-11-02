@@ -1016,8 +1016,7 @@ impl RunnerPrepared {
             }
             let slots = slot_types
                 .get(&function.id)
-                .map(std::rc::Rc::clone)
-                .unwrap_or_else(|| Rc::new(FunctionSlots::empty()));
+                .map_or_else(|| Rc::new(FunctionSlots::empty()), std::rc::Rc::clone);
             for block in &function.blocks {
                 let fast =
                     fast_plan::decode_fast_block(function, block, &slots, types, &width_facts);
@@ -3111,7 +3110,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     // Validate each coordinate with the generic tensor_get
                     // index-cell rule before the optional-miss bounds check.
                     let mut cells = Vec::with_capacity(coords.len());
-                    for coord in coords.iter() {
+                    for coord in coords {
                         cells.push(self.read_fast_operand(frame_index, *coord, op.span)?);
                     }
                     self.validate_tensor_index_cells(&cells, op.span)?;
@@ -3418,7 +3417,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 "local",
             )?,
             MirPlaceBase::Temp(temp) => {
-                write_slot(&mut frame.temps, temp.0 as usize, Value::Unit, span, "temp")?
+                write_slot(&mut frame.temps, temp.0 as usize, Value::Unit, span, "temp")?;
             }
         }
         Ok(())
@@ -5401,8 +5400,7 @@ fn database_fault_value(facts: &[(String, String)]) -> Value {
         let item = match key.as_str() {
             "row" | "primary_code" | "extended_code" => value
                 .parse::<i64>()
-                .map(Value::Int)
-                .unwrap_or_else(|_| Value::Str(value.clone().into())),
+                .map_or_else(|_| Value::Str(value.clone().into()), Value::Int),
             _ => Value::Str(value.clone().into()),
         };
         fields.insert(MapKey::Str(key.clone()), item);

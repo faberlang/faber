@@ -170,7 +170,7 @@ fn decode_identity_convert(
 
 /// PERF: decode the `construct [coords…]` + `runtime collection tensor_get`
 /// pair into one fused read. Requires the construct's destination temp to be
-/// consumed only by this tensor_get (single use, later in the same block),
+/// consumed only by this `tensor_get` (single use, later in the same block),
 /// the receiver operand's declared type to be a tensor (matrices keep the
 /// generic matrix ladder), and every coordinate to be a decodable scalar
 /// operand. Returns the op and how many statements it consumed (0 signals
@@ -480,8 +480,7 @@ fn fast_operand(operand: &MirOperand) -> Option<FastOperand> {
             MirPlaceBase::Temp(id) => Some(FastOperand::Temp(id.0)),
             MirPlaceBase::Local(id) => Some(FastOperand::Local(id.0)),
         },
-        MirOperand::Place(_) => None,
-        MirOperand::Value(_) => None,
+        MirOperand::Place(_) | MirOperand::Value(_) => None,
         MirOperand::Constant(constant) => match constant {
             MirConstant::Int(value) => Some(FastOperand::Int(*value)),
             MirConstant::UInt(value) => Some(FastOperand::UInt(*value)),
