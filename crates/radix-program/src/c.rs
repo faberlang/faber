@@ -430,7 +430,7 @@ fn remove_stale_units(output_dir: &Path, units: &[CPackageUnit]) -> Result<(), V
                 output_dir.display()
             ))]
         })?
-        .filter_map(|entry| entry.ok())
+        .filter_map(Result::ok)
         .filter(|entry| {
             let name = entry.file_name();
             let name = name.to_string_lossy();

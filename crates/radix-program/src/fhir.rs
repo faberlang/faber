@@ -50,7 +50,7 @@ const FHIR_PACKAGE_UNLOCKED_LOCK_IDENTITY: &str = "unlocked";
 pub struct PackageFhir {
     /// Artifact directory, normally `<package>/target/faber-fhir`.
     pub root: PathBuf,
-    /// Written MessagePack envelope, normally `root/package.fhirpkg`.
+    /// Written `MessagePack` envelope, normally `root/package.fhirpkg`.
     pub package_path: PathBuf,
     /// Nucleum metadata sidecar, including canonical MIR for importable fragments.
     /// The builder always returns `Some`, even without fragments; `None` can
@@ -62,7 +62,7 @@ pub struct PackageFhir {
 // Writer
 // ---------------------------------------------------------------------------
 
-/// Analyze source once, then write a MessagePack FHIR envelope and MIR sidecar.
+/// Analyze source once, then write a `MessagePack` FHIR envelope and MIR sidecar.
 ///
 /// `input` follows package discovery rules and should already be absolute.
 /// Product locale, manifest, and resolver policy enters through `AnalysisSeams`.
