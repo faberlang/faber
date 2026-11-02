@@ -4,6 +4,8 @@
 //! Definition-rooted paths identify source parameters within that analysis, not storage
 //! aliases or persistent checkpoint identities. Applied aliases and opaque carriers fail
 //! closed because this module cannot discover their fields from a `TypeTable` alone.
+//! Index handles must be acyclic, resolved terms in the same generic size-binding
+//! environment; this query neither elaborates aliases nor substitutes across binders.
 //! Known scalar metadata and integer tensors are recorded but never selected as gradients.
 //! Nominal enums can carry tensor payloads, so they are refused along with nominal classes,
 //! unknown/inferred types, and containers whose tensor contents this query cannot establish.
