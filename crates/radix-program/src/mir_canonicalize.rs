@@ -1,9 +1,14 @@
-//! Shared package-boundary MIR canonicalization.
+//! Direct-call normalization at the package MIR boundary.
 //!
-//! LLVM package emission and the package-MIR driver both need the same
-//! post-lowering rewrite.  Keeping the helper outside the package-MIR module
-//! lets target-only lanes use the package LLVM builder without admitting the
-//! package runner/FMIR dependency set.
+//! Consumes a lowered unit whose program and validation context already agree, replaces eligible
+//! statement-level definition calls with program-local function IDs, and rebuilds `ValidatedMir`.
+//! Source IDs shared by multiple functions are deliberately not resolved. This is not generic
+//! instantiation, call-graph discovery, or a rewrite of every nested/terminator call shape.
+//!
+//! Kept outside `mir` so target-only package emission can use the same normalization without
+//! depending on runner or FMIR routes. The package driver invokes it after merging units and
+//! before its final validation/consumer callback. No files are read or tools launched; validation
+//! errors become MIR-phase diagnostics labelled with the caller's path, and no token is returned.
 
 use radix_mir::{MirCallee, MirStatementKind};
 use radix_mir_lower::lower::LoweredMirUnit;
@@ -11,13 +16,20 @@ use radix_module::diagnostics::{Diagnostic, DiagnosticPhase};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-/// Canonicalize direct `Definition` callees into `Function` callees.
+/// Resolve untyped statement `Call` definition edges with exactly one source match.
 ///
-/// The AIR lowering emits `Definition` edges for calls.  An untyped edge that
-/// resolves to exactly one function in the lowered program is a direct call,
-/// so rewrite it before the boundary-ABI emitter validates the program.
-/// Generic or ambiguous edges remain definitions and are rejected by that
-/// boundary when they cross it.
+/// `type_args` must be empty for a rewrite. Missing sources, duplicate sources, typed calls,
+/// `TryCall` terminators, and calls nested inside intrinsic payloads remain untouched; later
+/// consumers decide whether those remaining shapes are supported. Function IDs and source
+/// mappings must already belong to the merged program.
+///
+/// Replaces the validation context's closure-environment rows with the lowering carrier's rows
+/// before revalidation, so the returned token covers both the rewritten calls and that metadata.
+/// All other lowering sidecars are preserved. `diagnostic_path` is a label, not an input file.
+///
+/// # Errors
+/// Returns revalidation failures with MIR phase, span, and nonempty issue identifiers preserved.
+/// Failure consumes the input unit; it does not return an old validation token.
 pub(crate) fn canonicalize_direct_definition_callees(
     mut lowered: LoweredMirUnit<'_>,
     diagnostic_path: impl AsRef<Path>,
@@ -32,12 +44,15 @@ pub(crate) fn canonicalize_direct_definition_callees(
         if ambiguous.contains(&source) {
             continue;
         }
+        // A monomorphized source may own several bodies. Once ambiguous, it must stay excluded
+        // even if a third body with the same source appears later in vector order.
         if direct_sources.insert(source, function.id).is_some() {
             direct_sources.remove(&source);
             ambiguous.insert(source);
         }
     }
 
+    // Mutation gives up the old proof; the only exit with a unit rebuilds it below.
     let (mut program, mut context) = lowered.validated.into_parts();
     for function in &mut program.functions {
         for block in &mut function.blocks {
@@ -58,6 +73,8 @@ pub(crate) fn canonicalize_direct_definition_callees(
         }
     }
 
+    // The lowering sidecar is authoritative after package merging; stale context rows could
+    // otherwise describe capture identities from an earlier per-module program.
     context.closure_environments.clear();
     for environment in &lowered.closure_environments {
         context

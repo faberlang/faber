@@ -416,6 +416,8 @@ fn scientific_decimal(magnitude: u128, mut scale: u32, precision: Option<usize>)
         normalized_magnitude /= 10;
         scale -= 1;
     }
+    // A digit string never reaches i64's width; the cast cannot wrap.
+    #[allow(clippy::cast_possible_wrap)]
     let mut exponent = digits.len() as i64 - 1 - i64::from(scale);
 
     if let Some(p) = precision {

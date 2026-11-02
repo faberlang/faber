@@ -10,6 +10,10 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[path = "support/temp.rs"]
+mod temp;
+use temp::TempDir;
+
 fn acceptance(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../acceptance")
@@ -35,7 +39,10 @@ fn faber_check(args: &[&str], package: &Path) -> (String, Option<i32>) {
 fn advice(stderr: &str) -> Vec<&str> {
     stderr
         .lines()
-        .filter(|line| line.starts_with("info[INFO001:"))
+        .filter(|line| {
+            line.starts_with("info[INFO001:")
+                && !line.starts_with("info[INFO001:device_eligibility]")
+        })
         .collect()
 }
 
@@ -172,4 +179,184 @@ fn a_check_without_a_spanned_cuda_device_prints_no_placement_table() {
         assert_eq!(code, Some(0), "{stderr}");
         assert!(!stderr.contains("placement ("), "{stderr}");
     }
+}
+
+/// A failed `check --device` over a manifest input names the entry file of
+/// the failing package in the rendered diagnostic, never the manifest: the
+/// package-MIR driver attaches the dependency-cycle locations against the
+/// entry file, and a second attachment against the CLI input would read the
+/// manifest as entry source text and fabricate `faber.toml:line` locations
+/// over the correct ones. The manifest here is padded past the entry's
+/// body spans — the exact shape in which a fabricated attachment fits and
+/// overwrites the driver's location.
+#[test]
+fn a_manifest_check_locates_a_dependency_cycle_in_the_entry_file_not_the_manifest() {
+    let package = TempDir::new("device-advice", "manifest-cycle");
+    std::fs::create_dir_all(package.join("src")).expect("src dir");
+    // Long enough that any entry-body span "fits" inside the manifest text:
+    // a fabricated attachment must not pass its own bounds check.
+    let mut manifest = String::from(
+        "[package]\nname = \"manifest-cycle\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n\n[locale]\nlocale = \"en\"\n",
+    );
+    for index in 0..80 {
+        manifest.push_str(&format!("# filler line {index} past every entry span\n"));
+    }
+    std::fs::write(package.join("faber.toml"), manifest).expect("manifest");
+    std::fs::write(package.join("src").join("main.fab"), format!(
+        "@ kernel\n@ public\nfn react(tensor<f32, [4]> old, mut tensor<f32, [4]> stage) \u{2192} void {{\n    for from old at [i] thread lane let value {{\n        stage[[i]] \u{2190} value + 1.0\n    }}\n}}\n\n@ kernel\n@ public\nfn finish(tensor<f32, [4]> stage, mut tensor<f32, [4]> old) \u{2192} void {{\n    for from stage at [i] thread lane let value {{\n        old[[i]] \u{2190} value * 2.0\n    }}\n}}\n\nmain {{\n    mut tensor<f32, [4]> old \u{2190} [1.0, 2.0, 3.0, 4.0] \u{21a6} tensor<f32, [4]>\n    mut tensor<f32, [4]> stage \u{2190} tf32[4] {{}}\n    react(old, mut stage)\n    finish(stage, mut old)\n    react(old, mut stage)\n    print old.flatten()\n}}\n"
+    )).expect("entry");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("check")
+        .arg("--device")
+        .arg("cpu")
+        .arg(package.join("faber.toml"))
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn faber check");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_ne!(
+        output.status.code(),
+        Some(0),
+        "a device dependency cycle fails the check:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("device_dependency_cycle"),
+        "the failure names its issue:\n{stderr}"
+    );
+    let file_lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("file: "))
+        .collect();
+    assert!(
+        file_lines
+            .iter()
+            .all(|line| line.contains("probe.fab") || line.contains("main.fab")),
+        "the cycle is located in the entry file, never the manifest:\n{stderr}"
+    );
+    assert!(
+        !file_lines.is_empty(),
+        "the cycle diagnostic carries its entry location:\n{stderr}"
+    );
+}
+
+fn device_eligibility_json(package: &Path, mode: &str) -> Vec<serde_json::Value> {
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("check")
+        .arg(package)
+        .args(["--device=cpu", "--json", "--device-mode", mode])
+        .output()
+        .expect("device JSON check");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("JSON stdout");
+    let rows: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON Lines row"))
+        .collect();
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|row| row["schema_version"] == 1));
+    rows
+}
+
+#[test]
+fn device_eligibility_json_reports_stored_facts_in_both_modes() {
+    let root = std::env::temp_dir().join(format!(
+        "faber-eligibility-report-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).expect("scratch");
+    let file = root.join("main.fab");
+    std::fs::write(
+        &file,
+        r#"+++
+locale = "en"
++++
+fn leaf(f32 value) → f32 { return value * 2.0 }
+fn caller(f32 value) → f32 { return leaf(value) }
+fn host_effect(f32 value) → f32 { print value
+    return value }
+@ kernel
+@ public
+fn transform(f32 value) → f32 { return value * 2.0 }
+"#,
+    )
+    .expect("source");
+    let explicit = device_eligibility_json(&file, "explicit");
+    let eligible = device_eligibility_json(&file, "eligible");
+    let proofs = |rows: Vec<serde_json::Value>| {
+        rows.into_iter()
+            .filter(|row| row["kind"] == "device_eligibility")
+            .collect::<Vec<_>>()
+    };
+    let explicit = proofs(explicit);
+    assert_eq!(explicit, proofs(eligible));
+    assert_eq!(explicit, proofs(device_eligibility_json(&file, "explicit")));
+    assert_eq!(explicit.len(), 4);
+    let caller = explicit
+        .iter()
+        .find(|row| row["data"]["eligibility"]["callable"]["name"] == "caller")
+        .expect("caller proof");
+    assert_eq!(caller["data"]["eligibility"]["status"], "proven");
+    assert_eq!(
+        caller["data"]["eligibility"]["dependencies"][0]["name"],
+        "leaf"
+    );
+    let effect = explicit
+        .iter()
+        .find(|row| row["data"]["eligibility"]["callable"]["name"] == "host_effect")
+        .expect("effect proof");
+    assert_eq!(effect["data"]["eligibility"]["status"], "rejected");
+    assert_eq!(effect["data"]["diagnostic"]["code"], "INFO001");
+    assert!(
+        effect["data"]["diagnostic"]["args"]
+            .as_array()
+            .expect("args")
+            .iter()
+            .any(|arg| arg["name"] == "issue" && arg["value"] == "device_eligibility")
+    );
+    assert!(
+        effect["data"]["eligibility"]["reasons"]
+            .as_array()
+            .expect("reasons")
+            .iter()
+            .any(|reason| reason["rule"] == "legality" && reason["code"] == "SEM008")
+    );
+    std::fs::remove_file(file).expect("remove source");
+    std::fs::remove_dir(root).expect("remove scratch");
+}
+
+#[test]
+fn device_eligibility_json_retains_advice_and_labels_placement_text() {
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("check")
+        .arg(acceptance("c4-slab-placement"))
+        .args(["--device=cuda", "--partitions=2", "--json"])
+        .output()
+        .expect("device JSON placement check");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("JSON stdout");
+    let rows: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON row"))
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|row| row["kind"] == "diagnostic" && row["data"]["code"] == "INFO001")
+    );
+    let placement = rows
+        .iter()
+        .find(|row| row["kind"] == "placement_text")
+        .expect("placement text payload");
+    assert_eq!(placement["data"]["partitions"], 2);
+    assert!(
+        placement["data"]["lines"]
+            .as_array()
+            .expect("text lines")
+            .iter()
+            .all(serde_json::Value::is_string)
+    );
 }

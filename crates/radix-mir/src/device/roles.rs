@@ -1,53 +1,75 @@
-//! Shared MIR device roles and the per-function role context carried from HIR.
+//! Device composition roles, launch-entry selection, and explicit per-function facts.
+//!
+//! HIR annotations supply definition-keyed roles; lowering and package linking supply metadata
+//! keyed by MIR function IDs, including source-less helpers. These IDs must belong to the same
+//! program and its companion tables. `MirDeviceContext` joins the two namespaces, with explicit
+//! function metadata taking precedence when attached. It does not validate bodies or layouts; the
+//! shared gate in `safe` and the composition checks in `fragments` own those obligations.
+//!
+//! Composition includes private kernels and composition fragments. Entry selection removes private
+//! kernels but retains fragment roles for survivor checks; a fragment is not a compute launch
+//! entry. Imported launch facts are checked against the merged program before their template
+//! sources are admitted. Annotation conflicts produce no role, while imported fact conflicts return
+//! structured errors. All operations are in memory, with no diagnostic emission, file access, or
+//! tool execution. Callers render errors and pass the resulting context to consumers.
 
 use crate::{
     MirFunction, MirFunctionId, MirFunctionOrigin, MirFunctionVisibility, MirKernelShaderStage,
     MirLocalId, MirProgram, MirSyntheticFunctionIdentity,
 };
 use handroll::FxHashMap;
+
+/// Kernel safety tier defined by HIR and carried unchanged as an effective MIR fact.
 pub use radix_hir::KernelTier;
 use radix_hir::{DefId, HirFunction, HirItemKind, HirModule};
 use radix_lexer::Interner;
+use serde::{Deserialize, Serialize};
 
 /// Explicit device facts for a source-derived or source-less function.
 ///
 /// Consumers must use this carrier instead of inferring private status from a
 /// missing source definition, a generated name, or the compute stage alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirDeviceFunctionMetadata {
+    /// Parent-function ID and ordinal distinguishing this function's lowering identity.
+    /// Source-derived rows currently use their own function ID with ordinal zero.
     pub identity: MirSyntheticFunctionIdentity,
+    /// Composition role; launch admission additionally depends on `visibility`.
     pub role: MirDeviceRole,
+    /// Explicit shader stage, independent of the composition role.
     pub shader_stage: MirKernelShaderStage,
+    /// Public launch-surface marker or private helper posture.
     pub visibility: MirFunctionVisibility,
+    /// Whether the body comes from source or synthetic kernel-closure lowering.
     pub origin: MirFunctionOrigin,
-    /// The exact tensor local used as the source of a top-level lane-form
-    /// region. `None` for functions without a lane-form source or when the
-    /// source is not a local place that can resolve to an ABI resource. A
-    /// shift view (`src.shift(s).limes<P>()`) carries no storage of its own,
-    /// so a region over one records the view's base parameter.
+    /// The exact tensor local used as the source of a top-level lane-form region. `None` for
+    /// functions without a lane-form source or when the source is not a local place that can
+    /// resolve to an ABI resource. A shift view (`src.shift(s).limes<P>()`) carries no storage of
+    /// its own, so a region over one records the view's base parameter.
     pub lane_domain_local: Option<MirLocalId>,
-    /// The portable device backends whose inferred per-target requirement row
-    /// refuses this function's kernel body (unit-local semantic facts carried
-    /// to the emit boundary). Empty for a function the rows admit everywhere
-    /// and for a source-less function whose parent is not a kernel.
+    /// Backends whose carried semantic requirement rows refuse this body. Empty means no recorded
+    /// refusal, not proof of target-specific emit support. Lowering also leaves this empty for a
+    /// source-less function whose parent is not a kernel.
     pub refused_backends: MirRefusedBackends,
-    /// The kernel's effective safety tier (ruling 2026-10-28): what the
-    /// author declared, lowered to [`KernelTier::Default`] by the safe switch.
-    /// Device emitters read this to choose their math and index-check forms.
-    /// Source-less synthetic kernels (closures, scan steps, region
-    /// lowerings) carry [`KernelTier::Default`].
+    /// Effective safety tier after semantic analysis applies the safe switch. Emitters use this
+    /// fact for math and index checks. Source-less synthetic kernels currently carry
+    /// [`KernelTier::Default`]; this module does not recompute the tier.
     pub tier: KernelTier,
 }
 
 /// A portable device backend that has a per-target kernel requirement row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirDeviceBackend {
+    /// AMD device requirement row; not a claim that an emitter is compiled in.
     Amd,
+    /// Metal device requirement row; not a claim that an emitter is compiled in.
     Metal,
+    /// WGSL device requirement row; not a claim that an emitter is compiled in.
     Wgsl,
 }
 
 impl MirDeviceBackend {
+    /// Private bit encoding shared by insertion and membership tests.
     const fn bit(self) -> u8 {
         match self {
             Self::Amd => 1,
@@ -58,11 +80,30 @@ impl MirDeviceBackend {
 }
 
 /// A set of [`MirDeviceBackend`]s that refuse a kernel by name.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
 pub struct MirRefusedBackends(u8);
 
+impl TryFrom<u8> for MirRefusedBackends {
+    type Error = &'static str;
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        if value & !7 == 0 {
+            Ok(Self(value))
+        } else {
+            Err("unknown refused backend bits")
+        }
+    }
+}
+
+impl From<MirRefusedBackends> for u8 {
+    fn from(value: MirRefusedBackends) -> Self {
+        value.0
+    }
+}
+
 impl MirRefusedBackends {
-    /// This set with `backend` added.
+    /// Return this set with `backend` added, preserving other refusals.
+    /// Repeated insertion is harmless.
     #[must_use]
     pub const fn with(self, backend: MirDeviceBackend) -> Self {
         Self(self.0 | backend.bit())
@@ -75,7 +116,10 @@ impl MirRefusedBackends {
     }
 }
 
-/// The functions of `metadata` that `backend` refuses, in function-id order.
+/// Return the keys of `metadata` whose rows record a refusal by `backend`, sorted by function ID.
+///
+/// An empty vector means no recorded refusal. This does not check whether each key has a body in a
+/// program, nor does it run target-specific admission checks.
 #[must_use]
 pub fn functions_refused_by(
     metadata: &MirDeviceFunctionMetadataMap,
@@ -91,8 +135,11 @@ pub fn functions_refused_by(
 }
 
 impl MirDeviceFunctionMetadata {
-    /// The explicit launchability fact shared by HIR entry-role selection and
-    /// MIR consumers: only a public `Kernel` role receives a launch row.
+    /// Select the visibility-filtered role used by entry consumers.
+    ///
+    /// A public kernel returns `Some(Kernel)`, a private kernel returns `None`, and a fragment
+    /// returns `Some(Fragment)` regardless of visibility so survivor checks retain it. Thus `Some`
+    /// alone is not a launchability test; only `Some(Kernel)` denotes a compute entry.
     #[must_use]
     pub fn entry_role(&self) -> Option<MirDeviceRole> {
         device_entry_role_for_visibility(
@@ -102,29 +149,43 @@ impl MirDeviceFunctionMetadata {
     }
 }
 
+/// Explicit function facts keyed by IDs from one MIR program.
+///
+/// Missing rows mean no explicit metadata, not necessarily a host function: definition-keyed roles
+/// can still classify source-derived functions. Keep this table remapped with the program.
 pub type MirDeviceFunctionMetadataMap = FxHashMap<MirFunctionId, MirDeviceFunctionMetadata>;
 
 /// The `@ publica`/`@ public` annotation family: the launch-surface gate.
 const PUBLICA_FAMILY: &str = "publica";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirDeviceRole {
+    /// Compute body, including private helpers; visibility determines launch admission.
     Kernel,
-    /// `@ nucleum fragment` — composition role, not a dispatch stage.
+    /// `@ nucleum fragment` composition helper, not the graphics fragment shader stage.
     Fragment,
 }
 
-// `by_*` fields key different id spaces (function id, def id, function
-// metadata) into the same role context; the prefix is the convention.
+/// Role lookup context for a program and its originating or merged definitions.
+///
+/// Default is empty. Definition roles can be queried before attachment, and metadata can classify
+/// source-less bodies. Attachment caches roles by function ID but does not clear old entries;
+/// construct a fresh context when IDs or the program change. No constructor validates bodies.
+// The prefixes distinguish function-ID caches from the definition-ID role table.
 #[allow(clippy::struct_field_names)]
 #[derive(Debug, Clone, Default)]
 pub struct MirDeviceContext {
+    /// Attached role cache; consulted before metadata or source-definition fallback.
     pub(super) by_function_id: FxHashMap<MirFunctionId, MirDeviceRole>,
+    /// Declared composition roles or visibility-filtered entry roles, as selected by the caller.
     pub(super) by_def_id: FxHashMap<DefId, MirDeviceRole>,
+    /// Explicit facts, including functions without a source definition.
     pub(super) by_function_metadata: MirDeviceFunctionMetadataMap,
 }
 
 impl MirDeviceContext {
+    /// Consume definition roles without attaching a program or supplying explicit metadata. Empty
+    /// input yields an empty context; source-derived functions still resolve by definition.
     #[must_use]
     pub fn from_hir_roles(roles_by_def: FxHashMap<DefId, MirDeviceRole>) -> Self {
         Self {
@@ -133,8 +194,10 @@ impl MirDeviceContext {
         }
     }
 
-    /// Build a role context with explicit facts for source-derived and
-    /// source-less functions.
+    /// Consume definition roles and clone explicit facts without attaching a program.
+    ///
+    /// Metadata keys must use the eventual program's function-ID namespace. Rows are copied without
+    /// checking body existence; unlike attachment, this constructor retains all rows.
     #[must_use]
     pub fn from_hir_roles_with_metadata(
         roles_by_def: FxHashMap<DefId, MirDeviceRole>,
@@ -145,6 +208,10 @@ impl MirDeviceContext {
         context
     }
 
+    /// Cache source-derived roles, then override them with matching explicit metadata roles.
+    ///
+    /// Only functions in `program` are visited, but existing cache and metadata entries are not
+    /// cleared. Use a fresh context for a different program or after changing role tables.
     pub fn attach_program(&mut self, program: &MirProgram) {
         for function in &program.functions {
             if let Some(def_id) = function.source
@@ -160,8 +227,9 @@ impl MirDeviceContext {
 
     /// Attach explicit function facts after source-based roles.
     ///
-    /// A metadata row is accepted only for a function present in the program;
-    /// an absent row cannot silently create a device role for a missing body.
+    /// Copy new rows only for bodies present in `program`, then apply [`Self::attach_program`].
+    /// Existing rows and cached roles are retained, even for IDs absent from `program`; this is an
+    /// incremental attachment operation, not a consistency check of the entire context.
     pub fn attach_program_with_metadata(
         &mut self,
         program: &MirProgram,
@@ -175,6 +243,9 @@ impl MirDeviceContext {
         self.attach_program(program);
     }
 
+    /// Resolve a role from the attached cache, explicit metadata, then the source definition.
+    /// `None` means none of those tables supplies a role. Body existence and launchability are not
+    /// checked, and `function` must use the context's function and definition ID namespaces.
     #[must_use]
     pub fn role_for_function(&self, function: &MirFunction) -> Option<MirDeviceRole> {
         self.by_function_id
@@ -188,6 +259,8 @@ impl MirDeviceContext {
             .or_else(|| function.source.and_then(|def_id| self.role_for_def(def_id)))
     }
 
+    /// Copy explicit facts for this function ID; `None` means no metadata row. No fallback is
+    /// synthesized from a source definition or the function's shader stage.
     #[must_use]
     pub fn metadata_for_function(
         &self,
@@ -196,23 +269,28 @@ impl MirDeviceContext {
         self.by_function_metadata.get(&function.id).copied()
     }
 
+    /// Look up a declared definition role; `None` means no row, including filtered-out entries.
+    /// This does not consult attached function metadata.
     #[must_use]
     pub fn role_for_def(&self, def_id: DefId) -> Option<MirDeviceRole> {
         self.by_def_id.get(&def_id).copied()
     }
 
-    /// The declared per-def role map, for callers that hand roles to an
-    /// emitter probe (the probes take the map, not a built context).
+    /// Borrow the definition-role table for consumers taking roles rather than a context. Explicit
+    /// function metadata is not represented in this view.
     #[must_use]
     pub fn roles_by_def(&self) -> &FxHashMap<DefId, MirDeviceRole> {
         &self.by_def_id
     }
 
-    /// This context with no role for any of `functions`: their explicit
-    /// function facts are dropped, and so is the declared role of their
-    /// source definitions. A backend whose own emitter is the fail-closed
-    /// authority for those functions (a lane emitter) gates the rest of the
-    /// program through the shared classifier with this context.
+    /// This context with no role for any of `functions`: their explicit function facts are dropped,
+    /// and so is the declared role of their source definitions. A backend whose own emitter is the
+    /// fail-closed authority for those functions (a lane emitter) gates the rest of the program
+    /// through the shared classifier with this context.
+    ///
+    /// Removing a source definition also removes fallback roles for other instances of that
+    /// definition; their independent cached roles or metadata, if present, remain unchanged. An
+    /// empty slice returns an equivalent clone without modifying this context.
     #[must_use]
     pub fn without_functions(&self, functions: &[&MirFunction]) -> Self {
         let mut context = self.clone();
@@ -226,6 +304,8 @@ impl MirDeviceContext {
         context
     }
 
+    /// Whether any role or metadata table has entries, including definitions without bodies. This
+    /// does not prove that the attached program contains a device function or launch entry.
     #[must_use]
     pub fn has_roles(&self) -> bool {
         !self.by_function_id.is_empty()
@@ -234,6 +314,11 @@ impl MirDeviceContext {
     }
 }
 
+/// Collect composition roles from top-level HIR functions and struct methods.
+///
+/// Private kernels are included. Nested bodies and other item kinds are not traversed. Conflicting
+/// device annotations are omitted through [`device_role_for_hir_function`], without diagnostics;
+/// callers requiring annotation validity must obtain it from semantic analysis.
 #[must_use]
 pub fn device_roles_from_hir(hir: &HirModule) -> FxHashMap<DefId, MirDeviceRole> {
     let mut roles_by_def = FxHashMap::default();
@@ -257,10 +342,15 @@ pub fn device_roles_from_hir(hir: &HirModule) -> FxHashMap<DefId, MirDeviceRole>
     roles_by_def
 }
 
+/// Read a function's kernel or composition-fragment role without considering visibility.
+///
+/// `None` means no such role or more than one of kernel, composition fragment, vertex shader, and
+/// fragment shader was marked. A sole graphics stage also returns `None`: graphics shader stages
+/// are not composition roles in this enum. This helper emits no diagnostic.
 #[must_use]
 pub fn device_role_for_hir_function(func: &HirFunction) -> Option<MirDeviceRole> {
-    // Fail-closed annotation exclusivity (CTO a7c616ed, extended NF-2):
-    // Entry, Fragment, and graphics stages are mutually exclusive.
+    // Conflicting annotations must not let precedence accidentally create a device role. Semantic
+    // analysis owns the diagnostic; this lookup withholds the role.
     let conflicting = [
         func.is_kernel,
         func.nucleum_fragment,
@@ -282,12 +372,17 @@ pub fn device_role_for_hir_function(func: &HirFunction) -> Option<MirDeviceRole>
     }
 }
 
-/// Whether a device function carries the launch-surface marker `@ publica`
-/// (or the reader-locale spelling `@ public`).
+/// Whether a device function carries the launch-surface marker `@ publica` (or the reader-locale
+/// spelling `@ public`).
 ///
-/// This is the v2 visibility gate: `@ nucleum @ public` functions are
-/// dispatchable entries; unmarked `@ nucleum` functions are module-internal
-/// helpers that are never given a launch ABI.
+/// Annotations must use the matching interner and canonical family symbols. This checks only the
+/// marker's presence, not a kernel role, annotation arguments, or body lowerability. Combine it
+/// with role selection before treating a function as a compute launch entry.
+///
+/// # Panics
+///
+/// Panics if an inspected annotation family symbol is outside `interner`. A symbol from a different
+/// interner can also silently resolve to the wrong family, so numeric range alone is insufficient.
 #[must_use]
 pub fn is_public_entry(annotations: &[radix_hir::HirAnnotation], interner: &Interner) -> bool {
     annotations
@@ -295,12 +390,20 @@ pub fn is_public_entry(annotations: &[radix_hir::HirAnnotation], interner: &Inte
         .any(|annotation| interner.resolve(annotation.family) == PUBLICA_FAMILY)
 }
 
-/// Launchability-aware device roles: only `@ nucleum @ public` functions are
-/// classified as launchable `Kernel` entries. Private `@ nucleum` functions
-/// stay helpers — they remain device functions for composition but produce no
-/// entry row. `@ nucleum fragment` keeps the graphics `Fragment` role
-/// unchanged (fragments are never launchable compute entries and the survivor
-/// scan needs the role).
+/// Launchability-aware device roles: only `@ nucleum @ public` functions are classified as
+/// launchable `Kernel` entries. Private `@ nucleum` functions stay helpers: they remain device
+/// functions for composition but produce no entry row. Composition fragments retain `Fragment`
+/// regardless of visibility so survivor checks can find them; this is not the graphics fragment
+/// shader stage.
+///
+/// Traverses the same top-level functions and struct methods as [`device_roles_from_hir`]. The
+/// interner must match the HIR annotations. Empty output means no selected roles, not proof that
+/// annotation checking succeeded; conflicts are omitted without diagnostics.
+///
+/// # Panics
+///
+/// Panics if a selected function's annotation family symbol is outside the supplied interner;
+/// see [`is_public_entry`]. The interner must originate with this HIR module.
 #[must_use]
 pub fn device_entry_roles_from_hir(
     hir: &HirModule,
@@ -333,19 +436,21 @@ pub fn device_entry_roles_from_hir(
     roles_by_def
 }
 
+/// Filter private kernels while retaining composition fragments for survivor checks.
 #[must_use]
 fn device_entry_role_for_visibility(role: MirDeviceRole, public: bool) -> Option<MirDeviceRole> {
     match (role, public) {
         // The entry gate: a compute kernel is launchable only when public.
         (MirDeviceRole::Kernel, true) => Some(MirDeviceRole::Kernel),
-        // Fragments keep their role unchanged; they are never launchable
-        // compute entries and the survivor scan still needs the role.
+        // Fragments keep their role unchanged; they are never launchable compute entries and the
+        // survivor scan still needs the role.
         (MirDeviceRole::Fragment, _) => Some(MirDeviceRole::Fragment),
         // Private compute kernels are helpers: no launch role.
         (MirDeviceRole::Kernel, false) => None,
     }
 }
 
+/// Apply annotation exclusivity before the visibility filter so a marker cannot admit a conflict.
 #[must_use]
 fn device_entry_role_for_hir_function(
     func: &HirFunction,
@@ -357,14 +462,12 @@ fn device_entry_role_for_hir_function(
     })
 }
 
-/// One concrete imported device instance's target-admission facts (KPC-EMIT).
+/// One concrete imported device instance's carried role and launch admission.
 ///
-/// Built from package lowering's `ImportedDeviceRegistration` rows and the
-/// carried `InterfaceDeviceContract` — never re-derived from HIR, function
-/// names, emitted text, or a second ambient cache (KPC metadata-carrier
-/// decision). The builder decides launchability from the contract alone:
-/// a public, composable Kernel route; everything else stays composable
-/// without a launch row.
+/// Package lowering translates its `ImportedDeviceRegistration` and `InterfaceDeviceContract` into
+/// this row. The producer must derive launchability from a public, composable kernel route, not
+/// names or emitted text. [`merge_imported_entry_roles`] checks admitted instances against the
+/// merged program; it cannot reconstruct or verify the original interface contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirImportedEntryFact {
     /// Merged synthetic template source the instance was instantiated from
@@ -372,36 +475,38 @@ pub struct MirImportedEntryFact {
     pub source: DefId,
     /// Concrete instance function in the merged program.
     pub function: MirFunctionId,
-    /// v2 device role carried by the route's contract.
+    /// Composition role carried by the imported route contract.
     pub role: MirDeviceRole,
     /// Contract launch admission: public Kernel route with a usable body.
     pub launchable: bool,
 }
 
-/// Fail-closed merge outcomes for [`merge_imported_entry_roles`] (KPC-EMIT
-/// `done_when` (c)/(e)): a fact that cannot be proven against the merged
-/// program never reaches an emitter.
+/// Failures to reconcile an admitted imported entry with the merged program or local roles.
+/// Non-launchable facts are ignored by [`merge_imported_entry_roles`] and do not produce errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MirImportedEntryError {
-    /// The registration's concrete instance is absent from the merged
-    /// program (or keyed to a different template source) — an unresolved
-    /// instance, never a silent admission.
+    /// The registration's concrete instance is absent from the merged program (or keyed to a
+    /// different template source) — an unresolved instance, never a silent admission.
     InstanceUnresolved {
+        /// Expected template definition in the merged definition-ID namespace.
         source: DefId,
+        /// Concrete function ID missing from the program or paired with another source.
         function: MirFunctionId,
     },
-    /// The local declaration table and the imported contract disagree on
-    /// the role for one source; the carrier is inconsistent, not ambiguous.
+    /// The local declaration table and the imported contract disagree on the role for one source;
+    /// the carrier is inconsistent, not ambiguous.
     RoleConflict {
+        /// Merged template definition with incompatible roles.
         source: DefId,
+        /// Role already recorded by the caller's local table.
         local: MirDeviceRole,
+        /// Imported role that attempted admission; currently always `Kernel`.
         imported: MirDeviceRole,
     },
 }
 
-/// Stable machine-readable identities for [`MirImportedEntryError`] (the
-/// driver `issue` diagnostic arg), matching the `imported_device_*` family
-/// (`imported_device_body_missing`, KPC-WIRE).
+/// Stable diagnostic `issue` for an imported concrete function/source pair not found in the
+/// program.
 pub const IMPORTED_DEVICE_INSTANCE_UNRESOLVED: &str = "imported_device_instance_unresolved";
 /// Stable identity for a local/imported role disagreement on one source.
 pub const IMPORTED_DEVICE_ENTRY_ROLE_CONFLICT: &str = "imported_device_entry_role_conflict";
@@ -416,7 +521,8 @@ impl MirImportedEntryError {
         }
     }
 
-    /// Human-facing message naming the failed fact.
+    /// Format a human-facing description with the relevant IDs and roles. Callers own diagnostic
+    /// rendering and source location; use [`Self::issue`] for matching.
     #[must_use]
     pub fn message(&self) -> String {
         match self {
@@ -436,25 +542,25 @@ impl MirImportedEntryError {
     }
 }
 
-/// Merge imported concrete entry facts into the local entry-role map
-/// (KPC-EMIT target-role handoff).
+/// Merge imported launchable kernel template sources into a consumed local entry-role map.
 ///
-/// Only launchable Kernel facts admit their template source as a `Kernel`
-/// entry — one `DefId` per route, so every concrete instance of a public
-/// Kernel template attaches through `MirDeviceContext::attach_program`.
-/// Private imported helpers and Fragment-role registrations produce no
-/// launch row (composition availability is decided earlier, from the full
-/// role map, and is unchanged here). Local entries — public, private, and
-/// graphics fragments — pass through untouched.
+/// Only launchable Kernel facts admit their template source as a `Kernel` entry — one `DefId` per
+/// route, so every concrete instance of a public Kernel template attaches through
+/// `MirDeviceContext::attach_program`. Private imported helpers and Fragment-role registrations
+/// produce no launch row (composition availability is decided earlier, from the full role map, and
+/// is unchanged here). Existing local rows pass through unchanged unless they conflict with an
+/// admitted imported role. An empty fact slice returns the input map. IDs in all three inputs must
+/// already use the merged program's namespaces. The function checks identity pairs and roles, not
+/// body validity or the truth of the producer's launchable flag.
 ///
 /// # Errors
 ///
-/// Fails closed with [`MirImportedEntryError`] when a launchable fact's
-/// concrete instance is not present in `program` (unresolved instance) or a
-/// local role already disagrees for the same source.
-// FxHashMap parameters are intentional (mirrors `MirDeviceContext` /
-// interner maps); do not generalize over `BuildHasher` for call-site
-// simplicity.
+/// Fails closed with [`MirImportedEntryError`] when a launchable fact's concrete instance is not
+/// present in `program` (unresolved instance) or a local role already disagrees for the same
+/// source. Returns the first error in fact order; the partially extended map is not returned.
+/// Non-launchable and non-kernel facts are skipped before either check, even if their function is
+/// absent.
+// Match the context's concrete map type so callers can transfer the table without conversion.
 #[allow(clippy::implicit_hasher)]
 pub fn merge_imported_entry_roles(
     mut roles_by_def: FxHashMap<DefId, MirDeviceRole>,
@@ -462,9 +568,8 @@ pub fn merge_imported_entry_roles(
     program: &MirProgram,
 ) -> Result<FxHashMap<DefId, MirDeviceRole>, MirImportedEntryError> {
     for fact in facts {
-        // The launch gate is double-checked here (role + contract admission):
-        // a Fragment or private helper fact registers no launch row even if
-        // a caller mislabels one as launchable.
+        // Check both carried admission and role: even a fragment mislabeled launchable cannot
+        // create a compute entry. For kernels, the producer owns the truth of launchable.
         if !fact.launchable || fact.role != MirDeviceRole::Kernel {
             continue;
         }

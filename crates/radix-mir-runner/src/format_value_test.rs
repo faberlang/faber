@@ -50,7 +50,7 @@ fn format(value: MirConstant, spec: &str) -> Result<Value, RunnerError> {
 
 fn text(value: MirConstant, spec: &str) -> String {
     match format(value, spec) {
-        Ok(Value::Str(text)) => text,
+        Ok(Value::Str(text)) => text.to_string(),
         other => panic!("expected text, got {other:?}"),
     }
 }

@@ -1,8 +1,19 @@
-//! Methods and indexing on text.
+//! C call selection for analyzed text receiver methods and indexing.
 //!
-//! Text is a counted UTF-8 value in this target: a length, an index and a
-//! slice count code points, as the runner counts them. The work is in
-//! `runtime/c/faber.h` (`faber_text_*`); this only chooses the call.
+//! `expr.rs` supplies a text operand, its semantic receiver type, and positional
+//! HIR arguments; indexing callers in `list.rs` and `option.rs` also dispatch here
+//! after identifying a text base. Type IDs and symbols must use the emitter's
+//! matching type table and interner. Accepted operations return an `Operand` with
+//! sequenced C source, a result class, and the union of source-call effects.
+//!
+//! Text is a pointer to NUL-terminated UTF-8 bytes with a preceding runtime header
+//! containing byte and code-point counts. Length, indices, and slice endpoints use
+//! code points, not bytes or grapheme clusters. `runtime/c/faber.h` owns bounds
+//! traps, allocation, and transformations; for example, case mapping there refuses
+//! non-ASCII input at runtime. This module records read/allocation requirements for
+//! `helpers.rs` but performs no file I/O or tool execution. Unsupported signatures,
+//! argument forms, or index classes return named `CodegenError` rejections rather
+//! than an approximate byte-wise operation.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -15,23 +26,37 @@ use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
 use radix_types::{MirCollectionOp, TypeId};
 
-/// Which runtime call a text method is, and the shape of its operands.
+/// An accepted text operation, after method identity and operand shape checks.
+///
+/// `text` assumes the arity and classes established by `text_method` or `text_index`;
+/// this enum carries no HIR or arena identities of its own.
 #[derive(Clone, Copy)]
 enum Call {
+    /// Read the code-point count from the runtime text header.
     Length,
+    /// Test the first byte for the NUL terminator without allocating.
     IsEmpty,
-    /// `faber_text_<name>(text, text)`: contains, `starts_with`, `ends_with`.
+    /// Two-text predicate with a fixed suffix: `contains`, `starts_with`, or `ends_with`.
     Test(&'static str),
+    /// ASCII case conversion; `true` requests uppercase, `false` lowercase.
     Case(bool),
+    /// Remove runtime-defined Unicode whitespace from both ends.
     Trim,
+    /// Split on a text delimiter, producing a list of text.
     Split,
+    /// Replace occurrences of one text with another.
     Replace,
+    /// Copy a clamped, half-open code-point interval given two integer endpoints.
     Slice,
+    /// Read one code point as text; invalid positions trap in the runtime.
     At,
 }
 
 impl Call {
-    /// The result's value form, and whether the call allocates.
+    /// Pair the result class with the support facility the emitter must request.
+    ///
+    /// `TextRead` requires no arena; `TextAlloc` marks the program as allocating
+    /// even when a particular runtime input takes a nonallocating fast path.
     fn result(self) -> (Value, Helper) {
         match self {
             Call::Length => (Value::Int, Helper::TextRead),
@@ -43,7 +68,11 @@ impl Call {
         }
     }
 
-    /// The call over operand texts already sequenced.
+    /// Format already-sequenced operands, with the receiver at index zero.
+    ///
+    /// # Panics
+    /// Panics if the slice lacks the operation's required operands. Call selection
+    /// must check arity before entering here; this formatter does not validate types.
     fn text(self, o: &[Operand]) -> String {
         match self {
             Call::Length => format!("faber_text_length({})", o[0].text),
@@ -70,8 +99,21 @@ impl Call {
 }
 
 impl Emitter<'_> {
-    /// `s.length()`, `s.trim()`, `s.slice(a, b)` and the rest of the text
-    /// methods this target has.
+    /// Emit a supported text method selected through the receiver-intrinsic catalog.
+    ///
+    /// The caller must provide a text `receiver` and its analyzed `receiver_ty` in
+    /// `self.types`. Catalog lookup uses the interned method spelling and argument
+    /// count, rather than a separate table of locale spellings. The receiver and
+    /// arguments are sequenced together when source calls require ordering.
+    /// Optional text reads are deliberately excluded: `At` returns text or traps,
+    /// not an optional result. Queries request `TextRead`; transformations and
+    /// splitting request `TextAlloc` and therefore the hidden arena parameter.
+    ///
+    /// # Errors
+    /// Rejects missing catalog entries, noncollection intrinsics, named/spread/marked
+    /// arguments, and operations outside the supported arity/class combinations.
+    /// Propagates argument-emission and sequencing errors. Runtime bounds and input
+    /// restrictions are checked by the selected helper, not by this Rust method.
     pub(crate) fn text_method(
         &mut self,
         receiver: Operand,
@@ -130,7 +172,8 @@ impl Emitter<'_> {
             {
                 Call::Slice
             }
-            // `apud` is the total read; `accipe` (an optional) is not here.
+            // The optional read needs a presence-bearing result representation;
+            // reusing the trapping `At` helper would erase that distinction.
             MirCollectionOp::Index
                 if count == 2
                     && texts(0, &operands[..1])
@@ -155,7 +198,14 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value).with_effect(effect))
     }
 
-    /// `s[i]` on text.
+    /// Emit a total text index read as a one-code-point text value.
+    ///
+    /// `base` must already be a text operand. Integer and exact-integer index
+    /// carriers are accepted; the runtime rejects negative or out-of-bounds values.
+    /// Records text allocation and sequences the base before the index when needed.
+    ///
+    /// # Errors
+    /// Rejects a noninteger index and propagates expression/sequencing errors.
     pub(crate) fn text_index(
         &mut self,
         base: Operand,

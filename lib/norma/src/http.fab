@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # http.fab — HTTP facade (directory form)
 #
 # Public import: import from "norma:http" http
@@ -32,10 +31,15 @@ import from "norma:http/headers" headers
 # prefix a non-namespace (SEM005/SEM002). Same alias as http/server.fab
 # so PKG001 does not fire.
 import from "norma:http/request" httpreq
+
 import from "norma:http/response" response
+
 import from "norma:http/chunked" chunked
+
 import from "norma:http/server" server
+
 import from "norma:http/client" client
+
 import from "norma:fault" fault
 
 

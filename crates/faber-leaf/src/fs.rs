@@ -1,8 +1,16 @@
-//! Blocking fs leaf. Serves Latin `solum:*` routes. No open-file handle.
+//! Blocking filesystem effects for the `solum:*` routes.
 //!
-//! `solum:status` returns the tabula Norma turns into `FileStatus`.
-//! `map_read` / `MappedRegion` are named in the contract and not implemented
-//! here. Runner-only `digest_file` is not restored (R1).
+//! Positional `Arg` values become owned `Reply` values or structured `FsError` failures; no
+//! compiler arenas, open-file handles, or persistent side tables cross this boundary. Paths use
+//! host filesystem rules and relative paths use the process working directory. Async-named
+//! aliases run the same blocking handlers. The runtime adapters own value conversion and frame
+//! delivery; Norma turns the `solum:status` map into `FileStatus`.
+//!
+//! Operations access real files without sandboxing or rollback. Most I/O errors propagate;
+//! predicates deliberately collapse lookup/open failures to `false`, and path resolution has a
+//! best-effort fallback. Text file reads require UTF-8; returned host paths use lossy conversion.
+//! Range reads have a separate allocation ceiling. Memory mapping and file digests are not routes
+//! here. See `crate::serve` for dispatch and `fs_test.rs` for focused filesystem contracts.
 
 #[cfg(test)]
 #[path = "fs_test.rs"]
@@ -17,8 +25,10 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
-/// Largest single `solum:partem` allocation (512 MiB). Implementation ceiling,
-/// not a language constant. Same bound the retired runner kernel used.
+/// Maximum requested length of one `solum:partem` read, in bytes (512 MiB).
+///
+/// Requests above this implementation ceiling fail before opening or allocating the file buffer.
+/// `solum:inveni` shares the range reader and this limit; whole-file reads do not use it.
 pub const MAX_RANGE_READ_BYTES: usize = 512 * 1024 * 1024;
 
 /// Route names this leaf serves. Must match the `serve` match arms below.
@@ -73,13 +83,52 @@ pub(crate) const ROUTES: &[&str] = &[
     "solum:temporarium",
 ];
 
-/// Whether `route` belongs to this leaf. Pure name lookup; touches no file.
+/// Test exact route membership without validating arguments or touching the filesystem.
+///
+/// Returns `false` for unknown names, including unregistered names with the `solum:` prefix.
 #[must_use]
 pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
 }
 
-/// Answer a `solum:*` route. `None` means the route is not this leaf.
+/// Execute one registered `solum:*` operation synchronously on the calling thread.
+///
+/// Returns `None` for an unknown route without examining `args`. `Some(Ok(reply))` is an owned
+/// result; mutations generally return `Reply::Unit`. Async-named aliases have identical behavior
+/// and report the canonical handler's route in failures. Most handlers read only their required
+/// positional slots and ignore trailing arguments; `domus` and `temporarium` require no arguments.
+///
+/// Read/write operations take a path string first, followed by data where needed. `hauri` accepts
+/// an optional nonnegative metadata size ceiling; `partem` takes a nonnegative byte offset and
+/// length bounded by [`MAX_RANGE_READ_BYTES`]. Short range reads, including beyond EOF, succeed.
+/// `inveni(path, pattern, offset, length)` searches UTF-8 pattern bytes within that range and
+/// returns an absolute byte offset or `-1`; an empty pattern returns the supplied offset.
+/// `carpe` returns lines without line endings. `funde` requires bytes; `conde` accepts text or
+/// bytes and stages a replacement before renaming it over the destination.
+///
+/// Metadata predicates return booleans, suppressing host lookup failures. `status` inspects the
+/// link itself, whereas `mensura`, `modus`, and regular-file/directory predicates follow links.
+/// The status map contains `mode`, `link_count`, `owner`, `group`, `byte_length`, `modified`,
+/// `is_directory`, and `is_symlink`. Modification time is epoch milliseconds, or zero when
+/// unavailable/unrepresentable; sizes/counts saturate at `i64::MAX`. Non-Unix mode/owner/group are
+/// zero and link count is one. Unix mode retains permission/special bits, not file-type bits.
+/// `copy`, `renomina`, and `vincula` take source/destination strings; `modum` takes path and mode.
+/// `crea` creates ancestors, `amputa` recursively removes a directory, `dele` removes a file/link,
+/// and `tange` updates modification time or creates an empty missing file without truncating it.
+/// `enumera` returns entry names in host iteration order, not sorted paths. `iunge` accepts either
+/// one string list (an empty list yields an empty path) or individual string arguments. Missing
+/// parent/name/suffix components become empty strings; a present suffix includes its dot.
+/// `absolve` need not name an existing file and is not guaranteed absolute if reading the working
+/// directory fails. `domus` uses `HOME`, falling back to `/`; `temporarium` uses the host temporary
+/// directory.
+///
+/// # Errors
+///
+/// `Some(Err(error))` reports missing or mistyped required arguments, invalid numeric ranges,
+/// unsupported Unix-only mode/symlink operations, invalid UTF-8 text, or host I/O failure.
+/// Errors carry a kind, canonical route, and path where available, not compiler diagnostics.
+/// A mutation may have taken effect before an error; in particular, a directory sync failure
+/// after a durable replacement's rename does not restore the old file.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, FsError>> {
     let result = match route {
         "solum:lege" => read_text(args).map(Reply::Str),
@@ -121,6 +170,7 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, FsError>> {
     Some(result)
 }
 
+/// Borrow a required positional string without coercion; missing and mistyped slots are errors.
 fn expect_str<'a>(
     route: &'static str,
     args: &'a [Arg],
@@ -137,6 +187,7 @@ fn expect_str<'a>(
     }
 }
 
+/// Require a signed integer slot; each operation separately checks its meaningful range.
 fn expect_int(route: &'static str, args: &[Arg], index: usize, name: &str) -> Result<i64, FsError> {
     match args.get(index) {
         Some(Arg::Int(value)) => Ok(*value),
@@ -148,6 +199,7 @@ fn expect_int(route: &'static str, args: &[Arg], index: usize, name: &str) -> Re
     }
 }
 
+/// Borrow binary data only from `Arg::Bytes`; lists and strings are not implicitly converted here.
 fn expect_bytes<'a>(
     route: &'static str,
     args: &'a [Arg],
@@ -160,6 +212,8 @@ fn expect_bytes<'a>(
     }
 }
 
+/// Accept one string list or a nonempty sequence of string arguments; preserve component order.
+/// An empty string list is valid, but an absent argument list is not.
 fn join_parts(route: &'static str, args: &[Arg]) -> Result<Vec<String>, FsError> {
     match args {
         [Arg::Strs(value)] => Ok(value.clone()),
@@ -177,6 +231,7 @@ fn join_parts(route: &'static str, args: &[Arg]) -> Result<Vec<String>, FsError>
     }
 }
 
+/// Enforce the exact empty opener used by environment-derived directory queries.
 fn empty_ok(route: &'static str, args: &[Arg]) -> Result<(), FsError> {
     if args.is_empty() {
         Ok(())
@@ -185,6 +240,7 @@ fn empty_ok(route: &'static str, args: &[Arg]) -> Result<(), FsError> {
     }
 }
 
+/// Read a whole file as UTF-8, refusing directories first for a stable error kind.
 fn read_text(args: &[Arg]) -> Result<String, FsError> {
     const ROUTE: &str = "solum:lege";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -192,6 +248,8 @@ fn read_text(args: &[Arg]) -> Result<String, FsError> {
     fs::read_to_string(path).map_err(|err| FsError::from_io(ROUTE, path, &err))
 }
 
+/// Read all bytes, optionally rejecting a metadata length above the caller's ceiling.
+/// The metadata check is not a bounded read: a concurrently growing file can exceed the ceiling.
 fn read_bytes(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:hauri";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -215,10 +273,14 @@ fn read_bytes(args: &[Arg]) -> Result<Reply, FsError> {
         .map_err(|err| FsError::from_io(ROUTE, path, &err))
 }
 
+/// Wrap the shared range reader in the binary reply used by `solum:partem`.
 fn read_range(args: &[Arg]) -> Result<Reply, FsError> {
     read_range_bytes(args).map(Reply::Bytes)
 }
 
+/// Read at most the requested byte range, capped before allocation; EOF is a successful short read.
+/// Regular-file metadata shrinks the allocation to the apparent remaining size. Metadata failure
+/// or a nonregular file leaves the requested bound in force; seeking and reading can still fail.
 fn read_range_bytes(args: &[Arg]) -> Result<Vec<u8>, FsError> {
     const ROUTE: &str = "solum:partem";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -235,6 +297,8 @@ fn read_range_bytes(args: &[Arg]) -> Result<Vec<u8>, FsError> {
         ));
     }
     let mut file = File::open(path).map_err(|err| FsError::from_io(ROUTE, path, &err))?;
+    // Metadata is only an allocation hint: the file can shrink after it is inspected, so only
+    // bytes actually filled by the loop belong in the reply.
     let wanted = match file.metadata() {
         Ok(meta) if meta.is_file() => {
             length.min(usize::try_from(meta.len().saturating_sub(start)).unwrap_or(usize::MAX))
@@ -261,6 +325,8 @@ fn read_range_bytes(args: &[Arg]) -> Result<Vec<u8>, FsError> {
     Ok(bytes)
 }
 
+/// Search one bounded range for literal UTF-8 bytes, not characters or a regular expression.
+/// Return `-1` on absence or offset overflow; range-read failures keep the `solum:partem` route.
 fn find(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:inveni";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -284,11 +350,14 @@ fn find(args: &[Arg]) -> Result<Reply, FsError> {
     Ok(Reply::Int(found.unwrap_or(-1)))
 }
 
+/// Split a UTF-8 whole-file read with Rust line rules; empty files produce no lines.
+/// Read failures use `solum:lege`, since this operation delegates to the text reader.
 fn read_lines(args: &[Arg]) -> Result<Reply, FsError> {
     let text = read_text(args)?;
     Ok(Reply::Strs(text.lines().map(str::to_owned).collect()))
 }
 
+/// Create or truncate a file with UTF-8 bytes; success does not imply an explicit disk sync.
 fn write_text(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:scribe";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -298,6 +367,7 @@ fn write_text(args: &[Arg]) -> Result<Reply, FsError> {
         .map_err(|err| FsError::from_io(ROUTE, path, &err))
 }
 
+/// Create or truncate a file with uninterpreted bytes, without an explicit disk sync.
 fn write_bytes(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:funde";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -307,6 +377,7 @@ fn write_bytes(args: &[Arg]) -> Result<Reply, FsError> {
         .map_err(|err| FsError::from_io(ROUTE, path, &err))
 }
 
+/// Accept text or binary data and delegate replacement ordering to `replace_durably`.
 fn write_durably(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:conde";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -325,15 +396,16 @@ fn write_durably(args: &[Arg]) -> Result<Reply, FsError> {
     Ok(Reply::Unit)
 }
 
-/// Durable whole-file replace. Transaction order: write the hidden sibling
-/// temporary, flush it, rename it over the target, then flush the directory
-/// entry where the platform supports it. The temporary lives in the target's
-/// own directory, so the rename stays on one filesystem and replaces
-/// atomically. A failure or process death before the rename leaves the
-/// previous complete file; it can orphan the hidden temporary but can never
-/// leave a partial target. This route removes its own temporary on the errors
-/// it observes. The directory handle is opened before staging, so a directory
-/// the process may write but not read fails while the target is still intact.
+/// Stage a whole-file replacement in a hidden sibling, sync it, close it, and rename it.
+/// On Unix, open the parent before staging and sync it after rename so directory-access errors
+/// happen before replacement where possible and the new directory entry is explicitly flushed.
+/// Other platforms perform no directory sync. Staging in the same directory avoids a cross-device
+/// rename; overwrite behavior remains the host's. The new file does not inherit target metadata.
+///
+/// Observed failures trigger best-effort temporary removal. Before rename, the old target is
+/// untouched; after rename, a directory sync failure still returns an error with the new target
+/// in place. Process death can leave a temporary behind. Crash durability across filesystems and
+/// platforms is not verified here; the enforced contract is this ordering of host operations.
 fn replace_durably(route: &'static str, target: &Path, data: &[u8]) -> Result<(), FsError> {
     let parent = match target.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
@@ -381,6 +453,7 @@ fn replace_durably(route: &'static str, target: &Path, data: &[u8]) -> Result<()
     Ok(())
 }
 
+/// Append UTF-8 bytes, creating a missing file but not inserting a newline or syncing it.
 fn append_text(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:appone";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -395,12 +468,14 @@ fn append_text(args: &[Arg]) -> Result<Reply, FsError> {
         .map_err(|err| FsError::from_io(ROUTE, path, &err))
 }
 
+/// Follow links for existence; inaccessible paths and dangling links both report `false`.
 fn exists(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:exstat";
     let path = expect_str(ROUTE, args, 0, "path")?;
     Ok(Reply::Bool(Path::new(path).exists()))
 }
 
+/// Follow links and report directory metadata; any lookup failure becomes `false`.
 fn is_directory(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:directoriumne";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -409,6 +484,7 @@ fn is_directory(args: &[Arg]) -> Result<Reply, FsError> {
     ))
 }
 
+/// Follow links and report regular-file metadata; any lookup failure becomes `false`.
 fn is_regular(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:regularene";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -417,6 +493,8 @@ fn is_regular(args: &[Arg]) -> Result<Reply, FsError> {
     ))
 }
 
+/// Probe a regular file by actually opening it; this is not a permission-bit prediction.
+/// Metadata and open failures become `false`; the probe does not guarantee a later open succeeds.
 fn is_readable(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:legibilene";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -426,6 +504,7 @@ fn is_readable(args: &[Arg]) -> Result<Reply, FsError> {
     Ok(Reply::Bool(File::open(path).is_ok()))
 }
 
+/// Inspect the directory entry without following its final symlink; lookup failures become `false`.
 fn is_symlink(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:vinculumne";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -434,6 +513,10 @@ fn is_symlink(args: &[Arg]) -> Result<Reply, FsError> {
     ))
 }
 
+/// Return the link's own status map, with byte length/link count saturated at `i64::MAX`.
+/// `modified` is milliseconds since the Unix epoch, or zero for unavailable, pre-epoch, or
+/// unrepresentable timestamps. Unix mode keeps the low `0o7777` bits; other ownership defaults
+/// come from `unix_status_fields`. A symlink's directory flag describes the link, not its target.
 fn file_status(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:status";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -464,6 +547,7 @@ fn file_status(args: &[Arg]) -> Result<Reply, FsError> {
 }
 
 #[cfg(unix)]
+/// Extract permission/special bits, link count, uid, and gid from Unix metadata.
 fn unix_status_fields(meta: &fs::Metadata) -> (i64, i64, i64, i64) {
     (
         i64::from(meta.mode() & 0o7777),
@@ -474,10 +558,12 @@ fn unix_status_fields(meta: &fs::Metadata) -> (i64, i64, i64, i64) {
 }
 
 #[cfg(not(unix))]
+/// Supply mode/uid/gid zero and link count one where Unix metadata is unavailable.
 fn unix_status_fields(_meta: &fs::Metadata) -> (i64, i64, i64, i64) {
     (0, 1, 0, 0)
 }
 
+/// Follow links and report metadata length in bytes, saturating at `i64::MAX`.
 fn byte_length(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:mensura";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -486,6 +572,7 @@ fn byte_length(args: &[Arg]) -> Result<Reply, FsError> {
         .map_err(|err| FsError::from_io(ROUTE, path, &err))
 }
 
+/// Follow links for low `0o7777` Unix mode bits; other platforms return `InvalidArgument`.
 fn mode(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:modus";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -504,6 +591,7 @@ fn mode(args: &[Arg]) -> Result<Reply, FsError> {
     }
 }
 
+/// Return a link's stored target, not a canonical destination; host path text may be lossy.
 fn read_link(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:sequere";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -512,6 +600,8 @@ fn read_link(args: &[Arg]) -> Result<Reply, FsError> {
         .map_err(|err| FsError::from_io(ROUTE, path, &err))
 }
 
+/// Create a Unix symbolic link from destination to the source spelling without resolving it.
+/// Non-Unix hosts reject the operation; host creation errors identify the destination path.
 fn create_link(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:vincula";
     let source = expect_str(ROUTE, args, 0, "source")?;
@@ -531,6 +621,7 @@ fn create_link(args: &[Arg]) -> Result<Reply, FsError> {
     }
 }
 
+/// Remove a file or a symlink, refusing an actual directory without following the final link.
 fn delete_file(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:dele";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -545,6 +636,8 @@ fn delete_file(args: &[Arg]) -> Result<Reply, FsError> {
         .map_err(|err| FsError::from_io(ROUTE, path, &err))
 }
 
+/// Copy file contents with host overwrite/permission behavior; discard the copied-byte count.
+/// Host failures identify the source even when the destination caused the failure.
 fn copy_file(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:copy";
     let source = expect_str(ROUTE, args, 0, "source")?;
@@ -554,6 +647,7 @@ fn copy_file(args: &[Arg]) -> Result<Reply, FsError> {
         .map_err(|err| FsError::from_io(ROUTE, source, &err))
 }
 
+/// Rename using host replacement rules; cross-filesystem moves are not emulated by copying.
 fn rename_path(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:renomina";
     let source = expect_str(ROUTE, args, 0, "source")?;
@@ -563,6 +657,8 @@ fn rename_path(args: &[Arg]) -> Result<Reply, FsError> {
         .map_err(|err| FsError::from_io(ROUTE, source, &err))
 }
 
+/// Update modification time without truncating an existing path, or create an empty missing file.
+/// The existence probe and later open/create are separate host operations, not an atomic decision.
 fn touch(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:tange";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -578,6 +674,8 @@ fn touch(args: &[Arg]) -> Result<Reply, FsError> {
     }
 }
 
+/// Set Unix permissions from a checked `u32` value; do not mask the supplied bits here.
+/// Non-Unix hosts reject this operation after argument validation.
 fn set_mode(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:modum";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -599,6 +697,7 @@ fn set_mode(args: &[Arg]) -> Result<Reply, FsError> {
     }
 }
 
+/// Create a directory and missing ancestors; an already-existing directory is successful.
 fn create_dir(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:crea";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -607,6 +706,8 @@ fn create_dir(args: &[Arg]) -> Result<Reply, FsError> {
         .map_err(|err| FsError::from_io(ROUTE, path, &err))
 }
 
+/// Return unsorted immediate entry names, using lossy host-path conversion.
+/// Iteration failure aborts the whole reply; distinguish a non-directory from other open failures.
 fn list_dir(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:enumera";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -627,6 +728,7 @@ fn list_dir(args: &[Arg]) -> Result<Reply, FsError> {
     Ok(Reply::Strs(names))
 }
 
+/// Recursively remove a directory tree through the host API; partial deletion is not rolled back.
 fn remove_tree(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:amputa";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -635,6 +737,7 @@ fn remove_tree(args: &[Arg]) -> Result<Reply, FsError> {
         .map_err(|err| FsError::from_io(ROUTE, path, &err))
 }
 
+/// Join components lexically with host `PathBuf` rules; an absolute component can replace a prefix.
 fn join(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:iunge";
     let parts = join_parts(ROUTE, args)?;
@@ -645,6 +748,7 @@ fn join(args: &[Arg]) -> Result<Reply, FsError> {
     Ok(Reply::Str(path.to_string_lossy().into_owned()))
 }
 
+/// Return the lexical parent, or an empty string when none exists; perform no filesystem lookup.
 fn parent(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:parens";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -656,6 +760,7 @@ fn parent(args: &[Arg]) -> Result<Reply, FsError> {
     ))
 }
 
+/// Return the lexical final filename, or an empty string when the path has none.
 fn file_name(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:nomen";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -667,6 +772,7 @@ fn file_name(args: &[Arg]) -> Result<Reply, FsError> {
     ))
 }
 
+/// Return the lexical extension prefixed with a dot; no extension yields an empty string.
 fn extension(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:suffixum";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -678,6 +784,8 @@ fn extension(args: &[Arg]) -> Result<Reply, FsError> {
     ))
 }
 
+/// Prefer host canonicalization, but suppress all its failures in favor of a lexical fallback.
+/// Success therefore establishes neither existence nor symlink resolution.
 fn resolve(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:absolve";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -699,6 +807,7 @@ fn fallback_absolute(path: &Path) -> PathBuf {
     std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
 }
 
+/// Read `HOME` without validating its path; an unset or non-Unicode value falls back to `/`.
 fn home(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:domus";
     empty_ok(ROUTE, args)?;
@@ -707,6 +816,8 @@ fn home(args: &[Arg]) -> Result<Reply, FsError> {
     ))
 }
 
+/// Return the host temporary directory, canonicalized when possible and without a trailing
+/// separator except for a filesystem root. No directory is created or reserved for the caller.
 fn temp_dir(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:temporarium";
     empty_ok(ROUTE, args)?;
@@ -725,6 +836,8 @@ fn temp_dir(args: &[Arg]) -> Result<Reply, FsError> {
     Ok(Reply::Str(trimmed.to_owned()))
 }
 
+/// Give directories a consistent error kind; leave other metadata failures for the actual read.
+/// This check follows links and does not prevent a concurrent path replacement.
 fn refuse_directory(route: &'static str, path: &str) -> Result<(), FsError> {
     if Path::new(path).metadata().is_ok_and(|meta| meta.is_dir()) {
         Err(FsError::is_a_directory(route, path))

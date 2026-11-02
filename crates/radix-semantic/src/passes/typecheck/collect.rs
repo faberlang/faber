@@ -1,18 +1,24 @@
-//! Declaration collection for the HIR typechecker.
+//! Declaration-table construction before HIR body typechecking.
 //!
-//! Typecheck needs a complete table of callable and aggregate contracts before
-//! it checks expression bodies. This file extracts those contracts from resolved
-//! HIR without validating bodies, so declaration order does not affect calls,
-//! method lookup, enum variant constructors, or interface checks.
+//! Reads resolved, lowered HIR without mutating it. Definition IDs, type handles,
+//! and symbols must belong to the checker's resolver, type table, and optional
+//! interner. The coordinator in `mod.rs` seeds imported aggregate/interface and
+//! companion-signature rows before calling `collect_items` once for local HIR.
 //!
-//! INVARIANTS
-//! ==========
-//! - Collected `TypeId`s are already lowered into the shared semantic type
-//!   table by earlier passes.
-//! - Function and method signatures preserve parameter modes, optional slots,
-//!   async/generator flags, and alternate-exit types for later call checking.
-//! - Struct fields record requiredness from `sponte` and initializers; struct
-//!   literal validation depends on that distinction.
+//! Builtins and local declarations populate callable, field, variant, generic,
+//! availability, import-trust, and kernel metadata. Signatures expose call-site
+//! carriers for async/generator results rather than body return channels. Nullable
+//! field carriers and variant-parent mappings are also installed in the shared
+//! type table. Only annotated constants enter the initial constant-type table;
+//! unannotated constant types are left for body checking.
+//!
+//! After all local rows exist, collection folds eligible integer constants to a
+//! fixed point for `axis` arguments and validates declared `implet` references and
+//! method conformance via `contract_bound.rs`. Diagnostics accumulate in the
+//! checker; failure neither rolls back tables nor certifies invalid declarations.
+//! Collection performs no file access or tool execution. It does not validate
+//! initializers or bodies: `item.rs` and `call.rs` consume these tables under the
+//! appropriate local scopes and return/error contexts.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -31,6 +37,19 @@ fn empty_struct_info() -> StructInfo {
 }
 
 impl TypeChecker<'_> {
+    /// Convert body result channels into the return and alternate exit seen by a call.
+    ///
+    /// `ret` and any `err` must be unwrapped body-channel types in this checker's
+    /// type table; applying this twice would wrap an already wrapped result.
+    /// Ordinary functions retain both inputs. Async functions return a
+    /// `Promissum` or `PromissumFailable` and clear the call's alternate exit.
+    /// Synchronous generators return a `Cursor` but keep their alternate exit.
+    /// Async generators return an `AsyncCursor` with both channels inside it,
+    /// using `numquam` for its error element when `err` is `None`.
+    ///
+    /// Interns the required carriers without emitting diagnostics or checking
+    /// bodies. In the result, `None` means no separate call-time alternate exit,
+    /// not necessarily that consuming the returned carrier cannot fail.
     pub fn callable_boundary_return(
         &mut self,
         ret: TypeId,
@@ -58,7 +77,12 @@ impl TypeChecker<'_> {
         (ret, err)
     }
 
-    fn param_types<'b>(&self, params: impl IntoIterator<Item = &'b HirParam>) -> Vec<ParamType> {
+    /// Preserve parameter order and call-boundary flags without checking defaults.
+    ///
+    /// `axis` becomes the owned semantic mode; its distinct call-site restrictions
+    /// are retained separately by `record_axis_params` or the interface axis row.
+    /// An empty parameter iterator produces an empty signature parameter list.
+    fn param_types<'b>(params: impl IntoIterator<Item = &'b HirParam>) -> Vec<ParamType> {
         params
             .into_iter()
             .map(|param| ParamType {
@@ -70,8 +94,11 @@ impl TypeChecker<'_> {
             .collect()
     }
 
-    /// Remember which parameters of `func` are declared `axis` (a marker, not
-    /// a type: the parameter's type stays an ordinary int).
+    /// Record an axis-marker bitmap aligned with `func.params` under its definition.
+    ///
+    /// Axis is not a semantic access mode, so signatures alone cannot preserve it.
+    /// Even a zero-parameter function gets an empty row; existing rows are replaced.
+    /// This does not validate the declared types or defaults of axis parameters.
     fn record_axis_params(&mut self, def_id: radix_hir::DefId, func: &HirFunction) {
         self.axis_params.insert(
             def_id,
@@ -82,13 +109,20 @@ impl TypeChecker<'_> {
         );
     }
 
-    /// Build the callable contract for a lowered function item or method.
+    /// Build a call-site signature for a lowered function or method without checking it.
     ///
-    /// Missing return annotations are treated as `vacuum` at the signature
-    /// boundary. Body checking may still synthesize return flow internally, but
-    /// call sites need a concrete contract before any body is visited.
+    /// Parameter types and generic descriptors must already be lowered into this
+    /// analysis's arenas. Preserves parameter order, access modes, optionality,
+    /// `sponte`, and async/generator flags; wraps result channels using
+    /// `callable_boundary_return`. A missing normal return annotation means
+    /// `vacuum` here, not a fresh inference hole. `None` in the resulting `err`
+    /// means there is no separate call-time alternate exit.
+    ///
+    /// May intern result carriers but neither records the signature in a lookup
+    /// table nor validates bodies, defaults, generic bounds, or annotations.
+    /// Axis-marker metadata must be recorded separately.
     pub fn function_signature(&mut self, func: &HirFunction) -> FuncSig {
-        let params = self.param_types(&func.params);
+        let params = Self::param_types(&func.params);
         let ret = func.ret_ty.unwrap_or_else(|| self.vacuum_type());
         let (ret, err) =
             self.callable_boundary_return(ret, func.err_ty, func.is_async, func.is_generator);
@@ -102,10 +136,20 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Collect field and method contracts for a struct definition.
+    /// Register a lowered struct's fields, method signatures, and related metadata.
     ///
-    /// Methods are stored as signatures rather than checked here so recursive
-    /// and forward calls see the same declaration table as ordinary functions.
+    /// `def_id`, `struct_item`, `annotations`, and `span` must describe the same
+    /// declaration using this analysis's arenas. Replaces its `structs` row and
+    /// records method identities, instance receivers, visibility overrides,
+    /// availability gates, generic parameter names, instance-field count, JSON
+    /// marking, and kernel roles. Missing method-visibility overrides mean public.
+    /// Fields keep their declared payload types: `sponte` makes a field optional,
+    /// while a nonoptional field is required only if it has no initializer.
+    ///
+    /// Interns optional carriers even for unread fields. Queues the `implet`
+    /// clause for validation after all local interfaces exist; it does not check
+    /// conformance, field initializers, or method bodies itself. Call once per
+    /// declaration: the pending clause list is appended, not deduplicated.
     pub fn collect_struct(
         &mut self,
         def_id: DefId,
@@ -121,14 +165,10 @@ impl TypeChecker<'_> {
         }
 
         for field in &struct_item.fields {
-            // A `sponte` field's nullable carrier (`Option<T>`) is part of the
-            // field's representation contract with the LLVM lane, which lays
-            // nullable fields out through a carrier `TypeId` it cannot intern
-            // itself (the arena is immutable at emit time). Field access
-            // interns exactly this carrier (`Typechecker::field_type_from_type`);
-            // interning it here too keeps the carrier present even when no
-            // body ever reads the field, instead of refusing emission for a
-            // program whose only fault is leaving an optional field unread.
+            // Field access exposes `Option<T>` for a `sponte` field, while this
+            // row retains the declared payload `T`. Intern the same carrier now
+            // so read-only downstream consumers can find it even if no body ever
+            // accesses the field; emission must not depend on such a read.
             if field.sponte {
                 self.types.option(field.ty);
             }
@@ -200,11 +240,17 @@ impl TypeChecker<'_> {
         );
     }
 
+    /// Collect an interface's call-site method contracts and ordered type parameters.
+    ///
+    /// Interface parameters belong to the owner row, not each method signature's
+    /// generic descriptors. Axis bitmaps, availability, and method spans accompany
+    /// signatures so calls and conformance checks need not rediscover HIR details.
+    /// Role recognition is a separate step after this row has been installed.
     fn collect_interface(&mut self, def_id: DefId, interface_item: &radix_hir::HirInterface) {
         let mut methods = FxHashMap::default();
 
         for method in &interface_item.methods {
-            let params = self.param_types(&method.params);
+            let params = Self::param_types(&method.params);
             let ret = method.ret_ty.unwrap_or_else(|| self.vacuum_type());
             let (ret, err) = self.callable_boundary_return(
                 ret,
@@ -235,8 +281,8 @@ impl TypeChecker<'_> {
         }
 
         self.interfaces.insert(def_id, methods);
-        // Contract arity and argument substitution (D1.2) read the
-        // implendum's own parameter row.
+        // Keep declaration order: contract arity uses this row's length, and
+        // argument substitution zips these names with a contract reference's args.
         self.type_params_by_def.insert(
             def_id,
             interface_item
@@ -247,6 +293,11 @@ impl TypeChecker<'_> {
         );
     }
 
+    /// Install compiler-owned frame fields when the resolver supplies `scrinium`.
+    ///
+    /// Field symbols must follow the builtin frame catalog's order; the zip does
+    /// not validate its length. Fields have synthetic spans and public visibility.
+    /// A missing builtin is skipped; a missing status type falls back to `vacuum`.
     fn collect_builtin_scrinium(&mut self) {
         let Some(def_id) = self.resolver.builtin_scrinium_def_id() else {
             return;
@@ -291,11 +342,8 @@ impl TypeChecker<'_> {
             .zip(field_names)
         {
             let sponte = crate::builtins::frame_types::scrinium_field_sponte(field_name);
-            // Same carrier contract as a user `sponte` field (see
-            // `collect_struct`): the LLVM lane lays nullable fields out
-            // through the `Option<T>` carrier, so the builtin table interns it
-            // for every nullable scrinium field, not only the ones a body
-            // reads.
+            // Builtin nullable fields need the same pre-interned access carrier
+            // as user fields, including ones that no body reads.
             if sponte {
                 self.types.option(ty);
             }
@@ -320,6 +368,10 @@ impl TypeChecker<'_> {
         );
     }
 
+    /// Install zero-payload status variants and parent mappings in both lookup tables.
+    ///
+    /// Empty field/name vectors mean nullary constructors, not unknown payloads.
+    /// Does nothing if the resolver did not register the builtin enum.
     fn collect_builtin_status(&mut self) {
         let Some(def_id) = self.resolver.builtin_status_def_id() else {
             return;
@@ -332,6 +384,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Register the builtin conversation's nominal row, if available.
+    ///
+    /// Its empty method map is intentional: specialized conversation checks,
+    /// rather than ordinary struct method declarations, own its callable surface.
     fn collect_builtin_sermo(&mut self) {
         let Some(def_id) = self.resolver.builtin_sermo_def_id() else {
             return;
@@ -339,6 +395,10 @@ impl TypeChecker<'_> {
         self.structs.insert(def_id, empty_struct_info());
     }
 
+    /// Register an empty nominal row for the directional view selected by `lookup`.
+    ///
+    /// A missing resolver identity is skipped. Directional-view call checks own
+    /// the builtin methods, so no signatures are added to this struct row.
     fn collect_builtin_directional_view(&mut self, lookup: fn(&Resolver) -> Option<DefId>) {
         let Some(def_id) = lookup(self.resolver) else {
             return;
@@ -346,6 +406,12 @@ impl TypeChecker<'_> {
         self.structs.insert(def_id, empty_struct_info());
     }
 
+    /// Register the builtin format value's required template and parameter fields.
+    ///
+    /// Both field symbols must be present before any row is installed. The
+    /// template is `textus`, parameters are an array of `valor`, and synthetic
+    /// fields have public visibility and default spans. A missing builtin or
+    /// either missing field symbol leaves the struct lookup table unchanged.
     fn collect_builtin_forma(&mut self) {
         let Some(def_id) = self.resolver.builtin_forma_def_id() else {
             return;
@@ -396,6 +462,13 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Collect constructor payloads and parent identities for every enum variant.
+    ///
+    /// Resolver-provided common fields precede variant-local fields in both the
+    /// type and name vectors; call/constructor checking relies on that alignment.
+    /// Parent mappings are copied to the shared type table, and owner generic
+    /// names retain declaration order for later substitution. Bodies and defaults
+    /// are not inspected.
     fn collect_enum(&mut self, enum_item: &radix_hir::HirEnum, enum_def: DefId) {
         let commune = self.resolver.commune_fields(enum_def);
         for variant in &enum_item.variants {
@@ -418,12 +491,24 @@ impl TypeChecker<'_> {
         );
     }
 
-    /// Populate all top-level typecheck lookup tables before checking bodies.
+    /// Populate local declaration metadata before any expression body is checked.
     ///
-    /// This pass is intentionally shallow. It records declarations that later
-    /// expression checks need, but leaves initializer, method body, and function
-    /// body validation to the main traversal so errors are reported with the
-    /// correct local scope and return/error context.
+    /// The resolver and type table must match this resolved HIR. The coordinator
+    /// must first seed imported structs, variants, interfaces, and any companion
+    /// signatures; this method adds builtins and locals without clearing them.
+    /// Call once per module on a fresh checker rather than using it as an
+    /// incremental update: pending clauses and auxiliary sets are retained.
+    ///
+    /// After collecting all declarations, folds eligible immutable integer
+    /// constants for axis use, then kind/arity-checks `implet` clauses and checks
+    /// method conformance. Errors append to the checker's diagnostic buffer and
+    /// collection continues with partial metadata. It may intern types and update
+    /// shared variant-parent/contract-role tables, but does not mutate `hir` or
+    /// validate initializer expressions, function bodies, or method bodies.
+    ///
+    /// An absent constant-type entry can mean an unannotated declaration, not
+    /// failed analysis. An absent integer-value entry can mean an unsupported
+    /// initializer, a cycle, or an ineligible/noninteger store; it is not zero.
     pub fn collect_items(&mut self, hir: &HirModule) {
         self.collect_builtin_scrinium();
         self.collect_builtin_status();
@@ -450,10 +535,10 @@ impl TypeChecker<'_> {
                     self.collect_target_import(import, item.span);
                 }
                 HirItemKind::Import(import) => {
-                    // Selective members (EOT-2M) are caller-owned value locals
-                    // with interface-supplied types, not namespace receivers;
-                    // keeping them out of `import_receivers` lets their real
-                    // function/const types govern call and use sites.
+                    // Selective imports are caller-owned value locals with
+                    // interface-supplied types, not namespace receivers. Keeping
+                    // them out of `import_receivers` lets their actual function
+                    // or constant types govern call and use sites.
                     if import.selective {
                         self.record_ordering_contract_bindings(import);
                     } else {
@@ -487,21 +572,17 @@ impl TypeChecker<'_> {
                     );
                 }
                 HirItemKind::Schema(_) => {
-                    // Schema decls are type-level relational metadata with no
-                    // runtime semantics; there is nothing to collect for
-                    // typecheck. Semantic type-namespace integration is the
-                    // resolution unit's (S2-U2).
+                    // Schema declarations contribute relational type metadata
+                    // during resolution, not callable or value rows here.
                 }
             }
         }
 
-        // Need: module-level `const int K = ...` bindings are valid
-        // `axis` arguments. Values are not folded by `statica` until after
-        // typecheck, so fold here; references may precede their declaration,
-        // so iterate to a fixpoint. The axis reads the value the declared cell
-        // holds (`stored_const_int`), so only an integer cell contributes and
-        // a constant chained through another constant reads the stored value;
-        // a cycle or a non-constant stays absent.
+        // Named module constants can supply `axis` arguments before the later
+        // `statica` pass folds their values. Iterate to a fixed point so forward
+        // references and chains work regardless of declaration order. Record the
+        // stored integer, not the raw initializer: width and word policies apply
+        // at the declared cell. Cycles and unsupported expressions remain absent.
         loop {
             let mut progressed = false;
             for item in &hir.items {
@@ -563,7 +644,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The portable `@ nondum` gates written in `annotations`, if any.
+    /// Parse portable `@ nondum` availability gates, if any can be read.
+    ///
+    /// Returns `None` without an interner or without any recognized annotations;
+    /// unrecognized annotations are ignored rather than diagnosed here. A present
+    /// vector carries the converted gates for later use-site checks.
     fn nondum_gates(
         &self,
         annotations: &[radix_hir::HirAnnotation],
@@ -578,11 +663,14 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// Kind-check each genus's `implet` clause and record its contracts.
+    /// Validate pending `implet` references and record declared nominal membership.
     ///
-    /// `implet` must name an implendum; other targets are dropped with one
-    /// diagnostic per genus. There is no class inheritance (DECISIONS D8.1), so
-    /// a genus conforms to exactly the contracts it declares.
+    /// Requires all local/imported struct and interface rows to exist. Each bad
+    /// kind or arity emits a diagnostic and is excluded. Valid references populate
+    /// both the identity-only and argument-bearing maps; method conformance
+    /// errors are reported but do not remove a declaration from those maps.
+    /// Membership is declared, not inherited or inferred from matching methods.
+    /// The pending clause list is restored, so this helper is not a draining API.
     fn resolve_struct_implements(&mut self) {
         let declared = std::mem::take(&mut self.struct_implements);
         for (def_id, span, implements) in &declared {
@@ -603,20 +691,22 @@ impl TypeChecker<'_> {
 }
 
 impl TypeChecker<'_> {
-    /// Collect a target-native import (`import python "math" m`).
+    /// Mark every binding of a target-native import as a trusted namespace receiver.
     ///
-    /// Every bound name is a trusted `ignotum` receiver: calls and member
-    /// access are admitted unchecked and the target's own compiler or runtime
-    /// is the judge. The program is bound to the import's target, so a
-    /// different build target is SEM017 `import_target_bound`.
+    /// The caller supplies an import with a target. Its bindings enter both the
+    /// namespace and trust sets before target checking, allowing later interop
+    /// checks to admit unchecked member use. A conflicting build target appends
+    /// the import-target diagnostic without undoing those entries.
+    /// Common checking and FHIR analysis defer target binding; without an
+    /// interner, the mismatch check is also skipped. No imported module is loaded
+    /// or executed here; `import_target.rs` owns target-spelling comparison.
     fn collect_target_import(&mut self, import: &radix_hir::HirImport, span: radix_lexer::Span) {
         for import_item in &import.items {
             self.import_receivers.insert(import_item.def_id);
             self.trusted_imports.insert(import_item.def_id);
         }
-        // A FHIR artifact is written for no build target, so analysis for it
-        // never binds the program; the consumer's qualification does.
-        if self.target == radix_target::Target::HirFhir {
+        // Neither common checking nor artifact production selects a build target.
+        if !self.check_backend || self.target == radix_target::Target::HirFhir {
             return;
         }
         let Some(interner) = self.interner else {

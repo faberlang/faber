@@ -201,6 +201,24 @@ fn await_stores(source: &str) -> Vec<Option<HirStoreSite>> {
 }
 
 #[test]
+fn row_01_decimal_true_division_stores_round_like_division() {
+    // The decimal store rule with d11-6 ruling 15: `÷` over decimal
+    // operands is `/`, so its store wraps the same implicit rounding node.
+    // Without the node an exact quotient above scale 8 survived into the
+    // slot and printed at its own scale (0.000000012 where `/` printed
+    // 0.00000001).
+    let true_div = "incipit {\nsit d64 a ← 0.00000005\nsit d64 b ← 0.7\nsit d64 c ← 3.0\nsit d64 q ← (a * b) ÷ c\nnota q\n}\n";
+    let division = "incipit {\nsit d64 a ← 0.00000005\nsit d64 b ← 0.7\nsit d64 c ← 3.0\nsit d64 q ← (a * b) / c\nnota q\n}\n";
+    assert_eq!(kinds(true_div), vec![HirStoreKind::Declaration]);
+    assert_eq!(kinds(division), vec![HirStoreKind::Declaration]);
+
+    // An integer `÷` is float-typed: no decimal store node.
+    let integer =
+        "incipit {\nsit numerus a ← 7\nsit numerus b ← 2\nsit fractus f ← a ÷ b\nnota f\n}\n";
+    assert!(kinds(integer).is_empty());
+}
+
+#[test]
 fn row_02_narrowing_await_bind_is_marked() {
     let source = "functio fetch() fiet → numerus {\n    redde 300\n}\n\
                   functio caller() fiet → vacuum {\n    sit u8 v ↢ fetch()\n    nota v\n}\n";

@@ -44,6 +44,7 @@ fn binary_image(device: FmirDeviceSection) -> FmirBinaryImageFile {
         entry: "main.fab".to_owned(),
         entry_function: "run_entry".to_owned(),
         toolchain: FmirTextToolchainSection {
+            device_mode: radix_types::DeviceMode::Explicit,
             faber_cli_version: "0.79.0".to_owned(),
         },
         runtime: FmirTextRuntimeSection {
@@ -61,6 +62,7 @@ fn binary_image(device: FmirDeviceSection) -> FmirBinaryImageFile {
             table: TypeTable::new().snapshot(),
         },
         interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
         program: MirProgram::new(),
         device: Some(device),
     }
@@ -77,6 +79,20 @@ fn assert_committed_postcard(name: &str, committed: &[u8], device: &FmirDeviceSe
         postcard::from_bytes(committed).unwrap_or_else(|error| panic!("{name} decodes: {error}"));
     admit_device_section(&decoded).unwrap_or_else(|error| panic!("{name} admits: {error}"));
     assert_eq!(decoded, *device);
+}
+
+#[test]
+#[ignore = "regenerate the committed MD3H postcard fixtures from their builders"]
+fn regenerate_committed_postcards() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/md3h");
+    for (name, device) in [
+        ("eight-rank.postcard", eight_rank_device_section()),
+        ("one-partition.postcard", one_partition_device_section()),
+    ] {
+        let bytes = postcard::to_allocvec(&device).expect("MD3H fixture serializes");
+        std::fs::write(fixtures.join(name), bytes)
+            .unwrap_or_else(|error| panic!("{name} writes from its builder: {error}"));
+    }
 }
 
 // ---------------------------------------------------------------------------

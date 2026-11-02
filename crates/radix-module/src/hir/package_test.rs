@@ -619,7 +619,7 @@ fn signature_only_device_import_fails_closed() {
 fn attach_bodies(metadata: &mut NucleumProgramMetadata, unit: &mut AnalyzedModule) {
     let lowered = crate::mir::lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
         .expect("lower device unit");
-    metadata.attach_canonical_mir(lowered.validated.program(), "device.fab");
+    metadata.attach_canonical_mir(lowered.validated.program(), "device.fab", radix_types::DeviceMode::Explicit);
 }
 
 #[test]
@@ -653,6 +653,9 @@ fn device_body_cache_key_tracks_hash_compiler_abi_caps_and_bindings() {
         key,
         device_body_cache_key(&other_compiler, &["metal", "wgsl"], &["f32"], &["4"])
     );
+    let mut other_mode = body.clone();
+    other_mode.device_mode = radix_types::DeviceMode::Eligible;
+    assert_ne!(key, device_body_cache_key(&other_mode, &["metal", "wgsl"], &["f32"], &["4"]));
     let mut other_abi = body.clone();
     other_abi.abi_version += 1;
     assert_ne!(key, device_body_cache_key(&other_abi, &["metal", "wgsl"], &["f32"], &["4"]));
@@ -883,6 +886,7 @@ fn device_contract_bridge_carries_role_visibility_and_template() {
         panic!("attached public entry must carry a canonical body");
     };
     assert_eq!(canonical.template, k.body.as_ref().expect("body").mir);
+    assert_eq!(canonical.device_mode, k.body.as_ref().expect("body").device_mode);
     assert!(!canonical.body_hash.is_empty());
     assert!(contract.is_composable());
 
@@ -931,4 +935,66 @@ functio k(tf32[4] x, varia tf32[4] out) → vacuum {
         .find(|item| item.name == "k")
         .expect("k entry");
     assert_eq!(k.device_callees, vec!["emit".to_owned()]);
+}
+
+#[cfg(feature = "mir-core")]
+#[test]
+fn compiled_device_bodies_require_matching_mode() {
+    let mut unit = analyze("device.fab", nucleum_source());
+    let mut metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
+    metadata
+        .require_compilation_mode(radix_types::DeviceMode::Eligible)
+        .expect("source HIR is portable");
+    attach_bodies(&mut metadata, &mut unit);
+    metadata
+        .require_compilation_mode(radix_types::DeviceMode::Explicit)
+        .expect("matching mode");
+    let error = metadata
+        .require_compilation_mode(radix_types::DeviceMode::Eligible)
+        .expect_err("wrong mode refused");
+    assert!(matches!(
+        error,
+        NucleumPackageError::IncompatibleBodyMode {
+            expected: radix_types::DeviceMode::Eligible,
+            found: radix_types::DeviceMode::Explicit,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn unversioned_device_metadata_is_rejected() {
+    let metadata = NucleumProgramMetadata::new();
+    let legacy = postcard::to_allocvec(&metadata).expect("legacy metadata");
+    assert!(decode_nucleum_metadata(&legacy).is_err());
+    let current = encode_nucleum_metadata(&metadata).expect("current metadata");
+    assert_eq!(decode_nucleum_metadata(&current).expect("decode current"), metadata);
+    let mut stale = current;
+    stale[4] = 0;
+    assert!(decode_nucleum_metadata(&stale).is_err());
+}
+
+#[cfg(feature = "mir-core")]
+#[test]
+fn compiled_device_metadata_preserves_both_compilation_modes() {
+    let unit = analyze("device.fab", nucleum_source());
+    let mut metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
+    let lowered =
+        crate::mir::lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("lower");
+    for mode in [radix_types::DeviceMode::Explicit, radix_types::DeviceMode::Eligible] {
+        metadata.attach_canonical_mir(lowered.validated.program(), "device.fab", mode);
+        let bytes = encode_nucleum_metadata(&metadata).expect("encode mode");
+        let decoded = decode_nucleum_metadata(&bytes).expect("decode mode");
+        decoded
+            .require_compilation_mode(mode)
+            .expect("matching mode");
+        assert_eq!(
+            nucleum_item(&decoded, "helper")
+                .body
+                .as_ref()
+                .expect("body")
+                .device_mode,
+            mode
+        );
+    }
 }

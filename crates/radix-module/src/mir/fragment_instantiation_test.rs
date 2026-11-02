@@ -759,6 +759,94 @@ fn monomorphized_definition_callee_uses_specialized_instance() {
     assert!(errors.is_empty(), "specialized definition call should pass: {errors:?}");
 }
 
+/// Explicit type arguments that match no monomorphization name a
+/// specialization this program never instantiated. Resolution must not
+/// fall back to an arbitrary same-source body (composition's resolver
+/// refuses that fallback), so the checker skips the call as unresolved
+/// instead of validating a signature the call never requested.
+#[test]
+fn explicit_type_args_matching_no_instance_stay_unresolved() {
+    let mut types = TypeTable::new();
+    let f32 = f32_ty(&mut types);
+    let u32 = crate::mir::test_support::u32_type(&mut types);
+    let helper = function(
+        2,
+        FRAGMENT,
+        vec![param(0, f32, MirParamMode::Owned)],
+        f32,
+        None,
+        Vec::new(),
+        None,
+        None,
+    );
+    let entry = function(
+        0,
+        ENTRY,
+        vec![param(0, u32, MirParamMode::Owned)],
+        u32,
+        Some(MirCallee::definition_with_type_args(FRAGMENT, vec![u32])),
+        vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+        Some(MirPlace::local(MirLocalId(0))),
+        Some(MirKernelShaderStage::Compute),
+    );
+    let monomorphizations = vec![MirMonomorphization {
+        key: MirMonomorphizationKey { source: FRAGMENT, type_args: vec![f32], shape_args: Vec::new() },
+        function: MirFunctionId(2),
+    }];
+    let errors = check(
+        &[entry, helper],
+        &monomorphizations,
+        &MirLayoutTable::from_types(&types),
+        &types,
+        &roles(),
+        None,
+    );
+    assert!(
+        errors.is_empty(),
+        "explicit unmatched type args are unresolved, never checked against a same-source body: {errors:?}"
+    );
+}
+
+#[test]
+fn unmatched_explicit_specialization_still_rejects_host_call_to_fragment() {
+    let mut types = TypeTable::new();
+    let f32 = f32_ty(&mut types);
+    let u32 = crate::mir::test_support::u32_type(&mut types);
+    let helper = function(
+        2,
+        FRAGMENT,
+        vec![param(0, f32, MirParamMode::Owned)],
+        f32,
+        None,
+        Vec::new(),
+        None,
+        None,
+    );
+    let host = function(
+        0,
+        HOST,
+        vec![param(0, u32, MirParamMode::Owned)],
+        u32,
+        Some(MirCallee::definition_with_type_args(FRAGMENT, vec![u32])),
+        vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+        Some(MirPlace::local(MirLocalId(0))),
+        None,
+    );
+    let monomorphizations = vec![MirMonomorphization {
+        key: MirMonomorphizationKey { source: FRAGMENT, type_args: vec![f32], shape_args: Vec::new() },
+        function: MirFunctionId(2),
+    }];
+    let errors = check(
+        &[host, helper],
+        &monomorphizations,
+        &MirLayoutTable::from_types(&types),
+        &types,
+        &roles(),
+        None,
+    );
+    expect_issue(&errors, ISSUE_CONTEXT, "host_callable");
+}
+
 #[test]
 fn lowering_composes_entry_to_entry() {
     // DFV2-4: a device caller may call a concrete local device entry; the

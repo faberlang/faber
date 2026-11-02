@@ -237,3 +237,34 @@ fn bits_carrier_is_the_unsigned_cell() {
     assert_eq!(Ty::Bits(BitsWidth::B8).builtin_c_type(), Some("uint8_t"));
     assert_eq!(Ty::Bits(BitsWidth::B64).builtin_c_type(), Some("uint64_t"));
 }
+
+/// A same-width `list<bN> ↦ list<uN>` view is a fresh list of the same cells
+/// (the runner's element-wise copy), not an alias and not a numeric cast.
+#[test]
+fn a_same_width_list_view_copies_into_the_other_family() {
+    let code = emitted(
+        "main {\n    let list<b8> raw ← [1, 2]\n    let list<u8> plain ← raw ↦ list<u8>\n    let list<b8> back ← plain ↦ list<b8>\n    print plain, back\n}",
+    );
+    assert!(
+        code.contains("faber_list_u8_of(faber_a, (faber_t0)->len, (faber_t0)->items)"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_list_b8_of(faber_a, (faber_t1)->len, (faber_t1)->items)"),
+        "{code}"
+    );
+}
+
+/// A width-changing decode lands in the sized family its target names, so the
+/// result binds to a `list<u16>` local.
+#[test]
+fn a_width_change_decodes_into_the_sized_family() {
+    let code = emitted(
+        "main {\n    let list<b8> raw ← [1, 2]\n    let list<u16> le ← raw ↦ list<u16> via Le\n    print le\n}",
+    );
+    assert!(code.contains("faber_bytes_to_u16(faber_a,"), "{code}");
+    assert!(
+        code.contains("faber_list_u16_show(faber_a, l_le)"),
+        "{code}"
+    );
+}
