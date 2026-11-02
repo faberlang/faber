@@ -2270,18 +2270,22 @@ fn f16_round_f32(x: f32) -> f32 {
     half_to_f32(f32_to_f16_rn(x))
 }
 
+/// Compute the runner's deliberate IEEE binary32 rounding of its f64 value carrier.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // WHY: narrow-float operations require this exact IEEE binary64-to-binary32 rounding.
+pub(crate) fn round_f64_to_f32(value: f64) -> f32 {
+    value as f32
+}
+
 /// The half-precision round trip applied to the runner's f64 value carrier
 /// (round through f32/f16 and widen back to f64 — the IEEE conversion is
 /// inherently a narrowing cast).
-#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 pub(crate) fn f16_round_f64(v: f64) -> f64 {
-    f64::from(f16_round_f32(v as f32))
+    f64::from(f16_round_f32(round_f64_to_f32(v)))
 }
 
 /// Round the runner's f64 carrier to bfloat16 using round-to-nearest-even.
 pub(crate) fn bf16_round_f64(v: f64) -> f64 {
-    // cast: bfloat16 rounding is defined through an intermediate binary32 value.
-    let bits = (v as f32).to_bits();
+    let bits = round_f64_to_f32(v).to_bits();
     let rounded = if v.is_nan() {
         (bits >> 16) | 0x0040
     } else {
@@ -3746,8 +3750,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         Value::Float(v)
                             if callee_slots.is_some_and(|slots| slots.local_is_f32(local)) =>
                         {
-                            // cast: assignment to a bare f32 parameter must round to binary32.
-                            Value::Float(f64::from(v as f32))
+                            // A bare f32 parameter must round to binary32.
+                            Value::Float(f64::from(round_f64_to_f32(v)))
                         }
                         other => other.copied_register_class(),
                     };
@@ -4590,8 +4594,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             };
         let value = match value {
             Value::Float(v) if narrows_to_f32 => {
-                // cast: storing in an f32 cell must round to binary32.
-                Value::Float(f64::from(v as f32))
+                // Storing in an f32 cell must round to binary32.
+                Value::Float(f64::from(round_f64_to_f32(v)))
             }
             other => other,
         };
