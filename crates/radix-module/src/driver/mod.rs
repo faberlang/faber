@@ -4629,6 +4629,23 @@ pub(crate) fn resolve_frontmatter_locale_pack(config: &Config, locale_id: &str) 
     load_frontmatter_pack_from_root(root, locale_id)
 }
 
+/// Process-local memo of root-loaded reader packs, keyed by canonical pack
+/// path and validated against the file's mtime and length.
+///
+/// WHY: a corpus-walking process resolves a frontmatter locale per analyzed
+/// file — tens of thousands of resolutions against the same ~300KB pack in
+/// one test binary — and `LocalePack::from_toml_path` re-parses the whole
+/// document each time (~15ms per load; profiled at 80-95% of several corpus
+/// suites). The stamp keeps a rewritten fixture pack visible to the next
+/// load, so dev-file freshness is preserved. Load failures are never cached:
+/// they stay retryable, matching the embedded loader's contract. The map is
+/// bounded by the number of distinct pack paths a process loads.
+static FRONTMATTER_ROOT_PACKS: std::sync::OnceLock<
+    std::sync::Mutex<
+        std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, u64, std::sync::Arc<LocalePack>)>,
+    >,
+> = std::sync::OnceLock::new();
+
 /// Load `<root>/<locale_id>/pack.toml`, rejecting a proven symlink escape.
 ///
 /// Containment is checked only if both paths canonicalize successfully; failed
@@ -4661,7 +4678,38 @@ fn load_frontmatter_pack_from_root(root: &std::path::Path, locale_id: &str) -> R
         ));
     }
 
-    LocalePack::from_toml_path(&pack_path).map_err(|err| frontmatter_locale_load_failed(locale_id, err.to_string()))
+    // The stamp is taken before parsing, so a file changed mid-parse misses on
+    // the next load and is re-parsed rather than served stale.
+    let cache_key = std::fs::canonicalize(&pack_path).unwrap_or_else(|_| pack_path.clone());
+    let stamp = std::fs::metadata(&pack_path).ok().map(|metadata| {
+        (
+            metadata
+                .modified()
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH),
+            metadata.len(),
+        )
+    });
+    let cache = FRONTMATTER_ROOT_PACKS.get_or_init(Default::default);
+    if let Some((mtime, len)) = stamp {
+        let hit = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&cache_key)
+            .filter(|(hit_mtime, hit_len, _)| (*hit_mtime, *hit_len) == (mtime, len))
+            .map(|(_, _, pack)| std::sync::Arc::clone(pack));
+        if let Some(pack) = hit {
+            return Ok((*pack).clone());
+        }
+    }
+    let pack = LocalePack::from_toml_path(&pack_path)
+        .map_err(|err| frontmatter_locale_load_failed(locale_id, err.to_string()))?;
+    if let Some((mtime, len)) = stamp {
+        cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(cache_key, (mtime, len, std::sync::Arc::new(pack.clone())));
+    }
+    Ok(pack)
 }
 
 /// The `LOCALE003` `load_failed` diagnostic for a frontmatter locale whose
